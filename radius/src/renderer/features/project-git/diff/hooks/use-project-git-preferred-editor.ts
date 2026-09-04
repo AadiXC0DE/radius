@@ -6,6 +6,13 @@ const PREFERRED_EDITOR_KEY = 'inspector.settings.preferredEditor'
 const DEFAULT_PREFERRED_EDITOR: ProjectGitOpenFileExternalApp = 'cursor'
 
 export function useProjectGitPreferredEditor(): ProjectGitOpenFileExternalApp {
+  return useProjectGitPreferredEditorPreference().preferredEditor
+}
+
+export function useProjectGitPreferredEditorPreference(): {
+  preferredEditor: ProjectGitOpenFileExternalApp
+  setPreferredEditor: (editor: ProjectGitOpenFileExternalApp) => Promise<void>
+} {
   const [preferredEditor, setPreferredEditor] =
     React.useState<ProjectGitOpenFileExternalApp>(DEFAULT_PREFERRED_EDITOR)
 
@@ -32,7 +39,22 @@ export function useProjectGitPreferredEditor(): ProjectGitOpenFileExternalApp {
     }
   }, [])
 
-  return preferredEditor
+  const updatePreferredEditor = React.useCallback(async (editor: ProjectGitOpenFileExternalApp) => {
+    setPreferredEditor(editor)
+    try {
+      const preferences = await window.browserShell.updateSettingsPreferences({ preferredEditor: editor })
+      setPreferredEditor(getPreferredEditorFromPreferences(preferences))
+    } catch (error) {
+      const preferences = await window.browserShell.getSettingsPreferences().catch(() => null)
+      setPreferredEditor(getPreferredEditorFromPreferences(preferences))
+      throw error
+    }
+  }, [])
+
+  return React.useMemo(() => ({
+    preferredEditor,
+    setPreferredEditor: updatePreferredEditor,
+  }), [preferredEditor, updatePreferredEditor])
 }
 
 function getPreferredEditorFromPreferences(

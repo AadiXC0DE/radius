@@ -16,6 +16,20 @@ test('restored tab sessions seed and warm favicon state before page load', () =>
   assert.match(source, /registerFaviconSourceForWebContents\(favicon, handle\)/)
   assert.match(source, /ensureSavedPageFaviconDataUri\([\s\S]*preferredPixelSize,[\s\S]*favicons/)
   assert.match(source, /if \(dataUri\) return[\s\S]*ensureFaviconDataUri\(favicon, preferredPixelSize\)/)
+
+  const startupRestoreStart = source.indexOf('if (nativeWindowHandles && nativeWindowHandles.length > 0)')
+  const startupRestoreEnd = source.indexOf('if (!offTheRecord && explicitSnapshot?.tabs.length)', startupRestoreStart)
+  assert.notEqual(startupRestoreStart, -1)
+  assert.notEqual(startupRestoreEnd, -1)
+  const startupRestoreSource = source.slice(startupRestoreStart, startupRestoreEnd)
+  assert.match(
+    startupRestoreSource,
+    /manager\.foldNativeSnapshotOrder\([\s\S]*warmRestoredTabFavicons\(explicitSnapshot\.tabs, nativeWindowHandles\)/,
+  )
+
   assert.match(source, /warmRestoredTabFavicons\(snapshot\.tabs, restored\.handles\)/)
   assert.match(source, /initialObservedState: tab[\s\S]*restoredObservedStateForTab/)
+  assert.doesNotMatch(source, /browserTabId:\s*webContentsId/)
+  assert.match(source, /nativeStateById\.get\(handle\.id\)/)
+  assert.match(source, /restored\.snapshot\.states\.find\(\(state\) => state\.id === handle\.id\)/)
 })

@@ -85,6 +85,11 @@ export const BrowserRunParams: JsonSchema = {
   additionalProperties: false,
   required: ['code'],
   properties: {
+    title: {
+      type: 'string',
+      maxLength: 80,
+      description: 'Short user-facing description of what the code does.',
+    },
     code: {
       type: 'string',
       description:

@@ -1,6 +1,8 @@
 import type { ToolItem } from './output-types'
 import type { BrowserToolInfo, BrowserToolTargetInfo } from './types'
 
+export type { BrowserToolTargetInfo } from './types'
+
 export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_observe',
   'browser_navigate',
@@ -224,6 +226,11 @@ export function getBrowserHarnessTranscriptTitle(
   const normalized = normalizeBrowserHarnessToolName(toolName)
   const active = status === 'started' || status === 'streaming'
 
+  if (normalized === 'browser_run') {
+    const modelTitle = browserRunTitleFromPayload(payload)
+    if (modelTitle) return modelTitle
+  }
+
   if (targetLabel && normalized === 'browser_run') {
     if (active) return `Interacting with ${targetLabel}`
     if (status === 'cancelled') return `Browser action failed on ${targetLabel}`
@@ -253,6 +260,14 @@ export function getBrowserHarnessTranscriptTitle(
   return metadata.completedTitle
 }
 
+function browserRunTitleFromPayload(payload: unknown): string {
+  const record = pickRecord(payload)
+  const args = pickRecord(record?.args)
+  const title = stringValue(args?.title).replace(/\s+/g, ' ').trim()
+  if (!title) return ''
+  return title.length <= 80 ? title : `${title.slice(0, 79)}…`
+}
+
 export function getBrowserHarnessToolInfo(
   toolName: string | undefined,
   args?: Record<string, unknown>,
@@ -273,7 +288,14 @@ export function getBrowserHarnessTarget(
   args?: Record<string, unknown>,
   result?: unknown,
 ): BrowserToolTargetInfo | undefined {
-  return targetFromResult(result) ?? targetFromArgs(toolName, args)
+  const argsTarget = targetFromArgs(toolName, args)
+  const resultTarget = targetFromResult(result)
+  if (!argsTarget) return resultTarget
+  if (!resultTarget) return argsTarget
+  return targetFromRecords([
+    argsTarget as Record<string, unknown>,
+    resultTarget as Record<string, unknown>,
+  ])
 }
 
 export function getBrowserHarnessTargetFromPayload(
@@ -326,7 +348,16 @@ function targetFromArgs(
 
   const normalized = normalizeBrowserHarnessToolName(toolName)
   const url = typeof args.url === 'string' ? args.url : undefined
-  if ((normalized === 'browser_navigate' || normalized === 'browser_claim_tab') && url) {
+  if (normalized === 'browser_claim_tab') {
+    const target = targetFromRecord({
+      tabId: args.tabId,
+      browserTabId: args.browserTabId,
+      targetId: args.targetId,
+      url,
+    })
+    if (target) return target
+  }
+  if (normalized === 'browser_navigate' && url) {
     return targetFromUrl(url)
   }
   return undefined
@@ -336,19 +367,18 @@ function targetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
   const details = extractBrowserHarnessDetails(result)
   if (!details) return undefined
 
-  const directTarget = targetFromRecord(
-    pickRecord(details.tab) ??
-    pickRecord(details.target) ??
-    pickRecord(details.claimed),
-  )
-  if (directTarget) return directTarget
-
   const observation = pickRecord(details.observation)
-  const observationTarget = targetFromRecord(pickRecord(observation?.tab)) ??
-    targetFromRecord(observation) ??
-    targetFromRecord(pickRecord(observation?.dom)) ??
-    targetFromRecord(pickRecord(details.dom))
-  if (observationTarget) return observationTarget
+  const directTarget = targetFromRecords([
+    pickRecord(details.claimed),
+    pickRecord(details.currentBrowserTab),
+    pickRecord(details.tab),
+    pickRecord(details.target),
+    observation,
+    pickRecord(observation?.tab),
+    pickRecord(observation?.dom),
+    pickRecord(details.dom),
+  ])
+  if (directTarget) return directTarget
 
   const opened = Array.isArray(details.opened) ? details.opened : undefined
   const firstOpened = targetFromRecord(pickRecord(opened?.[0]))
@@ -361,25 +391,58 @@ function targetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
   return undefined
 }
 
+const BROWSER_TARGET_RECORD_KEYS = [
+  'tabId',
+  'id',
+  'webContentsId',
+  'targetId',
+  'browserTabId',
+  'url',
+  'title',
+  'favicon',
+  'host',
+  'label',
+] as const
+
+function targetFromRecords(
+  records: Array<Record<string, unknown> | null>,
+): BrowserToolTargetInfo | undefined {
+  const merged: Record<string, unknown> = {}
+  for (const record of records) {
+    if (!record) continue
+    for (const key of BROWSER_TARGET_RECORD_KEYS) {
+      const value = record[key]
+      if (value === undefined || value === '') continue
+      merged[key] = value
+    }
+  }
+  return targetFromRecord(merged)
+}
+
 function targetFromRecord(record: Record<string, unknown> | null): BrowserToolTargetInfo | undefined {
   if (!record) return undefined
-  const url = stringValue(record.url)
-  const title = stringValue(record.title)
-  const host = stringValue(record.host) || hostFromUrl(url)
-  const label = stringValue(record.label) || targetLabelFromUrl(url, title, host)
-  if (!url && !title && !host && !label) return undefined
-
+  const tabId = stringValue(record.tabId)
   const id = numberValue(record.id)
   const webContentsId = numberValue(record.webContentsId)
   const targetId = stringValue(record.targetId)
   const browserTabId = browserTabIdValue(record.browserTabId)
+  const url = stringValue(record.url)
+  const title = stringValue(record.title)
+  const favicon = stringValue(record.favicon)
+  const host = stringValue(record.host) || hostFromUrl(url)
+  const label = stringValue(record.label) || targetLabelFromUrl(url, title, host)
+  if (!tabId && id === undefined && webContentsId === undefined && !targetId && browserTabId === undefined && !url && !title && !host && !label) {
+    return undefined
+  }
   return {
+    ...(tabId ? { tabId } : {}),
     ...(id !== undefined ? { id } : {}),
     ...(webContentsId !== undefined ? { webContentsId } : {}),
     ...(targetId ? { targetId } : {}),
     ...(browserTabId !== undefined ? { browserTabId } : {}),
     ...(url ? { url } : {}),
     ...(title ? { title } : {}),
+    ...(favicon ? { favicon } : {}),
     ...(host ? { host } : {}),
     ...(label ? { label } : {}),
   }
@@ -631,6 +694,7 @@ function numberValue(value: unknown): number | undefined {
 
 function browserTabIdValue(value: unknown): string | null | undefined {
   if (value === null) return null
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
   const id = stringValue(value)
   return id || undefined
 }

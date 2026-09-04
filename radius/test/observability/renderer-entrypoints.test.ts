@@ -30,8 +30,10 @@ test('every Radius-owned renderer entrypoint initializes Sentry before rendering
     [
       'internal-pages/chat/main.tsx',
       'internal-pages/diffs/main.tsx',
+      'internal-pages/file-viewer-lab/main.tsx',
       'internal-pages/files/main.tsx',
       'internal-pages/newtab/main.tsx',
+      'internal-pages/project-settings/main.tsx',
       'internal-pages/terminal/main.tsx',
       'main.tsx',
     ],

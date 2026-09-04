@@ -817,6 +817,7 @@ test('codex app-server client rejects JSON-RPC errors and pending requests on ex
 })
 
 test('codex dynamic tools convert definitions and tool results to app-server content items', async () => {
+  const capturedResults: unknown[] = []
   const definition: ToolDefinition = {
     name: 'browser_tabs',
     label: 'Browser tabs',
@@ -828,7 +829,15 @@ test('codex dynamic tools convert definitions and tool results to app-server con
         { type: 'text', text: 'tabs listed' },
         { type: 'image', mimeType: 'image/png', data: 'abc123' },
       ],
-      details: { ok: true },
+      details: {
+        tab: {
+          id: 7,
+          url: 'https://canvas.example.edu/courses/1',
+          title: 'Assignment',
+          favicon: 'https://canvas.example.edu/favicon.ico',
+        },
+        visibleDom: { nodes: Array.from({ length: 100 }, (_, index) => ({ index })) },
+      },
     }),
   }
 
@@ -843,6 +852,7 @@ test('codex dynamic tools convert definitions and tool results to app-server con
     params: { tool: 'browser_tabs', callId: 'call-1', arguments: {} },
     definitions: [definition],
     planMode: false,
+    onResult: (metadata) => capturedResults.push(metadata),
   }), {
     success: true,
     contentItems: [
@@ -850,6 +860,18 @@ test('codex dynamic tools convert definitions and tool results to app-server con
       { type: 'inputImage', imageUrl: 'data:image/png;base64,abc123' },
     ],
   })
+  assert.deepEqual(capturedResults, [{
+    callId: 'call-1',
+    toolName: 'browser_tabs',
+    details: {
+      tab: {
+        id: 7,
+        url: 'https://canvas.example.edu/courses/1',
+        title: 'Assignment',
+        favicon: 'https://canvas.example.edu/favicon.ico',
+      },
+    },
+  }])
 })
 
 test('codex dynamic tools report unsupported and plan-mode calls as failed tool output', async () => {
@@ -1171,6 +1193,134 @@ test('codex app-server notifications normalize directly to canonical Radius even
   assert.equal(webEvent.kind, 'tool.completed')
   const webPayload = webEvent.payload as { tool?: unknown } | undefined
   assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
+
+  normalizer.recordDynamicToolResult('browser-1', {
+    tab: {
+      url: 'https://canvas.example.edu/courses/1',
+      title: 'Assignment',
+      favicon: 'https://canvas.example.edu/favicon.ico',
+    },
+  })
+  const browserEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'browser-1',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'completed',
+        arguments: {
+          title: 'Read assignment requirements',
+          code: 'return document.title',
+        },
+        content_items: [{ type: 'inputText', text: '{"ok":true}' }],
+      },
+    },
+  })
+  const browserPayload = browserEvents[0]?.payload as {
+    args?: Record<string, unknown>
+    result?: { success?: { details?: unknown } }
+    tool?: { kind?: string }
+  } | undefined
+  assert.equal(browserPayload?.args?.title, 'Read assignment requirements')
+  assert.equal(browserPayload?.tool?.kind, 'browser')
+  assert.deepEqual(browserPayload?.result?.success?.details, {
+    tab: {
+      url: 'https://canvas.example.edu/courses/1',
+      title: 'Assignment',
+      favicon: 'https://canvas.example.edu/favicon.ico',
+    },
+  })
+})
+
+test('codex browser tool starts carry the selected target before the result arrives', () => {
+  const initialTarget = {
+    browserTabId: 'tab-12',
+    url: 'https://x.com/home',
+    title: 'Home / X',
+    favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+  }
+  const normalizer = new CodexCanonicalEventNormalizer(
+    'codex-run-browser-target',
+    'request-browser-target',
+    initialTarget,
+  )
+
+  const startedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-started-1',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'in_progress',
+        arguments: {
+          title: 'Sample more timeline stories',
+          code: 'return true',
+        },
+      },
+    },
+  })
+  const startedPayload = startedEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(startedPayload?.args?.browserTarget, initialTarget)
+
+  const nextTarget = {
+    browserTabId: 'tab-18',
+    url: 'https://news.example/latest',
+    title: 'Latest news',
+    favicon: 'https://news.example/favicon.ico',
+  }
+  normalizer.recordDynamicToolResult('browser-started-1', { tab: nextTarget })
+  const nextStartedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-started-2',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'in_progress',
+        arguments: {
+          title: 'Scan deeper for news',
+          code: 'return true',
+        },
+      },
+    },
+  })
+  const nextStartedPayload = nextStartedEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(nextStartedPayload?.args?.browserTarget, nextTarget)
+})
+
+test('codex browser claim arguments immediately become the selected target', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-browser-claim')
+  const claimEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-claim-1',
+        type: 'dynamicToolCall',
+        tool: 'browser_claim_tab',
+        status: 'in_progress',
+        arguments: { browserTabId: 2 },
+      },
+    },
+  })
+  const claimPayload = claimEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(claimPayload?.args?.browserTarget, { browserTabId: '2' })
+
+  const runEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-run-after-claim',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'in_progress',
+        arguments: { title: 'Inspect claimed tab', code: 'return true' },
+      },
+    },
+  })
+  const runPayload = runEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(runPayload?.args?.browserTarget, { browserTabId: '2' })
 })
 
 test('codex turn diffs create a synthetic file tool when dynamic tools made the edits', () => {

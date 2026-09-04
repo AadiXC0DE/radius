@@ -826,6 +826,8 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /p-0/)
   assert.doesNotMatch(inputSource, /fastEnabled && 'px-1\.5'/)
   assert.match(inputSource, /data-visible=\{fastEnabled \? 'true' : 'false'\}/)
+  assert.match(inputSource, /previousFastEnabledRef/)
+  assert.match(inputSource, /data-animate=\{animateIcon \? 'true' : 'false'\}/)
   assert.match(inputSource, /chat-input-speed-toggle-label/)
   assert.match(inputSource, /Fast/)
   assert.match(inputSource, /className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center"/)
@@ -881,6 +883,11 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /chat-input-thinking-level-label-slot/)
   assert.match(inputSource, /chat-input-thinking-level-label-exit/)
   assert.match(inputSource, /chat-input-thinking-level-label-enter/)
+  assert.match(inputSource, /chat-input-thinking-level-label-current/)
+  assert.match(
+    inputSource,
+    /const isTransitioning = exiting !== null[\s\S]*className=\{isTransitioning[\s\S]*\?[\s\S]*'chat-input-thinking-level-label-enter'[\s\S]*:[\s\S]*'chat-input-thinking-level-label-current'/,
+  )
   assert.match(inputSource, /<RuntimeCycleLabel[\s\S]*value=\{selected\.id\}[\s\S]*label=\{selected\.label\}/)
   assert.doesNotMatch(inputSource, /const cycleLabelWidth/)
   assert.doesNotMatch(inputSource, /width: `\$\{cycleLabelWidth\}ch`/)
@@ -891,7 +898,7 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(streamingTokensCss, /@keyframes chat-input-thinking-level-label-enter/)
   assert.match(streamingTokensCss, /@keyframes chat-input-thinking-level-label-exit/)
   assert.match(streamingTokensCss, /@keyframes chat-input-speed-toggle-icon/)
-  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-icon/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-icon\[data-animate="true"\]/)
   assert.match(streamingTokensCss, /\.chat-input-speed-toggle-label/)
   assert.match(streamingTokensCss, /\.chat-input-speed-toggle-label\[data-visible="true"\]/)
   assert.match(streamingTokensCss, /animation: chat-input-speed-toggle-icon 160ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both/)
@@ -901,9 +908,13 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(streamingTokensCss, /opacity: 1/)
   assert.match(streamingTokensCss, /rotateX\(34deg\) translateY\(-85%\)/)
   assert.match(streamingTokensCss, /rotateX\(-34deg\) translateY\(85%\)/)
+  assert.match(
+    streamingTokensCss,
+    /\.chat-input-thinking-level-label-sizer,[\s\S]*\.chat-input-thinking-level-label-current,[\s\S]*\.chat-input-thinking-level-label-enter\s*\{[\s\S]*grid-area: 1 \/ 1/,
+  )
   assert.match(streamingTokensCss, /animation: chat-input-thinking-level-label-enter 185ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both/)
   assert.match(streamingTokensCss, /animation: chat-input-thinking-level-label-exit 185ms cubic-bezier\(0\.4, 0, 0\.2, 1\) both/)
-  assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-icon,[\s\S]*chat-input-thinking-level-label-enter,[\s\S]*chat-input-thinking-level-label-exit[\s\S]*animation: none/)
+  assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-icon\[data-animate="true"\],[\s\S]*chat-input-thinking-level-label-enter,[\s\S]*chat-input-thinking-level-label-exit[\s\S]*animation: none/)
   assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-label[\s\S]*transition: none/)
 
   assert.match(chatSurfaceSource, /modelGroupsForRuntimeModel\(runtime\.model, runtime\.provider\)/)

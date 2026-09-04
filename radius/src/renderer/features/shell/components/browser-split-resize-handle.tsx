@@ -1,7 +1,11 @@
 import * as React from 'react'
 
+import type { SplitResizeFocusedSide } from '@renderer/features/shell/lib/browser-split-resize'
+
 interface BrowserSplitResizeHandleProps {
   axis: 'horizontal' | 'vertical'
+  isDragging: boolean
+  focusedSide: SplitResizeFocusedSide
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void
 }
 
@@ -12,12 +16,16 @@ interface BrowserSplitResizeHandleProps {
  */
 export function BrowserSplitResizeHandle({
   axis,
+  isDragging,
+  focusedSide,
   onPointerDown,
 }: BrowserSplitResizeHandleProps) {
   return (
     <div
       className="browser-split-resize-handle"
       data-axis={axis}
+      data-dragging={isDragging ? 'true' : 'false'}
+      data-focused-side={focusedSide}
       aria-hidden="true"
       onPointerDown={onPointerDown}
     >

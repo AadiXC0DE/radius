@@ -293,6 +293,7 @@ function RuntimeCycleLabel({
     setCurrent({ value, label })
   }
   const exitingLabel = exiting?.label ?? null
+  const isTransitioning = exiting !== null
 
   React.useEffect(() => {
     if (!exiting) return undefined
@@ -316,7 +317,9 @@ function RuntimeCycleLabel({
       ) : null}
       <span
         key={`enter-${value}`}
-        className="chat-input-thinking-level-label-enter"
+        className={isTransitioning
+          ? 'chat-input-thinking-level-label-enter'
+          : 'chat-input-thinking-level-label-current'}
       >
         {label}
       </span>
@@ -550,9 +553,16 @@ function RuntimeSpeedToggle({
   const enabledOptions = options.filter((option) => !option.disabled)
   const fastOption = enabledOptions.find((option) => option.id === 'fast')
   const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id)
-  if (!fastOption || !standardOption) return null
+  const fastEnabled = Boolean(fastOption && value === fastOption.id)
+  const previousFastEnabledRef = React.useRef<boolean | null>(null)
+  const animateIcon = previousFastEnabledRef.current !== null
+    && previousFastEnabledRef.current !== fastEnabled
 
-  const fastEnabled = value === fastOption.id
+  React.useLayoutEffect(() => {
+    previousFastEnabledRef.current = fastEnabled
+  }, [fastEnabled])
+
+  if (!fastOption || !standardOption) return null
 
   return (
     <div className="group relative shrink-0">
@@ -576,6 +586,7 @@ function RuntimeSpeedToggle({
       >
         <span
           key={fastEnabled ? 'fast-on' : 'fast-off'}
+          data-animate={animateIcon ? 'true' : 'false'}
           className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center"
         >
           <Zap

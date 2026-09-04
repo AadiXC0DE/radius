@@ -1638,12 +1638,32 @@ function createInitialBrowserState(initialUrl: string): BrowserState {
 
 function restoredObservedStateForTab(
   tab: PersistedTabEntry,
-  webContentsId: number,
+  handle: WebContentsHandle,
   active: boolean,
   groupId = -1,
+  nativeState?: WebContentsObservedState,
 ): WebContentsObservedState {
   const activeHistoryIndex = tab.navigationHistory?.activeIndex
   const historyLength = tab.navigationHistory?.entries.length ?? 0
+  const browserTabId = typeof nativeState?.browserTabId === 'number'
+    ? nativeState.browserTabId
+    : browserTabIdForHandle(handle)
+  const typedHandle = handle as BrowserWebContentsHandle
+  let browserWindowId = typeof nativeState?.browserWindowId === 'number'
+    ? nativeState.browserWindowId
+    : typeof typedHandle.browserWindowId === 'number'
+      ? typedHandle.browserWindowId
+      : null
+  if (browserWindowId === null) {
+    try {
+      const identity = typedHandle.getBrowserIdentity?.()
+      browserWindowId = typeof identity?.browserWindowId === 'number'
+        ? identity.browserWindowId
+        : null
+    } catch {
+      browserWindowId = null
+    }
+  }
   return {
     url: tab.url,
     title: tab.title ?? '',
@@ -1661,9 +1681,9 @@ function restoredObservedStateForTab(
       activeHistoryIndex >= 0 &&
       activeHistoryIndex < historyLength - 1,
     devToolsOpened: false,
-    browserTabId: webContentsId,
-    browserWindowId: -1,
-    openerTabId: -1,
+    ...(browserTabId !== null ? { browserTabId } : {}),
+    ...(browserWindowId !== null ? { browserWindowId } : {}),
+    openerTabId: nativeState?.openerTabId ?? -1,
     pinned: tab.pinned === true,
     highlighted: active,
     groupId,
@@ -4685,6 +4705,8 @@ export function useContentViewRuntime(options: {
       : null
     const nativeWindowHandles = getCurrentWindowWebContentsHandles()
     if (nativeWindowHandles && nativeWindowHandles.length > 0) {
+      const initialNativeWindowSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(nativeWindowHandles[0])
+      const nativeStateById = new Map(initialNativeWindowSnapshot.states.map((state) => [state.id, state]))
       didAttemptRestoreRef.current = true
       const explicitActiveIndex = explicitSnapshot?.tabs.findIndex((tab) => tab.id === explicitSnapshot.activeTabId) ?? 0
       const normalizedExplicitActiveIndex = explicitActiveIndex >= 0 ? explicitActiveIndex : 0
@@ -4718,9 +4740,10 @@ export function useContentViewRuntime(options: {
             initialObservedState: tab
               ? restoredObservedStateForTab(
                   tab,
-                  handle.id,
+                  handle,
                   index === normalizedExplicitActiveIndex,
                   nativeGroupIdForHandle(handle),
+                  nativeStateById.get(handle.id),
                 )
               : undefined,
             seedFromNative: !tab,
@@ -4731,6 +4754,9 @@ export function useContentViewRuntime(options: {
           nativeWindowHandles,
         )
       })
+      if (explicitSnapshot?.tabs.length) {
+        warmRestoredTabFavicons(explicitSnapshot.tabs, nativeWindowHandles)
+      }
       const restoredIds = nativeWindowHandles.map((handle) => handle.id)
       const restoredChatEntries = restoredIds.map((tabId, index): RestoredTabSnapshotEntry => {
         const handle = nativeWindowHandles[index]
@@ -8442,9 +8468,10 @@ export function useContentViewRuntime(options: {
             initialObservedState: tab
               ? restoredObservedStateForTab(
                   tab,
-                  handle.id,
+                  handle,
                   index === restored.activeIndex,
                   nativeGroupIdForHandle(handle),
+                  restored.snapshot.states.find((state) => state.id === handle.id),
                 )
               : undefined,
             seedFromNative: false,

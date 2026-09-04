@@ -175,3 +175,17 @@ test('split-with-tab menu caps visible tab targets behind Show More', () => {
   assert.match(nativeSource, /NSUInteger visibleOpenTabCount = splitMenu[\s\S]*\? MIN\(entries\.count, kVisibleSplitTabs\)[\s\S]*: MIN\(entries\.count, kVisibleOpenTabs\);/)
   assert.match(nativeSource, /if \(entries\.count > visibleOpenTabCount\) \{[\s\S]*NSString\* showMoreTitle = splitMenu \? @"Show More" : @"Show All";[\s\S]*BuildTabSubmenuItem\(showMoreTitle, @"ellipsis", hiddenOpenTabs, helper,/)
 })
+
+test('tab search preserves chrome focus when keyboard selection switches tabs', () => {
+  const componentSource = source('src/renderer/features/tabs/components/tab-search-button.tsx')
+  const mainSource = source('src/main/features/tabs/tab-search.ts')
+
+  assert.match(
+    componentSource,
+    /selectTab: \(tabId\) => onSelectTab\(tabId, \{ focus: 'preserve' \}\)/,
+  )
+  assert.match(
+    mainSource,
+    /if \(intent\.action === 'select' && !sender\.isDestroyed\(\)\) \{\s*sender\.focus\(\)/,
+  )
+})

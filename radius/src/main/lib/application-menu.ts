@@ -45,6 +45,7 @@ type ApplicationMenuDeps = {
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
     populateNewUserEducationTabs: () => void
+    openFileViewerLab?: () => void
     unboxNux?: () => void
     replayNux?: (section: DevNuxReplaySection) => void
   }
@@ -355,6 +356,16 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             deps.dev?.populateNewUserEducationTabs()
           },
         },
+        ...(deps.dev?.openFileViewerLab
+          ? [
+              {
+                label: 'Open File Viewer Lab',
+                click: () => {
+                  deps.dev?.openFileViewerLab?.()
+                },
+              },
+            ]
+          : []),
         ...(deps.dev?.unboxNux
           ? [
               { type: 'separator' as const },

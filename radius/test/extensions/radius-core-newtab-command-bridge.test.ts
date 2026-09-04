@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { createNewtabCommandHandlers } from '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers'
+import { resolveInternalPageAlias } from '../../src/shared/internal-pages/urls'
+import { buildRadiusCoreExtensionSurfaceUrl } from '../../src/shared/radius-core-surfaces'
 
 const CONTENT_VIEW_INTERNAL_PAGE_CHANNEL = '__electron_contentview_internal_page__'
 
@@ -13,6 +15,7 @@ function createFakeCommandHost(options: {
 } = {}) {
   const listeners = new Map<string, Set<Listener>>()
   const openedUrls: unknown[] = []
+  const tabUrls: string[] = []
   const started: unknown[] = []
   const splitUrls: string[] = []
   const terminalCommandRunningEvents: unknown[] = []
@@ -47,6 +50,9 @@ function createFakeCommandHost(options: {
     },
     onOpenUrl: (url, options) => {
       openedUrls.push({ url, options })
+    },
+    onOpenUrlInTab: (url) => {
+      tabUrls.push(url)
     },
     onOpenUrlInSplit: (url) => {
       splitUrls.push(url)
@@ -92,6 +98,7 @@ function createFakeCommandHost(options: {
     activeWebContents,
     handlers,
     openedUrls,
+    tabUrls,
     splitUrls,
     started,
     terminalCommandRunningEvents,
@@ -390,6 +397,53 @@ test('newtab split-url accepts Radius Core extension internal-page envelopes', (
   assert.deepEqual(splitUrls, [
     'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
   ])
+})
+
+test('file viewer lab can dispatch only its three placement messages', () => {
+  const executableLabUrl = buildRadiusCoreExtensionSurfaceUrl('file-viewer-lab')
+  assert.ok(executableLabUrl)
+
+  for (const sourceUrl of ['radius://file-viewer-lab/', executableLabUrl]) {
+    const { handlers, openedUrls, splitUrls, started, tabUrls } = createFakeCommandHost({
+      activeWebContents: {
+        id: 42,
+        url: sourceUrl,
+        loadURL: () => {},
+        internalPages: {
+          refreshInfo: async () => undefined,
+          onMessage: () => () => {},
+        },
+      },
+    })
+    const viewerUrl = 'radius://files/?path=%2Frepo%2FREADME.md&workspacePath=%2Frepo'
+    const normalizedViewerUrl = resolveInternalPageAlias(viewerUrl)
+
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:open-url',
+      args: { url: viewerUrl },
+    }]), true)
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:open-url-in-tab',
+      args: { url: viewerUrl },
+    }]), true)
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:open-url-in-split',
+      args: { url: viewerUrl },
+    }]), true)
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:start-chat',
+      args: { prompt: 'must remain blocked' },
+    }]), false)
+
+    assert.deepEqual(openedUrls, [{ url: normalizedViewerUrl, options: { fullscreen: false } }])
+    assert.deepEqual(tabUrls, [normalizedViewerUrl])
+    assert.deepEqual(splitUrls, [normalizedViewerUrl])
+    assert.deepEqual(started, [])
+  }
 })
 
 test('terminal focus accepts Radius Core extension internal-page envelopes', () => {

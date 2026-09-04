@@ -16,6 +16,7 @@ import * as React from 'react'
 import type { Components } from 'react-markdown'
 
 import type { AgentPermissionDecisionId, AgentPlanProposal } from '@inspector/chat-core'
+import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { AssistantMarkdownFileLink } from '../markdown/assistantMarkdownComponents'
 
 import type { McpApprovalMode } from './Mcp'
@@ -128,6 +129,11 @@ export interface ToolHostContextValue {
   openMarkdownFileHref?: (href: string) => boolean
   /** Opens any chat link through the host's origin-aware tab router. */
   openLinkHref?: (href: string) => boolean
+  /** Renders a host-resolved favicon for browser activity. */
+  renderBrowserActivityIcon?: (args: {
+    target: BrowserToolTargetInfo
+    className?: string
+  }) => React.ReactNode
   /** Radius-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */

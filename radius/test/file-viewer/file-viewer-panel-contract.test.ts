@@ -7,6 +7,10 @@ const FILE_VIEWER_PANEL_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/file-viewer/components/file-viewer-panel.tsx'),
   'utf8',
 )
+const FILE_TREE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-tree.tsx'),
+  'utf8',
+)
 const MAIN_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 const FILE_PREVIEW_STREAM_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/files/file-preview-stream.ts'),
@@ -42,6 +46,12 @@ test('file viewer opens and scrolls the file tree for workspace file links', () 
   assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoView=\{selectedFileTreeScrollRequestKey !== null\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoViewRequestKey=\{selectedFileTreeScrollRequestKey\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedFileKey=\{selectedFileKey\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /commitFileViewerNavigation\(\{/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /setPayload: setActivePayload/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-navigation-warning=""/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /history\.pushState\(null, '', buildRadiusCoreFileViewerPageUrl/)
+  assert.match(FILE_TREE_SOURCE, /data-project-git-diff-file-tree-row=""/)
+  assert.match(FILE_TREE_SOURCE, /onClick=\{\(\) => onSelectFile\(node\.fileKey\)\}/)
 })
 
 test('file viewer header renders a breadcrumb path without size or file count detail', () => {
@@ -69,8 +79,8 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /settings\/editor-icons\/warp\.png/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /settings\/editor-icons\/xcode\.svg/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /settings\/editor-icons\/finder\.png/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /useProjectGitPreferredEditor/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /const preferredEditor = useProjectGitPreferredEditor\(\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /useProjectGitPreferredEditorPreference/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /const \{ preferredEditor, setPreferredEditor \} = useProjectGitPreferredEditorPreference\(\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /className="flex h-8 w-full items-center gap-2\.5 rounded-md/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /className="relative flex h-7 shrink-0 items-stretch/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="File options"/)
@@ -80,13 +90,19 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /navigator\.clipboard\.writeText\(filePath\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /navigator\.clipboard\.writeText\(response\.content\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /overflow: wordWrap \? 'wrap' as const : 'scroll' as const/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="Open file"/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label=\{`Open in \$\{preferredEditorLabel\}`\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<span>Open in \{preferredEditorLabel\}<\/span>/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /openFileWithApp\(preferredEditor\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /<FileViewerExternalAppIcon app=\{preferredEditor\} \/>/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="Choose app"/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /setPreferredEditor\(option\.id\)/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /openFileWithApp\(option\.id\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\.\.\.\(app \? \{ app \} : \{\}\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /Open in folder/)
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Refresh file"/)
+  assert.match(FILE_TREE_SOURCE, /className="relative z-10 shrink-0 px-2\.5 py-2"/)
+  assert.match(FILE_TREE_SOURCE, /group\/clear[^"\n]*z-20[^"\n]*text-neutral-500/)
+  assert.match(FILE_TREE_SOURCE, /top-\[calc\(100%\+7px\)\] z-50/)
 })
 
 test('file viewer sends supported rich files through bounded tokenized streams', () => {
@@ -117,6 +133,8 @@ test('file viewer sends supported rich files through bounded tokenized streams',
   )
   assert.match(FILE_VIEWER_PANEL_SOURCE, /isTextFileResponse\(response\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\{textResponse \? \([\s\S]*?Copy file contents/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /Loading file/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /const \[loading, setLoading\]/)
 })
 
 test('file preview scheme receives all privileges in the shared pre-ready registration', () => {

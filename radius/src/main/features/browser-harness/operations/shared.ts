@@ -51,6 +51,7 @@ export function normalizeAgentTabSnapshot(tab: AgentTabSnapshot) {
     webContentsId: identity.rendererWebContentsId ?? tab.webContentsId,
     title: tab.title,
     url: tab.url,
+    ...(tab.favicon ? { favicon: tab.favicon } : {}),
     current: tab.active,
     active: tab.active,
     agentSelected: tab.agentSelected === true,

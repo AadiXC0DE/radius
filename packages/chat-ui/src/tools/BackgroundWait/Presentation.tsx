@@ -11,7 +11,6 @@ export interface BackgroundWaitTaskEntry {
 export interface BackgroundWaitToolPresentationProps {
   label: string
   tasks: BackgroundWaitTaskEntry[]
-  hasError?: boolean
 }
 
 /**
@@ -23,7 +22,6 @@ export interface BackgroundWaitToolPresentationProps {
 export function BackgroundWaitToolPresentation({
   label,
   tasks,
-  hasError,
 }: BackgroundWaitToolPresentationProps) {
   const [expanded, setExpanded] = React.useState(false)
   const expandable = tasks.length > 0
@@ -31,7 +29,7 @@ export function BackgroundWaitToolPresentation({
   const summary = (
     <>
       <Claude size={14} className="size-3.5 shrink-0 text-current opacity-75" />
-      <span className={`min-w-0 max-w-[min(56rem,calc(100vw-10rem))] truncate text-sm leading-5${hasError ? ' text-red-600 dark:text-red-400' : ''}`}>
+      <span className="min-w-0 max-w-[min(56rem,calc(100vw-10rem))] truncate text-sm leading-5">
         {label}
       </span>
       {expandable && (

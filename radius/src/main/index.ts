@@ -763,6 +763,7 @@ import {
   isDevNativeDownloadsPreviewVisible,
   showDevNativeDownloadsPreview,
 } from '@main/features/downloads/dev-native-downloads-preview'
+import { prepareDevFileViewerLabFixtures } from '@main/features/files/dev-file-viewer-lab'
 import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
@@ -3541,6 +3542,20 @@ function populateNewUserEducationTabsFromDevMenu(): void {
   }
 }
 
+function openFileViewerLabFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+  if (!window) {
+    console.warn('[file-viewer-lab] no focused browser window')
+    return
+  }
+  try {
+    const fixtures = prepareDevFileViewerLabFixtures(app.getPath('userData'))
+    sendOpenUrlInTab(window, { url: fixtures.url })
+  } catch (error) {
+    console.warn('[file-viewer-lab] failed to prepare fixtures', error)
+  }
+}
+
 async function playStartupNativeNux(): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
@@ -3680,6 +3695,7 @@ function refreshApplicationMenu(): void {
         refreshApplicationMenu()
       },
       populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu,
+      openFileViewerLab: openFileViewerLabFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,
       replayNux: replayNuxFromDevMenu,
     },

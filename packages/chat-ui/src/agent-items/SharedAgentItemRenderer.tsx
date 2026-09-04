@@ -2,6 +2,7 @@ import * as React from 'react'
 import type { AgentEventItem } from '@inspector/chat-core'
 import { AlertCircle, Check, ChevronRight, Copy } from 'lucide-react'
 import {
+  getBrowserHarnessTargetFromPayload,
   getBrowserHarnessTranscriptTitle,
   isBrowserHarnessToolName,
   redactBrowserHarnessArgs,
@@ -24,6 +25,7 @@ import { WebFetchToolPresentation } from '../tools/WebFetch'
 import { WebSearchToolPresentation, type WebSearchResult } from '../tools/WebSearch'
 import { WriteToolPresentation } from '../tools/Write'
 import { SharedAssistantTextView } from './SharedAssistantTextView'
+import { BrowserActivityIcon } from './BrowserActivityIcon'
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
 import {
   bytesWrittenFromToolContent,
@@ -255,11 +257,13 @@ function SharedToolItemView({
     const displayArgs = redactBrowserHarnessArgs(toolName, args)
     const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined
     const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload)
+    const browserTarget = getBrowserHarnessTargetFromPayload(toolName, item.payload)
     return (
       <GenericToolPresentation
         label={transcriptTitle}
         status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'}
         activeLabel={transcriptTitle}
+        leading={<BrowserActivityIcon target={browserTarget} className="size-4 shrink-0" />}
         summary={{
           label: hasError || wasCancelled ? 'Failed' : 'Completed',
           detail: Object.keys(args).length > 0 ? Object.keys(args).join(', ') : undefined,

@@ -23,6 +23,8 @@ class BrowserHarnessService {
       assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
     }
     switch (payload.method) {
+      case 'browser_active_target':
+        return this.operations.activeTarget(context)
       case 'browser_observe':
         return this.operations.observeBrowser(context, input)
       case 'browser_state':

@@ -43,6 +43,7 @@ export type AgentTabSnapshot = {
   targetWebContentsId?: number | null
   title: string
   url: string
+  favicon?: string
   active: boolean
   agentSelected?: boolean
   ownership: AgentTabOwnership | null

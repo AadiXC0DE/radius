@@ -790,6 +790,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
   const settingsApi = {
     ...settings,
     getPreferences: settings.getSnapshot,
+    updatePreferences: (updates: Record<string, unknown>) =>
+      requestOne<Record<string, unknown>>(client, 'settings.updatePreferences', updates),
     onPreferencesUpdated: settings.subscribe,
   }
 
@@ -924,6 +926,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
   root.browserShell = {
     ...existingBrowserShell,
     getSettingsPreferences: existingBrowserShell.getSettingsPreferences ?? settingsApi.getPreferences,
+    updateSettingsPreferences: existingBrowserShell.updateSettingsPreferences ?? settingsApi.updatePreferences,
     onSettingsPreferencesUpdated: existingBrowserShell.onSettingsPreferencesUpdated ?? settingsApi.onPreferencesUpdated,
     onBrowserShortcut: existingBrowserShell.onBrowserShortcut ?? onBrowserShortcutFromContentViewPage,
     setKeybindingConflictPolicy: existingBrowserShell.setKeybindingConflictPolicy ?? (() => Promise.resolve()),

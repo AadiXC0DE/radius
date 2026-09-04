@@ -232,11 +232,11 @@ test('Radius core extension manifest declares stable identity and surface metada
   assert.match(RADIUS_CORE_EXTENSION_PUBLIC_KEY, /^MIIBIjANBgkqh/)
   assert.deepEqual(
     Object.keys(RADIUS_CORE_SURFACE_PATHS).sort(),
-    ['chat', 'diffs', 'files', 'newtab', 'project-settings', 'terminal'],
+    ['chat', 'diffs', 'file-viewer-lab', 'files', 'newtab', 'project-settings', 'terminal'],
   )
   assert.deepEqual(
     RADIUS_CORE_SURFACES.map((surface) => surface.sourcePage),
-    ['chat', 'newtab', 'terminal', 'diffs', 'files', 'project-settings'],
+    ['chat', 'newtab', 'terminal', 'diffs', 'files', 'file-viewer-lab', 'project-settings'],
   )
   assert.equal(manifest.schemaVersion, 1)
   assert.deepEqual(manifest.permissions, ['radius.chat', 'radius.terminal', 'radius.diffs', 'radius.files', 'radius.workspace'])
@@ -245,12 +245,14 @@ test('Radius core extension manifest declares stable identity and surface metada
   assert.deepEqual(manifest.surfaces.terminal.requiredPermissions, ['radius.terminal', 'radius.workspace'])
   assert.deepEqual(manifest.surfaces.diffs.requiredPermissions, ['radius.diffs', 'radius.workspace'])
   assert.deepEqual(manifest.surfaces.files.requiredPermissions, ['radius.files', 'radius.workspace'])
+  assert.deepEqual(manifest.surfaces['file-viewer-lab'].requiredPermissions, [])
   assert.deepEqual(manifest.surfaces['project-settings'].requiredPermissions, ['radius.workspace'])
   assert.equal(manifest.surfaces.chat.path, 'pages/chat/index.html')
   assert.equal(manifest.surfaces.newtab.path, 'pages/newtab/index.html')
   assert.equal(manifest.surfaces.terminal.path, 'pages/terminal/index.html')
   assert.equal(manifest.surfaces.diffs.path, 'pages/diffs/index.html')
   assert.equal(manifest.surfaces.files.path, 'pages/files/index.html')
+  assert.equal(manifest.surfaces['file-viewer-lab'].path, 'pages/file-viewer-lab/index.html')
   assert.equal(manifest.surfaces['project-settings'].path, 'pages/project-settings/index.html')
 
   assert.match(buildScriptSource, /src',\s*'shared',\s*'radius-core-surfaces',\s*'surfaces\.json'/)
@@ -429,6 +431,7 @@ test('Radius core surface registry includes first-party tab surfaces', () => {
   assert.equal(isRadiusCoreSurfaceName('terminal'), true)
   assert.equal(isRadiusCoreSurfaceName('diffs'), true)
   assert.equal(isRadiusCoreSurfaceName('files'), true)
+  assert.equal(isRadiusCoreSurfaceName('file-viewer-lab'), true)
   assert.equal(isRadiusCoreSurfaceName('project-settings'), true)
   assert.equal(isRadiusCoreSurfaceName('downloads'), false)
   assert.equal(
@@ -442,6 +445,12 @@ test('Radius core surface registry includes first-party tab surfaces', () => {
       query: { projectPath: '/repo/app', mode: 'branch' },
     }),
     'radius://diffs/?projectPath=%2Frepo%2Fapp&mode=branch',
+  )
+  assert.equal(
+    buildRadiusCoreSurfaceUrl('file-viewer-lab', {
+      query: { workspacePath: '/repo/app' },
+    }),
+    'radius://file-viewer-lab/?workspacePath=%2Frepo%2Fapp',
   )
   assert.equal(buildRadiusCoreExtensionSurfaceUrl('downloads'), null)
   assert.equal(buildRadiusCoreSurfaceUrl('downloads'), null)
@@ -645,6 +654,7 @@ test('Radius Core API paths are scoped to their first-party surface', () => {
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'debugLog.record', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'projectGit.onChanged', 'subscription'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'settings.getPreferences', 'request'), true)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'settings.updatePreferences', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'settings.onPreferencesUpdated', 'subscription'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'fs.read', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'fs.list', 'request'), false)
@@ -691,6 +701,9 @@ test('Radius Core API paths are scoped to their first-party surface', () => {
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'fs.list', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'projectGit.openFile', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'projectGit.status', 'request'), true)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'settings.getPreferences', 'request'), true)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'settings.updatePreferences', 'request'), true)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'settings.onPreferencesUpdated', 'subscription'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'terminal.start', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'credentials.getSuggestions', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('files', 'tabs.onChanged', 'subscription'), true)
@@ -702,6 +715,7 @@ test('Radius Core API paths are scoped to their first-party surface', () => {
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('project-settings', 'tabs.list', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('project-settings', 'projectGit.status', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('project-settings', 'settings.getPreferences', 'request'), true)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('project-settings', 'settings.updatePreferences', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('project-settings', 'settings.onPreferencesUpdated', 'subscription'), true)
 
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('diffs', 'downloads.list', 'request'), false)
@@ -848,6 +862,35 @@ test('Corona fs host paths delegate to the browser shell file APIs', async () =>
     )
     assert.deepEqual(readRequests, [{ path: '/repo/app/page.jsx', maxBytes: 128 }])
     assert.deepEqual(listRequests, [{ rootPath: '/repo', selectedPath: '/repo/app/page.jsx', maxFiles: 100 }])
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona settings update path delegates file viewer preferences to the browser shell', async () => {
+  const updates: unknown[] = []
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      updateSettingsPreferences: async (request: unknown) => {
+        updates.push(request)
+        return { preferredEditor: 'vscode' }
+      },
+    },
+  })
+  try {
+    assert.deepEqual(
+      await invokeRadiusCoreBrowserShellPath(
+        'settings.updatePreferences',
+        [{ preferredEditor: 'vscode' }],
+        {
+          surfaceName: 'files',
+          chatConversationId: null,
+          href: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Frepo%2Fapp%2Fpage.jsx',
+        },
+      ),
+      { preferredEditor: 'vscode' },
+    )
+    assert.deepEqual(updates, [{ preferredEditor: 'vscode' }])
   } finally {
     restoreWindow()
   }

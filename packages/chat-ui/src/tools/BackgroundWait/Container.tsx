@@ -28,19 +28,12 @@ export function extractBackgroundWaitPayload(payload: unknown): { tasks: Backgro
 
 export const BackgroundWaitTool: React.FC<{ item: ToolItem; payload: unknown; tasks: BackgroundWaitTaskEntry[] }> = ({
   item,
-  payload,
   tasks,
 }) => {
-  const result = payload && typeof payload === 'object'
-    ? (payload as { result?: unknown }).result
-    : undefined
-  const hasError = Boolean(result && typeof result === 'object' && 'error' in result)
-
   return (
     <BackgroundWaitToolPresentation
       label={item.label || 'Waiting on background work'}
       tasks={tasks}
-      hasError={hasError}
     />
   )
 }

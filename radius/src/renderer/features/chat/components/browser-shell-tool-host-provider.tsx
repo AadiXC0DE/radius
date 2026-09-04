@@ -10,11 +10,12 @@
  */
 
 import * as React from 'react'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, Globe } from 'lucide-react'
 
 // Subpath imports keep the renderer bundle scoped to the tools area; the
 // chat-ui root barrel is reserved for cross-cutting starter symbols.
 import { ToolHostProvider, type OpenInEditor, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
 import {
   buildRadiusCoreFileViewerPageUrl,
@@ -28,6 +29,11 @@ import {
 } from '@shared/chat/link-navigation'
 import { runtimeCatalogForProvider } from '../runtime/browser-shell-runtime-provider-data'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
+import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
+import {
+  faviconSourceForBrowserActivityTarget,
+  type BrowserActivityFaviconTab,
+} from './browser-activity-favicon'
 
 // Resolve screenshots filed to disk at ingestion back to bytes on demand. Stable
 // module-level object so the context value (and the hook reference Container
@@ -41,9 +47,75 @@ const BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS: ToolHostContextValue['inspector'] 
 // object is module state read lazily per call.
 const brandForProvider: NonNullable<ToolHostContextValue['brandForProvider']> = (provider) =>
   runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | undefined)?.brand
+const EMPTY_BROWSER_ACTIVITY_TABS: readonly BrowserActivityFaviconTab[] = []
+
+function BrowserActivityFavicon({
+  target,
+  tabs,
+  className,
+}: {
+  target: BrowserToolTargetInfo
+  tabs: readonly BrowserActivityFaviconTab[]
+  className?: string
+}) {
+  const rawFavicon = faviconSourceForBrowserActivityTarget(target, tabs)
+  const { faviconSrc, faviconFailed, handleFaviconError } = useRenderableFavicon(
+    rawFavicon,
+  )
+  // Opt-in diagnostics: set `globalThis.__radiusBrowserActivityFaviconDebug = true`
+  // in the chat page console (or the host) to trace how each row's favicon
+  // resolved. Internal pages are production Vite builds, so this cannot key
+  // off import.meta.env.DEV.
+  React.useEffect(() => {
+    if (!(globalThis as { __radiusBrowserActivityFaviconDebug?: boolean }).__radiusBrowserActivityFaviconDebug) return
+    console.info('[browser-activity-favicon]', JSON.stringify({
+      target,
+      tabs: tabs.map((tab) => ({
+        tabId: tab.tabId,
+        browserTabId: tab.browserTabId,
+        rendererWebContentsId: tab.rendererWebContentsId,
+        url: tab.url,
+        favicon: tab.favicon?.slice(0, 48),
+      })),
+      rawFavicon: rawFavicon?.slice(0, 96),
+      faviconSrc: faviconSrc?.slice(0, 32),
+      faviconFailed,
+      hasBridge: typeof window.browserShell?.resolveTabSwitcherFavicon === 'function',
+    }))
+  }, [faviconFailed, faviconSrc, rawFavicon, tabs, target])
+  if (!faviconSrc) {
+    if (!rawFavicon || faviconFailed) {
+      return (
+        <Globe
+          data-browser-activity-icon="fallback"
+          className={className}
+          strokeWidth={1.8}
+        />
+      )
+    }
+    return (
+      <span
+        aria-hidden="true"
+        data-browser-activity-icon="loading"
+        className={className}
+      />
+    )
+  }
+  return (
+    <img
+      src={faviconSrc}
+      alt=""
+      aria-hidden="true"
+      className={`${className ?? ''} rounded-[2px]`}
+      style={{ opacity: 1 }}
+      onError={handleFaviconError}
+    />
+  )
+}
 
 interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
+  browserTabs?: readonly BrowserActivityFaviconTab[]
   workspacePath?: string
   onPlanReply?: ToolHostContextValue['onPlanReply']
   onOpenLink?: (target: ChatLinkNavigationTarget) => void | Promise<unknown>
@@ -52,11 +124,17 @@ interface BrowserShellToolHostProviderProps {
 
 export function BrowserShellToolHostProvider({
   isStreaming,
+  browserTabs = EMPTY_BROWSER_ACTIVITY_TABS,
   workspacePath,
   onPlanReply,
   onOpenLink,
   children,
 }: BrowserShellToolHostProviderProps) {
+  const renderBrowserActivityIcon = React.useCallback<
+    NonNullable<ToolHostContextValue['renderBrowserActivityIcon']>
+  >(({ target, className }) => (
+    <BrowserActivityFavicon target={target} tabs={browserTabs} className={className} />
+  ), [browserTabs])
   const onPermissionReply = React.useCallback<
     NonNullable<ToolHostContextValue['onPermissionReply']>
   >((payload) => {
@@ -171,6 +249,7 @@ export function BrowserShellToolHostProvider({
       fileLinkFromMarkdownHref,
       openMarkdownFileHref,
       openLinkHref,
+      renderBrowserActivityIcon,
       onPermissionReply,
       onPlanReply,
       inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,
@@ -184,6 +263,7 @@ export function BrowserShellToolHostProvider({
       normalizeMarkdownHref,
       onPlanReply,
       openInEditor,
+      renderBrowserActivityIcon,
       renderOpenInEditor,
       workspacePath,
     ],

@@ -184,6 +184,11 @@ export function getBrowserHarnessTranscriptTitle(toolName, status, payload) {
     const targetLabel = getBrowserHarnessTargetLabel(toolName, payload);
     const normalized = normalizeBrowserHarnessToolName(toolName);
     const active = status === 'started' || status === 'streaming';
+    if (normalized === 'browser_run') {
+        const modelTitle = browserRunTitleFromPayload(payload);
+        if (modelTitle)
+            return modelTitle;
+    }
     if (targetLabel && normalized === 'browser_run') {
         if (active)
             return `Interacting with ${targetLabel}`;
@@ -218,6 +223,14 @@ export function getBrowserHarnessTranscriptTitle(toolName, status, payload) {
         return metadata.failedTitle;
     return metadata.completedTitle;
 }
+function browserRunTitleFromPayload(payload) {
+    const record = pickRecord(payload);
+    const args = pickRecord(record?.args);
+    const title = stringValue(args?.title).replace(/\s+/g, ' ').trim();
+    if (!title)
+        return '';
+    return title.length <= 80 ? title : `${title.slice(0, 79)}…`;
+}
 export function getBrowserHarnessToolInfo(toolName, args, result) {
     if (!isBrowserHarnessToolName(toolName))
         return undefined;
@@ -231,7 +244,16 @@ export function getBrowserHarnessToolInfo(toolName, args, result) {
     };
 }
 export function getBrowserHarnessTarget(toolName, args, result) {
-    return targetFromResult(result) ?? targetFromArgs(toolName, args);
+    const argsTarget = targetFromArgs(toolName, args);
+    const resultTarget = targetFromResult(result);
+    if (!argsTarget)
+        return resultTarget;
+    if (!resultTarget)
+        return argsTarget;
+    return targetFromRecords([
+        argsTarget,
+        resultTarget,
+    ]);
 }
 export function getBrowserHarnessTargetFromPayload(toolName, payload) {
     const record = pickRecord(payload);
@@ -272,7 +294,17 @@ function targetFromArgs(toolName, args) {
         return explicitTarget;
     const normalized = normalizeBrowserHarnessToolName(toolName);
     const url = typeof args.url === 'string' ? args.url : undefined;
-    if ((normalized === 'browser_navigate' || normalized === 'browser_claim_tab') && url) {
+    if (normalized === 'browser_claim_tab') {
+        const target = targetFromRecord({
+            tabId: args.tabId,
+            browserTabId: args.browserTabId,
+            targetId: args.targetId,
+            url,
+        });
+        if (target)
+            return target;
+    }
+    if (normalized === 'browser_navigate' && url) {
         return targetFromUrl(url);
     }
     return undefined;
@@ -281,18 +313,19 @@ function targetFromResult(result) {
     const details = extractBrowserHarnessDetails(result);
     if (!details)
         return undefined;
-    const directTarget = targetFromRecord(pickRecord(details.tab) ??
-        pickRecord(details.target) ??
-        pickRecord(details.claimed));
+    const observation = pickRecord(details.observation);
+    const directTarget = targetFromRecords([
+        pickRecord(details.claimed),
+        pickRecord(details.currentBrowserTab),
+        pickRecord(details.tab),
+        pickRecord(details.target),
+        observation,
+        pickRecord(observation?.tab),
+        pickRecord(observation?.dom),
+        pickRecord(details.dom),
+    ]);
     if (directTarget)
         return directTarget;
-    const observation = pickRecord(details.observation);
-    const observationTarget = targetFromRecord(pickRecord(observation?.tab)) ??
-        targetFromRecord(observation) ??
-        targetFromRecord(pickRecord(observation?.dom)) ??
-        targetFromRecord(pickRecord(details.dom));
-    if (observationTarget)
-        return observationTarget;
     const opened = Array.isArray(details.opened) ? details.opened : undefined;
     const firstOpened = targetFromRecord(pickRecord(opened?.[0]));
     if (firstOpened)
@@ -304,26 +337,57 @@ function targetFromResult(result) {
         return firstChanged;
     return undefined;
 }
+const BROWSER_TARGET_RECORD_KEYS = [
+    'tabId',
+    'id',
+    'webContentsId',
+    'targetId',
+    'browserTabId',
+    'url',
+    'title',
+    'favicon',
+    'host',
+    'label',
+];
+function targetFromRecords(records) {
+    const merged = {};
+    for (const record of records) {
+        if (!record)
+            continue;
+        for (const key of BROWSER_TARGET_RECORD_KEYS) {
+            const value = record[key];
+            if (value === undefined || value === '')
+                continue;
+            merged[key] = value;
+        }
+    }
+    return targetFromRecord(merged);
+}
 function targetFromRecord(record) {
     if (!record)
         return undefined;
-    const url = stringValue(record.url);
-    const title = stringValue(record.title);
-    const host = stringValue(record.host) || hostFromUrl(url);
-    const label = stringValue(record.label) || targetLabelFromUrl(url, title, host);
-    if (!url && !title && !host && !label)
-        return undefined;
+    const tabId = stringValue(record.tabId);
     const id = numberValue(record.id);
     const webContentsId = numberValue(record.webContentsId);
     const targetId = stringValue(record.targetId);
     const browserTabId = browserTabIdValue(record.browserTabId);
+    const url = stringValue(record.url);
+    const title = stringValue(record.title);
+    const favicon = stringValue(record.favicon);
+    const host = stringValue(record.host) || hostFromUrl(url);
+    const label = stringValue(record.label) || targetLabelFromUrl(url, title, host);
+    if (!tabId && id === undefined && webContentsId === undefined && !targetId && browserTabId === undefined && !url && !title && !host && !label) {
+        return undefined;
+    }
     return {
+        ...(tabId ? { tabId } : {}),
         ...(id !== undefined ? { id } : {}),
         ...(webContentsId !== undefined ? { webContentsId } : {}),
         ...(targetId ? { targetId } : {}),
         ...(browserTabId !== undefined ? { browserTabId } : {}),
         ...(url ? { url } : {}),
         ...(title ? { title } : {}),
+        ...(favicon ? { favicon } : {}),
         ...(host ? { host } : {}),
         ...(label ? { label } : {}),
     };
@@ -566,6 +630,8 @@ function numberValue(value) {
 function browserTabIdValue(value) {
     if (value === null)
         return null;
+    if (typeof value === 'number' && Number.isFinite(value))
+        return String(value);
     const id = stringValue(value);
     return id || undefined;
 }

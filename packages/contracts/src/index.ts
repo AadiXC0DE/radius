@@ -142,6 +142,10 @@ export interface DOMElementContext {
 
 export interface BrowserTabContext {
   tabId: string
+  /** Fork-native browser tab identity; distinct from the renderer tab handle. */
+  browserTabId?: string
+  /** Main-process WebContents identity when the renderer can resolve it. */
+  rendererWebContentsId?: number
   title: string
   url: string
   favicon?: string

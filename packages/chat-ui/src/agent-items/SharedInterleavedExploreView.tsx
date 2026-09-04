@@ -26,10 +26,12 @@ import {
 import {
   buildBrowserHarnessPayloadView as browserHarnessPayloadView,
   getBrowserHarnessDetailLabel,
+  getBrowserHarnessTargetFromPayload,
   getBrowserHarnessTargetLabel,
   getBrowserHarnessTranscriptTitle,
   isBrowserHarnessToolName,
   stringifyBrowserHarnessJson,
+  type BrowserToolTargetInfo,
 } from '@inspector/chat-core/agent/browser-harness'
 
 import { getSearchDetailLabel } from './exploreEventModel'
@@ -40,6 +42,7 @@ import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUt
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
+import { BrowserActivityIcon } from './BrowserActivityIcon'
 import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext'
 
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
@@ -248,6 +251,25 @@ function pathFromTool(item: ToolItem): string {
   return shellArgPath(success) || shellArgPath(args) || ''
 }
 
+function webFetchTargetLabel(item: ToolItem, fallbackLabel: string): string {
+  const { args, success } = extractPayload(item)
+  const rawUrl = [success.final_url, success.finalUrl, success.url, args.url]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    ?.trim()
+
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl)
+      const pathname = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/$/, '')
+      return `${parsed.hostname}${pathname}`
+    } catch {
+      return rawUrl
+    }
+  }
+
+  return stripToolLabelPrefix(fallbackLabel, /^(?:fetching|fetched)\s+/i) || 'page'
+}
+
 function fileChangeDetail(item: ToolItem): WorkDetail {
   const { args, projectPath, success, streamingOutput } = extractPayload(item)
   const change = describeFileChange({ args, projectPath, success, streamingOutput })
@@ -303,7 +325,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     return {
       key: item.key,
       verb: isFetch ? 'fetched' : 'searched',
-      label: isFetch ? label : getSearchDetailLabel(item, label, 'web'),
+      label: isFetch ? webFetchTargetLabel(item, label) : getSearchDetailLabel(item, label, 'web'),
       tool: item,
     }
   }
@@ -369,6 +391,40 @@ function isBrowserHarnessDetail(detail: WorkDetail): boolean {
   return Boolean(detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase()))
 }
 
+function browserTargetIdentity(target: BrowserToolTargetInfo): string | undefined {
+  const tabId = target.tabId?.trim()
+  if (tabId) return `tab:${tabId}`
+  if (target.browserTabId != null) return `browser-tab:${target.browserTabId}`
+  if (target.targetId) return `target:${target.targetId}`
+  if (target.webContentsId != null) return `web-contents:${target.webContentsId}`
+  if (target.id != null) return `id:${target.id}`
+  if (target.url) return `url:${target.url}`
+  return undefined
+}
+
+function uniqueBrowserActivityTarget(model: WorkModel): BrowserToolTargetInfo | undefined {
+  const targets = model.details.flatMap((detail) => {
+    if (!isBrowserHarnessDetail(detail) || !detail.tool) return []
+    const target = getBrowserHarnessTargetFromPayload(detail.tool.toolName, detail.tool.payload)
+    return target ? [target] : []
+  })
+  if (targets.length === 0) return undefined
+  if (targets.length === 1) return targets[0]
+
+  const targetsByIdentity = new Map<string, BrowserToolTargetInfo>()
+  for (const target of targets) {
+    const identity = browserTargetIdentity(target)
+    if (!identity) return undefined
+    targetsByIdentity.set(identity, {
+      ...targetsByIdentity.get(identity),
+      ...target,
+    })
+  }
+
+  if (targetsByIdentity.size !== 1) return undefined
+  return targetsByIdentity.values().next().value
+}
+
 function buildWorkModel(items: InterleavedItem[]): WorkModel {
   const tools = items.filter((item): item is ToolItem => item.kind === 'tool' && isToolVisible(item))
   const details: WorkDetail[] = []
@@ -409,6 +465,15 @@ function pushSummaryPart(parts: string[], verb: WorkVerb, count: number, noun: s
 function pushBrowserSummaryPart(parts: string[], details: WorkDetail[], active = false) {
   const count = details.length
   if (count <= 0) return
+  if (count === 1 && details[0]?.tool) {
+    const tool = details[0].tool
+    parts.push(getBrowserHarnessTranscriptTitle(
+      tool.toolName,
+      active ? 'started' : tool.status,
+      tool.payload,
+    ))
+    return
+  }
   const targets = uniqueNonEmpty(details.map((detail) => (
     detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : ''
   )))
@@ -917,6 +982,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
     [detail.label, tool],
   )
   const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active)
+  const target = tool ? getBrowserHarnessTargetFromPayload(tool.toolName, tool.payload) : undefined
   const statusText = active
     ? 'Running'
     : payload.hasError
@@ -945,6 +1011,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
           setOpen((prev) => !prev)
         }}
       >
+        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75" />
         <span
           className="min-w-0 truncate"
           style={active ? shimmerTextStyles : undefined}
@@ -1085,6 +1152,9 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
   const hasFileChanges = model.counts.created + model.counts.edited + model.counts.deleted > 0
   const hasRunningFileChanges = model.counts.runningCreated + model.counts.runningEdited + model.counts.runningDeleted > 0
   if (hasFileChanges || hasRunningFileChanges) return PencilLine
+
+  const hasFetches = model.counts.fetched + model.counts.runningFetched > 0
+  if (hasFetches) return Globe
 
   const hasSearches = model.counts.searches + model.counts.runningSearches > 0
   if (hasSearches) {
@@ -1308,6 +1378,10 @@ export function SharedInterleavedExploreView({
 
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
   const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
+  const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail))
+  const browserActivityTarget = isBrowserActivity
+    ? uniqueBrowserActivityTarget(workModel)
+    : undefined
   const hasDetailRows = workModel.details.length > 0
   const directCommandShellDetail = getDirectCommandShellDetail(workModel)
   const directFileChangeDetail = getDirectFileChangeDetail(workModel)
@@ -1405,7 +1479,11 @@ export function SharedInterleavedExploreView({
   )
   const summaryContent = (
     <>
-      <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+      {isBrowserActivity ? (
+        <BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75" />
+      ) : (
+        <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+      )}
       <span
         data-streaming-style-part="interleaved-header"
         className={clsx(
@@ -1489,6 +1567,7 @@ export const __sharedInterleavedExploreViewTest = {
   activityIconForDetail,
   activityIconForWorkModel,
   generateWorkSummary,
+  detailTitle,
   expandedFileChangeTitle,
   getDirectCommandShellDetail,
   getDirectFileChangeDetail,

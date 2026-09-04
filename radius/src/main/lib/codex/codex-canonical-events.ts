@@ -4,6 +4,7 @@ import {
   type ToolKind,
   type ToolMetadata,
 } from '@inspector/chat-core'
+import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
 
@@ -40,6 +41,12 @@ type CodexNotification = CodexJsonRpcMessage & {
 
 type CodexMcpToolInfo = { serverId: string; toolName: string }
 type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
+
+const DYNAMIC_TOOLS_USING_SELECTED_BROWSER_TARGET = new Set([
+  'browser_observe',
+  'browser_run',
+  'figma_copy_svg',
+])
 
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
 const CODEX_CITATION_START = '\uE200cite\uE202'
@@ -212,6 +219,74 @@ function recordField(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+function browserTargetField(value: unknown): BrowserToolTargetInfo | undefined {
+  const record = recordField(value)
+  if (!record) return undefined
+  const target: BrowserToolTargetInfo = {}
+  if (typeof record.tabId === 'string' && record.tabId) target.tabId = record.tabId
+  if (typeof record.id === 'number') target.id = record.id
+  if (typeof record.webContentsId === 'number') target.webContentsId = record.webContentsId
+  if (typeof record.targetId === 'string' && record.targetId) target.targetId = record.targetId
+  if (typeof record.browserTabId === 'string' || record.browserTabId === null) {
+    target.browserTabId = record.browserTabId
+  } else if (typeof record.browserTabId === 'number' && Number.isFinite(record.browserTabId)) {
+    target.browserTabId = String(record.browserTabId)
+  }
+  for (const key of ['url', 'title', 'favicon', 'host', 'label'] as const) {
+    if (typeof record[key] === 'string' && record[key]) target[key] = record[key]
+  }
+  return Object.keys(target).length > 0 ? target : undefined
+}
+
+function mergedBrowserTargetFields(...values: unknown[]): BrowserToolTargetInfo | undefined {
+  const merged = values.reduce<BrowserToolTargetInfo>((target, value) => ({
+    ...target,
+    ...browserTargetField(value),
+  }), {})
+  return Object.keys(merged).length > 0 ? merged : undefined
+}
+
+function browserTargetFromDynamicToolDetails(value: unknown): BrowserToolTargetInfo | undefined {
+  const details = recordField(value)
+  if (!details) return undefined
+  const directTarget = mergedBrowserTargetFields(details.claimed, details.target, details.tab)
+  if (directTarget) return directTarget
+
+  const observation = recordField(details.observation)
+  const observationTarget = browserTargetField(observation?.tab)
+    ?? browserTargetField(observation)
+    ?? browserTargetField(observation?.dom)
+    ?? browserTargetField(details.dom)
+  if (observationTarget) return observationTarget
+
+  const opened = Array.isArray(details.opened) ? details.opened : []
+  const openedTarget = browserTargetField(opened[0])
+  if (openedTarget) return openedTarget
+
+  const targetDelta = recordField(details.targetDelta)
+  const changed = Array.isArray(targetDelta?.changed) ? targetDelta.changed : []
+  return browserTargetField(changed[0])
+}
+
+function browserTargetFromDynamicToolArgs(
+  toolName: string,
+  args: Record<string, unknown>,
+): BrowserToolTargetInfo | undefined {
+  const explicitTarget = browserTargetField(args.browserTarget) ?? browserTargetField(args.target)
+  if (explicitTarget) return explicitTarget
+  const normalizedToolName = toolName.toLowerCase()
+  const url = typeof args.url === 'string' && args.url ? args.url : undefined
+  if (normalizedToolName === 'browser_claim_tab') {
+    return browserTargetField({
+      tabId: args.tabId,
+      browserTabId: args.browserTabId,
+      targetId: args.targetId,
+      url,
+    })
+  }
+  return url && normalizedToolName === 'browser_navigate' ? { url } : undefined
 }
 
 function cleanedString(value: unknown): string | null {
@@ -606,11 +681,25 @@ export class CodexCanonicalEventNormalizer {
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
   private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
   private readonly activeFileToolIdByTurnId = new Map<string, string>()
+  private readonly dynamicToolDetailsByItemId = new Map<string, unknown>()
+  private dynamicBrowserTarget: BrowserToolTargetInfo | undefined
 
   constructor(
     private readonly runId: string,
     private readonly requestId = runId,
-  ) {}
+    initialBrowserTarget?: BrowserToolTargetInfo,
+  ) {
+    this.dynamicBrowserTarget = initialBrowserTarget
+  }
+
+  recordDynamicToolResult(itemId: string, details: unknown): void {
+    if (!itemId || details === undefined) return
+    this.dynamicToolDetailsByItemId.set(itemId, details)
+    const browserTarget = browserTargetFromDynamicToolDetails(details)
+    if (browserTarget) {
+      this.dynamicBrowserTarget = browserTarget
+    }
+  }
 
   private planProposal(toolId: string): AgentPlanProposal {
     return {
@@ -1275,15 +1364,32 @@ export class CodexCanonicalEventNormalizer {
       .map((entry) => stringField(recordField(entry)?.text))
       .filter(Boolean)
       .join('\n')
+    const itemArgs = recordField(rawItem.arguments) ?? {}
+    const explicitBrowserTarget = browserTargetFromDynamicToolArgs(toolName, itemArgs)
+    if (!isCompleted && explicitBrowserTarget) {
+      this.dynamicBrowserTarget = explicitBrowserTarget
+    }
+    const inheritedBrowserTarget = !isCompleted
+      && !explicitBrowserTarget
+      && DYNAMIC_TOOLS_USING_SELECTED_BROWSER_TARGET.has(toolName.toLowerCase())
+      ? this.dynamicBrowserTarget
+      : undefined
+    const eventBrowserTarget = explicitBrowserTarget ?? inheritedBrowserTarget
+    const capturedDetails = item.id ? this.dynamicToolDetailsByItemId.get(item.id) : undefined
+    if (isCompleted && item.id) this.dynamicToolDetailsByItemId.delete(item.id)
     return [toolEvent({
       kind: isCompleted ? 'tool.completed' : 'tool.started',
       status: isFailed ? 'failed' : isCompleted ? 'completed' : 'running',
       toolId: item.id ?? `codex-dynamic-tool-${Date.now()}`,
       toolName,
       label: toolName,
-      args: recordField(rawItem.arguments) ?? {},
+      args: eventBrowserTarget
+        ? { ...itemArgs, browserTarget: eventBrowserTarget }
+        : itemArgs,
       result: isCompleted
-        ? (isFailed ? { error: outputText || 'Tool call failed.' } : { success: { output: outputText } })
+        ? (isFailed
+            ? { error: outputText || 'Tool call failed.' }
+            : { success: { output: outputText, ...(capturedDetails !== undefined ? { details: capturedDetails } : {}) } })
         : undefined,
       tool: genericCodexToolMetadata(toolName),
       raw,

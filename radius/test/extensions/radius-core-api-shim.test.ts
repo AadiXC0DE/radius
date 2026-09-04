@@ -268,6 +268,30 @@ test('Corona runtime live state is backed by host surface snapshots', async () =
   }
 })
 
+test('Corona shim exposes settings updates through browserShell', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const browserShell = installedShimWindow().browserShell as {
+      updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
+    }
+
+    const updatePromise = browserShell.updateSettingsPreferences({ preferredEditor: 'vscode' })
+    const request = await findApiRequest(page, 'settings.updatePreferences')
+    assert.deepEqual(request.args, [{ preferredEditor: 'vscode' }])
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, {
+      requestId: request.requestId,
+      success: true,
+      result: { preferredEditor: 'vscode' },
+    })
+
+    assert.deepEqual(await updatePromise, { preferredEditor: 'vscode' })
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('Corona credentials exposes suggestion, choice, and fill requests without password material', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)

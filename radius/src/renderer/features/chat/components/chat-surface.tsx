@@ -157,6 +157,7 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
+import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
 import { ChatTextSelectionToolbar } from './chat-text-selection-toolbar'
@@ -519,6 +520,7 @@ export function ChatSurfaceCore({
   return (
     <BrowserShellToolHostProvider
       isStreaming={controller.toolHost.isStreaming}
+      browserTabs={controller.toolHost.browserTabs}
       workspacePath={controller.toolHost.workspacePath}
       onPlanReply={controller.toolHost.onPlanReply}
       onOpenLink={controller.toolHost.onOpenLink}
@@ -583,6 +585,7 @@ export interface ChatSurfaceController {
   inputContent: React.ReactNode
   toolHost: {
     isStreaming: boolean
+    browserTabs?: readonly BrowserActivityFaviconTab[]
     workspacePath?: string
     onPlanReply?: ToolHostContextValue['onPlanReply']
     onOpenLink?: (target: ChatLinkNavigationTarget) => void | Promise<unknown>
@@ -1516,6 +1519,7 @@ function ShellChatSurfaceControllerHost({
             ),
         toolHost: {
           isStreaming,
+          browserTabs: host.browserTabs,
           workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,
           onPlanReply: handlePlanReply,
           onOpenLink: handleOpenLink,

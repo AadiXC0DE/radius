@@ -100,6 +100,7 @@ import {
   publishProjectGitLiveStatus,
   subscribeProjectGitLiveStatus,
 } from '@renderer/features/project-git/state/project-git-live-status'
+import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
@@ -640,6 +641,10 @@ function resolveReadyChatIdForActiveTab(
 function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserTabContext {
   return {
     tabId: String(tab.tabId),
+    ...(tab.browserTabId !== undefined ? { browserTabId: String(tab.browserTabId) } : {}),
+    ...(tab.rendererWebContentsId !== undefined && tab.rendererWebContentsId !== null
+      ? { rendererWebContentsId: tab.rendererWebContentsId }
+      : {}),
     title: tab.title || 'Untitled',
     url: tab.url || '',
     ...(tab.favicon ? { favicon: tab.favicon } : {}),
@@ -903,6 +908,13 @@ export function installChatCommandBridge(
     const project = buildProjectSnapshot(context, extras)
     bindProjectGitLiveStatus(project.projectPath)
     const git = buildGitSnapshot(project.projectPath)
+    debugProjectGitBranchSync('chat-host:snapshot-built', {
+      browserTabId: selected?.browserTabId ?? activeTab?.tabId ?? null,
+      chatId,
+      projectPath: project.projectPath,
+      currentBranch: git.currentBranch,
+      gitStatus: git.status,
+    })
     if (chatId) {
       // Chat tab detail cards show stable workspace context. Tool activity is
       // already visible in the conversation, while the checked-out branch is
@@ -985,6 +997,12 @@ export function installChatCommandBridge(
       : basePayload
     const snapshotSignature = computeChatSnapshotSignature(signaturePayload)
     if (chatId && lastSnapshotSignatureByConversationId.get(chatId) === snapshotSignature) {
+      debugProjectGitBranchSync('chat-host:snapshot-skipped-unchanged', {
+        browserTabId: activeTab?.tabId ?? null,
+        chatId,
+        projectPath: project.projectPath,
+        currentBranch: git.currentBranch,
+      })
       logChatSendDebug('chat-bridge:snapshot-skip-unchanged', {
         browserTabId: activeTab?.tabId ?? -1,
         webContentsId: wc.id,
@@ -1024,6 +1042,12 @@ export function installChatCommandBridge(
     setRadiusCoreSurfaceChatConversationScope(wc, chatId)
     wc.internalPages?.postMessage?.('chat:snapshot', payload)
     wc.internalPages?.send?.('chat:snapshot', payload)
+    debugProjectGitBranchSync('chat-host:snapshot-sent', {
+      browserTabId: activeTab?.tabId ?? null,
+      chatId,
+      projectPath: project.projectPath,
+      currentBranch: git.currentBranch,
+    })
   }
 
   const refreshProjectGitSurfaceState = (
@@ -2480,7 +2504,22 @@ export function installChatCommandBridge(
     if (!selected || !context) return
     const activeTab = getTab()
     const extras = getDeps().getBrowserTabExtras(selected.browserTabId ?? activeTab?.tabId ?? -1)
-    if (buildProjectSnapshot(context, extras).projectPath !== projectPath) return
+    const resolvedProjectPath = buildProjectSnapshot(context, extras).projectPath
+    debugProjectGitBranchSync('chat-host:surface-status-changed', {
+      eventProjectPath: projectPath,
+      resolvedProjectPath,
+      contextProjectPath: context.identity.projectPath ?? null,
+      extrasProjectPath: extras?.projectPath ?? null,
+      selectedBrowserTabId: selected.browserTabId ?? null,
+      activeBrowserTabId: activeTab?.tabId ?? null,
+      chatId: selected.conversation.id,
+      matchesActiveProject: resolvedProjectPath === projectPath,
+    })
+    if (resolvedProjectPath !== projectPath) return
+    debugProjectGitBranchSync('chat-host:surface-status-send-snapshot', {
+      projectPath,
+      chatId: selected.conversation.id,
+    })
     sendChatSnapshot(
       selected.conversation.id,
       true,

@@ -139,6 +139,342 @@ describe('SharedInterleavedExploreView', () => {
     expect(shellPanel()).toBeNull()
   })
 
+  it('uses the host favicon override for browser activity without changing other tool icons', async () => {
+    const browserTool = commandTool({
+      callId: 'browser-1',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { title: 'Read assignment requirements', code: 'return document.title' },
+        result: {
+          success: {
+            details: {
+              tab: {
+                url: 'https://canvas.example.edu/courses/1',
+                title: 'Assignment',
+                favicon: 'https://canvas.example.edu/favicon.ico',
+              },
+            },
+          },
+        },
+      },
+    })
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span data-testid="browser-favicon" data-favicon={target.favicon} />
+    ))
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([browserTool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Read assignment requirements')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-favicon'))
+      .toBe('https://canvas.example.edu/favicon.ico')
+    expect(renderBrowserActivityIcon).toHaveBeenCalled()
+  })
+
+  it('keeps the restored-tab favicon selected while claim and browser_run are streaming', async () => {
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span
+        data-testid="browser-favicon"
+        data-browser-tab-id={target.browserTabId}
+        data-favicon={target.favicon}
+      />
+    ))
+    const renderActiveTool = async (tool: ToolItem) => {
+      await act(async () => {
+        root.render(
+          <ToolHostProvider
+            value={{
+              isGlobalStreaming: true,
+              pendingMcpToolCalls: [],
+              approvalMode: 'run_everything',
+              renderBrowserActivityIcon,
+            }}
+          >
+            <SharedInterleavedExploreView
+              item={activeExploreItem(tool)}
+              isStreaming
+            />
+          </ToolHostProvider>,
+        )
+      })
+    }
+
+    await renderActiveTool(commandTool({
+      callId: 'claim-restored-x',
+      toolName: 'browser_claim_tab',
+      label: 'Claiming browser tab',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { browserTabId: 2 },
+      },
+    }))
+
+    expect(container.textContent).toContain('Claiming browser tab')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-browser-tab-id'))
+      .toBe('2')
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).toBeNull()
+
+    await renderActiveTool(commandTool({
+      callId: 'run-restored-x',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: {
+          title: 'Inspect today’s X feed',
+          code: 'return tab.url()',
+          browserTarget: {
+            browserTabId: '2',
+            url: 'https://x.com/',
+            favicon: 'data:image/png;base64,x-favicon',
+          },
+        },
+      },
+    }))
+
+    expect(container.textContent).toContain('Inspect today’s X feed')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-favicon'))
+      .toBe('data:image/png;base64,x-favicon')
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).toBeNull()
+  })
+
+  it('keeps the unique browser target favicon when a targetless browser_tabs detail trails the group', async () => {
+    const xFavicon = 'data:image/png;base64,x-favicon'
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span
+        data-testid="browser-favicon"
+        data-tab-id={target.tabId}
+        data-favicon={target.favicon}
+      />
+    ))
+    const browserTool = (overrides: Partial<ToolItem>): ToolItem => commandTool({
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      ...overrides,
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([
+              browserTool({
+                key: 'claim-x',
+                callId: 'claim-x',
+                toolName: 'browser_claim_tab',
+                label: 'Claiming browser tab',
+                payload: {
+                  args: {
+                    browserTabId: '4',
+                    browserTarget: {
+                      tabId: '4',
+                      url: 'https://x.com/',
+                    },
+                  },
+                },
+              }),
+              browserTool({
+                key: 'run-x',
+                callId: 'run-x',
+                toolName: 'browser_run',
+                label: 'Using the browser',
+                payload: {
+                  args: {
+                    title: 'Inspect X',
+                    code: 'return tab.url()',
+                    browserTarget: {
+                      tabId: '4',
+                      url: 'https://x.com/',
+                      favicon: xFavicon,
+                    },
+                  },
+                },
+              }),
+              browserTool({
+                key: 'list-tabs',
+                callId: 'list-tabs',
+                toolName: 'browser_tabs',
+                label: 'Listing browser tabs',
+                payload: {
+                  args: {},
+                  result: { success: { details: { tabs: [] } } },
+                },
+              }),
+            ])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-tab-id'))
+      .toBe('4')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-favicon'))
+      .toBe(xFavicon)
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).toBeNull()
+  })
+
+  it('keeps the generic summary icon when a browser group contains multiple renderer tabs', async () => {
+    const renderBrowserActivityIcon = vi.fn(() => <span data-testid="browser-favicon" />)
+    const browserRun = (tabId: string, url: string): ToolItem => commandTool({
+      key: `run-${tabId}`,
+      callId: `run-${tabId}`,
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: {
+          title: `Inspect ${url}`,
+          code: 'return tab.url()',
+          browserTarget: {
+            tabId,
+            url,
+            favicon: `data:image/png;base64,${tabId}`,
+          },
+        },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([
+              browserRun('4', 'https://x.com/'),
+              browserRun('5', 'https://www.reddit.com/'),
+            ])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(renderBrowserActivityIcon).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
+  })
+
+  it('falls back to the globe icon when browser target metadata is unavailable', async () => {
+    const browserTool = commandTool({
+      callId: 'browser-no-target',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { title: 'Inspect current page', code: 'return document.title' },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={activeExploreItem(browserTool)}
+          isStreaming
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
+    expect(container.textContent).toContain('Inspect current page')
+  })
+
+  it('keeps the globe for generic browser activity without target metadata', async () => {
+    const browserTool = commandTool({
+      callId: 'browser-loading-target',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { title: 'Inspect current page', code: 'return document.title' },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: true,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon: () => null,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={activeExploreItem(browserTool)}
+            isStreaming
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-browser-activity-icon="loading"]')).toBeNull()
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
+  })
+
   it('keeps active shell-backed search panels collapsed by default too', async () => {
     await act(async () => {
       root.render(

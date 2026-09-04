@@ -89,6 +89,11 @@
     "openUrlInTabPage": [
       "newtab:open-url-in-tab"
     ],
+    "fileViewerLabPage": [
+      "newtab:open-url",
+      "newtab:open-url-in-tab",
+      "newtab:open-url-in-split"
+    ],
     "terminalHost": [
       "terminal:focus",
       "terminal:new-tab",
@@ -244,6 +249,9 @@
       ],
       "settings": [
         "settings.getPreferences"
+      ],
+      "settingsMutate": [
+        "settings.updatePreferences"
       ],
       "skills": [
         "skills.load",
@@ -484,14 +492,27 @@
         "windowsMutate",
         "windowsRead",
         "fs",
-        "projectGit"
+        "projectGit",
+        "settings",
+        "settingsMutate"
       ],
       "subscriptionGroups": [
         "runtime",
         "permissions",
         "tabs",
-        "windows"
+        "windows",
+        "settings"
       ]
+    },
+    "file-viewer-lab": {
+      "pageChannelGroups": [
+        "fileViewerLabPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost"
+      ],
+      "requestGroups": [],
+      "subscriptionGroups": []
     },
     "project-settings": {
       "pageChannelGroups": [
