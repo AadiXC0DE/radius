@@ -80,7 +80,6 @@ type UseWorktreeDialogsResult = {
     source: WorktreeCreationSource,
     options?: CreateWorktreeOptions,
   ) => void
-  creatingWorktreeRootPath: string | null
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   /** Reserved for renderer-owned dialogs that still need provider-root placement. */
   worktreeDialogs: React.ReactNode
@@ -102,7 +101,6 @@ export function useWorktreeDialogs({
   tabExtrasById,
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
   const worktreeDialogPendingRef = React.useRef(false)
-  const [creatingWorktreeRootPath, setCreatingWorktreeRootPath] = React.useState<string | null>(null)
 
   const createWorktreeFromProjectSource = React.useCallback((
     source: WorktreeCreationSource,
@@ -110,9 +108,12 @@ export function useWorktreeDialogs({
   ) => {
     const sourceProjectPath = normalizeProjectRootPath(source.rootPath)
     if (!sourceProjectPath) return
-    if (worktreeDialogPendingRef.current) return
-    worktreeDialogPendingRef.current = true
-    setCreatingWorktreeRootPath(sourceProjectPath)
+    const promptForName = options?.promptForName !== false
+    // Only serialize flows that own a native modal. Automatic creation from
+    // the section plus button or keyboard shortcut has no dialog and each
+    // request owns its own lifecycle, so it must remain concurrent.
+    if (promptForName && worktreeDialogPendingRef.current) return
+    if (promptForName) worktreeDialogPendingRef.current = true
 
     const baseLabel = source.label?.trim() || projectLabelForRootPath(sourceProjectPath)
     void (async () => {
@@ -156,7 +157,6 @@ export function useWorktreeDialogs({
             .filter((projectPath): projectPath is string => Boolean(projectPath)),
         ]))
 
-        const promptForName = options?.promptForName !== false
         let defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
         const response = promptForName
           ? await window.browserShell.worktrees.createWithDialog({
@@ -232,8 +232,7 @@ export function useWorktreeDialogs({
         console.warn('[worktrees] failed to create worktree:', error)
       } finally {
         stopListeningForPreparedWorktree()
-        worktreeDialogPendingRef.current = false
-        setCreatingWorktreeRootPath(null)
+        if (promptForName) worktreeDialogPendingRef.current = false
       }
     })()
   }, [onWorktreeCreationFailed, onWorktreeReady, openWorkspaceTab, tabExtrasById])
@@ -287,7 +286,6 @@ export function useWorktreeDialogs({
   return {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   }

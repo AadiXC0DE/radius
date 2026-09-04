@@ -1099,7 +1099,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     getWebContentsById,
@@ -4535,7 +4534,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
                 dragHandlers={pinnedGroupRowDragHandlers}
                 hoverInsertionState={null}
                 hoverPhantomSlotHeight={hoverPhantomSlotHeight}
-                creatingWorktreeRootPath={creatingWorktreeRootPath}
                 onCreateWorktreeInSection={createWorktreeFromProjectSection}
                 onShowSectionMenu={showProjectSectionMenu}
                 onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
@@ -4561,7 +4559,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
               dragHandlers={pinnedGroupRowDragHandlers}
               hoverInsertionState={null}
               hoverPhantomSlotHeight={hoverPhantomSlotHeight}
-              creatingWorktreeRootPath={creatingWorktreeRootPath}
               onCreateWorktreeInSection={createWorktreeFromProjectSection}
               onShowSectionMenu={showProjectSectionMenu}
               onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
@@ -4584,7 +4581,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
             dragHandlers={sidebarRowDragHandlers}
             hoverInsertionState={hoverInsertionState}
             hoverPhantomSlotHeight={hoverPhantomSlotHeight}
-            creatingWorktreeRootPath={creatingWorktreeRootPath}
             onCreateWorktreeInSection={createWorktreeFromProjectSection}
             onShowSectionMenu={showProjectSectionMenu}
             onToggleSectionCollapsed={toggleSidebarSectionCollapsed}

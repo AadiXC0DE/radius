@@ -1130,7 +1130,6 @@ interface TabsContextProps {
     rootPath: string
     title?: string | null
   }) => void
-  creatingWorktreeRootPath: string | null
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   setTabTitleOverride: (tabId: number, title: string | null | undefined) => boolean
   renameTabGroup: (groupId: string, name: string) => void
@@ -1278,7 +1277,6 @@ type TabsBarContextProps = Pick<
   | 'duplicateTab'
   | 'createWorktreeFromProjectGroup'
   | 'createWorktreeFromProjectSection'
-  | 'creatingWorktreeRootPath'
   | 'deleteWorktreeFromProjectGroup'
   | 'setTabTitleOverride'
   | 'renameTabGroup'
@@ -1312,7 +1310,6 @@ type TabsBarContextStateProps = Pick<
   | 'tabSlots'
   | 'activeTabId'
   | 'activeCellId'
-  | 'creatingWorktreeRootPath'
   | 'popoverPreviewTabId'
   | 'tabSwitcherHighlightedTabId'
 >
@@ -2259,7 +2256,6 @@ export function TabsContextProvider({
   const {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   } = useWorktreeDialogs({
@@ -2846,7 +2842,6 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     setTabTitleOverride,
     renameTabGroup,
@@ -2910,7 +2905,6 @@ export function TabsContextProvider({
     attachProjectToBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     detachProjectFromBrowserTabAndGroup,
     setTabTitleOverride,
@@ -3275,12 +3269,10 @@ export function TabsContextProvider({
     tabSlots: stableTabSlots,
     activeTabId,
     activeCellId: runtime.activeCellId,
-    creatingWorktreeRootPath,
     popoverPreviewTabId,
     tabSwitcherHighlightedTabId,
   }), [
     activeTabId,
-    creatingWorktreeRootPath,
     popoverPreviewTabId,
     projectsById,
     runtime.activeCellId,

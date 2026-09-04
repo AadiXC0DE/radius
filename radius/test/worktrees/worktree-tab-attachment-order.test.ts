@@ -90,6 +90,10 @@ test('optimistic worktree groups expose creating, ready, and failed lifecycle st
   assert.match(tabsContextSource, /workspaceGroupLabelForStatus\(workspace\.label, 'failed'\)/)
   assert.match(tabsContextSource, /runtime\.renameTabGroup\(result\.groupId, workspaceLabelForTabDescriptor\(workspace\)\)/)
   assert.match(worktreeDialogsSource, /settlePreparedWorkspaceFailure\(response\)/)
+  assert.match(worktreeDialogsSource, /if \(promptForName && worktreeDialogPendingRef\.current\) return/)
+  assert.match(worktreeDialogsSource, /if \(promptForName\) worktreeDialogPendingRef\.current = true/)
+  assert.match(worktreeDialogsSource, /if \(promptForName\) worktreeDialogPendingRef\.current = false/)
+  assert.doesNotMatch(worktreeDialogsSource, /setCreatingWorktreeRootPath/)
   assert.match(tabsContextSource, /failure\.errorType === 'cancelled'/)
   assert.equal(
     [...tabsContextSource.matchAll(/if \(!runtime\.getWebContentsById\(result\.tabId\)\) return/g)].length,

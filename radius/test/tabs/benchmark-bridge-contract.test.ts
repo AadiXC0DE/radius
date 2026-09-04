@@ -587,7 +587,7 @@ test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.doesNotMatch(tabsSidebarSource, /useTabs\(\)/)
   assert.match(tabsSidebarSource, /export const TabsSidebar = memo\(TabsSidebarComponent\)/)
   assert.match(tabsContextSource, /createWorktreeFromProjectSection: \(\.\.\.args\) => currentActions\(\)\.createWorktreeFromProjectSection/)
-  assert.match(tabsContextSource, /const tabsBarState = useMemo[\s\S]*projectsById,[\s\S]*creatingWorktreeRootPath,[\s\S]*tabSwitcherHighlightedTabId/)
+  assert.match(tabsContextSource, /const tabsBarState = useMemo[\s\S]*projectsById,[\s\S]*tabSwitcherHighlightedTabId/)
   assert.match(tabsContextSource, /\.\.\.tabsBarState,[\s\S]*\.\.\.tabsBarActions/)
   assert.doesNotMatch(tabsContextSource, /deferredTabsBarState/)
   assert.match(tabHoverCardActionsSource, /useTabsBar\(\)/)

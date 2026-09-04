@@ -1207,6 +1207,16 @@ export async function createRadiusWorktree(
   if (!gitRoot) {
     return { success: false, error: 'Source project is not a Git repository.', errorType: 'not-git-repository' }
   }
+  // Creation requests can overlap. Re-check after the first asynchronous
+  // boundary so two requests that chose the same default label cannot both
+  // pass validation before either has published its prepared record.
+  if (readWorktreesMetadata().some((record) => worktreeLabelKey(record.label) === labelKey)) {
+    return {
+      success: false,
+      error: `A worktree named “${label}” already exists. Choose a different name.`,
+      errorType: 'duplicate-label',
+    }
+  }
   const projectRelativePath = relativePathInsideGitRoot(gitRoot, sourceProjectRealPath)
   if (projectRelativePath === null) {
     return { success: false, error: 'Source project folder was not found.', errorType: 'invalid-source' }

@@ -252,6 +252,65 @@ test('worktree nicknames must be unique (case-insensitive) across worktrees', as
   })
 })
 
+test('concurrent worktree creation reserves duplicate nicknames before preparing', async () => {
+  await withRadiusHome('concurrent-duplicate-label', async () => {
+    const repoPath = createRepo('concurrent-duplicate-label')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      const responses = await Promise.all([
+        createRadiusWorktree({
+          sourceProjectPath: repoPath,
+          label: 'Parallel Feature',
+          startingState: 'head',
+        }),
+        createRadiusWorktree({
+          sourceProjectPath: repoPath,
+          label: ' parallel   feature ',
+          startingState: 'head',
+        }),
+      ])
+
+      const successful = responses.filter((response) => response.success)
+      const duplicates = responses.filter((response) => !response.success && response.errorType === 'duplicate-label')
+      assert.equal(successful.length, 1)
+      assert.equal(duplicates.length, 1)
+      assert.equal(listRadiusWorktrees().worktrees.length, 1)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('concurrent worktree creation allows distinct nicknames', async () => {
+  await withRadiusHome('concurrent-distinct-labels', async () => {
+    const repoPath = createRepo('concurrent-distinct-labels')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      const responses = await Promise.all([
+        createRadiusWorktree({
+          sourceProjectPath: repoPath,
+          label: 'Parallel One',
+          startingState: 'head',
+        }),
+        createRadiusWorktree({
+          sourceProjectPath: repoPath,
+          label: 'Parallel Two',
+          startingState: 'head',
+        }),
+      ])
+
+      assert.equal(responses.every((response) => response.success), true)
+      assert.equal(listRadiusWorktrees().worktrees.length, 2)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
 test('rename updates a Radius-managed worktree label without moving the worktree path', async () => {
   await withRadiusHome('rename-label', async () => {
     const repoPath = createRepo('rename-label')

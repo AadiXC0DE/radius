@@ -1,4 +1,4 @@
-import { ChevronRight, Loader2, MoreHorizontal, Plus } from 'lucide-react'
+import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react'
 import {
   type MouseEvent as ReactMouseEvent,
   type Ref,
@@ -9,7 +9,6 @@ import type { SidebarGroupSectionModel } from '@renderer/features/tabs/lib/sideb
 
 type TabsSidebarSectionHeaderRowProps = {
   active: boolean
-  creatingWorktree?: boolean
   rowRef?: Ref<HTMLLIElement>
   section: SidebarGroupSectionModel
   onCreateWorktree: (section: SidebarGroupSectionModel) => void
@@ -19,7 +18,6 @@ type TabsSidebarSectionHeaderRowProps = {
 
 export function TabsSidebarSectionHeaderRow({
   active,
-  creatingWorktree = false,
   rowRef,
   section,
   onCreateWorktree,
@@ -66,33 +64,20 @@ export function TabsSidebarSectionHeaderRow({
         <Tooltip
           title="New worktree"
           shortcutId="worktrees.new"
-          disabled={creatingWorktree}
         >
           <button
             type="button"
             className="tabs-sidebar__section-header-add"
-            aria-busy={creatingWorktree ? true : undefined}
-            aria-label={creatingWorktree ? `Creating worktree in ${section.title}` : `New worktree in ${section.title}`}
-            disabled={creatingWorktree}
+            aria-label={`New worktree in ${section.title}`}
             onPointerDown={(event) => {
               event.stopPropagation()
             }}
             onClick={(event) => {
               event.stopPropagation()
-              if (creatingWorktree) return
               onCreateWorktree(section)
             }}
           >
-            {creatingWorktree ? (
-              <Loader2
-                className="tabs-sidebar__section-header-spinner"
-                size={15}
-                strokeWidth={2.3}
-                aria-hidden="true"
-              />
-            ) : (
-              <Plus size={15} strokeWidth={2.3} />
-            )}
+            <Plus size={15} strokeWidth={2.3} />
           </button>
         </Tooltip>
       </div>
