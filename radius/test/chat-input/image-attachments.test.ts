@@ -363,7 +363,7 @@ test('typed chat sends are not disabled by image attachment cache state', async 
   assert.doesNotMatch(attachmentSource, /await storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
   assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
   assert.match(chatSurfaceSource, /sendDisabled: false/)
-  assert.match(newtabSource, /disabled=\{!hasTyped\}/)
+  assert.match(newtabSource, /disabled=\{!hasTyped \|\| isWorktreeUnavailable\}/)
   assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
 })
 
