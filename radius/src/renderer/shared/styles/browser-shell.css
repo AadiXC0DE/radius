@@ -9867,83 +9867,9 @@ diffs-container {
   box-shadow: none;
 }
 
-.newtab-composer-shell[data-worktree-status='creating'] {
-  border-color: color-mix(in srgb, var(--newtab-accent) 24%, var(--newtab-card-border));
-}
-
-.newtab-worktree-lifecycle {
-  display: flex;
-  min-height: 104px;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 22px 28px;
-  color: var(--newtab-fg);
-  text-align: left;
-}
-
-.newtab-worktree-lifecycle-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--newtab-accent);
-}
-
-.newtab-composer-shell[data-worktree-status='creating'] .newtab-worktree-lifecycle-icon svg {
-  animation: newtabWorktreeSpin 900ms linear infinite;
-}
-
-.newtab-composer-shell[data-worktree-status='failed'] .newtab-worktree-lifecycle-icon {
-  color: var(--newtab-danger-fg, #dc2626);
-}
-
-.newtab-worktree-lifecycle-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.newtab-worktree-lifecycle-copy strong {
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.newtab-worktree-lifecycle-copy > span {
-  color: var(--newtab-fg-muted);
-  font-size: 12px;
-  font-weight: 300;
-  line-height: 1.4;
-}
-
-.newtab-worktree-lifecycle-action {
-  align-self: flex-start;
-  margin-top: 7px;
-  border: 0;
-  border-radius: 6px;
-  padding: 5px 9px;
-  background: color-mix(in srgb, var(--newtab-fg) 8%, transparent);
-  color: var(--newtab-fg);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-}
-
-.newtab-worktree-lifecycle-action:hover {
-  background: color-mix(in srgb, var(--newtab-fg) 13%, transparent);
-}
-
-@keyframes newtabWorktreeSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .newtab-composer-shell[data-worktree-status='creating'] .newtab-worktree-lifecycle-icon svg {
+  .browser-shell-chat-branch-trigger-spinner,
+  .newtab-branch-control-spinner {
     animation: none;
   }
 }
@@ -10561,6 +10487,31 @@ diffs-container {
   line-height: 1.35;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.newtab-worktree-error {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 0 12px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.newtab-worktree-error strong {
+  font-weight: 500;
+}
+
+.browser-shell-chat-branch-trigger[data-worktree-status='failed']:disabled,
+.newtab-branch-control[data-worktree-status='failed']:disabled {
+  cursor: not-allowed;
 }
 
 .newtab-branch-modal-backdrop {

@@ -67,6 +67,14 @@ test('optimistic worktree groups expose creating, ready, and failed lifecycle st
     resolve(repoRoot, 'src/renderer/internal-pages/chat/main.tsx'),
     'utf8',
   )
+  const newtabPageSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/internal-pages/newtab/NewTab.tsx'),
+    'utf8',
+  )
+  const chatBranchDropdownSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/chat/components/chat-branch-dropdown.tsx'),
+    'utf8',
+  )
   const chatBridgeSource = readFileSync(
     resolve(repoRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
     'utf8',
@@ -84,8 +92,17 @@ test('optimistic worktree groups expose creating, ready, and failed lifecycle st
   assert.match(worktreeDialogsSource, /settlePreparedWorkspaceFailure\(response\)/)
   assert.match(tabsContextSource, /failure\.errorType === 'cancelled'/)
   assert.match(chatPageSource, /const isWorktreeUnavailable = isWorktreeCreating \|\| isWorktreeFailed/)
-  assert.match(chatPageSource, /const showBranchControl = hasAttachedProject && !isWorktreeUnavailable/)
-  assert.match(chatPageSource, /<WorktreeLifecycleState/)
+  assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
+  assert.match(chatPageSource, /isBranchControlLoading/)
+  assert.match(chatPageSource, /newtab-worktree-error/)
+  assert.doesNotMatch(chatPageSource, /<WorktreeLifecycleState/)
+  assert.match(newtabPageSource, /<TipTapEditor/)
+  assert.match(newtabPageSource, /disabled={!hasTyped \|\| isWorktreeUnavailable}/)
+  assert.match(newtabPageSource, /Preparing worktree…/)
+  assert.match(newtabPageSource, /newtab-worktree-error/)
+  assert.doesNotMatch(newtabPageSource, /<WorktreeLifecycleState/)
+  assert.match(chatBranchDropdownSource, /lifecycleStatus === 'loading'/)
+  assert.match(chatBranchDropdownSource, /data-worktree-status={lifecycleStatus}/)
   assert.match(chatBridgeSource, /worktreeStatus: extras\?\.worktreeStatus \?\? null/)
   assert.match(chatBridgeSource, /extras\?\.worktreeStatus \?\? ''/)
   assert.match(newtabBridgeSource, /const worktreeError = activeTabExtras\?\.worktreeError \?\? null/)

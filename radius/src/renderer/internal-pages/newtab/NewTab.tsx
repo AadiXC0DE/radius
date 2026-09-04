@@ -6,6 +6,7 @@ import {
   FileText,
   GitBranch,
   Hand,
+  LoaderCircle,
   Plus,
   ShieldCheck,
   ShieldOff,
@@ -123,7 +124,6 @@ import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
-import { WorktreeLifecycleState } from '../shared/worktree-lifecycle-state'
 
 const DEFAULT_BROWSER_PROMPT_DEBUG_LOGS =
   import.meta.env.VITE_DEFAULT_BROWSER_PROMPT_DEBUG_LOGS === '1'
@@ -617,7 +617,9 @@ export default function NewTab() {
     isCommitModalOpen,
     isCommitting,
     commitError,
+    hasResolvedBranchStatus,
     currentBranch,
+    isSwitchingBranch,
     isCreatingBranch,
     setNewBranchName,
     handleProjectBranchesUpdated,
@@ -684,7 +686,20 @@ export default function NewTab() {
   const newtabTerminalId = tab.browserTabId !== null
     ? `newtab-terminal-tab-${tab.browserTabId}`
     : fallbackTerminalId
-  const showBranchControl = hasAttachedProject && Boolean(currentBranch)
+  const showBranchControl = hasAttachedProject
+  const isBranchControlLoading = isWorktreeCreating || (
+    !isWorktreeFailed && !branchError && !hasResolvedBranchStatus
+  )
+  const branchTriggerLabel = pendingBranchName
+    ? `Switching to ${pendingBranchName}…`
+    : isWorktreeCreating
+      ? 'Preparing worktree…'
+      : isWorktreeFailed
+        ? 'Branch unavailable'
+        : branchError
+          ? 'Branch unavailable'
+          : currentBranch ?? 'Loading branch…'
+  const isBranchControlDisabled = isWorktreeUnavailable || isBranchControlLoading || isSwitchingBranch
 
   React.useEffect(() => {
     const workspaceId = projectAttachment.workspaceId?.trim()
@@ -1129,22 +1144,12 @@ export default function NewTab() {
             <div
               className="newtab-composer-shell"
               data-newtab-file-drop-active={isFileDragOver ? 'true' : undefined}
-              data-worktree-status={isWorktreeUnavailable ? worktreeStatus : undefined}
               onDragEnter={handleFileDragEnter}
               onDragOver={handleFileDragOver}
               onDragLeave={handleFileDragLeave}
               onDrop={handleFileDrop}
             >
-              {isWorktreeUnavailable ? (
-                <WorktreeLifecycleState
-                  error={worktreeError}
-                  label={projectTriggerLabel}
-                  onClose={() => post('newtab:close-browser-tab', {})}
-                  status={isWorktreeCreating ? 'creating' : 'failed'}
-                />
-              ) : (
-                <>
-                  {hasAttachedFiles ? (
+              {hasAttachedFiles ? (
                 <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
                   {attachedFiles.map((attachment) => (
                     attachment.previewUrl ? (
@@ -1167,127 +1172,125 @@ export default function NewTab() {
                     )
                   ))}
                 </div>
+              ) : null}
+
+              <div className="newtab-input-row">
+                <div className="newtab-tiptap-wrap">
+                  <TipTapEditor
+                    extensions={editorExtensions}
+                    value={query}
+                    onChange={setQuery}
+                    onFocus={cancelTerminalFocus}
+                    onKeyDown={handleEditorKeyDown}
+                    onBlur={handleEditorBlur}
+                    onOpenLink={handleOpenComposerLink}
+                    onEditorReady={(editor) => {
+                      inputRef.current = editor as NewtabEditorHandle
+                      focusInput()
+                    }}
+                    placeholder={NEWTAB_INPUT_PLACEHOLDER}
+                    className="newtab-input newtab-tiptap-editor"
+                  />
+                </div>
+              </div>
+
+              <div className="newtab-input-controls">
+                <div className="newtab-input-controls-left">
+                  <button
+                    type="button"
+                    className="newtab-icon-button newtab-context-button"
+                    onClick={handleFileAttachClick}
+                    aria-label={hasAttachedFiles ? 'Add more files' : 'Add context'}
+                  >
+                    <Plus size={17} strokeWidth={1.8} />
+                  </button>
+
+                  <NewtabMenuAnchor
+                    isOpen={activeMenu === 'permissions'}
+                    options={PERMISSION_OPTIONS}
+                    selectedValue={effectivePermissionLabel}
+                    menuId="permissions"
+                    portalOwnerId={portalOwnerId}
+                    getOptionIcon={renderPermissionOptionIcon}
+                    onSelect={selectPermission}
+                  >
+                    <button
+                      type="button"
+                      className="newtab-control-pill newtab-permission-pill"
+                      onClick={() => toggleMenu('permissions')}
+                      aria-expanded={activeMenu === 'permissions'}
+                    >
+                      {renderPermissionOptionIcon(effectivePermissionLabel)}
+                      <span className="newtab-control-label">{effectivePermissionLabel}</span>
+                      <ChevronDown size={14} strokeWidth={1.8} />
+                    </button>
+                  </NewtabMenuAnchor>
+                </div>
+
+                <div className="newtab-input-controls-right">
+                  {effectiveModeLabel === 'Plan' ? (
+                    <PlanModeToggle
+                      active
+                      disabled={!isPlanModeAvailable}
+                      className="newtab-plan-toggle-pill"
+                      onToggle={togglePlanMode}
+                    />
                   ) : null}
 
-                  <div className="newtab-input-row">
-                    <div className="newtab-tiptap-wrap">
-                      <TipTapEditor
-                        extensions={editorExtensions}
-                        value={query}
-                        onChange={setQuery}
-                        onFocus={cancelTerminalFocus}
-                        onKeyDown={handleEditorKeyDown}
-                        onBlur={handleEditorBlur}
-                        onOpenLink={handleOpenComposerLink}
-                        onEditorReady={(editor) => {
-                          inputRef.current = editor as NewtabEditorHandle
-                          focusInput()
-                        }}
-                        placeholder={NEWTAB_INPUT_PLACEHOLDER}
-                        className="newtab-input newtab-tiptap-editor"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="newtab-input-controls">
-                    <div className="newtab-input-controls-left">
+                  <NewtabModelMenu
+                    isOpen={activeMenu === 'model'}
+                    modelOption={effectiveModelOption}
+                    primaryModelOptions={primaryModelOptions}
+                    otherModelOptions={otherModelOptions}
+                    fastModelOptions={fastModelOptions}
+                    intelligenceLevel={effectiveIntelligenceLevel}
+                    intelligenceOptions={intelligenceOptions}
+                    showIntelligence={showIntelligence}
+                    speed={effectiveSpeed}
+                    speedOptions={speedOptions}
+                    showSpeed={showSpeed}
+                    onSelectModel={selectModel}
+                    onSelectIntelligence={selectIntelligence}
+                    onSelectSpeed={selectSpeed}
+                    focusRequest={modelMenuFocusRequest}
+                  >
+                    <Tooltip title="Select model" shortcut="⌃⇧M" placement="above">
                       <button
                         type="button"
-                        className="newtab-icon-button newtab-context-button"
-                        onClick={handleFileAttachClick}
-                        aria-label={hasAttachedFiles ? 'Add more files' : 'Add context'}
+                        className="newtab-model-pill newtab-model-selector-pill"
+                        onClick={() => toggleMenu('model')}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== ' ') return
+                          event.preventDefault()
+                          openModelMenuForKeyboard()
+                        }}
+                        aria-expanded={activeMenu === 'model'}
+                        aria-keyshortcuts="Control+Shift+M"
                       >
-                        <Plus size={17} strokeWidth={1.8} />
+                        {selectedModelSupportsFastMode ? (
+                          <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                        ) : (
+                          <Cpu size={15} strokeWidth={2} />
+                        )}
+                        <span>{modelTriggerLabel}</span>
+                        {showIntelligenceTriggerLabel ? (
+                          <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                        ) : null}
+                        <ChevronDown size={14} strokeWidth={1.8} />
                       </button>
+                    </Tooltip>
+                  </NewtabModelMenu>
 
-                      <NewtabMenuAnchor
-                        isOpen={activeMenu === 'permissions'}
-                        options={PERMISSION_OPTIONS}
-                        selectedValue={effectivePermissionLabel}
-                        menuId="permissions"
-                        portalOwnerId={portalOwnerId}
-                        getOptionIcon={renderPermissionOptionIcon}
-                        onSelect={selectPermission}
-                      >
-                        <button
-                          type="button"
-                          className="newtab-control-pill newtab-permission-pill"
-                          onClick={() => toggleMenu('permissions')}
-                          aria-expanded={activeMenu === 'permissions'}
-                        >
-                          {renderPermissionOptionIcon(effectivePermissionLabel)}
-                          <span className="newtab-control-label">{effectivePermissionLabel}</span>
-                          <ChevronDown size={14} strokeWidth={1.8} />
-                        </button>
-                      </NewtabMenuAnchor>
-                    </div>
-
-                    <div className="newtab-input-controls-right">
-                      {effectiveModeLabel === 'Plan' ? (
-                        <PlanModeToggle
-                          active
-                          disabled={!isPlanModeAvailable}
-                          className="newtab-plan-toggle-pill"
-                          onToggle={togglePlanMode}
-                        />
-                      ) : null}
-
-                      <NewtabModelMenu
-                        isOpen={activeMenu === 'model'}
-                        modelOption={effectiveModelOption}
-                        primaryModelOptions={primaryModelOptions}
-                        otherModelOptions={otherModelOptions}
-                        fastModelOptions={fastModelOptions}
-                        intelligenceLevel={effectiveIntelligenceLevel}
-                        intelligenceOptions={intelligenceOptions}
-                        showIntelligence={showIntelligence}
-                        speed={effectiveSpeed}
-                        speedOptions={speedOptions}
-                        showSpeed={showSpeed}
-                        onSelectModel={selectModel}
-                        onSelectIntelligence={selectIntelligence}
-                        onSelectSpeed={selectSpeed}
-                        focusRequest={modelMenuFocusRequest}
-                      >
-                        <Tooltip title="Select model" shortcut="⌃⇧M" placement="above">
-                          <button
-                            type="button"
-                            className="newtab-model-pill newtab-model-selector-pill"
-                            onClick={() => toggleMenu('model')}
-                            onKeyDown={(event) => {
-                              if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== ' ') return
-                              event.preventDefault()
-                              openModelMenuForKeyboard()
-                            }}
-                            aria-expanded={activeMenu === 'model'}
-                            aria-keyshortcuts="Control+Shift+M"
-                          >
-                            {selectedModelSupportsFastMode ? (
-                              <Zap size={15} strokeWidth={2.1} fill="currentColor" />
-                            ) : (
-                              <Cpu size={15} strokeWidth={2} />
-                            )}
-                            <span>{modelTriggerLabel}</span>
-                            {showIntelligenceTriggerLabel ? (
-                              <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
-                            ) : null}
-                            <ChevronDown size={14} strokeWidth={1.8} />
-                          </button>
-                        </Tooltip>
-                      </NewtabModelMenu>
-
-                      <button
-                        type="submit"
-                        className="newtab-submit"
-                        disabled={!hasTyped}
-                        aria-label="Submit"
-                      >
-                        <ArrowUp size={20} strokeWidth={2.2} />
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
+                  <button
+                    type="submit"
+                    className="newtab-submit"
+                    disabled={!hasTyped || isWorktreeUnavailable}
+                    aria-label="Submit"
+                  >
+                    <ArrowUp size={20} strokeWidth={2.2} />
+                  </button>
+                </div>
+              </div>
             </div>
             <div className="newtab-controls">
               <div className="newtab-menu-anchor">
@@ -1304,6 +1307,7 @@ export default function NewTab() {
                   }}
                   aria-expanded={activeMenu === 'project'}
                   aria-haspopup="menu"
+                  aria-busy={isWorktreeCreating || undefined}
                   title={projectTriggerLabel}
                 >
                   <WorkspaceIcon
@@ -1313,7 +1317,16 @@ export default function NewTab() {
                     workspace={projectAttachmentWorkspace}
                   />
                   <span className="newtab-control-label">{projectTriggerLabel}</span>
-                  <ChevronDown size={14} strokeWidth={1.8} />
+                  {isWorktreeCreating ? (
+                    <LoaderCircle
+                      className="newtab-branch-control-spinner"
+                      size={14}
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ChevronDown size={14} strokeWidth={1.8} />
+                  )}
                 </button>
                 <ProjectDropdown
                   isOpen={activeMenu === 'project'}
@@ -1344,10 +1357,10 @@ export default function NewTab() {
                 />
               ) : null}
 
-              {showBranchControl && currentBranch ? (
+              {showBranchControl ? (
                 <div className="newtab-menu-anchor">
                   <Tooltip
-                    title={currentBranch}
+                    title={branchTriggerLabel}
                     anchorRef={branchTriggerRef}
                     placement="above"
                     wrapLongTitle
@@ -1359,10 +1372,22 @@ export default function NewTab() {
                       onClick={toggleBranchMenu}
                       aria-expanded={activeMenu === 'branch'}
                       aria-haspopup="menu"
+                      aria-busy={(isBranchControlLoading || isSwitchingBranch) || undefined}
+                      data-worktree-status={isWorktreeUnavailable ? worktreeStatus : undefined}
+                      disabled={isBranchControlDisabled}
                     >
                       <GitBranch size={15} strokeWidth={1.8} />
-                      <span>{currentBranch}</span>
-                      <ChevronDown size={14} strokeWidth={1.8} />
+                      <span>{branchTriggerLabel}</span>
+                      {isBranchControlLoading || isSwitchingBranch ? (
+                        <LoaderCircle
+                          className="newtab-branch-control-spinner"
+                          size={14}
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                      ) : isWorktreeFailed ? null : (
+                        <ChevronDown size={14} strokeWidth={1.8} />
+                      )}
                     </button>
                   </Tooltip>
                   <ProjectGitBranchMenuPortal
@@ -1370,7 +1395,7 @@ export default function NewTab() {
                     triggerRef={branchTriggerRef}
                     branches={branchOptions}
                     classPrefix="newtab-branch"
-                    currentBranch={currentBranch}
+                    currentBranch={currentBranch ?? ''}
                     pendingBranchName={pendingBranchName}
                     menuId="branch"
                     portalOwnerId={portalOwnerId}
@@ -1384,6 +1409,13 @@ export default function NewTab() {
             </div>
           </div>
         </form>
+
+        {isWorktreeFailed ? (
+          <div className="newtab-worktree-error" role="alert">
+            <strong>{`Couldn’t create ${projectTriggerLabel}.`}</strong>
+            <span>{worktreeError ?? 'The worktree is not available. Choose another project or try again.'}</span>
+          </div>
+        ) : null}
 
         {branchError && !createBranchOpen && !blockedCheckout ? (
           <div className="newtab-branch-error" role="status">

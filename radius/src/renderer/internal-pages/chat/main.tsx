@@ -212,7 +212,6 @@ import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 import { RadiusLogoMark } from '../shared/RadiusLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
-import { WorktreeLifecycleState } from '../shared/worktree-lifecycle-state'
 import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
 import { useChatTitleRequest } from './use-chat-title-request'
 import {
@@ -1974,8 +1973,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       : null
   const branchTriggerLabel = pendingBranchName
     ? `Switching to ${pendingBranchName}…`
-    : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
-  const showBranchControl = hasAttachedProject && !isWorktreeUnavailable
+    : isWorktreeCreating
+      ? 'Preparing worktree…'
+      : isWorktreeFailed
+        ? 'Branch unavailable'
+        : branchError
+          ? 'Branch unavailable'
+          : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const isBranchControlLoading = isWorktreeCreating || (
+    !isWorktreeFailed && !branchError && !hasResolvedBranchStatus
+  )
+  const isBranchControlDisabled = isWorktreeUnavailable || isBranchControlLoading || isSwitchingBranch
+  const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
 
   React.useEffect(() => {
@@ -3620,7 +3629,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending),
+    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending) || isWorktreeUnavailable,
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -3639,10 +3648,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     shortcuts: undefined,
     focusHint: COMPOSER_FOCUS_HINT,
     showBranchDropdown: true,
+    branchLifecycleStatus: isWorktreeCreating
+      ? 'loading'
+      : isWorktreeFailed
+        ? 'failed'
+        : undefined,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
     branchProjectGit: branchDropdownProjectGit,
-    branchProjectPath: composerProjectPath,
+    branchProjectPath: isWorktreeUnavailable ? null : composerProjectPath,
   }), [
     attachmentFeature,
     attachments.hasPendingAttachments,
@@ -3653,6 +3667,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     draft,
     editorFeature,
     intelligenceFeature,
+    isWorktreeCreating,
+    isWorktreeFailed,
+    isWorktreeUnavailable,
     isStreaming,
     isStartSubmitPending,
     handleStopBackgroundTask,
@@ -3685,6 +3702,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             ref={projectTriggerRef}
             type="button"
             className="newtab-bottom-control newtab-project-control"
+            disabled={isWorktreeCreating}
             onPointerDown={logProjectTriggerEvent}
             onMouseDown={logProjectTriggerEvent}
             onClick={(event) => {
@@ -3693,6 +3711,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             }}
             aria-expanded={activeMenu === 'project'}
             aria-haspopup="menu"
+            aria-busy={isWorktreeCreating || undefined}
             title={projectTriggerLabel}
           >
             <WorkspaceIcon
@@ -3702,7 +3721,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               workspace={projectAttachmentWorkspace}
             />
             <span className="newtab-control-label">{projectTriggerLabel}</span>
-            <ChevronDown size={14} strokeWidth={1.8} />
+            {isWorktreeCreating ? (
+              <LoaderCircle
+                className="newtab-branch-control-spinner"
+                size={14}
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+            ) : (
+              <ChevronDown size={14} strokeWidth={1.8} />
+            )}
           </button>
           <ProjectDropdown
             isOpen={activeMenu === 'project'}
@@ -3738,19 +3766,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                 onClick={toggleBranchMenu}
                 aria-expanded={activeMenu === 'branch'}
                 aria-haspopup="menu"
-                aria-busy={isSwitchingBranch || undefined}
-                disabled={isSwitchingBranch}
+                aria-busy={(isBranchControlLoading || isSwitchingBranch) || undefined}
+                data-worktree-status={isWorktreeUnavailable ? worktreeStatus : undefined}
+                disabled={isBranchControlDisabled}
               >
                 <GitBranch size={15} strokeWidth={1.8} />
                 <span>{branchTriggerLabel}</span>
-                {isSwitchingBranch ? (
+                {isBranchControlLoading || isSwitchingBranch ? (
                   <LoaderCircle
                     className="newtab-branch-control-spinner"
                     size={14}
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
-                ) : (
+                ) : isWorktreeFailed ? null : (
                   <ChevronDown size={14} strokeWidth={1.8} />
                 )}
               </button>
@@ -3833,18 +3862,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     </>
   ) : null
 
-  const composerInputContent = isWorktreeUnavailable
-    ? (
-        <div ref={cardRef} className="newtab-composer-shell" data-worktree-status={worktreeStatus ?? undefined}>
-          <WorktreeLifecycleState
-            error={worktreeError}
-            label={projectTriggerLabel}
-            onClose={() => post('newtab:close-browser-tab', {})}
-            status={isWorktreeCreating ? 'creating' : 'failed'}
-          />
-        </div>
-      )
-    : activePlanReply
+  const worktreeFailureMessage = isWorktreeFailed ? (
+    <div className="newtab-worktree-error" role="alert">
+      <strong>{`Couldn’t create ${projectTriggerLabel}.`}</strong>
+      <span>{worktreeError ?? 'The worktree is not available. Choose another project or try again.'}</span>
+    </div>
+  ) : null
+
+  const composerInputContent = activePlanReply
     ? (
         <PlanReplyCard
           key={activePlanReply.item.key}
@@ -3856,6 +3881,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         <div ref={cardRef}>
           <ChatComposerCore controller={visibleComposerController} />
           {startComposerProjectControls}
+          {worktreeFailureMessage}
         </div>
       )
 

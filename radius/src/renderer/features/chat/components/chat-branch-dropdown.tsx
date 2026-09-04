@@ -26,6 +26,7 @@ import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut
 interface ChatBranchDropdownProps {
   copyToastContextKey?: string | number | null
   fallbackBranchName?: string | null
+  lifecycleStatus?: 'loading' | 'failed'
   projectGit?: ChatBranchProjectGitClient
   projectPath?: string | null
 }
@@ -132,6 +133,7 @@ function showBranchCopiedToast(branchName: string, ownerKey: string | number): v
 export function ChatBranchDropdown({
   copyToastContextKey,
   fallbackBranchName,
+  lifecycleStatus,
   projectGit,
   projectPath,
 }: ChatBranchDropdownProps) {
@@ -288,9 +290,13 @@ export function ChatBranchDropdown({
       ? currentBranch
       : fallbackBranch
     : currentBranch ?? fallbackBranch
-  const triggerLabel = activePendingBranchName
-    ? `Switching to ${activePendingBranchName}…`
-    : displayBranch ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const triggerLabel = lifecycleStatus === 'loading'
+    ? 'Preparing worktree…'
+    : lifecycleStatus === 'failed'
+      ? 'Branch unavailable'
+      : activePendingBranchName
+        ? `Switching to ${activePendingBranchName}…`
+        : displayBranch ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const branches = projectBranchStatus?.branches ?? []
   const branchNames = branches.map((branch) => branch.name)
 
@@ -374,10 +380,10 @@ export function ChatBranchDropdown({
   useBrowserShortcut('chat.copy-branch', handleCopyCurrentBranch)
 
   const handleToggle = React.useCallback(() => {
-    if (isSwitchingBranch) return
+    if (isSwitchingBranch || lifecycleStatus) return
     setIsOpen((wasOpen) => !wasOpen)
     void refreshStatus()
-  }, [isSwitchingBranch, refreshStatus])
+  }, [isSwitchingBranch, lifecycleStatus, refreshStatus])
 
   const handleBranchFailure = React.useCallback((branchName: string, response: ProjectGitFailure) => {
     const blocked = createProjectGitBlockedCheckout(branchName, response)
@@ -565,9 +571,11 @@ export function ChatBranchDropdown({
     setCommitError(nextStatus.error)
   }, [blockedCheckout, nextRequestId, projectGitClient, projectPath, usesHostProjectGit])
 
-  if (!projectPath) {
+  if (!projectPath && !lifecycleStatus) {
     return null
   }
+
+  const isLoading = lifecycleStatus === 'loading' || isSwitchingBranch
 
   return (
     <div className="browser-shell-chat-branch" ref={rootRef}>
@@ -584,19 +592,20 @@ export function ChatBranchDropdown({
           onClick={handleToggle}
           aria-expanded={isOpen}
           aria-haspopup="menu"
-          aria-busy={isSwitchingBranch || undefined}
-          disabled={isSwitchingBranch}
+          aria-busy={isLoading || undefined}
+          data-worktree-status={lifecycleStatus}
+          disabled={Boolean(lifecycleStatus) || isSwitchingBranch}
         >
           <GitBranch size={14} strokeWidth={1.8} />
           <span>{triggerLabel}</span>
-          {isSwitchingBranch ? (
+          {isLoading ? (
             <LoaderCircle
               className="browser-shell-chat-branch-trigger-spinner"
               size={13}
               strokeWidth={1.8}
               aria-hidden="true"
             />
-          ) : (
+          ) : lifecycleStatus === 'failed' ? null : (
             <ChevronDown size={13} strokeWidth={1.8} />
           )}
         </button>

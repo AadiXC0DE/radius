@@ -314,7 +314,6 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:open-url',
   'newtab:open-url-in-tab',
   'newtab:open-url-in-split',
-  'newtab:close-browser-tab',
   'terminal:close-browser-tab',
   'terminal:command-running-changed',
   'terminal:display-changed',
@@ -398,12 +397,6 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   }
 
   const handleCloseBrowserTab = (rawPayload: unknown) => {
-    const duplicate = shouldSkipDuplicateMessage('newtab:close-browser-tab', rawPayload)
-    if (duplicate) return
-    onCloseBrowserTab({ browserTabId: activeWebContents.id })
-  }
-
-  const handleCloseTerminalBrowserTab = (rawPayload: unknown) => {
     const duplicate = shouldSkipDuplicateMessage('terminal:close-browser-tab', rawPayload)
     if (duplicate) return
     onCloseBrowserTab({ browserTabId: activeWebContents.id })
@@ -724,8 +717,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:open-url': handleOpenUrl,
     'newtab:open-url-in-tab': handleOpenUrlInTab,
     'newtab:open-url-in-split': handleOpenUrlInSplit,
-    'newtab:close-browser-tab': handleCloseBrowserTab,
-    'terminal:close-browser-tab': handleCloseTerminalBrowserTab,
+    'terminal:close-browser-tab': handleCloseBrowserTab,
     'terminal:command-running-changed': handleTerminalCommandRunningChanged,
     'terminal:display-changed': handleTerminalDisplayChanged,
     'terminal:focus-changed': handleTerminalFocusChanged,

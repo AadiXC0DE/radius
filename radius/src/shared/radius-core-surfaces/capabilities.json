@@ -32,7 +32,6 @@
       "newtab:open-url",
       "newtab:open-url-in-tab",
       "newtab:open-url-in-split",
-      "newtab:close-browser-tab",
       "terminal:focus-changed",
       "terminal:command-running-changed",
       "terminal:display-changed",

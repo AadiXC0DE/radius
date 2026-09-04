@@ -1589,6 +1589,7 @@ export interface ChatComposerController {
   showBranchDropdown: boolean
   branchCopyToastContextKey?: string | number | null
   branchFallbackName?: string | null
+  branchLifecycleStatus?: 'loading' | 'failed'
   branchProjectGit?: ChatBranchProjectGitClient
   branchProjectPath?: string | null
 }
@@ -2712,6 +2713,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         <ChatBranchDropdown
           copyToastContextKey={controller.branchCopyToastContextKey}
           fallbackBranchName={controller.branchFallbackName}
+          lifecycleStatus={controller.branchLifecycleStatus}
           projectGit={controller.branchProjectGit}
           projectPath={controller.branchProjectPath}
         />
