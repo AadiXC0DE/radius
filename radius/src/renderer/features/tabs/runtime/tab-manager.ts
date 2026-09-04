@@ -1,5 +1,8 @@
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
 import type {
+  BrowserShellPageViewportBounds,
+} from '../../../../shared/dialogs/contracts.ts'
+import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../../../shared/files/contracts.ts'
@@ -48,6 +51,59 @@ export const RADIUS_CONTENT_WEB_PREFERENCES = 'enableBlinkFeatures=WebBluetooth,
 // Values mirror `--pane-bg-solid` in browser-shell.css.
 export const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'
 export const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'
+
+function pageViewportBoundsForWebContents(
+  webContentsId: number,
+): BrowserShellPageViewportBounds | undefined {
+  const contentViews = Array.from(
+    document.querySelectorAll('contentview'),
+  ) as ContentViewElement[]
+  const contentView = contentViews.find((view) =>
+    view.getBoundWebContentsId?.() === webContentsId ||
+    view.webContents?.id === webContentsId)
+  if (!contentView) return undefined
+
+  const rect = contentView.getBoundingClientRect()
+  if (
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) return undefined
+
+  return {
+    x: Math.round(rect.x * 100) / 100,
+    y: Math.round(rect.y * 100) / 100,
+    width: Math.round(rect.width * 100) / 100,
+    height: Math.round(rect.height * 100) / 100,
+  }
+}
+
+function trackPageViewportForJavaScriptDialog(
+  webContentsId: number,
+  dialogId: string,
+): () => void {
+  let animationFrameId = 0
+  let previousBounds = ''
+  const publishBounds = () => {
+    const pageViewportBounds = pageViewportBoundsForWebContents(webContentsId)
+    if (pageViewportBounds) {
+      const serializedBounds = JSON.stringify(pageViewportBounds)
+      if (serializedBounds !== previousBounds) {
+        previousBounds = serializedBounds
+        window.browserShell?.updateJavaScriptDialogBounds?.({
+          dialogId,
+          pageViewportBounds,
+        })
+      }
+    }
+    animationFrameId = window.requestAnimationFrame(publishBounds)
+  }
+  animationFrameId = window.requestAnimationFrame(publishBounds)
+  return () => window.cancelAnimationFrame(animationFrameId)
+}
 
 function isCssHexColor(value: string): boolean {
   return /^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(value)
@@ -2773,7 +2829,11 @@ export class TabManager {
           })
         return
       }
-      if (respondToBrowserSurfacePrompt(prompt)) {
+      if (respondToBrowserSurfacePrompt(prompt, {
+        pageViewportBounds: pageViewportBoundsForWebContents(wc.id),
+        trackJavaScriptDialogViewport: (dialogId) =>
+          trackPageViewportForJavaScriptDialog(wc.id, dialogId),
+      })) {
         return
       }
       if (prompt.kind !== 'nav-pwa-launch') {

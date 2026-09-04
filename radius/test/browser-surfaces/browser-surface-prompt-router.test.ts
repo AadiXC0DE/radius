@@ -16,6 +16,7 @@ function installBrowserShell(browserShell: Record<string, unknown>): void {
 function createPrompt(
   kind: string,
   options: {
+    id?: string
     defaultAction?: string
     origin?: string
     payload?: Record<string, unknown>
@@ -26,6 +27,7 @@ function createPrompt(
 } {
   const responses: unknown[] = []
   const prompt = new Event('prompt-request') as BrowserSurfacePromptRequest
+  prompt.id = options.id
   prompt.kind = kind
   prompt.defaultAction = options.defaultAction
   prompt.origin = options.origin
@@ -42,6 +44,8 @@ function waitForAsyncPromptResponse(): Promise<void> {
 
 test('beforeunload stay response cancels the native close request', async () => {
   const dialogRequests: BrowserShellJavaScriptDialogRequest[] = []
+  const trackedDialogIds: string[] = []
+  let viewportTrackerStopped = false
   installBrowserShell({
     async showJavaScriptDialog(request: BrowserShellJavaScriptDialogRequest) {
       dialogRequests.push(request)
@@ -52,6 +56,7 @@ test('beforeunload stay response cancels the native close request', async () => 
     },
   })
   const { prompt, responses } = createPrompt('js-beforeunload', {
+    id: 'native-prompt-42',
     origin: 'https://example.test',
     payload: {
       browserSurface: { type: 'tab', ownerTabId: 42 },
@@ -60,17 +65,30 @@ test('beforeunload stay response cancels the native close request', async () => 
     },
   })
 
-  assert.equal(respondToBrowserSurfacePrompt(prompt), true)
+  assert.equal(respondToBrowserSurfacePrompt(prompt, {
+    pageViewportBounds: { x: 226, y: 44, width: 1048, height: 790 },
+    trackJavaScriptDialogViewport: (dialogId) => {
+      trackedDialogIds.push(dialogId)
+      return () => {
+        viewportTrackerStopped = true
+      }
+    },
+  }), true)
   await waitForAsyncPromptResponse()
 
   assert.deepEqual(dialogRequests, [{
+    dialogId: 'javascript-dialog-beforeunload-native-prompt-42-1',
     kind: 'beforeunload',
     origin: 'https://example.test',
+    presentationScope: 'page',
     browserSurface: { type: 'tab', ownerTabId: 42 },
     message: 'Leave this site?',
     defaultValue: '',
     isReload: false,
+    pageViewportBounds: { x: 226, y: 44, width: 1048, height: 790 },
   }])
+  assert.deepEqual(trackedDialogIds, ['javascript-dialog-beforeunload-native-prompt-42-1'])
+  assert.equal(viewportTrackerStopped, true)
   assert.deepEqual(responses, [{ accept: false }])
 })
 

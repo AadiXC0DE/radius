@@ -163,6 +163,8 @@ import {
 } from '@shared/auth/contracts'
 import {
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+  JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
+  type BrowserShellJavaScriptDialogBoundsUpdate,
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -1985,6 +1987,11 @@ export const browserShell = {
       JAVASCRIPT_DIALOG_SHOW_CHANNEL,
       request,
     ) as Promise<BrowserShellJavaScriptDialogResponse>
+  },
+  updateJavaScriptDialogBounds: (
+    request: BrowserShellJavaScriptDialogBoundsUpdate,
+  ) => {
+    ipcRenderer.send(JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL, request)
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
     tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))

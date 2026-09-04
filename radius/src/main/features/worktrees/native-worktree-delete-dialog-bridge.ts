@@ -8,6 +8,15 @@ export type ExtensionInstallDialogDecision =
   | WorktreeDeleteDialogDecision
   | 'show-failed'
 
+export type NativeDialogViewportBounds = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type NativeDialogPresentationScope = 'page' | 'window'
+
 export type WorktreeDeleteDialogPayload = {
   title: string
   detail: string
@@ -18,6 +27,12 @@ export type WorktreeDeleteDialogPayload = {
   technicalDetails?: string
   cancelLabel?: string
   appearance?: 'light' | 'dark'
+  acceptsReturnKey?: boolean
+  trapsFocus?: boolean
+  dismissesOnOutsideClick?: boolean
+  dialogStyle?: 'bookmark-address' | 'settings-modal'
+  presentationScope?: NativeDialogPresentationScope
+  pageViewportBounds?: NativeDialogViewportBounds
 }
 
 export type WorktreeCreateDialogPayload = WorktreeDeleteDialogPayload & {
@@ -25,7 +40,6 @@ export type WorktreeCreateDialogPayload = WorktreeDeleteDialogPayload & {
   validationMessage?: string
   placeholder?: string
   allowEmptyValue?: boolean
-  dialogStyle?: 'bookmark-address'
 }
 
 export type WorktreeCreateDialogResult =
@@ -62,6 +76,8 @@ type NativeWorktreeDeleteDialogModule = {
     payloadJson: string,
     onResolve: (resultJson: string) => void,
   ) => boolean
+  setWorktreeDialogVisible?: (promptId: string, visible: boolean) => boolean
+  setWorktreeDialogBounds?: (promptId: string, payloadJson: string) => boolean
   hideWorktreeCreateDialog: (promptId: string) => boolean
   showExtensionInstallDialog?: (
     promptId: string,
@@ -86,6 +102,11 @@ export type NativeWorktreeDeleteDialogBridge = {
     payload: WorktreeDeleteDialogPayload,
   ) => Promise<WorktreeDeleteDialogShowResult>
   hideWorktreeDeleteDialog: (promptId: string) => boolean
+  setWorktreeDialogVisible: (promptId: string, visible: boolean) => boolean
+  setWorktreeDialogBounds: (
+    promptId: string,
+    bounds: NativeDialogViewportBounds,
+  ) => boolean
   showWorktreeCreateDialog: (
     promptId: string,
     sourceWindowHandle: Buffer,
@@ -195,6 +216,16 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
     },
     hideWorktreeDeleteDialog: (promptId) =>
       Boolean(module?.hideWorktreeDeleteDialog(promptId)),
+    setWorktreeDialogVisible: (promptId, visible) =>
+      Boolean(module?.setWorktreeDialogVisible?.(promptId, visible)),
+    setWorktreeDialogBounds: (promptId, bounds) =>
+      Boolean(module?.setWorktreeDialogBounds?.(
+        promptId,
+        JSON.stringify({
+          presentationScope: 'page',
+          pageViewportBounds: bounds,
+        }),
+      )),
     showWorktreeCreateDialog: async (promptId, sourceWindowHandle, payload) => {
       if (!module) return { decision: 'dismiss' }
 

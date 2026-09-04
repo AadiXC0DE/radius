@@ -7,6 +7,7 @@ import {
   buildRadiusCoreProjectSettingsPageUrl,
   buildRadiusCoreTerminalPopoutPageUrl,
   CHROME_DOWNLOADS_URL,
+  DIALOG_PLAYGROUND_URL,
   DOWNLOADS_URL,
   metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl,
   NEWTAB_URL,
@@ -122,6 +123,7 @@ test('Radius Core surface aliases execute as WebUI resource pages and display as
     projectPath: '/repo/app',
     projectLabel: 'App',
   })
+  const dialogPlaygroundUrl = buildRadiusCoreSurfaceUrl('dialog-playground')
 
   assert.equal(resolveInternalPageAlias('radius://chat/?id=chat%3Aabc'), chatUrl)
   assert.equal(toUserFacingInternalPageUrl(chatUrl), 'radius://chat/?id=chat%3Aabc')
@@ -163,6 +165,9 @@ test('Radius Core surface aliases execute as WebUI resource pages and display as
     toUserFacingInternalPageUrl(projectSettingsUrl),
     'radius://project-settings/?projectPath=%2Frepo%2Fapp&projectLabel=App',
   )
+  assert.equal(DIALOG_PLAYGROUND_URL, 'radius://dialog-playground/')
+  assert.equal(resolveInternalPageAlias(DIALOG_PLAYGROUND_URL), dialogPlaygroundUrl)
+  assert.equal(toUserFacingInternalPageUrl(dialogPlaygroundUrl), DIALOG_PLAYGROUND_URL)
 })
 
 test('encoded absolute file paths decode once before file viewer routing', () => {

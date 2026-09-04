@@ -107,6 +107,7 @@ import type {
   BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import type {
+  BrowserShellJavaScriptDialogBoundsUpdate,
   BrowserShellJavaScriptDialogRequest,
   BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -2158,6 +2159,9 @@ declare global {
       showJavaScriptDialog: (
         request: BrowserShellJavaScriptDialogRequest,
       ) => Promise<BrowserShellJavaScriptDialogResponse>
+      updateJavaScriptDialogBounds: (
+        request: BrowserShellJavaScriptDialogBoundsUpdate,
+      ) => void
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>

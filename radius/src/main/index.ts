@@ -694,6 +694,7 @@ import {
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import {
+  DIALOG_PLAYGROUND_URL,
   isNewtabUrl,
   isPrintPreviewUrl,
   NEWTAB_URL,
@@ -3556,6 +3557,15 @@ function openFileViewerLabFromDevMenu(): void {
   }
 }
 
+function openJavaScriptDialogPlaygroundFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+    ?? findHostBrowserShellWindow()
+    ?? createAndRegisterManagedWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  sendOpenUrlInTab(window, { url: DIALOG_PLAYGROUND_URL })
+}
+
 async function playStartupNativeNux(): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
@@ -3694,6 +3704,7 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      openJavaScriptDialogPlayground: openJavaScriptDialogPlaygroundFromDevMenu,
       populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu,
       openFileViewerLab: openFileViewerLabFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,

@@ -536,6 +536,14 @@
         "projectSettings",
         "settings"
       ]
+    },
+    "dialog-playground": {
+      "pageChannelGroups": [],
+      "hostChannelGroups": [
+        "baseHost"
+      ],
+      "requestGroups": [],
+      "subscriptionGroups": []
     }
   }
 }
