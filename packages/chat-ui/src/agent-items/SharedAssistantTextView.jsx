@@ -2,17 +2,19 @@ import * as React from 'react';
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage';
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents';
 import { useStreamingDrain } from '../hooks/useStreamingDrain';
+import { useSettleStreamingTokenFades } from '../hooks/useSettleStreamingTokenFades';
 import { MemoryCitationsView } from './MemoryCitationsView';
 import { useToolHostContext } from '../tools/ToolHostContext';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
-const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdown({ text, segmentId, isStreaming, components, }) {
+const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdown({ text, segmentId, isStreaming, components, containerRef, }) {
     if (!text)
         return null;
-    return (<MemoizedMarkdownMessage text={text} id={segmentId} isStreaming={isStreaming} className="text-neutral-900 dark:text-neutral-100" components={components}/>);
+    return (<MemoizedMarkdownMessage text={text} id={segmentId} isStreaming={isStreaming} className="text-neutral-900 dark:text-neutral-100" components={components} containerRef={containerRef}/>);
 }, (prev, next) => prev.text === next.text
     && prev.segmentId === next.segmentId
     && prev.isStreaming === next.isStreaming
-    && prev.components === next.components);
+    && prev.components === next.components
+    && prev.containerRef === next.containerRef);
 /**
  * Host-agnostic assistant text renderer.
  *
@@ -31,15 +33,17 @@ export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId,
             openFileHref: openMarkdownFileHref,
         })
         : defaultAssistantMarkdownComponents), [components, fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref]);
-    const { displayText, segmentKey } = useStreamingDrain({
+    const { displayText, segmentKey, settledVersion } = useStreamingDrain({
         text: text ?? '',
         isFinal,
         segmentKey: segmentIdProp ?? runId,
     });
+    const containerRef = React.useRef(null);
+    useSettleStreamingTokenFades(containerRef, settledVersion);
     if (!displayText)
         return null;
     return (<>
-      <StreamingAssistantMarkdown text={displayText} segmentId={segmentKey} isStreaming={!isFinal} components={markdownComponents}/>
+      <StreamingAssistantMarkdown text={displayText} segmentId={segmentKey} isStreaming={!isFinal} components={markdownComponents} containerRef={containerRef}/>
       <MemoryCitationsView citation={memoryCitation}/>
     </>);
 }

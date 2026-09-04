@@ -55,6 +55,10 @@ export interface UseStreamingDrainResult {
    *  memoization keys (e.g. a markdown wrapper's `id` prop) should match
    *  the drain's internal segment lifecycle. */
   segmentKey: string
+  /** Increments each time text that arrived while the document was hidden
+   *  was revealed in one step on return. Consumers use it to skip the
+   *  per-token fade for that already-settled backlog. */
+  settledVersion: number
 }
 
 // Cap a single tick's `dt` so a backgrounded tab returning after seconds of
@@ -82,6 +86,7 @@ export function useStreamingDrain({
   // the prior history and animate only future growth.
   const displayLenRef = React.useRef(text.length)
   const [displayLen, setDisplayLen] = React.useState(text.length)
+  const [settledVersion, setSettledVersion] = React.useState(0)
   const lastTickAtRef = React.useRef<number | null>(null)
   const rafIdRef = React.useRef<number | null>(null)
   const lastSegmentKeyRef = React.useRef(resolvedKey)
@@ -135,6 +140,7 @@ export function useStreamingDrain({
       if (sourceLen <= displayLenRef.current) return
       displayLenRef.current = sourceLen
       setDisplayLen(sourceLen)
+      setSettledVersion((version) => version + 1)
     }
     document.addEventListener('visibilitychange', settleAfterHidden)
     return () => document.removeEventListener('visibilitychange', settleAfterHidden)
@@ -201,5 +207,5 @@ export function useStreamingDrain({
   const merged = mergedTextRef.current
   const displayText = merged.slice(0, Math.min(displayLen, merged.length))
 
-  return { displayText, segmentKey: resolvedKey }
+  return { displayText, segmentKey: resolvedKey, settledVersion }
 }

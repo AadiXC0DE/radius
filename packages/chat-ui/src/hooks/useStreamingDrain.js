@@ -19,6 +19,7 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     // the prior history and animate only future growth.
     const displayLenRef = React.useRef(text.length);
     const [displayLen, setDisplayLen] = React.useState(text.length);
+    const [settledVersion, setSettledVersion] = React.useState(0);
     const lastTickAtRef = React.useRef(null);
     const rafIdRef = React.useRef(null);
     const lastSegmentKeyRef = React.useRef(resolvedKey);
@@ -71,6 +72,7 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
                 return;
             displayLenRef.current = sourceLen;
             setDisplayLen(sourceLen);
+            setSettledVersion((version) => version + 1);
         };
         document.addEventListener('visibilitychange', settleAfterHidden);
         return () => document.removeEventListener('visibilitychange', settleAfterHidden);
@@ -126,5 +128,5 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     }, [resolvedKey, sourceLen, isFinal]);
     const merged = mergedTextRef.current;
     const displayText = merged.slice(0, Math.min(displayLen, merged.length));
-    return { displayText, segmentKey: resolvedKey };
+    return { displayText, segmentKey: resolvedKey, settledVersion };
 }

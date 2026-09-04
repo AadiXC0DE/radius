@@ -17,12 +17,12 @@ function StreamingDrainProbe({
   text: string
   isFinal: boolean
 }) {
-  const { displayText } = useStreamingDrain({
+  const { displayText, settledVersion } = useStreamingDrain({
     text,
     isFinal,
     segmentKey: 'test-segment',
   })
-  return <div>{displayText}</div>
+  return <div data-settled-version={settledVersion}>{displayText}</div>
 }
 
 describe('useStreamingDrain', () => {
@@ -97,11 +97,18 @@ describe('useStreamingDrain', () => {
       )
     })
     expect(container.textContent).toBe('Calls one and two')
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('0')
 
-    // Tab shown again: the backlog is already-settled content, show it at once.
+    // Tab shown again: the backlog is already-settled content, show it at once
+    // and tell consumers so they can skip the per-token fade for it.
     await act(async () => setVisibility('visible'))
     expect(container.textContent).toBe(
       'Calls one and two are complete, each as its own foreground Bash invocation.',
     )
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+
+    // Becoming visible with nothing pending is a no-op.
+    await act(async () => setVisibility('visible'))
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
   })
 })
