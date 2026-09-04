@@ -10,6 +10,7 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CODEX_BRIDGE_PROVIDER_ID = 'codex-bridge' as const
+export const CODEX_BRIDGE_ASTRA_MODEL_ID = 'gpt-6-astra' as const
 export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.6-sol' as const
 export const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-5.6-sol' as const
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
