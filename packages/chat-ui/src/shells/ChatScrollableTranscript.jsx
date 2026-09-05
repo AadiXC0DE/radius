@@ -2730,7 +2730,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const nextHeight = Math.ceil(height);
         const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current;
         const prevHeight = heightByUserKey.get(key);
-        if (prevHeight !== undefined && Math.abs(prevHeight - nextHeight) <= 1)
+        // Keep real one-pixel changes: these heights also reserve suspended turns
+        // and background spacers. Stable effect keys and coalesced invalidation
+        // break the measurement feedback loop without sacrificing layout accuracy.
+        if (prevHeight === nextHeight)
             return;
         heightByUserKey.set(key, nextHeight);
         if (turnGroupMeasurementVersionUpdateQueuedRef.current)
