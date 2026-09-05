@@ -630,8 +630,6 @@ import {
   DEBUG_LOG_RECORD_CHANNEL,
   type BrowserShellDebugLogPayload,
 } from '@shared/debug-log/contracts'
-import { FOCUS_DEBUG_RUN_ID } from '@shared/debug-log/focus-debug'
-import { configureFocusDebugLog, recordMainFocusDebug, recordRendererFocusDebug } from '@main/lib/focus-debug-log'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import {
   TAB_SESSION_FLUSH_COMPLETE_CHANNEL,
@@ -5668,10 +5666,6 @@ function registerSettingsHandlers(): void {
 
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    recordMainFocusDebug('host.focus-request', {
-      senderWebContentsId: event.sender.id, windowId: window?.id ?? null,
-      windowFocused: Boolean(window && !window.isDestroyed() && window.isFocused()),
-    })
     if (!window || window.isDestroyed()) return false
     // Only move focus WITHIN an already-focused window. Never raise Radius over
     // another app the user is working in: the docked side chat re-requests host
@@ -5680,7 +5674,6 @@ function registerSettingsHandlers(): void {
     // yank OS focus away from whatever the user is typing in.
     if (!window.isFocused()) return false
     event.sender.focus()
-    recordMainFocusDebug('host.focus-after', { senderWebContentsId: event.sender.id, windowId: window.id })
     return true
   })
 
@@ -5855,13 +5848,7 @@ function extractWorkOSAuthCallbackUrlsFromArgv(argv: readonly string[]): string[
 }
 
 function registerBrowserShellDebugLogHandlers(): void {
-  configureFocusDebugLog(process.env.RADIUS_FOCUS_DEBUG_LOG_PATH?.trim() || join(app.getPath('logs'), 'focus-race.jsonl'))
-  recordMainFocusDebug('session.start', { version: app.getVersion(), packaged: app.isPackaged })
-  ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (event, payload: BrowserShellDebugLogPayload): boolean => {
-    if (payload?.runId === FOCUS_DEBUG_RUN_ID) {
-      recordRendererFocusDebug(payload, event.sender.id)
-      return true
-    }
+  ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
     recordBrowserShellDebugLog(payload)
     return true
   })

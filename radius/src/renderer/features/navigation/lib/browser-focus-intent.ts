@@ -1,5 +1,4 @@
 import type { BrowserFocusIntent, BrowserFocusTarget } from '@shared/tabs/browser-focus-intent'
-import { recordFocusDebug } from './focus-debug-log'
 import {
   fanOutInternalPageMessage,
   type InternalPageMessageTarget,
@@ -18,7 +17,6 @@ export function requestBrowserFocus(
   const previous = currentIntent
   const intent = { requestId: nextRequestId++, targetTabId, target }
   currentIntent = intent
-  recordFocusDebug('intent.request', { intent, previous })
   for (const listener of [...listeners]) listener(intent, previous)
   return intent
 }
@@ -28,9 +26,6 @@ export function getBrowserFocusIntent(): BrowserFocusIntent | null {
 }
 
 export function recordBrowserGuestFocus(targetTabId: number): void {
-  recordFocusDebug('intent.native-guest-observed', {
-    targetTabId, current: currentIntent, accepted: !currentIntent || currentIntent.target === 'browser-chrome',
-  })
   if (currentIntent && currentIntent.target !== 'browser-chrome') return
   requestBrowserFocus(targetTabId, 'page')
 }
@@ -48,9 +43,6 @@ export function publishBrowserFocusIntent(
   page: InternalPageMessageTarget & { id: number },
   intent: BrowserFocusIntent,
 ): void {
-  recordFocusDebug('intent.publish', {
-    intent, recipientTabId: page.id, deliveredTarget: page.id === intent.targetTabId ? intent.target : 'page',
-  })
   fanOutInternalPageMessage(page, 'newtab:focus-intent', {
     ...intent,
     target: page.id === intent.targetTabId ? intent.target : 'page',

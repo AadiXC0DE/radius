@@ -115,7 +115,6 @@ import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortc
 import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
-import { recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import {
   ChatComposerCore,
   ChatSurfaceCore,
@@ -875,7 +874,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [activeMenu, portalOwnerId])
 
   const focusChatInput = React.useCallback(() => {
-    recordFocusDebug('composer.callback-enter', { surface: 'chat-page', ...pageFocus.getDebugState() })
     if (!pageFocus.canFocus()) return false
     cancelTerminalFocus()
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
@@ -886,7 +884,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
     editor?.view?.focus?.()
     editorDom?.focus({ preventScroll: true })
-    recordFocusDebug('composer.callback-after', { surface: 'chat-page', hasEditor: Boolean(editor), hasEditorDom: Boolean(editorDom) })
     const activeElement = document.activeElement
     if (
       editorDom &&

@@ -19,7 +19,6 @@ import {
   subscribeBrowserFocusIntent,
 } from '@renderer/features/navigation/lib/browser-focus-intent'
 import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
-import { describeFocusDebugTarget, observeFocusDebugDocument, recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import {
   buildRadiusCoreTerminalPopoutPageUrl,
   isNewtabUrl,
@@ -2985,10 +2984,6 @@ export function useContentViewRuntime(options: {
   const observedActiveTabUrlByIdRef = React.useRef(new Map<number, string>())
 
   const clearScheduledActiveGuestFocus = React.useCallback(() => {
-    recordFocusDebug('guest.clear', {
-      requestId: pendingActiveGuestFocusRequestRef.current?.requestId ?? null,
-      intent: pendingActiveGuestFocusRequestRef.current?.intent ?? null,
-    })
     activeGuestFocusRequestIdRef.current += 1
     pendingActiveGuestFocusRequestRef.current = null
   }, [])
@@ -3007,14 +3002,6 @@ export function useContentViewRuntime(options: {
 
   const tryFocusActiveContentView = React.useCallback(
     async (request: ActiveGuestFocusRequest): Promise<boolean> => {
-      recordFocusDebug('guest.attempt', {
-        requestId: request.requestId, intent: request.intent, reason: request.reason, focusMode: request.focusMode,
-        targetTabId: request.targetTabId, activeTabId: activeTabIdRef.current,
-        targetCellId: request.targetCellId, activeCellId: tabSlotsRef.current.focusedCellId,
-        currentRequestId: activeGuestFocusRequestIdRef.current,
-        pendingRequestId: pendingActiveGuestFocusRequestRef.current?.requestId ?? null,
-        currentIntent: getBrowserFocusIntent(),
-      })
       if (
         request.requestId !== activeGuestFocusRequestIdRef.current ||
         pendingActiveGuestFocusRequestRef.current !== request
@@ -3048,7 +3035,6 @@ export function useContentViewRuntime(options: {
       }
 
       if (!targetIsCurrent()) {
-        recordFocusDebug('guest.cancelled', { requestId: request.requestId, intent: request.intent })
         pendingActiveGuestFocusRequestRef.current = null
         recordBenchmarkEvent('activeGuestFocus.cancelled', {
           activeTabId: activeTabIdRef.current,
@@ -3065,10 +3051,7 @@ export function useContentViewRuntime(options: {
       const activeContentView = typeof request.targetCellId === 'string'
         ? activeContentViewRegistry.getCell(request.targetCellId)
         : activeContentViewRegistry.getActive()
-      if (!activeContentView) {
-        recordFocusDebug('guest.waiting-for-element', { requestId: request.requestId })
-        return false
-      }
+      if (!activeContentView) return false
 
       const boundWebContentsId = activeContentView.getBoundWebContentsId?.()
       if (
@@ -3103,19 +3086,11 @@ export function useContentViewRuntime(options: {
         // structural whenReady(): a reused contentview can already be bound
         // and guest-ready while that creation-time promise remains pending.
         // Terminal focus uses the same synchronous ownership handoff.
-        recordFocusDebug('guest.native-focus-before', {
-          requestId: request.requestId, intent: request.intent,
-          boundWebContentsId: readyBoundWebContentsId, element: describeFocusDebugTarget(activeContentView),
-        })
         const focusedGuest = focusTerminalContentView(
           asTerminalFocusTarget(activeContentView),
           request.targetUrl,
           { expectedWebContentsId: request.targetTabId ?? activeTabIdRef.current },
         ) || focusNativeContentView(activeContentView)
-        recordFocusDebug('guest.native-focus-after', {
-          requestId: request.requestId, intent: request.intent, currentIntent: getBrowserFocusIntent(), focusedGuest,
-          stillCurrent: targetIsCurrent(),
-        })
         if (!focusedGuest) return false
         let postedComposerFocus = false
         if (request.focusMode === 'chat-composer') {
@@ -3168,11 +3143,6 @@ export function useContentViewRuntime(options: {
       targetTabId?: number | null
       targetUrl?: string | null
     }) => {
-      recordFocusDebug('guest.schedule', {
-        reason: request.reason, focusMode: request.focusMode ?? null, intent: request.intent ?? null,
-        targetTabId: request.targetTabId ?? null, activeTabId: activeTabIdRef.current,
-        currentIntent: getBrowserFocusIntent(), pendingIntent: pendingActiveGuestFocusRequestRef.current?.intent ?? null,
-      })
       if (request.intent && !isCurrentBrowserFocusIntent(request.intent)) return
       const activeTabIdNow = activeTabIdRef.current
       const focusMode = resolveActiveGuestFocusMode(request.focusMode, request.targetUrl)
@@ -3184,12 +3154,7 @@ export function useContentViewRuntime(options: {
           currentFocus.targetTabId !== (request.targetTabId ?? activeTabIdNow) ||
           (currentFocus.target !== 'page' && currentFocus.target !== 'chat-composer') ||
           (pendingFocus && isCurrentBrowserFocusIntent(pendingFocus.intent))
-        ) {
-          recordFocusDebug('guest.observed-navigation-blocked', {
-            currentFocus, targetTabId: request.targetTabId ?? activeTabIdNow, pendingIntent: pendingFocus?.intent ?? null,
-          })
-          return
-        }
+        ) return
       }
       const targetCellId = request.targetCellId === undefined
         ? tabSlotsRef.current.focusedCellId
@@ -3250,14 +3215,6 @@ export function useContentViewRuntime(options: {
     if (pending && !isCurrentBrowserFocusIntent(pending.intent)) clearScheduledActiveGuestFocus()
   }), [clearScheduledActiveGuestFocus])
 
-  React.useEffect(() => observeFocusDebugDocument('host', () => ({
-    activeTabId: activeTabIdRef.current,
-    activeCellId: tabSlotsRef.current.focusedCellId,
-    intent: getBrowserFocusIntent(),
-    pendingIntent: pendingActiveGuestFocusRequestRef.current?.intent ?? null,
-    boundWebContentsId: activeContentViewRegistry.getActive()?.getBoundWebContentsId?.() ?? null,
-  })), [activeContentViewRegistry])
-
   React.useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       const contentView = event.target instanceof Element ? event.target.closest('contentview') : null
@@ -3265,7 +3222,6 @@ export function useContentViewRuntime(options: {
       const targetTabId = activeTabIdRef.current
       const isActiveGuest = contentView !== null && contentView === activeContentView &&
         targetTabId !== null && activeContentView?.getBoundWebContentsId?.() === targetTabId
-      recordFocusDebug('host.pointer-owner', { targetTabId, isActiveGuest, target: describeFocusDebugTarget(event.target) })
       requestBrowserFocus(targetTabId, isActiveGuest ? 'page' : 'browser-chrome')
     }
     const onFocusIn = (event: FocusEvent) => {
@@ -3314,7 +3270,6 @@ export function useContentViewRuntime(options: {
     clearScheduledBlankTabAddressBarFocus()
     const requestId = blankTabAddressBarFocusRequestIdRef.current
     const intent = requestAddressBarFocus(targetTabId)
-    recordFocusDebug('addressbar.new-tab-scheduled', { targetTabId, intent, requestId, activeTabId: activeTabIdRef.current, traceId: options.traceId })
     recordBenchmarkDuration('addressBar.blankTabFocus.intent', scheduledAtMs, {
       activeTabId: activeTabIdRef.current,
       immediateRequested: options.immediate === true,
@@ -3330,7 +3285,6 @@ export function useContentViewRuntime(options: {
     operationId: string | null | undefined,
     traceId: string,
   ): boolean => {
-    recordFocusDebug('addressbar.native-create-acknowledged', { targetTabId, operationId, traceId, currentIntent: getBrowserFocusIntent() })
     if (
       !Number.isInteger(targetTabId) ||
       targetTabId <= 0 ||

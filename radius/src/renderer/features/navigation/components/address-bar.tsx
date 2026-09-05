@@ -1,5 +1,4 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
-import { recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
 import { Columns2, Download, Info, Search } from 'lucide-react'
 import {
@@ -1690,10 +1689,6 @@ function AddressBar({
 
   const suspendPageForNativeOmnibar = useCallback(() => {
     const element = getContentViewElement?.() ?? null
-    recordFocusDebug('omnibar.suspend', {
-      activeTabId, intent: nativeOmnibarFocusIntentRef.current, hasElement: Boolean(element),
-      boundWebContentsId: element?.getBoundWebContentsId?.() ?? null,
-    })
     if (!element) {
       suspendedContentViewRef.current = null
       return
@@ -1714,7 +1709,6 @@ function AddressBar({
       webContentsId: boundWebContentsId,
     }
     element.blur()
-    recordFocusDebug('omnibar.suspended', { webContentsId: boundWebContentsId })
     recordBenchmarkEvent('addressBar.nativeOmnibar.pageFocusSuspended', {
       webContentsId: boundWebContentsId,
     })
@@ -1724,10 +1718,6 @@ function AddressBar({
     ownerWebContentsId: number | null,
     focusIntent: BrowserFocusIntent | null,
   ) => {
-    recordFocusDebug('omnibar.restore-request', {
-      ownerWebContentsId, intent: focusIntent, currentIntent: getBrowserFocusIntent(),
-      suspendedWebContentsId: suspendedContentViewRef.current?.webContentsId ?? null,
-    })
     if (!focusIntent || !isCurrentBrowserFocusIntent(focusIntent)) return
     const suspended = suspendedContentViewRef.current
     suspendedContentViewRef.current = null
@@ -1735,10 +1725,6 @@ function AddressBar({
     if (!suspended) return
 
     window.setTimeout(() => {
-      recordFocusDebug('omnibar.restore-timer', {
-        ownerWebContentsId, intent: restoration, currentIntent: getBrowserFocusIntent(),
-        omnibarOpen: nativeOmnibarOpenRef.current,
-      })
       if (nativeOmnibarOpenRef.current || !isCurrentBrowserFocusIntent(restoration)) return
       const currentElement = getContentViewElement?.() ?? null
       if (currentElement !== suspended.element || !currentElement.isConnected) return
@@ -1750,11 +1736,9 @@ function AddressBar({
       ) {
         return
       }
-      const focusedGuest = currentElement.focusGuest?.() === true
-      if (!focusedGuest) {
+      if (currentElement.focusGuest?.() !== true) {
         currentElement.focus()
       }
-      recordFocusDebug('omnibar.restore-after', { intent: restoration, ownerWebContentsId, currentWebContentsId, focusedGuest })
       recordBenchmarkEvent('addressBar.nativeOmnibar.pageFocusRestored', {
         webContentsId: currentWebContentsId ?? suspended.webContentsId,
       })
@@ -1797,7 +1781,6 @@ function AddressBar({
     }
 
     const focusIntent = nativeOmnibarFocusIntentRef.current
-    recordFocusDebug('omnibar.hide', { reason, promptId, intent: focusIntent, ownerTabId: owner?.webContentsId ?? null })
     nativeOmnibarOpenRef.current = false
     nativeOmnibarPromptRef.current = null
     nativeOmnibarOwnershipRef.current.clear()
@@ -1814,7 +1797,6 @@ function AddressBar({
     const ownerWebContentsId = owner?.webContentsId ?? null
     void window.browserShell.hideOmnibarOverlay({ promptId })
       .then(() => {
-        recordFocusDebug('omnibar.hide-completed', { reason, promptId, intent: focusIntent, currentIntent: getBrowserFocusIntent() })
         if (reason !== 'unmount' && reason !== 'active-tab-change' && reason !== 'owner-changed') {
           restorePageAfterNativeOmnibar(ownerWebContentsId, focusIntent)
         }
@@ -2855,7 +2837,6 @@ function AddressBar({
     focusIntent: BrowserFocusIntent
   }): Promise<boolean> => {
     const omnibarStartedAtMs = window.performance.now()
-    recordFocusDebug('omnibar.open-request', { activeTabId, intent: options.focusIntent, alreadyOpen: nativeOmnibarOpenRef.current })
     if (isPagePopupChrome) {
       recordBenchmarkDuration('addressBar.nativeOmnibar.skipped', omnibarStartedAtMs, {
         reason: 'page-popup-chrome',
@@ -2936,7 +2917,6 @@ function AddressBar({
     nativeOmnibarOpenRef.current = true
     nativeOmnibarPromptRef.current = promptId
     nativeOmnibarFocusIntentRef.current = options.focusIntent
-    recordFocusDebug('omnibar.open', { promptId, activeTabId, intent: options.focusIntent })
     nativeOmnibarOwnershipRef.current.claim({
       promptId,
       tabId: activeTabId,
@@ -3255,11 +3235,6 @@ function AddressBar({
         })
       }
       const response = await overlayResponse
-      recordFocusDebug('omnibar.response', {
-        promptId, action: response.action, restorePageFocus: response.restorePageFocus !== false,
-        intent: nativeOmnibarFocusIntentRef.current, currentIntent: getBrowserFocusIntent(),
-        currentPrompt: nativeOmnibarOwnershipRef.current.isCurrentPrompt(promptId),
-      })
       restorePageOnClose = response.restorePageFocus !== false
 
       if (!nativeOmnibarOwnershipRef.current.isCurrentPrompt(promptId)) {
@@ -3530,7 +3505,6 @@ function AddressBar({
         nativeOmnibarInputUnsubscribeRef.current = null
       }
       const releasedOwner = nativeOmnibarOwnershipRef.current.release(promptId)
-      recordFocusDebug('omnibar.release', { promptId, released: Boolean(releasedOwner), restorePageOnClose })
       if (releasedOwner) {
         clearNativeSuggestState(releasedOwner.webContents)
         nativeOmnibarOpenRef.current = false

@@ -1,5 +1,4 @@
 import * as React from 'react'
-import { recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import {
   getBrowserFocusIntent,
   isCurrentBrowserFocusIntent,
@@ -781,7 +780,6 @@ function ShellChatSurfaceControllerHost({
     const currentFocus = getBrowserFocusIntent()
     if (options.cancelOnOutsideInteraction && currentFocus && currentFocus.target !== 'sidechat') return
     const intent = requestBrowserFocus(null, 'sidechat')
-    recordFocusDebug('sidechat.request', { intent, cancelOnOutsideInteraction: options.cancelOnOutsideInteraction === true })
     let cancelled = false
     const cancelOnOutsideInteraction = options.cancelOnOutsideInteraction === true
     let unsubscribeFocus: (() => void) | undefined
@@ -792,7 +790,6 @@ function ShellChatSurfaceControllerHost({
     }
 
     const cleanup = () => {
-      recordFocusDebug('sidechat.cleanup', { intent, currentIntent: getBrowserFocusIntent() })
       cancelled = true
       unsubscribeFocus?.()
       if (cancelOnOutsideInteraction) {
@@ -827,20 +824,17 @@ function ShellChatSurfaceControllerHost({
     unsubscribeFocus = subscribeBrowserFocusIntent(cancelFocus)
 
     function focusInput() {
-      recordFocusDebug('sidechat.focus-attempt', { intent, cancelled, currentIntent: getBrowserFocusIntent() })
       if (cancelled || !isCurrentBrowserFocusIntent(intent) || !document.hasFocus()) return
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       const proseMirror = editor?.view?.dom ?? inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')
       editor?.view?.focus?.()
       proseMirror?.focus({ preventScroll: true })
-      recordFocusDebug('sidechat.focus-after', { intent, focused: Boolean(proseMirror && document.activeElement === proseMirror) })
       if (proseMirror && document.activeElement === proseMirror) cleanup()
     }
     pendingChatInputFocusAttemptRef.current = focusInput
     window.addEventListener('focus', focusInput)
     const hostFocusPromise = window.browserShell.focusBrowserShellHost()
     void hostFocusPromise.then((focused) => {
-      recordFocusDebug('sidechat.host-acknowledged', { intent, focused, currentIntent: getBrowserFocusIntent() })
       if (focused) focusInput()
       else cancelFocus()
     }, cancelFocus)
@@ -2272,7 +2266,6 @@ function ShellChatComposerControllerHost({
       }
       const focusRequestId = getBrowserFocusIntent()?.requestId
       const restoreEditorContent = () => {
-        recordFocusDebug('sidechat.deferred-restore', { source: 'queued-message', focusRequestId, currentIntent: getBrowserFocusIntent() })
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         if (!editor?.commands?.setContent) return
         editor.commands.setContent(restoredHtml || nextInput, {
@@ -2420,7 +2413,6 @@ function ShellChatComposerControllerHost({
     attachments.removeAttachment(id)
 
     const restoreEditorContent = () => {
-      recordFocusDebug('sidechat.deferred-restore', { source: 'attachment', focusRequestId, currentIntent: getBrowserFocusIntent() })
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       if (!editor?.commands?.setContent) return
       editor.commands.setContent(restoredHtml || nextInput, {

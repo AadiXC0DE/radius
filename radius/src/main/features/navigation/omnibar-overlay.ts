@@ -1,5 +1,4 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import { recordMainFocusDebug } from '@main/lib/focus-debug-log'
 import { getNativeOmnibarOverlayBridge } from '@main/features/navigation/native-omnibar-overlay-bridge'
 import { createOmnibarPresentationController } from '@main/features/navigation/omnibar-presentation-controller'
 import {
@@ -195,16 +194,13 @@ export function registerOmnibarOverlayHandlers(): void {
           summarizeSuggestionForDebug(suggestion, index)),
       }))
       const sourceWindowId = sourceWindow.id
-      recordMainFocusDebug('native-omnibar.show', { promptId: request.promptId, windowId: sourceWindowId, senderWebContentsId: event.sender.id })
       const surfaceToken = `omnibar:${request.promptId}`
       let restorePageFocus = true
-      let observedInput = false
       enterNativeBrowserSurface(sourceWindowId, {
         kind: 'omnibar',
         token: surfaceToken,
         close: () => {
           restorePageFocus = false
-          recordMainFocusDebug('native-omnibar.preempted', { promptId: request.promptId, windowId: sourceWindowId })
           bridge.hideOmnibarOverlay(request.promptId)
         },
       })
@@ -214,10 +210,6 @@ export function registerOmnibarOverlayHandlers(): void {
           sourceWindow.getNativeWindowHandle(),
           request,
           (input) => {
-            if (!observedInput && (input.type ?? 'input') === 'input') {
-              observedInput = true
-              recordMainFocusDebug('native-omnibar.first-input', { promptId: request.promptId, windowId: sourceWindowId })
-            }
             console.log('[browser-shell:omnibar] input', JSON.stringify({
               promptId: request.promptId,
               type: input.type ?? 'input',
@@ -231,10 +223,8 @@ export function registerOmnibarOverlayHandlers(): void {
             }
           },
         )
-        recordMainFocusDebug('native-omnibar.response', { promptId: request.promptId, action: response.action, restorePageFocus, windowId: sourceWindowId })
         return restorePageFocus ? response : { ...response, restorePageFocus: false }
       } finally {
-        recordMainFocusDebug('native-omnibar.closed', { promptId: request.promptId, windowId: sourceWindowId })
         presentationController.cancel(request.promptId)
         leaveNativeBrowserSurface(sourceWindowId, 'omnibar', surfaceToken, 'completed')
       }
@@ -294,7 +284,6 @@ export function registerOmnibarOverlayHandlers(): void {
     presentationController.cancel(promptId)
     const sourceWindow = BrowserWindow.fromWebContents(event.sender)
     const hidden = bridge.hideOmnibarOverlay(promptId)
-    recordMainFocusDebug('native-omnibar.hide', { promptId, hidden, windowId: sourceWindow?.id ?? null })
     if (sourceWindow) {
       leaveNativeBrowserSurface(sourceWindow.id, 'omnibar', `omnibar:${promptId}`, 'explicit-hide')
     }
