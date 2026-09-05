@@ -2606,6 +2606,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
             return;
         }
+        pendingVirtualRowMeasuredHeightByUserKeyRef.current.delete(key);
         const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
         if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
             && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1)

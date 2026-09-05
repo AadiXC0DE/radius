@@ -1739,6 +1739,111 @@ describe('ChatScrollableTranscript assistant actions', () => {
     }
   })
 
+  it.each([
+    { transition: 'manual collapse', collapsedHeight: 200, initiallyActive: false },
+    { transition: 'unchanged measurement', collapsedHeight: 500, initiallyActive: false },
+    { transition: 'turn completion', collapsedHeight: 200, initiallyActive: true },
+  ])('keeps the authoritative height after $transition and scroll settlement', async ({ collapsedHeight, initiallyActive }) => {
+    vi.useFakeTimers()
+    const originalResizeObserver = globalThis.ResizeObserver
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>()
+    class ControlledResizeObserver implements ResizeObserver {
+      private observedElements = new Set<Element>()
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        this.observedElements.add(element)
+        resizeCallbacks.set(element, this.callback)
+      }
+      unobserve(element: Element) {
+        this.observedElements.delete(element)
+        resizeCallbacks.delete(element)
+      }
+      disconnect() {
+        for (const element of this.observedElements) resizeCallbacks.delete(element)
+        this.observedElements.clear()
+      }
+    }
+    globalThis.ResizeObserver = ControlledResizeObserver
+
+    try {
+      const userMessageEntries = [userEntry('user-0', 0, Date.UTC(2026, 5, 11, 18, 20))]
+      const agentRunEntries = [steeringBoundaryRun('run-0', 0)]
+      const renderTranscript = (isStreaming: boolean) => root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={userMessageEntries}
+          agentRunEntries={agentRunEntries}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          virtualizeTurnGroups={{}}
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+      await act(async () => { renderTranscript(initiallyActive) })
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      const row = container.querySelector<HTMLElement>('[data-chat-virtual-row="true"]')
+      const measurement = row?.querySelector<HTMLElement>('[data-chat-virtual-row-measurement="true"]')
+      const disclosureButton = row?.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')
+      if (!scrollContainer || !row || !measurement || (!initiallyActive && !disclosureButton)) {
+        throw new Error('Expected virtual transcript disclosure elements')
+      }
+      const reportHeight = (height: number) => {
+        Object.defineProperty(measurement, 'offsetHeight', { configurable: true, value: height })
+        resizeCallbacks.get(measurement)?.(
+          [testResizeObserverEntry(measurement, height)],
+          {} as ResizeObserver,
+        )
+      }
+
+      if (!initiallyActive) {
+        await act(async () => { disclosureButton?.click() })
+      }
+      await act(async () => { reportHeight(500) })
+      await act(async () => { vi.advanceTimersByTime(700) })
+      expect(row.style.height).toBe('500px')
+
+      await act(async () => {
+        scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
+        reportHeight(900)
+      })
+      expect(row.style.height).toBe('500px')
+
+      if (initiallyActive) {
+        let frames: FrameRequestCallback[] = []
+        const frameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+          frames.push(callback)
+          return frames.length
+        })
+        try {
+          await act(async () => { renderTranscript(false) })
+          for (let frameIndex = 0; frameIndex < 2; frameIndex += 1) {
+            await act(async () => {
+              const currentFrames = frames
+              frames = []
+              currentFrames.forEach((callback) => callback(frameIndex * 16))
+            })
+          }
+        } finally {
+          frameSpy.mockRestore()
+        }
+      } else {
+        await act(async () => { disclosureButton?.click() })
+      }
+      await act(async () => { reportHeight(collapsedHeight) })
+      expect(row.querySelector('[data-streaming-style-part="worked-disclosure-button"]')?.getAttribute('aria-expanded')).toBe('false')
+      expect(row.style.height).toBe(`${collapsedHeight}px`)
+
+      await act(async () => { vi.advanceTimersByTime(140) })
+      expect(row.style.height).toBe(`${collapsedHeight}px`)
+      await act(async () => { vi.advanceTimersByTime(1_000) })
+      expect(row.style.height).toBe(`${collapsedHeight}px`)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+      vi.useRealTimers()
+    }
+  })
+
   it('remounts culled sibling work items for the full nested disclosure transition', async () => {
     vi.useFakeTimers()
     const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
