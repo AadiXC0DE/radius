@@ -310,7 +310,7 @@ test('runtime addTab uses active-create snapshot projection instead of immediate
   assert.doesNotMatch(runtimeAddTabToGroupRight, /createOrAdoptActiveTab|warmNewtab/)
   assert.match(runtimeAddTabToGroupRight, /focus: 'preserve'/)
   assert.match(runtimeAddTabToGroupRight, /placement,/)
-  assert.match(runtimeAddTabToGroupRight, /scheduleActiveContentViewFocus\(\{[\s\S]*targetTabId: tabId/)
+  assert.match(runtimeAddTabToGroupRight, /scheduleGroupedTabFocus\(\{[\s\S]*targetTabId: tabId/)
   assert.doesNotMatch(runtimeAddTabToGroupRight, /createTab\(undefined, true/)
   assert.match(runtimeAddTabToRight, /createActiveTab\(undefined, \{[\s\S]*placement: \{ after: source \}/)
   assert.doesNotMatch(runtimeAddTabToRight, /createTab\(undefined, true/)
