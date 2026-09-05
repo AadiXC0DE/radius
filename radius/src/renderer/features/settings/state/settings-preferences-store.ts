@@ -281,9 +281,7 @@ function startSettingsPreferencesStore(): () => void {
     .then((preferences) => {
       if (!cancelled) publishSettingsPreferences(preferences)
     })
-    .catch(() => {
-      if (!cancelled) publishSettingsPreferences(null)
-    })
+    .catch(() => {})
 
   const unsubscribe = api.onSettingsPreferencesUpdated((preferences) => {
     publishSettingsPreferences(preferences)
