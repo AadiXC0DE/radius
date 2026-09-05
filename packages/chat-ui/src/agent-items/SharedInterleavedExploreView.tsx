@@ -22,6 +22,7 @@ import {
   shellArgPath,
   shellCommandKind,
   stripToolLabelPrefix,
+  withTurnFilePatchSnapshot,
 } from '@inspector/chat-core'
 import {
   buildBrowserHarnessPayloadView as browserHarnessPayloadView,
@@ -285,6 +286,14 @@ function fileChangeDetail(item: ToolItem): WorkDetail {
     minus: change.minus,
     tool: item,
   }
+}
+
+function fileChangeSummaryDetail(detail: WorkDetail): WorkDetail {
+  if (!detail.tool || !isFileChangeDetail(detail)) return detail
+  const summaryTool = withTurnFilePatchSnapshot(detail.tool)
+  return summaryTool === detail.tool
+    ? detail
+    : { ...detail, ...fileChangeDetail(summaryTool) }
 }
 
 function classifyTool(item: ToolItem): WorkDetail {
@@ -1342,7 +1351,9 @@ export function SharedInterleavedExploreView({
   const summary = React.useMemo(() => {
     return toolSummary || taskDescription || ''
   }, [taskDescription, toolSummary])
-  const latestDetail = workModel.details[workModel.details.length - 1]
+  const latestDetail = workModel.details.length > 0
+    ? fileChangeSummaryDetail(workModel.details[workModel.details.length - 1])
+    : undefined
   const workspacePath = latestDetail?.workspacePath ?? hostWorkspacePath
   const singleFileChangeDetail = workModel.details.length === 1 && isFileChangeDetail(latestDetail)
     ? latestDetail
@@ -1452,6 +1463,8 @@ export function SharedInterleavedExploreView({
       : null
   const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail
   const fileChangeTitleDetail = collapsedFileChangeTitleDetail
+    ? fileChangeSummaryDetail(collapsedFileChangeTitleDetail)
+    : undefined
   const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor)
   const summaryClassName = clsx(
     'group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-500 transition-colors focus-visible:outline-none dark:text-neutral-500',
@@ -1463,7 +1476,7 @@ export function SharedInterleavedExploreView({
     ? isDetailActive(fileChangeTitleDetail, isActive, true)
     : false
   const displayedTitlePrefix = titlePrefix
-  const summaryTitleContent = fileChangeTitleDetail ? (
+  const summaryTitleContent = isFileChangeDetail(fileChangeTitleDetail) ? (
     <>
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target" />

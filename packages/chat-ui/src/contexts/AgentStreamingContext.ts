@@ -3,6 +3,7 @@ import * as React from 'react'
 import type { AgentRunEntry } from '@inspector/chat-core'
 
 import type { ChatTranscriptUserEntry } from './ChatTranscriptUserEntry'
+import type { AgentItemAnimationState } from '../hooks/useAgentItemAnimationState'
 
 export interface AgentStreamingContextValue {
   isAwaitingAgentEvent: boolean
@@ -18,6 +19,7 @@ export interface AgentStreamingContextValue {
   userMessageEntries: ChatTranscriptUserEntry[]
   agentRunEntries: AgentRunEntry[]
   planningStatusOverride?: string
+  itemAnimations?: AgentItemAnimationState
 }
 
 const DEFAULT_VALUE: AgentStreamingContextValue = {

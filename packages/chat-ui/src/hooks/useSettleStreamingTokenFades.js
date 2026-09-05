@@ -24,9 +24,10 @@ function finishStreamingTokenFades(container) {
  * for the ones the markdown renderer commits a moment later. Tokens that
  * arrive after the watch window are new mounts and animate normally.
  */
-export function useSettleStreamingTokenFades(containerRef, settledVersion) {
+export function useSettleStreamingTokenFades(containerRef, settledVersion, hasInitialText = false) {
+    const [settleInitialText] = React.useState(hasInitialText);
     React.useLayoutEffect(() => {
-        if (settledVersion === 0)
+        if (settledVersion === 0 && !settleInitialText)
             return undefined;
         const container = containerRef.current;
         if (!container)
@@ -41,5 +42,5 @@ export function useSettleStreamingTokenFades(containerRef, settledVersion) {
             window.clearTimeout(timer);
             observer.disconnect();
         };
-    }, [containerRef, settledVersion]);
+    }, [containerRef, settledVersion, settleInitialText]);
 }

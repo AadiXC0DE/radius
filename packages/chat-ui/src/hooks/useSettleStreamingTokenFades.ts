@@ -29,9 +29,11 @@ function finishStreamingTokenFades(container: HTMLElement): void {
 export function useSettleStreamingTokenFades(
   containerRef: React.RefObject<HTMLElement | null>,
   settledVersion: number,
+  hasInitialText = false,
 ): void {
+  const [settleInitialText] = React.useState(hasInitialText)
   React.useLayoutEffect(() => {
-    if (settledVersion === 0) return undefined
+    if (settledVersion === 0 && !settleInitialText) return undefined
     const container = containerRef.current
     if (!container) return undefined
     finishStreamingTokenFades(container)
@@ -44,5 +46,5 @@ export function useSettleStreamingTokenFades(
       window.clearTimeout(timer)
       observer.disconnect()
     }
-  }, [containerRef, settledVersion])
+  }, [containerRef, settledVersion, settleInitialText])
 }

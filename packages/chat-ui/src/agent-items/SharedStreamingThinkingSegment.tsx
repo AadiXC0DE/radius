@@ -31,7 +31,7 @@ export function SharedStreamingThinkingSegment({
     segmentKey: id,
   })
   const containerRef = React.useRef<HTMLDivElement | null>(null)
-  useSettleStreamingTokenFades(containerRef, settledVersion)
+  useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && isStreaming)
 
   if (!displayText) return null
 

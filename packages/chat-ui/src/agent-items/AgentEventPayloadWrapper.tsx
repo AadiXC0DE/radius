@@ -44,15 +44,14 @@ export function agentItemIdentity(item: AgentEventPayloadWrapperProps['item']): 
 }
 
 function rememberShown(identity: string): void {
-  if (SHOWN_ITEM_IDENTITIES.size >= SHOWN_ITEM_IDENTITIES_CAP) SHOWN_ITEM_IDENTITIES.clear()
-  SHOWN_ITEM_IDENTITIES.add(identity)
+  if (SHOWN_ITEM_IDENTITIES.size < SHOWN_ITEM_IDENTITIES_CAP) SHOWN_ITEM_IDENTITIES.add(identity)
 }
 
 export function AgentEventPayloadWrapper({
   item,
   children,
 }: AgentEventPayloadWrapperProps) {
-  const { isStreaming } = React.useContext(AgentStreamingContext)
+  const { isStreaming, itemAnimations } = React.useContext(AgentStreamingContext)
   // Only fade in when the wrapper mounts during an active stream — i.e. a
   // genuinely-new item is arriving — and the user can actually see it. On
   // remounts of content that has already been shown the chat is settled, so
@@ -60,22 +59,25 @@ export function AgentEventPayloadWrapper({
   // arriving either: a hidden page runs no animation frames, so its fade
   // would freeze at opacity 0 and play the moment the tab returns, making
   // already-settled content look like it is arriving again.
-  const isFirstRender = React.useRef(true)
   const [shouldAnimate, setShouldAnimate] = React.useState<boolean>(() => {
     const identity = agentItemIdentity(item)
-    const seenBefore = SHOWN_ITEM_IDENTITIES.has(identity)
-    rememberShown(identity)
-    return isStreaming && !seenBefore && !isDocumentHidden()
+    const canAnimate = itemAnimations?.shouldAnimate(item)
+      ?? (SHOWN_ITEM_IDENTITIES.size < SHOWN_ITEM_IDENTITIES_CAP && !SHOWN_ITEM_IDENTITIES.has(identity))
+    return isStreaming && canAnimate && !isDocumentHidden()
   })
 
-  React.useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false
-      if (!shouldAnimate) return undefined
-      const timeoutId = setTimeout(() => setShouldAnimate(false), FADE_IN_DURATION_MS)
-      return () => clearTimeout(timeoutId)
+  React.useLayoutEffect(() => {
+    if (children) {
+      if (itemAnimations) itemAnimations.remember(item)
+      else rememberShown(agentItemIdentity(item))
     }
-    return undefined
+    if (isDocumentHidden()) setShouldAnimate(false)
+  }, [children, item, itemAnimations])
+
+  React.useEffect(() => {
+    if (!shouldAnimate) return undefined
+    const timeoutId = setTimeout(() => setShouldAnimate(false), FADE_IN_DURATION_MS)
+    return () => clearTimeout(timeoutId)
   }, [shouldAnimate])
 
   // A fade that started right before the tab was hidden is frozen mid-way and

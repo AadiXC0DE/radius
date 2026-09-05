@@ -23,6 +23,8 @@ import type {
   ToolItem,
 } from '@inspector/chat-core'
 
+import { withTurnFilePatchSnapshot } from '@inspector/chat-core'
+import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState'
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
 import { RollingDiffStats } from '../components/RollingDiffStats'
@@ -1409,7 +1411,7 @@ export function collectChatFileChanges(items: AgentEventItem[]): ChatFileChangeS
     })
   }
 
-  const fileChangeTools = collectFileChangeTools(items)
+  const fileChangeTools = collectFileChangeTools(items).map(withTurnFilePatchSnapshot)
   const turnSnapshotTools = fileChangeTools.filter((tool) => {
     const { success } = extractToolPayload(tool)
     return success.snapshotScope === 'turn'
@@ -3239,6 +3241,11 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   containOffscreenTurnGroups = true,
   virtualizeTurnGroups,
 }: ChatScrollableTranscriptProps<TUser>) {
+  const itemAnimations = useAgentItemAnimationState(
+    agentRunEntries,
+    Boolean(suspendAgentContent),
+    expandInterleavedWorkInArrivalOrder,
+  )
   const prevUserMessageCountRef = React.useRef<number>(0)
   const firstUserMessageEntranceKeyRef = React.useRef<string | null>(null)
   const prevCountsForUndoBaselineRef = React.useRef<{ user: number; agent: number }>({ user: 0, agent: 0 })
@@ -4659,6 +4666,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       userMessageEntries,
       agentRunEntries,
       planningStatusOverride,
+      itemAnimations,
     }),
     [
       isAwaitingAgentEvent,
@@ -4669,6 +4677,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       userMessageEntries,
       agentRunEntries,
       planningStatusOverride,
+      itemAnimations,
     ],
   )
 

@@ -954,16 +954,13 @@ export class IncrementalAgentProcessor {
             const existingArgs = existingPayload.args ?? {};
             const newArgs = evt.args ?? {};
             const mergedArgs = { ...existingArgs, ...newArgs };
-            const existingSuccess = recordValue(recordValue(existingPayload.result)?.success);
-            const completionResult = recordValue(evt.result);
             item.payload = {
                 args: mergedArgs,
                 ...(evt.projectPath || existingPayload.projectPath
                     ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
                     : {}),
-                result: existingSuccess?.snapshotScope === 'turn' && completionResult?.error === undefined
-                    ? existingPayload.result
-                    : evt.result,
+                result: evt.result,
+                ...(existingPayload.turnFileSnapshot ? { turnFileSnapshot: existingPayload.turnFileSnapshot } : {}),
                 ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
             };
         }
@@ -979,6 +976,7 @@ export class IncrementalAgentProcessor {
             const mergedArgs = { ...existingArgs, ...newArgs };
             item.payload = {
                 args: mergedArgs,
+                ...(existingPayload.turnFileSnapshot ? { turnFileSnapshot: existingPayload.turnFileSnapshot } : {}),
                 ...(evt.projectPath || existingPayload.projectPath
                     ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
                     : {}),

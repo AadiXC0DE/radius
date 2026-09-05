@@ -1164,6 +1164,77 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(renderAgentItemSpy.mock.calls[0][0].key).toBe('run-3-assistant')
   })
 
+  it('restores suspended streaming rows without replaying fades, including unseen background arrivals', async () => {
+    vi.useFakeTimers()
+    const entries = [userEntry('user-1', 0, Date.UTC(2026, 8, 4, 15, 17))]
+    const item = (segmentId: string): AgentEventItem => ({
+      kind: 'assistant', key: segmentId, segmentId, runId: 'live-run', text: segmentId, isFinal: false,
+    })
+    const existing = item('Already visible')
+    const hidden = item('Received while hidden')
+    const fresh = item('New foreground text')
+    const render = (visible: boolean, items: AgentEventItem[]) => (
+      <ChatScrollableTranscript
+        userMessageEntries={entries}
+        agentRunEntries={[{ key: 'live-run', runId: 'live-run', turnIndex: 0, items }]}
+        renderUserMessage={(entry) => <div>{entry.text}</div>}
+        renderAgentItem={renderAgentItem}
+        isStreaming={visible}
+        visualStyle="inline-start"
+        suspendAgentContent={visible ? undefined : { placeholderMinHeight: '9rem' }}
+      />
+    )
+
+    await act(async () => root.render(render(true, [existing])))
+    expect(container.textContent).toContain('Already visible')
+    expect(container.querySelector('.agent-item-fade-in')).toBeNull()
+    await act(async () => root.render(render(false, [existing])))
+    expect(container.querySelector('[data-chat-suspended-agent-content="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-agent-event-kind]')).toBeNull()
+    await act(async () => root.render(render(false, [existing, hidden])))
+    expect(container.textContent).not.toContain('Received while hidden')
+    await act(async () => root.render(render(true, [existing, hidden])))
+    expect(container.textContent).toContain('Already visible')
+    expect(container.textContent).toContain('Received while hidden')
+    expect(container.querySelector('.agent-item-fade-in')).toBeNull()
+    await act(async () => root.render(render(true, [existing, hidden, fresh])))
+    const animations = container.querySelectorAll('.agent-item-fade-in')
+    expect(animations).toHaveLength(1)
+    expect(animations[0]?.textContent).toBe('New foreground text')
+  })
+
+  it('settles every projected row of an interleaved group received while suspended', async () => {
+    const entries = [userEntry('user-1', 0, Date.UTC(2026, 8, 4, 15, 17))]
+    const run: AgentRunEntry = {
+      key: 'mixed', runId: 'mixed', turnIndex: 0,
+      items: [{
+        kind: 'interleaved-explore', key: 'mixed-group', runId: 'mixed', isActive: true,
+        items: [
+          { kind: 'tool', key: 'first-tool', callId: 'first-call', runId: 'mixed', label: 'First command', status: 'completed' },
+          { kind: 'tool', key: 'second-tool', callId: 'second-call', runId: 'mixed', label: 'Second command', status: 'streaming' },
+          { kind: 'thinking-segment', key: 'reasoning', text: 'Existing reasoning' },
+        ],
+      }],
+    }
+    const render = (visible: boolean) => (
+      <ChatScrollableTranscript
+        userMessageEntries={entries}
+        agentRunEntries={[run]}
+        renderUserMessage={(entry) => <div>{entry.text}</div>}
+        renderAgentItem={(item) => <div>{item.kind === 'thinking' ? item.text : item.key}</div>}
+        isStreaming={visible}
+        visualStyle="inline-start"
+        suspendAgentContent={visible ? undefined : { placeholderMinHeight: '9rem' }}
+      />
+    )
+    await act(async () => root.render(render(false)))
+    expect(container.querySelector('[data-agent-event-kind]')).toBeNull()
+    await act(async () => root.render(render(true)))
+    expect(container.querySelectorAll('[data-agent-event-kind]')).toHaveLength(2)
+    expect(container.textContent).toContain('Existing reasoning')
+    expect(container.querySelector('.agent-item-fade-in')).toBeNull()
+  })
+
   it('can suspend agent bodies while keeping recent background turn structure mounted', async () => {
     const renderAgentItemSpy = vi.fn(renderAgentItem)
 

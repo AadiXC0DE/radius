@@ -1,11 +1,13 @@
 import type { AgentToolCallEvent } from './types'
 import type { ToolItem } from './output-types'
+import { normalizePatchPath } from './canonical-radius-events'
 
-type FilePatchPayload = {
+export type FilePatchPayload = {
   args?: unknown
   projectPath?: string
   result?: unknown
   streamingOutput?: string
+  turnFileSnapshot?: Omit<FilePatchPayload, 'turnFileSnapshot'>
 }
 
 type SnapshotScope = 'item' | 'turn'
@@ -27,7 +29,7 @@ function snapshotScope(value: unknown): SnapshotScope | undefined {
 function snapshotPaths(event: AgentToolCallEvent): Set<string> | null {
   const rawPayload = recordValue(recordValue(event.raw)?.payload)
   if (!Array.isArray(rawPayload?.snapshotPaths)) return null
-  return new Set(rawPayload.snapshotPaths.filter((path): path is string => typeof path === 'string'))
+  return new Set(rawPayload.snapshotPaths.map(normalizePatchPath).filter(Boolean))
 }
 
 function snapshotFiles(success: Record<string, unknown>): Record<string, unknown>[] {
@@ -62,21 +64,14 @@ function totalLines(files: Record<string, unknown>[], key: 'linesAdded' | 'lines
   )
 }
 
-export function mergeFilePatchSnapshot(
+function mergeSnapshotPayload(
   existingPayload: FilePatchPayload,
   event: AgentToolCallEvent,
-): ToolItem['payload'] {
+): FilePatchPayload {
   const existingSuccess = recordValue(recordValue(existingPayload.result)?.success) ?? {}
   const incomingSuccess = recordValue(recordValue(event.result)?.success) ?? {}
   const existingScope = snapshotScope(existingSuccess.snapshotScope)
   const incomingScope = snapshotScope(incomingSuccess.snapshotScope)
-
-  if (existingScope === 'turn' && incomingScope !== 'turn') {
-    return {
-      ...existingPayload,
-      args: { ...(recordValue(event.args) ?? {}), ...(recordValue(existingPayload.args) ?? {}) },
-    }
-  }
 
   const files = mergeSnapshotFiles(
     snapshotFiles(existingSuccess),
@@ -111,4 +106,32 @@ export function mergeFilePatchSnapshot(
       ? { streamingOutput: event.streamingOutput ?? existingPayload.streamingOutput }
       : {}),
   }
+}
+
+export function mergeFilePatchSnapshot(
+  existingPayload: FilePatchPayload,
+  event: AgentToolCallEvent,
+): FilePatchPayload {
+  const existingSuccess = recordValue(recordValue(existingPayload.result)?.success)
+  const incomingSuccess = recordValue(recordValue(event.result)?.success)
+
+  if (incomingSuccess?.snapshotScope === 'turn') {
+    const turnFileSnapshot = mergeSnapshotPayload(existingPayload.turnFileSnapshot ?? {}, event)
+    return {
+      ...existingPayload,
+      ...(!existingSuccess || existingSuccess.snapshotScope === 'turn' ? turnFileSnapshot : {}),
+      turnFileSnapshot,
+    }
+  }
+
+  return {
+    ...existingPayload,
+    ...mergeSnapshotPayload(existingSuccess?.snapshotScope === 'turn' ? {} : existingPayload, event),
+  }
+}
+
+export function withTurnFilePatchSnapshot(item: ToolItem): ToolItem {
+  const payload = recordValue(item.payload)
+  const turnFileSnapshot = recordValue(payload?.turnFileSnapshot)
+  return turnFileSnapshot ? { ...item, payload: { ...payload, ...turnFileSnapshot } } : item
 }

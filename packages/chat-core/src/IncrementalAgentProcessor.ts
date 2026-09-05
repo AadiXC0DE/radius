@@ -28,7 +28,7 @@ import { groupInterleavedBatches } from './agent/group-interleaved'
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics'
 import { legacyInterleavedModeForSource, type InterleavedToolGrouping } from './agent/legacy-harness-compat'
 import { reconcileText } from './agent/reconcile-text'
-import { mergeFilePatchSnapshot } from './agent/file-patch-snapshot'
+import { mergeFilePatchSnapshot, type FilePatchPayload } from './agent/file-patch-snapshot'
 
 import type {
   ThinkingItem,
@@ -951,12 +951,7 @@ export class IncrementalAgentProcessor {
         }
       }
     } else if (evt.subtype === 'streaming') {
-      const existingPayload = (item.payload as {
-        args?: unknown
-        projectPath?: string
-        result?: unknown
-        streamingOutput?: string
-      }) ?? {}
+      const existingPayload = (item.payload as FilePatchPayload) ?? {}
       const existingOutput = existingPayload.streamingOutput ?? ''
       const rawRecord = recordValue(evt.raw)
       const rawType = rawRecord?.type ?? rawRecord?.kind
@@ -1066,27 +1061,19 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as {
-        args?: unknown
-        projectPath?: string
-        result?: unknown
-        streamingOutput?: string
-      }) ?? {}
+      const existingPayload = (item.payload as FilePatchPayload) ?? {}
       // Merge args from started event with args from completed event
       // The completed event may have more complete args (e.g., old_string/new_string for edits)
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
-      const existingSuccess = recordValue(recordValue(existingPayload.result)?.success)
-      const completionResult = recordValue(evt.result)
       item.payload = {
         args: mergedArgs,
         ...(evt.projectPath || existingPayload.projectPath
           ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
           : {}),
-        result: existingSuccess?.snapshotScope === 'turn' && completionResult?.error === undefined
-          ? existingPayload.result
-          : evt.result,
+        result: evt.result,
+        ...(existingPayload.turnFileSnapshot ? { turnFileSnapshot: existingPayload.turnFileSnapshot } : {}),
         ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
       }
     } else if (evt.subtype === 'cancelled' || evt.subtype === 'skipped') {
@@ -1095,12 +1082,13 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; result?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as FilePatchPayload) ?? {}
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(existingPayload.turnFileSnapshot ? { turnFileSnapshot: existingPayload.turnFileSnapshot } : {}),
         ...(evt.projectPath || existingPayload.projectPath
           ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
           : {}),

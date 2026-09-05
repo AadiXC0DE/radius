@@ -11,6 +11,7 @@ vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
 import { ToolHostProvider } from '../../tools/ToolHostContext'
 import { SharedInterleavedExploreView } from '../SharedInterleavedExploreView'
+import { collectChatFileChanges } from '../../shells/ChatScrollableTranscript'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -102,6 +103,84 @@ describe('SharedInterleavedExploreView', () => {
       root.unmount()
     })
     container.remove()
+  })
+
+  it('renders individual creation subrows and panels while keeping the cumulative five-file summary', async () => {
+    const files = Array.from({ length: 5 }, (_, index) => ({
+      path: `line-${index + 1}.txt`, kind: 'add', newFile: true, linesAdded: 1, linesRemoved: 0,
+      diffString: `@@ -0,0 +1 @@\n+This is line ${index + 1}.`,
+    }))
+    const tools = files.map((file, index): ToolItem => ({
+      ...liveEditTool(1, 0, 'completed'),
+      key: `edit-${index + 1}`,
+      callId: `edit-call-${index + 1}`,
+      payload: {
+        args: { path: file.path },
+        result: { success: { ...file, files: [file], snapshotScope: 'item' } },
+        turnFileSnapshot: {
+          args: { path: index === 0 ? file.path : `${index + 1} files` },
+          result: { success: {
+            files: files.slice(0, index + 1), path: index === 0 ? file.path : `${index + 1} files`,
+            linesAdded: index + 1, linesRemoved: 0, newFile: true, snapshotScope: 'turn',
+          } },
+        },
+      },
+    }))
+    const renderTool = vi.fn((tool: ToolItem) => {
+      const payload = tool.payload as { result: { success: { files: { path: string }[] } } }
+      return <div data-testid="individual-diff">{payload.result.success.files.map((file) => file.path).join(', ')}</div>
+    })
+    await act(async () => {
+      root.render(<SharedInterleavedExploreView item={completedExploreItem(tools)} isStreaming={false} renderTool={renderTool} />)
+    })
+    const header = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(header?.textContent).toContain('Created 5 files')
+    await act(async () => { header?.click() })
+    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-file-change-title"]'))
+    expect(rows).toHaveLength(5)
+    for (const [index, row] of rows.entries()) {
+      expect(row.textContent).toContain('Created')
+      expect(row.querySelector('[data-interleaved-file-link]')?.textContent).toBe(files[index].path)
+      expect(row.textContent).toContain('+1-0')
+      await act(async () => { row.click() })
+    }
+    expect(Array.from(container.querySelectorAll('[data-testid="individual-diff"]'), (panel) => panel.textContent))
+      .toEqual(files.map((file) => file.path))
+    const summary = collectChatFileChanges(tools)
+    expect(summary.map((file) => ({ path: file.path, additions: file.additions, deletions: file.deletions })))
+      .toEqual(files.map((file) => ({ path: file.path, additions: 1, deletions: 0 })))
+  })
+
+  it('keeps rolling turn totals in the header and call-specific totals in the expanded edit', async () => {
+    const renderTool = vi.fn<(tool: ToolItem) => React.ReactNode>(() => <div data-testid="individual-diff" />)
+    const render = async (linesAdded: number) => {
+      const tool = liveEditTool(2, 1)
+      tool.payload = {
+        ...(tool.payload as Record<string, unknown>),
+        turnFileSnapshot: {
+          args: { path: 'index.html' },
+          result: { success: {
+            path: 'index.html', kind: 'modify', linesAdded, linesRemoved: 67, snapshotScope: 'turn',
+            files: [{ path: 'index.html', kind: 'modify', linesAdded, linesRemoved: 67 }],
+          } },
+        },
+      }
+      await act(async () => {
+        root.render(<SharedInterleavedExploreView item={activeExploreItem(tool)} isStreaming renderTool={renderTool} />)
+      })
+      return tool
+    }
+    const header = () => container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    await render(91)
+    expect(header()?.querySelector('[aria-label="91"]')).not.toBeNull()
+    expect(header()?.querySelector('[aria-label="67"]')).not.toBeNull()
+    const tool = await render(93)
+    expect(header()?.querySelector('[aria-label="93"]')).not.toBeNull()
+    expect(collectChatFileChanges([tool])).toMatchObject([{ path: 'index.html', additions: 93, deletions: 67 }])
+    await act(async () => { header()?.click() })
+    expect(renderTool.mock.calls.at(-1)?.[0]).toMatchObject({
+      payload: { result: { success: { path: 'index.html', linesAdded: 2, linesRemoved: 1 } } },
+    })
   })
 
   it('keeps active shell command panels collapsed until the user expands them', async () => {

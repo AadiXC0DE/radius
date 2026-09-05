@@ -39,7 +39,7 @@ export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId,
         segmentKey: segmentIdProp ?? runId,
     });
     const containerRef = React.useRef(null);
-    useSettleStreamingTokenFades(containerRef, settledVersion);
+    useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && !isFinal);
     if (!displayText)
         return null;
     return (<>

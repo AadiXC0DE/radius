@@ -1134,15 +1134,22 @@ export class CodexCanonicalEventNormalizer {
   ): RuntimeAgentCanonicalEventInput[] {
     const isCompleted = method === 'item/completed' || item.status === 'completed'
     const isFailed = item.status === 'failed' || item.status === 'error'
-    if (!isCompleted && !isFailed) {
-      // No started row is emitted (matches existing behavior), but remember
-      // the command so output-delta metadata keeps the declared kind.
-      if (item.id && typeof item.command === 'string' && item.command.trim()) {
-        this.commandByToolId.set(item.id, item.command)
-      }
-      return []
-    }
     const toolId = item.id ?? `codex-command-${Date.now()}`
+    if (!isCompleted && !isFailed) {
+      if (typeof item.command === 'string' && item.command.trim()) {
+        this.commandByToolId.set(toolId, item.command)
+      }
+      return [toolEvent({
+        kind: 'tool.started',
+        status: 'running',
+        toolId,
+        toolName: 'CodexCommandExec',
+        label: commandLabel(item.command, false),
+        args: { command: item.command, cwd: item.cwd },
+        tool: commandToolMetadata(item.command),
+        raw,
+      })]
+    }
     const result = recordField(item.result)
     const exitCode = typeof result?.exitCode === 'number'
       ? result.exitCode

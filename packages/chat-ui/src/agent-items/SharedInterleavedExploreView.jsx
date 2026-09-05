@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
-import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
+import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, withTurnFilePatchSnapshot, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetFromPayload, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { describeFileChange } from './fileChangeModel';
@@ -179,6 +179,14 @@ function fileChangeDetail(item) {
         minus: change.minus,
         tool: item,
     };
+}
+function fileChangeSummaryDetail(detail) {
+    if (!detail.tool || !isFileChangeDetail(detail))
+        return detail;
+    const summaryTool = withTurnFilePatchSnapshot(detail.tool);
+    return summaryTool === detail.tool
+        ? detail
+        : { ...detail, ...fileChangeDetail(summaryTool) };
 }
 function classifyTool(item) {
     const label = item.label || item.toolName || 'tool';
@@ -929,7 +937,9 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const summary = React.useMemo(() => {
         return toolSummary || taskDescription || '';
     }, [taskDescription, toolSummary]);
-    const latestDetail = workModel.details[workModel.details.length - 1];
+    const latestDetail = workModel.details.length > 0
+        ? fileChangeSummaryDetail(workModel.details[workModel.details.length - 1])
+        : undefined;
     const workspacePath = latestDetail?.workspacePath ?? hostWorkspacePath;
     const singleFileChangeDetail = workModel.details.length === 1 && isFileChangeDetail(latestDetail)
         ? latestDetail
@@ -1031,7 +1041,9 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
             ? latestDetail
             : null;
     const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail;
-    const fileChangeTitleDetail = collapsedFileChangeTitleDetail;
+    const fileChangeTitleDetail = collapsedFileChangeTitleDetail
+        ? fileChangeSummaryDetail(collapsedFileChangeTitleDetail)
+        : undefined;
     const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor);
     const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-500 transition-colors focus-visible:outline-none dark:text-neutral-500', summaryIsInteractive
         ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
@@ -1040,7 +1052,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         ? isDetailActive(fileChangeTitleDetail, isActive, true)
         : false;
     const displayedTitlePrefix = titlePrefix;
-    const summaryTitleContent = fileChangeTitleDetail ? (<>
+    const summaryTitleContent = isFileChangeDetail(fileChangeTitleDetail) ? (<>
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}

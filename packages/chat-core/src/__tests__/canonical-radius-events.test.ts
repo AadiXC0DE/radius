@@ -5,6 +5,7 @@ import {
   isCanonicalRadiusAgentEvent,
   projectCanonicalRadiusEventsToAgentEvents,
   RadiusAgentEventReducer,
+  withTurnFilePatchSnapshot,
   radiusAgentEventObserverRegistry,
   type CanonicalRadiusAgentEvent,
 } from '../index'
@@ -875,7 +876,7 @@ describe('canonical Radius agent events', () => {
     })
   })
 
-  it('replaces live file-patch snapshots in the reducer and rendered tool payload', () => {
+  it('replaces live turn snapshots without overwriting the rendered tool call payload', () => {
     const reducer = new RadiusAgentEventReducer()
     reducer.apply([
       event(1, 'turn.started'),
@@ -970,7 +971,12 @@ describe('canonical Radius agent events', () => {
     })
 
     const tool = findToolItem(state.agentItems, 'edit-1')
-    expect(tool).toMatchObject({
+    expect(tool?.payload).toMatchObject({
+      result: { success: { linesAdded: 99, linesRemoved: 99, snapshotScope: 'item' } },
+    })
+    expect(tool).toBeDefined()
+    if (!tool) return
+    expect(withTurnFilePatchSnapshot(tool)).toMatchObject({
       status: 'completed',
       payload: {
         args: { path: 'src/app.ts' },
@@ -1006,7 +1012,13 @@ describe('canonical Radius agent events', () => {
       linesAdded: 0,
       linesRemoved: 0,
     })
-    expect(findToolItem(clearedState.agentItems, 'edit-1')).toMatchObject({
+    const clearedTool = findToolItem(clearedState.agentItems, 'edit-1')
+    expect(clearedTool?.payload).toMatchObject({
+      result: { success: { linesAdded: 99, linesRemoved: 99, snapshotScope: 'item' } },
+    })
+    expect(clearedTool).toBeDefined()
+    if (!clearedTool) return
+    expect(withTurnFilePatchSnapshot(clearedTool)).toMatchObject({
       status: 'completed',
       payload: {
         result: {

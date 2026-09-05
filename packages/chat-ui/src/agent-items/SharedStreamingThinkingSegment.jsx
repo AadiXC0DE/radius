@@ -15,7 +15,7 @@ export function SharedStreamingThinkingSegment({ id, text, isStreaming, }) {
         segmentKey: id,
     });
     const containerRef = React.useRef(null);
-    useSettleStreamingTokenFades(containerRef, settledVersion);
+    useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && isStreaming);
     if (!displayText)
         return null;
     return (<div data-thinking-segment-id={id} data-streaming-style-part="thinking-segment" className="text-sm leading-6 text-(--chat-message-text)">
