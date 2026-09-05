@@ -3233,6 +3233,13 @@ export function useContentViewRuntime(options: {
         event.target === activeContentViewRegistry.getActive()
       ) return
       const current = getBrowserFocusIntent()
+      const contentView = event.target instanceof Element
+        ? event.target.closest('contentview') as ContentViewElement | null
+        : null
+      if (contentView && (
+        contentView.getBoundWebContentsId?.() === activeTabIdRef.current ||
+        (current?.targetTabId === null && (current.target === 'page' || current.target === 'chat-composer'))
+      )) return
       if (!current || current.target === 'page' || current.target === 'chat-composer') {
         requestBrowserFocus(activeTabIdRef.current, 'browser-chrome')
       }
@@ -7488,6 +7495,34 @@ export function useContentViewRuntime(options: {
   )
   openUrlInTabRef.current = (url: string) => createTab(url, true)
 
+  const scheduleGroupedTabFocus = React.useCallback((request: {
+    intent: BrowserFocusIntent
+    focusMode?: ActiveGuestFocusMode
+    targetTabId: number
+    targetUrl: string | null
+  }) => {
+    if (
+      !isCurrentBrowserFocusIntent(request.intent) ||
+      activeTabIdRef.current !== request.targetTabId
+    ) return
+    cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
+    activeContentViewRegistry.setActiveCellId(tabSlotsRef.current.focusedCellId, {
+      deferNotificationUntilBound: true,
+    })
+    if (!isCurrentBrowserFocusIntent(request.intent)) return
+    const focusMode = resolveActiveGuestFocusMode(request.focusMode, request.targetUrl)
+    if (focusMode === 'chat-composer') {
+      createdChatFocusAwaitingObservedUrlRef.current.add(request.targetTabId)
+    }
+    scheduleActiveContentViewFocus({
+      focusMode,
+      reason: 'active-tab-create',
+      targetCellId: null,
+      targetTabId: request.targetTabId,
+      targetUrl: request.targetUrl,
+    })
+  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, scheduleActiveContentViewFocus])
+
   const createTabInNewGroup = React.useCallback(async (
     rawValue: string,
     activate: boolean,
@@ -7529,6 +7564,10 @@ export function useContentViewRuntime(options: {
     clearAutoLastTabReplacement('tab-created')
 
     const { tabExtras: _tabExtras, ...workspaceGroupOptions } = groupOptions
+    const focusIntent = activate ? requestBrowserFocus(
+      null,
+      resolveActiveGuestFocusMode(undefined, loadTarget) === 'chat-composer' ? 'chat-composer' : 'page',
+    ) : null
     const committed = workspaceModel.createTabInNewGroup({
       createTab: {
         url: loadTarget,
@@ -7573,6 +7612,9 @@ export function useContentViewRuntime(options: {
     }
     foldWorkspaceSplits(committed.snapshot.splits)
     refreshTabPresentation({}, activate ? committed.tabId : undefined)
+    if (focusIntent) {
+      scheduleGroupedTabFocus({ intent: focusIntent, targetTabId: committed.tabId, targetUrl: loadTarget })
+    }
     scheduleDeferredTabPresentationRefresh(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, {
       reason: 'create-tab-in-new-group-native-snapshot',
       syncNativeHighlight: false,
@@ -7586,6 +7628,7 @@ export function useContentViewRuntime(options: {
     manager,
     refreshTabPresentation,
     scheduleDeferredTabPresentationRefresh,
+    scheduleGroupedTabFocus,
     stageActiveTabCursor,
     webContentsReady,
     workspaceModel,
@@ -7618,6 +7661,10 @@ export function useContentViewRuntime(options: {
     } satisfies WebContentsObservedState
     clearAutoLastTabReplacement('tab-created')
 
+    const focusIntent = activate ? requestBrowserFocus(
+      null,
+      resolveActiveGuestFocusMode(undefined, loadTarget) === 'chat-composer' ? 'chat-composer' : 'page',
+    ) : null
     const committed = workspaceModel.createTabInExistingGroup({
       createTab: {
         url: loadTarget,
@@ -7660,6 +7707,9 @@ export function useContentViewRuntime(options: {
       stageActiveTabCursor(committed.tabId)
     }
     refreshTabPresentation({}, activate ? committed.tabId : undefined)
+    if (focusIntent) {
+      scheduleGroupedTabFocus({ intent: focusIntent, targetTabId: committed.tabId, targetUrl: loadTarget })
+    }
     scheduleDeferredTabPresentationRefresh(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, {
       reason: 'create-tab-in-existing-group-native-snapshot',
       syncNativeHighlight: false,
@@ -7673,6 +7723,7 @@ export function useContentViewRuntime(options: {
     manager,
     refreshTabPresentation,
     scheduleDeferredTabPresentationRefresh,
+    scheduleGroupedTabFocus,
     stageActiveTabCursor,
     webContentsReady,
     workspaceModel,
@@ -10710,24 +10761,15 @@ export function useContentViewRuntime(options: {
     })
     foldWorkspaceSplits(nextLayout)
     refreshTabPresentation({}, tabId)
-    if (!isCurrentBrowserFocusIntent(focusIntent)) return tabId
-    cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
     const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
-    if ((rawValue?.trim() ?? '') === '') {
-      createdChatFocusAwaitingObservedUrlRef.current.add(tabId)
-    }
-    scheduleActiveContentViewFocus({
+    scheduleGroupedTabFocus({
+      intent: focusIntent,
       focusMode: (rawValue?.trim() ?? '') === '' ? 'chat-composer' : undefined,
-      reason: 'active-tab-create',
-      // The grouped native transaction may replace the renderer's provisional
-      // split/cell id when its authoritative snapshot folds. Follow the active
-      // cell for this tab and gate the handoff on bound WebContents identity.
-      targetCellId: null,
       targetTabId: tabId,
       targetUrl: targetHandle?.url ?? rawValue ?? null,
     })
     return tabId
-  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, createActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleActiveContentViewFocus, stageActiveTabCursor, workspaceModel])
+  }, [activeContentViewRegistry, createActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleGroupedTabFocus, stageActiveTabCursor, workspaceModel])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     const result = await createOrAdoptActiveTab(rawValue, { source: 'runtime.add-tab' })

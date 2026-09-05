@@ -59,7 +59,7 @@ function prepareRuntime() {
     tabSlotsRef: { current: { focusedCellId: 'active' } },
     activeGuestFocusRequestIdRef: { current: 0 },
     pendingActiveGuestFocusRequestRef: pending,
-    activeContentViewRegistry: { getActive: () => activeContentView },
+    activeContentViewRegistry: { getActive: () => activeContentView, setActiveCellId() {} },
     tryFocusActiveContentView: (request: unknown) => { attempts.push(request) },
     recordBenchmarkEvent() {},
     getTargetWebContents: () => ({ id: 42, executeJavaScript: () => navigation, loadURL() {} }),
@@ -80,14 +80,171 @@ function prepareRuntime() {
   const cleanup = vm.runInContext(ts.transpileModule(source.slice(pointerEffectStart, pointerEffectEnd), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, context) as () => void
-  const dispatch = (type: string, tagName: string) => {
+  const dispatch = (type: string, tagName: string, boundWebContentsId?: number) => {
     const target = tagName === 'BODY' ? document.body
       : tagName === 'HTML' ? document.documentElement
         : tagName === 'CONTENTVIEW' ? activeContentView
-          : new Element(tagName === 'OTHER_CONTENTVIEW' ? 'CONTENTVIEW' : tagName)
+          : Object.assign(new Element(tagName === 'OTHER_CONTENTVIEW' ? 'CONTENTVIEW' : tagName), {
+              getBoundWebContentsId: () => boundWebContentsId,
+            })
     listeners.get(type)?.({ target })
   }
   return { context, pending, attempts, finishNavigation, dispatch, cleanup, listeners }
+}
+
+type GroupedCreatePath = 'new-group' | 'existing-group' | 'command-n'
+
+function prepareGroupedCreation(onCreate?: (runtime: ReturnType<typeof prepareRuntime>) => void) {
+  const runtime = prepareRuntime()
+  const group = { id: 'group', tabIds: [42], pinned: false }
+  const handles = [{ id: 42, url: 'radius://chat/' }, { id: 43, url: 'radius://chat/' }]
+  const committed = {
+    tabId: 43,
+    groupId: group.id,
+    groups: [group],
+    snapshot: { orderedTabIds: [42, 43], splits: { focusedCellId: 'created-cell' } },
+    nativeResult: { acceptedRevision: 2, acceptedLayoutRevision: 2 },
+  }
+  let cancels = 0
+  const nativeCreates: unknown[] = []
+  const create = (options: unknown) => {
+    nativeCreates.push(options)
+    onCreate?.(runtime)
+    return committed
+  }
+  Object.assign(runtime.context, {
+    webContentsReady: true,
+    DEFAULT_CHAT_CHROME_TITLE: 'New Chat',
+    BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS: 100,
+    metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl: () => ({}),
+    browserShellMetadataWithTabExtras: () => ({}),
+    radiusContentWebPreferences: () => ({}),
+    window: { browserShell: {} },
+    manager: { list: () => handles, has: () => true, foldNativeSnapshotOrder() {} },
+    workspaceModel: {
+      createTabInNewGroup: create,
+      createTabInExistingGroup: create,
+      resolveNewTabGroupDestination: () => ({ group: 1, workspaceGroupId: group.id }),
+    },
+    tabGroupsRef: { current: [group] },
+    acceptedNativeTabRevisionRef: { current: 1 },
+    acceptedNativeLayoutRevisionRef: { current: 1 },
+    foldWorkspaceGroups() {},
+    foldWorkspaceSplits: (layout: unknown) => { runtime.context.tabSlotsRef.current = layout },
+    stageActiveTabCursor: (tabId: number) => { runtime.context.activeTabIdRef.current = tabId },
+    refreshTabPresentation() {},
+    scheduleDeferredTabPresentationRefresh() {},
+    cancelActiveAddressBarForTabLifecycle: () => { cancels += 1 },
+    createdChatFocusAwaitingObservedUrlRef: { current: new Set<number>() },
+    createActiveTab: async (_url: string, options: unknown) => {
+      create(options)
+      runtime.context.activeTabIdRef.current = committed.tabId
+      return committed.tabId
+    },
+    logSidebarDragDebug() {},
+    summarizeRuntimeTabGroupsDetailed: () => [],
+    summarizeTabHandlesForGroupDebug() {},
+    summarizeNativeTabGroupsForDebug() {},
+    summarizeTabPlacementForGroupDebug() {},
+    tabSlotsFromTabIds: () => committed.snapshot.splits,
+    setActiveTabSlot: (layout: unknown) => layout,
+    latestPinnedTabIds: [],
+  })
+  vm.runInContext(callbackSource('scheduleGroupedTabFocus', '\n  const createTabInNewGroup'), runtime.context)
+  vm.runInContext(callbackSource('createTabInNewGroup', '\n  const createTabInExistingGroup'), runtime.context)
+  vm.runInContext(callbackSource('createTabInExistingGroup', '\n  const createActiveTab'), runtime.context)
+  vm.runInContext(callbackSource('addTabToGroupRight', '\n  const addTab ='), runtime.context)
+  const open = (path: GroupedCreatePath, activate = true, url = 'radius://chat/?projectAttached=1') => {
+    Object.assign(runtime.context, { activate, url })
+    const expression = path === 'new-group'
+      ? "createTabInNewGroup(url, activate, { name: 'Workspace' })"
+      : path === 'existing-group'
+        ? "createTabInExistingGroup(url, activate, 'group')"
+        : "addTabToGroupRight('group')"
+    return vm.runInContext(expression, runtime.context) as Promise<unknown>
+  }
+  return { ...runtime, open, nativeCreates, cancels: () => cancels }
+}
+
+for (const path of ['new-group', 'existing-group', 'command-n'] as const) {
+  test(`${path} transfers focus from the old tab to the created chat composer`, async () => {
+    const runtime = prepareGroupedCreation()
+    requestBrowserFocus(42, 'address-bar')
+    await runtime.open(path)
+    assert.equal(runtime.nativeCreates.length, 1)
+    assert.equal(runtime.attempts.length, 1)
+    assert.equal(getBrowserFocusIntent()?.targetTabId, 43)
+    assert.equal(getBrowserFocusIntent()?.target, 'chat-composer')
+    assert.deepEqual({ ...(runtime.attempts[0] as Record<string, unknown>) }, {
+      intent: getBrowserFocusIntent(),
+      focusMode: 'chat-composer',
+      reason: 'active-tab-create',
+      requestId: 1,
+      targetCellId: null,
+      targetTabId: 43,
+      targetUrl: path === 'command-n' ? 'radius://chat/' : 'radius://chat/?projectAttached=1',
+    })
+    assert.equal(runtime.context.createdChatFocusAwaitingObservedUrlRef.current.has(43), true)
+    assert.equal(runtime.cancels(), 1)
+  })
+
+  test(`${path} preserves its creation intent when native focus precedes registry binding`, async () => {
+    const runtime = prepareGroupedCreation((current) => current.dispatch('focusin', 'OTHER_CONTENTVIEW', 43))
+    requestBrowserFocus(42, 'address-bar')
+    await runtime.open(path)
+    assert.equal(runtime.attempts.length, 1)
+    assert.equal(getBrowserFocusIntent()?.target, 'chat-composer')
+    assert.equal(getBrowserFocusIntent()?.targetTabId, 43)
+  })
+
+  for (const target of ['address-bar', 'sidechat'] as const) {
+    test(`${path} does not steal focus from a newer ${target} command`, async () => {
+      const runtime = prepareGroupedCreation(() => requestBrowserFocus(42, target))
+      await runtime.open(path)
+      assert.equal(runtime.attempts.length, 0)
+      assert.equal(getBrowserFocusIntent()?.target, target)
+      assert.equal(getBrowserFocusIntent()?.targetTabId, 42)
+      assert.equal(runtime.cancels(), 0)
+    })
+  }
+
+  test(`${path} respects keyboard focus moved to a browser control during creation`, async () => {
+    const runtime = prepareGroupedCreation((current) => current.dispatch('focusin', 'BUTTON'))
+    requestBrowserFocus(42, 'page')
+    await runtime.open(path)
+    assert.equal(runtime.attempts.length, 0)
+    assert.equal(getBrowserFocusIntent()?.target, 'browser-chrome')
+    assert.equal(runtime.cancels(), 0)
+  })
+
+  test(`${path} preserves a newer command delivered while cancelling the old omnibar`, async () => {
+    const runtime = prepareGroupedCreation()
+    runtime.context.cancelActiveAddressBarForTabLifecycle = () => requestBrowserFocus(42, 'address-bar')
+    await runtime.open(path)
+    assert.equal(runtime.attempts.length, 0)
+    assert.equal(getBrowserFocusIntent()?.target, 'address-bar')
+    assert.equal(getBrowserFocusIntent()?.targetTabId, 42)
+  })
+}
+
+for (const path of ['new-group', 'existing-group'] as const) {
+  test(`${path} background creation leaves focus ownership untouched`, async () => {
+    const runtime = prepareGroupedCreation()
+    const intent = requestBrowserFocus(42, 'address-bar')
+    await runtime.open(path, false)
+    assert.equal(getBrowserFocusIntent(), intent)
+    assert.equal(runtime.attempts.length, 0)
+    assert.equal(runtime.cancels(), 0)
+  })
+
+  test(`${path} focuses ordinary pages without requesting a chat composer`, async () => {
+    const runtime = prepareGroupedCreation()
+    await runtime.open(path, true, 'https://example.com')
+    assert.equal(getBrowserFocusIntent()?.target, 'page')
+    assert.equal(getBrowserFocusIntent()?.targetTabId, 43)
+    assert.equal(runtime.attempts.length, 1)
+    assert.equal(runtime.context.createdChatFocusAwaitingObservedUrlRef.current.has(43), false)
+  })
 }
 
 function prepareGuestHandoff() {
@@ -256,6 +413,13 @@ test('keyboard focus in another contentview cannot authorize active-page recover
   assert.equal(runtime.attempts.length, 0)
 })
 
+test('focus in the active native guest preserves ownership before its registry notification', () => {
+  const runtime = prepareRuntime()
+  const intent = requestBrowserFocus(42, 'chat-composer')
+  runtime.dispatch('focusin', 'OTHER_CONTENTVIEW', 42)
+  assert.equal(getBrowserFocusIntent(), intent)
+})
+
 test('host focus tracking preserves explicit sidechat and omnibar requests', () => {
   const runtime = prepareRuntime()
   for (const target of ['sidechat', 'address-bar'] as const) {
@@ -344,7 +508,9 @@ test('cold and grouped creation reserve ownership before awaiting native acknowl
   assert.match(create, /else if \(focusIntent && isCurrentBrowserFocusIntent\(focusIntent\)\)[\s\S]*scheduleActiveContentViewFocus/)
   const grouped = callbackSource('addTabToGroupRight', '\n  const addTab =')
   assert.match(grouped, /const focusIntent = requestBrowserFocus\([\s\S]*await createActiveTab/)
-  assert.match(grouped, /if \(!isCurrentBrowserFocusIntent\(focusIntent\)\)\s*return tabId;\s*cancelActiveAddressBarForTabLifecycle/)
+  assert.match(grouped, /scheduleGroupedTabFocus\(\{\s*intent: focusIntent/)
+  const groupedFocus = callbackSource('scheduleGroupedTabFocus', '\n  const createTabInNewGroup')
+  assert.match(groupedFocus, /!isCurrentBrowserFocusIntent\(request.intent\)[\s\S]*return;\s*cancelActiveAddressBarForTabLifecycle/)
 })
 
 test('sidechat focus consumes its request before the native acknowledgement arrives', async () => {
