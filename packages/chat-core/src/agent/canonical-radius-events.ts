@@ -209,7 +209,7 @@ function mergeToolDetails(payload: Record<string, unknown>): Record<string, unkn
   return details ? { ...payload, ...details } : payload
 }
 
-function normalizePatchPath(value: unknown): string {
+export function normalizePatchPath(value: unknown): string {
   if (typeof value !== 'string') return ''
   const normalized = value.trim().replace(/\\/g, '/').replace(/^\/+/, '')
   if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return ''

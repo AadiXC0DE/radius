@@ -1801,7 +1801,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     } satisfies ChatPageCommand)
   }, [hostVisibilityState?.active, hostVisibilityState?.browserTabId, pendingQuestionPermissionId, post])
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
-  const transcriptIsStreaming = isInternalChatPageVisible ? isStreaming : false
+  // Hand the transcript the real streaming state even while the native tab is
+  // hidden. Forcing `false` for a hidden tab turned the live turn's Working
+  // block into a collapsed "Worked" disclosure (re-parenting the in-progress
+  // final text out of it) and back again on tab return, so the drawer
+  // re-animated open and rows re-entered every time the user switched back.
+  // Hidden pages already stop their rAF loops (auto-scroll, text drain), so no
+  // background work is saved by lying about the stream state.
+  const transcriptIsStreaming = isStreaming
   const activePlanTurn = isStreaming && pendingPermissionSurface.pendingPermissionItem === null
     ? {
         turnId: snapshot?.session?.activeTurnId ?? null,
@@ -4030,8 +4037,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         renderAgentItem={renderAgentItem}
         isStreaming={transcriptIsStreaming}
         isAwaitingAgentEvent={
-          isInternalChatPageVisible
-          && isStreaming
+          isStreaming
           && (
             transcriptAgentRuns.length === 0
             || transcriptAgentRuns[transcriptAgentRuns.length - 1].items.length === 0

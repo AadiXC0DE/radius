@@ -5,6 +5,7 @@ import type { AgentMemoryCitation } from '@inspector/chat-core'
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
 import { useStreamingDrain } from '../hooks/useStreamingDrain'
+import { useSettleStreamingTokenFades } from '../hooks/useSettleStreamingTokenFades'
 import { MemoryCitationsView } from './MemoryCitationsView'
 import { useToolHostContext } from '../tools/ToolHostContext'
 
@@ -29,11 +30,13 @@ const StreamingAssistantMarkdown = React.memo(
     segmentId,
     isStreaming,
     components,
+    containerRef,
   }: {
     text: string
     segmentId: string
     isStreaming: boolean
     components: Partial<Components>
+    containerRef?: React.RefObject<HTMLDivElement | null>
   }) {
     if (!text) return null
 
@@ -44,6 +47,7 @@ const StreamingAssistantMarkdown = React.memo(
         isStreaming={isStreaming}
         className="text-neutral-900 dark:text-neutral-100"
         components={components}
+        containerRef={containerRef}
       />
     )
   },
@@ -51,7 +55,8 @@ const StreamingAssistantMarkdown = React.memo(
     prev.text === next.text
     && prev.segmentId === next.segmentId
     && prev.isStreaming === next.isStreaming
-    && prev.components === next.components,
+    && prev.components === next.components
+    && prev.containerRef === next.containerRef,
 )
 
 /**
@@ -84,11 +89,13 @@ export function SharedAssistantTextView({
     ),
     [components, fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref],
   )
-  const { displayText, segmentKey } = useStreamingDrain({
+  const { displayText, segmentKey, settledVersion } = useStreamingDrain({
     text: text ?? '',
     isFinal,
     segmentKey: segmentIdProp ?? runId,
   })
+  const containerRef = React.useRef<HTMLDivElement | null>(null)
+  useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && !isFinal)
 
   if (!displayText) return null
 
@@ -99,6 +106,7 @@ export function SharedAssistantTextView({
         segmentId={segmentKey}
         isStreaming={!isFinal}
         components={markdownComponents}
+        containerRef={containerRef}
       />
       <MemoryCitationsView citation={memoryCitation} />
     </>

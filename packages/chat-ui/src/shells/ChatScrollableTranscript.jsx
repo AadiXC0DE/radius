@@ -12,6 +12,8 @@ import * as React from 'react';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
+import { withTurnFilePatchSnapshot } from '@inspector/chat-core';
+import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { RollingDiffStats } from '../components/RollingDiffStats';
@@ -855,7 +857,7 @@ export function collectChatFileChanges(items) {
             },
         });
     };
-    const fileChangeTools = collectFileChangeTools(items);
+    const fileChangeTools = collectFileChangeTools(items).map(withTurnFilePatchSnapshot);
     const turnSnapshotTools = fileChangeTools.filter((tool) => {
         const { success } = extractToolPayload(tool);
         return success.snapshotScope === 'turn';
@@ -1969,6 +1971,7 @@ function captureTranscriptScrollAnchor(container, anchorRef, shouldAutoScrollRef
 // Main component
 // ----------------------------------------------------------------------------
 export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, containOffscreenTurnGroups = true, virtualizeTurnGroups, }) {
+    const itemAnimations = useAgentItemAnimationState(agentRunEntries, Boolean(suspendAgentContent), expandInterleavedWorkInArrivalOrder);
     const prevUserMessageCountRef = React.useRef(0);
     const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
@@ -3175,6 +3178,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         userMessageEntries,
         agentRunEntries,
         planningStatusOverride,
+        itemAnimations,
     }), [
         isAwaitingAgentEvent,
         isStreaming,
@@ -3184,6 +3188,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         userMessageEntries,
         agentRunEntries,
         planningStatusOverride,
+        itemAnimations,
     ]);
     const showEmptyState = userMessageEntries.length === 0 && agentRunEntries.length === 0 && !suppressEmptyState;
     const shouldAnimateFirstUserMessageEntrance = sessionLifecycle?.phase === 'preflighting' ||

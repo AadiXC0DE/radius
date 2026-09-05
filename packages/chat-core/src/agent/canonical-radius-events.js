@@ -94,7 +94,7 @@ function mergeToolDetails(payload) {
     const details = recordPayload(payload.details);
     return details ? { ...payload, ...details } : payload;
 }
-function normalizePatchPath(value) {
+export function normalizePatchPath(value) {
     if (typeof value !== 'string')
         return '';
     const normalized = value.trim().replace(/\\/g, '/').replace(/^\/+/, '');

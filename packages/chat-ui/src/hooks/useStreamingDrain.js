@@ -19,6 +19,7 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     // the prior history and animate only future growth.
     const displayLenRef = React.useRef(text.length);
     const [displayLen, setDisplayLen] = React.useState(text.length);
+    const [settledVersion, setSettledVersion] = React.useState(0);
     const lastTickAtRef = React.useRef(null);
     const rafIdRef = React.useRef(null);
     const lastSegmentKeyRef = React.useRef(resolvedKey);
@@ -53,6 +54,29 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     sourceLenRef.current = sourceLen;
     isFinalRef.current = isFinal;
     optsRef.current = opts;
+    // A hidden document runs no animation frames, so text that arrives while
+    // the tab is in the background piles up undrained. Replaying that backlog
+    // as a typewriter when the tab returns makes paragraphs the model finished
+    // long ago look like they are streaming again. Settle to the source the
+    // moment the document is visible and only animate text that lands while
+    // the user is actually looking.
+    React.useEffect(() => {
+        if (typeof document === 'undefined')
+            return undefined;
+        const settleAfterHidden = () => {
+            if (document.visibilityState !== 'visible')
+                return;
+            lastTickAtRef.current = null;
+            const target = sourceLenRef.current;
+            if (target <= displayLenRef.current)
+                return;
+            displayLenRef.current = target;
+            setDisplayLen(target);
+            setSettledVersion((version) => version + 1);
+        };
+        document.addEventListener('visibilitychange', settleAfterHidden);
+        return () => document.removeEventListener('visibilitychange', settleAfterHidden);
+    }, []);
     React.useEffect(() => {
         if (isFinalRef.current && sourceLenRef.current <= displayLenRef.current) {
             rafIdRef.current = null;
@@ -104,5 +128,5 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     }, [resolvedKey, sourceLen, isFinal]);
     const merged = mergedTextRef.current;
     const displayText = merged.slice(0, Math.min(displayLen, merged.length));
-    return { displayText, segmentKey: resolvedKey };
+    return { displayText, segmentKey: resolvedKey, settledVersion };
 }

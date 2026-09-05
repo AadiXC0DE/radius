@@ -1,3 +1,4 @@
+import { normalizePatchPath } from './canonical-radius-events';
 function recordValue(value) {
     return value && typeof value === 'object' && !Array.isArray(value)
         ? value
@@ -13,7 +14,7 @@ function snapshotPaths(event) {
     const rawPayload = recordValue(recordValue(event.raw)?.payload);
     if (!Array.isArray(rawPayload?.snapshotPaths))
         return null;
-    return new Set(rawPayload.snapshotPaths.filter((path) => typeof path === 'string'));
+    return new Set(rawPayload.snapshotPaths.map(normalizePatchPath).filter(Boolean));
 }
 function snapshotFiles(success) {
     return Array.isArray(success.files)
@@ -37,17 +38,11 @@ function mergeSnapshotFiles(existingFiles, incomingFiles, retainedPaths) {
 function totalLines(files, key) {
     return files.reduce((total, file) => total + (typeof file[key] === 'number' ? file[key] : 0), 0);
 }
-export function mergeFilePatchSnapshot(existingPayload, event) {
+function mergeSnapshotPayload(existingPayload, event) {
     const existingSuccess = recordValue(recordValue(existingPayload.result)?.success) ?? {};
     const incomingSuccess = recordValue(recordValue(event.result)?.success) ?? {};
     const existingScope = snapshotScope(existingSuccess.snapshotScope);
     const incomingScope = snapshotScope(incomingSuccess.snapshotScope);
-    if (existingScope === 'turn' && incomingScope !== 'turn') {
-        return {
-            ...existingPayload,
-            args: { ...(recordValue(event.args) ?? {}), ...(recordValue(existingPayload.args) ?? {}) },
-        };
-    }
     const files = mergeSnapshotFiles(snapshotFiles(existingSuccess), snapshotFiles(incomingSuccess), snapshotPaths(event));
     const path = files.length === 1 ? fileResultPath(files[0]) ?? 'file' : `${files.length} files`;
     const singleFile = files.length === 1 ? files[0] : undefined;
@@ -76,4 +71,25 @@ export function mergeFilePatchSnapshot(existingPayload, event) {
             ? { streamingOutput: event.streamingOutput ?? existingPayload.streamingOutput }
             : {}),
     };
+}
+export function mergeFilePatchSnapshot(existingPayload, event) {
+    const existingSuccess = recordValue(recordValue(existingPayload.result)?.success);
+    const incomingSuccess = recordValue(recordValue(event.result)?.success);
+    if (incomingSuccess?.snapshotScope === 'turn') {
+        const turnFileSnapshot = mergeSnapshotPayload(existingPayload.turnFileSnapshot ?? {}, event);
+        return {
+            ...existingPayload,
+            ...(!existingSuccess || existingSuccess.snapshotScope === 'turn' ? turnFileSnapshot : {}),
+            turnFileSnapshot,
+        };
+    }
+    return {
+        ...existingPayload,
+        ...mergeSnapshotPayload(existingSuccess?.snapshotScope === 'turn' ? {} : existingPayload, event),
+    };
+}
+export function withTurnFilePatchSnapshot(item) {
+    const payload = recordValue(item.payload);
+    const turnFileSnapshot = recordValue(payload?.turnFileSnapshot);
+    return turnFileSnapshot ? { ...item, payload: { ...payload, ...turnFileSnapshot } } : item;
 }
