@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { getBrowserHarnessTarget, getBrowserHarnessToolInfo } from '../agent/browser-harness'
+import {
+  getBrowserHarnessPresentationToolName,
+  getBrowserHarnessTarget,
+  getBrowserHarnessTargetFromPayload,
+  getBrowserHarnessToolInfo,
+} from '../agent/browser-harness'
 
 describe('browser harness tool metadata', () => {
   it('omits absent browser tab ids while preserving explicit nulls', () => {
@@ -143,6 +148,49 @@ describe('browser harness tool metadata', () => {
       browserTabId: '96',
       url: 'https://www.reddit.com/r/programming/',
       favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png',
+    })
+  })
+
+  it('treats computer use as interactive activity and preserves its application target', () => {
+    const info = getBrowserHarnessToolInfo('computer_use', {
+      title: 'Inspect the open PDF',
+      browserTarget: {
+        applicationId: 'com.apple.Preview',
+        applicationName: 'Preview',
+        label: 'Preview',
+      },
+    })
+
+    expect(info).toEqual({
+      action: 'interact',
+      target: {
+        applicationId: 'com.apple.Preview',
+        applicationName: 'Preview',
+        label: 'Preview',
+      },
+    })
+  })
+
+  it('recognizes persisted cua_repl MCP events and recovers their application target', () => {
+    const legacyTool = {
+      toolName: 'CodexMcpTool',
+      tool: {
+        kind: 'unknown' as const,
+        protocol: 'mcp' as const,
+        isExploreLike: true,
+        mcp: { serverId: 'cua_repl', toolName: 'js' },
+      },
+    }
+
+    expect(getBrowserHarnessPresentationToolName(legacyTool)).toBe('computer_use')
+    expect(getBrowserHarnessTargetFromPayload('computer_use', {
+      args: {
+        title: 'Inspect the open PDF',
+        code: 'let app = await cua.getApp("Preview");',
+      },
+    })).toEqual({
+      applicationName: 'Preview',
+      label: 'Preview',
     })
   })
 })

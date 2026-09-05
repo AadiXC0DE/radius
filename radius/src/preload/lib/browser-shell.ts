@@ -87,6 +87,10 @@ import type {
   TabSwitcherStartRequest,
   TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
+import {
+  CHAT_RESOLVE_APPLICATION_ICON_CHANNEL,
+  type ChatApplicationIconRequest,
+} from '@shared/chat/application-icons'
 import type { TabSwitcherInputEvent } from '@shared/tabs/tab-switcher'
 import {
   SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
@@ -1682,6 +1686,9 @@ export const browserShell = {
   // #endregion DEBUG
   resolveTabSwitcherFavicon: (url: string) => {
     return ipcRenderer.invoke(TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL, url) as Promise<string | null>
+  },
+  resolveChatApplicationIcon: (request: ChatApplicationIconRequest) => {
+    return ipcRenderer.invoke(CHAT_RESOLVE_APPLICATION_ICON_CHANNEL, request) as Promise<string | null>
   },
   onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: TabSwitcherInputEvent) => {

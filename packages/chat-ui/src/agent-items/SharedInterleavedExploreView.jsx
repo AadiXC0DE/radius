@@ -4,7 +4,7 @@ import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, Penci
 import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, withTurnFilePatchSnapshot, } from '@inspector/chat-core';
-import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetFromPayload, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
+import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessPresentationToolName, getBrowserHarnessTargetFromPayload, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isComputerUseToolItem, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { describeFileChange } from './fileChangeModel';
 import { RollingDiffStats } from '../components/RollingDiffStats';
@@ -14,6 +14,7 @@ import { commandOutputToString, fileContentFromToolContent, getFileName, mergeTo
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 import { useToolHostContext } from '../tools/ToolHostContext';
 import { BrowserActivityIcon } from './BrowserActivityIcon';
+import { MeasuredDisclosure } from '../components/MeasuredDisclosure';
 import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext';
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
@@ -26,7 +27,7 @@ function isToolVisible(tool) {
         const toolName = tool.toolName?.toLowerCase() ?? '';
         if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName))
             return true;
-        if (isBrowserHarnessToolName(toolName))
+        if (getBrowserHarnessPresentationToolName(tool))
             return true;
         if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName))
             return true;
@@ -189,6 +190,7 @@ function fileChangeSummaryDetail(detail) {
         : { ...detail, ...fileChangeDetail(summaryTool), verb: detail.verb };
 }
 function classifyTool(item) {
+    const browserToolName = getBrowserHarnessPresentationToolName(item);
     const label = item.label || item.toolName || 'tool';
     const toolName = (item.toolName || '').toLowerCase();
     const metadata = item.tool;
@@ -200,11 +202,11 @@ function classifyTool(item) {
     if (isQuestionItem(metadata, item.toolName)) {
         return { key: item.key, verb: 'asked', label: 'a question', tool: item };
     }
-    if (isBrowserHarnessToolName(toolName)) {
+    if (browserToolName) {
         return {
             key: item.key,
             verb: 'called',
-            label: getBrowserHarnessDetailLabel(toolName, meaningfulToolLabel(label) || 'browser harness'),
+            label: getBrowserHarnessDetailLabel(browserToolName, meaningfulToolLabel(label) || 'browser harness'),
             tool: item,
         };
     }
@@ -277,7 +279,10 @@ function classifyTool(item) {
     return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item };
 }
 function isBrowserHarnessDetail(detail) {
-    return Boolean(detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase()));
+    return Boolean(detail.tool && getBrowserHarnessPresentationToolName(detail.tool));
+}
+function isComputerUseDetail(detail) {
+    return Boolean(detail?.tool && isComputerUseToolItem(detail.tool));
 }
 function browserTargetIdentity(target) {
     const tabId = target.tabId?.trim();
@@ -299,7 +304,7 @@ function uniqueBrowserActivityTarget(model) {
     const targets = model.details.flatMap((detail) => {
         if (!isBrowserHarnessDetail(detail) || !detail.tool)
             return [];
-        const target = getBrowserHarnessTargetFromPayload(detail.tool.toolName, detail.tool.payload);
+        const target = getBrowserHarnessTargetFromPayload(getBrowserHarnessPresentationToolName(detail.tool), detail.tool.payload);
         return target ? [target] : [];
     });
     if (targets.length === 0)
@@ -372,12 +377,13 @@ function pushBrowserSummaryPart(parts, details, active = false) {
     const count = details.length;
     if (count <= 0)
         return;
+    const isComputerUse = details.every(isComputerUseDetail);
     if (count === 1 && details[0]?.tool) {
         const tool = details[0].tool;
-        parts.push(getBrowserHarnessTranscriptTitle(tool.toolName, active ? 'started' : tool.status, tool.payload));
+        parts.push(getBrowserHarnessTranscriptTitle(getBrowserHarnessPresentationToolName(tool), active ? 'started' : tool.status, tool.payload));
         return;
     }
-    const targets = uniqueNonEmpty(details.map((detail) => (detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : '')));
+    const targets = uniqueNonEmpty(details.map((detail) => (detail.tool ? getBrowserHarnessTargetLabel(getBrowserHarnessPresentationToolName(detail.tool), detail.tool.payload) : '')));
     if (targets.length === 1) {
         const prefix = parts.length === 0
             ? active ? 'Interacting' : 'Interacted'
@@ -389,11 +395,11 @@ function pushBrowserSummaryPart(parts, details, active = false) {
         const prefix = parts.length === 0
             ? active ? 'Interacting' : 'Interacted'
             : active ? 'interacting' : 'interacted';
-        parts.push(`${prefix} with ${plural(targets.length, 'site')}`);
+        parts.push(`${prefix} with ${plural(targets.length, isComputerUse ? 'app' : 'site')}`);
         return;
     }
     const prefix = parts.length === 0 ? sentenceVerb('used', active) : lowerVerb('used', active);
-    parts.push(`${prefix} the browser`);
+    parts.push(`${prefix} the ${isComputerUse ? 'computer' : 'browser'}`);
 }
 function uniqueNonEmpty(values) {
     return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -467,8 +473,9 @@ function detailPrefix(verb, active) {
     return sentenceVerb(verb, active);
 }
 function detailTitle(detail, active) {
-    if (detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase())) {
-        return getBrowserHarnessTranscriptTitle(detail.tool.toolName, active ? 'started' : detail.tool.status, detail.tool.payload);
+    const browserToolName = detail.tool ? getBrowserHarnessPresentationToolName(detail.tool) : undefined;
+    if (detail.tool && browserToolName) {
+        return getBrowserHarnessTranscriptTitle(browserToolName, active ? 'started' : detail.tool.status, detail.tool.payload);
     }
     const label = detail.fileName ?? detail.label;
     const deltas = [
@@ -706,6 +713,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
     const [copied, setCopied] = React.useState(false);
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
     const tool = detail.tool;
+    const browserToolName = tool ? getBrowserHarnessPresentationToolName(tool) : undefined;
     const payload = React.useMemo(() => tool ? browserHarnessPayloadView(tool) : {
         toolName: 'browser_harness',
         code: undefined,
@@ -714,8 +722,8 @@ function BrowserHarnessDisclosure({ detail, active }) {
         hasError: false,
         summary: [],
     }, [detail.label, tool]);
-    const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active);
-    const target = tool ? getBrowserHarnessTargetFromPayload(tool.toolName, tool.payload) : undefined;
+    const title = tool ? getBrowserHarnessTranscriptTitle(browserToolName, tool.status, tool.payload) : detailTitle(detail, active);
+    const target = tool ? getBrowserHarnessTargetFromPayload(browserToolName, tool.payload) : undefined;
     const statusText = active
         ? 'Running'
         : payload.hasError
@@ -735,7 +743,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
             virtualRowGeometry?.beginDisclosureTransition();
             setOpen((prev) => !prev);
         }}>
-        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75"/>
+        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75" computerUse={isComputerUseDetail(detail)}/>
         <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title={title}>
           {title}
         </span>
@@ -921,7 +929,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item;
     const isActive = itemIsActive && isStreaming;
     const [userOpenOverride, setUserOpenOverride] = React.useState(null);
-    const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext();
+    const { openInEditor, workspacePath: hostWorkspacePath, preloadBrowserActivityIcons } = useToolHostContext();
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
     const prevActiveRef = React.useRef(false);
     React.useEffect(() => {
@@ -932,6 +940,18 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const hasTools = React.useMemo(() => items.some((i) => i.kind === 'tool'), [items]);
     const hasNonEmptyThinking = React.useMemo(() => items.some((i) => i.kind === 'thinking-segment' && i.text && i.text.trim() !== ''), [items]);
     const workModel = React.useMemo(() => buildWorkModel(items), [items]);
+    React.useEffect(() => {
+        if (!preloadBrowserActivityIcons)
+            return;
+        const targets = workModel.details.flatMap((detail) => {
+            if (!detail.tool || !isBrowserHarnessDetail(detail))
+                return [];
+            const target = getBrowserHarnessTargetFromPayload(getBrowserHarnessPresentationToolName(detail.tool), detail.tool.payload);
+            return target ? [target] : [];
+        });
+        if (targets.length > 0)
+            preloadBrowserActivityIcons(targets);
+    }, [preloadBrowserActivityIcons, workModel]);
     const taskDescription = React.useMemo(() => extractTaskDescription(items), [items]);
     const toolSummary = React.useMemo(() => generateWorkSummary(workModel), [workModel]);
     const summary = React.useMemo(() => {
@@ -977,7 +997,9 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive);
     const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail));
     const browserActivityTarget = isBrowserActivity
-        ? uniqueBrowserActivityTarget(workModel)
+        ? isComputerUseDetail(latestDetail) && latestDetail?.tool
+            ? getBrowserHarnessTargetFromPayload(getBrowserHarnessPresentationToolName(latestDetail.tool), latestDetail.tool.payload)
+            : uniqueBrowserActivityTarget(workModel)
         : undefined;
     const hasDetailRows = workModel.details.length > 0;
     const directCommandShellDetail = getDirectCommandShellDetail(workModel);
@@ -1058,7 +1080,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
-      {isBrowserActivity ? (<BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75"/>) : (<ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>)}
+      {isBrowserActivity ? (<BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75" computerUse={isComputerUseDetail(latestDetail)}/>) : (<ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>)}
       <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
@@ -1072,11 +1094,13 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
           {summaryContent}
         </div>)}
 
-      {showContent && (<div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
+      <MeasuredDisclosure open={showContent}>
+        <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
           <div className="space-y-1">
             {directCommandShellDetail ? (<CommandShellPanel detail={directCommandShellDetail} active={directCommandShellDetail.isRunning === true} flush/>) : directFileChangeDetail && renderTool ? (<FileChangePanel detail={directFileChangeDetail} active={directFileChangeDetail.isRunning === true} renderTool={renderTool} flush/>) : hasDetailRows ? workModel.details.map((detail) => (<WorkDetailRow key={detail.key} detail={detail} renderTool={renderTool}/>)) : null}
           </div>
-        </div>)}
+        </div>
+      </MeasuredDisclosure>
     </div>);
 }
 export const __sharedInterleavedExploreViewTest = {

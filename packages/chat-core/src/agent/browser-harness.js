@@ -5,6 +5,7 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
     'browser_claim_tab',
     'browser_run',
     'browser_save_skill',
+    'computer_use',
     'figma_copy_svg',
 ];
 export const BROWSER_HARNESS_LEGACY_TOOL_NAMES = [
@@ -97,6 +98,16 @@ const TOOL_METADATA = {
         failedTitle: 'Browser skill save failed',
         displayName: 'Save browser skill',
     },
+    computer_use: {
+        name: 'computer_use',
+        layer: 'workbench',
+        active: true,
+        noun: 'computer',
+        runningTitle: 'Using the computer',
+        completedTitle: 'Used the computer',
+        failedTitle: 'Computer action failed',
+        displayName: 'Computer use',
+    },
     figma_copy_svg: {
         name: 'figma_copy_svg',
         layer: 'native',
@@ -161,6 +172,23 @@ export function isBrowserHarnessActiveToolName(toolName) {
 export function isBrowserHarnessToolName(toolName) {
     return BROWSER_HARNESS_TOOL_NAMES.includes(normalizeBrowserHarnessToolName(toolName));
 }
+const COMPUTER_USE_MCP_SERVER_IDS = new Set([
+    'computer-use',
+    'cua_repl',
+    'unified-computer-use',
+]);
+export function isComputerUseToolItem(tool) {
+    if (normalizeBrowserHarnessToolName(tool.toolName) === 'computer_use')
+        return true;
+    const serverId = tool.tool?.mcp?.serverId?.trim().toLowerCase();
+    return Boolean(serverId && COMPUTER_USE_MCP_SERVER_IDS.has(serverId));
+}
+export function getBrowserHarnessPresentationToolName(tool) {
+    const toolName = normalizeBrowserHarnessToolName(tool.toolName);
+    if (isBrowserHarnessToolName(toolName))
+        return toolName;
+    return isComputerUseToolItem(tool) ? 'computer_use' : undefined;
+}
 export function getBrowserHarnessToolMetadata(toolName) {
     const normalized = normalizeBrowserHarnessToolName(toolName);
     return isBrowserHarnessToolName(normalized) ? TOOL_METADATA[normalized] : undefined;
@@ -184,16 +212,19 @@ export function getBrowserHarnessTranscriptTitle(toolName, status, payload) {
     const targetLabel = getBrowserHarnessTargetLabel(toolName, payload);
     const normalized = normalizeBrowserHarnessToolName(toolName);
     const active = status === 'started' || status === 'streaming';
-    if (normalized === 'browser_run') {
+    if (normalized === 'browser_run' || normalized === 'computer_use') {
         const modelTitle = browserRunTitleFromPayload(payload);
         if (modelTitle)
             return modelTitle;
     }
-    if (targetLabel && normalized === 'browser_run') {
+    if (targetLabel && (normalized === 'browser_run' || normalized === 'computer_use')) {
         if (active)
             return `Interacting with ${targetLabel}`;
-        if (status === 'cancelled')
-            return `Browser action failed on ${targetLabel}`;
+        if (status === 'cancelled') {
+            return normalized === 'computer_use'
+                ? `Computer action failed in ${targetLabel}`
+                : `Browser action failed on ${targetLabel}`;
+        }
         return `Interacted with ${targetLabel}`;
     }
     if (targetLabel && normalized === 'browser_navigate') {
@@ -267,6 +298,7 @@ export function getBrowserHarnessTargetLabel(toolName, payload) {
 function browserHarnessAction(toolName) {
     switch (normalizeBrowserHarnessToolName(toolName)) {
         case 'browser_run':
+        case 'computer_use':
             return 'interact';
         case 'browser_navigate':
             return 'navigate';
@@ -307,7 +339,58 @@ function targetFromArgs(toolName, args) {
     if (normalized === 'browser_navigate' && url) {
         return targetFromUrl(url);
     }
+    if (normalized === 'computer_use') {
+        return computerUseTargetFromArgs(args);
+    }
     return undefined;
+}
+function computerUseTargetFromArgs(args) {
+    const applicationId = stringValue(args.applicationId)
+        || stringValue(args.appId)
+        || stringValue(args.bundleId);
+    const applicationName = stringValue(args.applicationName)
+        || stringValue(args.appName)
+        || stringValue(args.app);
+    if (applicationId || applicationName) {
+        return targetFromRecord({
+            applicationId,
+            applicationName,
+            label: applicationName || applicationId,
+        });
+    }
+    const code = stringValue(args.code);
+    const appName = stringArgumentForCuaCall(code, 'getApp');
+    if (appName)
+        return targetFromRecord({ applicationName: appName, label: appName });
+    const browserName = stringArgumentForCuaCall(code, 'createBrowserTab');
+    if (!browserName)
+        return undefined;
+    switch (browserName.toLowerCase()) {
+        case 'chrome':
+            return targetFromRecord({ applicationId: 'com.google.Chrome', applicationName: 'Google Chrome', label: 'Google Chrome' });
+        case 'edge':
+            return targetFromRecord({ applicationId: 'com.microsoft.edgemac', applicationName: 'Microsoft Edge', label: 'Microsoft Edge' });
+        case 'iab':
+            return targetFromRecord({ applicationId: 'com.inspector.radiusbrowser', applicationName: 'Radius', label: 'Radius' });
+        default:
+            return targetFromRecord({ applicationName: browserName, label: browserName });
+    }
+}
+function stringArgumentForCuaCall(code, method) {
+    const pattern = new RegExp(`\\bcua\\.${method}\\(\\s*(['"\\x60])((?:\\\\.|(?!\\1)[\\s\\S])*)\\1`);
+    const value = code.match(pattern)?.[2];
+    if (!value)
+        return '';
+    return value.replace(/\\([\\'"`bfnrt])/g, (_match, escaped) => {
+        switch (escaped) {
+            case 'b': return '\b';
+            case 'f': return '\f';
+            case 'n': return '\n';
+            case 'r': return '\r';
+            case 't': return '\t';
+            default: return escaped;
+        }
+    }).trim();
 }
 function targetFromResult(result) {
     const details = extractBrowserHarnessDetails(result);
@@ -343,6 +426,8 @@ const BROWSER_TARGET_RECORD_KEYS = [
     'webContentsId',
     'targetId',
     'browserTabId',
+    'applicationId',
+    'applicationName',
     'url',
     'title',
     'favicon',
@@ -371,12 +456,14 @@ function targetFromRecord(record) {
     const webContentsId = numberValue(record.webContentsId);
     const targetId = stringValue(record.targetId);
     const browserTabId = browserTabIdValue(record.browserTabId);
+    const applicationId = stringValue(record.applicationId);
+    const applicationName = stringValue(record.applicationName);
     const url = stringValue(record.url);
     const title = stringValue(record.title);
     const favicon = stringValue(record.favicon);
     const host = stringValue(record.host) || hostFromUrl(url);
     const label = stringValue(record.label) || targetLabelFromUrl(url, title, host);
-    if (!tabId && id === undefined && webContentsId === undefined && !targetId && browserTabId === undefined && !url && !title && !host && !label) {
+    if (!tabId && id === undefined && webContentsId === undefined && !targetId && browserTabId === undefined && !applicationId && !applicationName && !url && !title && !host && !label) {
         return undefined;
     }
     return {
@@ -385,6 +472,8 @@ function targetFromRecord(record) {
         ...(webContentsId !== undefined ? { webContentsId } : {}),
         ...(targetId ? { targetId } : {}),
         ...(browserTabId !== undefined ? { browserTabId } : {}),
+        ...(applicationId ? { applicationId } : {}),
+        ...(applicationName ? { applicationName } : {}),
         ...(url ? { url } : {}),
         ...(title ? { title } : {}),
         ...(favicon ? { favicon } : {}),

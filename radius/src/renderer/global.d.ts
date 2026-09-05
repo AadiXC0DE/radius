@@ -2066,6 +2066,10 @@ declare global {
       }) => Promise<void>
       // #endregion DEBUG
       resolveTabSwitcherFavicon: (url: string) => Promise<string | null>
+      resolveChatApplicationIcon: (request: {
+        applicationId?: string
+        applicationName?: string
+      }) => Promise<string | null>
       onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
 
       onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void

@@ -1,3 +1,4 @@
+import type { ChatApplicationIconRequest } from '@shared/chat/application-icons'
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserShortcutTriggerEvent,
@@ -711,6 +712,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
     replyToPlan: (request: unknown) => requestOne(client, 'agent.replyToPlan', request),
+    resolveApplicationIcon: (request: ChatApplicationIconRequest) =>
+      requestOne<string | null>(client, 'agent.resolveApplicationIcon', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEvents', [turnId], callback),
     onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>
@@ -948,6 +951,9 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
       requestOne(client, 'agent.replyToPermission', payload)),
     chatPlanReply: existingBrowserShell.chatPlanReply ?? ((payload: unknown) =>
       requestOne(client, 'agent.replyToPlan', payload)),
+    // Full-page chat has no browser-shell preload; use the existing ContentView
+    // request transport while preserving the direct preload on host surfaces.
+    resolveChatApplicationIcon: existingBrowserShell.resolveChatApplicationIcon ?? agent.resolveApplicationIcon,
     debugLog: existingBrowserShell.debugLog ?? debugLog,
     writeClipboardText: existingBrowserShell.writeClipboardText ?? ((text: string) =>
       requestOne<boolean>(client, 'clipboard.writeText', { text })),

@@ -781,6 +781,7 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import {
   closeAllProjectGitChangeWatches,
@@ -6217,6 +6218,7 @@ app.whenReady().then(async () => {
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
   })
+  registerChatApplicationIconHandlers()
   registerTabSwitcherHandlers()
   registerTabSessionHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),

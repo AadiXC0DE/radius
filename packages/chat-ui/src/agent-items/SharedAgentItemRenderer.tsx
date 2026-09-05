@@ -2,9 +2,10 @@ import * as React from 'react'
 import type { AgentEventItem } from '@inspector/chat-core'
 import { AlertCircle, Check, ChevronRight, Copy } from 'lucide-react'
 import {
+  getBrowserHarnessPresentationToolName,
   getBrowserHarnessTargetFromPayload,
   getBrowserHarnessTranscriptTitle,
-  isBrowserHarnessToolName,
+  isComputerUseToolItem,
   redactBrowserHarnessArgs,
   redactBrowserHarnessValue,
 } from '@inspector/chat-core/agent/browser-harness'
@@ -252,18 +253,25 @@ function SharedToolItemView({
   const errorObj = (payload.result?.error ?? payload.error) as Record<string, unknown> | undefined
   const hasError = Boolean(errorObj)
   const toolName = (item.toolName ?? '').toLowerCase()
+  const browserToolName = getBrowserHarnessPresentationToolName(item)
 
-  if (isBrowserHarnessToolName(toolName)) {
-    const displayArgs = redactBrowserHarnessArgs(toolName, args)
+  if (browserToolName) {
+    const displayArgs = redactBrowserHarnessArgs(browserToolName, args)
     const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined
-    const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload)
-    const browserTarget = getBrowserHarnessTargetFromPayload(toolName, item.payload)
+    const transcriptTitle = getBrowserHarnessTranscriptTitle(browserToolName, item.status, item.payload)
+    const browserTarget = getBrowserHarnessTargetFromPayload(browserToolName, item.payload)
     return (
       <GenericToolPresentation
         label={transcriptTitle}
         status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'}
         activeLabel={transcriptTitle}
-        leading={<BrowserActivityIcon target={browserTarget} className="size-4 shrink-0" />}
+        leading={(
+          <BrowserActivityIcon
+            target={browserTarget}
+            className="size-4 shrink-0"
+            computerUse={isComputerUseToolItem(item)}
+          />
+        )}
         summary={{
           label: hasError || wasCancelled ? 'Failed' : 'Completed',
           detail: Object.keys(args).length > 0 ? Object.keys(args).join(', ') : undefined,

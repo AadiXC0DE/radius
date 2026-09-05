@@ -171,6 +171,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'agent.stopBackgroundTask',
   'agent.replyToPermission',
   'agent.replyToPlan',
+  'agent.resolveApplicationIcon',
   'projectGit.status',
   'projectGit.branchDiff',
   'projectGit.branchDiffEnumerate',

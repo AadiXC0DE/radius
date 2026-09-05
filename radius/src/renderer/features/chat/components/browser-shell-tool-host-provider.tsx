@@ -30,6 +30,8 @@ import {
 import { runtimeCatalogForProvider } from '../runtime/browser-shell-runtime-provider-data'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
 import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
+import { ComputerUseApplicationIcon } from './computer-use-application-icon'
+import { preloadApplicationIcons } from './application-icon-cache'
 import {
   faviconSourceForBrowserActivityTarget,
   type BrowserActivityFaviconTab,
@@ -49,7 +51,7 @@ const brandForProvider: NonNullable<ToolHostContextValue['brandForProvider']> = 
   runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | undefined)?.brand
 const EMPTY_BROWSER_ACTIVITY_TABS: readonly BrowserActivityFaviconTab[] = []
 
-function BrowserActivityFavicon({
+function WebBrowserActivityFavicon({
   target,
   tabs,
   className,
@@ -111,6 +113,21 @@ function BrowserActivityFavicon({
       onError={handleFaviconError}
     />
   )
+}
+
+function BrowserActivityFavicon({
+  target,
+  tabs,
+  className,
+}: {
+  target: BrowserToolTargetInfo
+  tabs: readonly BrowserActivityFaviconTab[]
+  className?: string
+}) {
+  if (target.applicationId || target.applicationName) {
+    return <ComputerUseApplicationIcon target={target} className={className} />
+  }
+  return <WebBrowserActivityFavicon target={target} tabs={tabs} className={className} />
 }
 
 interface BrowserShellToolHostProviderProps {
@@ -250,6 +267,7 @@ export function BrowserShellToolHostProvider({
       openMarkdownFileHref,
       openLinkHref,
       renderBrowserActivityIcon,
+      preloadBrowserActivityIcons: preloadApplicationIcons,
       onPermissionReply,
       onPlanReply,
       inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,

@@ -1413,6 +1413,57 @@ test('Radius Core surface host API bridge rejects privileged paths from chat', a
   }
 })
 
+test('Radius Core host bridge returns application icons only to chat-capable surfaces', async () => {
+  for (const surface of ['chat', 'newtab', 'diffs'] as const) {
+    const lookups: unknown[] = []
+    const icon = 'data:image/png;base64,cHJldmlldw=='
+    const restoreWindow = installFakeBrowserShell({
+      browserShell: {
+        projectGit: {},
+        terminal: {},
+        getSettingsPreferences: async () => ({}),
+        resolveChatApplicationIcon: async (request: unknown) => {
+          lookups.push(request)
+          return icon
+        },
+      },
+    })
+    let cleanup: (() => void) | undefined
+    try {
+      const { wc, posted, dispatchRaw } = createFakeRadiusCoreWebContents(
+        buildRadiusCoreExtensionSurfaceUrl(surface) ?? '',
+      )
+      cleanup = installRadiusCoreSurfaceHostApiBridge(radiusCoreBridgeWebContents(wc))
+      dispatchRaw(RADIUS_CORE_API_REQUEST_CHANNEL, {
+        requestId: 'app-icon-request',
+        path: 'agent.resolveApplicationIcon',
+        args: [{ applicationId: 'com.apple.Preview' }],
+      })
+      await waitForMicrotasks()
+
+      const responses = posted.filter((message) => message.channel === RADIUS_CORE_API_RESPONSE_CHANNEL)
+      assert.ok(responses.length > 0)
+      for (const { payload } of responses) {
+        assert.deepEqual(payload, surface === 'diffs' ? {
+          requestId: 'app-icon-request',
+          success: false,
+          error: 'Corona API path is not allowed for this surface: agent.resolveApplicationIcon',
+          errorCode: 'MISSING_CAPABILITY',
+          errorDetails: { path: 'agent.resolveApplicationIcon', surfaceName: surface },
+        } : {
+          requestId: 'app-icon-request',
+          success: true,
+          result: icon,
+        })
+      }
+      assert.deepEqual(lookups, surface === 'diffs' ? [] : [{ applicationId: 'com.apple.Preview' }])
+    } finally {
+      cleanup?.()
+      restoreWindow()
+    }
+  }
+})
+
 test('Radius Core surface host API bridge forwards skill requests from chat', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
