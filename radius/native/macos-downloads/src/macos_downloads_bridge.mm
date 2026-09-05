@@ -613,7 +613,6 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
       [self rebuildContent];
       CGFloat contentHeight = self.contentContainer.frame.size.height;
       CGFloat contentWidth = self.contentContainer.frame.size.width;
-      self.popover.contentViewController.view.frame = NSMakeRect(0, 0, contentWidth, contentHeight);
       self.popover.contentSize = NSMakeSize(contentWidth, contentHeight);
     } else {
       [self updateContentInPlace];
