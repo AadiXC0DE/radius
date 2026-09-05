@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   type Dispatch,
@@ -34,6 +35,7 @@ import {
   buildTabContextMenuShowRequest,
 } from '@renderer/features/tabs/lib/tab-context-menu-request'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import { copyTabGroupLinks } from '@renderer/features/tabs/lib/copy-tab-group-links'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import { runWithBookmarkPopoverAnchor } from '@renderer/features/bookmarks/lib/bookmark-popover-anchor'
 
@@ -153,6 +155,10 @@ export function useSidebarRowActions({
   const tabHoverCardActions = useTabHoverCardActions()
   const activeTabIdRef = useRef(activeTabId)
   activeTabIdRef.current = activeTabId
+  const groupContextMenuStateRef = useRef({ tabGroups, tabById })
+  useLayoutEffect(() => {
+    groupContextMenuStateRef.current = { tabGroups, tabById }
+  }, [tabGroups, tabById])
 
   const handleSelectTab = useCallback(
     (tabId: number, options?: BrowserTabSelectionOptions) => {
@@ -431,6 +437,8 @@ export function useSidebarRowActions({
       )
       if (result.action === 'new-tab-in-group') {
         void handleAddTabToGroupRight(group.id)
+      } else if (result.action === 'copy-group-links') {
+        await copyTabGroupLinks(group.id, groupContextMenuStateRef.current)
       } else if (result.action === 'create-worktree') {
         createWorktreeFromProjectGroup(group)
       } else if (result.action === 'delete-worktree') {
