@@ -1,59 +1,62 @@
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
+import { ApplicationIconCache } from '@shared/chat/application-icon-cache'
+import { applicationIconRequestKey, normalizeApplicationIconRequest } from '@shared/chat/application-icons'
 
 // Shared by group preloading and mounted rows. Pending requests are shared too:
 // opening a disclosure must not start an IPC request for every duplicate icon.
-const cache = new Map<string, string | null>()
-const inflight = new Map<string, Promise<string | null>>()
-const listeners = new Map<string, Set<() => void>>()
+const cache = new ApplicationIconCache(publish)
+// These snapshots belong only to currently mounted rows, not transcript history.
+// Cache eviction must not change a mounted row's snapshot back to a placeholder.
+const subscriptions = new Map<string, {
+  value: string | null | undefined
+  listeners: Set<() => void>
+}>()
 
 export function applicationIconCacheKey(target: BrowserToolTargetInfo): string {
-  return JSON.stringify([target.applicationId?.trim() ?? '', target.applicationName?.trim() ?? ''])
+  return applicationIconRequestKey(target)
 }
 
 export function getApplicationIconSnapshot(key: string): string | null | undefined {
-  return cache.get(key)
+  const subscription = subscriptions.get(key)
+  return subscription ? subscription.value : cache.peek(key)
 }
 
 export function subscribeApplicationIcon(key: string, listener: () => void): () => void {
-  const bucket = listeners.get(key) ?? new Set<() => void>()
-  bucket.add(listener)
-  listeners.set(key, bucket)
+  const subscription = subscriptions.get(key) ?? { value: cache.peek(key), listeners: new Set<() => void>() }
+  subscription.listeners.add(listener)
+  subscriptions.set(key, subscription)
   return () => {
-    bucket.delete(listener)
-    if (bucket.size === 0) listeners.delete(key)
+    subscription.listeners.delete(listener)
+    if (subscription.listeners.size === 0) {
+      subscriptions.delete(key)
+      // Retain recently visible artwork for re-expansion, within the same cap.
+      // Never extend a failed lookup's TTL just because its row unmounted.
+      if (subscription.value) cache.set(key, subscription.value)
+    }
   }
 }
 
 function publish(key: string, value: string | null): void {
-  if (cache.has(key) && cache.get(key) === value) return
-  cache.set(key, value)
-  listeners.get(key)?.forEach((listener) => listener())
+  const subscription = subscriptions.get(key)
+  if (!subscription || subscription.value === value) return
+  subscription.value = value
+  subscription.listeners.forEach((listener) => listener())
 }
 
 export function markApplicationIconFailed(key: string): void {
-  publish(key, null)
+  cache.set(key, null)
 }
 
 export function ensureApplicationIcon(target: BrowserToolTargetInfo): Promise<string | null> {
-  const applicationId = target.applicationId?.trim() || undefined
-  const applicationName = target.applicationName?.trim() || undefined
+  const { applicationId, applicationName } = normalizeApplicationIconRequest(target)
   if (!applicationId && !applicationName) return Promise.resolve(null)
   const key = applicationIconCacheKey({ applicationId, applicationName })
-  if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null)
-  const pending = inflight.get(key)
-  if (pending) return pending
-
-  const request = Promise.resolve().then(async () => {
+  const mounted = subscriptions.get(key)?.value
+  if (mounted) return Promise.resolve(mounted)
+  return cache.resolve(key, async () => {
     const resolved = await window.browserShell?.resolveChatApplicationIcon?.({ applicationId, applicationName })
     return typeof resolved === 'string' && resolved.startsWith('data:image/png;base64,') ? resolved : null
-  }).catch(() => null).then((resolved) => {
-    publish(key, resolved)
-    return resolved
-  }).finally(() => {
-    inflight.delete(key)
   })
-  inflight.set(key, request)
-  return request
 }
 
 export function preloadApplicationIcons(targets: readonly BrowserToolTargetInfo[]): void {

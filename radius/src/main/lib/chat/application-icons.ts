@@ -7,19 +7,18 @@ import { promisify } from 'node:util'
 import { app, ipcMain } from 'electron'
 import {
   CHAT_RESOLVE_APPLICATION_ICON_CHANNEL,
+  applicationIconRequestKey,
+  normalizeApplicationIconRequest,
   type ChatApplicationIconRequest,
 } from '@shared/chat/application-icons'
+import { ApplicationIconCache } from '@shared/chat/application-icon-cache'
 import { loadNativeModule } from '../native/load-native-module'
 
 const execFileAsync = promisify(execFile)
-const iconCache = new Map<string, Promise<string | null>>()
+const iconCache = new ApplicationIconCache()
 
 type NativeApplicationIconModule = {
   getApplicationIcon: (bundlePath: string) => Promise<Buffer | null>
-}
-
-function normalizedQuery(value: unknown): string {
-  return typeof value === 'string' ? value.trim().slice(0, 256) : ''
 }
 
 function applicationBundlePath(value: string): string | null {
@@ -47,10 +46,9 @@ function spotlightLiteral(value: string): string {
 }
 
 async function findApplicationBundle(request: ChatApplicationIconRequest): Promise<string | null> {
-  const applicationId = normalizedQuery(request.applicationId)
-  const applicationName = normalizedQuery(request.applicationName)
+  const { applicationId, applicationName } = normalizeApplicationIconRequest(request)
 
-  for (const candidate of directApplicationCandidates(applicationName || applicationId)) {
+  for (const candidate of directApplicationCandidates(applicationName || applicationId || '')) {
     const bundlePath = applicationBundlePath(candidate)
     if (bundlePath) return bundlePath
   }
@@ -85,8 +83,7 @@ async function findApplicationBundle(request: ChatApplicationIconRequest): Promi
 }
 
 async function resolveApplicationIcon(request: ChatApplicationIconRequest): Promise<string | null> {
-  const applicationId = normalizedQuery(request.applicationId)
-  const applicationName = normalizedQuery(request.applicationName)
+  const { applicationId, applicationName } = normalizeApplicationIconRequest(request)
   if (!applicationId && !applicationName) return null
 
   const bundlePath = await findApplicationBundle({ applicationId, applicationName })
@@ -114,16 +111,9 @@ export function registerChatApplicationIconHandlers(): void {
   ipcMain.handle(
     CHAT_RESOLVE_APPLICATION_ICON_CHANNEL,
     (_event, request: ChatApplicationIconRequest) => {
-      const applicationId = normalizedQuery(request?.applicationId)
-      const applicationName = normalizedQuery(request?.applicationName)
-      const cacheKey = `${applicationId}\u0000${applicationName}`
-      if (cacheKey === '\u0000') return Promise.resolve(null)
-      let pending = iconCache.get(cacheKey)
-      if (!pending) {
-        pending = resolveApplicationIcon({ applicationId, applicationName })
-        iconCache.set(cacheKey, pending)
-      }
-      return pending
+      const normalized = normalizeApplicationIconRequest(request)
+      if (!normalized.applicationId && !normalized.applicationName) return Promise.resolve(null)
+      return iconCache.resolve(applicationIconRequestKey(normalized), () => resolveApplicationIcon(normalized))
     },
   )
 }

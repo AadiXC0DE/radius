@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
+import { APPLICATION_ICON_CACHE_LIMIT, APPLICATION_ICON_CONCURRENCY, APPLICATION_ICON_FAILURE_TTL_MS } from '../../src/shared/chat/application-icon-cache'
 import { ComputerUseApplicationIcon } from '../../src/renderer/features/chat/components/computer-use-application-icon'
 import {
   applicationIconCacheKey,
@@ -163,4 +164,84 @@ test('unmounting an in-flight row preserves the result for later expansion', asy
   await act(async () => root.render(<ComputerUseApplicationIcon target={target} />))
   assert.ok(container.querySelector('img'))
   assert.equal(container.querySelector('svg'), null)
+})
+
+test('renderer artwork and failed lookups share a bounded cache', async () => {
+  const targets = Array.from({ length: APPLICATION_ICON_CACHE_LIMIT + 32 }, identity)
+  let calls = 0
+  installResolver(async () => ++calls % 2 ? icon : null)
+  for (const target of targets) await ensureApplicationIcon(target)
+  assert.equal(targets.filter((target) => getApplicationIconSnapshot(applicationIconCacheKey(target)) !== undefined).length,
+    APPLICATION_ICON_CACHE_LIMIT)
+  assert.equal(getApplicationIconSnapshot(applicationIconCacheKey(targets[0])), undefined)
+  await ensureApplicationIcon(targets[0])
+  assert.equal(calls, targets.length + 1)
+})
+
+test('eviction never blanks mounted artwork and recently visible rows reopen without a flash', async () => {
+  const target = identity()
+  let targetCalls = 0
+  installResolver(async (request) => {
+    if (request.applicationName === target.applicationName) targetCalls += 1
+    return icon
+  })
+  await act(async () => root.render(<ComputerUseApplicationIcon target={target} />))
+  for (let i = 0; i < APPLICATION_ICON_CACHE_LIMIT; i++) await ensureApplicationIcon(identity())
+  await act(async () => root.render(<ComputerUseApplicationIcon target={target} className={className} />))
+  assert.equal(container.querySelector('img')?.getAttribute('src'), icon)
+  assert.equal(container.querySelector('[data-browser-activity-icon="application-loading"]'), null)
+  await act(async () => root.render(null))
+  await act(async () => root.render(<ComputerUseApplicationIcon target={target} />))
+  assert.equal(container.querySelector('img')?.getAttribute('src'), icon)
+  assert.equal(targetCalls, 1)
+  await act(async () => root.render(null))
+  for (let i = 0; i < APPLICATION_ICON_CACHE_LIMIT; i++) await ensureApplicationIcon(identity())
+  assert.equal(getApplicationIconSnapshot(applicationIconCacheKey(target)), undefined, 'unmounted snapshots must not be retained')
+})
+
+test('failed renderer lookups retry after expiry without flashing a loading slot', async (t) => {
+  let now = 1_000
+  t.mock.method(Date, 'now', () => now)
+  const target = identity()
+  const pending = deferred<string | null>()
+  let calls = 0
+  installResolver(async () => ++calls === 1 ? null : pending.promise)
+  await act(async () => root.render(<ComputerUseApplicationIcon target={target} />))
+  assert.ok(container.querySelector('[data-browser-activity-icon="application-fallback"]'))
+  now += APPLICATION_ICON_FAILURE_TTL_MS - 1
+  await act(async () => root.render(null))
+  await act(async () => root.render(<ComputerUseApplicationIcon target={target} />))
+  assert.equal(calls, 1)
+  now += 1
+  await act(async () => { void ensureApplicationIcon(target) })
+  assert.equal(calls, 2, 'remounting must not extend the failed entry TTL')
+  assert.ok(container.querySelector('[data-browser-activity-icon="application-fallback"]'))
+  assert.equal(container.querySelector('[data-browser-activity-icon="application-loading"]'), null)
+  await act(async () => pending.resolve(icon))
+  assert.equal(container.querySelector('img')?.getAttribute('src'), icon)
+})
+
+test('preloading distinct identities bounds concurrent IPC requests and still deduplicates', async () => {
+  const targets = Array.from({ length: 128 }, identity)
+  const pending = deferred<string | null>()
+  let calls = 0
+  installResolver(() => { calls += 1; return pending.promise })
+  preloadApplicationIcons([...targets, ...targets])
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(calls, APPLICATION_ICON_CONCURRENCY)
+  pending.resolve(icon)
+  await Promise.all(targets.map(ensureApplicationIcon))
+  assert.equal(calls, targets.length)
+})
+
+test('oversized identities use the same bounded key for subscriptions and IPC loading', async () => {
+  const name = 'n'.repeat(255)
+  const target = { applicationName: `${name} extra` }
+  installResolver(async (request) => {
+    assert.equal(request.applicationName, name)
+    return icon
+  })
+  await act(async () => root.render(<ComputerUseApplicationIcon target={target} />))
+  assert.equal(container.querySelector('img')?.getAttribute('src'), icon)
+  assert.equal(container.querySelector('[data-browser-activity-icon="application-loading"]'), null)
 })
