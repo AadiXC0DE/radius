@@ -19,6 +19,10 @@ export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
   sendToInternalPage?: (channel: string, payload?: unknown) => void
 }
 
+export type InternalPageMessageTarget = Pick<NewtabHostWebContents, 'internalPages' | 'sendToInternalPage'> & {
+  executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>
+}
+
 /**
  * Run a JS snippet inside the contentview. Returns the unwrapped boolean
  * acknowledgement, or `false` when the wrapper does not expose
@@ -27,12 +31,12 @@ export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
  * that was repeated inline across the bridge helpers.
  */
 export async function runInWebContents(
-  wc: NewtabHostWebContents,
+  wc: Pick<InternalPageMessageTarget, 'executeJavaScript'>,
   code: string,
 ): Promise<boolean> {
   if (typeof wc.executeJavaScript !== 'function') return false
   try {
-    return Boolean(await wc.executeJavaScript<boolean>(code))
+    return Boolean(await wc.executeJavaScript(code))
   } catch {
     return false
   }
@@ -76,7 +80,7 @@ function toInlineScriptValue(value: unknown): string {
  * before every native contentview message sink is fully reattached.
  */
 function dispatchContentViewPageMessageInWebContents(
-  wc: NewtabHostWebContents,
+  wc: Pick<InternalPageMessageTarget, 'executeJavaScript'>,
   channel: string,
   payload: unknown,
 ): void {
@@ -101,7 +105,7 @@ function dispatchContentViewPageMessageInWebContents(
  * its message handler.
  */
 export function fanOutInternalPageMessage(
-  wc: NewtabHostWebContents,
+  wc: InternalPageMessageTarget,
   channel: string,
   payload: unknown,
 ): void {

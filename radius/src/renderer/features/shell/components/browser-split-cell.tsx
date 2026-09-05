@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import { useBookmarkState } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
+import { recordBrowserGuestFocus } from '@renderer/features/navigation/lib/browser-focus-intent'
 import { useChooserDialogs } from '@renderer/features/permissions/use-chooser-dialogs'
 import { usePermissionPrompts } from '@renderer/features/permissions/use-permission-prompts'
 import { type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
@@ -335,6 +336,8 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   }, [focusLatestCell])
 
   const requestFocus = React.useCallback(() => {
+    const targetTabId = latestLeafTabIdRef.current
+    if (targetTabId !== null) recordBrowserGuestFocus(targetTabId)
     focusLatestCell('guest-focus-request', { nativeGuestAlreadyFocused: true })
   }, [focusLatestCell])
 

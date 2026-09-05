@@ -542,24 +542,26 @@ test('docked chat panel focuses the composer after opening', async () => {
   )
   assert.match(
     source,
-    /commands\?\.focus\?\.\('end'\)/,
-    'docked focus should place the caret at the end of the composer',
+    /editor\?\.view\?\.focus\?\.\(\)/,
+    'docked focus should focus the editor synchronously',
   )
   assert.match(
     source,
-    /const proseMirror = inputShellRef\.current\?\.querySelector<HTMLElement>\('\.ProseMirror'\) \?\? null[\s\S]*proseMirror\?\.focus\(\)/,
+    /const proseMirror = editor\?\.view\?\.dom \?\? inputShellRef\.current\?\.querySelector<HTMLElement>\('\.ProseMirror'\)[\s\S]*proseMirror\?\.focus\(\{ preventScroll: true \}\)/,
     'docked focus should fall back to the ProseMirror node when the editor handle is not ready',
   )
   assert.match(
     source,
-    /window\.browserShell\.focusBrowserShellHost\(\)[\s\S]*hostFocusPromise\.then\(scheduleFocusAttempts, scheduleFocusAttempts\)/,
+    /window\.browserShell\.focusBrowserShellHost\(\)[\s\S]*hostFocusPromise\.then\(\(focused\) =>/,
     'docked focus should first return keyboard routing to the browser shell host',
   )
   assert.match(
     source,
-    /window\.requestAnimationFrame\(\(\) => \{[\s\S]*window\.setTimeout\(focusInput, 0\)[\s\S]*for \(const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS\)/,
-    'docked focus should wait for the panel paint and retry through the sidechat open transition',
+    /pendingChatInputFocusAttemptRef\.current = focusInput/,
+    'docked focus should wait for editor readiness without timer retries',
   )
+  assert.doesNotMatch(source, /DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS/)
+  assert.match(source, /!isCurrentBrowserFocusIntent\(intent\)/)
   assert.match(
     source,
     /onEditorReady=\{handleComposerEditorReady\}[\s\S]*onEditorReady\?\.\(\)/,

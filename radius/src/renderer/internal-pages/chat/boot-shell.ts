@@ -40,6 +40,7 @@ import {
   measureChatInputBackingBottomExtensionPx,
 } from '@renderer/features/chat/components/chat-input-backing-geometry'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import { connectPageFocus, pageFocus } from '../shared/page-focus'
 
 const BOOT_SHELL_ELEMENT_ID = 'radius-chat-boot-shell'
 
@@ -418,7 +419,13 @@ function wireComposerTextarea(container: HTMLElement): void {
 
   registerPrelaunchComposerTextarea(textarea)
   syncAffordances()
-  textarea.focus({ preventScroll: true })
+  connectPageFocus()
+  const unbindFocus = pageFocus.bind(() => {
+    if (!textarea.isConnected) return false
+    textarea.focus({ preventScroll: true })
+    return document.activeElement === textarea
+  })
+  onPrelaunchBootShellDismiss(unbindFocus)
   syncFocusHint()
 }
 

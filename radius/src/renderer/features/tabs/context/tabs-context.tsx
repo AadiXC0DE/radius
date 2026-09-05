@@ -2742,8 +2742,9 @@ export function TabsContextProvider({
   // focus. Reuse the same native-guest + DOM-composer operation that tab
   // activation uses instead of maintaining a second shortcut-only path.
   useBrowserShortcut('chat.focus-composer', () => {
-    if (!activeTab) return
-    if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) return
+    const target = runtime.getWebContentsById(runtime.getActiveTabId())
+    if (!target) return
+    if (!isNewtabUrl(target.url) && parseChatPageUrl(target.url) === null) return
     runtime.focusActiveTabSurface('chat-composer')
   })
   useBrowserShortcut('tabs.reload', () => {

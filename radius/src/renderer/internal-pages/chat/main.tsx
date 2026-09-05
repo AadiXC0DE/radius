@@ -114,7 +114,7 @@ import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoun
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
-import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
+import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import {
   ChatComposerCore,
   ChatSurfaceCore,
@@ -591,12 +591,14 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
   commands?: {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
     focus?: (position?: 'start' | 'end' | number) => boolean
+    setTextSelection?: (position: number | { from: number; to: number }) => boolean
     blur?: () => boolean
   }
   view?: {
     dom?: HTMLElement
     focus?: () => void
   }
+  state?: { doc: { content: { size: number } } }
 }
 
 function getRadiusCoreChatApi(): RadiusCoreChatApi | null {
@@ -793,16 +795,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const dispatchedSeedRef = React.useRef<string | null>(null)
   const startSubmitPendingRef = React.useRef(false)
   const draftHydratedRef = React.useRef(false)
-  const didAutoFocusComposerRef = React.useRef(false)
   const startTransitionCleanupRef = React.useRef<(() => void) | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const unbindPageFocusRef = React.useRef<(() => void) | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
-  const pendingChatInputFocusRef = React.useRef(false)
-  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
   const {
     cancelTerminalFocus,
     requestTerminalFocus,
@@ -874,46 +874,44 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [activeMenu, portalOwnerId])
 
   const focusChatInput = React.useCallback(() => {
+    if (!pageFocus.canFocus()) return false
     cancelTerminalFocus()
-    // Treat focus as a durable intent. A host message can beat React/editor
-    // hydration on a cold surface; handleEditorReady consumes the same intent
-    // once the real ProseMirror node exists.
-    pendingChatInputFocusRef.current = true
-    if (omnibarFocusLeaseRef.current.isActive()) {
-      return
-    }
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
     const editorDom = editor?.view?.dom ??
       inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ??
       null
-    if (!editor && !editorDom) return
+    if (!editor && !editorDom) return false
 
-    editor?.commands?.focus?.('end')
     editor?.view?.focus?.()
-    editorDom?.focus()
+    editorDom?.focus({ preventScroll: true })
     const activeElement = document.activeElement
     if (
       editorDom &&
       (activeElement === editorDom || (activeElement instanceof Node && editorDom.contains(activeElement)))
     ) {
-      pendingChatInputFocusRef.current = false
+      return true
     }
+    return false
   }, [cancelTerminalFocus])
+
+  React.useEffect(() => {
+    connectPageFocus()
+    return () => unbindPageFocusRef.current?.()
+  }, [])
 
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
 
   const focusComposerFromShortcut = React.useCallback(() => {
     closeMenuRef.current()
-    focusChatInputRef.current()
-  }, [closeMenuRef, focusChatInputRef])
-  const focusComposerFromShortcutRef = useLatestValue(focusComposerFromShortcut)
+    pageFocus.requestComposerFocus()
+  }, [closeMenuRef])
 
   React.useEffect(() => {
     // Fallback for the in-page case when the `chat.focus-composer`
     // globalShortcut registration is unavailable (another app owns Cmd+E):
     // with page focus the raw keydown still reaches this document. The
-    // primary delivery is the host's `newtab:focus-input` message, which
+    // primary delivery is the host's `newtab:focus-intent` message, which
     // works even when key focus is in the address bar or native omnibar —
     // states this page's own key listeners can never observe.
     const handleFocusShortcut = (event: KeyboardEvent) => {
@@ -948,6 +946,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [focusChatInput])
 
   const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
+    pageFocus.cancelPending()
     closeMenu()
     if (isTerminalOpenRef.current) {
       if (options.focusIfOpen === true && !terminalFocusedRef.current) {
@@ -996,20 +995,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
-    },
-    'newtab:focus-input': () => {
-      focusComposerFromShortcutRef.current()
-    },
-    'newtab:omnibar-focus-changed': (payload) => {
-      const wasActive = omnibarFocusLeaseRef.current.isActive()
-      const active = omnibarFocusLeaseRef.current.update(payload)
-      if (active) {
-        const editor = editorRef.current as BrowserShellRichEditorHandle | null
-        editor?.commands?.blur?.()
-        window.getSelection()?.removeAllRanges()
-      } else if (wasActive && pendingChatInputFocusRef.current) {
-        focusChatInputRef.current()
-      }
     },
     'terminal:new-tab': () => {
       terminalDockRef.current?.newTerminal()
@@ -1239,8 +1224,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // and hidden, so the reset is cheap) and ack so the shell never presents a
   // half-reset page; on 'newtab:adopt-commit' (the tab is active now) it
   // re-announces chat:command {type:'ready'} — the chat bridge installed on
-  // adoption needs the announcement to deliver identity + start snapshot —
-  // and takes real editor focus so Cmd+T-then-type hits the composer.
+  // adoption needs the announcement to deliver identity + start snapshot.
   const warmAdoptReadyRetryTimersRef = React.useRef<number[]>([])
   const snapshotForWarmAdoptRef = React.useRef<ChatPageSnapshot | null>(null)
   snapshotForWarmAdoptRef.current = snapshot
@@ -1272,7 +1256,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
         capabilities: CHAT_PAGE_READY_CAPABILITIES,
       })
-      focusChatInput()
       // Bounded re-announce in case the bridge install races the commit; a
       // delivered snapshot stops the retries.
       for (const delayMs of [150, 450, 1050]) {
@@ -1288,7 +1271,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         warmAdoptReadyRetryTimersRef.current.push(timer)
       }
     },
-    [chatId, clearWarmAdoptReadyRetries, focusChatInput, postChatCommand],
+    [chatId, clearWarmAdoptReadyRetries, postChatCommand],
   )
   warmNewtabAdoptHandlersRef.current = {
     adopt: handleWarmNewtabAdopt,
@@ -3123,23 +3106,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         editor?.commands?.setContent?.(html || bufferedText, { emitUpdate: true })
         const selectionStart = snapshot?.selectionStart ?? bufferedText.length
         const selectionEnd = snapshot?.selectionEnd ?? bufferedText.length
-        const caretInsideSingleParagraph =
-          selectionStart === selectionEnd
-          && selectionStart < bufferedText.length
-          && !bufferedText.includes('\n')
-        if (caretInsideSingleParagraph) {
-          // Plain single-paragraph text maps 1:1 into ProseMirror (+1 for the
-          // paragraph open token). Multi-paragraph carets fall back to 'end'.
-          editor?.commands?.focus?.(selectionStart + 1)
+        if (!bufferedText.includes('\n')) {
+          editor?.commands?.setTextSelection?.({ from: selectionStart + 1, to: selectionEnd + 1 })
         } else {
-          editor?.commands?.focus?.('end')
+          editor?.commands?.setTextSelection?.(editor.state?.doc.content.size ?? bufferedText.length + 1)
         }
-      } else {
-        // Take focus synchronously before the shell (and its focused
-        // textarea) unmounts so there is no keystroke gap until the
-        // auto-focus rAF below runs.
-        editor?.commands?.focus?.('end')
       }
+      if (snapshot?.focused && pageFocus.canFocus()) focusChatInputRef.current()
       if (snapshot?.submitRequested && bufferedText.trim()) {
         // Enter was pressed pre-hydration; replay the send once the host
         // bridge is up (effect below).
@@ -3157,7 +3130,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return
     }
     window.queueMicrotask(finish)
-  }, [])
+  }, [focusChatInputRef])
 
   React.useEffect(() => {
     if (!prelaunchSubmit) return
@@ -3170,11 +3143,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+    unbindPageFocusRef.current?.()
+    unbindPageFocusRef.current = pageFocus.bind(focusChatInput)
     completePrelaunchComposerHandoff()
     if (isTerminalOpen) return
-    if (didAutoFocusComposerRef.current && !pendingChatInputFocusRef.current) return
-    didAutoFocusComposerRef.current = true
-    focusChatInput()
+    pageFocus.flush()
   }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
 
   const handleComposerBlur = React.useCallback(() => {
@@ -3300,6 +3273,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.chatMode, runtime.model, runtime.provider])
 
   const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const focusRevision = pageFocus.capture()
     const attachmentText = await attachments.readAttachmentText(id)
     if (!attachmentText) return
 
@@ -3312,9 +3286,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     window.requestAnimationFrame(() => {
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-      editor?.commands?.focus?.('end')
+      if (pageFocus.canFocus(focusRevision)) focusChatInputRef.current()
     })
-  }, [attachments, draft, updateDraft])
+  }, [attachments, draft, focusChatInputRef, updateDraft])
 
   const baseAttachmentFeature = React.useMemo(
     () => buildChatInputAttachmentFeature(attachments, {
@@ -3496,10 +3470,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                 : {}),
             })
           }
+          const focusRevision = pageFocus.capture()
           window.requestAnimationFrame(() => {
             const editor = editorRef.current as BrowserShellRichEditorHandle | null
             editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-            editor?.commands?.focus?.('end')
+            if (pageFocus.canFocus(focusRevision)) focusChatInputRef.current()
           })
         },
         onSteer: (id: string) => {
@@ -3549,10 +3524,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (queued.modelSelection) {
           handleModelChange(queued.modelSelection.model, queued.modelSelection)
         }
+        const focusRevision = pageFocus.capture()
         window.requestAnimationFrame(() => {
           const editor = editorRef.current as BrowserShellRichEditorHandle | null
           editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-          editor?.commands?.focus?.('end')
+          if (pageFocus.canFocus(focusRevision)) focusChatInputRef.current()
         })
       },
       onSteer: (id: string) => {
@@ -3607,6 +3583,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     attachments,
     canSteerActiveTurn,
     draft,
+    focusChatInputRef,
     handleModelChange,
     hostOwnsQueue,
     hostQueuedMessages,

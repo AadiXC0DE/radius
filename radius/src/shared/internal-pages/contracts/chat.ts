@@ -39,6 +39,7 @@ import type {
 } from '@shared/worktrees/contracts'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
 
 export interface NewtabProjectGitRequestMetadata {
   requestId?: number
@@ -430,11 +431,7 @@ export const CHAT_PAGE = defineInternalPage({
       canPrompt: boolean
     }>(),
     'chat:toggle-terminal': channel<TerminalTogglePayload>(),
-    'newtab:focus-input': channel<Record<string, never>>(),
-    'newtab:omnibar-focus-changed': channel<{
-      promptId: string
-      active: boolean
-    }>(),
+    'newtab:focus-intent': channel<BrowserFocusIntent>(),
     'newtab:toggle-terminal': channel<TerminalTogglePayload>(),
     'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),

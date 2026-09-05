@@ -12,6 +12,14 @@ import {
 } from '@renderer/features/navigation/lib/address-bar-focus-intent'
 import { acceptNewTabFocusOperation } from '@renderer/features/navigation/lib/new-tab-focus-operation-gate'
 import {
+  getBrowserFocusIntent,
+  isCurrentBrowserFocusIntent,
+  publishBrowserFocusIntent,
+  requestBrowserFocus,
+  subscribeBrowserFocusIntent,
+} from '@renderer/features/navigation/lib/browser-focus-intent'
+import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
+import {
   buildRadiusCoreTerminalPopoutPageUrl,
   isNewtabUrl,
   isPrintPreviewUrl,
@@ -55,7 +63,6 @@ import {
   recentProjectsStore,
 } from '@renderer/features/tabs/state/recent-projects-store'
 import {
-  fanOutInternalPageMessage,
   postAuthCompletedToNewtabPage,
   type NewtabHostWebContents,
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
@@ -1617,6 +1624,7 @@ type WarmNewtabRuntimeHandle = WebContentsHandle & {
 type ActiveTabOpenOutcome = 'adopted' | 'created'
 
 type ActiveGuestFocusRequest = {
+  intent: BrowserFocusIntent
   focusMode: ActiveGuestFocusMode
   reason: ActiveGuestFocusReason
   requestId: number
@@ -3001,6 +3009,7 @@ export function useContentViewRuntime(options: {
 
       const targetIsCurrent = (): boolean => {
         if (
+          !isCurrentBrowserFocusIntent(request.intent) ||
           request.requestId !== activeGuestFocusRequestIdRef.current ||
           pendingActiveGuestFocusRequestRef.current !== request
         ) return false
@@ -3082,17 +3091,14 @@ export function useContentViewRuntime(options: {
           request.targetUrl,
           { expectedWebContentsId: request.targetTabId ?? activeTabIdRef.current },
         ) || focusNativeContentView(activeContentView)
+        if (!focusedGuest) return false
         let postedComposerFocus = false
         if (request.focusMode === 'chat-composer') {
           const targetHandle = typeof request.targetTabId === 'number'
             ? managerRef.current?.list().find((handle) => handle.id === request.targetTabId) ?? null
             : null
           if (targetHandle && !targetHandle.isDestroyed) {
-            fanOutInternalPageMessage(
-              targetHandle as NewtabHostWebContents,
-              'newtab:focus-input',
-              {},
-            )
+            publishBrowserFocusIntent(targetHandle, request.intent)
             postedComposerFocus = true
           }
         }
@@ -3130,14 +3136,26 @@ export function useContentViewRuntime(options: {
 
   const scheduleActiveContentViewFocus = React.useCallback(
     (request: {
+      intent?: BrowserFocusIntent
       focusMode?: ActiveGuestFocusMode
       reason: ActiveGuestFocusReason
       targetCellId?: string | null
       targetTabId?: number | null
       targetUrl?: string | null
     }) => {
+      if (request.intent && !isCurrentBrowserFocusIntent(request.intent)) return
       const activeTabIdNow = activeTabIdRef.current
       const focusMode = resolveActiveGuestFocusMode(request.focusMode, request.targetUrl)
+      const currentFocus = getBrowserFocusIntent()
+      const isObservedNavigation = request.reason === 'observed-active-tab-navigation'
+      if (isObservedNavigation && currentFocus) {
+        const pendingFocus = pendingActiveGuestFocusRequestRef.current
+        if (
+          currentFocus.targetTabId !== (request.targetTabId ?? activeTabIdNow) ||
+          (currentFocus.target !== 'page' && currentFocus.target !== 'chat-composer') ||
+          (pendingFocus && isCurrentBrowserFocusIntent(pendingFocus.intent))
+        ) return
+      }
       const targetCellId = request.targetCellId === undefined
         ? tabSlotsRef.current.focusedCellId
         : request.targetCellId
@@ -3163,6 +3181,10 @@ export function useContentViewRuntime(options: {
       }
 
       const focusRequest: ActiveGuestFocusRequest = {
+        intent: request.intent ?? (isObservedNavigation ? currentFocus : null) ?? requestBrowserFocus(
+          request.targetTabId ?? activeTabIdNow,
+          focusMode === 'chat-composer' ? 'chat-composer' : 'page',
+        ),
         focusMode,
         reason: request.reason,
         requestId,
@@ -3181,6 +3203,45 @@ export function useContentViewRuntime(options: {
     const request = pendingActiveGuestFocusRequestRef.current
     if (request) void tryFocusActiveContentView(request)
   }), [activeContentViewRegistry, tryFocusActiveContentView])
+
+  React.useEffect(() => subscribeBrowserFocusIntent((intent, previous) => {
+    if (intent.target !== 'address-bar') clearAddressBarFocusIntent()
+    const handles = managerRef.current?.list() ?? []
+    const targetIds = new Set([previous?.targetTabId, intent.targetTabId])
+    for (const handle of handles) {
+      if (targetIds.has(handle.id) && !handle.isDestroyed) publishBrowserFocusIntent(handle, intent)
+    }
+    const pending = pendingActiveGuestFocusRequestRef.current
+    if (pending && !isCurrentBrowserFocusIntent(pending.intent)) clearScheduledActiveGuestFocus()
+  }), [clearScheduledActiveGuestFocus])
+
+  React.useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const contentView = event.target instanceof Element ? event.target.closest('contentview') : null
+      const activeContentView = activeContentViewRegistry.getActive()
+      const targetTabId = activeTabIdRef.current
+      const isActiveGuest = contentView !== null && contentView === activeContentView &&
+        targetTabId !== null && activeContentView?.getBoundWebContentsId?.() === targetTabId
+      requestBrowserFocus(targetTabId, isActiveGuest ? 'page' : 'browser-chrome')
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      if (
+        event.target === document.body ||
+        event.target === document.documentElement ||
+        event.target === activeContentViewRegistry.getActive()
+      ) return
+      const current = getBrowserFocusIntent()
+      if (!current || current.target === 'page' || current.target === 'chat-composer') {
+        requestBrowserFocus(activeTabIdRef.current, 'browser-chrome')
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('focusin', onFocusIn, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('focusin', onFocusIn, true)
+    }
+  }, [activeContentViewRegistry])
 
   const focusActiveTabSurface = React.useCallback((focusMode: ActiveGuestFocusMode = 'page') => {
     const targetTabId = activeTabIdRef.current
@@ -4903,8 +4964,17 @@ export function useContentViewRuntime(options: {
       reason: 'startup-create-initial-tab',
       syncNativeHighlight: false,
     })
+    if (isNewtabUrl(initialLoadUrl)) {
+      scheduleBlankTabAddressBarFocus(wc.id)
+    } else {
+      scheduleActiveContentViewFocus({
+        reason: 'active-tab-create',
+        targetTabId: wc.id,
+        targetUrl: initialLoadUrl,
+      })
+    }
     return undefined
-  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, scheduleActiveContentViewFocus, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
+  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, scheduleActiveContentViewFocus, scheduleBlankTabAddressBarFocus, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
 
   const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
     const orderedTabIds = manager.list().map((handle) => handle.id)
@@ -5169,6 +5239,8 @@ export function useContentViewRuntime(options: {
         onSetDefaultChatEffort: setDefaultChatEffort,
         onSetDefaultChatPermissions: setDefaultChatPermissions,
         onReady: (request) => {
+          const intent = getBrowserFocusIntent()
+          if (intent) publishBrowserFocusIntent(activeWebContents, intent)
           readyNewtabIdsRef.current.add(request.browserTabId)
           dispatchNewtabReady(request)
           consumePendingAuthCompletedForNux('newtab-ready')
@@ -7064,6 +7136,13 @@ export function useContentViewRuntime(options: {
       )
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       clearAutoLastTabReplacement('tab-address-load', wc.id)
+      const focusMode = resolveActiveGuestFocusMode(options?.focus, loadTarget)
+      const focusIntent = shouldFocusActiveGuest({
+        activeTabId: activeTabIdRef.current,
+        focusMode,
+        targetTabId: wc.id,
+        targetUrl: loadTarget,
+      }) ? requestBrowserFocus(wc.id, focusMode === 'chat-composer' ? 'chat-composer' : 'page') : null
 
       if (!options?.tabId || options.tabId === activeTabId) {
         setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: true }))
@@ -7082,12 +7161,15 @@ export function useContentViewRuntime(options: {
       } else {
         wc.loadURL(loadTarget)
       }
-      scheduleActiveContentViewFocus({
-        focusMode: options?.focus,
-        reason: 'active-tab-navigation',
-        targetTabId: wc.id,
-        targetUrl: loadTarget,
-      })
+      if (focusIntent) {
+        scheduleActiveContentViewFocus({
+          focusMode: options?.focus,
+          reason: 'active-tab-navigation',
+          intent: focusIntent,
+          targetTabId: wc.id,
+          targetUrl: loadTarget,
+        })
+      }
       return displayTarget
     },
     [
@@ -7670,6 +7752,12 @@ export function useContentViewRuntime(options: {
         traceId,
       })
       const managerRequestStartedAtMs = window.performance.now()
+      const focusIntent = options.focus === 'preserve' ? null : requestBrowserFocus(
+        null,
+        isBlankTabCreation && options.focus !== 'chat-composer'
+          ? 'address-bar'
+          : resolveActiveGuestFocusMode(options.focus, loadTarget) === 'chat-composer' ? 'chat-composer' : 'page',
+      )
       const createOutcome = await workspaceModel.createActiveTab(nativeLoadTarget, {
         cause: { source: 'radius', label: 'runtime.create-active-tab', operationId: traceId },
         placement: options.placement,
@@ -7823,6 +7911,7 @@ export function useContentViewRuntime(options: {
         traceId,
       })
       if (
+        focusIntent && isCurrentBrowserFocusIntent(focusIntent) &&
         isBlankTabCreation &&
         options.focus !== 'chat-composer' &&
         options.focus !== 'preserve'
@@ -7833,7 +7922,7 @@ export function useContentViewRuntime(options: {
           tabId: wc.id,
           traceId,
         })
-      } else if (options.focus !== 'preserve') {
+      } else if (focusIntent && isCurrentBrowserFocusIntent(focusIntent)) {
         scheduleActiveContentViewFocus({
           focusMode: options.focus,
           reason: 'active-tab-create',
@@ -9810,11 +9899,7 @@ export function useContentViewRuntime(options: {
         targetHandle &&
         !targetHandle.isDestroyed
       ) {
-        fanOutInternalPageMessage(
-          targetHandle as NewtabHostWebContents,
-          'newtab:focus-input',
-          {},
-        )
+        publishBrowserFocusIntent(targetHandle, requestBrowserFocus(targetTabId, 'chat-composer'))
         postedComposerFocus = true
       }
       recordBenchmarkEvent('focusSplitCell.focusGuest', {
@@ -10574,6 +10659,7 @@ export function useContentViewRuntime(options: {
     // the production cold-create architecture. Do not consume the experimental
     // warm-newtab keeper here: create the final native group membership and
     // project metadata atomically, then focus from the bound-ready signal.
+    const focusIntent = requestBrowserFocus(null, (rawValue?.trim() ?? '') === '' ? 'chat-composer' : 'page')
     const tabId = await createActiveTab(rawValue, {
       focus: 'preserve',
       group: destination.group,
@@ -10615,6 +10701,7 @@ export function useContentViewRuntime(options: {
     })
     foldWorkspaceSplits(nextLayout)
     refreshTabPresentation({}, tabId)
+    if (!isCurrentBrowserFocusIntent(focusIntent)) return tabId
     cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
     const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
     if ((rawValue?.trim() ?? '') === '') {

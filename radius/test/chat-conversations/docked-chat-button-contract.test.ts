@@ -133,7 +133,7 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)
   assert.match(newtabSource, /const closeTerminalAndFocusInput = React\.useCallback/)
   assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
-  assert.match(newtabSource, /commands\.focus\(\)/)
+  assert.match(newtabSource, /view\?\.focus\?\.\(\)/)
   assert.doesNotMatch(newtabSource, /<SquareTerminal/)
   assert.doesNotMatch(
     chatSurfaceSource,

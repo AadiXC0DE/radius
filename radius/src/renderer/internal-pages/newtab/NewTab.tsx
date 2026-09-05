@@ -32,7 +32,7 @@ import { buildRadiusCoreTerminalPopoutPageUrl } from '@shared/internal-pages/url
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
-import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
+import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import {
   createImageAttachmentMetadata,
   isSupportedAttachmentFile,
@@ -155,6 +155,7 @@ type NewtabAttachedFile = {
 }
 
 type NewtabEditorHandle = {
+  view?: { dom?: HTMLElement; focus?: () => void }
   commands: {
     focus: () => unknown
     blur?: () => unknown
@@ -330,46 +331,28 @@ export default function NewTab() {
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
   const inputRef = React.useRef<NewtabEditorHandle | null>(null)
-  const pendingInputFocusRef = React.useRef(false)
-  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
   const {
     cancelTerminalFocus,
     requestTerminalFocus,
     terminalFocusRequestId,
   } = useTerminalFocusIntent()
   const focusInput = React.useCallback(() => {
+    if (!pageFocus.canFocus()) return false
     cancelTerminalFocus()
-    if (omnibarFocusLeaseRef.current.isActive()) {
-      pendingInputFocusRef.current = true
-      return
-    }
-    pendingInputFocusRef.current = false
-    window.requestAnimationFrame(() => {
-      if (omnibarFocusLeaseRef.current.isActive()) {
-        pendingInputFocusRef.current = true
-        return
-      }
-      inputRef.current?.commands.focus()
-    })
+    const view = inputRef.current?.view
+    view?.focus?.()
+    return Boolean(view?.dom && document.activeElement === view.dom)
   }, [cancelTerminalFocus])
+  React.useEffect(() => {
+    connectPageFocus()
+    return pageFocus.bind(focusInput)
+  }, [focusInput])
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
     },
     'profiles:updated': ({ colorHex, offTheRecord }) => {
       handleNewtabAccentUpdate({ colorHex, offTheRecord })
-    },
-    'newtab:focus-input': () => {
-      focusInput()
-    },
-    'newtab:omnibar-focus-changed': (payload) => {
-      const wasActive = omnibarFocusLeaseRef.current.isActive()
-      const active = omnibarFocusLeaseRef.current.update(payload)
-      if (active) {
-        inputRef.current?.commands.blur?.()
-      } else if (wasActive && pendingInputFocusRef.current) {
-        focusInput()
-      }
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminal({ focusIfOpen: payload.focusIfOpen === true })
@@ -947,6 +930,7 @@ export default function NewTab() {
 
   const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
     if (isWorktreeUnavailable) return
+    pageFocus.cancelPending()
     closeMenu()
     if (isTerminalOpenRef.current) {
       if (options.focusIfOpen === true && !terminalFocusedRef.current) {
@@ -1190,7 +1174,7 @@ export default function NewTab() {
                     onOpenLink={handleOpenComposerLink}
                     onEditorReady={(editor) => {
                       inputRef.current = editor as NewtabEditorHandle
-                      focusInput()
+                      pageFocus.flush()
                     }}
                     placeholder={NEWTAB_INPUT_PLACEHOLDER}
                     className="newtab-input newtab-tiptap-editor"

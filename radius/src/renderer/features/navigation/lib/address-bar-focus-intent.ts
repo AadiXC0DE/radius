@@ -1,3 +1,5 @@
+import { requestBrowserFocus } from './browser-focus-intent'
+
 export interface AddressBarFocusIntent {
   requestId: number
   targetTabId: number
@@ -11,6 +13,7 @@ const listeners = new Set<AddressBarFocusIntentListener>()
 
 /** Publish one durable focus intent. A matching AddressBar consumes it once. */
 export function requestAddressBarFocus(targetTabId: number): AddressBarFocusIntent {
+  requestBrowserFocus(targetTabId, 'address-bar')
   const intent = { requestId: nextRequestId, targetTabId }
   nextRequestId += 1
   pendingIntent = intent
