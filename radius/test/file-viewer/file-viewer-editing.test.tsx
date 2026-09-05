@@ -24,7 +24,7 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
   let discarded = 0
   let focusRestored = 0
   let writes: BrowserShellWriteTextFileRequest[] = []
-  let nextResult: BrowserShellWriteTextFileResponse = { success: false, path: original.path, error: 'Changed on disk', conflict: true }
+  let nextResult: BrowserShellWriteTextFileResponse = { success: false, path: original.path, error: 'Changed on disk', conflict: true, recoveryPath: '/recovery/previous-file.ts' }
   let settle: ((response: BrowserShellWriteTextFileResponse) => void) | undefined
   let defer = false
   const writeTextFile = async (request: BrowserShellWriteTextFileRequest) => {
@@ -72,6 +72,7 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
 
     await React.act(async () => { await controls.save() })
     assert.equal(controls!.saveError, 'Changed on disk')
+    assert.equal(controls!.recoveryPath, '/recovery/previous-file.ts')
     assert.equal(controls!.editing, true)
     assert.equal(controls!.dirty, true)
     assert.deepEqual(writes[0], { path: original.path, content: 'changed', expectedRevision: original.revision })
@@ -90,6 +91,7 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
     assert.equal(savedContent, 'changed')
     assert.equal(controls!.editing, true, 'saving keeps the file editable')
     assert.equal(controls!.dirty, false)
+    assert.equal(controls!.recoveryPath, null, 'successful saves clear recovery UI after the baseline updates')
 
     await React.act(async () => { edit('discard me') })
     await React.act(async () => { controls.discard() })

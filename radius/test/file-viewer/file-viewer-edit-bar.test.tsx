@@ -53,6 +53,11 @@ test('the bottom edit bar only appears for edits and stays visible during saves'
     assert.equal(container.querySelector('footer [role=alert]')?.textContent, 'This file changed on disk.')
     assert.ok(buttons().every((button) => !button.disabled))
 
+    const recoveryPath = `/private/recovery/${'long-directory/'.repeat(10)}previous-file.ts`
+    await render({ dirty: true, saveError: 'Save conflict. Compare the recovered version.', recoveryPath })
+    assert.ok(container.querySelector('[role=alert]')?.textContent?.includes(recoveryPath))
+    assert.ok(container.querySelector('[role=alert] .break-all.select-text'), 'the full recovery path wraps and can be selected')
+
     await render({ saveError: 'This file changed on disk.' })
     assert.equal(container.childElementCount, 0)
 

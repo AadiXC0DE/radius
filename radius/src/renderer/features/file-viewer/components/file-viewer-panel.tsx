@@ -41,7 +41,7 @@ import {
 import { ProjectGitDiffFileTree } from '@renderer/features/project-git/diff/components/project-git-diff-file-tree'
 import { DIFF_STYLE, DIFF_THEME } from '@renderer/features/project-git/diff/lib/project-git-diff-rendering'
 import type { FileEntry } from '@renderer/features/project-git/diff/lib/project-git-diff-panel-types'
-import { commitFileViewerNavigation } from '../lib/file-viewer-navigation'
+import { commitFileViewerNavigation, createFileViewerHistory } from '../lib/file-viewer-navigation'
 
 type FileViewerWindow = Window & {
   chrome?: {
@@ -768,6 +768,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const contentGridRef = React.useRef<HTMLDivElement | null>(null)
   const scrollerRef = React.useRef<HTMLDivElement | null>(null)
   const codeRef = React.useRef<FileViewerCodeHandle | null>(null)
+  const navigationHistoryRef = React.useRef<ReturnType<typeof createFileViewerHistory> | null>(null)
   const [codeVirtualizer] = React.useState(() => new Virtualizer())
   const scrollerCallbackRef = React.useCallback((node: HTMLDivElement | null) => {
     scrollerRef.current = node
@@ -944,20 +945,27 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const copyDraft = editing.copyDraft
 
   React.useEffect(() => {
+    try {
+      navigationHistoryRef.current = createFileViewerHistory(window.history, () => {
+        const navigation = (window as Window & { navigation?: { currentEntry?: { index: number } } }).navigation
+        const index = navigation?.currentEntry?.index
+        return index !== undefined && index >= 0 ? index : undefined
+      })
+    } catch (error) {
+      setNavigationWarning(error instanceof Error ? error.message : String(error))
+    }
+    return () => { navigationHistoryRef.current = null }
+  }, [])
+
+  React.useEffect(() => {
     const handlePopState = () => {
       const nextPayload = parseFileViewerPageUrl(window.location.href)
       if (!nextPayload) return
-      if (nextPayload.filePath !== filePath && !allowFileNavigation()) {
-        const navigation = commitFileViewerNavigation({
-          currentUrl: window.location.href,
-          history: window.history,
-          payload: activePayload,
-          setPayload: setActivePayload,
-        })
-        setNavigationWarning(navigation.error)
-        return
-      }
-      setNavigationWarning(null)
+      const history = navigationHistoryRef.current
+      if (!history) return
+      const navigation = history.traverse(() => nextPayload.filePath === filePath || allowFileNavigation())
+      setNavigationWarning(navigation.error)
+      if (!navigation.accepted) return
       setActivePayload(nextPayload)
       const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
       setSelectedFileTreeScrollRequestKey(fileTreeScrollRequestKeyForPayload(nextPayload))
@@ -965,7 +973,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [activePayload, allowFileNavigation, filePath])
+  }, [allowFileNavigation, filePath])
 
   // Virtualized target lines may not exist in the DOM, so the scroll offset
   // is computed from the fixed line height instead of an element lookup.
@@ -1031,6 +1039,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const selectFileFromTree = React.useCallback((fileKey: string) => {
     const selectedFile = fileTreeFiles.find((file) => file.key === fileKey)
     if (!selectedFile) return
+    if (navigationHistoryRef.current?.restoring) return
     setSelectedFileTreeScrollRequestKey(null)
     if (normalizeAbsolutePath(selectedFile.absolutePath) === normalizeAbsolutePath(filePath)) {
       scrollToTargetLine()
@@ -1043,7 +1052,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     }
     const navigation = commitFileViewerNavigation({
       currentUrl: window.location.href,
-      history: window.history,
+      history: navigationHistoryRef.current ?? window.history,
       payload: nextPayload,
       setPayload: setActivePayload,
     })
@@ -1353,6 +1362,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
           dirty={editing.dirty}
           saving={editing.saving}
           saveError={editing.saveError}
+          recoveryPath={editing.recoveryPath}
           onDiscard={editing.discard}
           onSave={editing.save}
         />

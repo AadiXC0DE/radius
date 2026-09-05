@@ -35,6 +35,7 @@ export function useFileViewerEditing({
   const [dirty, setDirty] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [saveError, setSaveError] = React.useState<string | null>(null)
+  const [recoveryPath, setRecoveryPath] = React.useState<string | null>(null)
   const canEdit = Boolean(file && !file.truncated && file.revision)
 
   const finish = React.useCallback(() => {
@@ -43,6 +44,7 @@ export function useFileViewerEditing({
     setDirty(false)
     setSaving(false)
     setSaveError(null)
+    setRecoveryPath(null)
   }, [])
 
   React.useEffect(() => {
@@ -85,8 +87,10 @@ export function useFileViewerEditing({
       const result = await writeTextFile({ path: session.original.path, content, expectedRevision: session.original.revision })
       if (!result.success) {
         setSaveError(result.error)
+        if (result.recoveryPath) setRecoveryPath(result.recoveryPath)
         return
       }
+      setRecoveryPath(null)
       const saved: TextFile = {
         ...session.original,
         content,
@@ -140,5 +144,5 @@ export function useFileViewerEditing({
     return true
   }, [])
 
-  return { canEdit, editing, dirty, saving, saveError, onEditChange, allowNavigation, discard, save, copyDraft }
+  return { canEdit, editing, dirty, saving, saveError, recoveryPath, onEditChange, allowNavigation, discard, save, copyDraft }
 }

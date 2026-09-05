@@ -87,7 +87,7 @@ export interface BrowserShellWriteTextFileRequest {
 
 export type BrowserShellWriteTextFileResponse =
   | { success: true; path: string; revision: string; sizeBytes: number; mtimeMs: number }
-  | { success: false; path: string; error: string; conflict?: boolean }
+  | { success: false; path: string; error: string; conflict?: boolean; recoveryPath?: string }
 
 export interface BrowserShellListWorkspaceFilesRequest {
   rootPath: string

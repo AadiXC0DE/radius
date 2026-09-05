@@ -5,6 +5,7 @@ interface FileViewerEditBarProps {
   dirty: boolean
   saving: boolean
   saveError: string | null
+  recoveryPath?: string | null
   onDiscard: () => void
   onSave: () => Promise<void>
 }
@@ -14,6 +15,7 @@ export function FileViewerEditBar({
   dirty,
   saving,
   saveError,
+  recoveryPath,
   onDiscard,
   onSave,
 }: FileViewerEditBarProps) {
@@ -29,8 +31,11 @@ export function FileViewerEditBar({
       style={{ borderColor: 'var(--window-c-separator, #e5e5e5)' }}
     >
       {saveError ? (
-        <div role="alert" className="border-b border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+        <div role="alert" className="break-words border-b border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
           {saveError}
+          {recoveryPath ? (
+            <p className="mt-1">Recovered version: <span className="select-text break-all font-mono">{recoveryPath}</span></p>
+          ) : null}
         </div>
       ) : null}
       <div className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
