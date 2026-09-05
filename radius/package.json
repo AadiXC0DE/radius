@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.83-nightly.18",
+  "version": "0.1.83-nightly.19",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
