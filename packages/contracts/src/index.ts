@@ -49,6 +49,7 @@ export type ChatAttachmentKind =
   | 'log'
   | 'document'
   | 'spreadsheet'
+  | 'model'
   | 'data'
   | 'archive'
   | 'unknown'
