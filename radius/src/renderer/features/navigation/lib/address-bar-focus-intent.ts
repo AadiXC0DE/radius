@@ -1,4 +1,5 @@
 import { requestBrowserFocus } from './browser-focus-intent'
+import { recordFocusDebug } from './focus-debug-log'
 
 export interface AddressBarFocusIntent {
   requestId: number
@@ -13,10 +14,11 @@ const listeners = new Set<AddressBarFocusIntentListener>()
 
 /** Publish one durable focus intent. A matching AddressBar consumes it once. */
 export function requestAddressBarFocus(targetTabId: number): AddressBarFocusIntent {
-  requestBrowserFocus(targetTabId, 'address-bar')
+  const browserIntent = requestBrowserFocus(targetTabId, 'address-bar')
   const intent = { requestId: nextRequestId, targetTabId }
   nextRequestId += 1
   pendingIntent = intent
+  recordFocusDebug('addressbar.intent.request', { intent, browserIntent })
   for (const listener of [...listeners]) listener()
   return intent
 }
@@ -32,6 +34,7 @@ export function consumeAddressBarFocusIntent(
     (requestId !== undefined && pendingIntent.requestId !== requestId)
   ) return null
   const intent = pendingIntent
+  recordFocusDebug('addressbar.intent.consumed', { intent })
   pendingIntent = null
   return intent
 }
@@ -42,6 +45,7 @@ export function subscribeAddressBarFocusIntent(listener: AddressBarFocusIntentLi
 }
 
 export function clearAddressBarFocusIntent(): void {
+  if (pendingIntent) recordFocusDebug('addressbar.intent.cleared', { intent: pendingIntent })
   pendingIntent = null
 }
 

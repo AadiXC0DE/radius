@@ -1,4 +1,5 @@
 import { isTerminalPageUrl } from './active-guest-focus'
+import { recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 
 type TerminalInternalPageTarget = {
   internalPages?: {
@@ -67,6 +68,7 @@ export function focusNativeContentView(
 ): boolean {
   if (!target) return false
 
+  recordFocusDebug('native-contentview.focus-before', { hasFocusGuest: typeof target.focusGuest === 'function' })
   let focused = false
   try {
     if (typeof target.focus === 'function') {
@@ -74,17 +76,22 @@ export function focusNativeContentView(
       focused = true
     }
   } catch {
+    recordFocusDebug('native-contentview.element-focus-error')
     // Keep the compatibility fallback below available if the native focus call throws.
   }
 
   try {
     if (typeof target.focusGuest === 'function') {
-      focused = target.focusGuest() || focused
+      const focusedGuest = target.focusGuest()
+      recordFocusDebug('native-contentview.focusGuest-result', { focusedGuest })
+      focused = focusedGuest || focused
     }
   } catch {
+    recordFocusDebug('native-contentview.focus-error', { focused })
     return focused
   }
 
+  recordFocusDebug('native-contentview.focus-after', { focused })
   return focused
 }
 

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { describeFocusDebugTarget, recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import {
   getBrowserFocusIntent,
   isCurrentBrowserFocusIntent,
@@ -46,6 +47,8 @@ function prepareRuntime() {
     removeEventListener: (name: string) => listeners.delete(name),
   }
   const context = vm.createContext({
+    recordFocusDebug,
+    describeFocusDebugTarget,
     React: { useCallback: (callback: unknown) => callback, useEffect: (effect: () => void) => effect() },
     Element,
     document,
@@ -95,9 +98,13 @@ function prepareGuestHandoff() {
   const request = { intent, requestId: 1, focusMode: 'chat-composer', reason: 'explicit-active-tab-focus', targetTabId: 42, targetCellId: null, targetUrl: 'radius://chat' }
   const pending = { current: request as unknown }
   const deliveries: unknown[] = []
+  const diagnostics: Array<{ event: string; data: Record<string, unknown> }> = []
   let ready = false
   const element = { getBoundWebContentsId: () => 42 }
   const context = vm.createContext({
+    recordFocusDebug: (event: string, data: Record<string, unknown>) => { diagnostics.push({ event, data }) },
+    describeFocusDebugTarget,
+    getBrowserFocusIntent,
     React: { useCallback: (callback: unknown) => callback },
     request,
     isCurrentBrowserFocusIntent,
@@ -121,8 +128,20 @@ function prepareGuestHandoff() {
     window: { performance: { now: () => 0 } },
   })
   vm.runInContext(callbackSource('tryFocusActiveContentView', '\n  const scheduleActiveContentViewFocus'), context)
-  return { pending, request, deliveries, makeReady: () => { ready = true }, attempt: () => vm.runInContext('tryFocusActiveContentView(request)', context) }
+  return { pending, request, deliveries, diagnostics, makeReady: () => { ready = true }, attempt: () => vm.runInContext('tryFocusActiveContentView(request)', context) }
 }
+
+test('guest diagnostics correlate failed and successful handoffs without logging URLs', async () => {
+  const handoff = prepareGuestHandoff()
+  await handoff.attempt()
+  handoff.makeReady()
+  await handoff.attempt()
+  const completed = handoff.diagnostics.filter(({ event }) => event === 'guest.native-focus-after')
+  assert.deepEqual(completed.map(({ data }) => data.focusedGuest), [false, true])
+  assert.equal(completed[0].data.requestId, handoff.request.requestId)
+  assert.equal(completed[1].data.intent, handoff.request.intent)
+  assert.doesNotMatch(JSON.stringify(handoff.diagnostics), /radius:\/\/chat/)
+})
 
 test('Cmd+E remains pending until native guest focus actually succeeds', async () => {
   const handoff = prepareGuestHandoff()
@@ -358,6 +377,7 @@ test('sidechat focus consumes its request before the native acknowledgement arri
   let acknowledge: (focused: boolean) => void = () => {}
   const acknowledgement = new Promise<boolean>((resolve) => { acknowledge = resolve })
   const context = vm.createContext({
+    recordFocusDebug,
     React: { useCallback: (callback: unknown) => callback },
     getBrowserFocusIntent,
     requestBrowserFocus,

@@ -33,6 +33,7 @@ import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/i
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
+import { recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import {
   createImageAttachmentMetadata,
   isSupportedAttachmentFile,
@@ -337,10 +338,12 @@ export default function NewTab() {
     terminalFocusRequestId,
   } = useTerminalFocusIntent()
   const focusInput = React.useCallback(() => {
+    recordFocusDebug('composer.callback-enter', { surface: 'legacy-newtab', ...pageFocus.getDebugState() })
     if (!pageFocus.canFocus()) return false
     cancelTerminalFocus()
     const view = inputRef.current?.view
     view?.focus?.()
+    recordFocusDebug('composer.callback-after', { surface: 'legacy-newtab', hasEditor: Boolean(view) })
     return Boolean(view?.dom && document.activeElement === view.dom)
   }, [cancelTerminalFocus])
   React.useEffect(() => {

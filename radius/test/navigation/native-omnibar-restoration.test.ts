@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { recordFocusDebug } from '@renderer/features/navigation/lib/focus-debug-log'
 import {
   getBrowserFocusIntent,
   isCurrentBrowserFocusIntent,
@@ -29,6 +30,8 @@ function prepareRestoration() {
   const suspension = { element, webContentsId: 42 }
   const suspendedContentViewRef = { current: suspension as typeof suspension | null }
   const context = vm.createContext({
+    recordFocusDebug,
+    getBrowserFocusIntent,
     useCallback: (callback: unknown) => callback,
     suspendedContentViewRef,
     nativeOmnibarOpenRef: { current: false },

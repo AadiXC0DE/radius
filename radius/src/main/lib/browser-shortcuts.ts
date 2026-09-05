@@ -1,4 +1,5 @@
 import { app, BrowserWindow, globalShortcut } from 'electron'
+import { recordMainFocusDebug } from '@main/lib/focus-debug-log'
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   getShortcut,
@@ -140,6 +141,7 @@ function dispatchShortcut(
 ): void {
   const shortcut = getShortcut(id)
   const platformEnabled = shortcut ? isShortcutEnabledOnPlatform(shortcut) : false
+  if (shortcut) recordMainFocusDebug('shortcut.dispatch', { id, source: options.source ?? 'menu', platformEnabled })
   if (shouldLogShortcutDebug(id)) {
     logShortcutDebug('dispatchShortcut.enter', {
       id,
