@@ -1195,6 +1195,7 @@ test('cleanup keeps protected worktrees and prunes older ownerless ready session
       })
       const idle = { stoppedCount: 0, remainingCount: 0 }
       setWorkspaceActivityOwners({
+        tabs: { hasActive: () => false, stop: async () => undefined },
         setup: { hasActive: () => false, stop: async () => undefined },
         terminal: {
           hasActiveProject: (projectPath) => projectPath === protectedWorkspace.rootPath,

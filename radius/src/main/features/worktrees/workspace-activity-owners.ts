@@ -1,4 +1,4 @@
-import type { BrowserShellDeleteWorktreeRequest } from '@shared/worktrees/contracts'
+import type { BrowserShellDeleteWorktreeRequest, WorktreeTabScope } from '@shared/worktrees/contracts'
 
 export type WorkspaceActivityStopResult = {
   stoppedCount: number
@@ -6,6 +6,10 @@ export type WorkspaceActivityStopResult = {
 }
 
 export type WorkspaceActivityOwners = {
+  tabs: {
+    hasActive(scope: WorktreeTabScope): boolean
+    stop(scope: WorktreeTabScope): Promise<void>
+  }
   setup: {
     hasActive(request: BrowserShellDeleteWorktreeRequest): boolean
     stop(request: BrowserShellDeleteWorktreeRequest, reason: string): Promise<void>
@@ -31,6 +35,10 @@ export type WorkspaceActivityOwners = {
 const NO_ACTIVITY: WorkspaceActivityStopResult = { stoppedCount: 0, remainingCount: 0 }
 
 const noActivityOwners: WorkspaceActivityOwners = {
+  tabs: {
+    hasActive: () => false,
+    stop: async () => undefined,
+  },
   setup: {
     hasActive: () => false,
     stop: async () => undefined,

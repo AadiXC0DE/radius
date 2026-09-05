@@ -20,6 +20,8 @@ test('retry keeps the existing tab, deduplicates clicks, and settles preflight f
   const ready: unknown[] = []
   const preparing: unknown[] = []
   Object.assign(dom.window, { browserShell: { worktrees: {
+    onDeletionAccepted: () => () => {},
+    onDeletionFinished: () => () => {},
     onCreationPrepared: (listener: (payload: BrowserShellWorktreeCreationPreparedPayload) => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

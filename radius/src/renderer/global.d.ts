@@ -358,6 +358,8 @@ import type {
   BrowserShellWorktreeSetupResponse,
   BrowserShellWorktreeDeletionAcceptedPayload,
   BrowserShellWorktreeCreationPreparedPayload,
+  BrowserShellWorktreeDeletionFinishedPayload,
+  WorktreeCloseTabsRequest,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -2576,6 +2578,8 @@ declare global {
       projectSettings: BrowserShellProjectSettingsApi
       worktrees: {
         showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) => Promise<BrowserShellWorktreeFailureDialogAction>
+        onDeletionFinished: (callback: (payload: BrowserShellWorktreeDeletionFinishedPayload) => void) => () => void
+        onCloseTabs: (callback: (request: WorktreeCloseTabsRequest) => Promise<void>) => () => void
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
         createWithDialog: (
           request: BrowserShellCreateWorktreeWithDialogRequest,

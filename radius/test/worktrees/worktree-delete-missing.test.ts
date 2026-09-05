@@ -17,6 +17,8 @@ test('confirmed deletion closes the requested group for missing worktrees, but n
   const requests: unknown[] = []
   const closed: unknown[] = []
   Object.assign(dom.window, { browserShell: { worktrees: {
+    onDeletionAccepted: () => () => {},
+    onDeletionFinished: () => () => {},
     deleteWithConfirmation: async (request: unknown) => { requests.push(request); return response },
   } } })
   let api: ReturnType<typeof useWorktreeDialogs>
@@ -47,7 +49,8 @@ test('confirmed deletion closes the requested group for missing worktrees, but n
     }
     response = { success: true, workspaceId: 'gone-id' }
     await act(async () => api.deleteWorktreeFromProjectGroup(group))
-    assert.equal(closed.length, 2, 'the pending guard must be released after each result')
+    assert.equal(closed.length, 1, 'accepted deletion delegates closure to main')
+    assert.equal(requests.length, 6, 'the pending guard must be released after each result')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

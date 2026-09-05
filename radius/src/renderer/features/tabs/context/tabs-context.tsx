@@ -2174,41 +2174,14 @@ export function TabsContextProvider({
     [openWorkspaceTabWithProjectGroup],
   )
 
-  const closingWorktreeGroupIdsRef = React.useRef(new Set<string>())
-  const closeAcceptedWorktreeGroup = React.useCallback((groupId: string) => {
-    if (closingWorktreeGroupIdsRef.current.has(groupId)) return
-    closingWorktreeGroupIdsRef.current.add(groupId)
+  const closeAbandonedWorktreeGroup = React.useCallback((groupId: string) => {
     void runtime.deleteTabGroup(groupId, {
-      deferredSnapshotDelayMs: 80,
-      presentImmediately: true,
       recordRecentlyClosed: false,
-      snapshotMode: 'deferred',
       waitForBeforeUnload: false,
-    }).finally(() => {
-      closingWorktreeGroupIdsRef.current.delete(groupId)
+    }).catch((error: unknown) => {
+      console.warn('[worktrees] failed to close an abandoned worktree group:', error)
     })
   }, [runtime])
-
-  const handleWorktreeDeleted = React.useCallback((groupId: string, _rootPath: string) => {
-    // Main has accepted deletion and blocked new workspace activity. Close the
-    // projection immediately while quiescence, hooks, and Git continue. The
-    // main-process broadcast can arrive before the invoke response, so dedupe
-    // both paths through the same in-flight group close.
-    closeAcceptedWorktreeGroup(groupId)
-  }, [closeAcceptedWorktreeGroup])
-
-  React.useEffect(() => window.browserShell.worktrees.onDeletionAccepted((payload) => {
-    const matchingGroupIds = runtime.tabGroups.flatMap((group) => {
-      const project = group.projectId ? projectsById[group.projectId] : null
-      return project && (
-        project.workspaceId === payload.workspaceId ||
-        project.rootPath === payload.rootPath
-      ) ? [group.id] : []
-    })
-    for (const groupId of matchingGroupIds) {
-      closeAcceptedWorktreeGroup(groupId)
-    }
-  }), [closeAcceptedWorktreeGroup, projectsById, runtime.tabGroups])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
@@ -2296,7 +2269,7 @@ export function TabsContextProvider({
     },
     onWorktreeCreationFailed: (result, workspace, failure) => {
       if (failure.errorType === 'cancelled') {
-        if (result.groupId) closeAcceptedWorktreeGroup(result.groupId)
+        if (result.groupId) closeAbandonedWorktreeGroup(result.groupId)
         else void runtime.closeTab(result.tabId)
         return
       }
@@ -2331,7 +2304,7 @@ export function TabsContextProvider({
         runtime.renameTabGroup(group.id, workspaceLabelForTabDescriptor(workspace))
       }
     },
-    onWorktreeDeleted: handleWorktreeDeleted,
+    onWorktreeDeleted: closeAbandonedWorktreeGroup,
     projectsById,
     tabExtrasById,
   })
