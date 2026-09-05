@@ -74,6 +74,7 @@ import {
   pruneTabPreviewSources,
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { useTabManagerSnapshot } from './use-tab-manager-snapshot'
+import { useTabManagerLifecycle } from './use-tab-manager-lifecycle'
 import { useDevToolsModePreference } from './use-devtools-mode-preference'
 import {
   TabManager,
@@ -3268,6 +3269,7 @@ export function useContentViewRuntime(options: {
   }
 
   const manager = managerRef.current
+  useTabManagerLifecycle(manager)
   React.useLayoutEffect(() => {
     manager.setDefaultUrl(initialLoadUrl)
   }, [initialLoadUrl, manager])

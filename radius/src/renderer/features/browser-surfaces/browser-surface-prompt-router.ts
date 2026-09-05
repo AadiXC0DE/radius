@@ -47,6 +47,8 @@ export type BrowserSurfacePromptContext = {
 }
 
 let nextJavaScriptDialogId = 0
+const handledJavaScriptPromptEvents = new WeakSet<BrowserSurfacePromptRequest>()
+const pendingJavaScriptPrompts = new Set<string>()
 
 function createJavaScriptDialogId(
   prompt: BrowserSurfacePromptRequest,
@@ -168,43 +170,75 @@ function handleJavaScriptPrompt(
   const kind = javaScriptDialogKind(String(prompt.kind || ''))
   if (!kind) return false
 
-  const showJavaScriptDialog = window.browserShell?.showJavaScriptDialog
-  const fallback = fallbackJavaScriptDialogResponse(kind)
-  if (typeof showJavaScriptDialog !== 'function') {
-    void respondToJavaScriptDialog(prompt, kind, fallback)
+  const ownerTabId = context.ownerTabId ?? browserSurfaceFromPayload(payload)?.ownerTabId
+  const nativePromptId = typeof prompt.id === 'string' ? prompt.id.trim() : ''
+  // Native prompt ids are scoped to a guest. Do not merge independent split-pane
+  // dialogs, or guess an owner for older/id-less prompt events.
+  const promptKey = nativePromptId && typeof ownerTabId === 'number' &&
+    Number.isInteger(ownerTabId) && ownerTabId > 0
+    ? `${ownerTabId}:${nativePromptId}`
+    : undefined
+  const alreadyHandled = handledJavaScriptPromptEvents.has(prompt) ||
+    (promptKey !== undefined && pendingJavaScriptPrompts.has(promptKey))
+  handledJavaScriptPromptEvents.add(prompt)
+  if (alreadyHandled) {
+    tracePrompt('duplicate JavaScript prompt ignored', prompt, payload, { ownerTabId })
     return true
   }
+  if (promptKey !== undefined) pendingJavaScriptPrompts.add(promptKey)
 
-  const dialogId = createJavaScriptDialogId(prompt, kind)
-  const request: BrowserShellJavaScriptDialogRequest = {
-    dialogId,
-    kind,
-    origin: prompt.origin || '',
-    ...(typeof context.ownerTabId === 'number'
-      ? { ownerTabId: context.ownerTabId }
-      : {}),
-    presentationScope: 'page',
-    browserSurface: browserSurfaceFromPayload(payload) as BrowserShellJavaScriptDialogRequest['browserSurface'],
-    message: stringFromPayload(payload, 'message'),
-    defaultValue: stringFromPayload(payload, 'defaultValue'),
-    isReload: booleanFromPayload(payload, 'isReload'),
-    ...(context.pageViewportBounds
-      ? { pageViewportBounds: context.pageViewportBounds }
-      : {}),
-    keyboardActive: context.keyboardActive === true,
-  }
-
-  tracePrompt('JavaScript prompt handled', prompt, payload, { surfaceKind: kind })
-  const dialogPromise = showJavaScriptDialog(request)
-  const stopTrackingViewport =
-    context.trackJavaScriptDialogViewport?.(dialogId) ?? (() => {})
-  void dialogPromise
-    .then((response) => respondToJavaScriptDialog(prompt, kind, response))
-    .catch((error) => {
+  const showJavaScriptDialog = window.browserShell?.showJavaScriptDialog
+  const fallback = fallbackJavaScriptDialogResponse(kind)
+  void (async () => {
+    let response = fallback
+    let stopTrackingViewport = () => {}
+    try {
+      if (typeof showJavaScriptDialog === 'function') {
+        const dialogId = createJavaScriptDialogId(prompt, kind)
+        const request: BrowserShellJavaScriptDialogRequest = {
+          dialogId,
+          kind,
+          origin: prompt.origin || '',
+          ...(typeof ownerTabId === 'number' ? { ownerTabId } : {}),
+          presentationScope: 'page',
+          browserSurface: browserSurfaceFromPayload(payload) as BrowserShellJavaScriptDialogRequest['browserSurface'],
+          message: stringFromPayload(payload, 'message'),
+          defaultValue: stringFromPayload(payload, 'defaultValue'),
+          isReload: booleanFromPayload(payload, 'isReload'),
+          ...(context.pageViewportBounds
+            ? { pageViewportBounds: context.pageViewportBounds }
+            : {}),
+          keyboardActive: context.keyboardActive === true,
+        }
+        tracePrompt('JavaScript prompt handled', prompt, payload, {
+          surfaceKind: kind, ownerTabId, dialogId,
+        })
+        const dialogPromise = showJavaScriptDialog(request)
+        try {
+          stopTrackingViewport = context.trackJavaScriptDialogViewport?.(dialogId) ?? (() => {})
+        } catch (error) {
+          console.warn('[browser-surface-prompts] failed to track JavaScript dialog viewport', error)
+        }
+        response = await dialogPromise
+      }
+    } catch (error) {
       console.warn('[browser-surface-prompts] failed to handle JavaScript prompt', error)
-      void respondToJavaScriptDialog(prompt, kind, fallback)
-    })
-    .finally(stopTrackingViewport)
+    }
+    try {
+      // A rejected native response is not a presentation failure. Never send a
+      // second (fallback) decision after already attempting to answer the prompt.
+      await respondToJavaScriptDialog(prompt, kind, response)
+    } catch (error) {
+      console.warn('[browser-surface-prompts] failed to respond to JavaScript prompt', error)
+    } finally {
+      if (promptKey !== undefined) pendingJavaScriptPrompts.delete(promptKey)
+      try {
+        stopTrackingViewport()
+      } catch (error) {
+        console.warn('[browser-surface-prompts] failed to stop JavaScript dialog viewport tracking', error)
+      }
+    }
+  })()
   return true
 }
 

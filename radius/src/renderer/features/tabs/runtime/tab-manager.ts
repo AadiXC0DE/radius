@@ -1187,6 +1187,7 @@ export class TabManager {
   readonly browserName: string
   readonly browserLogo: string
   private defaultUrl: string
+  private connected = true
   private tabs: WebContentsHandle[] = []
   private subs = new Map<WebContentsHandle, PerTabSubscription>()
   private observedStates = new Map<WebContentsHandle, WebContentsObservedState>()
@@ -1225,6 +1226,44 @@ export class TabManager {
 
   setDefaultUrl(defaultUrl: string): void {
     this.defaultUrl = resolveInternalPageAlias(defaultUrl)
+  }
+
+  /** Reconnect after effect replay without recreating or reordering native tabs. */
+  connect(): void {
+    if (this.connected) return
+    this.connected = true
+    this.tabs = this.tabs.filter((wc) => {
+      if (!wc.isDestroyed) return true
+      this.observedStates.delete(wc)
+      return false
+    })
+    for (const wc of this.tabs) {
+      this.attach(wc, { notifySnapshot: false })
+    }
+    this.emit()
+  }
+
+  /** Release only this manager's bindings; native tabs and their projection survive. */
+  disconnect(): void {
+    if (!this.connected) return
+    this.connected = false
+    this.emitScheduled = false
+    this.batchNeedsEmit = false
+    for (const timer of this.pendingDestroyedSnapshotTimers.values()) {
+      clearTimeout(timer)
+    }
+    this.pendingDestroyedSnapshotTimers.clear()
+    const subscriptions = [...this.subs.values()]
+    this.subs.clear()
+    for (const { cleanups } of subscriptions) {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup()
+        } catch {
+          // Continue releasing the remaining bindings if a guest was destroyed.
+        }
+      }
+    }
   }
 
   private resolveLoadTarget(url: string): string {
@@ -2454,13 +2493,14 @@ export class TabManager {
   }
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
-    if (this.subs.has(wc)) return
+    if (!this.connected || this.subs.has(wc)) return
     const attachStartedAtMs = instrumentationNowMs()
+    const alreadyTracked = this.tabs.includes(wc)
     const indexedInsert = typeof options.index === 'number' && Number.isFinite(options.index)
       ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
       : this.tabs.length
     const insertIndex = localPlacementIndex(options.placement, this.tabs, indexedInsert)
-    this.tabs.splice(insertIndex, 0, wc)
+    if (!alreadyTracked) this.tabs.splice(insertIndex, 0, wc)
     const shouldReadInitialObservedState = options.initialObservedState === undefined &&
       options.seedFromNative !== false
     const initialObservedStateStartedAtMs = instrumentationNowMs()
@@ -3002,7 +3042,7 @@ export class TabManager {
     })
 
     this.subs.set(wc, { cleanups })
-    for (const listener of this.tabAddedListeners) {
+    for (const listener of alreadyTracked ? [] : this.tabAddedListeners) {
       try {
         listener(wc)
       } catch (error) {
@@ -3089,6 +3129,7 @@ export class TabManager {
   }
 
   private emit(): void {
+    if (!this.connected) return
     if (this.batchDepth > 0) {
       this.batchNeedsEmit = true
       return
@@ -3115,7 +3156,7 @@ export class TabManager {
   }
 
   private emitSoon(): void {
-    if (this.emitScheduled) return
+    if (!this.connected || this.emitScheduled) return
     this.emitScheduled = true
     scheduleManagerSnapshotEmit(() => {
       if (!this.emitScheduled) return
