@@ -43,11 +43,11 @@ export function extractGenericToolSummary(payload) {
     }
     return null;
 }
-export function GenericToolPresentation({ label, status, summary, hasError = false, jsonString, canCopy = false, onCopy, copied = false, shimmerStyle, activeLabel, }) {
+export function GenericToolPresentation({ label, status, summary, hasError = false, jsonString, canCopy = false, onCopy, copied = false, shimmerStyle, activeLabel, leading, }) {
     const [expanded, setExpanded] = React.useState(false);
     if (status === 'active') {
         return (<div className="flex items-center gap-2 text-xs text-(--browser-chrome-icon)">
-        <LoaderCircle className="size-4 shrink-0 animate-spin text-(--chat-browser-accent)"/>
+        {leading ?? <LoaderCircle className="size-4 shrink-0 animate-spin text-(--chat-browser-accent)"/>}
         <span className="font-medium" style={shimmerStyle}>
           {activeLabel ?? label ?? 'Running tool'}
         </span>
@@ -58,7 +58,7 @@ export function GenericToolPresentation({ label, status, summary, hasError = fal
             : 'border-(--chat-surface-border) bg-(--chat-surface-elevated)'}`}>
       <header className={`flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 ${hasError ? 'bg-red-50 dark:bg-red-900/20' : 'bg-(--chat-surface-muted)'}`} onClick={() => setExpanded(!expanded)}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          {hasError ? (<AlertCircle className="size-4 shrink-0 text-red-500 dark:text-red-400"/>) : status === 'cancelled' ? (<CircleX className="size-4 shrink-0 text-(--browser-chrome-icon)"/>) : summary?.success ? (<CheckCircle2 className="size-4 shrink-0 text-emerald-500 dark:text-emerald-400"/>) : (<Wrench className="size-4 shrink-0 text-(--chat-browser-accent)"/>)}
+          {leading ?? (hasError ? (<AlertCircle className="size-4 shrink-0 text-red-500 dark:text-red-400"/>) : status === 'cancelled' ? (<CircleX className="size-4 shrink-0 text-(--browser-chrome-icon)"/>) : summary?.success ? (<CheckCircle2 className="size-4 shrink-0 text-emerald-500 dark:text-emerald-400"/>) : (<Wrench className="size-4 shrink-0 text-(--chat-browser-accent)"/>))}
 
           <span className={`font-medium ${hasError ? 'text-red-600 dark:text-red-400' : 'text-(--chat-message-text)'}`}>
             {label || 'Tool'}

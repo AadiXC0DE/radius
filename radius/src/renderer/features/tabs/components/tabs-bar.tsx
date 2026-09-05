@@ -96,6 +96,7 @@ import {
   buildGroupContextMenuShowRequest,
   buildTabContextMenuShowRequest,
 } from '@renderer/features/tabs/lib/tab-context-menu-request'
+import { copyTabGroupLinks } from '@renderer/features/tabs/lib/copy-tab-group-links'
 import {
   ensureFaviconDataUri,
   getRenderableFaviconSrc,
@@ -2520,6 +2521,11 @@ export const TabsBar = memo(function TabsBar() {
     [renameTabGroup, setEditingTabGroupId],
   )
 
+  const groupContextMenuStateRef = useRef({ tabGroups, tabById })
+  useLayoutEffect(() => {
+    groupContextMenuStateRef.current = { tabGroups, tabById }
+  }, [tabGroups, tabById])
+
   const contextMenuStateRef = useRef({
     addTab,
     addTabToGroup,
@@ -2767,6 +2773,8 @@ export const TabsBar = memo(function TabsBar() {
       )
       if (result.action === 'new-tab-in-group') {
         void state.addTabToGroupRight(group.id)
+      } else if (result.action === 'copy-group-links') {
+        await copyTabGroupLinks(group.id, groupContextMenuStateRef.current)
       } else if (result.action === 'create-worktree') {
         state.createWorktreeFromProjectGroup(group)
       } else if (result.action === 'delete-worktree') {

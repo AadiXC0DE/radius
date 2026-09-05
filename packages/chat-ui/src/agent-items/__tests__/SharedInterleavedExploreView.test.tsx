@@ -11,6 +11,7 @@ vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
 import { ToolHostProvider } from '../../tools/ToolHostContext'
 import { SharedInterleavedExploreView } from '../SharedInterleavedExploreView'
+import { collectChatFileChanges } from '../../shells/ChatScrollableTranscript'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -88,6 +89,136 @@ function liveEditTool(linesAdded: number, linesRemoved: number, status: ToolItem
 }
 
 describe('SharedInterleavedExploreView', () => {
+  it('renders cua_repl as described computer activity with its application target', async () => {
+    const computerUseTool = commandTool({
+      callId: 'computer-use-preview',
+      toolName: 'computer_use',
+      label: 'Inspect the open PDF',
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'mcp',
+        isExploreLike: true,
+        mcp: { serverId: 'cua_repl', toolName: 'js' },
+      },
+      payload: {
+        args: {
+          title: 'Inspect the open PDF',
+          browserTarget: {
+            applicationName: 'Preview',
+            label: 'Preview',
+          },
+        },
+      },
+    })
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span data-testid="application-icon" data-application-name={target.applicationName} />
+    ))
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([computerUseTool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Inspect the open PDF')
+    expect(container.textContent).not.toContain('js:cua_repl')
+    expect(container.querySelector('[data-testid="application-icon"]')?.getAttribute('data-application-name'))
+      .toBe('Preview')
+  })
+
+  it('preloads every application target while disclosure subrows remain unmounted', async () => {
+    const tools = ['Preview', 'Slashy'].map((applicationName, index) => commandTool({
+      key: `computer-${index}`,
+      callId: `computer-${index}`,
+      toolName: 'computer_use',
+      label: `Inspect ${applicationName}`,
+      status: 'completed',
+      tool: { kind: 'browser', protocol: 'mcp', isExploreLike: true, mcp: { serverId: 'cua_repl', toolName: 'js' } },
+      payload: { args: { title: `Inspect ${applicationName}`, browserTarget: { applicationName } } },
+    }))
+    const preloadBrowserActivityIcons = vi.fn()
+    const renderBrowserActivityIcon = vi.fn(({ target }) => <span data-app-icon={target.applicationName} />)
+    await act(async () => root.render(
+      <ToolHostProvider value={{
+        isGlobalStreaming: false, pendingMcpToolCalls: [], approvalMode: 'run_everything',
+        preloadBrowserActivityIcons, renderBrowserActivityIcon,
+      }}>
+        <SharedInterleavedExploreView item={completedExploreItem(tools)} isStreaming={false} />
+      </ToolHostProvider>,
+    ))
+    expect(preloadBrowserActivityIcons).toHaveBeenCalledWith([
+      expect.objectContaining({ applicationName: 'Preview' }),
+      expect.objectContaining({ applicationName: 'Slashy' }),
+    ])
+    expect(container.querySelector('[data-streaming-style-part="interleaved-body-wrapper"]')).toBeNull()
+    expect(container.querySelectorAll('[data-app-icon]').length).toBe(1)
+    const summary = container.querySelector('[data-streaming-style-part="interleaved-button"]')!
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => summary.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(container.querySelectorAll('[data-app-icon]').length).toBe(3)
+    expect(preloadBrowserActivityIcons).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders persisted cua_repl wrapper events with the computer-use UI', async () => {
+    const legacyComputerUseTool = commandTool({
+      callId: 'legacy-computer-use-preview',
+      toolName: 'CodexMcpTool',
+      label: 'js:cua_repl',
+      status: 'completed',
+      tool: {
+        kind: 'unknown',
+        protocol: 'mcp',
+        isExploreLike: true,
+        mcp: { serverId: 'cua_repl', toolName: 'js' },
+      },
+      payload: {
+        args: {
+          title: 'Inspect the open PDF',
+          code: 'let app = await cua.getApp("Preview");',
+        },
+      },
+    })
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span data-testid="application-icon" data-application-name={target.applicationName} />
+    ))
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([legacyComputerUseTool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Inspect the open PDF')
+    expect(container.textContent).not.toContain('js:cua_repl')
+    expect(container.querySelector('[data-testid="application-icon"]')?.getAttribute('data-application-name'))
+      .toBe('Preview')
+  })
+
   let container: HTMLDivElement
   let root: Root
 
@@ -102,6 +233,150 @@ describe('SharedInterleavedExploreView', () => {
       root.unmount()
     })
     container.remove()
+  })
+
+  it('renders individual creation subrows and panels while keeping the cumulative five-file summary', async () => {
+    const files = Array.from({ length: 5 }, (_, index) => ({
+      path: `line-${index + 1}.txt`, kind: 'add', newFile: true, linesAdded: 1, linesRemoved: 0,
+      diffString: `@@ -0,0 +1 @@\n+This is line ${index + 1}.`,
+    }))
+    const tools = files.map((file, index): ToolItem => ({
+      ...liveEditTool(1, 0, 'completed'),
+      key: `edit-${index + 1}`,
+      callId: `edit-call-${index + 1}`,
+      payload: {
+        args: { path: file.path },
+        result: { success: { ...file, files: [file], snapshotScope: 'item' } },
+        turnFileSnapshot: {
+          args: { path: index === 0 ? file.path : `${index + 1} files` },
+          result: { success: {
+            files: files.slice(0, index + 1), path: index === 0 ? file.path : `${index + 1} files`,
+            linesAdded: index + 1, linesRemoved: 0, newFile: true, snapshotScope: 'turn',
+          } },
+        },
+      },
+    }))
+    const renderTool = vi.fn((tool: ToolItem) => {
+      const payload = tool.payload as { result: { success: { files: { path: string }[] } } }
+      return <div data-testid="individual-diff">{payload.result.success.files.map((file) => file.path).join(', ')}</div>
+    })
+    await act(async () => {
+      root.render(<SharedInterleavedExploreView item={completedExploreItem(tools)} isStreaming={false} renderTool={renderTool} />)
+    })
+    const header = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(header?.textContent).toContain('Created 5 files')
+    await act(async () => { header?.click() })
+    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-file-change-title"]'))
+    expect(rows).toHaveLength(5)
+    for (const [index, row] of rows.entries()) {
+      expect(row.textContent).toContain('Created')
+      expect(row.querySelector('[data-interleaved-file-link]')?.textContent).toBe(files[index].path)
+      expect(row.textContent).toContain('+1-0')
+      await act(async () => { row.click() })
+    }
+    expect(Array.from(container.querySelectorAll('[data-testid="individual-diff"]'), (panel) => panel.textContent))
+      .toEqual(files.map((file) => file.path))
+    const summary = collectChatFileChanges(tools)
+    expect(summary.map((file) => ({ path: file.path, additions: file.additions, deletions: file.deletions })))
+      .toEqual(files.map((file) => ({ path: file.path, additions: 1, deletions: 0 })))
+  })
+
+  it('keeps rolling turn totals in the header and call-specific totals in the expanded edit', async () => {
+    const renderTool = vi.fn<(tool: ToolItem) => React.ReactNode>(() => <div data-testid="individual-diff" />)
+    const render = async (linesAdded: number) => {
+      const tool = liveEditTool(2, 1)
+      tool.payload = {
+        ...(tool.payload as Record<string, unknown>),
+        turnFileSnapshot: {
+          args: { path: 'index.html' },
+          result: { success: {
+            path: 'index.html', kind: 'modify', linesAdded, linesRemoved: 67, snapshotScope: 'turn',
+            files: [{ path: 'index.html', kind: 'modify', linesAdded, linesRemoved: 67 }],
+          } },
+        },
+      }
+      await act(async () => {
+        root.render(<SharedInterleavedExploreView item={activeExploreItem(tool)} isStreaming renderTool={renderTool} />)
+      })
+      return tool
+    }
+    const header = () => container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    await render(91)
+    expect(header()?.querySelector('[aria-label="91"]')).not.toBeNull()
+    expect(header()?.querySelector('[aria-label="67"]')).not.toBeNull()
+    const tool = await render(93)
+    expect(header()?.querySelector('[aria-label="93"]')).not.toBeNull()
+    expect(collectChatFileChanges([tool])).toMatchObject([{ path: 'index.html', additions: 93, deletions: 67 }])
+    await act(async () => { header()?.click() })
+    expect(renderTool.mock.calls.at(-1)?.[0]).toMatchObject({
+      payload: { result: { success: { path: 'index.html', linesAdded: 2, linesRemoved: 1 } } },
+    })
+  })
+
+  it.each([
+    { kind: 'modify', snapshotKind: 'add', activeLabel: 'Editing', completedLabel: 'Edited', added: 2, removed: 2 },
+    { kind: 'add', snapshotKind: 'modify', activeLabel: 'Creating', completedLabel: 'Created', added: 2, removed: 0 },
+    { kind: 'delete', snapshotKind: 'modify', activeLabel: 'Deleting', completedLabel: 'Deleted', added: 0, removed: 2 },
+  ])('keeps the $kind operation label when the cumulative snapshot says $snapshotKind', async ({
+    kind, snapshotKind, activeLabel, completedLabel, added, removed,
+  }) => {
+    const file = {
+      path: 'index.html', kind, newFile: kind === 'add', linesAdded: added, linesRemoved: removed,
+      diffString: `@@ -1,${removed} +1,${added} @@\n${'-old\n'.repeat(removed)}${'+new\n'.repeat(added)}`,
+    }
+    const renderTool = vi.fn<(tool: ToolItem) => React.ReactNode>(() => <div data-testid="individual-diff" />)
+    const makeTool = (linesAdded: number, status: ToolItem['status']): ToolItem => {
+      const snapshotFile = {
+        path: 'index.html', kind: snapshotKind, newFile: snapshotKind === 'add', linesAdded, linesRemoved: 0,
+      }
+      return {
+        ...liveEditTool(added, removed, status),
+        payload: {
+          args: { path: file.path },
+          result: { success: { ...file, files: [file], snapshotScope: 'item' } },
+          turnFileSnapshot: {
+            args: { path: file.path },
+            result: { success: { ...snapshotFile, files: [snapshotFile], snapshotScope: 'turn' } },
+          },
+        },
+      }
+    }
+    const header = () => container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    const renderActive = async (linesAdded: number, status: ToolItem['status']) => {
+      const tool = makeTool(linesAdded, status)
+      await act(async () => {
+        root.render(<SharedInterleavedExploreView item={activeExploreItem(tool)} isStreaming renderTool={renderTool} />)
+      })
+      return tool
+    }
+
+    await renderActive(48, 'streaming')
+    expect(header()?.textContent).toContain(activeLabel)
+    expect(header()?.querySelector('[aria-label="48"]')).not.toBeNull()
+    await act(async () => { header()?.click() })
+    expect(header()?.textContent).toContain(activeLabel)
+    expect(renderTool.mock.calls.at(-1)?.[0]).toMatchObject({
+      payload: { result: { success: { kind, linesAdded: added, linesRemoved: removed } } },
+    })
+
+    const tool = await renderActive(50, 'streaming')
+    expect(header()?.textContent).toContain(activeLabel)
+    expect(header()?.querySelector('[aria-label="50"]')).not.toBeNull()
+    expect(collectChatFileChanges([tool])).toMatchObject([{ path: 'index.html', additions: 50, deletions: 0 }])
+
+    const completedTool = await renderActive(50, 'completed')
+    expect(header()?.textContent).toContain(completedLabel)
+    await act(async () => {
+      root.render(<SharedInterleavedExploreView
+        item={completedExploreItem([completedTool, commandTool({ status: 'completed' })])}
+        isStreaming={false}
+        renderTool={renderTool}
+      />)
+    })
+    expect(header()?.textContent).toContain(`${completedLabel} 1 file, ran 1 command`)
+    const row = container.querySelector('[data-streaming-style-part="interleaved-file-change-title"]')
+    expect(row?.textContent).toContain(completedLabel)
+    expect(row?.textContent).toContain(`+${added}-${removed}`)
   })
 
   it('keeps active shell command panels collapsed until the user expands them', async () => {
@@ -136,7 +411,347 @@ describe('SharedInterleavedExploreView', () => {
     })
 
     expect(button()?.getAttribute('aria-expanded')).toBe('false')
-    expect(shellPanel()).toBeNull()
+    expect(container.querySelector('[data-streaming-style-part="measured-disclosure"]')?.hasAttribute('inert')).toBe(true)
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 16)) })
+      expect(shellPanel()).toBeNull()
+    })
+  })
+
+  it('uses the host favicon override for browser activity without changing other tool icons', async () => {
+    const browserTool = commandTool({
+      callId: 'browser-1',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { title: 'Read assignment requirements', code: 'return document.title' },
+        result: {
+          success: {
+            details: {
+              tab: {
+                url: 'https://canvas.example.edu/courses/1',
+                title: 'Assignment',
+                favicon: 'https://canvas.example.edu/favicon.ico',
+              },
+            },
+          },
+        },
+      },
+    })
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span data-testid="browser-favicon" data-favicon={target.favicon} />
+    ))
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([browserTool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Read assignment requirements')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-favicon'))
+      .toBe('https://canvas.example.edu/favicon.ico')
+    expect(renderBrowserActivityIcon).toHaveBeenCalled()
+  })
+
+  it('keeps the restored-tab favicon selected while claim and browser_run are streaming', async () => {
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span
+        data-testid="browser-favicon"
+        data-browser-tab-id={target.browserTabId}
+        data-favicon={target.favicon}
+      />
+    ))
+    const renderActiveTool = async (tool: ToolItem) => {
+      await act(async () => {
+        root.render(
+          <ToolHostProvider
+            value={{
+              isGlobalStreaming: true,
+              pendingMcpToolCalls: [],
+              approvalMode: 'run_everything',
+              renderBrowserActivityIcon,
+            }}
+          >
+            <SharedInterleavedExploreView
+              item={activeExploreItem(tool)}
+              isStreaming
+            />
+          </ToolHostProvider>,
+        )
+      })
+    }
+
+    await renderActiveTool(commandTool({
+      callId: 'claim-restored-x',
+      toolName: 'browser_claim_tab',
+      label: 'Claiming browser tab',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { browserTabId: 2 },
+      },
+    }))
+
+    expect(container.textContent).toContain('Claiming browser tab')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-browser-tab-id'))
+      .toBe('2')
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).toBeNull()
+
+    await renderActiveTool(commandTool({
+      callId: 'run-restored-x',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: {
+          title: 'Inspect today’s X feed',
+          code: 'return tab.url()',
+          browserTarget: {
+            browserTabId: '2',
+            url: 'https://x.com/',
+            favicon: 'data:image/png;base64,x-favicon',
+          },
+        },
+      },
+    }))
+
+    expect(container.textContent).toContain('Inspect today’s X feed')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-favicon'))
+      .toBe('data:image/png;base64,x-favicon')
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).toBeNull()
+  })
+
+  it('keeps the unique browser target favicon when a targetless browser_tabs detail trails the group', async () => {
+    const xFavicon = 'data:image/png;base64,x-favicon'
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span
+        data-testid="browser-favicon"
+        data-tab-id={target.tabId}
+        data-favicon={target.favicon}
+      />
+    ))
+    const browserTool = (overrides: Partial<ToolItem>): ToolItem => commandTool({
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      ...overrides,
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([
+              browserTool({
+                key: 'claim-x',
+                callId: 'claim-x',
+                toolName: 'browser_claim_tab',
+                label: 'Claiming browser tab',
+                payload: {
+                  args: {
+                    browserTabId: '4',
+                    browserTarget: {
+                      tabId: '4',
+                      url: 'https://x.com/',
+                    },
+                  },
+                },
+              }),
+              browserTool({
+                key: 'run-x',
+                callId: 'run-x',
+                toolName: 'browser_run',
+                label: 'Using the browser',
+                payload: {
+                  args: {
+                    title: 'Inspect X',
+                    code: 'return tab.url()',
+                    browserTarget: {
+                      tabId: '4',
+                      url: 'https://x.com/',
+                      favicon: xFavicon,
+                    },
+                  },
+                },
+              }),
+              browserTool({
+                key: 'list-tabs',
+                callId: 'list-tabs',
+                toolName: 'browser_tabs',
+                label: 'Listing browser tabs',
+                payload: {
+                  args: {},
+                  result: { success: { details: { tabs: [] } } },
+                },
+              }),
+            ])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-tab-id'))
+      .toBe('4')
+    expect(container.querySelector('[data-testid="browser-favicon"]')?.getAttribute('data-favicon'))
+      .toBe(xFavicon)
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).toBeNull()
+  })
+
+  it('keeps the generic summary icon when a browser group contains multiple renderer tabs', async () => {
+    const renderBrowserActivityIcon = vi.fn(() => <span data-testid="browser-favicon" />)
+    const browserRun = (tabId: string, url: string): ToolItem => commandTool({
+      key: `run-${tabId}`,
+      callId: `run-${tabId}`,
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: {
+          title: `Inspect ${url}`,
+          code: 'return tab.url()',
+          browserTarget: {
+            tabId,
+            url,
+            favicon: `data:image/png;base64,${tabId}`,
+          },
+        },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([
+              browserRun('4', 'https://x.com/'),
+              browserRun('5', 'https://www.reddit.com/'),
+            ])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(renderBrowserActivityIcon).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
+  })
+
+  it('falls back to the globe icon when browser target metadata is unavailable', async () => {
+    const browserTool = commandTool({
+      callId: 'browser-no-target',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { title: 'Inspect current page', code: 'return document.title' },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={activeExploreItem(browserTool)}
+          isStreaming
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
+    expect(container.textContent).toContain('Inspect current page')
+  })
+
+  it('keeps the globe for generic browser activity without target metadata', async () => {
+    const browserTool = commandTool({
+      callId: 'browser-loading-target',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'started',
+      tool: {
+        kind: 'browser',
+        protocol: 'web',
+        isExploreLike: true,
+      },
+      payload: {
+        args: { title: 'Inspect current page', code: 'return document.title' },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: true,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon: () => null,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={activeExploreItem(browserTool)}
+            isStreaming
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-browser-activity-icon="loading"]')).toBeNull()
+    expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
   })
 
   it('keeps active shell-backed search panels collapsed by default too', async () => {

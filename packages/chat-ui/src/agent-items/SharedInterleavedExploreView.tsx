@@ -22,14 +22,18 @@ import {
   shellArgPath,
   shellCommandKind,
   stripToolLabelPrefix,
+  withTurnFilePatchSnapshot,
 } from '@inspector/chat-core'
 import {
   buildBrowserHarnessPayloadView as browserHarnessPayloadView,
   getBrowserHarnessDetailLabel,
+  getBrowserHarnessPresentationToolName,
+  getBrowserHarnessTargetFromPayload,
   getBrowserHarnessTargetLabel,
   getBrowserHarnessTranscriptTitle,
-  isBrowserHarnessToolName,
+  isComputerUseToolItem,
   stringifyBrowserHarnessJson,
+  type BrowserToolTargetInfo,
 } from '@inspector/chat-core/agent/browser-harness'
 
 import { getSearchDetailLabel } from './exploreEventModel'
@@ -40,6 +44,8 @@ import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUt
 import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
+import { BrowserActivityIcon } from './BrowserActivityIcon'
+import { MeasuredDisclosure } from '../components/MeasuredDisclosure'
 import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext'
 
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
@@ -52,7 +58,7 @@ function isToolVisible(tool: ToolItem): boolean {
   if (tool.status === 'started' || tool.status === 'streaming') {
     const toolName = tool.toolName?.toLowerCase() ?? ''
     if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName)) return true
-    if (isBrowserHarnessToolName(toolName)) return true
+    if (getBrowserHarnessPresentationToolName(tool)) return true
     if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName)) return true
     const payload = tool.payload as Record<string, unknown> | undefined
     const args = payload?.args as Record<string, unknown> | undefined
@@ -248,6 +254,25 @@ function pathFromTool(item: ToolItem): string {
   return shellArgPath(success) || shellArgPath(args) || ''
 }
 
+function webFetchTargetLabel(item: ToolItem, fallbackLabel: string): string {
+  const { args, success } = extractPayload(item)
+  const rawUrl = [success.final_url, success.finalUrl, success.url, args.url]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    ?.trim()
+
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl)
+      const pathname = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/$/, '')
+      return `${parsed.hostname}${pathname}`
+    } catch {
+      return rawUrl
+    }
+  }
+
+  return stripToolLabelPrefix(fallbackLabel, /^(?:fetching|fetched)\s+/i) || 'page'
+}
+
 function fileChangeDetail(item: ToolItem): WorkDetail {
   const { args, projectPath, success, streamingOutput } = extractPayload(item)
   const change = describeFileChange({ args, projectPath, success, streamingOutput })
@@ -265,7 +290,16 @@ function fileChangeDetail(item: ToolItem): WorkDetail {
   }
 }
 
+function fileChangeSummaryDetail(detail: WorkDetail): WorkDetail {
+  if (!detail.tool || !isFileChangeDetail(detail)) return detail
+  const summaryTool = withTurnFilePatchSnapshot(detail.tool)
+  return summaryTool === detail.tool
+    ? detail
+    : { ...detail, ...fileChangeDetail(summaryTool), verb: detail.verb }
+}
+
 function classifyTool(item: ToolItem): WorkDetail {
+  const browserToolName = getBrowserHarnessPresentationToolName(item)
   const label = item.label || item.toolName || 'tool'
   const toolName = (item.toolName || '').toLowerCase()
   const metadata = item.tool
@@ -279,11 +313,11 @@ function classifyTool(item: ToolItem): WorkDetail {
     return { key: item.key, verb: 'asked', label: 'a question', tool: item }
   }
 
-  if (isBrowserHarnessToolName(toolName)) {
+  if (browserToolName) {
     return {
       key: item.key,
       verb: 'called',
-      label: getBrowserHarnessDetailLabel(toolName, meaningfulToolLabel(label) || 'browser harness'),
+      label: getBrowserHarnessDetailLabel(browserToolName, meaningfulToolLabel(label) || 'browser harness'),
       tool: item,
     }
   }
@@ -303,7 +337,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     return {
       key: item.key,
       verb: isFetch ? 'fetched' : 'searched',
-      label: isFetch ? label : getSearchDetailLabel(item, label, 'web'),
+      label: isFetch ? webFetchTargetLabel(item, label) : getSearchDetailLabel(item, label, 'web'),
       tool: item,
     }
   }
@@ -366,7 +400,45 @@ function classifyTool(item: ToolItem): WorkDetail {
 }
 
 function isBrowserHarnessDetail(detail: WorkDetail): boolean {
-  return Boolean(detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase()))
+  return Boolean(detail.tool && getBrowserHarnessPresentationToolName(detail.tool))
+}
+
+function isComputerUseDetail(detail: WorkDetail | undefined): boolean {
+  return Boolean(detail?.tool && isComputerUseToolItem(detail.tool))
+}
+
+function browserTargetIdentity(target: BrowserToolTargetInfo): string | undefined {
+  const tabId = target.tabId?.trim()
+  if (tabId) return `tab:${tabId}`
+  if (target.browserTabId != null) return `browser-tab:${target.browserTabId}`
+  if (target.targetId) return `target:${target.targetId}`
+  if (target.webContentsId != null) return `web-contents:${target.webContentsId}`
+  if (target.id != null) return `id:${target.id}`
+  if (target.url) return `url:${target.url}`
+  return undefined
+}
+
+function uniqueBrowserActivityTarget(model: WorkModel): BrowserToolTargetInfo | undefined {
+  const targets = model.details.flatMap((detail) => {
+    if (!isBrowserHarnessDetail(detail) || !detail.tool) return []
+    const target = getBrowserHarnessTargetFromPayload(getBrowserHarnessPresentationToolName(detail.tool), detail.tool.payload)
+    return target ? [target] : []
+  })
+  if (targets.length === 0) return undefined
+  if (targets.length === 1) return targets[0]
+
+  const targetsByIdentity = new Map<string, BrowserToolTargetInfo>()
+  for (const target of targets) {
+    const identity = browserTargetIdentity(target)
+    if (!identity) return undefined
+    targetsByIdentity.set(identity, {
+      ...targetsByIdentity.get(identity),
+      ...target,
+    })
+  }
+
+  if (targetsByIdentity.size !== 1) return undefined
+  return targetsByIdentity.values().next().value
 }
 
 function buildWorkModel(items: InterleavedItem[]): WorkModel {
@@ -409,8 +481,18 @@ function pushSummaryPart(parts: string[], verb: WorkVerb, count: number, noun: s
 function pushBrowserSummaryPart(parts: string[], details: WorkDetail[], active = false) {
   const count = details.length
   if (count <= 0) return
+  const isComputerUse = details.every(isComputerUseDetail)
+  if (count === 1 && details[0]?.tool) {
+    const tool = details[0].tool
+    parts.push(getBrowserHarnessTranscriptTitle(
+      getBrowserHarnessPresentationToolName(tool),
+      active ? 'started' : tool.status,
+      tool.payload,
+    ))
+    return
+  }
   const targets = uniqueNonEmpty(details.map((detail) => (
-    detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : ''
+    detail.tool ? getBrowserHarnessTargetLabel(getBrowserHarnessPresentationToolName(detail.tool), detail.tool.payload) : ''
   )))
   if (targets.length === 1) {
     const prefix = parts.length === 0
@@ -423,11 +505,11 @@ function pushBrowserSummaryPart(parts: string[], details: WorkDetail[], active =
     const prefix = parts.length === 0
       ? active ? 'Interacting' : 'Interacted'
       : active ? 'interacting' : 'interacted'
-    parts.push(`${prefix} with ${plural(targets.length, 'site')}`)
+    parts.push(`${prefix} with ${plural(targets.length, isComputerUse ? 'app' : 'site')}`)
     return
   }
   const prefix = parts.length === 0 ? sentenceVerb('used', active) : lowerVerb('used', active)
-  parts.push(`${prefix} the browser`)
+  parts.push(`${prefix} the ${isComputerUse ? 'computer' : 'browser'}`)
 }
 
 function uniqueNonEmpty(values: string[]): string[] {
@@ -503,8 +585,9 @@ function detailPrefix(verb: WorkVerb, active: boolean): string {
 }
 
 function detailTitle(detail: WorkDetail, active: boolean): string {
-  if (detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase())) {
-    return getBrowserHarnessTranscriptTitle(detail.tool.toolName, active ? 'started' : detail.tool.status, detail.tool.payload)
+  const browserToolName = detail.tool ? getBrowserHarnessPresentationToolName(detail.tool) : undefined
+  if (detail.tool && browserToolName) {
+    return getBrowserHarnessTranscriptTitle(browserToolName, active ? 'started' : detail.tool.status, detail.tool.payload)
   }
 
   const label = detail.fileName ?? detail.label
@@ -905,6 +988,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
   const [copied, setCopied] = React.useState(false)
   const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   const tool = detail.tool
+  const browserToolName = tool ? getBrowserHarnessPresentationToolName(tool) : undefined
   const payload = React.useMemo(
     () => tool ? browserHarnessPayloadView(tool) : {
       toolName: 'browser_harness',
@@ -916,7 +1000,8 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
     },
     [detail.label, tool],
   )
-  const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active)
+  const title = tool ? getBrowserHarnessTranscriptTitle(browserToolName, tool.status, tool.payload) : detailTitle(detail, active)
+  const target = tool ? getBrowserHarnessTargetFromPayload(browserToolName, tool.payload) : undefined
   const statusText = active
     ? 'Running'
     : payload.hasError
@@ -945,6 +1030,7 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
           setOpen((prev) => !prev)
         }}
       >
+        <BrowserActivityIcon target={target} className="size-3.5 shrink-0 text-current opacity-75" computerUse={isComputerUseDetail(detail)} />
         <span
           className="min-w-0 truncate"
           style={active ? shimmerTextStyles : undefined}
@@ -1085,6 +1171,9 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
   const hasFileChanges = model.counts.created + model.counts.edited + model.counts.deleted > 0
   const hasRunningFileChanges = model.counts.runningCreated + model.counts.runningEdited + model.counts.runningDeleted > 0
   if (hasFileChanges || hasRunningFileChanges) return PencilLine
+
+  const hasFetches = model.counts.fetched + model.counts.runningFetched > 0
+  if (hasFetches) return Globe
 
   const hasSearches = model.counts.searches + model.counts.runningSearches > 0
   if (hasSearches) {
@@ -1251,7 +1340,7 @@ export function SharedInterleavedExploreView({
   const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item
   const isActive = itemIsActive && isStreaming
   const [userOpenOverride, setUserOpenOverride] = React.useState<boolean | null>(null)
-  const { openInEditor, workspacePath: hostWorkspacePath } = useToolHostContext()
+  const { openInEditor, workspacePath: hostWorkspacePath, preloadBrowserActivityIcons } = useToolHostContext()
   const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
 
   const prevActiveRef = React.useRef(false)
@@ -1266,13 +1355,24 @@ export function SharedInterleavedExploreView({
     [items],
   )
   const workModel = React.useMemo(() => buildWorkModel(items), [items])
+  React.useEffect(() => {
+    if (!preloadBrowserActivityIcons) return
+    const targets = workModel.details.flatMap((detail) => {
+      if (!detail.tool || !isBrowserHarnessDetail(detail)) return []
+      const target = getBrowserHarnessTargetFromPayload(getBrowserHarnessPresentationToolName(detail.tool), detail.tool.payload)
+      return target ? [target] : []
+    })
+    if (targets.length > 0) preloadBrowserActivityIcons(targets)
+  }, [preloadBrowserActivityIcons, workModel])
   const taskDescription = React.useMemo(() => extractTaskDescription(items), [items])
   const toolSummary = React.useMemo(() => generateWorkSummary(workModel), [workModel])
 
   const summary = React.useMemo(() => {
     return toolSummary || taskDescription || ''
   }, [taskDescription, toolSummary])
-  const latestDetail = workModel.details[workModel.details.length - 1]
+  const latestDetail = workModel.details.length > 0
+    ? fileChangeSummaryDetail(workModel.details[workModel.details.length - 1])
+    : undefined
   const workspacePath = latestDetail?.workspacePath ?? hostWorkspacePath
   const singleFileChangeDetail = workModel.details.length === 1 && isFileChangeDetail(latestDetail)
     ? latestDetail
@@ -1308,6 +1408,12 @@ export function SharedInterleavedExploreView({
 
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
   const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
+  const isBrowserActivity = Boolean(latestDetail && isBrowserHarnessDetail(latestDetail))
+  const browserActivityTarget = isBrowserActivity
+    ? isComputerUseDetail(latestDetail) && latestDetail?.tool
+      ? getBrowserHarnessTargetFromPayload(getBrowserHarnessPresentationToolName(latestDetail.tool), latestDetail.tool.payload)
+      : uniqueBrowserActivityTarget(workModel)
+    : undefined
   const hasDetailRows = workModel.details.length > 0
   const directCommandShellDetail = getDirectCommandShellDetail(workModel)
   const directFileChangeDetail = getDirectFileChangeDetail(workModel)
@@ -1378,6 +1484,8 @@ export function SharedInterleavedExploreView({
       : null
   const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail
   const fileChangeTitleDetail = collapsedFileChangeTitleDetail
+    ? fileChangeSummaryDetail(collapsedFileChangeTitleDetail)
+    : undefined
   const summaryIsInteractive = isExpandable || Boolean(fallbackSummaryFilePath && openInEditor)
   const summaryClassName = clsx(
     'group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-500 transition-colors focus-visible:outline-none dark:text-neutral-500',
@@ -1389,7 +1497,7 @@ export function SharedInterleavedExploreView({
     ? isDetailActive(fileChangeTitleDetail, isActive, true)
     : false
   const displayedTitlePrefix = titlePrefix
-  const summaryTitleContent = fileChangeTitleDetail ? (
+  const summaryTitleContent = isFileChangeDetail(fileChangeTitleDetail) ? (
     <>
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target" />
@@ -1405,7 +1513,11 @@ export function SharedInterleavedExploreView({
   )
   const summaryContent = (
     <>
-      <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+      {isBrowserActivity ? (
+        <BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75" computerUse={isComputerUseDetail(latestDetail)} />
+      ) : (
+        <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+      )}
       <span
         data-streaming-style-part="interleaved-header"
         className={clsx(
@@ -1446,7 +1558,7 @@ export function SharedInterleavedExploreView({
         </div>
       )}
 
-      {showContent && (
+      <MeasuredDisclosure open={showContent}>
         <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
           <div className="space-y-1">
             {directCommandShellDetail ? (
@@ -1471,7 +1583,7 @@ export function SharedInterleavedExploreView({
             )) : null}
           </div>
         </div>
-      )}
+      </MeasuredDisclosure>
     </div>
   )
 }
@@ -1489,6 +1601,7 @@ export const __sharedInterleavedExploreViewTest = {
   activityIconForDetail,
   activityIconForWorkModel,
   generateWorkSummary,
+  detailTitle,
   expandedFileChangeTitle,
   getDirectCommandShellDetail,
   getDirectFileChangeDetail,

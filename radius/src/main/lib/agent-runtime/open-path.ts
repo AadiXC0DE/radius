@@ -1,5 +1,17 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { isAbsolute } from 'node:path'
 import process from 'node:process'
+import { pathToFileURL } from 'node:url'
+
+export async function openFileInRadiusTab(
+  targetPath: string,
+  openUrl: (url: string) => Promise<void> | void,
+): Promise<void> {
+  if (typeof targetPath !== 'string' || !isAbsolute(targetPath)) {
+    throw new Error('Radius file tabs require an absolute file path.')
+  }
+  await openUrl(pathToFileURL(targetPath).href)
+}
 
 type ElectronShell = {
   openPath(targetPath: string): Promise<string>

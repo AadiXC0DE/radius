@@ -1,6 +1,8 @@
 import type { ToolItem } from './output-types'
 import type { BrowserToolInfo, BrowserToolTargetInfo } from './types'
 
+export type { BrowserToolTargetInfo } from './types'
+
 export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_observe',
   'browser_navigate',
@@ -8,6 +10,7 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
+  'computer_use',
   'figma_copy_svg',
 ] as const
 
@@ -120,6 +123,16 @@ const TOOL_METADATA: Record<BrowserHarnessToolName, BrowserHarnessToolMetadata> 
     failedTitle: 'Browser skill save failed',
     displayName: 'Save browser skill',
   },
+  computer_use: {
+    name: 'computer_use',
+    layer: 'workbench',
+    active: true,
+    noun: 'computer',
+    runningTitle: 'Using the computer',
+    completedTitle: 'Used the computer',
+    failedTitle: 'Computer action failed',
+    displayName: 'Computer use',
+  },
   figma_copy_svg: {
     name: 'figma_copy_svg',
     layer: 'native',
@@ -193,6 +206,28 @@ export function isBrowserHarnessToolName(toolName: string | undefined): toolName
   return (BROWSER_HARNESS_TOOL_NAMES as readonly string[]).includes(normalizeBrowserHarnessToolName(toolName))
 }
 
+const COMPUTER_USE_MCP_SERVER_IDS = new Set([
+  'computer-use',
+  'cua_repl',
+  'unified-computer-use',
+])
+
+export function isComputerUseToolItem(
+  tool: Pick<ToolItem, 'toolName' | 'tool'>,
+): boolean {
+  if (normalizeBrowserHarnessToolName(tool.toolName) === 'computer_use') return true
+  const serverId = tool.tool?.mcp?.serverId?.trim().toLowerCase()
+  return Boolean(serverId && COMPUTER_USE_MCP_SERVER_IDS.has(serverId))
+}
+
+export function getBrowserHarnessPresentationToolName(
+  tool: Pick<ToolItem, 'toolName' | 'tool'>,
+): BrowserHarnessToolName | undefined {
+  const toolName = normalizeBrowserHarnessToolName(tool.toolName)
+  if (isBrowserHarnessToolName(toolName)) return toolName
+  return isComputerUseToolItem(tool) ? 'computer_use' : undefined
+}
+
 export function getBrowserHarnessToolMetadata(toolName: string | undefined): BrowserHarnessToolMetadata | undefined {
   const normalized = normalizeBrowserHarnessToolName(toolName)
   return isBrowserHarnessToolName(normalized) ? TOOL_METADATA[normalized] : undefined
@@ -224,9 +259,18 @@ export function getBrowserHarnessTranscriptTitle(
   const normalized = normalizeBrowserHarnessToolName(toolName)
   const active = status === 'started' || status === 'streaming'
 
-  if (targetLabel && normalized === 'browser_run') {
+  if (normalized === 'browser_run' || normalized === 'computer_use') {
+    const modelTitle = browserRunTitleFromPayload(payload)
+    if (modelTitle) return modelTitle
+  }
+
+  if (targetLabel && (normalized === 'browser_run' || normalized === 'computer_use')) {
     if (active) return `Interacting with ${targetLabel}`
-    if (status === 'cancelled') return `Browser action failed on ${targetLabel}`
+    if (status === 'cancelled') {
+      return normalized === 'computer_use'
+        ? `Computer action failed in ${targetLabel}`
+        : `Browser action failed on ${targetLabel}`
+    }
     return `Interacted with ${targetLabel}`
   }
 
@@ -253,6 +297,14 @@ export function getBrowserHarnessTranscriptTitle(
   return metadata.completedTitle
 }
 
+function browserRunTitleFromPayload(payload: unknown): string {
+  const record = pickRecord(payload)
+  const args = pickRecord(record?.args)
+  const title = stringValue(args?.title).replace(/\s+/g, ' ').trim()
+  if (!title) return ''
+  return title.length <= 80 ? title : `${title.slice(0, 79)}…`
+}
+
 export function getBrowserHarnessToolInfo(
   toolName: string | undefined,
   args?: Record<string, unknown>,
@@ -273,7 +325,14 @@ export function getBrowserHarnessTarget(
   args?: Record<string, unknown>,
   result?: unknown,
 ): BrowserToolTargetInfo | undefined {
-  return targetFromResult(result) ?? targetFromArgs(toolName, args)
+  const argsTarget = targetFromArgs(toolName, args)
+  const resultTarget = targetFromResult(result)
+  if (!argsTarget) return resultTarget
+  if (!resultTarget) return argsTarget
+  return targetFromRecords([
+    argsTarget as Record<string, unknown>,
+    resultTarget as Record<string, unknown>,
+  ])
 }
 
 export function getBrowserHarnessTargetFromPayload(
@@ -296,6 +355,7 @@ export function getBrowserHarnessTargetLabel(
 function browserHarnessAction(toolName: string | undefined): string | undefined {
   switch (normalizeBrowserHarnessToolName(toolName)) {
     case 'browser_run':
+    case 'computer_use':
       return 'interact'
     case 'browser_navigate':
       return 'navigate'
@@ -326,29 +386,89 @@ function targetFromArgs(
 
   const normalized = normalizeBrowserHarnessToolName(toolName)
   const url = typeof args.url === 'string' ? args.url : undefined
-  if ((normalized === 'browser_navigate' || normalized === 'browser_claim_tab') && url) {
+  if (normalized === 'browser_claim_tab') {
+    const target = targetFromRecord({
+      tabId: args.tabId,
+      browserTabId: args.browserTabId,
+      targetId: args.targetId,
+      url,
+    })
+    if (target) return target
+  }
+  if (normalized === 'browser_navigate' && url) {
     return targetFromUrl(url)
   }
+  if (normalized === 'computer_use') {
+    return computerUseTargetFromArgs(args)
+  }
   return undefined
+}
+
+function computerUseTargetFromArgs(args: Record<string, unknown>): BrowserToolTargetInfo | undefined {
+  const applicationId = stringValue(args.applicationId)
+    || stringValue(args.appId)
+    || stringValue(args.bundleId)
+  const applicationName = stringValue(args.applicationName)
+    || stringValue(args.appName)
+    || stringValue(args.app)
+  if (applicationId || applicationName) {
+    return targetFromRecord({
+      applicationId,
+      applicationName,
+      label: applicationName || applicationId,
+    })
+  }
+
+  const code = stringValue(args.code)
+  const appName = stringArgumentForCuaCall(code, 'getApp')
+  if (appName) return targetFromRecord({ applicationName: appName, label: appName })
+
+  const browserName = stringArgumentForCuaCall(code, 'createBrowserTab')
+  if (!browserName) return undefined
+  switch (browserName.toLowerCase()) {
+    case 'chrome':
+      return targetFromRecord({ applicationId: 'com.google.Chrome', applicationName: 'Google Chrome', label: 'Google Chrome' })
+    case 'edge':
+      return targetFromRecord({ applicationId: 'com.microsoft.edgemac', applicationName: 'Microsoft Edge', label: 'Microsoft Edge' })
+    case 'iab':
+      return targetFromRecord({ applicationId: 'com.inspector.radiusbrowser', applicationName: 'Radius', label: 'Radius' })
+    default:
+      return targetFromRecord({ applicationName: browserName, label: browserName })
+  }
+}
+
+function stringArgumentForCuaCall(code: string, method: string): string {
+  const pattern = new RegExp(`\\bcua\\.${method}\\(\\s*(['"\\x60])((?:\\\\.|(?!\\1)[\\s\\S])*)\\1`)
+  const value = code.match(pattern)?.[2]
+  if (!value) return ''
+  return value.replace(/\\([\\'"`bfnrt])/g, (_match, escaped: string) => {
+    switch (escaped) {
+      case 'b': return '\b'
+      case 'f': return '\f'
+      case 'n': return '\n'
+      case 'r': return '\r'
+      case 't': return '\t'
+      default: return escaped
+    }
+  }).trim()
 }
 
 function targetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
   const details = extractBrowserHarnessDetails(result)
   if (!details) return undefined
 
-  const directTarget = targetFromRecord(
-    pickRecord(details.tab) ??
-    pickRecord(details.target) ??
-    pickRecord(details.claimed),
-  )
-  if (directTarget) return directTarget
-
   const observation = pickRecord(details.observation)
-  const observationTarget = targetFromRecord(pickRecord(observation?.tab)) ??
-    targetFromRecord(observation) ??
-    targetFromRecord(pickRecord(observation?.dom)) ??
-    targetFromRecord(pickRecord(details.dom))
-  if (observationTarget) return observationTarget
+  const directTarget = targetFromRecords([
+    pickRecord(details.claimed),
+    pickRecord(details.currentBrowserTab),
+    pickRecord(details.tab),
+    pickRecord(details.target),
+    observation,
+    pickRecord(observation?.tab),
+    pickRecord(observation?.dom),
+    pickRecord(details.dom),
+  ])
+  if (directTarget) return directTarget
 
   const opened = Array.isArray(details.opened) ? details.opened : undefined
   const firstOpened = targetFromRecord(pickRecord(opened?.[0]))
@@ -361,25 +481,64 @@ function targetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
   return undefined
 }
 
+const BROWSER_TARGET_RECORD_KEYS = [
+  'tabId',
+  'id',
+  'webContentsId',
+  'targetId',
+  'browserTabId',
+  'applicationId',
+  'applicationName',
+  'url',
+  'title',
+  'favicon',
+  'host',
+  'label',
+] as const
+
+function targetFromRecords(
+  records: Array<Record<string, unknown> | null>,
+): BrowserToolTargetInfo | undefined {
+  const merged: Record<string, unknown> = {}
+  for (const record of records) {
+    if (!record) continue
+    for (const key of BROWSER_TARGET_RECORD_KEYS) {
+      const value = record[key]
+      if (value === undefined || value === '') continue
+      merged[key] = value
+    }
+  }
+  return targetFromRecord(merged)
+}
+
 function targetFromRecord(record: Record<string, unknown> | null): BrowserToolTargetInfo | undefined {
   if (!record) return undefined
-  const url = stringValue(record.url)
-  const title = stringValue(record.title)
-  const host = stringValue(record.host) || hostFromUrl(url)
-  const label = stringValue(record.label) || targetLabelFromUrl(url, title, host)
-  if (!url && !title && !host && !label) return undefined
-
+  const tabId = stringValue(record.tabId)
   const id = numberValue(record.id)
   const webContentsId = numberValue(record.webContentsId)
   const targetId = stringValue(record.targetId)
   const browserTabId = browserTabIdValue(record.browserTabId)
+  const applicationId = stringValue(record.applicationId)
+  const applicationName = stringValue(record.applicationName)
+  const url = stringValue(record.url)
+  const title = stringValue(record.title)
+  const favicon = stringValue(record.favicon)
+  const host = stringValue(record.host) || hostFromUrl(url)
+  const label = stringValue(record.label) || targetLabelFromUrl(url, title, host)
+  if (!tabId && id === undefined && webContentsId === undefined && !targetId && browserTabId === undefined && !applicationId && !applicationName && !url && !title && !host && !label) {
+    return undefined
+  }
   return {
+    ...(tabId ? { tabId } : {}),
     ...(id !== undefined ? { id } : {}),
     ...(webContentsId !== undefined ? { webContentsId } : {}),
     ...(targetId ? { targetId } : {}),
     ...(browserTabId !== undefined ? { browserTabId } : {}),
+    ...(applicationId ? { applicationId } : {}),
+    ...(applicationName ? { applicationName } : {}),
     ...(url ? { url } : {}),
     ...(title ? { title } : {}),
+    ...(favicon ? { favicon } : {}),
     ...(host ? { host } : {}),
     ...(label ? { label } : {}),
   }
@@ -631,6 +790,7 @@ function numberValue(value: unknown): number | undefined {
 
 function browserTabIdValue(value: unknown): string | null | undefined {
   if (value === null) return null
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
   const id = stringValue(value)
   return id || undefined
 }

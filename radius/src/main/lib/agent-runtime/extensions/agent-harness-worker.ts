@@ -18,6 +18,7 @@ import type {
   AgentHarnessProcessSettingsCancelResult,
   AgentHarnessProcessSettingsClearParams,
   AgentHarnessProcessSettingsExecuteParams,
+  AgentHarnessProcessSettingsExecuteResult,
   AgentHarnessProcessSettingsStatusParams,
   AgentHarnessProcessSettingsStatusResult,
   AgentHarnessProcessSettingsSubmitParams,
@@ -182,7 +183,7 @@ async function handleSettingsClear(params: AgentHarnessProcessSettingsClearParam
 
 async function handleSettingsExecute(
   params: AgentHarnessProcessSettingsExecuteParams,
-): Promise<AgentHarnessProcessSettingsSubmitResult> {
+): Promise<AgentHarnessProcessSettingsExecuteResult> {
   if (!extension.settings?.execute) {
     throw new Error(`Harness ${extension.id} does not support settings actions.`)
   }

@@ -2493,10 +2493,14 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (void)focusTextFieldAfterShow {
-  if (self.finished || self.hasUserEditedInput || !self.panel || !self.textField) {
+  if (self.finished || !self.panel || !self.textField) {
     return;
   }
   [self.panel makeKeyAndOrderFront:nil];
+  if (self.hasUserEditedInput) {
+    if (!self.textField.currentEditor) [self.panel makeFirstResponder:self.textField];
+    return;
+  }
   if (![self.panel makeFirstResponder:self.textField]) {
     return;
   }

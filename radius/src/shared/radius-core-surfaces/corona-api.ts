@@ -362,6 +362,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       stopBackgroundTask: 'agent.stopBackgroundTask',
       replyToPermission: 'agent.replyToPermission',
       replyToPlan: 'agent.replyToPlan',
+      resolveApplicationIcon: 'agent.resolveApplicationIcon',
     },
     subscriptions: {
       turnEvents: 'agent.turnEvents',
@@ -431,6 +432,7 @@ export const CORONA_DOMAIN_REGISTRY = {
     },
     actions: {
       getPreferences: 'settings.getPreferences',
+      updatePreferences: 'settings.updatePreferences',
     },
     subscriptions: {
       onPreferencesUpdated: 'settings.onPreferencesUpdated',

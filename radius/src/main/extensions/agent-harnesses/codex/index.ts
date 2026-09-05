@@ -18,6 +18,7 @@ import type {
 import type {
   RuntimeAgentAuthStatus,
   RuntimeAgentSettingsController,
+  RuntimeAgentSettingsExecuteResult,
   RuntimeAgentPlanResponseInput,
   RuntimeAgentPlanResponseResult,
   RuntimeAgentTurnStartInput,
@@ -40,7 +41,7 @@ export interface CodexRuntimeExtensionDependencies {
   saveApiKey(apiKey: string, setupLaneId?: string): Promise<void>
   clearApiKey?(setupLaneId?: string): Promise<void>
   runLogin(setupLaneId?: string, signal?: AbortSignal): Promise<void>
-  openConfig(target: 'config-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<void>
+  openConfig(target: 'config-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<RuntimeAgentSettingsExecuteResult | void>
 }
 
 export interface CodexRuntimeConfiguration {
@@ -417,7 +418,10 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
       : target === 'auth-file'
         ? await ensureUserCodexAuthFile(env)
         : await ensureUserCodexHome(env)
-    await openPathInDefaultApp(targetPath)
+    if (target === 'config-file') {
+      return { openFilePath: targetPath }
+    }
+    return await openPathInDefaultApp(targetPath)
   },
 }
 
@@ -526,14 +530,11 @@ export function createCodexRuntimeExtension(
           await dependencies.runLogin(input.setupLaneId, input.signal)
           return
         case 'codex.openConfig':
-          await dependencies.openConfig('config-file', 'codex-cli')
-          return
+          return await dependencies.openConfig('config-file', 'codex-cli')
         case 'codex.openActiveConfig':
-          await dependencies.openConfig('config-file', input.setupLaneId)
-          return
+          return await dependencies.openConfig('config-file', input.setupLaneId)
         case 'codex.openIsolatedConfig':
-          await dependencies.openConfig('config-file', input.setupLaneId)
-          return
+          return await dependencies.openConfig('config-file', input.setupLaneId)
         case 'codex.openAuth':
           await dependencies.openConfig('auth-file', input.setupLaneId)
           return

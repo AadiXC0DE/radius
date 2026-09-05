@@ -23,6 +23,7 @@
       "chat:terminal-focus-changed",
       "chat:attach-project",
       "chat:remove-project",
+      "chat:worktree-failure-action",
       "chat:archive-recent-project",
       "chat:restore-archived-project",
       "chat:delete-archived-project",
@@ -39,6 +40,7 @@
       "newtab:attach-files",
       "newtab:attach-project",
       "newtab:remove-project",
+      "newtab:worktree-failure-action",
       "newtab:archive-recent-project",
       "newtab:restore-archived-project",
       "newtab:delete-archived-project",
@@ -67,8 +69,7 @@
       "newtab:tab-snapshot",
       "newtab:default-browser-status",
       "chat:toggle-terminal",
-      "newtab:focus-input",
-      "newtab:omnibar-focus-changed",
+      "newtab:focus-intent",
       "newtab:toggle-terminal",
       "terminal:focus",
       "terminal:new-tab",
@@ -88,6 +89,11 @@
     ],
     "openUrlInTabPage": [
       "newtab:open-url-in-tab"
+    ],
+    "fileViewerLabPage": [
+      "newtab:open-url",
+      "newtab:open-url-in-tab",
+      "newtab:open-url-in-split"
     ],
     "terminalHost": [
       "terminal:focus",
@@ -199,7 +205,8 @@
         "agent.getBackgroundTasks",
         "agent.stopBackgroundTask",
         "agent.replyToPermission",
-        "agent.replyToPlan"
+        "agent.replyToPlan",
+        "agent.resolveApplicationIcon"
       ],
       "projectGit": [
         "projectGit.status",
@@ -244,6 +251,9 @@
       ],
       "settings": [
         "settings.getPreferences"
+      ],
+      "settingsMutate": [
+        "settings.updatePreferences"
       ],
       "skills": [
         "skills.load",
@@ -468,6 +478,7 @@
       ]
     },
     "files": {
+      "requestPaths": ["fs.write"],
       "pageChannelGroups": [
         "radiusCoreApiPage"
       ],
@@ -484,14 +495,27 @@
         "windowsMutate",
         "windowsRead",
         "fs",
-        "projectGit"
+        "projectGit",
+        "settings",
+        "settingsMutate"
       ],
       "subscriptionGroups": [
         "runtime",
         "permissions",
         "tabs",
-        "windows"
+        "windows",
+        "settings"
       ]
+    },
+    "file-viewer-lab": {
+      "pageChannelGroups": [
+        "fileViewerLabPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost"
+      ],
+      "requestGroups": [],
+      "subscriptionGroups": []
     },
     "project-settings": {
       "pageChannelGroups": [
@@ -515,6 +539,21 @@
         "projectSettings",
         "settings"
       ]
+    },
+    "dialog-playground": {
+      "pageChannelGroups": [
+        "radiusCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "radiusCoreApiHost"
+      ],
+      "requestGroups": [],
+      "requestPaths": [
+        "dialogPlayground.show",
+        "dialogPlayground.cancel"
+      ],
+      "subscriptionGroups": []
     }
   }
 }

@@ -28,7 +28,7 @@ import { groupInterleavedBatches } from './agent/group-interleaved'
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics'
 import { legacyInterleavedModeForSource, type InterleavedToolGrouping } from './agent/legacy-harness-compat'
 import { reconcileText } from './agent/reconcile-text'
-import { mergeFilePatchSnapshot } from './agent/file-patch-snapshot'
+import { mergeFilePatchSnapshot, type FilePatchPayload } from './agent/file-patch-snapshot'
 
 import type {
   ThinkingItem,
@@ -951,12 +951,7 @@ export class IncrementalAgentProcessor {
         }
       }
     } else if (evt.subtype === 'streaming') {
-      const existingPayload = (item.payload as {
-        args?: unknown
-        projectPath?: string
-        result?: unknown
-        streamingOutput?: string
-      }) ?? {}
+      const existingPayload = (item.payload as FilePatchPayload) ?? {}
       const existingOutput = existingPayload.streamingOutput ?? ''
       const rawRecord = recordValue(evt.raw)
       const rawType = rawRecord?.type ?? rawRecord?.kind
@@ -1066,27 +1061,19 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as {
-        args?: unknown
-        projectPath?: string
-        result?: unknown
-        streamingOutput?: string
-      }) ?? {}
+      const existingPayload = (item.payload as FilePatchPayload) ?? {}
       // Merge args from started event with args from completed event
       // The completed event may have more complete args (e.g., old_string/new_string for edits)
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
-      const existingSuccess = recordValue(recordValue(existingPayload.result)?.success)
-      const completionResult = recordValue(evt.result)
       item.payload = {
         args: mergedArgs,
         ...(evt.projectPath || existingPayload.projectPath
           ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
           : {}),
-        result: existingSuccess?.snapshotScope === 'turn' && completionResult?.error === undefined
-          ? existingPayload.result
-          : evt.result,
+        result: evt.result,
+        ...(existingPayload.turnFileSnapshot ? { turnFileSnapshot: existingPayload.turnFileSnapshot } : {}),
         ...(existingPayload.streamingOutput ? { streamingOutput: existingPayload.streamingOutput } : {}),
       }
     } else if (evt.subtype === 'cancelled' || evt.subtype === 'skipped') {
@@ -1095,12 +1082,13 @@ export class IncrementalAgentProcessor {
         item.completedAtMs = evt.timestampMs ?? Date.now()
       }
       this.dispelPermissionRequest(item)
-      const existingPayload = (item.payload as { args?: unknown; projectPath?: string; result?: unknown; streamingOutput?: string }) ?? {}
+      const existingPayload = (item.payload as FilePatchPayload) ?? {}
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
       const newArgs = (evt.args as Record<string, unknown>) ?? {}
       const mergedArgs = { ...existingArgs, ...newArgs }
       item.payload = {
         args: mergedArgs,
+        ...(existingPayload.turnFileSnapshot ? { turnFileSnapshot: existingPayload.turnFileSnapshot } : {}),
         ...(evt.projectPath || existingPayload.projectPath
           ? { projectPath: evt.projectPath ?? existingPayload.projectPath }
           : {}),
@@ -1369,12 +1357,19 @@ export class IncrementalAgentProcessor {
     const runs: AgentRunEntry[] = []
     let currentRun: AgentRunEntry | null = null
     let currentRunId: string | null = null
-    let runCounter = 0
+    // Keys are derived from the run id, not from the run's position in this
+    // pass. A positional key changes for every later run whenever a run is
+    // added or reordered earlier in the list (a background-task follow-up turn,
+    // a buffered flush on tab return), and a changed key makes React remount
+    // that run's entire subtree: drawer, rows, text drains and entrance fades.
+    const runOrdinalByRunId = new Map<string, number>()
 
     const ensureRun = (runId: string): AgentRunEntry => {
       if (!currentRun || currentRun.runId !== runId) {
+        const ordinal = runOrdinalByRunId.get(runId) ?? 0
+        runOrdinalByRunId.set(runId, ordinal + 1)
         currentRun = {
-          key: `agent-run-${runCounter++}`,
+          key: ordinal === 0 ? `agent-run-${runId}` : `agent-run-${runId}-${ordinal}`,
           runId,
           turnIndex: runs.length,
           items: [],

@@ -45,6 +45,7 @@ const CHAT_FILE_MIME_BY_EXTENSION: Record<string, string> = {
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.stl': 'model/stl',
 }
 
 // Images at or below this size ship as-is; larger ones are downscaled so the

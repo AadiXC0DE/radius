@@ -96,10 +96,9 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     // @-mention tab list (main.tsx renders `tab.title || tab.url`): open/close/
     // switch and per-tab navigation all change what the composer renders, and
     // these vary independently of the transcript. Unlike the multi-MB transcript
-    // text, tab titles/urls are SHORT, so fold them in FULL — a title change or a
-    // same-length navigation must still invalidate the signature, and length-only
-    // would dedup-skip those and leave a stale @-mention list. The `len:value`
-    // prefix pins field boundaries so crafted titles/urls cannot alias.
+    // text, tab titles/urls/favicons are bounded, so fold them in FULL — a title,
+    // navigation, or favicon-only change must still invalidate the signature.
+    // The `len:value` prefix pins field boundaries so crafted values cannot alias.
     // currentBrowserTab is always a member of openBrowserTabs, so its tabId (the
     // active-selection signal) is all that's needed here; its title/url ride the
     // list fold below.
@@ -107,7 +106,7 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     (payload.context?.openBrowserTabs ?? [])
       .map(
         (tab) =>
-          `${tab.tabId}~${(tab.title ?? '').length}:${tab.title ?? ''}~${(tab.url ?? '').length}:${tab.url ?? ''}`,
+          `${tab.tabId}~${tab.browserTabId ?? ''}~${tab.rendererWebContentsId ?? ''}~${(tab.title ?? '').length}:${tab.title ?? ''}~${(tab.url ?? '').length}:${tab.url ?? ''}~${(tab.favicon ?? '').length}:${tab.favicon ?? ''}`,
       )
       .join(','),
     // Runtime drives the plan/agent, intelligence, speed, execution-mode and

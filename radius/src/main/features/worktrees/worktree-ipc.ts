@@ -1,17 +1,20 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 
 import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATION_PREPARED_EVENT,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETION_ACCEPTED_EVENT,
+  WORKTREE_DELETION_FINISHED_EVENT,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
   WORKTREE_RUN_SETUP_CHANNEL,
+  WORKTREE_SHOW_FAILURE_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -26,6 +29,7 @@ import {
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
   type BrowserShellWorktreeDeletionAcceptedPayload,
+  type BrowserShellWorkspaceRecord,
 } from '@shared/worktrees/contracts'
 import {
   confirmNativeWorktreeDelete,
@@ -41,6 +45,7 @@ import {
   listRadiusWorktrees,
   renameRadiusWorktree,
   setWorktreeDeletionAcceptedListener,
+  setWorktreeDeletionFinishedListener,
   startDeletingRadiusWorktree,
 } from './worktree-service'
 import { browserShellWorktreeSetupService } from './worktree-setup-service'
@@ -48,6 +53,8 @@ import {
   connectGitHubWithCli,
   resolveGitHubCliRuntime,
 } from './github-cli-auth'
+import { getWorktreeCreationDebugScenario } from './worktree-debug-state'
+import { showWorktreeFailureDialog } from './worktree-failure-dialog'
 
 interface WorktreeHandlerOptions {
   openUrlInTab?: (window: BrowserWindow, request: OpenUrlInTabRequest) => void
@@ -71,8 +78,9 @@ async function createWorktreeWithRemoteSyncRecovery(
   parent: BrowserWindow | undefined,
   request: BrowserShellCreateWorktreeRequest,
   options: WorktreeHandlerOptions,
+  onPrepared?: (workspace: BrowserShellWorkspaceRecord) => void,
 ): Promise<BrowserShellCreateWorktreeResponse> {
-  let response = await createRadiusWorktree(request)
+  let response = await createRadiusWorktree(request, { onPrepared })
   let githubLoginFailureDetail: string | undefined
   while (!response.success && response.errorType === 'remote-sync-failed') {
     const githubCli = await resolveGitHubCliRuntime()
@@ -126,30 +134,31 @@ async function createWorktreeWithRemoteSyncRecovery(
           : 'GitHub CLI couldn’t finish connecting. Try again, or use local state.'
         continue
       }
-      response = await createRadiusWorktree(request)
+      response = await createRadiusWorktree(request, { onPrepared })
       continue
     }
     response = await createRadiusWorktree(request, {
       allowStaleRemote: recovery.action === 'continue',
+      onPrepared,
     })
     if (recovery.action === 'continue') return response
   }
   return response
 }
 
-async function showBackgroundWorktreeDeleteError(
-  parent: BrowserWindow | undefined,
-  response: Extract<BrowserShellDeleteWorktreeResponse, { success: false }>,
-): Promise<void> {
-  try {
-    const liveParent = parent && !parent.isDestroyed() ? parent : undefined
-    await showNativeWorktreeDeleteError(liveParent, response)
-  } catch (error) {
-    console.warn('[worktrees] failed to show background deletion error:', error)
-  }
-}
-
 export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): void {
+  ipcMain.handle(WORKTREE_SHOW_FAILURE_CHANNEL, async (event, request: unknown) => {
+    const parent = dialogParentForSender(event.sender)
+    if (!parent || !request || typeof request !== 'object') return 'dismiss'
+    const { label, error } = request as Record<string, unknown>
+    if (typeof label !== 'string' || typeof error !== 'string') return 'dismiss'
+    return showWorktreeFailureDialog(parent, { label, error })
+  })
+  setWorktreeDeletionFinishedListener((payload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) window.webContents.send(WORKTREE_DELETION_FINISHED_EVENT, payload)
+    }
+  })
   setWorktreeDeletionAcceptedListener((payload: BrowserShellWorktreeDeletionAcceptedPayload) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.webContents.isDestroyed()) {
@@ -160,16 +169,33 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
   ipcMain.handle(
     WORKTREE_CREATE_CHANNEL,
     // A created worktree already surfaces in the recent-workspaces response via
-    // the worktree-metadata merge, and the renderer records the explicit open
-    // when it attaches the new tab — so no record/broadcast is needed here.
+    // the worktree-metadata merge. The prepared event lets the renderer create
+    // and activate the native group while the slower Git work continues.
     async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
-      const remoteSyncDialogEnabled = request.showErrorDialog === true &&
+      let didPrepareWorkspace = false
+      const createRequest: BrowserShellCreateWorktreeRequest = {
+        ...request,
+        debugScenario: app.isPackaged ? undefined : getWorktreeCreationDebugScenario(),
+      }
+      const onPrepared = createRequest.requestId
+        ? (workspace: BrowserShellWorkspaceRecord) => {
+            didPrepareWorkspace = true
+            if (!event.sender.isDestroyed()) {
+              event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
+                requestId: createRequest.requestId,
+                workspace,
+              })
+            }
+          }
+        : undefined
+      const remoteSyncDialogEnabled = request.autoLabel !== true && request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
       const response = remoteSyncDialogEnabled
-        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), request, options)
-        : await createRadiusWorktree(request)
+        ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), createRequest, options, onPrepared)
+        : await createRadiusWorktree(createRequest, { onPrepared })
       if (
         !response.success &&
+        !didPrepareWorkspace &&
         response.errorType !== 'cancelled' &&
         request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)
@@ -192,6 +218,8 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       }
 
       const createRequest: BrowserShellCreateWorktreeRequest = {
+        ...(request.requestId ? { requestId: request.requestId } : {}),
+        ...(!app.isPackaged ? { debugScenario: getWorktreeCreationDebugScenario() } : {}),
         sourceProjectPath: request.sourceProjectPath,
         label,
         ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
@@ -201,10 +229,22 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
         ...(request.protectedRootPaths !== undefined ? { protectedRootPaths: request.protectedRootPaths } : {}),
       }
       const remoteSyncDialogEnabled = !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
+      let didPrepareWorkspace = false
+      const onPrepared = createRequest.requestId
+        ? (workspace: BrowserShellWorkspaceRecord) => {
+            didPrepareWorkspace = true
+            if (!event.sender.isDestroyed()) {
+              event.sender.send(WORKTREE_CREATION_PREPARED_EVENT, {
+                requestId: createRequest.requestId,
+                workspace,
+              })
+            }
+          }
+        : undefined
       const response = remoteSyncDialogEnabled
-        ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest, options)
-        : await createRadiusWorktree(createRequest)
-      if (!response.success && response.errorType !== 'cancelled' &&
+        ? await createWorktreeWithRemoteSyncRecovery(parent, createRequest, options, onPrepared)
+        : await createRadiusWorktree(createRequest, { onPrepared })
+      if (!response.success && !didPrepareWorkspace && response.errorType !== 'cancelled' &&
         !request.suppressErrorDialogTypes?.includes(response.errorType)) {
         await showNativeWorktreeCreateError(parent, response)
       }
@@ -226,6 +266,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       const window = BrowserWindow.fromWebContents(event.sender)
       return browserShellWorktreeSetupService.run({
         ...request,
+        debugForceFailure: !app.isPackaged && getWorktreeCreationDebugScenario() === 'fail-setup',
         automationContext: {
           ...request.automationContext,
           ...(request.automationContext?.windowId
@@ -260,24 +301,12 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       // the worktree's tabs while archive hooks and Git cleanup continue.
       const deletion = startDeletingRadiusWorktree(request)
       if (!deletion.response.success) {
-        await showNativeWorktreeDeleteError(parent, deletion.response)
+        // A stale group can outlive its worktree metadata. Preserve the typed
+        // result so the caller can close that group without an error popup.
+        if (deletion.response.errorType !== 'not-found') {
+          await showNativeWorktreeDeleteError(parent, deletion.response)
+        }
         return deletion.response
-      }
-      if (deletion.completion) {
-        void deletion.completion.then(
-          async (response) => {
-            if (!response.success) {
-              await showBackgroundWorktreeDeleteError(parent, response)
-            }
-          },
-          async (error: unknown) => {
-            await showBackgroundWorktreeDeleteError(parent, {
-              success: false,
-              error: error instanceof Error ? error.message : String(error),
-              errorType: 'git-command-failed',
-            })
-          },
-        )
       }
       return deletion.response
     },

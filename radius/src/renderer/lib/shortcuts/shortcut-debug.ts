@@ -2,9 +2,9 @@ import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 
 type ShortcutDebugDetail = Record<string, unknown>
 
-const SHORTCUT_DEBUG_URL = import.meta.env.VITE_RADIUS_SHORTCUT_DEBUG_URL?.trim() || ''
-const SHORTCUT_DEBUG_ENABLED = import.meta.env.VITE_RADIUS_SHORTCUT_DEBUG === '1' || SHORTCUT_DEBUG_URL.length > 0
-const DEBUG_SHORTCUT_IDS = new Set<BrowserShortcutId>(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out'])
+const SHORTCUT_DEBUG_URL = import.meta.env?.VITE_RADIUS_SHORTCUT_DEBUG_URL?.trim() || ''
+const SHORTCUT_DEBUG_ENABLED = import.meta.env?.VITE_RADIUS_SHORTCUT_DEBUG === '1' || SHORTCUT_DEBUG_URL.length > 0
+const DEBUG_SHORTCUT_IDS = new Set<BrowserShortcutId>(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out', 'sidebar.toggle'])
 
 export function shouldLogShortcutDebug(id?: string | null): boolean {
   if (!SHORTCUT_DEBUG_ENABLED) return false
@@ -13,7 +13,7 @@ export function shouldLogShortcutDebug(id?: string | null): boolean {
 
 export function shouldLogShortcutAcceleratorDebug(accelerator?: string | null): boolean {
   if (!SHORTCUT_DEBUG_ENABLED || !accelerator) return false
-  return /(?:^|\+)0$/i.test(accelerator) ||
+  return /(?:^|\+)(?:0|s)$/i.test(accelerator) ||
     /(?:plus|minus|=|-)/i.test(accelerator)
 }
 

@@ -7,6 +7,7 @@ import {
 import { CORONA_API_VERSION } from '@shared/radius-core-surfaces/corona-api'
 import type { CoronaSurfaceState } from '@shared/radius-core-surfaces/corona-api'
 import type { RadiusCoreSurfaceName } from '@shared/radius-core-surfaces/manifest'
+import { parseDialogPlaygroundRequest } from '@shared/dialogs/playground'
 import type {
   NativeBrowserCredentialChooseRequest,
   NativeBrowserCredentialChooseResponse,
@@ -37,6 +38,10 @@ const projectGitMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('pro
 const projectSettingsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('projectSettings'))
 const debugLogMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('debugLog'))
 const terminalMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('terminal'))
+const settingsMethodPaths = new Set([
+  ...getRadiusCoreHostApiRequestGroupPaths('settings'),
+  ...getRadiusCoreHostApiRequestGroupPaths('settingsMutate'),
+])
 const skillsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('skills'))
 const chatMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('chat'))
 
@@ -64,6 +69,7 @@ export interface RadiusCoreSurfaceScope {
   chatConversationId: string | null
   surfaceName?: RadiusCoreSurfaceName | null
   href?: string | null
+  browserTabId?: number
 }
 
 const chatConversationScopedPaths = new Set<string>([
@@ -693,6 +699,18 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
       scopedArgs[0] as Parameters<typeof browserShell.chatPlanReply>[0],
     )
   }
+  if (path === 'agent.resolveApplicationIcon') {
+    // Historical tool rows can resolve icons without an active/bound turn.
+    // Forward only app identity, never arbitrary tool arguments or file data.
+    const request = firstArg(args)
+    const applicationId = typeof request.applicationId === 'string' ? request.applicationId : undefined
+    const applicationName = typeof request.applicationName === 'string' ? request.applicationName : undefined
+    if (!applicationId && !applicationName) return null
+    return await browserShell.resolveChatApplicationIcon({
+      ...(applicationId ? { applicationId } : {}),
+      ...(applicationName ? { applicationName } : {}),
+    })
+  }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)
@@ -709,6 +727,15 @@ export async function invokeRadiusCoreBrowserShellPath(
   scope?: RadiusCoreSurfaceScope,
 ): Promise<unknown> {
   const browserShell = window.browserShell
+  if (path === 'dialogPlayground.show' || path === 'dialogPlayground.cancel') {
+    if (scope?.surfaceName !== 'dialog-playground' || !Number.isSafeInteger(scope.browserTabId)) {
+      throw new Error('Dialog previews are only available in the playground')
+    }
+    const ownerBrowserTabId = scope.browserTabId as number
+    return path === 'dialogPlayground.show'
+      ? browserShell.dialogPlayground.show({ ...parseDialogPlaygroundRequest(args[0]), ownerBrowserTabId })
+      : browserShell.dialogPlayground.cancel({ ownerBrowserTabId })
+  }
   if (runtimeMethodPaths.has(path)) {
     const context = getRuntimeContext(scope)
     if (path === 'runtime.getContext') return context
@@ -763,6 +790,9 @@ export async function invokeRadiusCoreBrowserShellPath(
   if (profilesReadMethodPaths.has(path) || profilesMutateMethodPaths.has(path)) return await invokeProfilesPath(path, args)
   if (commandsMethodPaths.has(path)) return await invokeCommandsPath(path, args)
   if (workspaceMethodPaths.has(path)) return await invokeWorkspacePath(path, args)
+  if (path === 'fs.write') {
+    return await browserShell.writeTextFile(args[0] as Parameters<typeof browserShell.writeTextFile>[0])
+  }
   if (fsMethodPaths.has(path)) {
     if (path === 'fs.read') return await browserShell.readTextFile(firstArg(args))
     if (path === 'fs.list') return await browserShell.listWorkspaceFiles(firstArg(args))
@@ -794,8 +824,11 @@ export async function invokeRadiusCoreBrowserShellPath(
     if (typeof handler !== 'function') throw new Error(`terminal method unavailable: ${method}`)
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
   }
-  if (path === 'settings.getPreferences') {
-    return await browserShell.getSettingsPreferences()
+  if (settingsMethodPaths.has(path)) {
+    if (path === 'settings.getPreferences') return await browserShell.getSettingsPreferences()
+    if (path === 'settings.updatePreferences') {
+      return await browserShell.updateSettingsPreferences(firstArg(args))
+    }
   }
   if (skillsMethodPaths.has(path)) {
     const method = path.slice('skills.'.length) as keyof typeof browserShell.skills

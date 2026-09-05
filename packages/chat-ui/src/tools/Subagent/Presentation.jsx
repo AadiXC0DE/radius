@@ -6,7 +6,7 @@ import { brandMarkFor } from '../brandMarks';
  * gray, size-3.5 glyph at opacity-75, shimmer only while active). The brand
  * mark is the row's identity; everything else must not diverge.
  */
-export function SubagentToolPresentation({ active, label, hasError, wasCancelled, shimmerStyle, brand, }) {
+export function SubagentToolPresentation({ active, label, wasCancelled, shimmerStyle, brand, }) {
     // A stopped row usually already carries a "Stopped background task" label
     // from the cancellation event; the suffix covers rows that never got one.
     const displayLabel = !active && wasCancelled && !label.startsWith('Stopped')
@@ -18,7 +18,7 @@ export function SubagentToolPresentation({ active, label, hasError, wasCancelled
       <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center overflow-hidden truncate text-sm leading-5">
         {active ? (<span className="min-w-0 truncate text-current" style={shimmerStyle}>
             {label}
-          </span>) : (<span className={`min-w-0 truncate${hasError ? ' text-red-600 dark:text-red-400' : ''}`}>
+          </span>) : (<span className="min-w-0 truncate">
             {displayLabel}
           </span>)}
       </span>

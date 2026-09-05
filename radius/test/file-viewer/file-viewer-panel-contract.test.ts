@@ -7,7 +7,12 @@ const FILE_VIEWER_PANEL_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/file-viewer/components/file-viewer-panel.tsx'),
   'utf8',
 )
+const FILE_TREE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-tree.tsx'),
+  'utf8',
+)
 const MAIN_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+const EDITING_SOURCE = readFileSync(join(process.cwd(), 'src/renderer/features/file-viewer/use-file-viewer-editing.ts'), 'utf8')
 const FILE_PREVIEW_STREAM_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/files/file-preview-stream.ts'),
   'utf8',
@@ -42,6 +47,12 @@ test('file viewer opens and scrolls the file tree for workspace file links', () 
   assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoView=\{selectedFileTreeScrollRequestKey !== null\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoViewRequestKey=\{selectedFileTreeScrollRequestKey\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedFileKey=\{selectedFileKey\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /commitFileViewerNavigation\(\{/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /setPayload: setActivePayload/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-navigation-warning=""/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /history\.pushState\(null, '', buildRadiusCoreFileViewerPageUrl/)
+  assert.match(FILE_TREE_SOURCE, /data-project-git-diff-file-tree-row=""/)
+  assert.match(FILE_TREE_SOURCE, /onClick=\{\(\) => onSelectFile\(node\.fileKey\)\}/)
 })
 
 test('file viewer header renders a breadcrumb path without size or file count detail', () => {
@@ -69,8 +80,8 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /settings\/editor-icons\/warp\.png/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /settings\/editor-icons\/xcode\.svg/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /settings\/editor-icons\/finder\.png/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /useProjectGitPreferredEditor/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /const preferredEditor = useProjectGitPreferredEditor\(\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /useProjectGitPreferredEditorPreference/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /const \{ preferredEditor, setPreferredEditor \} = useProjectGitPreferredEditorPreference\(\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /className="flex h-8 w-full items-center gap-2\.5 rounded-md/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /className="relative flex h-7 shrink-0 items-stretch/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="File options"/)
@@ -80,13 +91,19 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /navigator\.clipboard\.writeText\(filePath\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /navigator\.clipboard\.writeText\(response\.content\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /overflow: wordWrap \? 'wrap' as const : 'scroll' as const/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="Open file"/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label=\{`Open in \$\{preferredEditorLabel\}`\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<span>Open in \{preferredEditorLabel\}<\/span>/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /openFileWithApp\(preferredEditor\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /<FileViewerExternalAppIcon app=\{preferredEditor\} \/>/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="Choose app"/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /setPreferredEditor\(option\.id\)/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /openFileWithApp\(option\.id\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\.\.\.\(app \? \{ app \} : \{\}\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /Open in folder/)
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Refresh file"/)
+  assert.match(FILE_TREE_SOURCE, /className="relative z-10 shrink-0 px-2\.5 py-2"/)
+  assert.match(FILE_TREE_SOURCE, /group\/clear[^"\n]*z-20[^"\n]*text-neutral-500/)
+  assert.match(FILE_TREE_SOURCE, /top-\[calc\(100%\+7px\)\] z-50/)
 })
 
 test('file viewer sends supported rich files through bounded tokenized streams', () => {
@@ -117,6 +134,8 @@ test('file viewer sends supported rich files through bounded tokenized streams',
   )
   assert.match(FILE_VIEWER_PANEL_SOURCE, /isTextFileResponse\(response\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\{textResponse \? \([\s\S]*?Copy file contents/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /Loading file/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /const \[loading, setLoading\]/)
 })
 
 test('file preview scheme receives all privileges in the shared pre-ready registration', () => {
@@ -127,4 +146,34 @@ test('file preview scheme receives all privileges in the shared pre-ready regist
   assert.match(REGISTER_SCHEME_SOURCE, /stream: true/)
   assert.doesNotMatch(FILE_PREVIEW_PROTOCOL_SOURCE, /registerSchemesAsPrivileged/)
   assert.match(FILE_PREVIEW_PROTOCOL_SOURCE, /browserSession\.protocol\.handle/)
+})
+
+test('file editing uses Pierre edit sessions and an explicitly scoped write bridge', () => {
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /from '@pierre\/diffs\/edit'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<EditProvider createEditor=\{createFileEditor\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /edit=\{editing\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onEditComplete=\{rejectFileEdit\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedLines=\{editing \? undefined : selectedLines\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /if \(!allowFileNavigation\(\)\) return/)
+  assert.match(EDITING_SOURCE, /window.addEventListener\('beforeunload'/)
+  assert.match(EDITING_SOURCE, /expectedRevision: session.original.revision/)
+  assert.match(EDITING_SOURCE, /!file.truncated && file.revision/)
+  assert.match(MAIN_SOURCE, /writeBrowserShellTextFile\(request\)/)
+  const capabilities = JSON.parse(readFileSync(join(process.cwd(), 'src/shared/radius-core-surfaces/capabilities.json'), 'utf8'))
+  assert.ok(capabilities.surfaces.files.requestPaths.includes('fs.write'))
+  assert.ok(!capabilities.apiPathGroups.request.fs.includes('fs.write'))
+})
+
+test('file editing actions live below the scrollable content without an edit-mode toggle', () => {
+  const header = FILE_VIEWER_PANEL_SOURCE.slice(FILE_VIEWER_PANEL_SOURCE.indexOf('<header'), FILE_VIEWER_PANEL_SOURCE.indexOf('</header>'))
+  assert.doesNotMatch(header, /editing\.(discard|save|startEditing)/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Edit file"|editor\.focus\(/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<main className="[^"]*flex-1[^"]*overflow-hidden/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<\/main>\s*\{textResponse \? \(\s*<FileViewerEditBar/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onDiscard=\{editing\.discard\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onSave=\{editing\.save\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onDiscardCancelled: restoreEditorFocus/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /focusRef=\{codeRef\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /editorRef\.current\?\.focus\(\{ preventScroll: true \}\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onAttach: \(editor: Editor<'file'>\) => \{ editorRef\.current = editor \}/)
 })

@@ -357,10 +357,8 @@ test('chat page resets synchronously and acks before native promotion', () => {
     'const handleWarmNewtabAdoptCommit = React.useCallback',
     'warmNewtabAdoptHandlersRef.current = {',
   )
-  // Post-activation: re-announce ready so the freshly installed chat bridge
-  // delivers identity + start snapshot, and take real editor focus.
   assert.match(commit, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
-  assert.match(commit, /focusChatInput\(\)/)
+  assert.doesNotMatch(commit, /focusChatInput\(\)/)
   // Bounded retry stops once a snapshot arrived.
   assert.match(commit, /snapshotForWarmAdoptRef\.current/)
 

@@ -195,10 +195,12 @@ export function registerOmnibarOverlayHandlers(): void {
       }))
       const sourceWindowId = sourceWindow.id
       const surfaceToken = `omnibar:${request.promptId}`
+      let restorePageFocus = true
       enterNativeBrowserSurface(sourceWindowId, {
         kind: 'omnibar',
         token: surfaceToken,
         close: () => {
+          restorePageFocus = false
           bridge.hideOmnibarOverlay(request.promptId)
         },
       })
@@ -221,7 +223,7 @@ export function registerOmnibarOverlayHandlers(): void {
             }
           },
         )
-        return response
+        return restorePageFocus ? response : { ...response, restorePageFocus: false }
       } finally {
         presentationController.cancel(request.promptId)
         leaveNativeBrowserSurface(sourceWindowId, 'omnibar', surfaceToken, 'completed')

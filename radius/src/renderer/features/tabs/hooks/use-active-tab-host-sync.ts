@@ -5,7 +5,12 @@ import {
   type BrowserShellHostBrowserTab,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
-import { getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
+import {
+  ensureFaviconDataUri,
+  getCachedFaviconDataUri,
+  getFaviconCacheSnapshot,
+  subscribeFaviconCache,
+} from '@renderer/shared/lib/favicon-cache'
 import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
@@ -18,9 +23,14 @@ export function browserHostTabFromBrowserTab(tab: BrowserTab): BrowserShellHostB
   const rawFavicon = tab.favicons[0]
   return {
     tabId: tab.tabId,
+    browserTabId: tab.browserTabId,
+    rendererWebContentsId: tab.rendererWebContentsId,
     title: getBrowserTabChromeTitle(tab),
     url: tab.url,
-    favicon: rawFavicon ? getCachedFaviconDataUri(rawFavicon) : undefined,
+    // Chat pages run in their own renderer and cannot resolve a remote favicon
+    // through this tab's WebContents source. Publish only the same render-ready
+    // data URI that the tab chrome consumes.
+    favicon: getCachedFaviconDataUri(rawFavicon),
     active: tab.active,
   }
 }
@@ -29,7 +39,12 @@ export function useActiveTabHostSync(
   tabs: BrowserTab[],
   activeTab: BrowserTab | null,
   activeBrowserViewContext: BrowserShellBrowserViewContext | null,
-) {
+): BrowserShellHostBrowserTab[] {
+  const faviconCacheSnapshot = React.useSyncExternalStore(
+    subscribeFaviconCache,
+    getFaviconCacheSnapshot,
+    getFaviconCacheSnapshot,
+  )
   const currentProfile = useCurrentProfile()
   const {
     removeBrowserTab,
@@ -52,9 +67,19 @@ export function useActiveTabHostSync(
     () => getBrowserShellWindowTitle(activeTab),
     [activeTab],
   )
+  React.useEffect(() => {
+    for (const tab of tabs) {
+      void ensureFaviconDataUri(tab.favicons[0])
+    }
+  }, [tabs])
   const hostTabs = React.useMemo(
-    () => tabs.map(browserHostTabFromBrowserTab),
-    [tabs],
+    () => {
+      // Re-read cached favicon data whenever asynchronous Chromium favicon
+      // resolution advances, even when the tab array identity is unchanged.
+      void faviconCacheSnapshot
+      return tabs.map(browserHostTabFromBrowserTab)
+    },
+    [faviconCacheSnapshot, tabs],
   )
   const activeTabContext = React.useMemo(
     () => activeTabId !== null
@@ -98,4 +123,6 @@ export function useActiveTabHostSync(
     if (!activeTabContext) return
     setActiveBrowserTabContext(activeTabContext)
   }, [activeTabContext, setActiveBrowserTabContext])
+
+  return hostTabs
 }

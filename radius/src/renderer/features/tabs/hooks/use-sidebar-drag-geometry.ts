@@ -832,6 +832,14 @@ export function useSidebarDragGeometry({
     recordSidebarDragPerformanceCounter('domRectReads')
     const stripRect = strip.getBoundingClientRect()
     const tabBarRect = getScreenRect(stripRect)
+    if (strip.closest('.tabs-sidebar')?.getAttribute('data-collapsed') === 'true') {
+      window.browserShell.publishTearOutTargetBarLayout({
+        tabBarRect: { ...tabBarRect, width: 0 },
+        slots: [],
+        orientation: 'vertical',
+      })
+      return
+    }
     // Entry-aligned publish: one slot per visual row (a split row is one
     // entry carrying every leaf tabId), so main's midpoint hit-test yields
     // entry indexes and consumers can convert them to tab-strip indexes
@@ -937,6 +945,17 @@ export function useSidebarDragGeometry({
     schedulePublishedLayout()
     const ro = new ResizeObserver(schedulePublishedLayout)
     ro.observe(strip)
+    const sidebar = strip.closest('.tabs-sidebar')
+    const visibilityObserver = new MutationObserver(() => {
+      if (sidebar?.getAttribute('data-collapsed') === 'true') {
+        if (publishTimerId !== null) window.clearTimeout(publishTimerId)
+        publishTimerId = null
+        publishLayoutNow()
+      } else {
+        schedulePublishedLayout()
+      }
+    })
+    if (sidebar) visibilityObserver.observe(sidebar, { attributes: true, attributeFilter: ['data-collapsed'] })
     const scrollParent = strip.parentElement
     scrollParent?.addEventListener('scroll', schedulePublishedLayout, { passive: true })
     // The pinned groups section CSS-transitions its flow size (height/margin)
@@ -963,6 +982,7 @@ export function useSidebarDragGeometry({
     }, 200)
     return () => {
       ro.disconnect()
+      visibilityObserver.disconnect()
       scrollParent?.removeEventListener('scroll', schedulePublishedLayout)
       scrollParent?.removeEventListener('transitionend', handleSectionFlowTransitionSettled)
       scrollParent?.removeEventListener('transitioncancel', handleSectionFlowTransitionSettled)

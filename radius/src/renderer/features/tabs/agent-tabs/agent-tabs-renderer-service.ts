@@ -121,6 +121,7 @@ function materializedTabFromWebContents(
     url: live.url || tab.url,
     title: live.title || tab.title,
     materialized: true,
+    frozen: false,
     discarded: false,
   }
 }
@@ -277,6 +278,15 @@ export class AgentTabsRendererService {
             error: 'Agent Tabs could not materialize the requested background tab without focusing it.',
           }
         }
+        // Restored on-demand tabs can remain frozen after their holder is
+        // materialized. Claiming is an explicit demand signal: thaw this exact
+        // page so its deferred navigation and CDP target can run, without
+        // switching or focusing the tab.
+        const materialized = wc as WebContentsHandle & {
+          frozen?: boolean
+          setFrozen?: (frozen: boolean) => boolean
+        }
+        if (materialized.frozen === true) materialized.setFrozen?.(false)
         const materializedTab = materializedTabFromWebContents(tab, wc, current)
         const existing = this.ownership.get(tab.tabId)
         if (!existing) {

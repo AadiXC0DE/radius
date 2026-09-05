@@ -91,7 +91,23 @@ test('browser-shell attachment helper dedupes clipboard file and item mirrors', 
 
 test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'part.obj', { type: 'model/obj' })), false)
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
+})
+
+test('browser-shell attachment helper accepts STL files with missing or inconsistent MIME types', () => {
+  assert.ok(ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES.split(',').includes('.stl'))
+  for (const type of ['', 'application/octet-stream', 'model/stl', 'application/sla', 'text/plain']) {
+    for (const name of ['part.stl', 'part.STL']) {
+      const file = new File(['solid part\nendsolid part'], name, { type })
+      assert.equal(isSupportedAttachmentFile(file), true)
+      assert.equal(createImageAttachmentMetadata(file).attachmentKind, 'model')
+      assert.deepEqual(getSupportedImageFilesFromDataTransfer({
+        files: [file],
+        items: [],
+      } as unknown as DataTransfer), [file])
+    }
+  }
 })
 
 test('browser-shell attachment helper accepts common screen recording formats', () => {
@@ -363,7 +379,7 @@ test('typed chat sends are not disabled by image attachment cache state', async 
   assert.doesNotMatch(attachmentSource, /await storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
   assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
   assert.match(chatSurfaceSource, /sendDisabled: false/)
-  assert.match(newtabSource, /disabled=\{!hasTyped\}/)
+  assert.match(newtabSource, /disabled=\{!hasTyped \|\| isWorktreeUnavailable\}/)
   assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
 })
 

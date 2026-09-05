@@ -2,7 +2,7 @@ type ShortcutDebugDetail = Record<string, unknown>
 
 const SHORTCUT_DEBUG_URL = process.env.RADIUS_SHORTCUT_DEBUG_URL?.trim() || ''
 const SHORTCUT_DEBUG_ENABLED = process.env.RADIUS_SHORTCUT_DEBUG === '1' || SHORTCUT_DEBUG_URL.length > 0
-const DEBUG_SHORTCUT_IDS = new Set(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out'])
+const DEBUG_SHORTCUT_IDS = new Set(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out', 'sidebar.toggle'])
 
 export function shouldLogShortcutDebug(id?: string | null): boolean {
   if (!SHORTCUT_DEBUG_ENABLED) return false

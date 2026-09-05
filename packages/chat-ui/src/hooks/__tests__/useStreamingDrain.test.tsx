@@ -17,12 +17,12 @@ function StreamingDrainProbe({
   text: string
   isFinal: boolean
 }) {
-  const { displayText } = useStreamingDrain({
+  const { displayText, settledVersion } = useStreamingDrain({
     text,
     isFinal,
     segmentKey: 'test-segment',
   })
-  return <div>{displayText}</div>
+  return <div data-settled-version={settledVersion}>{displayText}</div>
 }
 
 describe('useStreamingDrain', () => {
@@ -73,5 +73,66 @@ describe('useStreamingDrain', () => {
 
     expect(container.textContent).toBe('Live stream text')
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('settles text that arrived while the document was hidden instead of replaying it', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text="Calls one and two" isFinal={false} />)
+    })
+    expect(container.textContent).toBe('Calls one and two')
+
+    // Tab hidden: no animation frames run, but the source keeps growing and
+    // the model finishes the paragraph.
+    await act(async () => setVisibility('hidden'))
+    await act(async () => {
+      root.render(
+        <StreamingDrainProbe
+          text="Calls one and two are complete, each as its own foreground Bash invocation."
+          isFinal
+        />,
+      )
+    })
+    expect(container.textContent).toBe('Calls one and two')
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('0')
+
+    // Tab shown again: a finished paragraph is settled content, show it at once
+    // and tell consumers so they can skip the per-token fade for it.
+    await act(async () => setVisibility('visible'))
+    expect(container.textContent).toBe(
+      'Calls one and two are complete, each as its own foreground Bash invocation.',
+    )
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+
+    // Becoming visible with nothing pending is a no-op.
+    await act(async () => setVisibility('visible'))
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+  })
+
+  it('settles the full backlog for a segment that is still streaming on return', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const head = 'Sailors wanted something else entirely. '
+    const backlog = 'x'.repeat(400)
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head} isFinal={false} />)
+    })
+    await act(async () => setVisibility('hidden'))
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head + backlog} isFinal={false} />)
+    })
+    expect(container.textContent).toBe(head)
+
+    await act(async () => setVisibility('visible'))
+    expect(container.textContent).toBe(head + backlog)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+    expect(requestAnimationFrameSpy).toHaveBeenCalled()
   })
 })

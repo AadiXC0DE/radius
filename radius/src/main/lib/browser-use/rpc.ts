@@ -111,6 +111,7 @@ export async function browserHarnessRpcRequest(
   method: string,
   input: unknown,
   context: Record<string, unknown> | null,
+  timeoutMs?: number,
 ): Promise<unknown> {
   return callBrowserHarnessRpc(
     endpoint,
@@ -120,7 +121,7 @@ export async function browserHarnessRpcRequest(
       method,
       params: { input, context },
     },
-    SLOW_RPC_METHOD_TIMEOUTS[method] ?? DEFAULT_RPC_TIMEOUT_MS,
+    timeoutMs ?? SLOW_RPC_METHOD_TIMEOUTS[method] ?? DEFAULT_RPC_TIMEOUT_MS,
   )
 }
 

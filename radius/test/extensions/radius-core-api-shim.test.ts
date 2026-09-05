@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import type { ChatApplicationIconRequest } from '../../src/shared/chat/application-icons'
 import { installRadiusCoreSurfaceBrowserShellShim } from '../../src/renderer/features/radius-core-surfaces/browser-shell-shim'
 import { createMockCorona } from '../../src/renderer/features/radius-core-surfaces/corona-mock'
 import {
@@ -107,6 +108,12 @@ function postedOnChannel(page: FakeContentViewPage, channel: string): Array<{ ch
 
 function waitForMicrotasks(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
+}
+
+function installedApplicationIconResolver(): (request: ChatApplicationIconRequest) => Promise<string | null> {
+  const resolveIcon = installedShimWindow().browserShell?.resolveChatApplicationIcon
+  assert.equal(typeof resolveIcon, 'function')
+  return resolveIcon as (request: ChatApplicationIconRequest) => Promise<string | null>
 }
 
 async function findApiRequest(
@@ -268,6 +275,30 @@ test('Corona runtime live state is backed by host surface snapshots', async () =
   }
 })
 
+test('Corona shim exposes settings updates through browserShell', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const browserShell = installedShimWindow().browserShell as {
+      updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
+    }
+
+    const updatePromise = browserShell.updateSettingsPreferences({ preferredEditor: 'vscode' })
+    const request = await findApiRequest(page, 'settings.updatePreferences')
+    assert.deepEqual(request.args, [{ preferredEditor: 'vscode' }])
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, {
+      requestId: request.requestId,
+      success: true,
+      result: { preferredEditor: 'vscode' },
+    })
+
+    assert.deepEqual(await updatePromise, { preferredEditor: 'vscode' })
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('Corona credentials exposes suggestion, choice, and fill requests without password material', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
@@ -380,6 +411,76 @@ test('Corona agent exposes chat commands and host snapshots over private bridge 
       session: { isStreaming: true, faviconStatus: 'streaming', errorMessage: null, messageCount: 0, messages: [] },
     })
     assert.equal(snapshots.length, 1)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('chat application icons use the ContentView request bridge after host readiness', async () => {
+  const page = createFakeContentViewPage({ autoReady: false })
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const resolveIcon = installedApplicationIconResolver()
+    const app = { applicationId: 'com.apple.Preview', applicationName: 'Preview' }
+    const iconPromise = resolveIcon(app)
+    assert.equal(postedOnChannel(page, RADIUS_CORE_API_REQUEST_CHANNEL).length, 0)
+
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    const request = await findApiRequest(page, 'agent.resolveApplicationIcon')
+    assert.deepEqual(request.args, [app])
+    const icon = 'data:image/png;base64,cHJldmlldw=='
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, {
+      requestId: request.requestId,
+      success: true,
+      result: icon,
+    })
+    assert.equal(await iconPromise, icon)
+    assert.equal((installedChromeCorona().agent as Record<string, unknown>).resolveApplicationIcon, resolveIcon)
+  } finally {
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    restoreWindow()
+  }
+})
+
+test('chat application icon bridge preserves missing icons and reports lookup failures', async () => {
+  for (const response of [
+    { success: true, result: null },
+    { success: false, error: 'Icon lookup failed', errorCode: 'REQUEST_FAILED' },
+  ]) {
+    const page = createFakeContentViewPage()
+    const restoreWindow = installFakeWindow(page)
+    try {
+      installRadiusCoreSurfaceBrowserShellShim()
+      const iconPromise = installedApplicationIconResolver()({ applicationName: 'Missing app' })
+      const request = await findApiRequest(page, 'agent.resolveApplicationIcon')
+      page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, { requestId: request.requestId, ...response })
+      if (response.success) {
+        assert.equal(await iconPromise, null)
+      } else {
+        await assert.rejects(iconPromise, (error) => CoronaApiError.is(error, 'REQUEST_FAILED'))
+      }
+    } finally {
+      restoreWindow()
+    }
+  }
+})
+
+test('chat application icon shim preserves an existing preload resolver', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    const requests: ChatApplicationIconRequest[] = []
+    const directResolver = async (request: ChatApplicationIconRequest) => {
+      requests.push(request)
+      return 'data:image/png;base64,ZGlyZWN0'
+    }
+    installedShimWindow().browserShell = { resolveChatApplicationIcon: directResolver }
+    installRadiusCoreSurfaceBrowserShellShim()
+    assert.equal(installedApplicationIconResolver(), directResolver)
+    assert.equal(await installedApplicationIconResolver()({ applicationName: 'Preview' }), 'data:image/png;base64,ZGlyZWN0')
+    assert.deepEqual(requests, [{ applicationName: 'Preview' }])
+    assert.equal(postedOnChannel(page, RADIUS_CORE_API_REQUEST_CHANNEL).length, 0)
   } finally {
     restoreWindow()
   }

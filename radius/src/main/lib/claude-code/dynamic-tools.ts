@@ -6,6 +6,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import { browserHarnessToolResult, toolText } from '@main/lib/browser-use/redaction.ts'
+import { browserPresentationDetails } from '@main/lib/browser-use/presentation-details.ts'
 import {
   createBrowserHarnessToolDefinitions,
   createFigmaBrowserToolDefinitions,
@@ -24,9 +25,24 @@ type McpToolContent =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string }
 
+/**
+ * Structured outcome of one Claude browser tool call, delivered out of band.
+ * The SDK forwards only the model-visible `content` of an MCP result to the
+ * transcript stream (and replaces large outputs with a pointer to a persisted
+ * file), so the tab identity the transcript needs for titles and favicons
+ * would otherwise be lost. `args` are the raw arguments Claude sent, matching
+ * the `tool_use` block the normalizer captured.
+ */
+export interface ClaudeCodeBrowserToolResultMetadata {
+  toolName: string
+  args: Record<string, unknown>
+  details?: unknown
+}
+
 type McpCallToolResult = {
   content: McpToolContent[]
   isError?: boolean
+  structuredContent?: Record<string, unknown>
 }
 
 function executeBrowserHarnessToolWithContext(
@@ -138,9 +154,25 @@ function mcpContentFromToolResult(result: ToolResult): McpToolContent[] {
   return items
 }
 
+/**
+ * Never attach `structuredContent` here. When an MCP result carries it, Claude
+ * Code shows the model that structured payload instead of the text content, so
+ * a browser_run cell's return value, observation text, and error details all
+ * vanished from the model's view (the "workbench isn't echoing return values"
+ * symptom). The transcript gets the compact tab identity out of band through
+ * `onResult` -> `recordBrowserToolResult` instead.
+ */
+export function claudeMcpCallToolResultFromToolResult(result: ToolResult): McpCallToolResult {
+  return {
+    isError: result.isError === true,
+    content: mcpContentFromToolResult(result),
+  }
+}
+
 function toSdkTool(
   definition: ToolDefinition,
   getPlanMode: () => boolean,
+  onResult?: (metadata: ClaudeCodeBrowserToolResultMetadata) => void,
 ): SdkMcpToolDefinition {
   const description = [
     definition.description,
@@ -160,10 +192,12 @@ function toSdkTool(
     try {
       const preparedArgs = definition.prepareArguments(args ?? {})
       const result = await definition.execute(`claude-tool-${Date.now()}`, preparedArgs)
-      return {
-        isError: result.isError === true,
-        content: mcpContentFromToolResult(result),
-      }
+      onResult?.({
+        toolName: definition.name,
+        args: isRecord(args) ? args : {},
+        details: browserPresentationDetails(result.details),
+      })
+      return claudeMcpCallToolResultFromToolResult(result)
     } catch (error) {
       return {
         isError: true,
@@ -188,10 +222,11 @@ function toSdkTool(
 export async function createClaudeCodeBrowserMcpServer(args: {
   definitions: readonly ToolDefinition[]
   getPlanMode: () => boolean
+  onResult?: (metadata: ClaudeCodeBrowserToolResultMetadata) => void
 }): Promise<McpSdkServerConfigWithInstance> {
   const { createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk')
   return createSdkMcpServer({
     name: CLAUDE_CODE_BROWSER_MCP_SERVER,
-    tools: args.definitions.map((definition) => toSdkTool(definition, args.getPlanMode)),
+    tools: args.definitions.map((definition) => toSdkTool(definition, args.getPlanMode, args.onResult)),
   })
 }

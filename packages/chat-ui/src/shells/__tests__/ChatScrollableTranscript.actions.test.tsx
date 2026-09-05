@@ -1164,6 +1164,77 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(renderAgentItemSpy.mock.calls[0][0].key).toBe('run-3-assistant')
   })
 
+  it('restores suspended streaming rows without replaying fades, including unseen background arrivals', async () => {
+    vi.useFakeTimers()
+    const entries = [userEntry('user-1', 0, Date.UTC(2026, 8, 4, 15, 17))]
+    const item = (segmentId: string): AgentEventItem => ({
+      kind: 'assistant', key: segmentId, segmentId, runId: 'live-run', text: segmentId, isFinal: false,
+    })
+    const existing = item('Already visible')
+    const hidden = item('Received while hidden')
+    const fresh = item('New foreground text')
+    const render = (visible: boolean, items: AgentEventItem[]) => (
+      <ChatScrollableTranscript
+        userMessageEntries={entries}
+        agentRunEntries={[{ key: 'live-run', runId: 'live-run', turnIndex: 0, items }]}
+        renderUserMessage={(entry) => <div>{entry.text}</div>}
+        renderAgentItem={renderAgentItem}
+        isStreaming={visible}
+        visualStyle="inline-start"
+        suspendAgentContent={visible ? undefined : { placeholderMinHeight: '9rem' }}
+      />
+    )
+
+    await act(async () => root.render(render(true, [existing])))
+    expect(container.textContent).toContain('Already visible')
+    expect(container.querySelector('.agent-item-fade-in')).toBeNull()
+    await act(async () => root.render(render(false, [existing])))
+    expect(container.querySelector('[data-chat-suspended-agent-content="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-agent-event-kind]')).toBeNull()
+    await act(async () => root.render(render(false, [existing, hidden])))
+    expect(container.textContent).not.toContain('Received while hidden')
+    await act(async () => root.render(render(true, [existing, hidden])))
+    expect(container.textContent).toContain('Already visible')
+    expect(container.textContent).toContain('Received while hidden')
+    expect(container.querySelector('.agent-item-fade-in')).toBeNull()
+    await act(async () => root.render(render(true, [existing, hidden, fresh])))
+    const animations = container.querySelectorAll('.agent-item-fade-in')
+    expect(animations).toHaveLength(1)
+    expect(animations[0]?.textContent).toBe('New foreground text')
+  })
+
+  it('settles every projected row of an interleaved group received while suspended', async () => {
+    const entries = [userEntry('user-1', 0, Date.UTC(2026, 8, 4, 15, 17))]
+    const run: AgentRunEntry = {
+      key: 'mixed', runId: 'mixed', turnIndex: 0,
+      items: [{
+        kind: 'interleaved-explore', key: 'mixed-group', runId: 'mixed', isActive: true,
+        items: [
+          { kind: 'tool', key: 'first-tool', callId: 'first-call', runId: 'mixed', label: 'First command', status: 'completed' },
+          { kind: 'tool', key: 'second-tool', callId: 'second-call', runId: 'mixed', label: 'Second command', status: 'streaming' },
+          { kind: 'thinking-segment', key: 'reasoning', text: 'Existing reasoning' },
+        ],
+      }],
+    }
+    const render = (visible: boolean) => (
+      <ChatScrollableTranscript
+        userMessageEntries={entries}
+        agentRunEntries={[run]}
+        renderUserMessage={(entry) => <div>{entry.text}</div>}
+        renderAgentItem={(item) => <div>{item.kind === 'thinking' ? item.text : item.key}</div>}
+        isStreaming={visible}
+        visualStyle="inline-start"
+        suspendAgentContent={visible ? undefined : { placeholderMinHeight: '9rem' }}
+      />
+    )
+    await act(async () => root.render(render(false)))
+    expect(container.querySelector('[data-agent-event-kind]')).toBeNull()
+    await act(async () => root.render(render(true)))
+    expect(container.querySelectorAll('[data-agent-event-kind]')).toHaveLength(2)
+    expect(container.textContent).toContain('Existing reasoning')
+    expect(container.querySelector('.agent-item-fade-in')).toBeNull()
+  })
+
   it('can suspend agent bodies while keeping recent background turn structure mounted', async () => {
     const renderAgentItemSpy = vi.fn(renderAgentItem)
 
@@ -1665,6 +1736,111 @@ describe('ChatScrollableTranscript assistant actions', () => {
       expect(row.style.height).toBe('350px')
     } finally {
       globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it.each([
+    { transition: 'manual collapse', collapsedHeight: 200, initiallyActive: false },
+    { transition: 'unchanged measurement', collapsedHeight: 500, initiallyActive: false },
+    { transition: 'turn completion', collapsedHeight: 200, initiallyActive: true },
+  ])('keeps the authoritative height after $transition and scroll settlement', async ({ collapsedHeight, initiallyActive }) => {
+    vi.useFakeTimers()
+    const originalResizeObserver = globalThis.ResizeObserver
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>()
+    class ControlledResizeObserver implements ResizeObserver {
+      private observedElements = new Set<Element>()
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        this.observedElements.add(element)
+        resizeCallbacks.set(element, this.callback)
+      }
+      unobserve(element: Element) {
+        this.observedElements.delete(element)
+        resizeCallbacks.delete(element)
+      }
+      disconnect() {
+        for (const element of this.observedElements) resizeCallbacks.delete(element)
+        this.observedElements.clear()
+      }
+    }
+    globalThis.ResizeObserver = ControlledResizeObserver
+
+    try {
+      const userMessageEntries = [userEntry('user-0', 0, Date.UTC(2026, 5, 11, 18, 20))]
+      const agentRunEntries = [steeringBoundaryRun('run-0', 0)]
+      const renderTranscript = (isStreaming: boolean) => root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={userMessageEntries}
+          agentRunEntries={agentRunEntries}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          virtualizeTurnGroups={{}}
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+      await act(async () => { renderTranscript(initiallyActive) })
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      const row = container.querySelector<HTMLElement>('[data-chat-virtual-row="true"]')
+      const measurement = row?.querySelector<HTMLElement>('[data-chat-virtual-row-measurement="true"]')
+      const disclosureButton = row?.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')
+      if (!scrollContainer || !row || !measurement || (!initiallyActive && !disclosureButton)) {
+        throw new Error('Expected virtual transcript disclosure elements')
+      }
+      const reportHeight = (height: number) => {
+        Object.defineProperty(measurement, 'offsetHeight', { configurable: true, value: height })
+        resizeCallbacks.get(measurement)?.(
+          [testResizeObserverEntry(measurement, height)],
+          {} as ResizeObserver,
+        )
+      }
+
+      if (!initiallyActive) {
+        await act(async () => { disclosureButton?.click() })
+      }
+      await act(async () => { reportHeight(500) })
+      await act(async () => { vi.advanceTimersByTime(700) })
+      expect(row.style.height).toBe('500px')
+
+      await act(async () => {
+        scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
+        reportHeight(900)
+      })
+      expect(row.style.height).toBe('500px')
+
+      if (initiallyActive) {
+        let frames: FrameRequestCallback[] = []
+        const frameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+          frames.push(callback)
+          return frames.length
+        })
+        try {
+          await act(async () => { renderTranscript(false) })
+          for (let frameIndex = 0; frameIndex < 2; frameIndex += 1) {
+            await act(async () => {
+              const currentFrames = frames
+              frames = []
+              currentFrames.forEach((callback) => callback(frameIndex * 16))
+            })
+          }
+        } finally {
+          frameSpy.mockRestore()
+        }
+      } else {
+        await act(async () => { disclosureButton?.click() })
+      }
+      await act(async () => { reportHeight(collapsedHeight) })
+      expect(row.querySelector('[data-streaming-style-part="worked-disclosure-button"]')?.getAttribute('aria-expanded')).toBe('false')
+      expect(row.style.height).toBe(`${collapsedHeight}px`)
+
+      await act(async () => { vi.advanceTimersByTime(140) })
+      expect(row.style.height).toBe(`${collapsedHeight}px`)
+      await act(async () => { vi.advanceTimersByTime(1_000) })
+      expect(row.style.height).toBe(`${collapsedHeight}px`)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+      vi.useRealTimers()
     }
   })
 

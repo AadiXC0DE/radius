@@ -1,7 +1,10 @@
 import * as React from 'react'
 import { flushSync } from 'react-dom'
 import { Virtualizer } from '@pierre/diffs'
-import { File as PierreFile, VirtualizerContext, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { Editor, type EditorFactory } from '@pierre/diffs/edit'
+import { EditProvider, File as PierreFile, VirtualizerContext, WorkerPoolContextProvider, type FileEditChangeHandler } from '@pierre/diffs/react'
+import { useFileViewerEditing } from '../use-file-viewer-editing'
+import { FileViewerEditBar } from './file-viewer-edit-bar'
 import DiffsWorkerUrl from '../../project-git/project-git-diffs-worker.ts?worker&url'
 import {
   ChevronDown,
@@ -19,7 +22,7 @@ import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { getFilePageFaviconDataUri } from '@renderer/features/tabs/lib/chat-page-favicon'
-import { useProjectGitPreferredEditor } from '@renderer/features/project-git/diff/hooks/use-project-git-preferred-editor'
+import { useProjectGitPreferredEditorPreference } from '@renderer/features/project-git/diff/hooks/use-project-git-preferred-editor'
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
@@ -28,7 +31,6 @@ import {
   type BrowserShellReadTextFileResponse,
 } from '@shared/files/contracts'
 import {
-  buildRadiusCoreFileViewerPageUrl,
   parseFileViewerPageUrl,
   type FileViewerPageUrlPayload,
 } from '@shared/internal-pages/urls'
@@ -39,6 +41,7 @@ import {
 import { ProjectGitDiffFileTree } from '@renderer/features/project-git/diff/components/project-git-diff-file-tree'
 import { DIFF_STYLE, DIFF_THEME } from '@renderer/features/project-git/diff/lib/project-git-diff-rendering'
 import type { FileEntry } from '@renderer/features/project-git/diff/lib/project-git-diff-panel-types'
+import { commitFileViewerNavigation, createFileViewerHistory } from '../lib/file-viewer-navigation'
 
 type FileViewerWindow = Window & {
   chrome?: {
@@ -125,6 +128,9 @@ const FILE_VIEWER_HIGHLIGHTER_OPTIONS = {
 // Must match --diffs-line-height in DIFF_STYLE; used to compute the target
 // scroll offset because virtualized target lines may not be in the DOM.
 const FILE_VIEWER_LINE_HEIGHT_PX = 22
+
+const createFileEditor: EditorFactory<undefined, undefined> = (type, options) => new Editor(type, options)
+const rejectFileEdit = () => 'reject' as const
 
 const FILE_VIEWER_CODE_CSS = /* css */ `
 [data-diffs-header] {
@@ -288,6 +294,10 @@ function getFileViewerOpenAppOptions(): Array<{ id: ProjectGitOpenFileExternalAp
       label: option.label,
     }]
   })
+}
+
+function getFileViewerOpenAppLabel(app: ProjectGitOpenFileExternalApp): string {
+  return PROJECT_GIT_OPEN_FILE_APP_OPTIONS.find((option) => option.id === app)?.label ?? 'app'
 }
 
 function normalizeReadResponse(value: unknown, path: string): BrowserShellReadTextFileResponse {
@@ -614,6 +624,8 @@ function useDismissableFileViewerPopover<T extends HTMLElement>({
   }, [onClose, open, rootRef])
 }
 
+type FileViewerCodeHandle = { focus: () => void }
+
 const FileViewerCode = React.memo(function FileViewerCode({
   cacheKey,
   content,
@@ -621,6 +633,9 @@ const FileViewerCode = React.memo(function FileViewerCode({
   targetLine,
   wordWrap,
   onRendered,
+  editing,
+  onEditChange,
+  focusRef,
 }: {
   cacheKey: string
   content: string
@@ -628,7 +643,14 @@ const FileViewerCode = React.memo(function FileViewerCode({
   targetLine: number | null
   wordWrap: boolean
   onRendered?: () => void
+  editing: boolean
+  onEditChange: FileEditChangeHandler<undefined, undefined>
+  focusRef: React.Ref<FileViewerCodeHandle>
 }) {
+  const editorRef = React.useRef<Editor<'file'> | null>(null)
+  React.useImperativeHandle(focusRef, () => ({
+    focus: () => editorRef.current?.focus({ preventScroll: true }),
+  }), [])
   const isDarkMode = useIsDarkMode()
   const onRenderedRef = useLatestRef(onRendered)
   const file = React.useMemo(() => ({
@@ -650,13 +672,21 @@ const FileViewerCode = React.memo(function FileViewerCode({
     () => (targetLine ? { start: targetLine, end: targetLine } : null),
     [targetLine],
   )
+  const editorOptions = React.useMemo(() => ({
+    ownsVerticalViewport: true,
+    onAttach: (editor: Editor<'file'>) => { editorRef.current = editor },
+  }), [])
 
   return (
     <PierreFile
       className="block w-full min-w-0"
       file={file}
+      edit={editing}
+      editorOptions={editorOptions}
+      onEditChange={onEditChange}
+      onEditComplete={rejectFileEdit}
       options={options}
-      selectedLines={selectedLines}
+      selectedLines={editing ? undefined : selectedLines}
       style={FILE_VIEWER_CODE_STYLE}
     />
   )
@@ -729,14 +759,16 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [response, setResponse] = React.useState<BrowserShellReadTextFileResponse | null>(null)
   const [fileListResponse, setFileListResponse] = React.useState<BrowserShellListWorkspaceFilesResponse | null>(null)
   const [, setFileListLoading] = React.useState(true)
-  const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
+  const [navigationWarning, setNavigationWarning] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
   const loadedFilePathRef = React.useRef<string | null>(null)
   const scrolledPayloadKeyRef = React.useRef<string | null>(null)
   const fileListRequestIdRef = React.useRef(0)
   const contentGridRef = React.useRef<HTMLDivElement | null>(null)
   const scrollerRef = React.useRef<HTMLDivElement | null>(null)
+  const codeRef = React.useRef<FileViewerCodeHandle | null>(null)
+  const navigationHistoryRef = React.useRef<ReturnType<typeof createFileViewerHistory> | null>(null)
   const [codeVirtualizer] = React.useState(() => new Virtualizer())
   const scrollerCallbackRef = React.useCallback((node: HTMLDivElement | null) => {
     scrollerRef.current = node
@@ -753,21 +785,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [openMenuOpen, setOpenMenuOpen] = React.useState(false)
   const moreMenuRootRef = React.useRef<HTMLDivElement | null>(null)
   const openMenuRootRef = React.useRef<HTMLDivElement | null>(null)
-  const preferredEditor = useProjectGitPreferredEditor()
-
-  React.useEffect(() => {
-    const handlePopState = () => {
-      const nextPayload = parseFileViewerPageUrl(window.location.href)
-      if (nextPayload) {
-        setActivePayload(nextPayload)
-        const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
-        setSelectedFileTreeScrollRequestKey(fileTreeScrollRequestKeyForPayload(nextPayload))
-        if (shouldOpenFileTree) setFileTreeOpen(true)
-      }
-    }
-    window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
-  }, [])
+  const { preferredEditor, setPreferredEditor } = useProjectGitPreferredEditorPreference()
 
   React.useEffect(() => {
     setFileViewerDocumentMetadata(filePath, targetLine)
@@ -776,7 +794,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const loadFile = React.useCallback(async () => {
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    setLoading(true)
     setError(null)
 
     try {
@@ -790,8 +807,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       loadedFilePathRef.current = filePath
       setResponse(null)
       setError(loadError instanceof Error ? loadError.message : String(loadError))
-    } finally {
-      if (requestIdRef.current === requestId) setLoading(false)
     }
   }, [filePath])
 
@@ -924,6 +939,41 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const fileCacheKey = textResponse
     ? `file-viewer:${textResponse.path}:${textResponse.mtimeMs ?? 'unknown'}:${textResponse.readBytes}`
     : null
+  const restoreEditorFocus = React.useCallback(() => codeRef.current?.focus(), [])
+  const editing = useFileViewerEditing({ file: textResponse, onSaved: setResponse, onDiscard: loadFile, onDiscardCancelled: restoreEditorFocus })
+  const allowFileNavigation = editing.allowNavigation
+  const copyDraft = editing.copyDraft
+
+  React.useEffect(() => {
+    try {
+      navigationHistoryRef.current = createFileViewerHistory(window.history, () => {
+        const navigation = (window as Window & { navigation?: { currentEntry?: { index: number } } }).navigation
+        const index = navigation?.currentEntry?.index
+        return index !== undefined && index >= 0 ? index : undefined
+      })
+    } catch (error) {
+      setNavigationWarning(error instanceof Error ? error.message : String(error))
+    }
+    return () => { navigationHistoryRef.current = null }
+  }, [])
+
+  React.useEffect(() => {
+    const handlePopState = () => {
+      const nextPayload = parseFileViewerPageUrl(window.location.href)
+      if (!nextPayload) return
+      const history = navigationHistoryRef.current
+      if (!history) return
+      const navigation = history.traverse(() => nextPayload.filePath === filePath || allowFileNavigation())
+      setNavigationWarning(navigation.error)
+      if (!navigation.accepted) return
+      setActivePayload(nextPayload)
+      const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
+      setSelectedFileTreeScrollRequestKey(fileTreeScrollRequestKeyForPayload(nextPayload))
+      if (shouldOpenFileTree) setFileTreeOpen(true)
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [allowFileNavigation, filePath])
 
   // Virtualized target lines may not exist in the DOM, so the scroll offset
   // is computed from the fixed line height instead of an element lookup.
@@ -989,18 +1039,32 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const selectFileFromTree = React.useCallback((fileKey: string) => {
     const selectedFile = fileTreeFiles.find((file) => file.key === fileKey)
     if (!selectedFile) return
+    if (navigationHistoryRef.current?.restoring) return
     setSelectedFileTreeScrollRequestKey(null)
     if (normalizeAbsolutePath(selectedFile.absolutePath) === normalizeAbsolutePath(filePath)) {
       scrollToTargetLine()
       return
     }
+    if (!allowFileNavigation()) return
     const nextPayload = {
       filePath: selectedFile.absolutePath,
       workspacePath: workspaceRootPath,
     }
-    window.history.pushState(null, '', buildRadiusCoreFileViewerPageUrl(nextPayload))
-    setActivePayload(nextPayload)
-  }, [filePath, fileTreeFiles, scrollToTargetLine, workspaceRootPath])
+    const navigation = commitFileViewerNavigation({
+      currentUrl: window.location.href,
+      history: navigationHistoryRef.current ?? window.history,
+      payload: nextPayload,
+      setPayload: setActivePayload,
+    })
+    setNavigationWarning(navigation.error)
+    if (navigation.error) {
+      console.warn('[file-viewer] selected file but failed to update browser history', {
+        error: navigation.error,
+        filePath: nextPayload.filePath,
+        url: navigation.url,
+      })
+    }
+  }, [allowFileNavigation, filePath, fileTreeFiles, scrollToTargetLine, workspaceRootPath])
 
   const openFileWithApp = React.useCallback((app?: ProjectGitOpenFileExternalApp) => {
     const projectPath = getProjectPathForFile(filePath, activePayload.workspacePath)
@@ -1017,6 +1081,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
 
   const copyFileContents = React.useCallback(() => {
     void (async () => {
+      if (await copyDraft()) return
       if (loadedFilePathRef.current === filePath && isTextFileResponse(response)) {
         await navigator.clipboard.writeText(response.content)
         return
@@ -1024,9 +1089,10 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       const nextResponse = await readTextFile(filePath)
       if (isTextFileResponse(nextResponse)) await navigator.clipboard.writeText(nextResponse.content)
     })()
-  }, [filePath, response])
+  }, [copyDraft, filePath, response])
 
   const openAppOptions = React.useMemo(() => getFileViewerOpenAppOptions(), [])
+  const preferredEditorLabel = getFileViewerOpenAppLabel(preferredEditor)
 
   const breadcrumbSegments = React.useMemo(
     () => getFileViewerBreadcrumbSegments(filePath, workspaceRootPath),
@@ -1111,11 +1177,11 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                   setOpenMenuOpen(false)
                   openFileWithApp(preferredEditor)
                 }}
-                aria-label="Open file"
-                title="Open file"
+                aria-label={`Open in ${preferredEditorLabel}`}
+                title={`Open in ${preferredEditorLabel}`}
               >
                 <FileViewerExternalAppIcon app={preferredEditor} />
-                <span>Open</span>
+                <span>Open in {preferredEditorLabel}</span>
               </button>
               <button
                 type="button"
@@ -1145,8 +1211,10 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                       key={option.id}
                       icon={<FileViewerExternalAppIcon app={option.id} />}
                       onSelect={() => {
-                        openFileWithApp(option.id)
                         setOpenMenuOpen(false)
+                        void setPreferredEditor(option.id).catch((error) => {
+                          console.warn('[file-viewer] failed to update preferred editor', error)
+                        })
                       }}
                     >
                       {option.label}
@@ -1181,6 +1249,15 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       </header>
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
+        {navigationWarning ? (
+          <div
+            data-file-viewer-navigation-warning=""
+            className="absolute left-3 right-3 top-3 z-40 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-sm dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+            role="status"
+          >
+            The file opened, but Radius could not add it to this tab&apos;s Back/Forward history.
+          </div>
+        ) : null}
         <div
           ref={contentGridRef}
           className={[
@@ -1192,9 +1269,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
           style={fileViewerContentGridStyle}
         >
           <div className="relative h-full min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
-            {loading && !responseBelongsToActiveFile ? (
-              <FileViewerStatusMessage title="Loading file" subtitle={filePath} />
-            ) : error ? (
+            {error ? (
               <FileViewerStatusMessage title="Unable to open file" subtitle={error} />
             ) : mediaResponse ? (
               <FileViewerMedia
@@ -1202,33 +1277,36 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                 response={mediaResponse}
               />
             ) : textResponse && fileCacheKey ? (
-              <div ref={scrollerCallbackRef} className={FILE_VIEWER_SCROLLER_CLASS_NAME} style={FILE_VIEWER_SCROLLER_STYLE}>
+              <div ref={scrollerCallbackRef} inert={editing.saving} className={FILE_VIEWER_SCROLLER_CLASS_NAME} style={FILE_VIEWER_SCROLLER_STYLE}>
                 <WorkerPoolContextProvider
                   poolOptions={FILE_VIEWER_WORKER_POOL_OPTIONS}
                   highlighterOptions={FILE_VIEWER_HIGHLIGHTER_OPTIONS}
                 >
                   <VirtualizerContext.Provider value={codeVirtualizer}>
-                    {/* Keyed by body identity so every loaded file gets a fresh
+                    <EditProvider createEditor={createFileEditor}>
+                      {/* Keyed by body identity so every loaded file gets a fresh
                         Pierre instance — mounted instances do not reliably
                         re-render to different contents (same pattern as
                         DiffFileSection). The name comes from the response, not
                         the active payload, so name/contents/cacheKey always
                         describe the same snapshot while the next file loads. */}
-                    <FileViewerCode
-                      key={fileCacheKey}
-                      cacheKey={fileCacheKey}
-                      content={textResponse.content}
-                      filePath={textResponse.path || filePath}
-                      targetLine={targetLine}
-                      wordWrap={wordWrapEnabled}
-                      onRendered={maybeAutoScrollToTargetLine}
-                    />
+                      <FileViewerCode
+                        key={fileCacheKey}
+                        cacheKey={fileCacheKey}
+                        content={textResponse.content}
+                        filePath={textResponse.path || filePath}
+                        targetLine={targetLine}
+                        wordWrap={wordWrapEnabled}
+                        onRendered={maybeAutoScrollToTargetLine}
+                        editing={editing.editing}
+                        onEditChange={editing.onEditChange}
+                        focusRef={codeRef}
+                      />
+                    </EditProvider>
                   </VirtualizerContext.Provider>
                 </WorkerPoolContextProvider>
               </div>
-            ) : (
-              <FileViewerStatusMessage title="No file selected" />
-            )}
+            ) : null}
           </div>
           {fileTreeOpen && canOpenFileTree ? (
             <ProjectGitDiffFileTree
@@ -1278,6 +1356,17 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
           ) : null}
         </div>
       </main>
+      {textResponse ? (
+        <FileViewerEditBar
+          canEdit={editing.canEdit}
+          dirty={editing.dirty}
+          saving={editing.saving}
+          saveError={editing.saveError}
+          recoveryPath={editing.recoveryPath}
+          onDiscard={editing.discard}
+          onSave={editing.save}
+        />
+      ) : null}
     </section>
   )
 }

@@ -339,6 +339,32 @@ test('renameGroup skips the native op for detached groups', () => {
   assert.equal(model.getLatest().groups[0]?.name, 'New Project')
 })
 
+test('worktree retry rebinds project metadata without replacing the native group or its tabs', () => {
+  const model = new TabWorkspaceModel()
+  let nativeMetadata: unknown
+  model.bindNativeCapabilities({
+    applyTransaction: (transaction) => {
+      nativeMetadata = transaction.operations[0]
+      return { acceptedRevision: 2, acceptedLayoutRevision: 1, snapshot: {}, createdTabs: {}, createdTabIds: {}, groupIds: {} } as never
+    },
+    resolveLiveNativeGroupId: () => 42,
+  })
+  model.foldWorkspaceChange({ groups: [group({
+    id: 'failed-group', name: 'Failed', nativeGroupId: 42, tabIds: [1, 2],
+    kind: 'project-chat', projectId: 'old-project', savedGroupId: 'old-saved', pinned: true,
+  })] })
+  model.renameGroup('failed-group', 'Project_3', { project: { projectId: 'new-project', workspaceKind: 'worktree' } })
+  const rebound = model.getLatest().groups[0]
+  assert.equal(rebound.id, 'failed-group')
+  assert.equal(rebound.nativeGroupId, 42)
+  assert.equal(rebound.projectId, 'new-project')
+  assert.equal(rebound.savedGroupId, undefined)
+  assert.deepEqual(rebound.tabIds, [1, 2])
+  assert.equal(rebound.pinned, true)
+  assert.match(JSON.stringify(nativeMetadata), /"projectId":"new-project"/)
+  assert.doesNotMatch(JSON.stringify(nativeMetadata), /old-saved/)
+})
+
 test('renameGroup aborts without a workspace-only rename when the native op fails', () => {
   const model = new TabWorkspaceModel()
   model.bindNativeCapabilities({

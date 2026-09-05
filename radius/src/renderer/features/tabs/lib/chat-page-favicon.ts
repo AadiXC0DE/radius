@@ -146,6 +146,18 @@ export function getProjectSettingsPageFaviconDataUri(theme?: BrowserTabFaviconTh
 // This is used by React chrome to mark legacy dark artwork that should be
 // inverted in dark contexts. Theme-specific white artwork intentionally does not
 // match here, because they are already the final rendered color.
+/**
+ * True for any favicon Radius paints for its own chrome: the internal-page
+ * logomark, the chat conversation/streaming/done indicators, the terminal and
+ * diffs pages, and the CLI-app marks. These belong only to internal tabs; a
+ * browser activity row targeting an external site must never render one.
+ */
+export function isRadiusChromeFavicon(favicon: string | null | undefined): boolean {
+  const normalizedFavicon = favicon?.trim()
+  if (!normalizedFavicon) return false
+  return RADIUS_CHROME_FAVICON_DATA_URIS.has(normalizedFavicon)
+}
+
 export function isRadiusInternalPageFavicon(favicon: string | null | undefined): boolean {
   const normalizedFavicon = favicon?.trim()
   return normalizedFavicon === RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI ||
@@ -309,3 +321,18 @@ export function getBrowserTabFaviconsForUrl(
 
   return normalizeFavicons(favicons, fallback)
 }
+
+const RADIUS_CHROME_FAVICON_DATA_URIS: ReadonlySet<string> = new Set([
+  RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI,
+  RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI,
+  CHAT_PAGE_STREAMING_FAVICON_DATA_URI,
+  CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI,
+  CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+  CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
+  CHAT_PAGE_DONE_FAVICON_DATA_URI,
+  CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI,
+  TERMINAL_PAGE_FAVICON_DATA_URI,
+  TERMINAL_PAGE_DARK_FAVICON_DATA_URI,
+  CLAUDE_CODE_TAB_FAVICON_DATA_URI,
+  DIFFS_PAGE_FAVICON_DATA_URI,
+])

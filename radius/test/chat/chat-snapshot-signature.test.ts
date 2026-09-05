@@ -198,6 +198,18 @@ test('tab title change and same-LENGTH navigation change the signature', () => {
   assert.notEqual(sig(base()), sig(sameLenUrl), 'same-length tab navigation must change the signature')
 })
 
+test('tab favicon-only change updates the signature', () => {
+  const changed = base()
+  ;(changed.context as any).openBrowserTabs[0].favicon = 'data:image/png;base64,site'
+  assert.notEqual(sig(base()), sig(changed), 'favicon-only update must change the signature')
+})
+
+test('tab native identity-only change updates the signature', () => {
+  const changed = base()
+  ;(changed.context as any).openBrowserTabs[0].browserTabId = 'native-2'
+  assert.notEqual(sig(base()), sig(changed), 'native browser identity update must change the signature')
+})
+
 test('two tabs cannot alias by shifting title/url across the join (length-prefixed)', () => {
   // ['ab'+''] vs ['a'+'b'] across two tabs must not collide.
   const a = base()

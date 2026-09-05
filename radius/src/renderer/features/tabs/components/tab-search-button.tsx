@@ -2,7 +2,10 @@ import * as React from 'react'
 import { ChevronDown } from 'lucide-react'
 
 import Tooltip from '@renderer/components/native-tooltip'
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type {
+  BrowserTab,
+  BrowserTabSelectionOptions,
+} from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import type { TabSearchPopoverPlacement } from '@shared/tab-search/contracts'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
@@ -20,7 +23,10 @@ interface TabSearchButtonProps {
   onRestoreRecentlyClosedEntry?: (
     target: { id: string; type?: BrowserShellRecentlyClosedEntryType },
   ) => void | Promise<unknown>
-  onSelectTab: (tabId: number) => void | Promise<void>
+  onSelectTab: (
+    tabId: number,
+    options?: BrowserTabSelectionOptions,
+  ) => void | Promise<void>
   /**
    * Where the native popover should appear relative to the chevron.
    *  - `'below'` (default) — used by the top-of-window tab bar.
@@ -130,7 +136,11 @@ export default function TabSearchButton({
       await applyTabSearchPopoverResponse(result, {
         addTab: addTabRef.current,
         restoreRecentlyClosedEntry: restoreRecentlyClosedEntryRef.current,
-        selectTab: onSelectTab,
+        // Tab search is chrome UI. Keep keyboard/pointer ownership in the
+        // chrome renderer when the native menu closes; focusing the selected
+        // guest here can leave its compositor view consuming mouse movement
+        // before the pointer re-enters the sidebar.
+        selectTab: (tabId) => onSelectTab(tabId, { focus: 'preserve' }),
       })
     } catch (error) {
       console.error('[browser-shell] tab-search popover failed', error)

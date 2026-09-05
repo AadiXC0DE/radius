@@ -13,6 +13,7 @@ import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
+import { textFileRevision, writeBrowserShellTextFile } from '@main/lib/files/write-text-file'
 import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -378,6 +379,7 @@ async function readBrowserShellTextFile(
     readBytes: buffer.byteLength,
     truncated: stats.size > buffer.byteLength,
     mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+    revision: stats.size === buffer.byteLength ? textFileRevision(buffer) : null,
   }
 }
 
@@ -686,14 +688,13 @@ import {
   PWA_GET_WINDOW_CONTEXT_CHANNEL,
   PWA_OPEN_APP_WINDOW_CHANNEL,
   type PwaConfirmInstallRequest,
-  type PwaConfirmInstallResponse,
   type PwaConfirmOpenAppWindowRequest,
-  type PwaConfirmOpenAppWindowResponse,
   type PwaOpenAppWindowRequest,
   type PwaOpenAppWindowResponse,
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import {
+  DIALOG_PLAYGROUND_URL,
   isNewtabUrl,
   isPrintPreviewUrl,
   NEWTAB_URL,
@@ -763,11 +764,14 @@ import {
   isDevNativeDownloadsPreviewVisible,
   showDevNativeDownloadsPreview,
 } from '@main/features/downloads/dev-native-downloads-preview'
+import { prepareDevFileViewerLabFixtures } from '@main/features/files/dev-file-viewer-lab'
 import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
+import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
+import { confirmInstallPwa, confirmOpenPwaAppWindow } from '@main/features/pwa/pwa-dialogs'
 import {
   registerChatHistoryHandlers,
   SqliteChatConversationIndexStore,
@@ -779,6 +783,7 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import {
   closeAllProjectGitChangeWatches,
@@ -788,7 +793,12 @@ import {
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
+import { browserShellWorktreeTabService, registerWorktreeTabGuards } from '@main/features/worktrees/worktree-tab-service'
 import { browserShellWorktreeSetupService } from '@main/features/worktrees/worktree-setup-service'
+import {
+  getWorktreeCreationDebugScenario,
+  setWorktreeCreationDebugScenario,
+} from '@main/features/worktrees/worktree-debug-state'
 import { setWorkspaceActivityOwners } from '@main/features/worktrees/workspace-activity-owners'
 import {
   reconcileInterruptedRadiusWorktreeDeletions,
@@ -941,6 +951,7 @@ import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
   BROWSER_SHELL_VIDEO_PREVIEW_MAX_BYTES,
   getBrowserShellFilePreviewMedia,
@@ -949,6 +960,8 @@ import {
   type BrowserShellWorkspaceFileEntry,
   type BrowserShellReadTextFileRequest,
   type BrowserShellReadTextFileResponse,
+  type BrowserShellWriteTextFileRequest,
+  type BrowserShellWriteTextFileResponse,
 } from '@shared/files/contracts'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
@@ -3541,6 +3554,29 @@ function populateNewUserEducationTabsFromDevMenu(): void {
   }
 }
 
+function openFileViewerLabFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+  if (!window) {
+    console.warn('[file-viewer-lab] no focused browser window')
+    return
+  }
+  try {
+    const fixtures = prepareDevFileViewerLabFixtures(app.getPath('userData'))
+    sendOpenUrlInTab(window, { url: fixtures.url })
+  } catch (error) {
+    console.warn('[file-viewer-lab] failed to prepare fixtures', error)
+  }
+}
+
+function openJavaScriptDialogPlaygroundFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+    ?? findHostBrowserShellWindow()
+    ?? createAndRegisterManagedWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  sendOpenUrlInTab(window, { url: DIALOG_PLAYGROUND_URL })
+}
+
 async function playStartupNativeNux(): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
@@ -3679,7 +3715,14 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      openJavaScriptDialogPlayground: openJavaScriptDialogPlaygroundFromDevMenu,
+      worktreeCreationDebugScenario: getWorktreeCreationDebugScenario(),
+      setWorktreeCreationDebugScenario: (scenario) => {
+        setWorktreeCreationDebugScenario(scenario)
+        refreshApplicationMenu()
+      },
       populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu,
+      openFileViewerLab: openFileViewerLabFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,
       replayNux: replayNuxFromDevMenu,
     },
@@ -5320,55 +5363,6 @@ function restoreRecentlyClosedWindowEntry(
   return { windowId: window.id }
 }
 
-async function confirmOpenPwaAppWindow(
-  sourceWindow: BrowserWindow | null,
-  request: PwaConfirmOpenAppWindowRequest,
-): Promise<PwaConfirmOpenAppWindowResponse> {
-  const appName = String(request?.name || '').trim() || 'this app'
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
-    type: 'question',
-    message: `Open ${appName} in its app window?`,
-    detail: 'You can keep this link in the current tab or open the installed app in a separate app window.',
-    buttons: ['Open App Window', 'Stay in Tab'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  })
-  return { openIn: result.response === 0 ? 'pwa' : 'tab' }
-}
-
-async function confirmInstallPwa(
-  sourceWindow: BrowserWindow | null,
-  request: PwaConfirmInstallRequest,
-): Promise<PwaConfirmInstallResponse> {
-  const appName = String(request?.name || '').trim() || 'this app'
-  const serviceWorkerDetail = (() => {
-    if (!request?.serviceWorker) return 'Service worker status is unknown.'
-    if (request.serviceWorker.fetchHandler) {
-      return 'This app has a service worker with a fetch handler.'
-    }
-    if (request.serviceWorker.registered) {
-      return 'This app has a service worker, but no fetch handler was detected.'
-    }
-    return 'No service worker was detected for this app.'
-  })()
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
-    type: 'question',
-    message: `Install ${appName}?`,
-    detail: `The app will be saved to this browser profile and can open in a separate app window.\n\n${serviceWorkerDetail}`,
-    buttons: ['Install', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    checkboxLabel: 'Open in app window after installing',
-    checkboxChecked: true,
-    noLink: true,
-  })
-  return {
-    install: result.response === 0,
-    openAfterInstall: result.checkboxChecked === true,
-  }
-}
-
 function getBrowserDisplayName(): string {
   const configuredName = String(process.env.BROWSER_SHELL_BROWSER_NAME || '').trim()
   if (configuredName && configuredName !== 'Dia') return configuredName
@@ -6032,6 +6026,7 @@ app.whenReady().then(async () => {
     windowCount: BrowserWindow.getAllWindows().length,
   })
   setWorkspaceActivityOwners({
+    tabs: browserShellWorktreeTabService,
     setup: browserShellWorktreeSetupService,
     terminal: browserShellTerminalService,
     chat: chatTurnService,
@@ -6230,6 +6225,7 @@ app.whenReady().then(async () => {
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
   })
+  registerChatApplicationIconHandlers()
   registerTabSwitcherHandlers()
   registerTabSessionHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
@@ -6250,6 +6246,7 @@ app.whenReady().then(async () => {
   registerPermissionsHandlers()
   registerPasswordSavePromptHandlers()
   registerJavaScriptDialogHandlers()
+  registerDialogPlaygroundHandlers()
   registerExternalProtocolDialogHandlers()
   registerProtocolHandlerPickerDialogHandlers()
   registerRepostFormDialogHandlers()
@@ -6290,6 +6287,7 @@ app.whenReady().then(async () => {
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
   registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })
+  registerWorktreeTabGuards()
   registerRecentWorkspaceHandlers()
   // Re-broadcast recent workspaces whenever a worktree is marked deleting,
   // removed, or restored as failed, since those transitions change the merged
@@ -6351,6 +6349,11 @@ app.whenReady().then(async () => {
     BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
     (_event, request: BrowserShellListWorkspaceFilesRequest): Promise<BrowserShellListWorkspaceFilesResponse> =>
       listBrowserShellWorkspaceFiles(request),
+  )
+  ipcMain.handle(
+    BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
+    (_event, request: BrowserShellWriteTextFileRequest): Promise<BrowserShellWriteTextFileResponse> =>
+      writeBrowserShellTextFile(request),
   )
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,

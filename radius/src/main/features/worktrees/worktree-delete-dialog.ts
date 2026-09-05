@@ -15,6 +15,7 @@ import {
   type WorktreeCreateDialogPayload,
   type WorktreeDeleteDialogPayload,
 } from './native-worktree-delete-dialog-bridge'
+import { showWorktreePreparationFailureDialog } from './worktree-failure-dialog'
 
 interface WorktreeNativeDialogOptions {
   title: string
@@ -236,12 +237,7 @@ export async function showNativeWorktreeCreateError(
   parent: BrowserWindow | undefined,
   response: Extract<BrowserShellCreateWorktreeResponse, { success: false }>,
 ): Promise<void> {
-  await showWorktreeNativeDialog(parent, {
-    title: 'Unable to create worktree',
-    detail: response.error || 'Radius could not create this worktree.',
-    primaryLabel: 'OK',
-    primaryKind: 'primary',
-  })
+  await showWorktreePreparationFailureDialog(parent, response.error)
 }
 
 function conciseGitError(error: string): string {

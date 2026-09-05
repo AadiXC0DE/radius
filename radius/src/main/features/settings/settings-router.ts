@@ -84,6 +84,7 @@ import {
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { openFileInRadiusTab } from '@main/lib/agent-runtime/open-path.ts'
 
 type ElectronContentBlockingPrefsPatch = {
   enabled?: boolean
@@ -909,6 +910,8 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'execute-harness-settings-action': {
+      const targetProfileId = getSettingsProfileId() ?? getProfileRegistry().getDefaultProfileId()
+      const openUrlInProfile = profileSettingsHandlers?.openUrlInProfile
       const flowKey = harnessOAuthFlowKey(action.harnessId, action.setupLaneId)
       const controller = isOAuthHarnessSettingsAction(action) ? new AbortController() : null
       let flowVersion: number | null = null
@@ -933,6 +936,12 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
           signal: controller?.signal,
         })
         if (controller?.signal.aborted || !isCurrentHarnessOAuthFlow(flowKey, flowVersion)) return
+        if (result?.openFilePath !== undefined) {
+          if (!targetProfileId || !openUrlInProfile) {
+            throw new Error('No Radius profile is available to open the settings file.')
+          }
+          await openFileInRadiusTab(result.openFilePath, (url) => openUrlInProfile(targetProfileId, url))
+        }
         if (action.setupLaneId) {
           setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'success')
           setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)

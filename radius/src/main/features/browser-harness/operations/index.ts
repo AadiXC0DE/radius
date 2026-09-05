@@ -27,7 +27,7 @@ import { getState, observeBrowser } from './observe.ts'
 import { runCode } from './run.ts'
 import { buildPromptHint, saveSkill } from './save-skill.ts'
 import { screenshot } from './screenshot.ts'
-import { tabs } from './tabs.ts'
+import { activeTarget, tabs } from './tabs.ts'
 import { visibleDom } from './visible-dom.ts'
 import { wait } from './wait.ts'
 
@@ -43,6 +43,7 @@ export const browserHarnessOperations = {
   navigate,
   screenshot,
   visibleDom,
+  activeTarget,
   tabs,
   claimTab,
   click,

@@ -2,6 +2,8 @@ import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contra
 
 export const FILE_DIALOG_SHOW_CHANNEL = 'browser-shell:files:show-dialog'
 export const BROWSER_SHELL_READ_TEXT_FILE_CHANNEL = 'browser-shell:files:read-text'
+export const BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL = 'browser-shell:files:write-text'
+export const FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE = 'Discard unsaved changes to this file?'
 export const BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL = 'browser-shell:files:list-workspace-files'
 export const BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES = 1024 * 1024
 export const BROWSER_SHELL_FILE_PREVIEW_MAX_BYTES = 64 * 1024 * 1024
@@ -77,6 +79,16 @@ export interface BrowserShellReadTextFileRequest {
   maxBytes?: number
 }
 
+export interface BrowserShellWriteTextFileRequest {
+  path: string
+  content: string
+  expectedRevision: string
+}
+
+export type BrowserShellWriteTextFileResponse =
+  | { success: true; path: string; revision: string; sizeBytes: number; mtimeMs: number }
+  | { success: false; path: string; error: string; conflict?: boolean; recoveryPath?: string }
+
 export interface BrowserShellListWorkspaceFilesRequest {
   rootPath: string
   selectedPath?: string | null
@@ -98,6 +110,7 @@ export type BrowserShellReadTextFileResponse =
     readBytes: number
     truncated: boolean
     mtimeMs: number | null
+    revision?: string | null
   }
   | {
     success: true

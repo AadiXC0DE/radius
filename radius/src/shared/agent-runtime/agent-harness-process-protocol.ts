@@ -264,4 +264,7 @@ export type AgentHarnessProcessSettingsSubmitResult = {
   modelCatalog?: AgentHarnessRuntimeProviderModelCatalog
 } | void
 
-export type AgentHarnessProcessSettingsExecuteResult = AgentHarnessProcessSettingsSubmitResult
+export type AgentHarnessProcessSettingsExecuteResult = {
+  modelCatalog?: AgentHarnessRuntimeProviderModelCatalog
+  openFilePath?: string
+} | void

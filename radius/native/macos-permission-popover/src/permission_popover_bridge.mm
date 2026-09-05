@@ -411,6 +411,8 @@ NSMutableDictionary<NSString*, BSPermissionPopoverSession*>* PopoverSessions();
       NSMakeRect(kSidePadding + kButtonWidth + kButtonGap, kButtonY,
                  kButtonWidth, kButtonHeight);
   [self.view addSubview:allowButton];
+  notNowButton.nextKeyView = allowButton;
+  allowButton.nextKeyView = notNowButton;
 
   // Off-screen duplicate that catches Enter and fires `-allowClicked:`.
   // Its `keyEquivalent = "\r"` triggers default-button auto-accent

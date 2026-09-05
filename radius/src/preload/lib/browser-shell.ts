@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import {
+  DIALOG_PLAYGROUND_SHOW_CHANNEL,
+  DIALOG_PLAYGROUND_CANCEL_CHANNEL,
+  type DialogPlaygroundHostRequest,
+  type DialogPlaygroundResult,
+} from '@shared/dialogs/playground'
+import {
   RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_REQUEST_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_RESPONSE_CHANNEL,
@@ -81,6 +87,10 @@ import type {
   TabSwitcherStartRequest,
   TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
+import {
+  CHAT_RESOLVE_APPLICATION_ICON_CHANNEL,
+  type ChatApplicationIconRequest,
+} from '@shared/chat/application-icons'
 import type { TabSwitcherInputEvent } from '@shared/tabs/tab-switcher'
 import {
   SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
@@ -162,7 +172,11 @@ import {
   type BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import {
+  JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL,
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+  JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
+  type BrowserShellJavaScriptDialogBoundsUpdate,
+  type BrowserShellJavaScriptDialogFocusOwnerRequest,
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -190,11 +204,14 @@ import {
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
   FILE_DIALOG_SHOW_CHANNEL,
   type BrowserShellListWorkspaceFilesRequest,
   type BrowserShellListWorkspaceFilesResponse,
   type BrowserShellReadTextFileRequest,
   type BrowserShellReadTextFileResponse,
+  type BrowserShellWriteTextFileRequest,
+  type BrowserShellWriteTextFileResponse,
   type BrowserShellFileDialogRequest,
   type BrowserShellFileDialogResponse,
 } from '@shared/files/contracts'
@@ -531,14 +548,23 @@ import {
 } from '@shared/project-settings/contracts'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATION_PREPARED_EVENT,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_DELETION_ACCEPTED_EVENT,
+  WORKTREE_DELETION_FINISHED_EVENT,
+  type BrowserShellWorktreeDeletionFinishedPayload,
+  WORKTREE_CLOSE_TABS_EVENT,
+  WORKTREE_CLOSE_TABS_RESULT_CHANNEL,
+  type WorktreeCloseTabsRequest,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
   WORKTREE_RUN_SETUP_CHANNEL,
+  WORKTREE_SHOW_FAILURE_CHANNEL,
+  type BrowserShellWorktreeFailureDialogRequest,
+  type BrowserShellWorktreeFailureDialogAction,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -553,6 +579,7 @@ import {
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
   type BrowserShellWorktreeDeletionAcceptedPayload,
+  type BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -1668,6 +1695,9 @@ export const browserShell = {
   resolveTabSwitcherFavicon: (url: string) => {
     return ipcRenderer.invoke(TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL, url) as Promise<string | null>
   },
+  resolveChatApplicationIcon: (request: ChatApplicationIconRequest) => {
+    return ipcRenderer.invoke(CHAT_RESOLVE_APPLICATION_ICON_CHANNEL, request) as Promise<string | null>
+  },
   onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: TabSwitcherInputEvent) => {
       callback(payload)
@@ -1980,11 +2010,34 @@ export const browserShell = {
   showAuthDialog: (request: BrowserShellAuthDialogRequest) => {
     return ipcRenderer.invoke(AUTH_SHOW_DIALOG_CHANNEL, request) as Promise<BrowserShellAuthDialogResponse>
   },
+  dialogPlayground: {
+    show: (request: DialogPlaygroundHostRequest) => ipcRenderer.invoke(DIALOG_PLAYGROUND_SHOW_CHANNEL, request) as Promise<DialogPlaygroundResult>,
+    cancel: (request: { ownerBrowserTabId: number }) => ipcRenderer.invoke(DIALOG_PLAYGROUND_CANCEL_CHANNEL, request) as Promise<boolean>,
+  },
   showJavaScriptDialog: (request: BrowserShellJavaScriptDialogRequest) => {
     return ipcRenderer.invoke(
       JAVASCRIPT_DIALOG_SHOW_CHANNEL,
       request,
     ) as Promise<BrowserShellJavaScriptDialogResponse>
+  },
+  updateJavaScriptDialogBounds: (
+    request: BrowserShellJavaScriptDialogBoundsUpdate,
+  ) => {
+    ipcRenderer.send(JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL, request)
+  },
+  onJavaScriptDialogFocusOwner: (
+    callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+  ) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      request: BrowserShellJavaScriptDialogFocusOwnerRequest,
+    ) => {
+      callback(request)
+    }
+    ipcRenderer.on(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    }
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
     tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))
@@ -2836,6 +2889,9 @@ export const browserShell = {
   readTextFile: (request: BrowserShellReadTextFileRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_READ_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellReadTextFileResponse>
   },
+  writeTextFile: (request: BrowserShellWriteTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellWriteTextFileResponse>
+  },
   listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL, request) as Promise<BrowserShellListWorkspaceFilesResponse>
   },
@@ -3028,6 +3084,26 @@ export const browserShell = {
     },
   } satisfies BrowserShellProjectSettingsApi,
   worktrees: {
+    showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) =>
+      ipcRenderer.invoke(WORKTREE_SHOW_FAILURE_CHANNEL, request) as Promise<BrowserShellWorktreeFailureDialogAction>,
+    onDeletionFinished: (callback: (payload: BrowserShellWorktreeDeletionFinishedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeDeletionFinishedPayload) => callback(payload)
+      ipcRenderer.on(WORKTREE_DELETION_FINISHED_EVENT, handler)
+      return () => ipcRenderer.removeListener(WORKTREE_DELETION_FINISHED_EVENT, handler)
+    },
+    onCloseTabs: (callback: (request: WorktreeCloseTabsRequest) => Promise<void>) => {
+      const handler = (_event: IpcRendererEvent, request: WorktreeCloseTabsRequest) => {
+        void Promise.resolve().then(() => callback(request)).then(
+          () => ipcRenderer.send(WORKTREE_CLOSE_TABS_RESULT_CHANNEL, { operationId: request.operationId }),
+          (error: unknown) => ipcRenderer.send(WORKTREE_CLOSE_TABS_RESULT_CHANNEL, {
+            operationId: request.operationId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      }
+      ipcRenderer.on(WORKTREE_CLOSE_TABS_EVENT, handler)
+      return () => ipcRenderer.removeListener(WORKTREE_CLOSE_TABS_EVENT, handler)
+    },
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },
@@ -3036,6 +3112,15 @@ export const browserShell = {
         WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
         request,
       ) as Promise<BrowserShellCreateWorktreeWithDialogResponse>
+    },
+    onCreationPrepared: (callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeCreationPreparedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WORKTREE_CREATION_PREPARED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKTREE_CREATION_PREPARED_EVENT, handler)
+      }
     },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>

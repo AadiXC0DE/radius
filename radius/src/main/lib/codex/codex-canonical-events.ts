@@ -4,6 +4,7 @@ import {
   type ToolKind,
   type ToolMetadata,
 } from '@inspector/chat-core'
+import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
 
@@ -39,7 +40,26 @@ type CodexNotification = CodexJsonRpcMessage & {
 }
 
 type CodexMcpToolInfo = { serverId: string; toolName: string }
+type CodexMcpToolState = {
+  info: CodexMcpToolInfo
+  eventToolName: string
+  label: string
+  args: Record<string, unknown>
+  tool: ToolMetadata
+}
 type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
+
+const DYNAMIC_TOOLS_USING_SELECTED_BROWSER_TARGET = new Set([
+  'browser_observe',
+  'browser_run',
+  'figma_copy_svg',
+])
+
+const CODEX_COMPUTER_USE_MCP_SERVERS = new Set([
+  'computer-use',
+  'cua_repl',
+  'unified-computer-use',
+])
 
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
 const CODEX_CITATION_START = '\uE200cite\uE202'
@@ -214,6 +234,200 @@ function recordField(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+function browserTargetField(value: unknown): BrowserToolTargetInfo | undefined {
+  const record = recordField(value)
+  if (!record) return undefined
+  const target: BrowserToolTargetInfo = {}
+  if (typeof record.tabId === 'string' && record.tabId) target.tabId = record.tabId
+  if (typeof record.id === 'number') target.id = record.id
+  if (typeof record.webContentsId === 'number') target.webContentsId = record.webContentsId
+  if (typeof record.targetId === 'string' && record.targetId) target.targetId = record.targetId
+  if (typeof record.browserTabId === 'string' || record.browserTabId === null) {
+    target.browserTabId = record.browserTabId
+  } else if (typeof record.browserTabId === 'number' && Number.isFinite(record.browserTabId)) {
+    target.browserTabId = String(record.browserTabId)
+  }
+  for (const key of ['applicationId', 'applicationName', 'url', 'title', 'favicon', 'host', 'label'] as const) {
+    if (typeof record[key] === 'string' && record[key]) target[key] = record[key]
+  }
+  return Object.keys(target).length > 0 ? target : undefined
+}
+
+function isCodexComputerUseMcp(info: CodexMcpToolInfo): boolean {
+  return CODEX_COMPUTER_USE_MCP_SERVERS.has(info.serverId.trim().toLowerCase())
+}
+
+function decodeJavaScriptStringLiteral(value: string): string {
+  return value.replace(/\\([\\'"`bfnrt])/g, (_match, escaped: string) => {
+    switch (escaped) {
+      case 'b': return '\b'
+      case 'f': return '\f'
+      case 'n': return '\n'
+      case 'r': return '\r'
+      case 't': return '\t'
+      default: return escaped
+    }
+  }).trim()
+}
+
+function stringArgumentForCuaCall(code: string, method: string): string | null {
+  const pattern = new RegExp(`\\bcua\\.${method}\\(\\s*(['"\\x60])((?:\\\\.|(?!\\1)[\\s\\S])*)\\1`)
+  const match = code.match(pattern)
+  return match?.[2] ? decodeJavaScriptStringLiteral(match[2]) : null
+}
+
+function computerUseApplicationTarget(value: string): BrowserToolTargetInfo | undefined {
+  const query = value.trim()
+  if (!query) return undefined
+  const looksLikeBundleId = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(query)
+  return {
+    ...(looksLikeBundleId ? { applicationId: query } : { applicationName: query }),
+    label: query,
+  }
+}
+
+function browserApplicationTarget(value: string): BrowserToolTargetInfo | undefined {
+  switch (value.trim().toLowerCase()) {
+    case 'chrome':
+      return { applicationId: 'com.google.Chrome', applicationName: 'Google Chrome', label: 'Google Chrome' }
+    case 'edge':
+      return { applicationId: 'com.microsoft.edgemac', applicationName: 'Microsoft Edge', label: 'Microsoft Edge' }
+    case 'iab':
+      return { applicationId: 'com.inspector.radiusbrowser', applicationName: 'Radius', label: 'Radius' }
+    default:
+      return computerUseApplicationTarget(value)
+  }
+}
+
+function computerUseTargetFromCode(code: string): BrowserToolTargetInfo | undefined {
+  const app = stringArgumentForCuaCall(code, 'getApp')
+  if (app) return computerUseApplicationTarget(app)
+
+  const createdBrowser = stringArgumentForCuaCall(code, 'createBrowserTab')
+  if (createdBrowser) return browserApplicationTarget(createdBrowser)
+
+  const browserOption = code.match(/\bbrowser\s*:\s*(['"`])((?:\\.|(?!\1)[\s\S])*)\1/)?.[2]
+  if (browserOption) return browserApplicationTarget(decodeJavaScriptStringLiteral(browserOption))
+  return undefined
+}
+
+function computerUseTargetFromDirectArgs(args: Record<string, unknown>): BrowserToolTargetInfo | undefined {
+  for (const key of [
+    'appId',
+    'app_id',
+    'bundleId',
+    'bundle_id',
+    'bundleIdentifier',
+    'bundle_identifier',
+  ]) {
+    const value = cleanedString(args[key])
+    if (value) return { applicationId: value, label: value }
+  }
+  for (const key of [
+    'app',
+    'appName',
+    'app_name',
+    'displayName',
+    'display_name',
+    'targetAppName',
+    'target_app_name',
+  ]) {
+    const value = cleanedString(args[key])
+    if (value) return computerUseApplicationTarget(value)
+    const nested = recordField(args[key])
+    if (nested) {
+      const target = computerUseTargetFromDirectArgs(nested)
+      if (target) return target
+    }
+  }
+  return undefined
+}
+
+function computerUseTargetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
+  const record = recordField(result)
+  const meta = recordField(record?._meta)
+  const surface = recordField(meta?.['codex/toolSurface'])
+  if (surface?.kind === 'computerUse') {
+    const app = recordField(surface.app)
+    const appId = cleanedString(app?.appId)
+    const displayName = cleanedString(app?.displayName)
+    if (appId || displayName) {
+      return {
+        ...(appId ? { applicationId: appId } : {}),
+        ...(displayName ? { applicationName: displayName } : {}),
+        label: displayName ?? appId ?? 'Computer',
+      }
+    }
+  }
+  if (surface?.kind === 'browserUse') {
+    const screenshot = recordField(surface.screenshot)
+    const url = cleanedString(screenshot?.pageUrl)
+    if (url) return { url }
+  }
+  const browserUse = recordField(meta?.browser_use)
+  const url = cleanedString(browserUse?.url)
+  return url ? { url } : undefined
+}
+
+function isBroadComputerUseDiscovery(code: string): boolean {
+  return /\bcua\.(?:getState|listApps|listBrowsers)\s*\(/.test(code)
+}
+
+function computerUseLabel(args: Record<string, unknown>, completed: boolean): string {
+  const title = cleanedString(args.title)?.replace(/\s+/g, ' ')
+  if (title) return title.length <= 80 ? title : `${title.slice(0, 79)}…`
+  return completed ? 'Used the computer' : 'Using the computer'
+}
+
+function mergedBrowserTargetFields(...values: unknown[]): BrowserToolTargetInfo | undefined {
+  const merged = values.reduce<BrowserToolTargetInfo>((target, value) => ({
+    ...target,
+    ...browserTargetField(value),
+  }), {})
+  return Object.keys(merged).length > 0 ? merged : undefined
+}
+
+function browserTargetFromDynamicToolDetails(value: unknown): BrowserToolTargetInfo | undefined {
+  const details = recordField(value)
+  if (!details) return undefined
+  const directTarget = mergedBrowserTargetFields(details.claimed, details.target, details.tab)
+  if (directTarget) return directTarget
+
+  const observation = recordField(details.observation)
+  const observationTarget = browserTargetField(observation?.tab)
+    ?? browserTargetField(observation)
+    ?? browserTargetField(observation?.dom)
+    ?? browserTargetField(details.dom)
+  if (observationTarget) return observationTarget
+
+  const opened = Array.isArray(details.opened) ? details.opened : []
+  const openedTarget = browserTargetField(opened[0])
+  if (openedTarget) return openedTarget
+
+  const targetDelta = recordField(details.targetDelta)
+  const changed = Array.isArray(targetDelta?.changed) ? targetDelta.changed : []
+  return browserTargetField(changed[0])
+}
+
+function browserTargetFromDynamicToolArgs(
+  toolName: string,
+  args: Record<string, unknown>,
+): BrowserToolTargetInfo | undefined {
+  const explicitTarget = browserTargetField(args.browserTarget) ?? browserTargetField(args.target)
+  if (explicitTarget) return explicitTarget
+  const normalizedToolName = toolName.toLowerCase()
+  const url = typeof args.url === 'string' && args.url ? args.url : undefined
+  if (normalizedToolName === 'browser_claim_tab') {
+    return browserTargetField({
+      tabId: args.tabId,
+      browserTabId: args.browserTabId,
+      targetId: args.targetId,
+      url,
+    })
+  }
+  return url && normalizedToolName === 'browser_navigate' ? { url } : undefined
+}
+
 function cleanedString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
@@ -247,7 +461,22 @@ function resolveCodexMcpToolIdentity(rawServer: unknown, rawTool: unknown): Code
   }
 }
 
-function buildCodexMcpToolMetadata(info: CodexMcpToolInfo): ToolMetadata {
+function buildCodexMcpToolMetadata(
+  info: CodexMcpToolInfo,
+  browserTarget?: BrowserToolTargetInfo,
+): ToolMetadata {
+  if (isCodexComputerUseMcp(info)) {
+    return {
+      kind: 'browser',
+      protocol: 'mcp',
+      isExploreLike: true,
+      mcp: info,
+      browser: {
+        action: 'computer_use',
+        ...(browserTarget ? { target: browserTarget } : {}),
+      },
+    }
+  }
   return {
     kind: 'unknown',
     protocol: 'mcp',
@@ -603,14 +832,29 @@ export class CodexCanonicalEventNormalizer {
    * command flips to plain `terminal` the moment output streams.
    */
   private readonly commandByToolId = new Map<string, string>()
-  private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
+  private readonly mcpToolInfoByItemId = new Map<string, CodexMcpToolState>()
   private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
   private readonly activeFileToolIdByTurnId = new Map<string, string>()
+  private readonly dynamicToolDetailsByItemId = new Map<string, unknown>()
+  private dynamicBrowserTarget: BrowserToolTargetInfo | undefined
+  private computerUseTarget: BrowserToolTargetInfo | undefined
 
   constructor(
     private readonly runId: string,
     private readonly requestId = runId,
-  ) {}
+    initialBrowserTarget?: BrowserToolTargetInfo,
+  ) {
+    this.dynamicBrowserTarget = initialBrowserTarget
+  }
+
+  recordDynamicToolResult(itemId: string, details: unknown): void {
+    if (!itemId || details === undefined) return
+    this.dynamicToolDetailsByItemId.set(itemId, details)
+    const browserTarget = browserTargetFromDynamicToolDetails(details)
+    if (browserTarget) {
+      this.dynamicBrowserTarget = browserTarget
+    }
+  }
 
   private planProposal(toolId: string): AgentPlanProposal {
     return {
@@ -741,16 +985,19 @@ export class CodexCanonicalEventNormalizer {
       if (!text) return []
       const toolId = stringField(params.itemId) || `codex-mcp-${Date.now()}`
       const cached = this.mcpToolInfoByItemId.get(toolId)
-      const info = cached ?? resolveCodexMcpToolIdentity(params.server, params.tool ?? params.name)
+      const info = cached?.info ?? resolveCodexMcpToolIdentity(params.server, params.tool ?? params.name)
+      const eventToolName = cached?.eventToolName ?? (isCodexComputerUseMcp(info) ? 'computer_use' : 'CodexMcpTool')
+      const args = cached?.args ?? { server: info.serverId, name: info.toolName }
+      const label = cached?.label ?? (isCodexComputerUseMcp(info) ? 'Using the computer' : `${info.toolName}:${info.serverId}`)
       return [toolEvent({
         kind: 'tool.output.delta',
         status: 'running',
         toolId,
-        toolName: 'CodexMcpTool',
-        label: `${info.toolName}:${info.serverId}`,
-        args: { server: info.serverId, name: info.toolName },
+        toolName: eventToolName,
+        label,
+        args,
         text,
-        tool: buildCodexMcpToolMetadata(info),
+        tool: cached?.tool ?? buildCodexMcpToolMetadata(info),
         raw,
       })]
     }
@@ -1045,15 +1292,22 @@ export class CodexCanonicalEventNormalizer {
   ): RuntimeAgentCanonicalEventInput[] {
     const isCompleted = method === 'item/completed' || item.status === 'completed'
     const isFailed = item.status === 'failed' || item.status === 'error'
-    if (!isCompleted && !isFailed) {
-      // No started row is emitted (matches existing behavior), but remember
-      // the command so output-delta metadata keeps the declared kind.
-      if (item.id && typeof item.command === 'string' && item.command.trim()) {
-        this.commandByToolId.set(item.id, item.command)
-      }
-      return []
-    }
     const toolId = item.id ?? `codex-command-${Date.now()}`
+    if (!isCompleted && !isFailed) {
+      if (typeof item.command === 'string' && item.command.trim()) {
+        this.commandByToolId.set(toolId, item.command)
+      }
+      return [toolEvent({
+        kind: 'tool.started',
+        status: 'running',
+        toolId,
+        toolName: 'CodexCommandExec',
+        label: commandLabel(item.command, false),
+        args: { command: item.command, cwd: item.cwd },
+        tool: commandToolMetadata(item.command),
+        raw,
+      })]
+    }
     const result = recordField(item.result)
     const exitCode = typeof result?.exitCode === 'number'
       ? result.exitCode
@@ -1162,17 +1416,40 @@ export class CodexCanonicalEventNormalizer {
     }
     const info = resolveCodexMcpToolIdentity(rawItem.server, rawItem.tool)
     const toolId = item.id ?? `codex-mcp-${Date.now()}`
-    this.mcpToolInfoByItemId.set(toolId, info)
+    const itemArgs = rawItem.arguments ?? {}
+    const isComputerUse = isCodexComputerUseMcp(info)
+    let browserTarget: BrowserToolTargetInfo | undefined
+    if (isComputerUse) {
+      const code = cleanedString(itemArgs.code) ?? ''
+      const explicitTarget = computerUseTargetFromDirectArgs(itemArgs)
+        ?? computerUseTargetFromCode(code)
+        ?? computerUseTargetFromResult(item.result)
+      if (explicitTarget) this.computerUseTarget = explicitTarget
+      browserTarget = explicitTarget
+        ?? (isBroadComputerUseDiscovery(code) ? undefined : this.computerUseTarget)
+    }
+    const eventToolName = isComputerUse ? 'computer_use' : 'CodexMcpTool'
+    const label = isComputerUse
+      ? computerUseLabel(itemArgs, subtype === 'tool.completed')
+      : `${info.toolName}:${info.serverId}`
+    const args = {
+      server: info.serverId,
+      name: info.toolName,
+      ...itemArgs,
+      ...(browserTarget ? { browserTarget } : {}),
+    }
+    const tool = buildCodexMcpToolMetadata(info, browserTarget)
+    this.mcpToolInfoByItemId.set(toolId, { info, eventToolName, label, args, tool })
     if (subtype === 'tool.completed') this.mcpToolInfoByItemId.delete(toolId)
     return [toolEvent({
       kind: subtype,
       status: subtype === 'tool.completed' ? 'completed' : 'running',
       toolId,
-      toolName: 'CodexMcpTool',
-      label: `${info.toolName}:${info.serverId}`,
-      args: { server: info.serverId, name: info.toolName, ...(rawItem.arguments ?? {}) },
+      toolName: eventToolName,
+      label,
+      args,
       result: subtype === 'tool.completed' ? normalizeMcpToolResult(item.result) : undefined,
-      tool: buildCodexMcpToolMetadata(info),
+      tool,
       raw,
     })]
   }
@@ -1275,15 +1552,32 @@ export class CodexCanonicalEventNormalizer {
       .map((entry) => stringField(recordField(entry)?.text))
       .filter(Boolean)
       .join('\n')
+    const itemArgs = recordField(rawItem.arguments) ?? {}
+    const explicitBrowserTarget = browserTargetFromDynamicToolArgs(toolName, itemArgs)
+    if (!isCompleted && explicitBrowserTarget) {
+      this.dynamicBrowserTarget = explicitBrowserTarget
+    }
+    const inheritedBrowserTarget = !isCompleted
+      && !explicitBrowserTarget
+      && DYNAMIC_TOOLS_USING_SELECTED_BROWSER_TARGET.has(toolName.toLowerCase())
+      ? this.dynamicBrowserTarget
+      : undefined
+    const eventBrowserTarget = explicitBrowserTarget ?? inheritedBrowserTarget
+    const capturedDetails = item.id ? this.dynamicToolDetailsByItemId.get(item.id) : undefined
+    if (isCompleted && item.id) this.dynamicToolDetailsByItemId.delete(item.id)
     return [toolEvent({
       kind: isCompleted ? 'tool.completed' : 'tool.started',
       status: isFailed ? 'failed' : isCompleted ? 'completed' : 'running',
       toolId: item.id ?? `codex-dynamic-tool-${Date.now()}`,
       toolName,
       label: toolName,
-      args: recordField(rawItem.arguments) ?? {},
+      args: eventBrowserTarget
+        ? { ...itemArgs, browserTarget: eventBrowserTarget }
+        : itemArgs,
       result: isCompleted
-        ? (isFailed ? { error: outputText || 'Tool call failed.' } : { success: { output: outputText } })
+        ? (isFailed
+            ? { error: outputText || 'Tool call failed.' }
+            : { success: { output: outputText, ...(capturedDetails !== undefined ? { details: capturedDetails } : {}) } })
         : undefined,
       tool: genericCodexToolMetadata(toolName),
       raw,

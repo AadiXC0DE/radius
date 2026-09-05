@@ -125,6 +125,8 @@ export interface BrowserShellChatContext {
 
 export interface BrowserShellHostBrowserTab {
   tabId: number
+  browserTabId?: number
+  rendererWebContentsId?: number | null
   title: string
   url: string
   favicon?: string
@@ -206,6 +208,8 @@ function browserTabsEqual(
       const other = right[index]
       return (
         tab.tabId === other.tabId &&
+        tab.browserTabId === other.browserTabId &&
+        tab.rendererWebContentsId === other.rendererWebContentsId &&
         tab.title === other.title &&
         tab.url === other.url &&
         tab.favicon === other.favicon &&
@@ -2413,8 +2417,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   )
 
   const activeChatContext = React.useMemo(
-    () => resolveChatContext(activeConversation),
-    [activeConversation, resolveChatContext],
+    () => resolveChatContext(activeConversation, { browserTabs: state.browserTabs }),
+    [activeConversation, resolveChatContext, state.browserTabs],
   )
 
   const activeBrowserViewId = getActiveBrowserViewId(state)

@@ -25,7 +25,7 @@ test('chat tab activation owns native guest and composer focus as one operation'
   assert.match(runtimeSource, /focusNativeContentView\(activeContentView\)/)
   assert.match(
     runtimeSource,
-    /request\.focusMode === 'chat-composer'[\s\S]*fanOutInternalPageMessage\([\s\S]*'newtab:focus-input'/,
+    /request\.focusMode === 'chat-composer'[\s\S]*publishBrowserFocusIntent\(targetHandle, request\.intent\)/,
   )
   assert.match(runtimeSource, /targetLeaf\?\.tabId !== request\.targetTabId/)
 })
@@ -79,13 +79,15 @@ test('chat page consumes focus as durable editor readiness state without timers'
   assert.notEqual(start, -1)
   assert.notEqual(end, -1)
   const focusChatInput = chatPageSource.slice(start, end)
-  assert.match(focusChatInput, /pendingChatInputFocusRef\.current = true/)
-  assert.match(focusChatInput, /if \(!editor && !editorDom\) return/)
+  assert.match(focusChatInput, /if \(!pageFocus\.canFocus\(\)\) return false/)
+  assert.match(focusChatInput, /if \(!editor && !editorDom\) return false/)
   assert.doesNotMatch(focusChatInput, /requestAnimationFrame|setTimeout/)
   assert.match(
     chatPageSource,
-    /didAutoFocusComposerRef\.current && !pendingChatInputFocusRef\.current/,
+    /pageFocus\.bind\(focusChatInput\)/,
   )
+  assert.match(chatPageSource, /pageFocus\.flush\(\)/)
+  assert.doesNotMatch(focusChatInput, /commands\?\.focus/)
 })
 
 test('tab chrome clicks force the already-active chat surface through the activation focus path', () => {
@@ -111,7 +113,7 @@ test('restored split windows focus only the native active chat leaf', () => {
   )
   assert.match(
     runtimeSource,
-    /focusSplitCell[\s\S]*resolveActiveGuestFocusMode\(undefined, targetHandle\?\.url\)[\s\S]*'newtab:focus-input'/,
+    /focusSplitCell[\s\S]*resolveActiveGuestFocusMode\(undefined, targetHandle\?\.url\)[\s\S]*publishBrowserFocusIntent/,
     'split focus must transfer native ownership and composer focus in one operation',
   )
 })

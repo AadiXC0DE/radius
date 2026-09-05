@@ -233,6 +233,61 @@ export class AgentBrowserSession {
     return page
   }
 
+  /**
+   * Claim-only binding for lazily restored tabs. Prepare the page before it is
+   * adopted into the session so a failed/slow restore cannot leave a phantom
+   * active target behind. The renderer claim is rolled back by the caller.
+   */
+  async bindWebContentsForControl(
+    wc: WebContents,
+    options: {
+      rendererManaged?: boolean
+      context?: RadiusAgentHostBrowserHarnessContext
+      expectedUrl?: string
+      emulateBackground?: boolean
+    } = {},
+  ): Promise<AgentPage> {
+    if (this.disposed) {
+      throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
+    }
+    this.touch()
+    this.deps.noteShell(options.context)
+    const existing = this.pages.get(wc.id)
+    if (existing?.isLive()) {
+      await existing.prepareForControl({
+        expectedUrl: options.expectedUrl,
+        emulateBackground: options.emulateBackground,
+      })
+      if (this.disposed) {
+        throw new Error('Browser session was disposed while preparing the claim target.')
+      }
+      if (options.rendererManaged) existing.rendererManaged = true
+      this.lostActivePage = null
+      this.bind(existing)
+      return existing
+    }
+
+    const page = this.deps.wrapBorrowedPage(wc)
+    if (options.rendererManaged) page.rendererManaged = true
+    try {
+      await page.prepareForControl({
+        expectedUrl: options.expectedUrl,
+        emulateBackground: options.emulateBackground,
+      })
+    } catch (error) {
+      await page.detachCdp().catch(() => undefined)
+      throw error
+    }
+    if (this.disposed) {
+      await page.detachCdp().catch(() => undefined)
+      throw new Error('Browser session was disposed while preparing the claim target.')
+    }
+    this.lostActivePage = null
+    this.adoptPage(page)
+    this.bind(page)
+    return page
+  }
+
   bind(page: AgentPage): void {
     this.activePage = page
   }

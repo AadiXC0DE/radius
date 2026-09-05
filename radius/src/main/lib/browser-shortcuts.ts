@@ -198,7 +198,9 @@ export function dispatchBrowserShortcut(
     })
   }
   if (!target) return
-  const payload: BrowserShortcutTriggerEvent = { id }
+  const payload: BrowserShortcutTriggerEvent = id === 'sidebar.toggle'
+    ? { id, dispatchedAtEpochMs: Date.now() }
+    : { id }
   target.webContents.send(BROWSER_SHORTCUT_TRIGGER_CHANNEL, payload)
 }
 

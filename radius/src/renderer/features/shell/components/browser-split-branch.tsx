@@ -1,11 +1,18 @@
 import * as React from 'react'
 
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
-import { type TabSlotNode } from '@renderer/features/tabs/lib/tab-slots'
+import {
+  findLeafByTabId,
+  type TabSlotNode,
+} from '@renderer/features/tabs/lib/tab-slots'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import { BrowserSplitResizeHandle } from '@renderer/features/shell/components/browser-split-resize-handle'
 import { BrowserSplitLayout } from '@renderer/features/shell/components/browser-split-layout'
-import { resolveSplitResize } from '@renderer/features/shell/lib/browser-split-resize'
+import {
+  resolveSplitResize,
+  resolveSplitResizeFocusedSide,
+  type SplitResizeFocusedSide,
+} from '@renderer/features/shell/lib/browser-split-resize'
 
 const MIN_PANE_FRACTION = 0.12
 
@@ -42,9 +49,13 @@ function resolveSizes(node: SplitNode): number[] {
 export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
   node,
 }: BrowserSplitBranchProps) {
+  const { activeCellId, activeTabId } = useBrowserShellFrame()
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const childElementsRef = React.useRef<Array<HTMLDivElement | null>>([])
   const sizes = resolveSizes(node)
+  const focusedCellId = activeCellId ?? (
+    activeTabId === null ? null : findLeafByTabId(node, activeTabId)?.id ?? null
+  )
 
   return (
     <div ref={containerRef} className="browser-split-node" data-axis={node.axis}>
@@ -58,6 +69,12 @@ export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
               childElementsRef={childElementsRef}
               sizes={sizes}
               beforeIndex={index - 1}
+              focusedSide={resolveSplitResizeFocusedSide({
+                axis: node.axis,
+                beforeNode: node.children[index - 1],
+                afterNode: child,
+                focusedCellId,
+              })}
             />
           ) : null}
           <div
@@ -86,6 +103,7 @@ interface BranchResizeAffordanceProps {
   childElementsRef: React.RefObject<Array<HTMLDivElement | null>>
   sizes: number[]
   beforeIndex: number
+  focusedSide: SplitResizeFocusedSide
 }
 
 function BranchResizeAffordance({
@@ -95,6 +113,7 @@ function BranchResizeAffordance({
   childElementsRef,
   sizes,
   beforeIndex,
+  focusedSide,
 }: BranchResizeAffordanceProps) {
   const { setSplitSizes } = useBrowserShellFrame()
   const startSizesRef = React.useRef<number[] | null>(null)
@@ -188,6 +207,8 @@ function BranchResizeAffordance({
   return (
     <BrowserSplitResizeHandle
       axis={axis}
+      isDragging={isDragging}
+      focusedSide={focusedSide}
       onPointerDown={(event) => {
         event.preventDefault()
         onPointerDown(event)

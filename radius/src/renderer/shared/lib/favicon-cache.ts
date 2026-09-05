@@ -294,6 +294,21 @@ export function getCachedFaviconDataUri(rawFavicon: string | undefined | null): 
   return cache.get(rawFavicon)?.dataUri
 }
 
+/** True when the host preload exposes the favicon resolver (host window only; internal pages lack it). */
+export function hasFaviconResolverBridge(): boolean {
+  return typeof window.browserShell?.resolveTabSwitcherFavicon === 'function'
+}
+
+export function isDirectlyLoadableFavicon(rawFavicon: string | undefined | null): boolean {
+  if (!rawFavicon) return false
+  try {
+    const protocol = new URL(rawFavicon).protocol
+    return protocol === 'https:' || protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 export function getRenderableFaviconSrc(rawFavicon: string | undefined | null): string | undefined {
   const cached = getCachedFaviconDataUri(rawFavicon)
   return cached && isDataUri(cached) ? cached : undefined
@@ -342,6 +357,7 @@ function ensureFaviconDataUriInternal(
       const dataUri = await resolveFromWebContentsSource(rawFavicon, source, size)
       if (dataUri) return dataUri
     }
+    if (!hasFaviconResolverBridge()) return null
     return window.browserShell.resolveTabSwitcherFavicon(rawFavicon)
   })()
     .then((dataUri) => {

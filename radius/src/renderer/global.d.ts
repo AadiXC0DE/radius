@@ -5,6 +5,7 @@ import type {
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -107,6 +108,8 @@ import type {
   BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import type {
+  BrowserShellJavaScriptDialogBoundsUpdate,
+  BrowserShellJavaScriptDialogFocusOwnerRequest,
   BrowserShellJavaScriptDialogRequest,
   BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -222,6 +225,8 @@ import type {
   BrowserShellListWorkspaceFilesResponse,
   BrowserShellReadTextFileRequest,
   BrowserShellReadTextFileResponse,
+  BrowserShellWriteTextFileRequest,
+  BrowserShellWriteTextFileResponse,
 } from '@shared/files/contracts'
 import type {
   DownloadActionResponse,
@@ -339,6 +344,8 @@ import type {
 } from '@shared/terminal/contracts'
 import type {
   BrowserShellCreateWorktreeRequest,
+  BrowserShellWorktreeFailureDialogRequest,
+  BrowserShellWorktreeFailureDialogAction,
   BrowserShellCreateWorktreeResponse,
   BrowserShellCreateWorktreeWithDialogRequest,
   BrowserShellCreateWorktreeWithDialogResponse,
@@ -352,6 +359,9 @@ import type {
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
   BrowserShellWorktreeDeletionAcceptedPayload,
+  BrowserShellWorktreeCreationPreparedPayload,
+  BrowserShellWorktreeDeletionFinishedPayload,
+  WorktreeCloseTabsRequest,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -2060,6 +2070,10 @@ declare global {
       }) => Promise<void>
       // #endregion DEBUG
       resolveTabSwitcherFavicon: (url: string) => Promise<string | null>
+      resolveChatApplicationIcon: (request: {
+        applicationId?: string
+        applicationName?: string
+      }) => Promise<string | null>
       onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
 
       onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void
@@ -2155,9 +2169,20 @@ declare global {
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
       ) => Promise<BrowserShellAuthDialogResponse>
+      dialogPlayground: {
+        // The internal-page shim supplies ownership through the trusted host.
+        show: (request: DialogPlaygroundRequest & { ownerBrowserTabId?: number }) => Promise<DialogPlaygroundResult>
+        cancel: (request?: { ownerBrowserTabId: number }) => Promise<boolean>
+      }
       showJavaScriptDialog: (
         request: BrowserShellJavaScriptDialogRequest,
       ) => Promise<BrowserShellJavaScriptDialogResponse>
+      updateJavaScriptDialogBounds: (
+        request: BrowserShellJavaScriptDialogBoundsUpdate,
+      ) => void
+      onJavaScriptDialogFocusOwner: (
+        callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+      ) => () => void
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
@@ -2494,6 +2519,7 @@ declare global {
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      writeTextFile: (request: BrowserShellWriteTextFileRequest) => Promise<BrowserShellWriteTextFileResponse>
       listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
@@ -2558,10 +2584,16 @@ declare global {
       }
       projectSettings: BrowserShellProjectSettingsApi
       worktrees: {
+        showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) => Promise<BrowserShellWorktreeFailureDialogAction>
+        onDeletionFinished: (callback: (payload: BrowserShellWorktreeDeletionFinishedPayload) => void) => () => void
+        onCloseTabs: (callback: (request: WorktreeCloseTabsRequest) => Promise<void>) => () => void
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
         createWithDialog: (
           request: BrowserShellCreateWorktreeWithDialogRequest,
         ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
+        onCreationPrepared: (
+          callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void,
+        ) => () => void
         list: () => Promise<BrowserShellListWorktreesResponse>
         getSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
         runSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>

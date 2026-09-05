@@ -33,6 +33,7 @@ import {
   prepareFileAttachmentsForAgent,
 } from '@main/lib/chat/file-attachment-processing.ts'
 import { toRadiusBrowserHarnessContext } from '@main/lib/agent-runtime/browser-harness-context.ts'
+import { browserHarnessRpcRequest } from '@main/lib/browser-use/rpc.ts'
 import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
@@ -150,6 +151,39 @@ function recordFromUnknown(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null
+}
+
+function browserTargetFromContextTab(
+  tab: NonNullable<ReturnType<typeof toRadiusBrowserHarnessContext>['currentBrowserTab']> | undefined,
+): Record<string, unknown> | undefined {
+  return tab
+    ? {
+        browserTabId: tab.tabId,
+        url: tab.url,
+        title: tab.title,
+        ...(tab.favicon ? { favicon: tab.favicon } : {}),
+      }
+    : undefined
+}
+
+async function resolveInitialBrowserTarget(
+  browserHarness: ReturnType<typeof toRadiusBrowserHarnessContext>,
+  endpoint: RadiusAgentHostBrowserHarnessRpcConfig | undefined,
+): Promise<Record<string, unknown> | undefined> {
+  const fallback = browserTargetFromContextTab(browserHarness.currentBrowserTab)
+  if (!endpoint) return fallback
+  try {
+    const response = recordFromUnknown(await browserHarnessRpcRequest(
+      endpoint,
+      'browser_active_target',
+      {},
+      browserHarness,
+      1_000,
+    ))
+    return recordFromUnknown(response?.target) ?? fallback
+  } catch {
+    return fallback
+  }
 }
 
 function stringFromUnknown(value: unknown): string | null {
@@ -810,8 +844,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   }
   activeRuns.set(requestId, active)
 
-  const normalizer = new CodexCanonicalEventNormalizer(runId, requestId)
   const browserHarness = toRadiusBrowserHarnessContext(request, opts.browserHarnessControlLease)
+  const initialBrowserTarget = await resolveInitialBrowserTarget(browserHarness, opts.browserHarnessRpc)
+  const normalizer = new CodexCanonicalEventNormalizer(runId, requestId, initialBrowserTarget)
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.
   const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
@@ -924,6 +959,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       params: (params ?? {}) as CodexDynamicToolCallParams,
       definitions: toolDefinitions,
       planMode,
+      onResult: ({ callId, details }) => normalizer.recordDynamicToolResult(callId, details),
     }))
     for (const method of [
       'item/commandExecution/requestApproval',

@@ -45,6 +45,7 @@ import type {
   RuntimeAgentAuthStatusInput,
   RuntimeAgentSettingsClearInput,
   RuntimeAgentSettingsExecuteInput,
+  RuntimeAgentSettingsExecuteResult,
   RuntimeAgentSettingsStatus,
   RuntimeAgentSettingsStatusInput,
   RuntimeAgentSettingsSubmitInput,
@@ -671,7 +672,7 @@ export async function clearRuntimeManagedAgentSettings(
 export async function executeRuntimeManagedAgentSettingsAction(
   provider: BrowserShellRuntimeProvider,
   input: RuntimeAgentSettingsExecuteInput,
-): Promise<RuntimeAgentSettingsSubmitResult | void> {
+): Promise<RuntimeAgentSettingsExecuteResult | void> {
   const extension = getRuntimeManagedAgentExtensionForProvider(provider)
   if (!extension) {
     throw new Error(`Harness ${provider} is not registered.`)

@@ -23,6 +23,7 @@ function makeSeed(options: {
   modelLabel?: string
   intelligenceLevel?: 'low' | 'high'
   permissionMode?: 'ask' | 'auto-approve' | 'bypass'
+  showSpeed?: boolean
 } = {}) {
   return createNewtabPresentationSeed({
     profile: {
@@ -46,6 +47,7 @@ function makeSeed(options: {
       intelligenceBars: 3,
       intelligenceTotalBars: 4,
       showIntelligence: true,
+      showSpeed: options.showSpeed ?? false,
     },
   })
 }
@@ -55,10 +57,12 @@ test('presentation seeds are deterministic and generation changes with visible i
   const same = makeSeed()
   const changedProfile = makeSeed({ profileId: 'secondary' })
   const changedModel = makeSeed({ model: 'claude-code/sonnet' })
+  const changedSpeedVisibility = makeSeed({ showSpeed: true })
 
   assert.equal(first.generation, same.generation)
   assert.notEqual(first.generation, changedProfile.generation)
   assert.notEqual(first.generation, changedModel.generation)
+  assert.notEqual(first.generation, changedSpeedVisibility.generation)
 })
 
 test('presentation seed rides on the first navigation and is removed from the stable route', () => {
@@ -92,6 +96,12 @@ test('cached presentation seeds remain profile-partition local and reject tamper
   }
   delete legacyFixedBarSeed.runtime.intelligenceTotalBars
   assert.equal(parseNewtabPresentationSeed(legacyFixedBarSeed), null)
+
+  const legacyMissingSpeedSeed = structuredClone(seed) as Partial<typeof seed> & {
+    runtime: Partial<typeof seed.runtime>
+  }
+  delete legacyMissingSpeedSeed.runtime.showSpeed
+  assert.equal(parseNewtabPresentationSeed(legacyMissingSpeedSeed), null)
 })
 
 test('a short-lived staged seed bridges an immediate next-tab creation race', () => {

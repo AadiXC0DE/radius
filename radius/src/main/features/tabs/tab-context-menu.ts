@@ -227,6 +227,11 @@ export function registerTabContextMenuHandlers(): void {
             label: 'New Tab in Group',
             click: () => resolveAction('new-tab-in-group'),
           }, 'CommandOrControl+N'))
+          items.push({
+            label: 'Copy All Links',
+            enabled: Boolean(request.groupTabIds?.length),
+            click: () => resolveAction('copy-group-links'),
+          })
 
           pushSeparatorIfNeeded(items)
           if (request.canRenameGroup) {
