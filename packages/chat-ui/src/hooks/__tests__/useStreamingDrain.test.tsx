@@ -113,7 +113,7 @@ describe('useStreamingDrain', () => {
     expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
   })
 
-  it('keeps a short tail buffered for a segment that is still streaming on return', async () => {
+  it('settles the full backlog for a segment that is still streaming on return', async () => {
     const setVisibility = (state: DocumentVisibilityState) => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
       document.dispatchEvent(new Event('visibilitychange'))
@@ -130,18 +130,9 @@ describe('useStreamingDrain', () => {
     })
     expect(container.textContent).toBe(head)
 
-    // On return most of the backlog appears at once, but the last 120 chars
-    // stay buffered so the typewriter hands off into the live stream without
-    // a visible stop at the next inter-burst gap. The drain keeps its frame armed.
     await act(async () => setVisibility('visible'))
-    expect(container.textContent).toHaveLength(head.length + backlog.length - 120)
-    expect(container.textContent!.startsWith(head)).toBe(true)
+    expect(container.textContent).toBe(head + backlog)
     expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
     expect(requestAnimationFrameSpy).toHaveBeenCalled()
-
-    // A backlog shorter than the tail is left to the normal drain: no snap.
-    await act(async () => {
-      root.render(<StreamingDrainProbe text={head} isFinal={false} />)
-    })
   })
 })

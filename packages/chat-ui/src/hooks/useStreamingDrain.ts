@@ -64,11 +64,6 @@ export interface UseStreamingDrainResult {
 // Cap a single tick's `dt` so a backgrounded tab returning after seconds of
 // suspension doesn't fast-forward the entire message in one frame.
 const MAX_TICK_MS = 1000
-// How much of a still-streaming segment stays buffered when a hidden tab
-// returns. Measured live: Claude lands ~130-char bursts every ~700 ms and the
-// drain reveals up to 300 chars/s, so ~120 chars covers one inter-burst gap.
-const LIVE_TAIL_CHARS_AFTER_RETURN = 120
-
 export function useStreamingDrain({
   text,
   isFinal,
@@ -140,15 +135,7 @@ export function useStreamingDrain({
     const settleAfterHidden = () => {
       if (document.visibilityState !== 'visible') return
       lastTickAtRef.current = null
-      const sourceLen = sourceLenRef.current
-      // A finished segment settles completely. A segment that is still
-      // streaming keeps a short tail buffered: while visible the drain always
-      // runs 30-200 chars behind the source, and that buffer is what hides
-      // the gaps between the model's bursts. Draining to zero here would make
-      // the next gap read as a dead stop followed by a restart.
-      const target = isFinalRef.current
-        ? sourceLen
-        : Math.max(displayLenRef.current, sourceLen - LIVE_TAIL_CHARS_AFTER_RETURN)
+      const target = sourceLenRef.current
       if (target <= displayLenRef.current) return
       displayLenRef.current = target
       setDisplayLen(target)
