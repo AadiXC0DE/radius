@@ -1,4 +1,10 @@
 import * as React from 'react'
+import {
+  getBrowserFocusIntent,
+  isCurrentBrowserFocusIntent,
+  requestBrowserFocus,
+  subscribeBrowserFocusIntent,
+} from '@renderer/features/navigation/lib/browser-focus-intent'
 import { Plus } from 'lucide-react'
 
 import type {
@@ -184,13 +190,13 @@ type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
 }
 
 type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
+  view?: { dom?: HTMLElement; focus?: () => void }
   commands?: {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
     focus?: (position?: 'start' | 'end' | number) => boolean
   }
 }
 
-const DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS = [50, 180, 240] as const
 type FocusChatInputOptions = {
   cancelOnOutsideInteraction?: boolean
 }
@@ -710,6 +716,7 @@ function ShellChatSurfaceControllerHost({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const pendingChatInputFocusCleanupRef = React.useRef<(() => void) | null>(null)
+  const pendingChatInputFocusAttemptRef = React.useRef<(() => void) | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
@@ -770,10 +777,12 @@ function ShellChatSurfaceControllerHost({
   }, [activeConversationId, expandHydration])
   const focusChatInput = React.useCallback((options: FocusChatInputOptions = {}) => {
     pendingChatInputFocusCleanupRef.current?.()
+    const currentFocus = getBrowserFocusIntent()
+    if (options.cancelOnOutsideInteraction && currentFocus && currentFocus.target !== 'sidechat') return
+    const intent = requestBrowserFocus(null, 'sidechat')
     let cancelled = false
-    let animationFrameId: number | null = null
-    const timeoutIds: number[] = []
     const cancelOnOutsideInteraction = options.cancelOnOutsideInteraction === true
+    let unsubscribeFocus: (() => void) | undefined
 
     const isInsideComposer = (target: EventTarget | null) => {
       const inputShell = inputShellRef.current
@@ -781,20 +790,16 @@ function ShellChatSurfaceControllerHost({
     }
 
     const cleanup = () => {
-      if (animationFrameId !== null) {
-        window.cancelAnimationFrame(animationFrameId)
-        animationFrameId = null
-      }
-      for (const timeoutId of timeoutIds) {
-        window.clearTimeout(timeoutId)
-      }
-      timeoutIds.length = 0
+      cancelled = true
+      unsubscribeFocus?.()
       if (cancelOnOutsideInteraction) {
         document.removeEventListener('pointerdown', handleOutsideInteraction, true)
         document.removeEventListener('focusin', handleOutsideInteraction, true)
       }
+      window.removeEventListener('focus', focusInput)
       if (pendingChatInputFocusCleanupRef.current === cleanup) {
         pendingChatInputFocusCleanupRef.current = null
+        pendingChatInputFocusAttemptRef.current = null
       }
     }
 
@@ -804,6 +809,7 @@ function ShellChatSurfaceControllerHost({
     }
 
     function handleOutsideInteraction(event: Event) {
+      if (event.type === 'focusin' && event.target === document.body) return
       if (!isInsideComposer(event.target)) {
         cancelFocus()
       }
@@ -815,29 +821,23 @@ function ShellChatSurfaceControllerHost({
     }
 
     pendingChatInputFocusCleanupRef.current = cleanup
+    unsubscribeFocus = subscribeBrowserFocusIntent(cancelFocus)
 
-    const focusInput = () => {
-      if (cancelled) return
+    function focusInput() {
+      if (cancelled || !isCurrentBrowserFocusIntent(intent) || !document.hasFocus()) return
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
-      if (!editor?.commands?.focus?.('end')) {
-        const proseMirror = inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null
-        proseMirror?.focus()
-      }
+      const proseMirror = editor?.view?.dom ?? inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')
+      editor?.view?.focus?.()
+      proseMirror?.focus({ preventScroll: true })
+      if (proseMirror && document.activeElement === proseMirror) cleanup()
     }
-    const scheduleFocusAttempts = () => {
-      if (cancelled) return
-      animationFrameId = window.requestAnimationFrame(() => {
-        animationFrameId = null
-        focusInput()
-        timeoutIds.push(window.setTimeout(focusInput, 0))
-        for (const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) {
-          timeoutIds.push(window.setTimeout(focusInput, delayMs))
-        }
-        timeoutIds.push(window.setTimeout(cleanup, Math.max(...DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) + 40))
-      })
-    }
+    pendingChatInputFocusAttemptRef.current = focusInput
+    window.addEventListener('focus', focusInput)
     const hostFocusPromise = window.browserShell.focusBrowserShellHost()
-    void hostFocusPromise.then(scheduleFocusAttempts, scheduleFocusAttempts)
+    void hostFocusPromise.then((focused) => {
+      if (focused) focusInput()
+      else cancelFocus()
+    }, cancelFocus)
   }, [])
 
   React.useEffect(() => () => {
@@ -975,8 +975,8 @@ function ShellChatSurfaceControllerHost({
     !activePlanReply
   const handleComposerEditorReady = React.useCallback(() => {
     if (!isDockedSideChatComposerVisible) return
-    focusChatInput({ cancelOnOutsideInteraction: true })
-  }, [focusChatInput, isDockedSideChatComposerVisible])
+    pendingChatInputFocusAttemptRef.current?.()
+  }, [isDockedSideChatComposerVisible])
 
   React.useEffect(() => {
     if (!isDockedSideChatComposerVisible) return
@@ -2264,13 +2264,16 @@ function ShellChatComposerControllerHost({
       ) {
         hostActions.restoreCurrentTabAttachment(activeConversation.conversation.id)
       }
+      const focusRequestId = getBrowserFocusIntent()?.requestId
       const restoreEditorContent = () => {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         if (!editor?.commands?.setContent) return
         editor.commands.setContent(restoredHtml || nextInput, {
           emitUpdate: true,
         })
-        editor.commands.focus?.('end')
+        if (getBrowserFocusIntent()?.requestId === focusRequestId && document.hasFocus()) {
+          editor.view?.focus?.()
+        }
       }
       if (typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(restoreEditorContent)
@@ -2394,6 +2397,7 @@ function ShellChatComposerControllerHost({
     [capabilities.attachments, fileInputRef],
   )
   const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const focusRequestId = getBrowserFocusIntent()?.requestId
     const attachmentText = await attachments.readAttachmentText(id)
     if (!attachmentText) return
 
@@ -2414,7 +2418,9 @@ function ShellChatComposerControllerHost({
       editor.commands.setContent(restoredHtml || nextInput, {
         emitUpdate: true,
       })
-      editor.commands.focus?.('end')
+      if (getBrowserFocusIntent()?.requestId === focusRequestId && document.hasFocus()) {
+        editor.view?.focus?.()
+      }
     }
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(restoreEditorContent)

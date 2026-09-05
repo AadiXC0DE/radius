@@ -15,6 +15,7 @@
  */
 
 export type PrelaunchComposerSnapshot = {
+  focused: boolean
   text: string
   selectionStart: number
   selectionEnd: number
@@ -87,6 +88,7 @@ export function readPrelaunchComposerSnapshot(): PrelaunchComposerSnapshot | nul
   if (!textarea) return null
   const text = textarea.value
   return {
+    focused: document.hasFocus() && document.activeElement === textarea,
     text,
     selectionStart: textarea.selectionStart ?? text.length,
     selectionEnd: textarea.selectionEnd ?? text.length,

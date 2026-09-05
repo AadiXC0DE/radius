@@ -104,6 +104,7 @@ export interface OmnibarOverlaySelectedSuggestion {
 export interface OmnibarOverlayShowResponse {
   action: 'submit' | 'chat' | 'dismiss' | 'fallback'
   value: string | null
+  restorePageFocus?: boolean
   selectedSuggestion?: OmnibarOverlaySelectedSuggestion | null
 }
 
