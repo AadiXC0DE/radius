@@ -9,7 +9,12 @@ import {
 } from '@renderer/features/chat/lib/chat-project-domain'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
-import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
+import type {
+  BrowserShellCreateWorktreeResponse,
+  BrowserShellWorkspaceRecord,
+} from '@shared/worktrees/contracts'
+
+type WorktreeCreationFailure = Extract<BrowserShellCreateWorktreeResponse, { success: false }>
 
 function worktreeNameKey(label: string): string {
   return label.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -43,6 +48,7 @@ export type WorktreeWorkspaceOpenOptions = {
 }
 
 type CreateWorktreeOptions = {
+  retryWorkspace?: { result: OpenedWorktreeWorkspaceTab; workspace: BrowserShellWorkspaceRecord }
   promptForName?: boolean
   onWorkspaceOpened?: (
     result: OpenedWorktreeWorkspaceTab,
@@ -55,6 +61,16 @@ type UseWorktreeDialogsOptions = {
     workspace: BrowserShellWorkspaceRecord,
     options?: WorktreeWorkspaceOpenOptions,
   ) => Promise<OpenedWorktreeWorkspaceTab | null>
+  onWorktreeCreationFailed: (
+    result: OpenedWorktreeWorkspaceTab,
+    workspace: BrowserShellWorkspaceRecord,
+    failure: WorktreeCreationFailure,
+  ) => void
+  onWorktreeReady: (
+    result: OpenedWorktreeWorkspaceTab,
+    workspace: BrowserShellWorkspaceRecord,
+  ) => void
+  onWorktreePreparing: (result: OpenedWorktreeWorkspaceTab, workspace: BrowserShellWorkspaceRecord | null) => void
   onWorktreeDeleted: (groupId: string, rootPath: string) => void
   projectsById: Record<string, ProjectRecord>
   tabExtrasById: Record<number, BrowserShellTabExtras | undefined>
@@ -66,7 +82,6 @@ type UseWorktreeDialogsResult = {
     source: WorktreeCreationSource,
     options?: CreateWorktreeOptions,
   ) => void
-  creatingWorktreeRootPath: string | null
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   /** Reserved for renderer-owned dialogs that still need provider-root placement. */
   worktreeDialogs: React.ReactNode
@@ -81,12 +96,15 @@ type UseWorktreeDialogsResult = {
  */
 export function useWorktreeDialogs({
   openWorkspaceTab,
+  onWorktreeCreationFailed,
+  onWorktreeReady,
+  onWorktreePreparing,
   onWorktreeDeleted,
   projectsById,
   tabExtrasById,
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
   const worktreeDialogPendingRef = React.useRef(false)
-  const [creatingWorktreeRootPath, setCreatingWorktreeRootPath] = React.useState<string | null>(null)
+  const retryingTabIdsRef = React.useRef(new Set<number>())
 
   const createWorktreeFromProjectSource = React.useCallback((
     source: WorktreeCreationSource,
@@ -94,22 +112,55 @@ export function useWorktreeDialogs({
   ) => {
     const sourceProjectPath = normalizeProjectRootPath(source.rootPath)
     if (!sourceProjectPath) return
-    if (worktreeDialogPendingRef.current) return
-    worktreeDialogPendingRef.current = true
-    setCreatingWorktreeRootPath(sourceProjectPath)
+    const retryWorkspace = options?.retryWorkspace
+    if (retryWorkspace && retryingTabIdsRef.current.has(retryWorkspace.result.tabId)) return
+    const promptForName = options?.promptForName !== false
+    // Only serialize flows that own a native modal. Automatic creation from
+    // the section plus button or keyboard shortcut has no dialog and each
+    // request owns its own lifecycle, so it must remain concurrent.
+    if (promptForName && worktreeDialogPendingRef.current) return
+    if (retryWorkspace) retryingTabIdsRef.current.add(retryWorkspace.result.tabId)
+    if (promptForName) worktreeDialogPendingRef.current = true
 
     const baseLabel = source.label?.trim() || projectLabelForRootPath(sourceProjectPath)
     void (async () => {
+      const requestId = crypto.randomUUID()
+      let preparedWorkspace: BrowserShellWorkspaceRecord | null = retryWorkspace?.workspace ?? null
+      let openedWorkspacePromise: Promise<OpenedWorktreeWorkspaceTab | null> | null = retryWorkspace
+        ? Promise.resolve(retryWorkspace.result)
+        : null
+      const openWorkspaceOnce = (workspace: BrowserShellWorkspaceRecord) => {
+        preparedWorkspace = workspace
+        if (retryWorkspace) onWorktreePreparing(retryWorkspace.result, workspace)
+        openedWorkspacePromise ??= openWorkspaceTab(workspace, {
+          projectGroupPlacement: options?.projectGroupPlacement,
+        })
+        return openedWorkspacePromise
+      }
+      const settlePreparedWorkspaceFailure = async (failure: WorktreeCreationFailure) => {
+        if (!openedWorkspacePromise || !preparedWorkspace) return
+        const openedWorkspace = await openedWorkspacePromise
+        if (openedWorkspace) {
+          onWorktreeCreationFailed(openedWorkspace, preparedWorkspace, failure)
+        }
+      }
+      const stopListeningForPreparedWorktree = window.browserShell.worktrees.onCreationPrepared((payload) => {
+        if (payload.requestId !== requestId) return
+        void openWorkspaceOnce(payload.workspace)
+      })
       try {
+        if (retryWorkspace) onWorktreePreparing(retryWorkspace.result, null)
         let takenLabels = new Set<string>()
-        try {
-          const response = await window.browserShell.worktrees.list()
-          if (response.success) {
-            takenLabels = new Set(response.worktrees.map((worktree) => worktreeNameKey(worktree.label)))
+        if (promptForName) {
+          try {
+            const response = await window.browserShell.worktrees.list()
+            if (response.success) {
+              takenLabels = new Set(response.worktrees.map((worktree) => worktreeNameKey(worktree.label)))
+            }
+          } catch {
+            // Best-effort: fall back to the base suffix if listing fails. The main
+            // process still rejects a duplicate nickname on create.
           }
-        } catch {
-          // Best-effort: fall back to the base suffix if listing fails. The main
-          // process still rejects a duplicate nickname on create.
         }
 
         const protectedRootPaths = Array.from(new Set([
@@ -119,52 +170,38 @@ export function useWorktreeDialogs({
             .filter((projectPath): projectPath is string => Boolean(projectPath)),
         ]))
 
-        const promptForName = options?.promptForName !== false
-        let defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
         const response = promptForName
           ? await window.browserShell.worktrees.createWithDialog({
+              requestId,
               sourceProjectPath,
-              defaultLabel,
+              defaultLabel: defaultWorktreeName(baseLabel, takenLabels),
               startingState: 'head',
               protectedRootPaths,
             })
-          : await (async () => {
-              for (let attempt = 0; attempt < 5; attempt += 1) {
-                const createResponse = await window.browserShell.worktrees.create({
-                  sourceProjectPath,
-                  label: defaultLabel,
-                  startingState: 'head',
-                  protectedRootPaths,
-                  showErrorDialog: true,
-                  suppressErrorDialogTypes: ['duplicate-label'],
-                })
-                if (createResponse.success) return createResponse
-                if (createResponse.errorType !== 'duplicate-label') return createResponse
-                takenLabels.add(worktreeNameKey(defaultLabel))
-                defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
-              }
-              return window.browserShell.worktrees.create({
-                sourceProjectPath,
-                label: defaultLabel,
-                startingState: 'head',
-                protectedRootPaths,
-                showErrorDialog: true,
-              })
-            })()
+          : await window.browserShell.worktrees.create({
+              requestId,
+              sourceProjectPath,
+              label: baseLabel,
+              autoLabel: true,
+              startingState: 'head',
+              protectedRootPaths,
+              showErrorDialog: !retryWorkspace,
+              suppressErrorDialogTypes: ['remote-sync-failed'],
+            })
         if (!response.success) {
+          await settlePreparedWorkspaceFailure(response)
           if (response.errorType !== 'cancelled') {
             console.warn('[worktrees] failed to create worktree:', response.error)
           }
           return
         }
 
-        const result = await openWorkspaceTab(response.workspace, {
-          projectGroupPlacement: options?.projectGroupPlacement,
-        })
+        const result = await openWorkspaceOnce(response.workspace)
         if (result === null) {
           console.warn('[worktrees] worktree was created, but Radius could not open a tab for it.')
           return
         }
+        onWorktreeReady(result, response.workspace)
         try {
           const setupResponse = await window.browserShell.worktrees.runSetup({
             workspaceId: response.workspace.id,
@@ -182,13 +219,21 @@ export function useWorktreeDialogs({
         }
         options?.onWorkspaceOpened?.(result, response.workspace)
       } catch (error: unknown) {
+        await settlePreparedWorkspaceFailure({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+          errorType: 'git-command-failed',
+        }).catch((settleError: unknown) => {
+          console.warn('[worktrees] failed to settle an incomplete worktree tab:', settleError)
+        })
         console.warn('[worktrees] failed to create worktree:', error)
       } finally {
-        worktreeDialogPendingRef.current = false
-        setCreatingWorktreeRootPath(null)
+        stopListeningForPreparedWorktree()
+        if (retryWorkspace) retryingTabIdsRef.current.delete(retryWorkspace.result.tabId)
+        if (promptForName) worktreeDialogPendingRef.current = false
       }
     })()
-  }, [openWorkspaceTab, tabExtrasById])
+  }, [onWorktreeCreationFailed, onWorktreeReady, onWorktreePreparing, openWorkspaceTab, tabExtrasById])
 
   const createWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
     const project = group.projectId ? projectsById[group.projectId] : null
@@ -219,7 +264,9 @@ export function useWorktreeDialogs({
           rootPath,
           label: group.name || project.label,
         })
-        if (!response.success) {
+        // The user confirmed deletion; if Radius no longer knows this worktree,
+        // close its stale tab group. Do not attempt any additional file removal.
+        if (!response.success && response.errorType !== 'not-found') {
           if (response.errorType !== 'cancelled') {
             console.warn('[worktrees] failed to delete worktree:', response.error)
           }
@@ -239,7 +286,6 @@ export function useWorktreeDialogs({
   return {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   }

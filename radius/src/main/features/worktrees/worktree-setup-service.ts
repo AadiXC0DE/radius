@@ -131,6 +131,19 @@ export class BrowserShellWorktreeSetupService {
       return { success: false, error: 'The worktree is not ready for setup.' }
     }
 
+    if (request.debugForceFailure === true) {
+      const error = 'Debug: forced setup failure.'
+      const output = `$ ${error}\n`
+      const failedWorkspace = updateRadiusWorktreeSetupStatus({
+        projectPath: workspace.rootPath,
+        status: 'failed',
+        exitCode: 1,
+        error,
+        output,
+      }) ?? workspace
+      return { success: true, snapshot: setupSnapshot(failedWorkspace, output) }
+    }
+
     const active = this.activeByWorkspaceId.get(workspace.id)
     if (active) {
       return { success: true, snapshot: setupSnapshot(workspace, active.output) }

@@ -4,9 +4,14 @@ export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
 export const WORKTREE_RENAME_CHANNEL = 'browser-shell:worktrees:rename'
 export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
 export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
+export const WORKTREE_CREATION_PREPARED_EVENT = 'browser-shell:worktrees:creation-prepared'
 export const WORKTREE_DELETION_ACCEPTED_EVENT = 'browser-shell:worktrees:deletion-accepted'
 export const WORKTREE_GET_SETUP_CHANNEL = 'browser-shell:worktrees:get-setup'
 export const WORKTREE_RUN_SETUP_CHANNEL = 'browser-shell:worktrees:run-setup'
+export const WORKTREE_SHOW_FAILURE_CHANNEL = 'browser-shell:worktrees:show-failure'
+
+export type BrowserShellWorktreeFailureDialogRequest = { label: string; error: string }
+export type BrowserShellWorktreeFailureDialogAction = 'retry' | 'close-group' | 'dismiss'
 
 export type BrowserShellWorkspaceKind = 'project' | 'worktree'
 
@@ -21,6 +26,14 @@ export type BrowserShellWorktreeSetupStatus =
   | 'interrupted'
 
 export type BrowserShellWorktreeStartingState = 'head' | 'working-tree'
+
+export type BrowserShellWorktreeCreationDebugScenario =
+  | 'normal'
+  | 'slow-success'
+  | 'fail-before-prepared'
+  | 'fail-after-prepared'
+  | 'fail-after-checkout'
+  | 'fail-setup'
 
 export type BrowserShellCreateWorktreeErrorType =
   | 'cancelled'
@@ -86,9 +99,13 @@ export interface BrowserShellWorkspaceRecord {
 }
 
 export interface BrowserShellCreateWorktreeRequest {
+  requestId?: string
+  /** Development-only fault injection used by the worktree creation lab. */
+  debugScenario?: BrowserShellWorktreeCreationDebugScenario
   sourceProjectPath: string
   label: string
   startingRef?: string | null
+  autoLabel?: boolean
   startingState?: BrowserShellWorktreeStartingState
   origin?: BrowserShellWorktreeOrigin
   ownerId?: string | null
@@ -97,8 +114,13 @@ export interface BrowserShellCreateWorktreeRequest {
   suppressErrorDialogTypes?: BrowserShellCreateWorktreeErrorType[]
 }
 
+export interface BrowserShellWorktreeCreationPreparedPayload {
+  requestId: string
+  workspace: BrowserShellWorkspaceRecord
+}
+
 export interface BrowserShellCreateWorktreeWithDialogRequest
-  extends Omit<BrowserShellCreateWorktreeRequest, 'label'> {
+  extends Omit<BrowserShellCreateWorktreeRequest, 'label' | 'autoLabel'> {
   defaultLabel: string
 }
 
@@ -175,6 +197,8 @@ export type BrowserShellListWorktreesResponse = {
 }
 
 export interface BrowserShellWorktreeSetupRequest extends BrowserShellDeleteWorktreeRequest {
+  /** Development-only fault injection used by the worktree creation lab. */
+  debugForceFailure?: boolean
   automationContext?: {
     groupId?: string
     tabId?: string

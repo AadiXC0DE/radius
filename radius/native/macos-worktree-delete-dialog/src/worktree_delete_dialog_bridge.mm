@@ -576,6 +576,10 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, weak) NSTextField* validationLabel;
 @property(nonatomic, weak) NSButton* primaryButton;
 @property(nonatomic, weak) BSWorktreeDialogButton* technicalDetailsButton;
+@property(nonatomic, weak) BSWorktreeDialogButton* detailsCopyButton;
+@property(nonatomic, copy) NSString* detailsCopyLabel;
+@property(nonatomic, assign) NSUInteger detailsCopyGeneration;
+@property(nonatomic, copy) NSString* technicalDetailsText;
 @property(nonatomic, weak) NSScrollView* technicalDetailsScrollView;
 @property(nonatomic, weak) NSView* dialogCard;
 @property(nonatomic, strong) NSArray<NSButton*>* actionButtons;
@@ -616,6 +620,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)defaultClicked;
 - (void)secondaryClicked:(id)sender;
 - (void)technicalDetailsClicked:(id)sender;
+- (void)copyTechnicalDetailsClicked:(id)sender;
 - (void)cancelClicked:(id)sender;
 - (void)closeClicked:(id)sender;
 - (void)advanceFocusBackward:(BOOL)backward;
@@ -864,6 +869,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   }
   self.technicalDetailsExpanded = !self.technicalDetailsExpanded;
   self.technicalDetailsScrollView.hidden = !self.technicalDetailsExpanded;
+  self.detailsCopyButton.hidden = !self.technicalDetailsExpanded;
   self.technicalDetailsButton.disclosureExpanded =
     self.technicalDetailsExpanded;
 
@@ -881,6 +887,41 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
                             : self.collapsedCardHeight;
   self.dialogCard.frame = cardFrame;
   [self.overlayView centerCard];
+}
+
+- (void)copyTechnicalDetailsClicked:(id)sender {
+  if (self.resolved) return;
+  if (sender) [self requestActivation];
+  NSPasteboard* pasteboard = NSPasteboard.generalPasteboard;
+  [pasteboard clearContents];
+  if ([pasteboard setString:self.technicalDetailsText ?: @""
+                    forType:NSPasteboardTypeString]) {
+    // Keep the native cell title empty as well as using NSImageOnly. AppKit
+    // can reset image positioning when a title changes during hover/focus.
+    self.detailsCopyButton.labelText = @"";
+    self.detailsCopyButton.image = [NSImage imageWithSystemSymbolName:@"checkmark"
+                                             accessibilityDescription:@"Copied"];
+    self.detailsCopyButton.imagePosition = NSImageOnly;
+    self.detailsCopyButton.toolTip = @"Copied";
+    [self.detailsCopyButton setAccessibilityLabel:@"Copied"];
+    [self.detailsCopyButton updateAppearance];
+    // Copy stays actionable during feedback. Only the most recent click may
+    // reset the icon, and closing the dialog must not retain its session.
+    NSUInteger generation = ++self.detailsCopyGeneration;
+    __weak BSWorktreeDeleteDialogSession* weakSession = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+      dispatch_get_main_queue(), ^{
+        BSWorktreeDeleteDialogSession* session = weakSession;
+        if (!session || session.resolved || session.detailsCopyGeneration != generation) return;
+        BSWorktreeDialogButton* button = session.detailsCopyButton;
+        button.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                                 accessibilityDescription:session.detailsCopyLabel];
+        button.imagePosition = NSImageOnly;
+        button.toolTip = session.detailsCopyLabel;
+        [button setAccessibilityLabel:session.detailsCopyLabel];
+        [button updateAppearance];
+      });
+  }
 }
 
 - (void)cancelClicked:(id)sender {
@@ -1412,6 +1453,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   session.hasCancel = cancelLabel.length > 0;
   session.hasSecondary = secondaryLabel.length > 0;
   BOOL hasTechnicalDetails = technicalDetails.length > 0;
+  BOOL expandedTechnicalDetails = hasTechnicalDetails &&
+                                  BoolFromPayload(payload, @"technicalDetailsInitiallyExpanded", NO);
+  NSString* copyDetailsLabel =
+    StringFromPayload(payload, @"technicalDetailsCopyLabel", @"");
+  session.technicalDetailsText = technicalDetails;
   session.requiresInput = requiresInput;
   session.allowsEmptyInput =
     requiresInput && BoolFromPayload(payload, @"allowEmptyValue", NO);
@@ -1468,8 +1514,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSFont* technicalDetailsFont =
     [NSFont monospacedSystemFontOfSize:11.0
                                 weight:NSFontWeightRegular];
+  // Reserve a gutter for the fixed copy control (and overlay scrollbar), so
+  // selectable/wrapped output never runs behind it, even while scrolling.
+  const CGFloat technicalDetailsTextWidth =
+    contentWidth - (copyDetailsLabel.length > 0 ? 60.0 : 20.0);
   CGFloat measuredTechnicalDetailsHeight =
-    TextHeight(technicalDetails, technicalDetailsFont, contentWidth - 20.0) + 16.0;
+    TextHeight(technicalDetails, technicalDetailsFont, technicalDetailsTextWidth) + 16.0;
   CGFloat technicalDetailsHeight = hasTechnicalDetails
                                      ? MAX(52.0, MIN(124.0,
                                                    measuredTechnicalDetailsHeight))
@@ -1491,6 +1541,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   CGFloat expandedActionY = hasTechnicalDetails
                               ? technicalDetailsY + technicalDetailsHeight + 16.0
                               : collapsedActionY;
+  if (expandedTechnicalDetails) collapsedActionY = expandedActionY;
   CGFloat cardHeight = collapsedActionY + buttonHeight + bottomPadding;
 
   BSWorktreeDialogCardView* card =
@@ -1566,6 +1617,16 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     [technicalDetailsButton updateAppearance];
     [card addSubview:technicalDetailsButton];
     session.technicalDetailsButton = technicalDetailsButton;
+    if (expandedTechnicalDetails) {
+      technicalDetailsButton.hidden = YES;
+      NSTextField* outputLabel = Label(@"Error output",
+        [NSFont systemFontOfSize:12.0
+                          weight:NSFontWeightMedium],
+        DetailColor(dark), NO);
+      outputLabel.frame = NSMakeRect(padding, technicalDetailsToggleY,
+        contentWidth, technicalDetailsToggleHeight);
+      [card addSubview:outputLabel];
+    }
 
     NSScrollView* technicalDetailsScrollView =
       [[NSScrollView alloc] initWithFrame:NSMakeRect(
@@ -1575,6 +1636,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     technicalDetailsScrollView.backgroundColor = dark
                                                    ? [NSColor.whiteColor colorWithAlphaComponent:0.05]
                                                    : ColorRGB(31, 35, 40, 0.04);
+    if (expandedTechnicalDetails) {
+      technicalDetailsScrollView.backgroundColor = ColorRGB(48, 48, 48);
+      technicalDetailsScrollView.scrollerStyle = NSScrollerStyleOverlay;
+      technicalDetailsScrollView.scrollerKnobStyle = NSScrollerKnobStyleLight;
+    }
     technicalDetailsScrollView.hasVerticalScroller =
       measuredTechnicalDetailsHeight > technicalDetailsHeight;
     technicalDetailsScrollView.autohidesScrollers = YES;
@@ -1585,8 +1651,9 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     NSTextField* technicalDetailsLabel = Label(
       technicalDetails, technicalDetailsFont, DetailColor(dark), YES);
     technicalDetailsLabel.selectable = YES;
+    if (expandedTechnicalDetails) technicalDetailsLabel.textColor = ColorRGB(228, 228, 232);
     technicalDetailsLabel.frame = NSMakeRect(
-      10.0, 8.0, contentWidth - 20.0,
+      10.0, 8.0, technicalDetailsTextWidth,
       MAX(technicalDetailsHeight - 16.0,
         measuredTechnicalDetailsHeight - 16.0));
     BSWorktreeDeleteFlippedView* technicalDetailsDocument =
@@ -1596,10 +1663,36 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                                                              measuredTechnicalDetailsHeight))];
     [technicalDetailsDocument addSubview:technicalDetailsLabel];
     technicalDetailsScrollView.documentView = technicalDetailsDocument;
-    technicalDetailsScrollView.hidden = YES;
+    technicalDetailsScrollView.hidden = !expandedTechnicalDetails;
     [card addSubview:technicalDetailsScrollView];
     session.technicalDetailsScrollView = technicalDetailsScrollView;
-    session.technicalDetailsExpanded = NO;
+    if (copyDetailsLabel.length > 0) {
+      const BOOL darkOutput = expandedTechnicalDetails || dark;
+      BSWorktreeDialogButton* copyButton = (BSWorktreeDialogButton*)StyledButton(
+        @"", session, @selector(copyTechnicalDetailsClicked:),
+        NSMakeRect(padding + contentWidth - 36.0, technicalDetailsY + 8.0,
+          28.0, 28.0),
+        darkOutput ? ColorRGB(60, 60, 60) : ColorRGB(245, 245, 247),
+        darkOutput ? ColorRGB(205, 205, 213) : DetailColor(NO),
+        darkOutput ? ColorRGB(82, 82, 82) : BorderColor(NO));
+      copyButton.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                                   accessibilityDescription:copyDetailsLabel];
+      copyButton.imagePosition = NSImageOnly;
+      copyButton.symbolConfiguration =
+        [NSImageSymbolConfiguration configurationWithPointSize:13.0
+                                                        weight:NSFontWeightRegular];
+      copyButton.toolTip = copyDetailsLabel;
+      [copyButton setAccessibilityLabel:copyDetailsLabel];
+      copyButton.layer.cornerRadius = 6.0;
+      copyButton.hidden = !expandedTechnicalDetails;
+      [copyButton updateAppearance];
+      // Overlay the scroll view rather than its document: scrolling output
+      // must not move the copy control or hide it underneath the native view.
+      [card addSubview:copyButton positioned:NSWindowAbove relativeTo:technicalDetailsScrollView];
+      session.detailsCopyButton = copyButton;
+      session.detailsCopyLabel = copyDetailsLabel;
+    }
+    session.technicalDetailsExpanded = expandedTechnicalDetails;
     session.collapsedActionY = collapsedActionY;
     session.expandedActionY = expandedActionY;
     session.collapsedCardHeight = cardHeight;
@@ -1863,7 +1956,10 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     for (NSView* control in formControls) {
       if (control != session.inputField) [focusableControls addObject:control];
     }
-    if (session.technicalDetailsButton) [focusableControls addObject:session.technicalDetailsButton];
+    if (session.technicalDetailsButton && !session.technicalDetailsButton.hidden) {
+      [focusableControls addObject:session.technicalDetailsButton];
+    }
+    if (session.detailsCopyButton) [focusableControls addObject:session.detailsCopyButton];
     [focusableControls addObjectsFromArray:actionButtons];
     if (closeButton) [focusableControls addObject:closeButton];
     session.focusableControls = focusableControls;

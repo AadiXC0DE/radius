@@ -1,4 +1,6 @@
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
+import { WorktreeCreationFailure } from '../newtab/components/worktree-creation-failure'
+import '../newtab/components/worktree-creation-failure.css'
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
@@ -198,6 +200,7 @@ import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/comp
 import type { ProjectTerminalDockHandle } from '@renderer/features/terminal/project-terminal-dock'
 import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import { resolveSurfaceWorktreeStatus } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
   toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
@@ -1386,8 +1389,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
     ? null
     : projectAttachment.projectPath
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
+  )
   const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
-  const branchWorkflowProjectPath = composerProjectPath
+  const worktreeStatus = resolveSurfaceWorktreeStatus(
+    projectAttachment.worktreeStatus,
+    attachedRecentProject?.worktreeStatus,
+    projectAttachment.worktreeRetrying,
+  )
+  const worktreeError = projectAttachment.worktreeError?.trim() || null
+  const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
+  const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
+  const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
+  const branchWorkflowProjectPath = isWorktreeUnavailable
+    ? null
+    : composerProjectPath
     ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
@@ -1929,10 +1947,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
-  const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
-    [projectAttachmentPath, recentProjects],
-  )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
@@ -1966,7 +1980,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       : null
   const branchTriggerLabel = pendingBranchName
     ? `Switching to ${pendingBranchName}…`
-    : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+    : isWorktreeCreating
+      ? 'Loading'
+      : isWorktreeFailed
+        ? 'Branch unavailable'
+        : branchError
+          ? 'Branch unavailable'
+          : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const isBranchControlLoading = isWorktreeCreating
+  const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
   const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
 
@@ -3612,7 +3634,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending),
+    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending) || isWorktreeUnavailable,
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -3631,10 +3653,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     shortcuts: undefined,
     focusHint: COMPOSER_FOCUS_HINT,
     showBranchDropdown: true,
+    branchLifecycleStatus: isWorktreeCreating
+      ? 'loading'
+      : isWorktreeFailed
+        ? 'failed'
+        : undefined,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
     branchProjectGit: branchDropdownProjectGit,
-    branchProjectPath: composerProjectPath,
+    branchProjectPath: isWorktreeUnavailable ? null : composerProjectPath,
   }), [
     attachmentFeature,
     attachments.hasPendingAttachments,
@@ -3645,6 +3672,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     draft,
     editorFeature,
     intelligenceFeature,
+    isWorktreeCreating,
+    isWorktreeFailed,
+    isWorktreeUnavailable,
     isStreaming,
     isStartSubmitPending,
     handleStopBackgroundTask,
@@ -3677,6 +3707,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             ref={projectTriggerRef}
             type="button"
             className="newtab-bottom-control newtab-project-control"
+            disabled={isWorktreeCreating}
             onPointerDown={logProjectTriggerEvent}
             onMouseDown={logProjectTriggerEvent}
             onClick={(event) => {
@@ -3730,19 +3761,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                 onClick={toggleBranchMenu}
                 aria-expanded={activeMenu === 'branch'}
                 aria-haspopup="menu"
-                aria-busy={isSwitchingBranch || undefined}
-                disabled={isSwitchingBranch}
+                aria-busy={(isBranchControlLoading || isSwitchingBranch) || undefined}
+                data-worktree-status={isWorktreeUnavailable ? worktreeStatus : undefined}
+                disabled={isBranchControlDisabled}
               >
                 <GitBranch size={15} strokeWidth={1.8} />
                 <span>{branchTriggerLabel}</span>
-                {isSwitchingBranch ? (
+                {isBranchControlLoading || isSwitchingBranch ? (
                   <LoaderCircle
                     className="newtab-branch-control-spinner"
                     size={14}
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
-                ) : (
+                ) : isWorktreeFailed ? null : (
                   <ChevronDown size={14} strokeWidth={1.8} />
                 )}
               </button>
@@ -3825,6 +3857,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     </>
   ) : null
 
+  const worktreeFailureMessage = isWorktreeFailed ? (
+    <WorktreeCreationFailure
+      key={`${projectAttachment.workspaceId}:${worktreeError}`}
+      name={projectTriggerLabel}
+      error={worktreeError}
+      workspaceId={projectAttachment.workspaceId ?? ''}
+      onAction={(payload) => post('chat:worktree-failure-action', payload)}
+    />
+  ) : null
+
   const composerInputContent = activePlanReply
     ? (
         <PlanReplyCard
@@ -3837,6 +3879,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         <div ref={cardRef}>
           <ChatComposerCore controller={visibleComposerController} />
           {startComposerProjectControls}
+          {worktreeFailureMessage}
         </div>
       )
 

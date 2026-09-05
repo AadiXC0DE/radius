@@ -541,6 +541,7 @@ import {
 } from '@shared/project-settings/contracts'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATION_PREPARED_EVENT,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
@@ -549,6 +550,9 @@ import {
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
   WORKTREE_RUN_SETUP_CHANNEL,
+  WORKTREE_SHOW_FAILURE_CHANNEL,
+  type BrowserShellWorktreeFailureDialogRequest,
+  type BrowserShellWorktreeFailureDialogAction,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -563,6 +567,7 @@ import {
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
   type BrowserShellWorktreeDeletionAcceptedPayload,
+  type BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -3061,6 +3066,8 @@ export const browserShell = {
     },
   } satisfies BrowserShellProjectSettingsApi,
   worktrees: {
+    showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) =>
+      ipcRenderer.invoke(WORKTREE_SHOW_FAILURE_CHANNEL, request) as Promise<BrowserShellWorktreeFailureDialogAction>,
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },
@@ -3069,6 +3076,15 @@ export const browserShell = {
         WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
         request,
       ) as Promise<BrowserShellCreateWorktreeWithDialogResponse>
+    },
+    onCreationPrepared: (callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeCreationPreparedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WORKTREE_CREATION_PREPARED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKTREE_CREATION_PREPARED_EVENT, handler)
+      }
     },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>

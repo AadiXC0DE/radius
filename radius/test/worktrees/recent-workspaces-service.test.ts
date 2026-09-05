@@ -113,6 +113,37 @@ test('recent workspace opens persist to Radius state with a backup file', async 
   })
 })
 
+test('recent workspaces expose worktree creation lifecycle', async () => {
+  await withRadiusHome('creation-lifecycle', async () => {
+    const repoPath = createRepo('creation-lifecycle')
+    try {
+      let preparedStatus: string | undefined
+      const created = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Lifecycle Worktree',
+      }, {
+        onPrepared: (workspace) => {
+          preparedStatus = listRecentWorkspaces().recentWorkspaces.find(
+            (entry) => entry.workspaceId === workspace.id,
+          )?.worktreeStatus
+        },
+      })
+
+      assert.equal(preparedStatus, 'creating')
+      assert.equal(created.success, true)
+      if (!created.success) return
+      assert.equal(
+        listRecentWorkspaces().recentWorkspaces.find(
+          (entry) => entry.workspaceId === created.workspace.id,
+        )?.worktreeStatus,
+        'ready',
+      )
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
 test('archive write failure discards the prepared snapshot and keeps the session worktree', async () => {
   await withRadiusHome('archive-write-failure', async (radiusHome) => {
     const repoPath = createRepo('archive-write-failure')
@@ -285,6 +316,7 @@ test('recent workspace list includes durable worktree metadata even before expli
       branch: 'codex/archive-hover',
       workspaceId: workspace.id,
       sourceProjectPath: '/Users/example/inspector',
+      worktreeStatus: 'ready',
       worktreeOrigin: 'user',
     }])
   })

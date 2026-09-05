@@ -85,6 +85,7 @@ interface NewtabCommandCallbacks {
   onAttachFiles: (request: { browserTabId: number }) => void
   onAttachProject: (request: { browserTabId: number }) => void
   onRemoveProject: (request: { browserTabId: number }) => void
+  onWorktreeFailureAction?: (request: { browserTabId: number; action: 'retry' | 'close-group' | 'show-error'; workspaceId: string }) => void
   onArchiveRecentProject: (request: { browserTabId: number; path: string }) => void
   onRestoreArchivedProject: (request: { browserTabId: number; path: string }) => void
   onDeleteArchivedProject: (request: { browserTabId: number; path: string }) => void
@@ -307,6 +308,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'chat:terminal-focus-changed',
   'chat:attach-project',
   'chat:remove-project',
+  'chat:worktree-failure-action',
   'chat:archive-recent-project',
   'chat:restore-archived-project',
   'chat:delete-archived-project',
@@ -322,6 +324,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:attach-files',
   'newtab:attach-project',
   'newtab:remove-project',
+  'newtab:worktree-failure-action',
   'newtab:archive-recent-project',
   'newtab:restore-archived-project',
   'newtab:delete-archived-project',
@@ -355,6 +358,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onAttachFiles,
     onAttachProject,
     onRemoveProject,
+    onWorktreeFailureAction,
     onArchiveRecentProject,
     onRestoreArchivedProject,
     onDeleteArchivedProject,
@@ -515,6 +519,17 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   const handleAttachFiles = dedupedTabIdHandler('newtab:attach-files', onAttachFiles)
   const handleRemoveProject = dedupedTabIdHandler('newtab:remove-project', onRemoveProject)
   const handleChatRemoveProject = dedupedTabIdHandler('chat:remove-project', onRemoveProject)
+  const handleWorktreeFailureAction = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    if (payload.action !== 'retry' && payload.action !== 'close-group' && payload.action !== 'show-error') return
+    if (typeof payload.workspaceId !== 'string' || !payload.workspaceId) return
+    if (shouldSkipDuplicateMessage('chat:worktree-failure-action', rawPayload)) return
+    onWorktreeFailureAction?.({
+      browserTabId: activeWebContents.id,
+      action: payload.action,
+      workspaceId: payload.workspaceId,
+    })
+  }
 
   const handleArchiveRecentProject = (rawPayload: unknown) => {
     const payload = toPageMessagePayload(rawPayload)
@@ -710,6 +725,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'chat:terminal-focus-changed': handleTerminalFocusChanged,
     'chat:attach-project': handleChatAttachProject,
     'chat:remove-project': handleChatRemoveProject,
+    'chat:worktree-failure-action': handleWorktreeFailureAction,
     'chat:archive-recent-project': handleArchiveRecentProject,
     'chat:restore-archived-project': handleRestoreArchivedProject,
     'chat:delete-archived-project': handleDeleteArchivedProject,
@@ -725,6 +741,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:attach-files': handleAttachFiles,
     'newtab:attach-project': handleAttachProject,
     'newtab:remove-project': handleRemoveProject,
+    'newtab:worktree-failure-action': handleWorktreeFailureAction,
     'newtab:archive-recent-project': handleArchiveRecentProject,
     'newtab:restore-archived-project': handleRestoreArchivedProject,
     'newtab:delete-archived-project': handleDeleteArchivedProject,

@@ -342,6 +342,8 @@ import type {
 } from '@shared/terminal/contracts'
 import type {
   BrowserShellCreateWorktreeRequest,
+  BrowserShellWorktreeFailureDialogRequest,
+  BrowserShellWorktreeFailureDialogAction,
   BrowserShellCreateWorktreeResponse,
   BrowserShellCreateWorktreeWithDialogRequest,
   BrowserShellCreateWorktreeWithDialogResponse,
@@ -355,6 +357,7 @@ import type {
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
   BrowserShellWorktreeDeletionAcceptedPayload,
+  BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -2572,10 +2575,14 @@ declare global {
       }
       projectSettings: BrowserShellProjectSettingsApi
       worktrees: {
+        showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) => Promise<BrowserShellWorktreeFailureDialogAction>
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
         createWithDialog: (
           request: BrowserShellCreateWorktreeWithDialogRequest,
         ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
+        onCreationPrepared: (
+          callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void,
+        ) => () => void
         list: () => Promise<BrowserShellListWorktreesResponse>
         getSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
         runSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>

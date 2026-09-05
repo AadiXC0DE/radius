@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { workspaceTabDescriptorForProjectPath } from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
+import {
+  buildAttachedWorkspaceNewtabUrl,
+  resolveSurfaceWorktreeStatus,
+  workspaceGroupLabelForStatus,
+  workspaceTabDescriptorForProjectPath,
+} from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
 
 test('workspace descriptor preserves managed worktree identity', () => {
   const descriptor = workspaceTabDescriptorForProjectPath('/repo/.worktrees/feature/', {
@@ -31,7 +36,32 @@ test('workspace descriptor preserves managed worktree identity', () => {
     kind: 'worktree',
     workspaceId: 'workspace-42',
     sourceProjectPath: '/repo',
+    worktreeStatus: 'ready',
   })
+  assert.equal(new URL(buildAttachedWorkspaceNewtabUrl(descriptor)).searchParams.get('worktreeStatus'), 'ready')
+})
+
+test('worktree group labels mirror lifecycle without replacing identity', () => {
+  assert.equal(workspaceGroupLabelForStatus('Fast branch', 'creating'), 'Fast branch')
+  assert.equal(workspaceGroupLabelForStatus('Fast branch', 'failed'), 'Fast branch · Failed')
+  assert.equal(workspaceGroupLabelForStatus('Fast branch', 'ready'), 'Fast branch')
+  assert.equal(workspaceGroupLabelForStatus('Fast branch', undefined), 'Fast branch')
+})
+
+test('durable worktree state settles stale optimistic creating state', () => {
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'ready'), 'ready')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'failed'), 'failed')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', undefined), 'creating')
+  assert.equal(resolveSurfaceWorktreeStatus('ready', 'creating'), 'ready')
+})
+
+test('live retry preflight overrides the old failed record, without changing restored-tab reconciliation', () => {
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'failed', true), 'creating')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'ready', true), 'creating')
+  assert.equal(resolveSurfaceWorktreeStatus('failed', 'failed', false), 'failed')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'failed', false), 'failed')
+  assert.equal(resolveSurfaceWorktreeStatus('ready', 'creating', false), 'ready')
+  assert.equal(resolveSurfaceWorktreeStatus('ready', 'failed', true), 'ready')
 })
 
 test('workspace descriptor uses recent project metadata when available', () => {

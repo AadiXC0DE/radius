@@ -69,7 +69,7 @@ export function runtimeGlobalSnapshotFromSettings(
 }
 
 export type ProjectAttachmentSource = {
-  query?: { projectAttached?: string; projectLabel?: string } | null
+  query?: { projectAttached?: string; projectLabel?: string; worktreeStatus?: string } | null
 } | null | undefined
 
 const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
@@ -119,7 +119,17 @@ export function parseProjectAttachmentFromQuery(
   const projectLabel = info?.query?.projectLabel?.trim() || null
   const projectAttached = info?.query?.projectAttached === '1' && Boolean(projectLabel)
   if (!projectAttached) return NO_PROJECT_ATTACHMENT
-  return { projectPath: NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH, projectLabel }
+  const worktreeStatus = info?.query?.worktreeStatus
+  return {
+    projectPath: NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
+    projectLabel,
+    ...((worktreeStatus === 'ready' ||
+      worktreeStatus === 'creating' ||
+      worktreeStatus === 'failed' ||
+      worktreeStatus === 'deleting')
+      ? { workspaceKind: 'worktree' as const, worktreeStatus }
+      : {}),
+  }
 }
 
 function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {

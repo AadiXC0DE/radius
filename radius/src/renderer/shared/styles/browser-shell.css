@@ -9867,6 +9867,13 @@ diffs-container {
   box-shadow: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .browser-shell-chat-branch-trigger-spinner,
+  .newtab-branch-control-spinner {
+    animation: none;
+  }
+}
+
 .newtab-input-row {
   position: relative;
   z-index: 2;
@@ -10177,6 +10184,11 @@ diffs-container {
   white-space: nowrap;
 }
 
+.newtab-bottom-control:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
 .newtab-tiered-menu-anchor {
   --newtab-tiered-menu-width: 220px;
 }
@@ -10475,6 +10487,31 @@ diffs-container {
   line-height: 1.35;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.newtab-worktree-error {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 0 12px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.newtab-worktree-error strong {
+  font-weight: 500;
+}
+
+.browser-shell-chat-branch-trigger[data-worktree-status='failed']:disabled,
+.newtab-branch-control[data-worktree-status='failed']:disabled {
+  cursor: not-allowed;
 }
 
 .newtab-branch-modal-backdrop {

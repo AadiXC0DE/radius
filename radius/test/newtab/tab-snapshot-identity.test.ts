@@ -2,6 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { applyBoundNewtabTabSnapshot } from '../../src/renderer/internal-pages/newtab/newtab-tab-snapshot.ts'
+import { parseProjectAttachmentFromQuery } from '../../src/renderer/internal-pages/newtab/use-newtab-snapshot.ts'
+
+test('new worktree URLs seed the preparing state before the host snapshot arrives', () => {
+  assert.deepEqual(parseProjectAttachmentFromQuery({
+    query: {
+      projectAttached: '1',
+      projectLabel: 'Fast Worktree',
+      worktreeStatus: 'creating',
+    },
+  }), {
+    projectPath: '__attached__',
+    projectLabel: 'Fast Worktree',
+    workspaceKind: 'worktree',
+    worktreeStatus: 'creating',
+  })
+})
 
 test('newtab project snapshots bind permanently to one browser tab id', () => {
   const initial = {
