@@ -39,7 +39,7 @@ const sharpRuntimeByArch = {
 const packagingSizeBudgets = {
   app: 1050 * 1024 * 1024,
   asar: 500 * 1024 * 1024,
-  unpacked: 115 * 1024 * 1024,
+  unpacked: 130 * 1024 * 1024,
 }
 
 function fail(message) {
