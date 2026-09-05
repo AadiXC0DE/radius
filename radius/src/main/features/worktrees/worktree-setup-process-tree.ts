@@ -4,6 +4,8 @@ import { spawnWindowsWorktreeProcess, terminateWindowsWorktreeProcess } from './
 
 const SETUP_TERMINATION_GRACE_MS = 1_000
 const SETUP_FORCE_KILL_WAIT_MS = 1_000
+const WINDOWS_SUPERVISOR_STARTUP_GRACE_MS = 15_000
+const WINDOWS_JOB_SHUTDOWN_WAIT_MS = 5_000
 
 function childHasExited(child: ChildProcess): boolean {
   return child.exitCode !== null || child.signalCode !== null
@@ -51,9 +53,13 @@ export async function terminateSetupProcessTree(
   child: ChildProcess,
   options: { forceWaitMs?: number; graceMs?: number } = {},
 ): Promise<boolean> {
+  if (process.platform === 'win32') {
+    return terminateWindowsWorktreeProcess(child,
+      (options.graceMs ?? WINDOWS_SUPERVISOR_STARTUP_GRACE_MS) +
+      (options.forceWaitMs ?? WINDOWS_JOB_SHUTDOWN_WAIT_MS))
+  }
   const graceMs = options.graceMs ?? SETUP_TERMINATION_GRACE_MS
   const forceWaitMs = options.forceWaitMs ?? SETUP_FORCE_KILL_WAIT_MS
-  if (process.platform === 'win32') return terminateWindowsWorktreeProcess(child, graceMs + forceWaitMs)
   const pid = child.pid
   if (!pid) return childHasExited(child)
 

@@ -61,7 +61,7 @@ for (const mode of ['normal-exit', 'interrupt', 'supervisor-crash'] as const) {
       const descendantPid = Number(readFileSync(pidFile, 'utf8'))
       descendant = descendantPid
       if (mode === 'interrupt') {
-        assert.equal(await terminateSetupProcessTree(child, { graceMs: 5_000, forceWaitMs: 5_000 }), true, stderr)
+        assert.equal(await terminateSetupProcessTree(child), true, stderr)
       } else if (mode === 'supervisor-crash') {
         child.kill()
       }
@@ -87,7 +87,7 @@ test('Windows job cancellation during startup never launches the command', { ski
   child.stdout?.resume()
   child.stderr?.resume()
   try {
-    assert.equal(await terminateSetupProcessTree(child, { graceMs: 15_000, forceWaitMs: 5_000 }), true)
+    assert.equal(await terminateSetupProcessTree(child), true)
     assert.equal(existsSync(marker), false)
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill()
