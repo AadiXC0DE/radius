@@ -355,7 +355,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
           ? [
               { type: 'separator' as const },
               {
-                label: 'JavaScript Dialog Playground',
+                label: 'Dialog Playground',
                 click: () => {
                   deps.dev?.openJavaScriptDialogPlayground?.()
                 },

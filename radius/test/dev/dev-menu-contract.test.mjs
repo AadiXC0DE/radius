@@ -51,13 +51,13 @@ test('development builds expose a Dev menu with the update-button override', () 
   assert.match(updateContractsSource, /forceUpdateButtonVisible/)
 })
 
-test('the Dev menu opens the JavaScript dialog playground in a Radius tab', () => {
+test('the Dev menu opens the dialog playground in a Radius tab', () => {
   const menuSource = readSource('src/main/lib/application-menu.ts')
   const mainSource = readSource('src/main/index.ts')
   const internalPageUrlsSource = readSource('src/shared/internal-pages/urls.ts')
   const playgroundSource = readSource('src/renderer/internal-pages/dialog-playground/main.tsx')
 
-  assert.match(menuSource, /label: 'JavaScript Dialog Playground'/)
+  assert.match(menuSource, /label: 'Dialog Playground'/)
   assert.match(menuSource, /deps\.dev\?\.openJavaScriptDialogPlayground\?\.\(\)/)
   assert.match(mainSource, /openJavaScriptDialogPlaygroundFromDevMenu/)
   assert.match(mainSource, /sendOpenUrlInTab\(window, \{ url: DIALOG_PLAYGROUND_URL \}\)/)

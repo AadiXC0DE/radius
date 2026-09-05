@@ -34,6 +34,23 @@ export type WorktreeDeleteDialogPayload = {
   presentationScope?: NativeDialogPresentationScope
   pageViewportBounds?: NativeDialogViewportBounds
   keyboardActive?: boolean
+  defaultAction?: 'primary' | 'cancel' | 'secondary'
+}
+
+export type NativeBrowserDialogPayload = WorktreeDeleteDialogPayload & {
+  fields?: Array<{ id: string; label: string; secure?: boolean; value?: string; placeholder?: string }>
+  choices?: Array<{ id: string; label: string }>
+  selectedId?: string
+  checkboxLabel?: string
+  checkboxChecked?: boolean
+  primaryEnabled?: boolean
+}
+
+export type NativeBrowserDialogResult = {
+  decision: WorktreeDeleteDialogDecision | 'show-failed'
+  values?: Record<string, string>
+  selectedId?: string
+  checkboxChecked?: boolean
 }
 
 export type WorktreeCreateDialogPayload = WorktreeDeleteDialogPayload & {
@@ -64,6 +81,12 @@ export type ExtensionInstallDialogPayload = WorktreeDeleteDialogPayload & {
 }
 
 type NativeWorktreeDeleteDialogModule = {
+  showBrowserDialog?: (
+    promptId: string,
+    sourceWindowHandle: Buffer,
+    payloadJson: string,
+    onResolve: (resultJson: string) => void,
+  ) => boolean
   showWorktreeDeleteDialog: (
     promptId: string,
     sourceWindowHandle: Buffer,
@@ -94,6 +117,8 @@ type NativeWorktreeDeleteDialogModule = {
 }
 
 export type NativeWorktreeDeleteDialogBridge = {
+  isBrowserDialogAvailable: () => boolean
+  showBrowserDialog: (promptId: string, handle: Buffer, payload: NativeBrowserDialogPayload) => Promise<NativeBrowserDialogResult>
   isAvailable: () => boolean
   isExtensionInstallAvailable: () => boolean
   showWorktreeDeleteDialog: (
@@ -173,6 +198,29 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
   )
 
   return {
+    isBrowserDialogAvailable: () => Boolean(module?.showBrowserDialog),
+    showBrowserDialog: async (promptId, handle, payload) => {
+      if (!module?.showBrowserDialog) return { decision: 'show-failed' }
+      return new Promise<NativeBrowserDialogResult>((resolve) => {
+        const ok = module.showBrowserDialog?.(promptId, handle, JSON.stringify({
+          ...payload, dialogKind: 'form', resultFormat: 'json', dialogStyle: 'settings-modal',
+        }), (json) => {
+          try {
+            const raw = JSON.parse(json) as Record<string, unknown>
+            const values = raw.values && typeof raw.values === 'object'
+              ? Object.fromEntries(Object.entries(raw.values).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+              : undefined
+            resolve({
+              decision: normalizeDecision(String(raw.decision)),
+              ...(raw.decision === 'accept' ? { values } : {}),
+              ...(typeof raw.selectedId === 'string' && raw.decision === 'accept' ? { selectedId: raw.selectedId } : {}),
+              checkboxChecked: raw.checkboxChecked === true,
+            })
+          } catch { resolve({ decision: 'dismiss' }) }
+        })
+        if (!ok) resolve({ decision: 'show-failed' })
+      })
+    },
     isAvailable: () => Boolean(module),
     isExtensionInstallAvailable: () =>
       Boolean(module?.showExtensionInstallDialog),

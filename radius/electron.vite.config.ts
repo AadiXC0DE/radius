@@ -167,6 +167,7 @@ const config: UserConfig = {
       rollupOptions: {
         input: {
           preload: resolve(__dirname, 'src/preload/index.ts'),
+          'dialog-window': resolve(__dirname, 'src/preload/dialog-window.ts'),
           'contentview-keybindings': resolve(__dirname, 'src/preload/contentview-keybindings.ts')
         },
         output: {

@@ -538,11 +538,18 @@
       ]
     },
     "dialog-playground": {
-      "pageChannelGroups": [],
+      "pageChannelGroups": [
+        "radiusCoreApiPage"
+      ],
       "hostChannelGroups": [
-        "baseHost"
+        "baseHost",
+        "radiusCoreApiHost"
       ],
       "requestGroups": [],
+      "requestPaths": [
+        "dialogPlayground.show",
+        "dialogPlayground.cancel"
+      ],
       "subscriptionGroups": []
     }
   }

@@ -686,9 +686,7 @@ import {
   PWA_GET_WINDOW_CONTEXT_CHANNEL,
   PWA_OPEN_APP_WINDOW_CHANNEL,
   type PwaConfirmInstallRequest,
-  type PwaConfirmInstallResponse,
   type PwaConfirmOpenAppWindowRequest,
-  type PwaConfirmOpenAppWindowResponse,
   type PwaOpenAppWindowRequest,
   type PwaOpenAppWindowResponse,
   type PwaWindowContext,
@@ -770,6 +768,8 @@ import {
 } from '@main/features/content-blocking/content-blocking'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
+import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
+import { confirmInstallPwa, confirmOpenPwaAppWindow } from '@main/features/pwa/pwa-dialogs'
 import {
   registerChatHistoryHandlers,
   SqliteChatConversationIndexStore,
@@ -5347,55 +5347,6 @@ function restoreRecentlyClosedWindowEntry(
   return { windowId: window.id }
 }
 
-async function confirmOpenPwaAppWindow(
-  sourceWindow: BrowserWindow | null,
-  request: PwaConfirmOpenAppWindowRequest,
-): Promise<PwaConfirmOpenAppWindowResponse> {
-  const appName = String(request?.name || '').trim() || 'this app'
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
-    type: 'question',
-    message: `Open ${appName} in its app window?`,
-    detail: 'You can keep this link in the current tab or open the installed app in a separate app window.',
-    buttons: ['Open App Window', 'Stay in Tab'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  })
-  return { openIn: result.response === 0 ? 'pwa' : 'tab' }
-}
-
-async function confirmInstallPwa(
-  sourceWindow: BrowserWindow | null,
-  request: PwaConfirmInstallRequest,
-): Promise<PwaConfirmInstallResponse> {
-  const appName = String(request?.name || '').trim() || 'this app'
-  const serviceWorkerDetail = (() => {
-    if (!request?.serviceWorker) return 'Service worker status is unknown.'
-    if (request.serviceWorker.fetchHandler) {
-      return 'This app has a service worker with a fetch handler.'
-    }
-    if (request.serviceWorker.registered) {
-      return 'This app has a service worker, but no fetch handler was detected.'
-    }
-    return 'No service worker was detected for this app.'
-  })()
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
-    type: 'question',
-    message: `Install ${appName}?`,
-    detail: `The app will be saved to this browser profile and can open in a separate app window.\n\n${serviceWorkerDetail}`,
-    buttons: ['Install', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    checkboxLabel: 'Open in app window after installing',
-    checkboxChecked: true,
-    noLink: true,
-  })
-  return {
-    install: result.response === 0,
-    openAfterInstall: result.checkboxChecked === true,
-  }
-}
-
 function getBrowserDisplayName(): string {
   const configuredName = String(process.env.BROWSER_SHELL_BROWSER_NAME || '').trim()
   if (configuredName && configuredName !== 'Dia') return configuredName
@@ -6277,6 +6228,7 @@ app.whenReady().then(async () => {
   registerPermissionsHandlers()
   registerPasswordSavePromptHandlers()
   registerJavaScriptDialogHandlers()
+  registerDialogPlaygroundHandlers()
   registerExternalProtocolDialogHandlers()
   registerProtocolHandlerPickerDialogHandlers()
   registerRepostFormDialogHandlers()

@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client'
 
 import { registerInternalPageThemeBootstrap } from '@renderer/lib/internal-pages/theme'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
+import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
+import { PreviewCatalog } from './preview-catalog'
+import { LifecycleChecks } from './lifecycle-checks'
 import './styles.css'
 
 initSentryRenderer()
@@ -245,11 +248,9 @@ function DialogPlayground() {
   }
 
   const toggleBeforeUnload = () => {
-    setBeforeUnloadArmed((armed) => {
-      const next = !armed
-      appendEvent(next ? 'beforeunload armed' : 'beforeunload disarmed')
-      return next
-    })
+    const next = !beforeUnloadArmed
+    setBeforeUnloadArmed(next)
+    appendEvent(next ? 'beforeunload armed' : 'beforeunload disarmed')
   }
 
   const attemptNavigation = (name: string, action: () => void) => {
@@ -270,8 +271,8 @@ function DialogPlayground() {
           <p className="eyebrow">Radius Dev Tools</p>
           <h1>Browser dialog playground</h1>
           <p className="hero-copy">
-            Exercise every JavaScript modal routed through Radius’s native dialog surface,
-            including the lifecycle paths that produce “Leave site?” and “Reload site?”.
+            Real page dialogs, safe previews of browser prompts, and a keyboard / split-pane
+            checklist. Test presentation and input routing without performing the underlying actions.
           </p>
         </div>
         <div className="status-stack" aria-label="Playground status">
@@ -285,7 +286,7 @@ function DialogPlayground() {
       <section className="keyboard-callout" aria-labelledby="keyboard-title">
         <div>
           <p className="eyebrow">Keyboard checks</p>
-          <h2 id="keyboard-title">Watch focus, activation, and cancellation</h2>
+          <h2 id="keyboard-title">Page dialogs: focus, activation, and cancellation</h2>
         </div>
         <div className="keyboard-grid">
           <span><Key>Tab</Key><Key>⇧ Tab</Key> cycle and wrap inside the dialog</span>
@@ -448,6 +449,9 @@ function DialogPlayground() {
         </div>
       </section>
 
+      <PreviewCatalog log={appendEvent} />
+      <LifecycleChecks run={{ alert: runAlert, confirm: runConfirm, prompt: runPrompt }} log={appendEvent} />
+
       <section className="event-section" aria-labelledby="event-title">
         <div className="section-heading section-heading--compact">
           <div>
@@ -477,6 +481,7 @@ function DialogPlayground() {
 }
 
 registerInternalPageThemeBootstrap()
+installRadiusCoreSurfaceBrowserShellShim()
 
 const rootElement = document.getElementById('app')
 if (!rootElement) throw new Error('Missing dialog playground app root')

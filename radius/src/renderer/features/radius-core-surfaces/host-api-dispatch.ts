@@ -7,6 +7,7 @@ import {
 import { CORONA_API_VERSION } from '@shared/radius-core-surfaces/corona-api'
 import type { CoronaSurfaceState } from '@shared/radius-core-surfaces/corona-api'
 import type { RadiusCoreSurfaceName } from '@shared/radius-core-surfaces/manifest'
+import { parseDialogPlaygroundRequest } from '@shared/dialogs/playground'
 import type {
   NativeBrowserCredentialChooseRequest,
   NativeBrowserCredentialChooseResponse,
@@ -68,6 +69,7 @@ export interface RadiusCoreSurfaceScope {
   chatConversationId: string | null
   surfaceName?: RadiusCoreSurfaceName | null
   href?: string | null
+  browserTabId?: number
 }
 
 const chatConversationScopedPaths = new Set<string>([
@@ -713,6 +715,15 @@ export async function invokeRadiusCoreBrowserShellPath(
   scope?: RadiusCoreSurfaceScope,
 ): Promise<unknown> {
   const browserShell = window.browserShell
+  if (path === 'dialogPlayground.show' || path === 'dialogPlayground.cancel') {
+    if (scope?.surfaceName !== 'dialog-playground' || !Number.isSafeInteger(scope.browserTabId)) {
+      throw new Error('Dialog previews are only available in the playground')
+    }
+    const ownerBrowserTabId = scope.browserTabId as number
+    return path === 'dialogPlayground.show'
+      ? browserShell.dialogPlayground.show({ ...parseDialogPlaygroundRequest(args[0]), ownerBrowserTabId })
+      : browserShell.dialogPlayground.cancel({ ownerBrowserTabId })
+  }
   if (runtimeMethodPaths.has(path)) {
     const context = getRuntimeContext(scope)
     if (path === 'runtime.getContext') return context

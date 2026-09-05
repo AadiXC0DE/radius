@@ -8,6 +8,7 @@
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#include "../../dialog-style.h"
 
 #include <node_api.h>
 #include <cmath>
@@ -155,20 +156,19 @@ NSColor* ColorRGB(int red, int green, int blue, CGFloat alpha = 1.0) {
 const NSUInteger kMaxIconDataBytes = 512 * 1024;
 
 NSColor* CardBackground(BOOL dark) {
-  return dark ? ColorRGB(35, 36, 40) : ColorRGB(252, 252, 253);
+  return RadiusDialogStyle::background(dark);
 }
 
 NSColor* TitleColor(BOOL dark) {
-  return dark ? ColorRGB(241, 243, 245) : ColorRGB(31, 35, 40);
+  return RadiusDialogStyle::title(dark);
 }
 
 NSColor* DetailColor(BOOL dark) {
-  return dark ? ColorRGB(241, 243, 245, 0.72) : ColorRGB(31, 35, 40, 0.72);
+  return RadiusDialogStyle::detail(dark);
 }
 
 NSColor* BorderColor(BOOL dark) {
-  return dark ? [NSColor.whiteColor colorWithAlphaComponent:0.12]
-              : ColorRGB(31, 35, 40, 0.12);
+  return RadiusDialogStyle::border(dark);
 }
 
 NSColor* SecondaryButtonBackground(BOOL dark) {
@@ -181,11 +181,11 @@ NSColor* SecondaryButtonText(BOOL dark) {
 }
 
 NSColor* PrimaryButtonBackground(BOOL dark) {
-  return dark ? ColorRGB(241, 243, 245) : ColorRGB(29, 29, 32);
+  return RadiusDialogStyle::primary(dark);
 }
 
 NSColor* PrimaryButtonText(BOOL dark) {
-  return dark ? ColorRGB(29, 29, 32) : NSColor.whiteColor;
+  return RadiusDialogStyle::primaryText(dark);
 }
 
 NSColor* DisabledPrimaryButtonBackground(BOOL dark) {
@@ -334,280 +334,24 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 @end
 
-@interface BSWorktreeDialogButton : NSButton
-@property(nonatomic, assign) BOOL hovering;
-@property(nonatomic, assign) CGFloat contentInsetX;
-@property(nonatomic, assign) BOOL showsDisclosureChevron;
-@property(nonatomic, assign) BOOL disclosureExpanded;
-@property(nonatomic, assign) CGFloat labelFontSize;
-@property(nonatomic, assign) NSFontWeight labelWeight;
-@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
-@property(nonatomic, copy) NSString* labelText;
-@property(nonatomic, strong) NSColor* normalFill;
-@property(nonatomic, strong) NSColor* hoverFill;
-@property(nonatomic, strong) NSColor* normalTextColor;
-@property(nonatomic, strong) NSColor* hoverTextColor;
-@property(nonatomic, strong) NSColor* normalBorderColor;
-@property(nonatomic, strong) NSColor* hoverBorderColor;
-@property(nonatomic, copy) NSString* shortcutText;
-@property(nonatomic, assign) BOOL shortcutBadge;
-@property(nonatomic, assign) BOOL darkAppearance;
-- (void)updateAppearance;
+#define RADIUS_SECURE_INPUT_CELL BSWorktreeSecureInputCell
+@interface RADIUS_SECURE_INPUT_CELL : NSSecureTextFieldCell
 @end
-
-@implementation BSWorktreeDialogButton
-
-- (BOOL)acceptsFirstResponder {
-  return YES;
+@implementation RADIUS_SECURE_INPUT_CELL
+- (NSRect)drawingRectForBounds:(NSRect)rect {
+  return NSMakeRect(rect.origin.x + 12, rect.origin.y + floor((rect.size.height - 18) / 2), MAX(0.0, rect.size.width - 24), 18);
 }
-
-- (instancetype)initWithFrame:(NSRect)frame {
-  self = [super initWithFrame:frame];
-  if (self) {
-    self.bordered = NO;
-    self.wantsLayer = YES;
-    self.buttonType = NSButtonTypeMomentaryChange;
-    self.layer.cornerRadius = 10.0;
-    self.layer.masksToBounds = YES;
-    self.cell.lineBreakMode = NSLineBreakByTruncatingTail;
-    self.cell.usesSingleLineMode = YES;
-    _labelFontSize = 14.0;
-    _labelWeight = NSFontWeightRegular;
-  }
-  return self;
+- (void)selectWithFrame:(NSRect)rect inView:(NSView*)view editor:(NSText*)editor delegate:(id)delegate start:(NSInteger)start length:(NSInteger)length {
+  [super selectWithFrame:[self drawingRectForBounds:rect] inView:view editor:editor delegate:delegate start:start length:length];
 }
-
-- (void)setHovering:(BOOL)hovering {
-  _hovering = hovering;
-  [self updateAppearance];
+- (void)editWithFrame:(NSRect)rect inView:(NSView*)view editor:(NSText*)editor delegate:(id)delegate event:(NSEvent*)event {
+  [super editWithFrame:[self drawingRectForBounds:rect] inView:view editor:editor delegate:delegate event:event];
 }
-
-- (void)setContentInsetX:(CGFloat)contentInsetX {
-  _contentInsetX = contentInsetX;
-  [self updateAppearance];
-}
-
-- (void)setShowsDisclosureChevron:(BOOL)showsDisclosureChevron {
-  _showsDisclosureChevron = showsDisclosureChevron;
-  [self setNeedsDisplay:YES];
-}
-
-- (void)setDisclosureExpanded:(BOOL)disclosureExpanded {
-  _disclosureExpanded = disclosureExpanded;
-  [self setNeedsDisplay:YES];
-}
-
-- (void)setLabelText:(NSString*)labelText {
-  _labelText = [labelText copy];
-  [super setTitle:_labelText ?: @""];
-  [self updateAppearance];
-}
-
-- (void)setNormalFill:(NSColor*)normalFill {
-  _normalFill = normalFill;
-  [self updateAppearance];
-}
-
-- (void)setHoverFill:(NSColor*)hoverFill {
-  _hoverFill = hoverFill;
-  [self updateAppearance];
-}
-
-- (void)setNormalTextColor:(NSColor*)normalTextColor {
-  _normalTextColor = normalTextColor;
-  [self updateAppearance];
-}
-
-- (void)setHoverTextColor:(NSColor*)hoverTextColor {
-  _hoverTextColor = hoverTextColor;
-  [self updateAppearance];
-}
-
-- (void)setNormalBorderColor:(NSColor*)normalBorderColor {
-  _normalBorderColor = normalBorderColor;
-  [self updateAppearance];
-}
-
-- (void)setHoverBorderColor:(NSColor*)hoverBorderColor {
-  _hoverBorderColor = hoverBorderColor;
-  [self updateAppearance];
-}
-
-- (void)setShortcutText:(NSString*)shortcutText {
-  _shortcutText = [shortcutText copy];
-  [self updateAppearance];
-}
-
-- (void)setShortcutBadge:(BOOL)shortcutBadge {
-  _shortcutBadge = shortcutBadge;
-  [self setNeedsDisplay:YES];
-}
-
-- (void)setDarkAppearance:(BOOL)darkAppearance {
-  _darkAppearance = darkAppearance;
-  [self setNeedsDisplay:YES];
-}
-
-- (void)setLabelFontSize:(CGFloat)labelFontSize {
-  _labelFontSize = labelFontSize;
-  [self updateAppearance];
-}
-
-- (void)setLabelWeight:(NSFontWeight)labelWeight {
-  _labelWeight = labelWeight;
-  [self updateAppearance];
-}
-
-- (void)updateTrackingAreas {
-  [super updateTrackingAreas];
-  if (self.hoverTrackingArea) {
-    [self removeTrackingArea:self.hoverTrackingArea];
-  }
-  self.hoverTrackingArea =
-    [[NSTrackingArea alloc] initWithRect:NSZeroRect
-                                 options:NSTrackingMouseEnteredAndExited |
-                                         NSTrackingActiveInKeyWindow |
-                                         NSTrackingInVisibleRect
-                                   owner:self
-                                userInfo:nil];
-  [self addTrackingArea:self.hoverTrackingArea];
-}
-
-- (void)mouseEntered:(NSEvent*)event {
-  (void)event;
-  self.hovering = YES;
-}
-
-- (void)mouseExited:(NSEvent*)event {
-  (void)event;
-  self.hovering = NO;
-}
-
-- (void)resetCursorRects {
-  [super resetCursorRects];
-  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-  [super drawRect:dirtyRect];
-  if (self.shortcutText.length > 0) {
-    NSColor* textColor = self.hovering && self.hoverTextColor
-                           ? self.hoverTextColor
-                           : self.normalTextColor;
-    NSFont* labelFont =
-      [NSFont systemFontOfSize:self.labelFontSize
-                        weight:self.labelWeight];
-    NSDictionary* labelAttributes = @{
-      NSFontAttributeName : labelFont,
-      NSForegroundColorAttributeName : textColor ?: NSColor.labelColor,
-    };
-    NSSize labelSize = [self.labelText sizeWithAttributes:labelAttributes];
-    NSFont* shortcutFont =
-      [NSFont systemFontOfSize:self.shortcutBadge ? 10.0 : 14.0
-                        weight:NSFontWeightMedium];
-    NSColor* shortcutColor = self.shortcutBadge
-                               ? (self.darkAppearance
-                                     ? [NSColor.whiteColor colorWithAlphaComponent:0.56]
-                                     : ColorRGB(31, 35, 40, 0.48))
-                               : [textColor colorWithAlphaComponent:0.62];
-    NSDictionary* shortcutAttributes = @{
-      NSFontAttributeName : shortcutFont,
-      NSForegroundColorAttributeName : shortcutColor,
-    };
-    NSSize shortcutSize =
-      [self.shortcutText sizeWithAttributes:shortcutAttributes];
-    const CGFloat gap = self.shortcutBadge ? 8.0 : 6.0;
-    const CGFloat shortcutWidth = self.shortcutBadge
-                                    ? MAX(26.0, ceil(shortcutSize.width) + 10.0)
-                                    : ceil(shortcutSize.width);
-    CGFloat contentWidth = ceil(labelSize.width) + gap + shortcutWidth;
-    CGFloat contentX = floor((self.bounds.size.width - contentWidth) / 2.0);
-    CGFloat labelY = floor((self.bounds.size.height - labelSize.height) / 2.0);
-    [self.labelText drawAtPoint:NSMakePoint(contentX, labelY)
-                 withAttributes:labelAttributes];
-
-    NSRect shortcutRect = NSMakeRect(
-      contentX + ceil(labelSize.width) + gap,
-      floor((self.bounds.size.height - 17.0) / 2.0),
-      shortcutWidth,
-      17.0);
-    if (self.shortcutBadge) {
-      NSBezierPath* badge =
-        [NSBezierPath bezierPathWithRoundedRect:shortcutRect
-                                        xRadius:5.0
-                                        yRadius:5.0];
-      NSColor* badgeFill = self.darkAppearance
-                             ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
-                             : [NSColor.whiteColor colorWithAlphaComponent:0.88];
-      [badgeFill setFill];
-      [badge fill];
-      NSColor* badgeBorder = self.darkAppearance
-                               ? [NSColor.whiteColor colorWithAlphaComponent:0.10]
-                               : ColorRGB(31, 35, 40, 0.08);
-      [badgeBorder setStroke];
-      badge.lineWidth = 1.0;
-      [badge stroke];
-    }
-    [self.shortcutText
-         drawAtPoint:NSMakePoint(
-                       floor(NSMidX(shortcutRect) - (shortcutSize.width / 2.0)),
-                       floor(NSMidY(shortcutRect) - (shortcutSize.height / 2.0)))
-      withAttributes:shortcutAttributes];
-  }
-  if (!self.showsDisclosureChevron) return;
-
-  CGFloat centerY = NSMidY(self.bounds);
-  NSBezierPath* chevron = [[NSBezierPath alloc] init];
-  if (self.disclosureExpanded) {
-    CGFloat down = self.isFlipped ? 1.0 : -1.0;
-    [chevron moveToPoint:NSMakePoint(9.0, centerY - down * 1.75)];
-    [chevron lineToPoint:NSMakePoint(12.0, centerY + down * 1.75)];
-    [chevron lineToPoint:NSMakePoint(15.0, centerY - down * 1.75)];
-  } else {
-    [chevron moveToPoint:NSMakePoint(10.25, centerY - 3.0)];
-    [chevron lineToPoint:NSMakePoint(13.75, centerY)];
-    [chevron lineToPoint:NSMakePoint(10.25, centerY + 3.0)];
-  }
-  chevron.lineWidth = 1.25;
-  chevron.lineCapStyle = NSLineCapStyleRound;
-  chevron.lineJoinStyle = NSLineJoinStyleRound;
-  NSColor* chevronColor = self.hovering && self.hoverTextColor
-                            ? self.hoverTextColor
-                            : self.normalTextColor;
-  [(chevronColor ?: NSColor.labelColor) setStroke];
-  [chevron stroke];
-}
-
-- (void)updateAppearance {
-  if (!self.layer || !self.enabled) return;
-  NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
-                                                  : self.normalFill;
-  self.layer.backgroundColor = (fill ?: NSColor.clearColor).CGColor;
-  NSColor* textColor = self.hovering && self.hoverTextColor
-                         ? self.hoverTextColor
-                         : self.normalTextColor;
-  NSMutableParagraphStyle* paragraphStyle =
-    [[NSMutableParagraphStyle alloc] init];
-  paragraphStyle.alignment = self.alignment;
-  paragraphStyle.firstLineHeadIndent = self.contentInsetX;
-  paragraphStyle.headIndent = self.contentInsetX;
-  self.attributedTitle = [[NSAttributedString alloc]
-    initWithString:self.shortcutText.length > 0 ? @"" : (self.labelText ?: @"")
-        attributes:@{
-          NSForegroundColorAttributeName : textColor ?: NSColor.labelColor,
-          NSFontAttributeName : [NSFont systemFontOfSize:self.labelFontSize
-                                                  weight:self.labelWeight],
-          NSParagraphStyleAttributeName : paragraphStyle,
-        }];
-  NSColor* borderColor = self.hovering && self.hoverBorderColor
-                           ? self.hoverBorderColor
-                           : self.normalBorderColor;
-  self.layer.borderColor = (borderColor ?: NSColor.clearColor).CGColor;
-  self.layer.borderWidth = borderColor ? 1.0 : 0.0;
-  [self setNeedsDisplay:YES];
-}
-
 @end
+#undef RADIUS_SECURE_INPUT_CELL
+
+#define RADIUS_DIALOG_BUTTON_CLASS BSWorktreeDialogButton
+#include "../../dialog-button.inc.h"
 
 @interface BSWorktreeCloseButton : NSButton
 @property(nonatomic, assign) BOOL dark;
@@ -687,238 +431,6 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
       : ColorRGB(31, 35, 40, self.hovering ? 0.82 : 0.58);
   self.attributedTitle =
     ButtonTitleWithSize(@"×", color, 17.0, NSFontWeightRegular);
-}
-
-@end
-
-@interface BSBookmarkAddressCancelButton : NSButton
-@property(nonatomic, assign) BOOL dark;
-@property(nonatomic, assign) BOOL hovering;
-@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
-@end
-
-@implementation BSBookmarkAddressCancelButton
-
-- (instancetype)initWithFrame:(NSRect)frame {
-  self = [super initWithFrame:frame];
-  if (self) {
-    self.bordered = NO;
-    self.title = @"";
-    self.wantsLayer = YES;
-    self.buttonType = NSButtonTypeMomentaryChange;
-    self.layer.cornerRadius = 10.0;
-    self.layer.masksToBounds = YES;
-    [self updateAppearance];
-  }
-  return self;
-}
-
-- (void)setDark:(BOOL)dark {
-  _dark = dark;
-  [self updateAppearance];
-}
-
-- (void)setHovering:(BOOL)hovering {
-  _hovering = hovering;
-  [self updateAppearance];
-}
-
-- (void)updateTrackingAreas {
-  [super updateTrackingAreas];
-  if (self.hoverTrackingArea) {
-    [self removeTrackingArea:self.hoverTrackingArea];
-  }
-  self.hoverTrackingArea =
-    [[NSTrackingArea alloc] initWithRect:NSZeroRect
-                                 options:NSTrackingMouseEnteredAndExited |
-                                         NSTrackingActiveInKeyWindow |
-                                         NSTrackingInVisibleRect
-                                   owner:self
-                                userInfo:nil];
-  [self addTrackingArea:self.hoverTrackingArea];
-}
-
-- (void)mouseEntered:(NSEvent*)event {
-  (void)event;
-  self.hovering = YES;
-}
-
-- (void)mouseExited:(NSEvent*)event {
-  (void)event;
-  self.hovering = NO;
-}
-
-- (void)updateAppearance {
-  if (!self.layer) return;
-  NSColor* fill = self.dark
-                    ? [NSColor.whiteColor
-                        colorWithAlphaComponent:self.hovering ? 0.12 : 0.08]
-                    : (self.hovering ? ColorRGB(232, 232, 235)
-                                     : ColorRGB(242, 242, 244));
-  self.layer.backgroundColor = fill.CGColor;
-  [self setNeedsDisplay:YES];
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-  (void)dirtyRect;
-  NSString* label = @"Cancel";
-  NSFont* labelFont =
-    [NSFont systemFontOfSize:13.0
-                      weight:NSFontWeightSemibold];
-  NSColor* labelColor = SecondaryButtonText(self.dark);
-  NSDictionary* labelAttributes = @{
-    NSFontAttributeName : labelFont,
-    NSForegroundColorAttributeName : labelColor,
-  };
-  NSSize labelSize = [label sizeWithAttributes:labelAttributes];
-
-  const CGFloat badgeWidth = 26.0;
-  const CGFloat badgeHeight = 17.0;
-  const CGFloat gap = 8.0;
-  CGFloat contentWidth = ceil(labelSize.width) + gap + badgeWidth;
-  CGFloat contentX = floor((self.bounds.size.width - contentWidth) / 2.0);
-  CGFloat labelY = floor((self.bounds.size.height - labelSize.height) / 2.0);
-  [label drawAtPoint:NSMakePoint(contentX, labelY)
-      withAttributes:labelAttributes];
-
-  NSRect badgeRect = NSMakeRect(
-    contentX + ceil(labelSize.width) + gap,
-    floor((self.bounds.size.height - badgeHeight) / 2.0), badgeWidth,
-    badgeHeight);
-  NSBezierPath* badge =
-    [NSBezierPath bezierPathWithRoundedRect:badgeRect
-                                    xRadius:5.0
-                                    yRadius:5.0];
-  NSColor* badgeFill =
-    self.dark ? [NSColor.whiteColor colorWithAlphaComponent:0.09]
-              : [NSColor.whiteColor colorWithAlphaComponent:0.86];
-  [badgeFill setFill];
-  [badge fill];
-  NSColor* badgeBorder =
-    self.dark ? [NSColor.whiteColor colorWithAlphaComponent:0.12]
-              : ColorRGB(31, 35, 40, 0.12);
-  [badgeBorder setStroke];
-  badge.lineWidth = 1.0;
-  [badge stroke];
-
-  NSString* shortcut = @"esc";
-  NSFont* shortcutFont =
-    [NSFont systemFontOfSize:10.0
-                      weight:NSFontWeightMedium];
-  NSColor* shortcutColor =
-    self.dark ? [NSColor.whiteColor colorWithAlphaComponent:0.62]
-              : ColorRGB(31, 35, 40, 0.52);
-  NSDictionary* shortcutAttributes = @{
-    NSFontAttributeName : shortcutFont,
-    NSForegroundColorAttributeName : shortcutColor,
-  };
-  NSSize shortcutSize = [shortcut sizeWithAttributes:shortcutAttributes];
-  [shortcut
-       drawAtPoint:NSMakePoint(
-                     floor(NSMidX(badgeRect) - (shortcutSize.width / 2.0)),
-                     floor(NSMidY(badgeRect) - (shortcutSize.height / 2.0)))
-    withAttributes:shortcutAttributes];
-}
-
-@end
-
-@interface BSExtensionInstallButton : NSButton
-@property(nonatomic, assign) BOOL hovering;
-@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
-@property(nonatomic, copy) NSString* labelText;
-@property(nonatomic, strong) NSColor* normalFill;
-@property(nonatomic, strong) NSColor* hoverFill;
-@property(nonatomic, strong) NSColor* normalTextColor;
-@property(nonatomic, strong) NSColor* hoverTextColor;
-@end
-
-@implementation BSExtensionInstallButton
-
-- (instancetype)initWithFrame:(NSRect)frame {
-  self = [super initWithFrame:frame];
-  if (self) {
-    self.bordered = NO;
-    self.wantsLayer = YES;
-    self.buttonType = NSButtonTypeMomentaryChange;
-    self.layer.cornerRadius = 8.0;
-    self.layer.masksToBounds = YES;
-    self.cell.lineBreakMode = NSLineBreakByTruncatingTail;
-    self.cell.usesSingleLineMode = YES;
-  }
-  return self;
-}
-
-- (void)setHovering:(BOOL)hovering {
-  _hovering = hovering;
-  [self updateAppearance];
-}
-
-- (void)setNormalFill:(NSColor*)normalFill {
-  _normalFill = normalFill;
-  [self updateAppearance];
-}
-
-- (void)setHoverFill:(NSColor*)hoverFill {
-  _hoverFill = hoverFill;
-  [self updateAppearance];
-}
-
-- (void)setLabelText:(NSString*)labelText {
-  _labelText = [labelText copy];
-  [self updateAppearance];
-}
-
-- (void)setNormalTextColor:(NSColor*)normalTextColor {
-  _normalTextColor = normalTextColor;
-  [self updateAppearance];
-}
-
-- (void)setHoverTextColor:(NSColor*)hoverTextColor {
-  _hoverTextColor = hoverTextColor;
-  [self updateAppearance];
-}
-
-- (void)updateTrackingAreas {
-  [super updateTrackingAreas];
-  if (self.hoverTrackingArea) {
-    [self removeTrackingArea:self.hoverTrackingArea];
-  }
-  self.hoverTrackingArea =
-    [[NSTrackingArea alloc] initWithRect:NSZeroRect
-                                 options:NSTrackingMouseEnteredAndExited |
-                                         NSTrackingActiveInKeyWindow |
-                                         NSTrackingInVisibleRect
-                                   owner:self
-                                userInfo:nil];
-  [self addTrackingArea:self.hoverTrackingArea];
-}
-
-- (void)mouseEntered:(NSEvent*)event {
-  (void)event;
-  self.hovering = YES;
-}
-
-- (void)mouseExited:(NSEvent*)event {
-  (void)event;
-  self.hovering = NO;
-}
-
-- (void)updateAppearance {
-  if (!self.layer) return;
-  NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
-                                                  : self.normalFill;
-  self.layer.backgroundColor = (fill ?: NSColor.clearColor).CGColor;
-  NSColor* textColor = self.hovering && self.hoverTextColor
-                         ? self.hoverTextColor
-                         : self.normalTextColor;
-  self.attributedTitle =
-    [[NSAttributedString alloc]
-      initWithString:self.labelText ?: @""
-          attributes:@{
-            NSForegroundColorAttributeName : textColor ?: NSColor.labelColor,
-            NSFontAttributeName : [NSFont systemFontOfSize:13
-                                                    weight:NSFontWeightSemibold],
-          }];
 }
 
 @end
@@ -1056,6 +568,11 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, weak) NSView* containerView;
 @property(nonatomic, strong) BSWorktreeDeleteDialogRootView* overlayView;
 @property(nonatomic, weak) NSTextField* inputField;
+@property(nonatomic, strong) NSDictionary<NSString*, NSTextField*>* formFields;
+@property(nonatomic, weak) NSPopUpButton* choiceField;
+@property(nonatomic, strong) NSArray<NSString*>* choiceIds;
+@property(nonatomic, weak) NSButton* checkbox;
+@property(nonatomic, weak) NSButton* defaultButton;
 @property(nonatomic, weak) NSTextField* validationLabel;
 @property(nonatomic, weak) NSButton* primaryButton;
 @property(nonatomic, weak) BSWorktreeDialogButton* technicalDetailsButton;
@@ -1096,6 +613,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)updateInputAppearanceFocused:(BOOL)focused;
 - (void)setPrimaryButtonEnabledForInput:(BOOL)enabled;
 - (void)primaryClicked:(id)sender;
+- (void)defaultClicked;
 - (void)secondaryClicked:(id)sender;
 - (void)technicalDetailsClicked:(id)sender;
 - (void)cancelClicked:(id)sender;
@@ -1223,6 +741,19 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     self.tsfn = nullptr;
     NSString* callbackPayload =
       DialogCallbackPayload(decision ?: @"dismiss", value, self.returnsJson);
+    if (self.returnsJson && (self.formFields || self.choiceField || self.checkbox)) {
+      NSMutableDictionary* result = [@{@"decision" : decision ?: @"dismiss"} mutableCopy];
+      if ([decision isEqualToString:@"accept"]) {
+        NSMutableDictionary* values = [[NSMutableDictionary alloc] init];
+        for (NSString* key in self.formFields) values[key] = self.formFields[key].stringValue ?: @"";
+        result[@"values"] = values;
+        NSInteger index = self.choiceField ? self.choiceField.indexOfSelectedItem : -1;
+        if (index >= 0 && index < (NSInteger)self.choiceIds.count) result[@"selectedId"] = self.choiceIds[(NSUInteger)index];
+      }
+      result[@"checkboxChecked"] = @(self.checkbox.state == NSControlStateValueOn);
+      NSData* data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+      callbackPayload = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"{\"decision\":\"dismiss\"}";
+    }
     auto payload =
       std::make_unique<std::string>([callbackPayload UTF8String]);
     if (napi_acquire_threadsafe_function(tsfn) == napi_ok) {
@@ -1241,6 +772,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)closeWithoutCallback {
   [self removeObservers];
+  for (NSTextField* field in self.formFields.allValues) field.stringValue = @"";
+  if ([self ownsFirstResponder]) [self.parentWindow makeFirstResponder:nil];
   if (self.activationTsfn) {
     napi_threadsafe_function activationTsfn = self.activationTsfn;
     self.activationTsfn = nullptr;
@@ -1291,6 +824,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)primaryClicked:(id)sender {
   if (sender) [self requestActivation];
+  if (!self.primaryButton.enabled) return;
   if (self.requiresInput) {
     NSString* rawValue = self.inputField.stringValue ?: @"";
     NSString* value = self.allowsEmptyInput ? rawValue : TrimmedString(rawValue);
@@ -1305,6 +839,16 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     return;
   }
   [self resolveWithDecision:@"accept" value:nil];
+}
+
+- (void)defaultClicked {
+  NSResponder* responder = self.parentWindow.firstResponder;
+  if ([responder isKindOfClass:[NSButton class]] &&
+      [self.actionButtons containsObject:(NSButton*)responder]) {
+    [(NSButton*)responder performClick:nil];
+  } else if ((self.defaultButton ?: self.primaryButton).enabled) {
+    [(self.defaultButton ?: self.primaryButton) performClick:nil];
+  }
 }
 
 - (void)secondaryClicked:(id)sender {
@@ -1368,7 +912,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   for (NSUInteger index = 0; index < eligibleControls.count; index++) {
     NSView* control = eligibleControls[index];
     if (responder == control ||
-        (control == self.inputField && self.inputField.currentEditor == responder)) {
+        ([control isKindOfClass:[NSTextField class]] && ((NSTextField*)control).currentEditor == responder)) {
       currentIndex = (NSInteger)index;
       break;
     }
@@ -1392,6 +936,9 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   NSResponder* responder = self.parentWindow.firstResponder;
   if (!responder) return NO;
   if (self.inputField && responder == self.inputField.currentEditor) return YES;
+  for (NSTextField* field in self.formFields.allValues) {
+    if (responder == field.currentEditor) return YES;
+  }
   if (![responder isKindOfClass:[NSView class]]) return NO;
   for (NSView* view = (NSView*)responder; view; view = view.superview) {
     if (view == self.overlayView) return YES;
@@ -1407,8 +954,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   if (self.inputField) {
     [self.parentWindow makeFirstResponder:self.inputField];
     [self.inputField selectText:nil];
-  } else if (self.trapsFocus && self.primaryButton) {
-    [self.parentWindow makeFirstResponder:self.primaryButton];
+  } else if (self.trapsFocus && self.defaultButton) {
+    [self.parentWindow makeFirstResponder:self.defaultButton];
   } else {
     [self.parentWindow makeFirstResponder:self.overlayView];
   }
@@ -1464,6 +1011,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   (void)notification;
+  if (self.formFields) return;
   if (self.allowsEmptyInput) {
     [self setPrimaryButtonEnabledForInput:YES];
     self.validationLabel.hidden = YES;
@@ -1626,16 +1174,6 @@ NSButton* StyledButton(NSString* title,
   return button;
 }
 
-NSButton* BookmarkAddressCancelButton(
-  id target, SEL action, NSRect frame, BOOL dark) {
-  BSBookmarkAddressCancelButton* button =
-    [[BSBookmarkAddressCancelButton alloc] initWithFrame:frame];
-  button.dark = dark;
-  button.target = target;
-  button.action = action;
-  return button;
-}
-
 NSButton* CloseButton(BSWorktreeDeleteDialogSession* session,
   BOOL dark,
   NSRect frame) {
@@ -1668,28 +1206,12 @@ NSView* ExtensionInstallArrow(NSRect frame) {
   return arrow;
 }
 
-NSButton* ExtensionInstallButton(NSString* title,
-  id target,
-  SEL action,
-  NSRect frame,
-  NSColor* fill,
-  NSColor* hoverFill,
-  NSColor* textColor,
-  NSColor* hoverTextColor) {
-  BSExtensionInstallButton* button =
-    [[BSExtensionInstallButton alloc] initWithFrame:frame];
-  button.target = target;
-  button.action = action;
-  button.labelText = title ?: @"";
-  button.normalFill = fill;
-  button.hoverFill = hoverFill;
-  button.normalTextColor = textColor;
-  button.hoverTextColor = hoverTextColor;
-  return button;
-}
-
 NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   NSDictionary* payload) {
+  const BOOL dark = IsDarkPayload(payload);
+  session.dark = dark;
+  session.settingsModalStyle = YES;
+  session.trapsFocus = YES;
   NSString* title = StringFromPayload(payload, @"title", @"Add extension?");
   NSString* detail = StringFromPayload(payload, @"detail",
     @"This extension did not request special permissions.");
@@ -1706,8 +1228,8 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   session.acceptsReturnKey = YES;
   session.dismissesOnOutsideClick = NO;
 
-  const CGFloat cardWidth = 424.0;
-  const CGFloat padding = 23.0;
+  const CGFloat cardWidth = RadiusDialogStyle::width;
+  const CGFloat padding = RadiusDialogStyle::padding;
   const CGFloat contentWidth = cardWidth - (padding * 2.0);
   const CGFloat iconSize = 28.0;
   const CGFloat iconRowHeight = 31.0;
@@ -1715,8 +1237,8 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   const CGFloat arrowWidth = 18.0;
   const CGFloat buttonHeight = 34.0;
   const CGFloat maxPermissionRowsHeight = 112.0;
-  NSFont* titleFont = [NSFont systemFontOfSize:18 weight:NSFontWeightBold];
-  NSFont* bodyFont = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+  NSFont* titleFont = RadiusDialogStyle::titleFont();
+  NSFont* bodyFont = RadiusDialogStyle::bodyFont();
 
   CGFloat titleY = padding + iconRowHeight + 16.0;
   CGFloat titleHeight =
@@ -1743,7 +1265,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
     permissionsHeight += permissionRowsViewportHeight;
   }
   CGFloat buttonY = permissionsY + permissionsHeight + 23.0;
-  CGFloat cardHeight = MAX(240.0, buttonY + buttonHeight + padding);
+  CGFloat cardHeight = MAX(240.0, buttonY + buttonHeight + RadiusDialogStyle::bottomPadding);
 
   BSWorktreeDialogCardView* card =
     [[BSWorktreeDialogCardView alloc]
@@ -1758,6 +1280,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   card.layer.shadowOpacity = 0.20;
   card.layer.shadowRadius = 24.0;
   card.layer.shadowOffset = NSMakeSize(0, -18);
+  RadiusDialogStyle::card(card, dark);
 
   CGFloat iconX = padding;
   CGFloat iconY = padding + floor((iconRowHeight - iconSize) / 2.0);
@@ -1774,18 +1297,18 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
                      NSMakeRect(extensionIconX, iconY, iconSize, iconSize))];
 
   NSTextField* titleLabel =
-    Label(title, titleFont, ColorRGB(11, 11, 15), YES);
-  titleLabel.frame = NSMakeRect(padding, titleY, 360.0, titleHeight);
+    Label(title, titleFont, TitleColor(dark), YES);
+  titleLabel.frame = NSMakeRect(padding, titleY, contentWidth, titleHeight);
   [card addSubview:titleLabel];
 
   if (permissions.count == 0) {
-    NSTextField* copy = Label(detail, bodyFont, ColorRGB(17, 17, 20), YES);
+    NSTextField* copy = Label(detail, bodyFont, DetailColor(dark), YES);
     copy.frame = NSMakeRect(padding, permissionsY, contentWidth,
       permissionsHeight);
     [card addSubview:copy];
   } else {
     NSTextField* heading =
-      Label(@"It can:", bodyFont, ColorRGB(17, 17, 20), NO);
+      Label(@"It can:", bodyFont, DetailColor(dark), NO);
     heading.frame = NSMakeRect(padding, permissionsY, contentWidth, 18.0);
     [card addSubview:heading];
 
@@ -1799,7 +1322,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
       CGFloat rowHeight = permissionHeights[i].doubleValue;
       NSTextField* row =
         Label([NSString stringWithFormat:@"• %@", permission], bodyFont,
-          ColorRGB(17, 17, 20), YES);
+          DetailColor(dark), YES);
       row.frame = NSMakeRect(0, rowY, rowsWidth, rowHeight);
       [rowsContainer addSubview:row];
       rowY += rowHeight;
@@ -1823,10 +1346,9 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
     }
   }
 
-  NSString* cancelTitle = @"Cancel   esc";
   NSString* primaryTitle =
     [NSString stringWithFormat:@"%@   ↩", primaryLabel];
-  CGFloat cancelWidth = 104.0;
+  CGFloat cancelWidth = 110.0;
   CGFloat maxPrimaryWidth = MAX(104.0, contentWidth - cancelWidth - 8.0);
   CGFloat primaryWidth = MIN(maxPrimaryWidth, MAX(104.0, ceil([primaryTitle sizeWithAttributes:@{
     NSFontAttributeName :
@@ -1838,148 +1360,16 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   CGFloat primaryX = cardWidth - padding - primaryWidth;
   CGFloat cancelX = primaryX - 8.0 - cancelWidth;
 
-  [card addSubview:ExtensionInstallButton(cancelTitle, session,
-                     @selector(cancelClicked:),
-                     NSMakeRect(cancelX, buttonY, cancelWidth, buttonHeight),
-                     ColorRGB(242, 242, 244), ColorRGB(232, 232, 235),
-                     ColorRGB(15, 16, 18), ColorRGB(15, 16, 18))];
-  NSButton* primaryButton =
-    ExtensionInstallButton(primaryTitle, session, @selector(primaryClicked:),
-      NSMakeRect(primaryX, buttonY, primaryWidth, buttonHeight),
-      ColorRGB(36, 36, 38), ColorRGB(29, 29, 31), NSColor.whiteColor,
-      ColorRGB(222, 222, 226));
+  NSButton* cancelButton = MakeRadiusDialogButton(@"Cancel", session, @selector(cancelClicked:),
+    NSMakeRect(cancelX, buttonY, cancelWidth, buttonHeight), dark, NO, @"esc");
+  [card addSubview:cancelButton];
+  NSButton* primaryButton = MakeRadiusDialogButton(primaryLabel, session, @selector(primaryClicked:),
+    NSMakeRect(primaryX, buttonY, primaryWidth, buttonHeight), dark, YES, @"↵");
   session.primaryButton = primaryButton;
   [card addSubview:primaryButton];
-
-  return card;
-}
-
-NSView* BuildBookmarkAddressCard(BSWorktreeDeleteDialogSession* session,
-  NSDictionary* payload) {
-  const BOOL dark = IsDarkPayload(payload);
-  session.dark = dark;
-  session.hasCancel = YES;
-  session.requiresInput = YES;
-  session.allowsEmptyInput = NO;
-  session.acceptsReturnKey = YES;
-  session.dismissesOnOutsideClick = NO;
-  session.bookmarkAddressStyle = YES;
-  session.validationMessage =
-    StringFromPayload(payload, @"validationMessage",
-      @"Bookmark address is required.");
-
-  NSString* title =
-    StringFromPayload(payload, @"title", @"Edit Bookmark Address");
-  NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
-  NSString* placeholder =
-    StringFromPayload(payload, @"placeholder", @"https://example.com");
-  NSString* primaryLabel =
-    StringFromPayload(payload, @"primaryLabel", @"Okay");
-
-  const CGFloat cardWidth = 420.0;
-  const CGFloat cardHeight = 220.0;
-  const CGFloat padding = 28.0;
-  const CGFloat contentWidth = cardWidth - (padding * 2.0);
-  const CGFloat iconSize = 28.0;
-  const CGFloat inputHeight = 36.0;
-  const CGFloat buttonHeight = 34.0;
-
-  BSWorktreeDialogCardView* card =
-    [[BSWorktreeDialogCardView alloc]
-      initWithFrame:NSMakeRect(0, 0, cardWidth, cardHeight)];
-  card.session = session;
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = CardBackground(dark).CGColor;
-  card.layer.cornerRadius = 16.0;
-  if (@available(macOS 10.15, *)) {
-    card.layer.cornerCurve = kCACornerCurveContinuous;
-  }
-  card.layer.borderColor = BorderColor(dark).CGColor;
-  card.layer.borderWidth = 1.0;
-  card.layer.shadowColor = NSColor.blackColor.CGColor;
-  card.layer.shadowOpacity = dark ? 0.42 : 0.24;
-  card.layer.shadowRadius = 28.0;
-  card.layer.shadowOffset = NSMakeSize(0, -14);
-
-  [card addSubview:ExtensionInstallIcon(
-                     YES, @"",
-                     NSMakeRect(padding, 28.0, iconSize, iconSize))];
-
-  NSTextField* titleLabel =
-    Label(title,
-      [NSFont systemFontOfSize:18.0
-                        weight:NSFontWeightSemibold],
-      TitleColor(dark), NO);
-  titleLabel.frame = NSMakeRect(padding, 70.0, contentWidth, 23.0);
-  [card addSubview:titleLabel];
-
-  NSTextField* input =
-    [[NSTextField alloc] initWithFrame:NSMakeRect(
-                                         padding, 101.0,
-                                         contentWidth, inputHeight)];
-  BSWorktreeDialogInputCell* inputCell =
-    [[BSWorktreeDialogInputCell alloc] initTextCell:@""];
-  inputCell.enabled = YES;
-  inputCell.editable = YES;
-  inputCell.selectable = YES;
-  inputCell.scrollable = YES;
-  inputCell.wraps = NO;
-  inputCell.usesSingleLineMode = YES;
-  input.cell = inputCell;
-  input.stringValue = defaultValue ?: @"";
-  input.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
-  input.textColor = TitleColor(dark);
-  input.placeholderString = placeholder;
-  input.enabled = YES;
-  input.editable = YES;
-  input.selectable = YES;
-  input.refusesFirstResponder = NO;
-  input.bezeled = NO;
-  input.drawsBackground = NO;
-  input.focusRingType = NSFocusRingTypeNone;
-  input.wantsLayer = YES;
-  input.layer.backgroundColor =
-    (dark ? ColorRGB(43, 44, 48) : NSColor.whiteColor).CGColor;
-  input.layer.borderColor = ColorRGB(74, 149, 255).CGColor;
-  input.layer.borderWidth = 2.0;
-  input.layer.cornerRadius = 8.0;
-  input.layer.masksToBounds = YES;
-  input.target = session;
-  input.action = @selector(primaryClicked:);
-  input.delegate = session;
-  [card addSubview:input];
-  session.inputField = input;
-
-  NSTextField* validation =
-    Label(@"", [NSFont systemFontOfSize:11 weight:NSFontWeightRegular],
-      ColorRGB(192, 54, 44), NO);
-  validation.frame = NSMakeRect(padding, 139.0, contentWidth, 12.0);
-  validation.hidden = YES;
-  [card addSubview:validation];
-  session.validationLabel = validation;
-
-  NSString* primaryTitle =
-    [NSString stringWithFormat:@"%@   ↩", primaryLabel];
-  const CGFloat cancelWidth = 104.0;
-  const CGFloat primaryWidth = 84.0;
-  const CGFloat gap = 8.0;
-  const CGFloat buttonY = 164.0;
-  CGFloat primaryX = cardWidth - padding - primaryWidth;
-  CGFloat cancelX = primaryX - gap - cancelWidth;
-
-  [card addSubview:BookmarkAddressCancelButton(
-                     session, @selector(cancelClicked:),
-                     NSMakeRect(cancelX, buttonY, cancelWidth, buttonHeight),
-                     dark)];
-  NSButton* primaryButton =
-    StyledButton(primaryTitle, session, @selector(primaryClicked:),
-      NSMakeRect(primaryX, buttonY, primaryWidth, buttonHeight),
-      PrimaryButtonBackground(dark), PrimaryButtonText(dark), nil,
-      NSFontWeightSemibold);
-  session.primaryButton = primaryButton;
-  [session setPrimaryButtonEnabledForInput:
-      TrimmedString(defaultValue ?: @"").length > 0];
-  [card addSubview:primaryButton];
+  session.defaultButton = primaryButton;
+  session.actionButtons = @[ cancelButton, primaryButton ];
+  session.focusableControls = session.actionButtons;
 
   return card;
 }
@@ -1996,11 +1386,9 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   }
   NSString* dialogStyle =
     [StringFromPayload(payload, @"dialogStyle", @"") lowercaseString];
-  if ([dialogStyle isEqualToString:@"bookmark-address"]) {
-    return BuildBookmarkAddressCard(session, payload);
-  }
-  const BOOL settingsModalStyle =
-    [dialogStyle isEqualToString:@"settings-modal"];
+  // All Radius-owned confirmations/input cards share the page-dialog design.
+  // bookmark-address remains a payload compatibility tag, not a second style.
+  const BOOL settingsModalStyle = YES;
   session.settingsModalStyle = settingsModalStyle;
   NSString* title = StringFromPayload(payload, @"title", @"Delete worktree?");
   NSString* detail = StringFromPayload(payload, @"detail", @"");
@@ -2016,6 +1404,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
   NSString* placeholder = StringFromPayload(payload, @"placeholder", @"Worktree name");
   BOOL requiresInput = [dialogKind isEqualToString:@"input"];
+  const BOOL isForm = [dialogKind isEqualToString:@"form"];
+  NSArray* fields = isForm && [payload[@"fields"] isKindOfClass:NSArray.class] ? payload[@"fields"] : @[];
+  NSArray* choices = isForm && [payload[@"choices"] isKindOfClass:NSArray.class] ? payload[@"choices"] : nil;
+  NSString* checkboxLabel = StringFromPayload(payload, @"checkboxLabel", @"");
+  NSString* defaultAction = StringFromPayload(payload, @"defaultAction", @"primary");
   session.hasCancel = cancelLabel.length > 0;
   session.hasSecondary = secondaryLabel.length > 0;
   BOOL hasTechnicalDetails = technicalDetails.length > 0;
@@ -2023,25 +1416,25 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   session.allowsEmptyInput =
     requiresInput && BoolFromPayload(payload, @"allowEmptyValue", NO);
   session.acceptsReturnKey =
-    BoolFromPayload(payload, @"acceptsReturnKey", NO);
-  session.trapsFocus = BoolFromPayload(payload, @"trapsFocus", NO);
+    BoolFromPayload(payload, @"acceptsReturnKey", YES);
+  session.trapsFocus = BoolFromPayload(payload, @"trapsFocus", YES);
   session.dismissesOnOutsideClick =
-    BoolFromPayload(payload, @"dismissesOnOutsideClick", YES);
+    BoolFromPayload(payload, @"dismissesOnOutsideClick", ![dialogStyle isEqualToString:@"bookmark-address"]);
   session.validationMessage =
     StringFromPayload(payload, @"validationMessage",
       @"Worktree name is required.");
 
   const CGFloat cardWidth = settingsModalStyle
-                              ? 456.0
+                              ? RadiusDialogStyle::width
                             : session.hasSecondary || hasTechnicalDetails
                               ? 500.0
                               : 420.0;
-  const CGFloat padding = settingsModalStyle ? 26.0 : 20.0;
-  const CGFloat topPadding = settingsModalStyle ? 36.0 : padding;
+  const CGFloat padding = settingsModalStyle ? RadiusDialogStyle::padding : 20.0;
+  const CGFloat topPadding = settingsModalStyle ? RadiusDialogStyle::topPadding : padding;
   const CGFloat closeSize = 28.0;
   const CGFloat inputHeight = settingsModalStyle ? 36.0 : 40.0;
-  const CGFloat buttonHeight = settingsModalStyle ? 34.0 : 32.0;
-  const CGFloat bottomPadding = settingsModalStyle ? 32.0 : padding;
+  const CGFloat buttonHeight = settingsModalStyle ? RadiusDialogStyle::buttonHeight : 32.0;
+  const CGFloat bottomPadding = settingsModalStyle ? RadiusDialogStyle::bottomPadding : padding;
   const CGFloat contentWidth = cardWidth - (padding * 2.0);
   NSFont* titleFont =
     [NSFont systemFontOfSize:settingsModalStyle ? 16.0 : 19.0
@@ -2060,7 +1453,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   CGFloat detailHeight =
     detail.length == 0
       ? 0.0
-      : MAX(36.0, MIN(hasTechnicalDetails ? 96.0 : 190.0,
+      : MAX(36.0, MIN(hasTechnicalDetails || fields.count ? 96.0 : 190.0,
                     measuredDetailHeight));
   CGFloat contentBottom = detailHeight > 0.0
                             ? detailY + detailHeight
@@ -2087,6 +1480,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                                ? technicalDetailsToggleY +
                                    technicalDetailsToggleHeight + 12.0
                                : contentBottom + (settingsModalStyle ? 28.0 : 16.0);
+  CGFloat formY = contentBottom + 20.0;
+  CGFloat formBottom = formY + MIN(fields.count, 4u) * 66.0;
+  if (choices) formBottom += 48.0;
+  CGFloat checkboxHeight = checkboxLabel.length ? MIN(60.0, MAX(20.0, TextHeight(checkboxLabel, detailFont, contentWidth - 24.0))) : 0.0;
+  if (checkboxHeight) formBottom += checkboxHeight + 12.0;
+  if (isForm && (fields.count || choices || checkboxHeight)) collapsedActionY = formBottom + 16.0;
   CGFloat technicalDetailsY = technicalDetailsToggleY +
                               technicalDetailsToggleHeight + 8.0;
   CGFloat expandedActionY = hasTechnicalDetails
@@ -2111,6 +1510,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   card.layer.shadowOpacity = dark ? 0.38 : (settingsModalStyle ? 0.28 : 0.24);
   card.layer.shadowRadius = settingsModalStyle ? 22.0 : 28.0;
   card.layer.shadowOffset = NSMakeSize(0, settingsModalStyle ? -10.0 : -14.0);
+  RadiusDialogStyle::card(card, dark);
 
   NSTextField* titleLabel = Label(title, titleFont, TitleColor(dark), NO);
   titleLabel.selectable = YES;
@@ -2124,8 +1524,22 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       Label(detail, detailFont, DetailColor(dark), YES);
     detailLabel.selectable = YES;
     detailLabel.refusesFirstResponder = NO;
-    detailLabel.frame = NSMakeRect(padding, detailY, contentWidth, detailHeight);
-    [card addSubview:detailLabel];
+    if (measuredDetailHeight > detailHeight) {
+      NSScrollView* detailScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(padding, detailY, contentWidth, detailHeight)];
+      detailScroll.drawsBackground = NO;
+      detailScroll.hasVerticalScroller = YES;
+      detailScroll.autohidesScrollers = YES;
+      CGFloat scrollWidth = contentWidth - 16.0;
+      CGFloat scrollHeight = TextHeight(detail, detailFont, scrollWidth);
+      BSWorktreeDeleteFlippedView* document = [[BSWorktreeDeleteFlippedView alloc] initWithFrame:NSMakeRect(0, 0, scrollWidth, scrollHeight)];
+      detailLabel.frame = document.bounds;
+      [document addSubview:detailLabel];
+      detailScroll.documentView = document;
+      [card addSubview:detailScroll];
+    } else {
+      detailLabel.frame = NSMakeRect(padding, detailY, contentWidth, detailHeight);
+      [card addSubview:detailLabel];
+    }
   }
 
   if (hasTechnicalDetails) {
@@ -2245,6 +1659,93 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     session.validationLabel = validation;
   }
 
+  NSMutableArray<NSView*>* formControls = [[NSMutableArray alloc] init];
+  if (isForm) {
+    NSMutableDictionary<NSString*, NSTextField*>* nativeFields = [[NSMutableDictionary alloc] init];
+    for (id raw in fields) {
+      if (nativeFields.count >= 4 || ![raw isKindOfClass:NSDictionary.class]) break;
+      NSDictionary* field = raw;
+      NSString* key = StringFromPayload(field, @"id", @"");
+      if (!key.length || nativeFields[key]) continue;
+      NSString* labelText = StringFromPayload(field, @"label", key);
+      NSTextField* label = Label(labelText, detailFont, TitleColor(dark), NO);
+      label.frame = NSMakeRect(padding, formY, contentWidth, 20.0);
+      [card addSubview:label];
+      // Secure fields must retain NSSecureTextFieldCell and its protected field
+      // editor; never replace that cell with the ordinary text-input cell.
+      NSTextField* fieldView = BoolFromPayload(field, @"secure", NO)
+                                 ? [[NSSecureTextField alloc] initWithFrame:NSMakeRect(padding, formY + 24, contentWidth, 36)]
+                                 : [[NSTextField alloc] initWithFrame:NSMakeRect(padding, formY + 24, contentWidth, 36)];
+      fieldView.cell = BoolFromPayload(field, @"secure", NO)
+                         ? [[BSWorktreeSecureInputCell alloc] initTextCell:@""]
+                         : [[BSWorktreeDialogInputCell alloc] initTextCell:@""];
+      fieldView.cell.scrollable = YES;
+      fieldView.cell.wraps = NO;
+      fieldView.cell.usesSingleLineMode = YES;
+      fieldView.font = inputFont;
+      fieldView.textColor = TitleColor(dark);
+      fieldView.stringValue = StringFromPayload(field, @"value", @"");
+      fieldView.placeholderString = StringFromPayload(field, @"placeholder", @"");
+      fieldView.editable = YES;
+      fieldView.selectable = YES;
+      fieldView.bezeled = NO;
+      fieldView.drawsBackground = NO;
+      // Match the restyled single-field dialogs: keep the native editor/caret,
+      // but don't draw AppKit's square focus bezel over the rounded input.
+      fieldView.focusRingType = NSFocusRingTypeNone;
+      fieldView.wantsLayer = YES;
+      fieldView.layer.backgroundColor = RadiusDialogStyle::input(dark).CGColor;
+      fieldView.layer.cornerRadius = 10.0;
+      fieldView.delegate = session;
+      [fieldView setAccessibilityLabel:labelText];
+      [card addSubview:fieldView];
+      nativeFields[key] = fieldView;
+      [formControls addObject:fieldView];
+      if (!session.inputField) session.inputField = fieldView;
+      formY += 66.0;
+    }
+    session.formFields = nativeFields;
+    if (choices) {
+      NSPopUpButton* picker = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(padding, formY, contentWidth, 36) pullsDown:NO];
+      picker.font = inputFont;
+      NSMutableArray<NSString*>* ids = [[NSMutableArray alloc] init];
+      for (id raw in choices) {
+        if (![raw isKindOfClass:NSDictionary.class]) continue;
+        NSString* key = StringFromPayload(raw, @"id", @"");
+        if (!key.length) continue;
+        // Menus allow duplicate titles; do not use addItemWithTitle, which
+        // deduplicates names and would desynchronize the opaque result IDs.
+        NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:StringFromPayload(raw, @"label", key) action:nil keyEquivalent:@""];
+        [picker.menu addItem:item];
+        [ids addObject:key];
+      }
+      NSUInteger selected = [ids indexOfObject:StringFromPayload(payload, @"selectedId", @"")];
+      if (selected != NSNotFound) [picker selectItemAtIndex:(NSInteger)selected];
+      if (!ids.count) {
+        [picker addItemWithTitle:@"No options available"];
+        picker.enabled = NO;
+      }
+      session.choiceField = picker;
+      session.choiceIds = ids;
+      [picker setAccessibilityLabel:@"Choose an option"];
+      [card addSubview:picker];
+      [formControls addObject:picker];
+      formY += 48.0;
+    }
+    if (checkboxHeight) {
+      NSButton* checkbox = [NSButton checkboxWithTitle:checkboxLabel target:nil action:nil];
+      checkbox.font = detailFont;
+      checkbox.contentTintColor = TitleColor(dark);
+      checkbox.cell.wraps = YES;
+      checkbox.cell.usesSingleLineMode = NO;
+      checkbox.frame = NSMakeRect(padding, formY, contentWidth, checkboxHeight);
+      checkbox.state = BoolFromPayload(payload, @"checkboxChecked", NO) ? NSControlStateValueOn : NSControlStateValueOff;
+      session.checkbox = checkbox;
+      [card addSubview:checkbox];
+      [formControls addObject:checkbox];
+    }
+  }
+
   NSButton* closeButton = nil;
   if (!settingsModalStyle) {
     closeButton = CloseButton(
@@ -2280,6 +1781,14 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   const CGFloat gap = 12.0;
   CGFloat actionWidth = primaryWidth + secondaryWidth + cancelWidth +
                         gap * (secondaryButtonCount + cancelButtonCount);
+  if (actionWidth > contentWidth) {
+    CGFloat ratio = (contentWidth - gap * (secondaryButtonCount + cancelButtonCount)) /
+                    (primaryWidth + secondaryWidth + cancelWidth);
+    primaryWidth = floor(primaryWidth * ratio);
+    secondaryWidth = floor(secondaryWidth * ratio);
+    cancelWidth = floor(cancelWidth * ratio);
+    actionWidth = primaryWidth + secondaryWidth + cancelWidth + gap * (secondaryButtonCount + cancelButtonCount);
+  }
   CGFloat nextButtonX = cardWidth - padding - actionWidth;
   NSMutableArray<NSButton*>* actionButtons = [[NSMutableArray alloc] init];
 
@@ -2303,6 +1812,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     }
     [card addSubview:cancelButton];
     [actionButtons addObject:cancelButton];
+    if ([defaultAction isEqualToString:@"cancel"]) session.defaultButton = cancelButton;
     nextButtonX += cancelWidth + gap;
   }
 
@@ -2310,11 +1820,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     NSButton* secondaryButton = StyledButton(
       secondaryLabel, session, @selector(secondaryClicked:),
       NSMakeRect(nextButtonX, collapsedActionY, secondaryWidth, buttonHeight),
-      SecondaryButtonBackground(dark), SecondaryButtonText(dark),
-      BorderColor(dark));
+      RadiusDialogStyle::secondary(dark), SecondaryButtonText(dark),
+      nil, NSFontWeightMedium);
     if (secondaryHelp.length > 0) secondaryButton.toolTip = secondaryHelp;
     [card addSubview:secondaryButton];
     [actionButtons addObject:secondaryButton];
+    if ([defaultAction isEqualToString:@"secondary"]) session.defaultButton = secondaryButton;
   }
 
   NSButton* primaryButton =
@@ -2324,7 +1835,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       danger ? DangerButtonBackground() : PrimaryButtonBackground(dark),
       danger ? NSColor.whiteColor : PrimaryButtonText(dark), nil,
       settingsModalStyle || danger ? NSFontWeightSemibold : NSFontWeightRegular);
-  if (settingsModalStyle && session.acceptsReturnKey) {
+  if (settingsModalStyle && session.acceptsReturnKey && [defaultAction isEqualToString:@"primary"]) {
     BSWorktreeDialogButton* settingsPrimaryButton =
       (BSWorktreeDialogButton*)primaryButton;
     settingsPrimaryButton.shortcutText = @"↵";
@@ -2332,6 +1843,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     settingsPrimaryButton.darkAppearance = dark;
   }
   session.primaryButton = primaryButton;
+  if (!session.defaultButton) session.defaultButton = primaryButton;
+  if (isForm && (!BoolFromPayload(payload, @"primaryEnabled", YES) || (choices && !session.choiceIds.count))) {
+    [session setPrimaryButtonEnabledForInput:NO];
+    if (session.defaultButton == primaryButton && actionButtons.count) session.defaultButton = actionButtons.firstObject;
+  }
   if (requiresInput) {
     [session setPrimaryButtonEnabledForInput:
         session.allowsEmptyInput ||
@@ -2344,6 +1860,10 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   if (session.trapsFocus) {
     NSMutableArray<NSView*>* focusableControls = [[NSMutableArray alloc] init];
     if (session.inputField) [focusableControls addObject:session.inputField];
+    for (NSView* control in formControls) {
+      if (control != session.inputField) [focusableControls addObject:control];
+    }
+    if (session.technicalDetailsButton) [focusableControls addObject:session.technicalDetailsButton];
     [focusableControls addObjectsFromArray:actionButtons];
     if (closeButton) [focusableControls addObject:closeButton];
     session.focusableControls = focusableControls;
@@ -2401,7 +1921,7 @@ void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
                                    if (!hasCommandOptionOrControl &&
                                        strongSession.acceptsReturnKey &&
                                        (event.keyCode == 36 || event.keyCode == 76)) {
-                                     [strongSession primaryClicked:nil];
+                                     [strongSession defaultClicked];
                                      return nil;
                                    }
                                    if (!hasCommandOptionOrControl &&
@@ -2844,6 +2364,8 @@ napi_value SetWorktreeDialogBounds(napi_env env, napi_callback_info info) {
 
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
+    {"showBrowserDialog", nullptr, ShowWorktreeDeleteDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
     {"showWorktreeDeleteDialog", nullptr, ShowWorktreeDeleteDialog, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"hideWorktreeDeleteDialog", nullptr, HideWorktreeDeleteDialog, nullptr,
