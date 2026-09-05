@@ -2,12 +2,46 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import {
+  openFileInRadiusTab,
   openPathInDefaultApp,
   openUrlInDefaultBrowser,
   systemOpenCommandForPath,
 } from '../../src/main/lib/agent-runtime/open-path.ts'
+
+test('openFileInRadiusTab opens an encoded file URL through the host callback', async () => {
+  const openedUrls: string[] = []
+  const targetPath = '/tmp/Codex settings #1/config.toml'
+  await openFileInRadiusTab(targetPath, async (url) => {
+    await Promise.resolve()
+    openedUrls.push(url)
+  })
+
+  assert.deepEqual(openedUrls, ['file:///tmp/Codex%20settings%20%231/config.toml'])
+  assert.equal(fileURLToPath(openedUrls[0]!), targetPath)
+})
+
+test('openFileInRadiusTab rejects invalid paths received from a harness', async () => {
+  const openedUrls: string[] = []
+  for (const targetPath of ['', 'config.toml', 'https://example.com', null, {}]) {
+    await assert.rejects(
+      openFileInRadiusTab(targetPath as string, (url) => { openedUrls.push(url) }),
+      /Radius file tabs require an absolute file path/,
+    )
+  }
+  assert.deepEqual(openedUrls, [])
+})
+
+test('openFileInRadiusTab propagates tab routing errors', async () => {
+  await assert.rejects(
+    openFileInRadiusTab('/tmp/config.toml', async () => {
+      throw new Error('Unable to open Radius window')
+    }),
+    /Unable to open Radius window/,
+  )
+})
 
 function closedChild(code = 0): ChildProcess {
   const child = new EventEmitter() as ChildProcess
