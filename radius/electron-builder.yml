@@ -6,6 +6,11 @@ directories:
   output: dist
   buildResources: resources/build
 protocols:
+  - name: Web site URL
+    role: Viewer
+    schemes:
+      - http
+      - https
   - name: Radius WorkOS Auth
     schemes:
       - radius-workos-auth
