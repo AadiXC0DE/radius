@@ -14,6 +14,8 @@ export type BrowserShellTabExtras = {
   sourceProjectPath?: string
   worktreeStatus?: BrowserShellWorktreeStatus
   worktreeError?: string
+  /** Live retry preflight only; never restored from disk/native metadata. */
+  worktreeRetrying?: boolean
   browsingSessionId?: string
   persistenceRootPath?: string
   git?: {
@@ -58,7 +60,7 @@ function worktreeStatusValue(value: unknown): BrowserShellWorktreeStatus | undef
 
 function persistedExtras(extras: BrowserShellTabExtras | undefined): BrowserShellTabExtras {
   if (!extras) return {}
-  const { activeConversationId: _sessionOnlyActiveConversationId, ...persisted } = extras
+  const { activeConversationId: _sessionOnlyActiveConversationId, worktreeRetrying: _liveRetry, ...persisted } = extras
   return JSON.parse(JSON.stringify(persisted)) as BrowserShellTabExtras
 }
 
@@ -193,7 +195,7 @@ function readPersistedState(): BrowserShellTabExtrasState {
     return Object.fromEntries(
       Object.entries(parsed)
         .map(([key, value]) => {
-          const { activeConversationId: _sessionOnlyActiveConversationId, ...rest } = value
+          const { activeConversationId: _sessionOnlyActiveConversationId, worktreeRetrying: _liveRetry, ...rest } = value
           return [Number(key), rest]
         })
         .filter(([key, value]) => Number.isFinite(key) && typeof value === 'object' && value !== null),
@@ -207,7 +209,9 @@ function persistState(state: BrowserShellTabExtrasState): void {
   if (!canUseStorage()) return
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state, (key, value) =>
+      key === 'worktreeRetrying' ? undefined : value,
+    ))
   } catch {
     // Persistence is best-effort.
   }
@@ -254,9 +258,11 @@ export const browserShellTabExtrasStore = {
     let next: BrowserShellTabExtras = {}
     base.setState((prev) => {
       const activeConversationId = prev[tabId]?.activeConversationId
+      const worktreeRetrying = prev[tabId]?.workspaceId === extras.workspaceId && prev[tabId]?.worktreeRetrying
       next = {
         ...persistedExtras(extras),
         ...(activeConversationId ? { activeConversationId } : {}),
+        ...(worktreeRetrying ? { worktreeRetrying } : {}),
       }
       if (shallowExtrasEqual(prev[tabId], next)) return prev
       return { ...prev, [tabId]: next }

@@ -1,4 +1,6 @@
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
+import { WorktreeCreationFailure } from '../newtab/components/worktree-creation-failure'
+import '../newtab/components/worktree-creation-failure.css'
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
@@ -1395,6 +1397,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const worktreeStatus = resolveSurfaceWorktreeStatus(
     projectAttachment.worktreeStatus,
     attachedRecentProject?.worktreeStatus,
+    projectAttachment.worktreeRetrying,
   )
   const worktreeError = projectAttachment.worktreeError?.trim() || null
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
@@ -3855,10 +3858,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ) : null
 
   const worktreeFailureMessage = isWorktreeFailed ? (
-    <div className="newtab-worktree-error" role="alert">
-      <strong>{`Couldn’t create ${projectTriggerLabel}.`}</strong>
-      <span>{worktreeError ?? 'The worktree is not available. Choose another project or try again.'}</span>
-    </div>
+    <WorktreeCreationFailure
+      key={`${projectAttachment.workspaceId}:${worktreeError}`}
+      name={projectTriggerLabel}
+      error={worktreeError}
+      workspaceId={projectAttachment.workspaceId ?? ''}
+      onAction={(payload) => post('chat:worktree-failure-action', payload)}
+    />
   ) : null
 
   const composerInputContent = activePlanReply

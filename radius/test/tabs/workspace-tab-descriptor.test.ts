@@ -55,6 +55,15 @@ test('durable worktree state settles stale optimistic creating state', () => {
   assert.equal(resolveSurfaceWorktreeStatus('ready', 'creating'), 'ready')
 })
 
+test('live retry preflight overrides the old failed record, without changing restored-tab reconciliation', () => {
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'failed', true), 'creating')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'ready', true), 'creating')
+  assert.equal(resolveSurfaceWorktreeStatus('failed', 'failed', false), 'failed')
+  assert.equal(resolveSurfaceWorktreeStatus('creating', 'failed', false), 'failed')
+  assert.equal(resolveSurfaceWorktreeStatus('ready', 'creating', false), 'ready')
+  assert.equal(resolveSurfaceWorktreeStatus('ready', 'failed', true), 'ready')
+})
+
 test('workspace descriptor uses recent project metadata when available', () => {
   const descriptor = workspaceTabDescriptorForProjectPath('/repo/project', {
     recentWorkspaces: [{

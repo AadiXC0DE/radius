@@ -1,4 +1,6 @@
 import React from 'react'
+import { WorktreeCreationFailure } from './components/worktree-creation-failure'
+import './components/worktree-creation-failure.css'
 import {
   ArrowUp,
   ChevronDown,
@@ -573,6 +575,7 @@ export default function NewTab() {
   const worktreeStatus = resolveSurfaceWorktreeStatus(
     projectAttachment.worktreeStatus,
     attachedRecentProject?.worktreeStatus,
+    projectAttachment.worktreeRetrying,
   )
   const worktreeError = projectAttachment.worktreeError?.trim() || null
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
@@ -1402,10 +1405,13 @@ export default function NewTab() {
         </form>
 
         {isWorktreeFailed ? (
-          <div className="newtab-worktree-error" role="alert">
-            <strong>{`Couldn’t create ${projectTriggerLabel}.`}</strong>
-            <span>{worktreeError ?? 'The worktree is not available. Choose another project or try again.'}</span>
-          </div>
+          <WorktreeCreationFailure
+            key={`${projectAttachment.workspaceId}:${worktreeError}`}
+            name={projectTriggerLabel}
+            error={worktreeError}
+            workspaceId={projectAttachment.workspaceId ?? ''}
+            onAction={(payload) => post('newtab:worktree-failure-action', payload)}
+          />
         ) : null}
 
         {branchError && !createBranchOpen && !blockedCheckout ? (

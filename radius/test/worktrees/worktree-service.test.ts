@@ -311,6 +311,139 @@ test('concurrent worktree creation allows distinct nicknames', async () => {
   })
 })
 
+test('automatic worktree names are reserved for a burst larger than the former retry limit', async () => {
+  await withRadiusHome('automatic-burst', async () => {
+    const repoPath = createRepo('automatic-burst')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+      const existing = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: ' PARALLEL   PROJECT_2 ',
+      })
+      assert.equal(existing.success, true)
+      const preparedLabels: string[] = []
+      const responses = await Promise.all(Array.from({ length: 12 }, () => createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Parallel Project',
+        autoLabel: true,
+      }, {
+        onPrepared: (workspace) => preparedLabels.push(workspace.label),
+      })))
+
+      for (const response of responses) assert.equal(response.success, true, JSON.stringify(response))
+      assert.deepEqual(new Set(preparedLabels), new Set(
+        Array.from({ length: 12 }, (_, index) => `Parallel Project_${index + 3}`),
+      ))
+      assert.equal(listRadiusWorktrees().worktrees.length, 13)
+      for (const response of responses) {
+        if (response.success) assert.ok(preparedLabels.includes(response.workspace.label))
+      }
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('concurrent remote-backed creations share configuration writes across source worktrees', async () => {
+  await withRadiusHome('remote-concurrent', async () => {
+    const repoPath = createRepo('remote-concurrent')
+    const remotePath = createRepo('remote-concurrent-upstream')
+    const linkedParent = mkdtempSync(path.join(tmpdir(), 'radius-worktree-linked-'))
+    const linkedPath = path.join(linkedParent, 'source')
+    try {
+      writeRepoFile(remotePath, 'tracked.txt', 'remote base\n')
+      commitAll(remotePath, 'remote initial commit')
+      git(remotePath, ['branch', '-M', 'main'])
+      git(repoPath, ['remote', 'add', 'origin', remotePath])
+      git(repoPath, ['fetch', 'origin'])
+      git(repoPath, ['checkout', '-b', 'main', 'origin/main'])
+      git(repoPath, ['worktree', 'add', '--detach', linkedPath, 'HEAD'])
+
+      const responses = await Promise.all(Array.from({ length: 12 }, (_, index) => createRadiusWorktree({
+        sourceProjectPath: index % 2 === 0 ? repoPath : linkedPath,
+        label: 'Remote Project',
+        autoLabel: true,
+      })))
+
+      for (const response of responses) assert.equal(response.success, true, JSON.stringify(response))
+      assert.equal(listRadiusWorktrees().worktrees.length, 12)
+      assert.equal(git(repoPath, ['config', 'remote.pushDefault']).trim(), 'origin')
+      assert.equal(git(linkedPath, ['config', 'push.autoSetupRemote']).trim(), 'true')
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+      rmSync(remotePath, { recursive: true, force: true })
+      rmSync(linkedParent, { recursive: true, force: true })
+    }
+  })
+})
+
+test('a failed shared configuration write releases waiting worktree creations', async () => {
+  await withRadiusHome('config-write-failure', async () => {
+    const repoPath = createRepo('config-write-failure')
+    const wrapperPath = mkdtempSync(path.join(tmpdir(), 'radius-config-git-wrapper-'))
+    const realGitPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    const previousPath = process.env.PATH
+    const previousRealGit = process.env.RADIUS_TEST_REAL_GIT
+    const previousWriteState = process.env.RADIUS_TEST_CONFIG_STATE
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+      git(repoPath, ['remote', 'add', 'origin', repoPath])
+      writeFileSync(path.join(wrapperPath, 'git'), `#!/bin/sh
+case " $* " in
+  *" config remote.pushDefault "*|*" config push.autoSetupRemote "*)
+    if ! mkdir "$RADIUS_TEST_CONFIG_STATE/active" 2>/dev/null; then
+      printf 'overlapping config writes' >> "$RADIUS_TEST_CONFIG_STATE/overlap"
+      exit 73
+    fi
+    trap 'rmdir "$RADIUS_TEST_CONFIG_STATE/active"' EXIT
+    sleep 0.02
+    if mkdir "$RADIUS_TEST_CONFIG_STATE/failed-once" 2>/dev/null; then
+      printf 'injected configuration failure' >&2
+      exit 42
+    fi
+    "$RADIUS_TEST_REAL_GIT" "$@"
+    exit $?
+    ;;
+esac
+exec "$RADIUS_TEST_REAL_GIT" "$@"
+`)
+      chmodSync(path.join(wrapperPath, 'git'), 0o755)
+      process.env.PATH = `${wrapperPath}${path.delimiter}${previousPath ?? ''}`
+      process.env.RADIUS_TEST_REAL_GIT = realGitPath
+      process.env.RADIUS_TEST_CONFIG_STATE = wrapperPath
+
+      const responses = await Promise.all(Array.from({ length: 4 }, () => createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Config Failure',
+        autoLabel: true,
+        startingRef: 'HEAD',
+      })))
+      const failures = responses.filter((response) => !response.success)
+      assert.equal(failures.length, 1, JSON.stringify(responses))
+      assert.match(failures[0].error, /injected configuration failure/)
+      assert.equal(existsSync(path.join(wrapperPath, 'overlap')), false)
+      assert.equal(listRadiusWorktrees().worktrees.length, 3)
+
+      const next = await createRadiusWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Config Failure',
+        autoLabel: true,
+        startingRef: 'HEAD',
+      })
+      assert.equal(next.success, true, JSON.stringify(next))
+      assert.equal(listRadiusWorktrees().worktrees.length, 4)
+    } finally {
+      restoreEnvironmentVariable('PATH', previousPath)
+      restoreEnvironmentVariable('RADIUS_TEST_REAL_GIT', previousRealGit)
+      restoreEnvironmentVariable('RADIUS_TEST_CONFIG_STATE', previousWriteState)
+      rmSync(repoPath, { recursive: true, force: true })
+      rmSync(wrapperPath, { recursive: true, force: true })
+    }
+  })
+})
+
 test('rename updates a Radius-managed worktree label without moving the worktree path', async () => {
   await withRadiusHome('rename-label', async () => {
     const repoPath = createRepo('rename-label')

@@ -29,7 +29,11 @@ export function worktreeStatusForTabDescriptor(
 export function resolveSurfaceWorktreeStatus(
   attachmentStatus: BrowserShellWorktreeStatus | null | undefined,
   durableStatus: BrowserShellWorktreeStatus | null | undefined,
+  retrying = false,
 ): BrowserShellWorktreeStatus | null {
+  // During retry preflight the attachment still identifies the failed checkout.
+  // Its durable status must not settle the new, live attempt.
+  if (retrying && attachmentStatus === 'creating') return 'creating'
   if (attachmentStatus === 'creating' && durableStatus && durableStatus !== 'creating') {
     return durableStatus
   }

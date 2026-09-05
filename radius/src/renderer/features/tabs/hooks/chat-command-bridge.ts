@@ -617,6 +617,7 @@ function buildProjectSnapshot(
     sourceProjectPath?: string | null
     worktreeStatus?: ChatPageProjectSnapshot['worktreeStatus']
     worktreeError?: string | null
+    worktreeRetrying?: boolean
   },
 ): ChatPageProjectSnapshot {
   const identity = context?.identity
@@ -628,6 +629,7 @@ function buildProjectSnapshot(
     sourceProjectPath: identity?.sourceProjectPath ?? extras?.sourceProjectPath ?? null,
     worktreeStatus: extras?.worktreeStatus ?? null,
     worktreeError: extras?.worktreeError ?? null,
+    worktreeRetrying: extras?.worktreeRetrying ?? false,
   }
 }
 
@@ -2695,6 +2697,7 @@ export function installChatCommandBridge(
       extras?.sourceProjectPath ?? '',
       extras?.worktreeStatus ?? '',
       extras?.worktreeError ?? '',
+      extras?.worktreeRetrying ? 'retrying' : '',
     ].join('\u0000')
   }
   let lastActiveTabProjectAttachmentSignature = activeTabProjectAttachmentSignature()

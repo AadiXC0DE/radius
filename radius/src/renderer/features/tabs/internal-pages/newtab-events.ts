@@ -80,6 +80,10 @@ export type NewtabStartChatRequest = NewtabEventDetailWithTabId & Omit<NewtabSta
 export type NewtabAttachFilesRequest = NewtabEventDetailWithTabId
 export type NewtabAttachProjectRequest = NewtabEventDetailWithTabId
 export type NewtabRemoveProjectRequest = NewtabEventDetailWithTabId
+export type WorktreeFailureActionRequest = NewtabEventDetailWithTabId & {
+  action: 'retry' | 'close-group' | 'show-error'
+  workspaceId: string
+}
 export type NewtabSelectRecentProjectRequest = NewtabEventDetailWithTabId & {
   path: string
   label: string
@@ -174,6 +178,16 @@ const removeProject = createNewtabEventBridge<NewtabRemoveProjectRequest>(
   'browser-shell:newtab-remove-project',
   (detail): detail is NewtabRemoveProjectRequest => hasBrowserTabId(detail),
 )
+
+const worktreeFailureAction = createNewtabEventBridge<WorktreeFailureActionRequest>(
+  'browser-shell:worktree-failure-action',
+  (detail): detail is WorktreeFailureActionRequest => hasBrowserTabId(detail)
+    && (detail.action === 'retry' || detail.action === 'close-group' || detail.action === 'show-error')
+    && typeof detail.workspaceId === 'string' && detail.workspaceId.length > 0,
+)
+
+export const dispatchWorktreeFailureAction = worktreeFailureAction.dispatch
+export const subscribeToWorktreeFailureAction = worktreeFailureAction.subscribe
 
 const selectRecentProject = createNewtabEventBridge<NewtabSelectRecentProjectRequest>(
   'browser-shell:newtab-select-recent-project',

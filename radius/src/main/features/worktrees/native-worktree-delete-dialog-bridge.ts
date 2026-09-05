@@ -25,6 +25,8 @@ export type WorktreeDeleteDialogPayload = {
   secondaryLabel?: string
   secondaryHelp?: string
   technicalDetails?: string
+  technicalDetailsInitiallyExpanded?: boolean
+  technicalDetailsCopyLabel?: string
   cancelLabel?: string
   appearance?: 'light' | 'dark'
   acceptsReturnKey?: boolean

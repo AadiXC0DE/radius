@@ -53,6 +53,7 @@ const GITHUB_TOKEN_ENVIRONMENT_KEYS = [
   'GITHUB_ENTERPRISE_TOKEN',
 ] as const
 const WORKTREE_QUIESCENCE_TIMEOUT_MS = 5_000
+const gitConfigurationWrites = new Map<string, Promise<void>>()
 
 type GitResult = {
   stdout: string
@@ -684,8 +685,21 @@ async function configureProjectGitBehavior(
     // creation available; the configured remote takes effect once it exists.
     return
   }
-  await git(gitRoot, ['config', 'remote.pushDefault', remoteName])
-  await git(gitRoot, ['config', 'push.autoSetupRemote', pushAutoSetupRemote ? 'true' : 'false'])
+  const { stdout } = await git(gitRoot, ['rev-parse', '--git-common-dir'])
+  const commonDirectory = realpathSync(path.resolve(gitRoot, stdout.trim()))
+  const previous = gitConfigurationWrites.get(commonDirectory) ?? Promise.resolve()
+  const write = previous.catch(() => {}).then(async () => {
+    await git(gitRoot, ['config', 'remote.pushDefault', remoteName])
+    await git(gitRoot, ['config', 'push.autoSetupRemote', pushAutoSetupRemote ? 'true' : 'false'])
+  })
+  gitConfigurationWrites.set(commonDirectory, write)
+  try {
+    await write
+  } finally {
+    if (gitConfigurationWrites.get(commonDirectory) === write) {
+      gitConfigurationWrites.delete(commonDirectory)
+    }
+  }
 }
 
 async function listIgnoredFilesToCopy(
@@ -1185,12 +1199,12 @@ export async function createRadiusWorktree(
     onPrepared?: (workspace: BrowserShellWorkspaceRecord) => void
   } = {},
 ): Promise<BrowserShellCreateWorktreeResponse> {
-  const label = normalizeLabel(request.label)
+  let label = normalizeLabel(request.label)
   if (!label) {
     return { success: false, error: 'Worktree name is required.', errorType: 'invalid-label' }
   }
   const labelKey = worktreeLabelKey(label)
-  if (readWorktreesMetadata().some((record) => worktreeLabelKey(record.label) === labelKey)) {
+  if (!request.autoLabel && readWorktreesMetadata().some((record) => worktreeLabelKey(record.label) === labelKey)) {
     return {
       success: false,
       error: `A worktree named “${label}” already exists. Choose a different name.`,
@@ -1207,10 +1221,13 @@ export async function createRadiusWorktree(
   if (!gitRoot) {
     return { success: false, error: 'Source project is not a Git repository.', errorType: 'not-git-repository' }
   }
-  // Creation requests can overlap. Re-check after the first asynchronous
-  // boundary so two requests that chose the same default label cannot both
-  // pass validation before either has published its prepared record.
-  if (readWorktreesMetadata().some((record) => worktreeLabelKey(record.label) === labelKey)) {
+  const takenLabels = new Set(readWorktreesMetadata().map((record) => worktreeLabelKey(record.label)))
+  if (request.autoLabel) {
+    const baseLabel = label
+    let suffix = 2
+    while (takenLabels.has(worktreeLabelKey(`${baseLabel}_${suffix}`))) suffix += 1
+    label = `${baseLabel}_${suffix}`
+  } else if (takenLabels.has(labelKey)) {
     return {
       success: false,
       error: `A worktree named “${label}” already exists. Choose a different name.`,

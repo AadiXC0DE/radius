@@ -342,6 +342,8 @@ import type {
 } from '@shared/terminal/contracts'
 import type {
   BrowserShellCreateWorktreeRequest,
+  BrowserShellWorktreeFailureDialogRequest,
+  BrowserShellWorktreeFailureDialogAction,
   BrowserShellCreateWorktreeResponse,
   BrowserShellCreateWorktreeWithDialogRequest,
   BrowserShellCreateWorktreeWithDialogResponse,
@@ -2573,6 +2575,7 @@ declare global {
       }
       projectSettings: BrowserShellProjectSettingsApi
       worktrees: {
+        showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) => Promise<BrowserShellWorktreeFailureDialogAction>
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
         createWithDialog: (
           request: BrowserShellCreateWorktreeWithDialogRequest,

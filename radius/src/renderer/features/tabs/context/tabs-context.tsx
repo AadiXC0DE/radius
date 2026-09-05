@@ -49,6 +49,7 @@ import {
 import { useNewtabAttachProjectSubscription } from '@renderer/features/tabs/hooks/use-newtab-attach-project-subscription'
 import { useNewtabProjectGitBridge } from '@renderer/features/tabs/hooks/use-newtab-project-git-bridge'
 import { useNewtabSnapshotBridge } from '@renderer/features/tabs/hooks/use-newtab-snapshot-bridge'
+import { dispatchWorktreeFailureAction, subscribeToWorktreeFailureAction } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { useNewtabStartChatSubscription } from '@renderer/features/tabs/hooks/use-newtab-start-chat-subscription'
 import { usePendingOpenUrlQueue } from '@renderer/features/tabs/hooks/use-pending-open-url-queue'
 import { useProjectGitDiffLiveTurnPublisher } from '@renderer/features/tabs/hooks/use-project-git-diff-live-turn-publisher'
@@ -56,6 +57,7 @@ import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
 import {
   useWorktreeDialogs,
+  type OpenedWorktreeWorkspaceTab,
   type WorktreeWorkspaceOpenOptions,
 } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
@@ -2253,6 +2255,19 @@ export function TabsContextProvider({
     })
   }, [projectsById, runtime, tabExtrasById, updateBrowserTabExtras])
 
+  const worktreeResultTabs = (result: OpenedWorktreeWorkspaceTab) => {
+    const extras = browserShellTabExtrasStore.getSnapshot()
+    const group = runtime.workspaceModel.getLatest().groups.find((candidate) =>
+      candidate.id === result.groupId && candidate.tabIds.includes(result.tabId),
+    )
+    return {
+      group,
+      tabIds: (group?.tabIds ?? [result.tabId]).filter((tabId) =>
+        tabId === result.tabId || extras[tabId]?.workspaceId === extras[result.tabId]?.workspaceId,
+      ),
+    }
+  }
+
   const {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
@@ -2260,6 +2275,25 @@ export function TabsContextProvider({
     worktreeDialogs,
   } = useWorktreeDialogs({
     openWorkspaceTab: openCreatedWorktreeTab,
+    onWorktreePreparing: (result, workspace) => {
+      if (!runtime.getWebContentsById(result.tabId)) return
+      const { group, tabIds } = worktreeResultTabs(result)
+      for (const tabId of tabIds) {
+        updateBrowserTabExtras(tabId, {
+          worktreeStatus: 'creating',
+          worktreeError: undefined,
+          worktreeRetrying: !workspace,
+        })
+        if (workspace) attachWorkspaceToBrowserTab(tabId, workspace)
+      }
+      if (!workspace) return
+      if (group) {
+        runtime.renameTabGroup(group.id, workspace.label, {
+          projectId: projectIdForRootPath(workspace.rootPath),
+          workspaceKind: workspace.kind,
+        })
+      }
+    },
     onWorktreeCreationFailed: (result, workspace, failure) => {
       if (failure.errorType === 'cancelled') {
         if (result.groupId) closeAcceptedWorktreeGroup(result.groupId)
@@ -2271,29 +2305,88 @@ export function TabsContextProvider({
       // Query the manager-backed lookup instead or successful/failed settlement
       // can return early and leave the page stuck in `creating` forever.
       if (!runtime.getWebContentsById(result.tabId)) return
-      updateBrowserTabExtras(result.tabId, {
-        worktreeStatus: 'failed',
-        worktreeError: failure.error,
-      })
-      if (result.groupId) {
+      const { group, tabIds } = worktreeResultTabs(result)
+      for (const tabId of tabIds) {
+        updateBrowserTabExtras(tabId, {
+          worktreeStatus: 'failed',
+          worktreeError: failure.error,
+          worktreeRetrying: undefined,
+        })
+      }
+      if (group) {
         runtime.renameTabGroup(
-          result.groupId,
+          group.id,
           workspaceGroupLabelForStatus(workspace.label, 'failed'),
         )
       }
     },
     onWorktreeReady: (result, workspace) => {
       if (!runtime.getWebContentsById(result.tabId)) return
-      attachWorkspaceStateToBrowserTab(result.tabId, workspace)
-      updateBrowserTabExtras(result.tabId, { worktreeError: undefined })
-      if (result.groupId) {
-        runtime.renameTabGroup(result.groupId, workspaceLabelForTabDescriptor(workspace))
+      const { group, tabIds } = worktreeResultTabs(result)
+      for (const tabId of tabIds) {
+        attachWorkspaceStateToBrowserTab(tabId, workspace)
+        updateBrowserTabExtras(tabId, { worktreeError: undefined, worktreeRetrying: undefined })
+      }
+      if (group) {
+        runtime.renameTabGroup(group.id, workspaceLabelForTabDescriptor(workspace))
       }
     },
     onWorktreeDeleted: handleWorktreeDeleted,
     projectsById,
     tabExtrasById,
   })
+
+  const pendingWorktreeFailureDialogs = React.useRef(new Set<number>())
+  React.useEffect(() => subscribeToWorktreeFailureAction(({ browserTabId, workspaceId, action }) => {
+    const extras = browserShellTabExtrasStore.getSnapshot()[browserTabId]
+    if (!runtime.getWebContentsById(browserTabId) || extras?.workspaceId !== workspaceId) return
+    if (extras.workspaceKind !== 'worktree' || extras.worktreeStatus !== 'failed') return
+    if (extras.worktreeRetrying) return
+    const group = runtime.workspaceModel.getLatest().groups.find((candidate) => candidate.tabIds.includes(browserTabId))
+    if (group && (group.kind !== 'project-chat' || group.projectId !== projectIdForRootPath(extras.projectPath ?? ''))) return
+    if (action === 'show-error') {
+      if (pendingWorktreeFailureDialogs.current.has(browserTabId)) return
+      pendingWorktreeFailureDialogs.current.add(browserTabId)
+      void window.browserShell.worktrees.showFailureDialog({
+        label: extras.projectLabel ?? 'Worktree',
+        error: extras.worktreeError ?? 'Worktree creation failed without additional details.',
+      }).finally(() => pendingWorktreeFailureDialogs.current.delete(browserTabId)).then((decision) => {
+        if (decision === 'dismiss') return
+        // Re-enter the current handler: the tab/workspace may have changed
+        // while the native dialog was open. Never act on the captured group.
+        dispatchWorktreeFailureAction({ browserTabId, workspaceId, action: decision })
+      }).catch((error: unknown) => {
+        console.warn('[worktrees] failed to show native failure dialog:', error)
+      })
+      return
+    }
+    if (action === 'close-group') {
+      if (group) void runtime.deleteTabGroup(group.id)
+      else void runtime.closeTab(browserTabId)
+      return
+    }
+    if (!extras.sourceProjectPath || !extras.projectPath) return
+    const sourceProject = projectsById[projectIdForRootPath(extras.sourceProjectPath)]
+    createWorktreeFromProjectSource({
+      rootPath: extras.sourceProjectPath,
+      label: sourceProject?.label,
+    }, {
+      promptForName: false,
+      retryWorkspace: {
+        result: { tabId: browserTabId, groupId: group?.id ?? null },
+        workspace: {
+          id: workspaceId,
+          kind: 'worktree',
+          rootPath: extras.projectPath,
+          label: extras.projectLabel ?? 'Worktree',
+          sourceProjectPath: extras.sourceProjectPath,
+          createdAt: 0,
+          updatedAt: 0,
+          lastUsedAt: 0,
+        },
+      },
+    })
+  }), [createWorktreeFromProjectSource, projectsById, runtime])
 
   const createWorktreeFromProjectSection = React.useCallback((section: {
     groupIds: readonly string[]

@@ -1537,12 +1537,16 @@ export class TabWorkspaceModel {
   renameGroup(
     groupId: string,
     name: string,
-    options: { expectedRevision?: number } = {},
+    options: { expectedRevision?: number; project?: Pick<TabGroup, 'projectId' | 'workspaceKind'> } = {},
   ): readonly TabGroup[] | null {
     const groups = this.pending.groups
     const target = groups.find((candidate) => candidate.id === groupId) ?? null
     if (!target) return null
-    const nextGroups = renameTabGroupModel(groups, groupId, name)
+    const nextGroups = renameTabGroupModel(groups, groupId, name).map((group) =>
+      group.id === groupId && options.project
+        ? { ...group, ...options.project, savedGroupId: group.projectId === options.project.projectId ? group.savedGroupId : undefined }
+        : group,
+    )
     const renamed = nextGroups.find((candidate) => candidate.id === groupId) ?? target
     const nativeGroupId = this.native?.resolveLiveNativeGroupId(target ?? groupId) ?? null
     if (nativeGroupId !== null && this.native) {

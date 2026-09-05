@@ -80,6 +80,7 @@ export interface NewtabTabSnapshot {
     sourceProjectPath?: string | null
     worktreeStatus?: BrowserShellWorktreeStatus | null
     worktreeError?: string | null
+    worktreeRetrying?: boolean
   }
 }
 
@@ -183,6 +184,7 @@ export interface ChatPageProjectSnapshot {
   sourceProjectPath?: string | null
   worktreeStatus?: BrowserShellWorktreeStatus | null
   worktreeError?: string | null
+  worktreeRetrying?: boolean
 }
 
 export interface ChatPageGitSnapshot {
@@ -352,6 +354,7 @@ export const CHAT_PAGE = defineInternalPage({
     'chat:terminal-focus-changed': channel<{ focused: boolean }>(),
     'chat:attach-project': channel<{ requestId: string }>(),
     'chat:remove-project': channel<Record<string, never>>(),
+    'chat:worktree-failure-action': channel<{ action: 'retry' | 'close-group' | 'show-error'; workspaceId: string }>(),
     'chat:archive-recent-project': channel<{ path: string }>(),
     'chat:restore-archived-project': channel<{ path: string }>(),
     'chat:delete-archived-project': channel<{ path: string }>(),
@@ -375,6 +378,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:attach-files': channel<Record<string, never>>(),
     'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),
+    'newtab:worktree-failure-action': channel<{ action: 'retry' | 'close-group' | 'show-error'; workspaceId: string }>(),
     'newtab:archive-recent-project': channel<{ path: string }>(),
     'newtab:restore-archived-project': channel<{ path: string }>(),
     'newtab:delete-archived-project': channel<{ path: string }>(),

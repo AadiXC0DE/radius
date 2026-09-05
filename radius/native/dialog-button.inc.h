@@ -262,13 +262,14 @@
   NSColor* textColor = self.hovering && self.hoverTextColor
                          ? self.hoverTextColor
                          : self.normalTextColor;
+  self.contentTintColor = textColor ?: NSColor.labelColor;
   NSMutableParagraphStyle* paragraphStyle =
     [[NSMutableParagraphStyle alloc] init];
   paragraphStyle.alignment = self.alignment;
   paragraphStyle.firstLineHeadIndent = self.contentInsetX;
   paragraphStyle.headIndent = self.contentInsetX;
   self.attributedTitle = [[NSAttributedString alloc]
-    initWithString:self.shortcutText.length > 0 ? @"" : (self.labelText ?: @"")
+    initWithString:self.shortcutText.length > 0 || self.imagePosition == NSImageOnly ? @"" : (self.labelText ?: @"")
         attributes:@{
           NSForegroundColorAttributeName : textColor ?: NSColor.labelColor,
           NSFontAttributeName : [NSFont systemFontOfSize:self.labelFontSize

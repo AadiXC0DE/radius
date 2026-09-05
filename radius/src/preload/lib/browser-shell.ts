@@ -550,6 +550,9 @@ import {
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
   WORKTREE_RUN_SETUP_CHANNEL,
+  WORKTREE_SHOW_FAILURE_CHANNEL,
+  type BrowserShellWorktreeFailureDialogRequest,
+  type BrowserShellWorktreeFailureDialogAction,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -3063,6 +3066,8 @@ export const browserShell = {
     },
   } satisfies BrowserShellProjectSettingsApi,
   worktrees: {
+    showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) =>
+      ipcRenderer.invoke(WORKTREE_SHOW_FAILURE_CHANNEL, request) as Promise<BrowserShellWorktreeFailureDialogAction>,
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },

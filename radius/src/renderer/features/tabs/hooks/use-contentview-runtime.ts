@@ -64,6 +64,7 @@ import {
   dispatchNewtabAttachProject,
   dispatchNewtabReady,
   dispatchNewtabRemoveProject,
+  dispatchWorktreeFailureAction,
   dispatchNewtabSelectRecentProject,
   dispatchNewtabStartChat,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
@@ -5152,6 +5153,7 @@ export function useContentViewRuntime(options: {
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
         onRemoveProject: dispatchNewtabRemoveProject,
+        onWorktreeFailureAction: dispatchWorktreeFailureAction,
         onArchiveRecentProject: ({ path }) => {
           recentProjectsStore.remove(path)
         },
@@ -10441,10 +10443,14 @@ export function useContentViewRuntime(options: {
 
   // Stage-B write-through (spec §10): the workspace model owns the rename and
   // the command cursor adopts the exact generation it computed.
-  const renameTabGroup = React.useCallback((groupId: string, name: string) => {
+  const renameTabGroup = React.useCallback((
+    groupId: string,
+    name: string,
+    project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>,
+  ) => {
     const model = workspaceModelRef.current
     if (!model) return
-    const nextGroups = model.renameGroup(groupId, name) as TabGroup[] | null
+    const nextGroups = model.renameGroup(groupId, name, { project }) as TabGroup[] | null
     if (!nextGroups) return
     tabGroupsRef.current = nextGroups
     foldWorkspaceGroups(nextGroups)

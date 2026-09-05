@@ -13,6 +13,7 @@ import {
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
   WORKTREE_RUN_SETUP_CHANNEL,
+  WORKTREE_SHOW_FAILURE_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -51,6 +52,7 @@ import {
   resolveGitHubCliRuntime,
 } from './github-cli-auth'
 import { getWorktreeCreationDebugScenario } from './worktree-debug-state'
+import { showWorktreeFailureDialog } from './worktree-failure-dialog'
 
 interface WorktreeHandlerOptions {
   openUrlInTab?: (window: BrowserWindow, request: OpenUrlInTabRequest) => void
@@ -155,6 +157,13 @@ async function showBackgroundWorktreeDeleteError(
 }
 
 export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): void {
+  ipcMain.handle(WORKTREE_SHOW_FAILURE_CHANNEL, async (event, request: unknown) => {
+    const parent = dialogParentForSender(event.sender)
+    if (!parent || !request || typeof request !== 'object') return 'dismiss'
+    const { label, error } = request as Record<string, unknown>
+    if (typeof label !== 'string' || typeof error !== 'string') return 'dismiss'
+    return showWorktreeFailureDialog(parent, { label, error })
+  })
   setWorktreeDeletionAcceptedListener((payload: BrowserShellWorktreeDeletionAcceptedPayload) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.webContents.isDestroyed()) {
@@ -184,7 +193,7 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
             }
           }
         : undefined
-      const remoteSyncDialogEnabled = request.showErrorDialog === true &&
+      const remoteSyncDialogEnabled = request.autoLabel !== true && request.showErrorDialog === true &&
         !request.suppressErrorDialogTypes?.includes('remote-sync-failed')
       const response = remoteSyncDialogEnabled
         ? await createWorktreeWithRemoteSyncRecovery(dialogParentForSender(event.sender), createRequest, options, onPrepared)
@@ -297,7 +306,11 @@ export function registerWorktreeHandlers(options: WorktreeHandlerOptions = {}): 
       // the worktree's tabs while archive hooks and Git cleanup continue.
       const deletion = startDeletingRadiusWorktree(request)
       if (!deletion.response.success) {
-        await showNativeWorktreeDeleteError(parent, deletion.response)
+        // A stale group can outlive its worktree metadata. Preserve the typed
+        // result so the caller can close that group without an error popup.
+        if (deletion.response.errorType !== 'not-found') {
+          await showNativeWorktreeDeleteError(parent, deletion.response)
+        }
         return deletion.response
       }
       if (deletion.completion) {
