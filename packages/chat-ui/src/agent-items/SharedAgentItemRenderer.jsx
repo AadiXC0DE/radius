@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { AlertCircle, Check, ChevronRight, Copy } from 'lucide-react';
-import { getBrowserHarnessTargetFromPayload, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, redactBrowserHarnessArgs, redactBrowserHarnessValue, } from '@inspector/chat-core/agent/browser-harness';
+import { getBrowserHarnessPresentationToolName, getBrowserHarnessTargetFromPayload, getBrowserHarnessTranscriptTitle, isComputerUseToolItem, redactBrowserHarnessArgs, redactBrowserHarnessValue, } from '@inspector/chat-core/agent/browser-harness';
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage';
 import { BoundedStreamView } from '../components/BoundedStreamView';
 import { CodeBlock } from '../markdown/CodeBlock';
@@ -143,12 +143,13 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
     const errorObj = (payload.result?.error ?? payload.error);
     const hasError = Boolean(errorObj);
     const toolName = (item.toolName ?? '').toLowerCase();
-    if (isBrowserHarnessToolName(toolName)) {
-        const displayArgs = redactBrowserHarnessArgs(toolName, args);
+    const browserToolName = getBrowserHarnessPresentationToolName(item);
+    if (browserToolName) {
+        const displayArgs = redactBrowserHarnessArgs(browserToolName, args);
         const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined;
-        const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload);
-        const browserTarget = getBrowserHarnessTargetFromPayload(toolName, item.payload);
-        return (<GenericToolPresentation label={transcriptTitle} status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'} activeLabel={transcriptTitle} leading={<BrowserActivityIcon target={browserTarget} className="size-4 shrink-0"/>} summary={{
+        const transcriptTitle = getBrowserHarnessTranscriptTitle(browserToolName, item.status, item.payload);
+        const browserTarget = getBrowserHarnessTargetFromPayload(browserToolName, item.payload);
+        return (<GenericToolPresentation label={transcriptTitle} status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'} activeLabel={transcriptTitle} leading={(<BrowserActivityIcon target={browserTarget} className="size-4 shrink-0" computerUse={isComputerUseToolItem(item)}/>)} summary={{
                 label: hasError || wasCancelled ? 'Failed' : 'Completed',
                 detail: Object.keys(args).length > 0 ? Object.keys(args).join(', ') : undefined,
                 success: !hasError && !wasCancelled,

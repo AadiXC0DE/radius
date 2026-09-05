@@ -418,6 +418,8 @@ export interface BrowserToolTargetInfo {
   webContentsId?: number
   targetId?: string
   browserTabId?: string | null
+  applicationId?: string
+  applicationName?: string
   url?: string
   title?: string
   favicon?: string

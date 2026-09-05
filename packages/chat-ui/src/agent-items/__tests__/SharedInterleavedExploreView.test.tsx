@@ -89,6 +89,136 @@ function liveEditTool(linesAdded: number, linesRemoved: number, status: ToolItem
 }
 
 describe('SharedInterleavedExploreView', () => {
+  it('renders cua_repl as described computer activity with its application target', async () => {
+    const computerUseTool = commandTool({
+      callId: 'computer-use-preview',
+      toolName: 'computer_use',
+      label: 'Inspect the open PDF',
+      status: 'completed',
+      tool: {
+        kind: 'browser',
+        protocol: 'mcp',
+        isExploreLike: true,
+        mcp: { serverId: 'cua_repl', toolName: 'js' },
+      },
+      payload: {
+        args: {
+          title: 'Inspect the open PDF',
+          browserTarget: {
+            applicationName: 'Preview',
+            label: 'Preview',
+          },
+        },
+      },
+    })
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span data-testid="application-icon" data-application-name={target.applicationName} />
+    ))
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([computerUseTool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Inspect the open PDF')
+    expect(container.textContent).not.toContain('js:cua_repl')
+    expect(container.querySelector('[data-testid="application-icon"]')?.getAttribute('data-application-name'))
+      .toBe('Preview')
+  })
+
+  it('preloads every application target while disclosure subrows remain unmounted', async () => {
+    const tools = ['Preview', 'Slashy'].map((applicationName, index) => commandTool({
+      key: `computer-${index}`,
+      callId: `computer-${index}`,
+      toolName: 'computer_use',
+      label: `Inspect ${applicationName}`,
+      status: 'completed',
+      tool: { kind: 'browser', protocol: 'mcp', isExploreLike: true, mcp: { serverId: 'cua_repl', toolName: 'js' } },
+      payload: { args: { title: `Inspect ${applicationName}`, browserTarget: { applicationName } } },
+    }))
+    const preloadBrowserActivityIcons = vi.fn()
+    const renderBrowserActivityIcon = vi.fn(({ target }) => <span data-app-icon={target.applicationName} />)
+    await act(async () => root.render(
+      <ToolHostProvider value={{
+        isGlobalStreaming: false, pendingMcpToolCalls: [], approvalMode: 'run_everything',
+        preloadBrowserActivityIcons, renderBrowserActivityIcon,
+      }}>
+        <SharedInterleavedExploreView item={completedExploreItem(tools)} isStreaming={false} />
+      </ToolHostProvider>,
+    ))
+    expect(preloadBrowserActivityIcons).toHaveBeenCalledWith([
+      expect.objectContaining({ applicationName: 'Preview' }),
+      expect.objectContaining({ applicationName: 'Slashy' }),
+    ])
+    expect(container.querySelector('[data-streaming-style-part="interleaved-body-wrapper"]')).toBeNull()
+    expect(container.querySelectorAll('[data-app-icon]').length).toBe(1)
+    const summary = container.querySelector('[data-streaming-style-part="interleaved-button"]')!
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => summary.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(container.querySelectorAll('[data-app-icon]').length).toBe(3)
+    expect(preloadBrowserActivityIcons).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders persisted cua_repl wrapper events with the computer-use UI', async () => {
+    const legacyComputerUseTool = commandTool({
+      callId: 'legacy-computer-use-preview',
+      toolName: 'CodexMcpTool',
+      label: 'js:cua_repl',
+      status: 'completed',
+      tool: {
+        kind: 'unknown',
+        protocol: 'mcp',
+        isExploreLike: true,
+        mcp: { serverId: 'cua_repl', toolName: 'js' },
+      },
+      payload: {
+        args: {
+          title: 'Inspect the open PDF',
+          code: 'let app = await cua.getApp("Preview");',
+        },
+      },
+    })
+    const renderBrowserActivityIcon = vi.fn(({ target }) => (
+      <span data-testid="application-icon" data-application-name={target.applicationName} />
+    ))
+
+    await act(async () => {
+      root.render(
+        <ToolHostProvider
+          value={{
+            isGlobalStreaming: false,
+            pendingMcpToolCalls: [],
+            approvalMode: 'run_everything',
+            renderBrowserActivityIcon,
+          }}
+        >
+          <SharedInterleavedExploreView
+            item={completedExploreItem([legacyComputerUseTool])}
+            isStreaming={false}
+          />
+        </ToolHostProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Inspect the open PDF')
+    expect(container.textContent).not.toContain('js:cua_repl')
+    expect(container.querySelector('[data-testid="application-icon"]')?.getAttribute('data-application-name'))
+      .toBe('Preview')
+  })
+
   let container: HTMLDivElement
   let root: Root
 
@@ -281,7 +411,11 @@ describe('SharedInterleavedExploreView', () => {
     })
 
     expect(button()?.getAttribute('aria-expanded')).toBe('false')
-    expect(shellPanel()).toBeNull()
+    expect(container.querySelector('[data-streaming-style-part="measured-disclosure"]')?.hasAttribute('inert')).toBe(true)
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 16)) })
+      expect(shellPanel()).toBeNull()
+    })
   })
 
   it('uses the host favicon override for browser activity without changing other tool icons', async () => {

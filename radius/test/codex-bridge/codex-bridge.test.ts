@@ -1323,6 +1323,93 @@ test('codex browser claim arguments immediately become the selected target', () 
   assert.deepEqual(runPayload?.args?.browserTarget, { browserTabId: '2' })
 })
 
+test('codex cua_repl calls use the model title and retain the selected application', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-computer-use')
+  const startedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-1',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: 'let app = await cua.getApp("Preview");',
+          title: 'Inspect the open PDF',
+        },
+      },
+    },
+  })
+  const startedPayload = startedEvents[0]?.payload as {
+    toolName?: string
+    label?: string
+    args?: Record<string, unknown>
+    tool?: { kind?: string; protocol?: string; mcp?: unknown; browser?: unknown }
+  } | undefined
+  assert.equal(startedPayload?.toolName, 'computer_use')
+  assert.equal(startedPayload?.label, 'Inspect the open PDF')
+  assert.deepEqual(startedPayload?.args?.browserTarget, {
+    applicationName: 'Preview',
+    label: 'Preview',
+  })
+  assert.deepEqual(startedPayload?.tool, {
+    kind: 'browser',
+    protocol: 'mcp',
+    isExploreLike: true,
+    mcp: { serverId: 'cua_repl', toolName: 'js' },
+    browser: {
+      action: 'computer_use',
+      target: { applicationName: 'Preview', label: 'Preview' },
+    },
+  })
+
+  const continuedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-2',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: 'await app.click(42); await app.getAXState();',
+          title: 'Open the selected document',
+        },
+      },
+    },
+  })
+  const continuedPayload = continuedEvents[0]?.payload as {
+    args?: Record<string, unknown>
+    label?: string
+  } | undefined
+  assert.equal(continuedPayload?.label, 'Open the selected document')
+  assert.deepEqual(continuedPayload?.args?.browserTarget, {
+    applicationName: 'Preview',
+    label: 'Preview',
+  })
+
+  const discoveryEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-3',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: 'await cua.getState();',
+          title: 'Inspect available applications',
+        },
+      },
+    },
+  })
+  const discoveryPayload = discoveryEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.equal(discoveryPayload?.args?.browserTarget, undefined)
+})
+
 test('codex turn diffs create a synthetic file tool when dynamic tools made the edits', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-turn-diff')
   const diff = [

@@ -699,6 +699,18 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
       scopedArgs[0] as Parameters<typeof browserShell.chatPlanReply>[0],
     )
   }
+  if (path === 'agent.resolveApplicationIcon') {
+    // Historical tool rows can resolve icons without an active/bound turn.
+    // Forward only app identity, never arbitrary tool arguments or file data.
+    const request = firstArg(args)
+    const applicationId = typeof request.applicationId === 'string' ? request.applicationId : undefined
+    const applicationName = typeof request.applicationName === 'string' ? request.applicationName : undefined
+    if (!applicationId && !applicationName) return null
+    return await browserShell.resolveChatApplicationIcon({
+      ...(applicationId ? { applicationId } : {}),
+      ...(applicationName ? { applicationName } : {}),
+    })
+  }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)

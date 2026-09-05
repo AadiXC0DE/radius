@@ -134,6 +134,8 @@ export interface ToolHostContextValue {
     target: BrowserToolTargetInfo
     className?: string
   }) => React.ReactNode
+  /** Warm icon data for collapsed tool rows without mounting their contents. */
+  preloadBrowserActivityIcons?: (targets: readonly BrowserToolTargetInfo[]) => void
   /** Radius-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */

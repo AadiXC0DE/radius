@@ -14,6 +14,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { withTurnFilePatchSnapshot } from '@inspector/chat-core';
 import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState';
+import { TranscriptLayoutAnimationContext } from '../contexts/TranscriptLayoutAnimationContext';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { RollingDiffStats } from '../components/RollingDiffStats';
@@ -1995,6 +1996,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const scrollContainerRef = React.useRef(null);
     const historyLoadSentinelRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
+    const disclosureAnimationsRef = React.useRef(new Set());
+    const isStreamingRef = React.useRef(isStreaming);
+    React.useLayoutEffect(() => {
+        isStreamingRef.current = isStreaming;
+    }, [isStreaming]);
     const isAutoScrollingRef = React.useRef(false);
     // Position written by the last programmatic scroll while isAutoScrollingRef
     // was raised. A scroll event only counts as programmatic when the flag is up
@@ -3092,6 +3098,43 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         });
     }, [lastGroupState]);
     // ----- Scroll: auto-scroll during streaming -----
+    // Follow the drawer's height in its animation callback, without a second
+    // easing loop chasing it. Existing virtualization still measures each row.
+    const beginDisclosureAnimation = React.useCallback(() => {
+        const id = Symbol('disclosure');
+        disclosureAnimationsRef.current.add(id);
+        let following = isStreamingRef.current && shouldAutoScrollRef.current;
+        const update = () => {
+            const container = scrollContainerRef.current;
+            if (!shouldAutoScrollRef.current)
+                following = false;
+            if (!following || !container || isPinningRef.current || isRestoringRef.current)
+                return;
+            const pinnedTop = pinnedScrollTopRef.current;
+            if (pinnedTop !== null) {
+                if (container.scrollHeight <= pinnedTop + container.clientHeight + 10)
+                    return;
+                pinnedScrollTopRef.current = null;
+                setLastGroupState((prev) => ({ minHeight: 0, seq: prev.seq + 1 }));
+            }
+            isAutoScrollingRef.current = true;
+            container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+            lastProgrammaticScrollTopRef.current = container.scrollTop;
+            // A wheel gesture can precede the coalesced scroll event for this write.
+            // Compare the next position against the height we actually just painted.
+            prevScrollTopRef.current = container.scrollTop;
+        };
+        return {
+            update,
+            finish: () => {
+                disclosureAnimationsRef.current.delete(id);
+                requestAnimationFrame(() => {
+                    if (disclosureAnimationsRef.current.size === 0)
+                        isAutoScrollingRef.current = false;
+                });
+            },
+        };
+    }, []);
     React.useEffect(() => {
         if (!isStreaming)
             return;
@@ -3100,7 +3143,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             return;
         let rafId;
         const loop = () => {
-            if (!shouldAutoScrollRef.current || isPinningRef.current) {
+            if (!shouldAutoScrollRef.current || isPinningRef.current || disclosureAnimationsRef.current.size > 0) {
                 rafId = requestAnimationFrame(loop);
                 return;
             }
@@ -3231,6 +3274,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
       <UserMessageEditingStateContext.Provider value={editingStateContextValue}>
         <UndoBaselineContext.Provider value={undoBaselineContextValue}>
           <AgentStreamingContext.Provider value={agentStreamingContextValue}>
+            <TranscriptLayoutAnimationContext.Provider value={beginDisclosureAnimation}>
             <div className="relative flex h-full w-full flex-col overflow-x-hidden">
               <div className="flex min-h-0 flex-1 flex-col">
                 {showEmptyState ? (<div className={clsx('min-h-0 flex-1', visualStyle === 'inline-start'
@@ -3296,6 +3340,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
               </div>
               {renderTextSelectionLayer ? renderTextSelectionLayer(scrollContainerRef) : null}
             </div>
+            </TranscriptLayoutAnimationContext.Provider>
           </AgentStreamingContext.Provider>
         </UndoBaselineContext.Provider>
       </UserMessageEditingStateContext.Provider>
