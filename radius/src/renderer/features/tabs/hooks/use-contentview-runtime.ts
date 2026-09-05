@@ -3147,10 +3147,15 @@ export function useContentViewRuntime(options: {
       const activeTabIdNow = activeTabIdRef.current
       const focusMode = resolveActiveGuestFocusMode(request.focusMode, request.targetUrl)
       const currentFocus = getBrowserFocusIntent()
-      if (
-        request.reason === 'observed-active-tab-navigation' &&
-        currentFocus !== null
-      ) return
+      const isObservedNavigation = request.reason === 'observed-active-tab-navigation'
+      if (isObservedNavigation && currentFocus) {
+        const pendingFocus = pendingActiveGuestFocusRequestRef.current
+        if (
+          currentFocus.targetTabId !== (request.targetTabId ?? activeTabIdNow) ||
+          (currentFocus.target !== 'page' && currentFocus.target !== 'chat-composer') ||
+          (pendingFocus && isCurrentBrowserFocusIntent(pendingFocus.intent))
+        ) return
+      }
       const targetCellId = request.targetCellId === undefined
         ? tabSlotsRef.current.focusedCellId
         : request.targetCellId
@@ -3176,7 +3181,7 @@ export function useContentViewRuntime(options: {
       }
 
       const focusRequest: ActiveGuestFocusRequest = {
-        intent: request.intent ?? requestBrowserFocus(
+        intent: request.intent ?? (isObservedNavigation ? currentFocus : null) ?? requestBrowserFocus(
           request.targetTabId ?? activeTabIdNow,
           focusMode === 'chat-composer' ? 'chat-composer' : 'page',
         ),

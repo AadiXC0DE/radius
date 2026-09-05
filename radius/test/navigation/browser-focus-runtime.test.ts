@@ -142,12 +142,60 @@ test('stale requests cannot clear newer pending guest focus', () => {
   assert.equal(runtime.attempts.length, 0)
 })
 
-test('passive URL observations never create newer focus ownership', () => {
+test('observed chat navigation recovers the guest without creating newer focus ownership', () => {
   const runtime = prepareRuntime()
   const intent = requestBrowserFocus(42, 'chat-composer')
   vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'radius://chat' })", runtime.context)
-  assert.deepEqual(getBrowserFocusIntent(), intent)
-  assert.equal(runtime.attempts.length, 0)
+  assert.equal(getBrowserFocusIntent(), intent)
+  assert.equal(runtime.attempts.length, 1)
+  assert.equal((runtime.attempts[0] as { intent: unknown }).intent, intent)
+})
+
+test('completed page focus does not block later guest-initiated navigation recovery', () => {
+  const runtime = prepareRuntime()
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'active-tab-navigation', targetTabId: 42, targetUrl: 'https://example.com/first' })", runtime.context)
+  const intent = getBrowserFocusIntent()
+  assert.equal(runtime.attempts.length, 1)
+  runtime.pending.current = null
+
+  for (const path of ['link', 'redirect', 'location']) {
+    runtime.context.targetUrl = `https://example.com/${path}`
+    vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl })", runtime.context)
+    runtime.pending.current = null
+    assert.equal(getBrowserFocusIntent(), intent)
+  }
+  assert.equal(runtime.attempts.length, 4)
+  for (const attempt of runtime.attempts) {
+    assert.equal((attempt as { intent: unknown }).intent, intent)
+  }
+})
+
+test('observed navigation never supersedes search, sidechat, or another tab owner', () => {
+  const runtime = prepareRuntime()
+  const owners = [
+    [42, 'address-bar'],
+    [null, 'sidechat'],
+    [99, 'page'],
+    [null, 'chat-composer'],
+  ] as const
+  for (const [targetTabId, target] of owners) {
+    const intent = requestBrowserFocus(targetTabId, target)
+    vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'https://example.com' })", runtime.context)
+    assert.equal(getBrowserFocusIntent(), intent)
+    assert.equal(runtime.attempts.length, 0)
+  }
+})
+
+test('observed navigation preserves an explicit guest handoff still awaiting readiness', () => {
+  const runtime = prepareRuntime()
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'explicit-active-tab-focus', targetTabId: 42, targetUrl: 'radius://chat' })", runtime.context)
+  const pending = runtime.pending.current
+  const intent = getBrowserFocusIntent()
+  assert.ok(pending)
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'radius://chat/?id=conversation' })", runtime.context)
+  assert.equal(runtime.pending.current, pending)
+  assert.equal(getBrowserFocusIntent(), intent)
+  assert.equal(runtime.attempts.length, 1)
 })
 
 test('cold and grouped creation reserve ownership before awaiting native acknowledgements', () => {

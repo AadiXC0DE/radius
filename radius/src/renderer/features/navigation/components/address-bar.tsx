@@ -1718,9 +1718,9 @@ function AddressBar({
     ownerWebContentsId: number | null,
     focusIntent: BrowserFocusIntent | null,
   ) => {
+    if (!focusIntent || !isCurrentBrowserFocusIntent(focusIntent)) return
     const suspended = suspendedContentViewRef.current
     suspendedContentViewRef.current = null
-    if (!focusIntent || !isCurrentBrowserFocusIntent(focusIntent)) return
     const restoration = requestBrowserFocus(ownerWebContentsId, 'page')
     if (!suspended) return
 
