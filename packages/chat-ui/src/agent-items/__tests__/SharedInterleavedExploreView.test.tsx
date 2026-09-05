@@ -183,6 +183,72 @@ describe('SharedInterleavedExploreView', () => {
     })
   })
 
+  it.each([
+    { kind: 'modify', snapshotKind: 'add', activeLabel: 'Editing', completedLabel: 'Edited', added: 2, removed: 2 },
+    { kind: 'add', snapshotKind: 'modify', activeLabel: 'Creating', completedLabel: 'Created', added: 2, removed: 0 },
+    { kind: 'delete', snapshotKind: 'modify', activeLabel: 'Deleting', completedLabel: 'Deleted', added: 0, removed: 2 },
+  ])('keeps the $kind operation label when the cumulative snapshot says $snapshotKind', async ({
+    kind, snapshotKind, activeLabel, completedLabel, added, removed,
+  }) => {
+    const file = {
+      path: 'index.html', kind, newFile: kind === 'add', linesAdded: added, linesRemoved: removed,
+      diffString: `@@ -1,${removed} +1,${added} @@\n${'-old\n'.repeat(removed)}${'+new\n'.repeat(added)}`,
+    }
+    const renderTool = vi.fn<(tool: ToolItem) => React.ReactNode>(() => <div data-testid="individual-diff" />)
+    const makeTool = (linesAdded: number, status: ToolItem['status']): ToolItem => {
+      const snapshotFile = {
+        path: 'index.html', kind: snapshotKind, newFile: snapshotKind === 'add', linesAdded, linesRemoved: 0,
+      }
+      return {
+        ...liveEditTool(added, removed, status),
+        payload: {
+          args: { path: file.path },
+          result: { success: { ...file, files: [file], snapshotScope: 'item' } },
+          turnFileSnapshot: {
+            args: { path: file.path },
+            result: { success: { ...snapshotFile, files: [snapshotFile], snapshotScope: 'turn' } },
+          },
+        },
+      }
+    }
+    const header = () => container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    const renderActive = async (linesAdded: number, status: ToolItem['status']) => {
+      const tool = makeTool(linesAdded, status)
+      await act(async () => {
+        root.render(<SharedInterleavedExploreView item={activeExploreItem(tool)} isStreaming renderTool={renderTool} />)
+      })
+      return tool
+    }
+
+    await renderActive(48, 'streaming')
+    expect(header()?.textContent).toContain(activeLabel)
+    expect(header()?.querySelector('[aria-label="48"]')).not.toBeNull()
+    await act(async () => { header()?.click() })
+    expect(header()?.textContent).toContain(activeLabel)
+    expect(renderTool.mock.calls.at(-1)?.[0]).toMatchObject({
+      payload: { result: { success: { kind, linesAdded: added, linesRemoved: removed } } },
+    })
+
+    const tool = await renderActive(50, 'streaming')
+    expect(header()?.textContent).toContain(activeLabel)
+    expect(header()?.querySelector('[aria-label="50"]')).not.toBeNull()
+    expect(collectChatFileChanges([tool])).toMatchObject([{ path: 'index.html', additions: 50, deletions: 0 }])
+
+    const completedTool = await renderActive(50, 'completed')
+    expect(header()?.textContent).toContain(completedLabel)
+    await act(async () => {
+      root.render(<SharedInterleavedExploreView
+        item={completedExploreItem([completedTool, commandTool({ status: 'completed' })])}
+        isStreaming={false}
+        renderTool={renderTool}
+      />)
+    })
+    expect(header()?.textContent).toContain(`${completedLabel} 1 file, ran 1 command`)
+    const row = container.querySelector('[data-streaming-style-part="interleaved-file-change-title"]')
+    expect(row?.textContent).toContain(completedLabel)
+    expect(row?.textContent).toContain(`+${added}-${removed}`)
+  })
+
   it('keeps active shell command panels collapsed until the user expands them', async () => {
     await act(async () => {
       root.render(

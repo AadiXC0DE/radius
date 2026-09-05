@@ -186,7 +186,7 @@ function fileChangeSummaryDetail(detail) {
     const summaryTool = withTurnFilePatchSnapshot(detail.tool);
     return summaryTool === detail.tool
         ? detail
-        : { ...detail, ...fileChangeDetail(summaryTool) };
+        : { ...detail, ...fileChangeDetail(summaryTool), verb: detail.verb };
 }
 function classifyTool(item) {
     const label = item.label || item.toolName || 'tool';
