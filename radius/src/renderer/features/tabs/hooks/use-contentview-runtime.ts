@@ -3216,10 +3216,32 @@ export function useContentViewRuntime(options: {
   }), [clearScheduledActiveGuestFocus])
 
   React.useEffect(() => {
-    const onPointerDown = () => requestBrowserFocus(activeTabIdRef.current, 'page')
+    const onPointerDown = (event: PointerEvent) => {
+      const contentView = event.target instanceof Element ? event.target.closest('contentview') : null
+      const activeContentView = activeContentViewRegistry.getActive()
+      const targetTabId = activeTabIdRef.current
+      const isActiveGuest = contentView !== null && contentView === activeContentView &&
+        targetTabId !== null && activeContentView?.getBoundWebContentsId?.() === targetTabId
+      requestBrowserFocus(targetTabId, isActiveGuest ? 'page' : 'browser-chrome')
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      if (
+        event.target === document.body ||
+        event.target === document.documentElement ||
+        event.target === activeContentViewRegistry.getActive()
+      ) return
+      const current = getBrowserFocusIntent()
+      if (!current || current.target === 'page' || current.target === 'chat-composer') {
+        requestBrowserFocus(activeTabIdRef.current, 'browser-chrome')
+      }
+    }
     document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [])
+    document.addEventListener('focusin', onFocusIn, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('focusin', onFocusIn, true)
+    }
+  }, [activeContentViewRegistry])
 
   const focusActiveTabSurface = React.useCallback((focusMode: ActiveGuestFocusMode = 'page') => {
     const targetTabId = activeTabIdRef.current

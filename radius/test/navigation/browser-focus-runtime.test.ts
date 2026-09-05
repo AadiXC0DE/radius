@@ -6,6 +6,7 @@ import ts from 'typescript'
 import {
   getBrowserFocusIntent,
   isCurrentBrowserFocusIntent,
+  recordBrowserGuestFocus,
   requestBrowserFocus,
   subscribeBrowserFocusIntent,
 } from '@renderer/features/navigation/lib/browser-focus-intent'
@@ -30,8 +31,24 @@ function prepareRuntime() {
   const attempts: unknown[] = []
   let finishNavigation: () => void = () => {}
   const navigation = new Promise<void>((resolve) => { finishNavigation = resolve })
+  const listeners = new Map<string, (event: unknown) => void>()
+  class Element {
+    constructor(readonly tagName: string) {}
+    closest(selector: string) {
+      return selector === 'contentview' && this.tagName === 'CONTENTVIEW' ? this : null
+    }
+  }
+  const activeContentView = Object.assign(new Element('CONTENTVIEW'), { getBoundWebContentsId: () => 42 })
+  const document = {
+    body: new Element('BODY'),
+    documentElement: new Element('HTML'),
+    addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
+    removeEventListener: (name: string) => listeners.delete(name),
+  }
   const context = vm.createContext({
-    React: { useCallback: (callback: unknown) => callback },
+    React: { useCallback: (callback: unknown) => callback, useEffect: (effect: () => void) => effect() },
+    Element,
+    document,
     requestBrowserFocus,
     getBrowserFocusIntent,
     isCurrentBrowserFocusIntent,
@@ -42,6 +59,7 @@ function prepareRuntime() {
     tabSlotsRef: { current: { focusedCellId: 'active' } },
     activeGuestFocusRequestIdRef: { current: 0 },
     pendingActiveGuestFocusRequestRef: pending,
+    activeContentViewRegistry: { getActive: () => activeContentView },
     tryFocusActiveContentView: (request: unknown) => { attempts.push(request) },
     recordBenchmarkEvent() {},
     getTargetWebContents: () => ({ id: 42, executeJavaScript: () => navigation, loadURL() {} }),
@@ -56,7 +74,20 @@ function prepareRuntime() {
   })
   vm.runInContext(callbackSource('scheduleActiveContentViewFocus', '\n  React.useEffect('), context)
   vm.runInContext(callbackSource('loadAddress', '\n  const replaceAddressInPlace'), context)
-  return { context, pending, attempts, finishNavigation }
+  const pointerEffectStart = source.indexOf('  React.useEffect(() => {\n    const onPointerDown =')
+  const pointerEffectEnd = source.indexOf('\n  const focusActiveTabSurface', pointerEffectStart)
+  assert.ok(pointerEffectStart >= 0 && pointerEffectEnd > pointerEffectStart)
+  const cleanup = vm.runInContext(ts.transpileModule(source.slice(pointerEffectStart, pointerEffectEnd), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText, context) as () => void
+  const dispatch = (type: string, tagName: string) => {
+    const target = tagName === 'BODY' ? document.body
+      : tagName === 'HTML' ? document.documentElement
+        : tagName === 'CONTENTVIEW' ? activeContentView
+          : new Element(tagName === 'OTHER_CONTENTVIEW' ? 'CONTENTVIEW' : tagName)
+    listeners.get(type)?.({ target })
+  }
+  return { context, pending, attempts, finishNavigation, dispatch, cleanup, listeners }
 }
 
 function prepareGuestHandoff() {
@@ -78,7 +109,11 @@ function prepareGuestHandoff() {
     activeContentViewRegistry: { getActive: () => element },
     asTerminalFocusTarget: (target: unknown) => target,
     focusTerminalContentView: () => false,
-    focusNativeContentView: () => ready,
+    focusNativeContentView: () => {
+      if (!ready) return false
+      recordBrowserGuestFocus(42)
+      return true
+    },
     managerRef: { current: { list: () => [{ id: 42 }] } },
     publishBrowserFocusIntent: (_target: unknown, focusIntent: unknown) => deliveries.push(focusIntent),
     recordBenchmarkDuration() {},
@@ -184,6 +219,110 @@ test('observed navigation never supersedes search, sidechat, or another tab owne
     assert.equal(getBrowserFocusIntent(), intent)
     assert.equal(runtime.attempts.length, 0)
   }
+})
+
+test('browser-control clicks cannot authorize navigation focus recovery', () => {
+  for (const owner of ['page', 'sidechat', 'chat-composer'] as const) {
+    for (const tagName of ['BUTTON', 'TEXTAREA', 'INPUT', 'DIV', 'BODY', 'OTHER_CONTENTVIEW']) {
+      const runtime = prepareRuntime()
+      requestBrowserFocus(42, owner)
+      runtime.dispatch('pointerdown', tagName)
+      const intent = getBrowserFocusIntent()
+      assert.equal(intent?.target, 'browser-chrome')
+      vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'https://example.com/redirect' })", runtime.context)
+      assert.equal(runtime.attempts.length, 0)
+      assert.equal(getBrowserFocusIntent(), intent)
+      runtime.cleanup()
+      assert.equal(runtime.listeners.size, 0)
+    }
+  }
+})
+
+test('keyboard focus in browser controls revokes completed guest ownership', () => {
+  const runtime = prepareRuntime()
+  requestBrowserFocus(42, 'chat-composer')
+  runtime.dispatch('focusin', 'BUTTON')
+  assert.equal(getBrowserFocusIntent()?.target, 'browser-chrome')
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'radius://chat/?id=conversation' })", runtime.context)
+  assert.equal(runtime.attempts.length, 0)
+})
+
+test('keyboard focus in another contentview cannot authorize active-page recovery', () => {
+  const runtime = prepareRuntime()
+  requestBrowserFocus(42, 'page')
+  runtime.dispatch('focusin', 'OTHER_CONTENTVIEW')
+  assert.equal(getBrowserFocusIntent()?.target, 'browser-chrome')
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'https://example.com/redirect' })", runtime.context)
+  assert.equal(runtime.attempts.length, 0)
+})
+
+test('host focus tracking preserves explicit sidechat and omnibar requests', () => {
+  const runtime = prepareRuntime()
+  for (const target of ['sidechat', 'address-bar'] as const) {
+    const intent = requestBrowserFocus(42, target)
+    runtime.dispatch('focusin', 'INPUT')
+    assert.equal(getBrowserFocusIntent(), intent)
+  }
+})
+
+test('contentview and body focus notifications preserve explicit Cmd+E', () => {
+  const runtime = prepareRuntime()
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'explicit-active-tab-focus', targetTabId: 42, targetUrl: 'radius://chat' })", runtime.context)
+  const intent = getBrowserFocusIntent()
+  const pending = runtime.pending.current
+  for (const tagName of ['CONTENTVIEW', 'BODY', 'HTML']) runtime.dispatch('focusin', tagName)
+  assert.equal(getBrowserFocusIntent(), intent)
+  assert.equal(runtime.pending.current, pending)
+})
+
+test('explicit Cmd+E still acquires the composer after browser-control interaction', () => {
+  const runtime = prepareRuntime()
+  runtime.dispatch('pointerdown', 'BUTTON')
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'explicit-active-tab-focus', targetTabId: 42, targetUrl: 'radius://chat' })", runtime.context)
+  assert.equal(getBrowserFocusIntent()?.target, 'chat-composer')
+  assert.equal(runtime.attempts.length, 1)
+})
+
+test('a contentview pointer press restores page ownership after host interaction', () => {
+  const runtime = prepareRuntime()
+  runtime.dispatch('pointerdown', 'BUTTON')
+  runtime.dispatch('pointerdown', 'CONTENTVIEW')
+  assert.equal(getBrowserFocusIntent()?.target, 'page')
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'https://example.com/link' })", runtime.context)
+  assert.equal(runtime.attempts.length, 1)
+})
+
+test('native guest focus restores host-cancelled ownership even in the already-active cell', () => {
+  const runtime = prepareRuntime()
+  runtime.dispatch('pointerdown', 'BUTTON')
+  const splitSource = readFileSync(new URL('../../src/renderer/features/shell/components/browser-split-cell.tsx', import.meta.url), 'utf8')
+  const start = splitSource.indexOf('  const requestFocus = React.useCallback(')
+  const end = splitSource.indexOf('\n  const closeSplit', start)
+  assert.ok(start >= 0 && end > start)
+  let cellFocusCalls = 0
+  vm.runInNewContext(ts.transpileModule(splitSource.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText + '\nrequestFocus()', {
+    React: { useCallback: (callback: unknown) => callback },
+    latestLeafTabIdRef: { current: 42 },
+    recordBrowserGuestFocus,
+    focusLatestCell: () => { cellFocusCalls += 1 },
+  })
+  assert.equal(cellFocusCalls, 1)
+  assert.equal(getBrowserFocusIntent()?.target, 'page')
+  vm.runInContext("scheduleActiveContentViewFocus({ reason: 'observed-active-tab-navigation', targetTabId: 42, targetUrl: 'https://example.com/link' })", runtime.context)
+  assert.equal(runtime.attempts.length, 1)
+})
+
+test('browser-control interaction cancels a guest handoff awaiting readiness', async () => {
+  const runtime = prepareRuntime()
+  const handoff = prepareGuestHandoff()
+  await handoff.attempt()
+  runtime.dispatch('pointerdown', 'BUTTON')
+  handoff.makeReady()
+  await handoff.attempt()
+  assert.equal(handoff.pending.current, null)
+  assert.equal(handoff.deliveries.length, 0)
 })
 
 test('observed navigation preserves an explicit guest handoff still awaiting readiness', () => {

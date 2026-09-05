@@ -4,6 +4,7 @@ import {
   getBrowserFocusIntent,
   isCurrentBrowserFocusIntent,
   publishBrowserFocusIntent,
+  recordBrowserGuestFocus,
   requestBrowserFocus,
   subscribeBrowserFocusIntent,
 } from '@renderer/features/navigation/lib/browser-focus-intent'
@@ -32,6 +33,38 @@ test('subscribers can cancel old work synchronously before new focus begins', ()
   requestBrowserFocus(1, 'address-bar')
   unsubscribe()
   assert.equal(cancelled, true)
+})
+
+test('native guest focus renews browser-chrome ownership without repeating the request', () => {
+  const host = requestBrowserFocus(42, 'browser-chrome')
+  recordBrowserGuestFocus(42)
+  const guest = getBrowserFocusIntent()
+  assert.equal(isCurrentBrowserFocusIntent(host), false)
+  assert.equal(guest?.target, 'page')
+  assert.equal(guest?.targetTabId, 42)
+  recordBrowserGuestFocus(42)
+  assert.equal(getBrowserFocusIntent(), guest)
+})
+
+test('native guest focus cannot supersede explicit commands or cancel a composer handoff', () => {
+  for (const target of ['address-bar', 'sidechat', 'chat-composer', 'page'] as const) {
+    for (const targetTabId of [42, 99, null]) {
+      const explicit = requestBrowserFocus(targetTabId, target)
+      recordBrowserGuestFocus(42)
+      assert.equal(getBrowserFocusIntent(), explicit)
+    }
+  }
+})
+
+test('browser-chrome ownership reaches the guest and prevents deferred composer focus', () => {
+  const controller = new PageFocusController(() => true)
+  let focuses = 0
+  const page = { id: 42, internalPages: { send: (_channel: string, payload: unknown) => controller.update(payload) } }
+  publishBrowserFocusIntent(page, requestBrowserFocus(42, 'chat-composer'))
+  publishBrowserFocusIntent(page, requestBrowserFocus(42, 'browser-chrome'))
+  controller.bind(() => { focuses += 1; return true })
+  assert.equal(focuses, 0)
+  assert.equal(controller.canFocus(), false)
 })
 
 test('canonical focus delivery revokes the previous tab without focusing it', () => {

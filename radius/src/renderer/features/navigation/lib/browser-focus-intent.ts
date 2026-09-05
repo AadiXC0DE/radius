@@ -25,6 +25,11 @@ export function getBrowserFocusIntent(): BrowserFocusIntent | null {
   return currentIntent
 }
 
+export function recordBrowserGuestFocus(targetTabId: number): void {
+  if (currentIntent && currentIntent.target !== 'browser-chrome') return
+  requestBrowserFocus(targetTabId, 'page')
+}
+
 export function isCurrentBrowserFocusIntent(intent: BrowserFocusIntent): boolean {
   return currentIntent?.requestId === intent.requestId
 }

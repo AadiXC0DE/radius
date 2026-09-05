@@ -45,6 +45,21 @@ test('Cmd+L cancels pending Cmd+E and dismissal never resurrects it', () => {
   assert.equal(focused, 1)
 })
 
+test('browser chrome cancels pending composer focus until another explicit Cmd+E', () => {
+  const controller = new PageFocusController(() => true)
+  let focused = 0
+  controller.update(intent(1, 'chat-composer'))
+  const revision = controller.capture()
+  controller.update({ requestId: 2, target: 'browser-chrome', targetTabId: 42 })
+  controller.bind(() => { focused += 1; return true })
+  controller.flush()
+  assert.equal(focused, 0)
+  assert.equal(controller.canFocus(), false)
+  assert.equal(controller.canFocus(revision), false)
+  assert.equal(controller.requestComposerFocus(), true)
+  assert.equal(focused, 1)
+})
+
 test('delayed and duplicate composer requests cannot overtake a newer search', () => {
   const controller = new PageFocusController(() => true)
   let focused = 0
