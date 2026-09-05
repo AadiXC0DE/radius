@@ -1976,6 +1976,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
     const turnGroupMeasuredHeightByUserKeyRef = React.useRef(new Map());
+    const turnGroupMeasurementVersionUpdateQueuedRef = React.useRef(false);
+    const turnGroupMeasurementLifecycleRef = React.useRef(0);
     const virtualRowMeasuredHeightByUserKeyRef = React.useRef(new Map());
     // ResizeObserver can report several height changes while the compositor is
     // consuming a wheel gesture. Mutating the prefix-sum model for every report
@@ -2446,6 +2448,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         return eventsByUserKey;
     }, [modelChangeEvents]);
     const renderedTurnGroups = turnGroups;
+    const renderedTurnGroupKeysSignature = React.useMemo(() => renderedTurnGroups.map((group) => group.userEntry.key).join('\u001f'), [renderedTurnGroups]);
     const virtualRows = React.useMemo(() => {
         void turnGroupMeasuredHeightVersion;
         void fontMetricsVersion;
@@ -2727,10 +2730,26 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const nextHeight = Math.ceil(height);
         const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current;
         const prevHeight = heightByUserKey.get(key);
-        if (prevHeight !== undefined && prevHeight === nextHeight)
+        // Keep real one-pixel changes: these heights also reserve suspended turns
+        // and background spacers. Stable effect keys and coalesced invalidation
+        // break the measurement feedback loop without sacrificing layout accuracy.
+        if (prevHeight === nextHeight)
             return;
         heightByUserKey.set(key, nextHeight);
-        bumpTurnGroupMeasuredHeightVersion((version) => version + 1);
+        if (turnGroupMeasurementVersionUpdateQueuedRef.current)
+            return;
+        turnGroupMeasurementVersionUpdateQueuedRef.current = true;
+        const lifecycle = turnGroupMeasurementLifecycleRef.current;
+        queueMicrotask(() => {
+            if (turnGroupMeasurementLifecycleRef.current !== lifecycle)
+                return;
+            turnGroupMeasurementVersionUpdateQueuedRef.current = false;
+            bumpTurnGroupMeasuredHeightVersion((version) => version + 1);
+        });
+    }, []);
+    React.useLayoutEffect(() => () => {
+        turnGroupMeasurementLifecycleRef.current += 1;
+        turnGroupMeasurementVersionUpdateQueuedRef.current = false;
     }, []);
     React.useLayoutEffect(() => {
         const container = scrollContainerRef.current;
@@ -2744,7 +2763,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return;
             handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element));
         });
-    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups]);
+    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroupKeysSignature]);
     // Record each turn's real height as it passes through the viewport. With
     // `content-visibility: auto`, off-screen turns are never laid out, so the
     // measurement above (gated on `!containOffscreen`) only ever captures the last
@@ -2776,7 +2795,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             .querySelectorAll('[data-chat-turn-group="true"]')
             .forEach((element) => observer.observe(element));
         return () => observer.disconnect();
-    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups]);
+    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroupKeysSignature]);
     // ----- Scroll: handle user scroll events -----
     const handleScroll = React.useCallback(() => {
         const container = scrollContainerRef.current;
