@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { ChildProcess } from 'node:child_process'
+import { ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -112,6 +112,47 @@ test('Windows supervisor preserves working directory, environment, output and ex
     assert.equal(await terminateSetupProcessTree(child), true)
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('Windows jobs stop when their owning app process crashes', { skip: process.platform !== 'win32', timeout: 30_000 }, async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'radius windows owner crash '))
+  const treeFile = path.join(directory, 'tree.json')
+  const supervisorFile = path.join(directory, 'supervisor.pid')
+  const ownerScript = path.join(directory, 'owner.mjs')
+  const helperUrl = new URL('../../src/main/features/worktrees/worktree-setup-process-tree.ts', import.meta.url).href
+  const rootCode = [
+    "const { spawn } = require('node:child_process');",
+    "const { writeFileSync } = require('node:fs');",
+    "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });",
+    `writeFileSync(${JSON.stringify(treeFile)}, JSON.stringify([process.pid, child.pid]));`,
+    'setInterval(() => {}, 1000);',
+  ].join('\n')
+  writeFileSync(ownerScript, [
+    `import { spawnWorktreeProcess } from ${JSON.stringify(helperUrl)};`,
+    "import { writeFileSync } from 'node:fs';",
+    `const child = spawnWorktreeProcess(process.execPath, ['-e', ${JSON.stringify(rootCode)}], { cwd: ${JSON.stringify(directory)}, env: process.env });`,
+    `writeFileSync(${JSON.stringify(supervisorFile)}, String(child.pid));`,
+    'child.stdout.resume(); child.stderr.pipe(process.stderr);',
+  ].join('\n'))
+  const owner = spawn(process.execPath, [...process.execArgv, ownerScript], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let stderr = ''
+  owner.stderr?.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+  const closed = once(owner, 'close')
+  const ownedPids: number[] = []
+  try {
+    await waitUntil(() => existsSync(treeFile) || owner.exitCode !== null)
+    assert.equal(existsSync(treeFile), true, stderr)
+    ownedPids.push(Number(readFileSync(supervisorFile, 'utf8')), ...JSON.parse(readFileSync(treeFile, 'utf8')))
+    owner.kill()
+    await closed
+    await waitUntil(() => ownedPids.every((pid) => !processExists(pid)), 10_000)
+  } finally {
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill()
+    for (const pid of ownedPids) {
+      if (processExists(pid)) process.kill(pid)
+    }
     rmSync(directory, { recursive: true, force: true })
   }
 })
