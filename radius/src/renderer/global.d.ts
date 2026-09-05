@@ -2463,6 +2463,7 @@ declare global {
       }
 
       passwordSavePrompt: {
+        onOwnerDeparture: (callback: () => void) => () => void
         show: (request: PasswordSavePromptShowRequest) => Promise<PasswordSavePromptDecision>
         hide: (request: PasswordSavePromptHideRequest) => Promise<boolean>
         isNativeAvailable: () => Promise<boolean>
