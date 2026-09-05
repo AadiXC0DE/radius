@@ -76,7 +76,7 @@ test('enter focus mode only collapses the sidebar and exposes no edge-hover trig
 
   assert.match(
     appShell,
-    /const handleEnterFocusMode = useCallback\(\(\) => \{\s+setSidebarCollapsed\(true\)/,
+    /const handleEnterFocusMode = useCallback\(\(\) => \{\s+beginSidebarToggleMeasurement\('button'\)\s+setSidebarCollapsed\(true\)/,
   )
   assert.match(appShell, /onEnterFocusMode=\{handleEnterFocusMode\}/)
   assert.doesNotMatch(appSource, /sidebar-overlay-hot-zone/)

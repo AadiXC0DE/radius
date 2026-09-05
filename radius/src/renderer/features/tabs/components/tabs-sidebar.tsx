@@ -13,6 +13,8 @@ import {
   useState,
 } from 'react'
 
+import { TabsSidebarVisibility, TabsSidebarVisibilityContext } from './tabs-sidebar-visibility'
+
 import {
   TabsSidebarFooter,
   TabsSidebarHeader,
@@ -1062,7 +1064,7 @@ interface TabsSidebarProps {
   onEnterFocusMode?: () => void
 }
 
-function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSidebarProps = {}) {
+function TabsSidebarComponent({ onEnterFocusMode }: Omit<TabsSidebarProps, 'collapsed'> = {}) {
   const {
     tabs,
     tabGroupSections,
@@ -1248,7 +1250,7 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       resizeObserver.disconnect()
       window.removeEventListener('resize', handleWindowResize)
     }
-  }, [collapsed])
+  }, [])
 
   // ---------- rAF-coalesced preview update ----------
   const scheduleUpdatePreview = useRafCoalescedPreviewUpdate(updateTabTearOutPreview)
@@ -2167,7 +2169,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   useLayoutEffect(() => {
     scheduleSidebarScrollAffordanceUpdate(undefined, SIDEBAR_STRUCTURAL_MEASUREMENT_DELAY_MS)
   }, [
-    collapsed,
     renderedPinnedGroupLayout.totalHeight,
     renderRows.length,
     scheduleSidebarScrollAffordanceUpdate,
@@ -4090,7 +4091,6 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       !pinnedGroupMotionContext.isDraggingGroupVisual,
   }), [groupDragPreviewRecentlyActive, pinnedGroupMotionContext])
   const normalRowsVirtualizationDisabled =
-    collapsed ||
     sidebarDragVisualActive ||
     sidebarMotionSuppressed ||
     sidebarVirtualizationSettleHold ||
@@ -4444,11 +4444,10 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
   }, [addTab, addingProject, attachProjectToBrowserTabAndGroup])
 
   return (
-    <aside
-        ref={sidebarCaptureElementRef}
+    <TabsSidebarVisibility
+        sidebarRef={sidebarCaptureElementRef}
         className="tabs-sidebar"
         data-capture-target="tab-sidebar"
-        data-collapsed={collapsed ? 'true' : 'false'}
         data-group-pin-preview={pinnedGroupDragPreviewGroupId !== null ? 'true' : 'false'}
         data-group-preview-flow-immediate={groupDragPreviewRecentlyActive ? 'true' : 'false'}
         data-group-unpin-preview={normalGroupDragPreviewGroupId !== null ? 'true' : 'false'}
@@ -4458,17 +4457,15 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
         data-resizing={isResizingSidebar ? 'true' : 'false'}
         data-tab-ghost-landing={sidebarDragGhostLandingActive ? 'true' : 'false'}
       data-tab-dragging={sidebarMotionSuppressed ? 'true' : 'false'}
-      aria-hidden={collapsed}
       onContextMenu={handleSidebarContextMenu}
       onPointerDown={handleSidebarPointerDown}
       style={{
         '--tabs-sidebar-expanded-width': `${sidebarWidth}px`,
-        '--tabs-sidebar-width': collapsed ? '0px' : `${sidebarWidth}px`,
+        '--tabs-sidebar-width': `${sidebarWidth}px`,
       } as SidebarStyle}
     >
       <TabsSidebarHeader
         activeTabId={activeTabId}
-        collapsed={collapsed}
         onAddTab={addTab}
         onPopoverPreviewTab={setPopoverPreviewTabId}
         onRestoreRecentlyClosedEntry={restoreRecentlyClosedEntry}
@@ -4609,14 +4606,21 @@ function TabsSidebarComponent({ collapsed = false, onEnterFocusMode }: TabsSideb
       />
 
       <TabsSidebarResizeHandle
-        collapsed={collapsed}
         onResizePointerDown={handleResizePointerDown}
         onResetWidth={setSidebarWidth}
         sidebarMinimumWidth={sidebarMinimumWidth}
         sidebarWidth={sidebarWidth}
       />
-    </aside>
+    </TabsSidebarVisibility>
   )
 }
 
-export const TabsSidebar = memo(TabsSidebarComponent)
+const MemoizedTabsSidebar = memo(TabsSidebarComponent)
+
+export function TabsSidebar({ collapsed = false, onEnterFocusMode }: TabsSidebarProps = {}) {
+  return (
+    <TabsSidebarVisibilityContext.Provider value={collapsed}>
+      <MemoizedTabsSidebar onEnterFocusMode={onEnterFocusMode} />
+    </TabsSidebarVisibilityContext.Provider>
+  )
+}

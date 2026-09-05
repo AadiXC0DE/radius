@@ -49,7 +49,7 @@ function nowMs(): number {
     : Date.now()
 }
 
-function diagnosticsEnabled(): boolean {
+export function diagnosticsEnabled(): boolean {
   return typeof window !== 'undefined' && (
     IS_DEV_BUILD ||
     window.browserShell?.isTestBridgeEnabled === true ||

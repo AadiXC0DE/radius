@@ -83,7 +83,7 @@
   --sidebar-group-background-exit-duration: 110ms;
   --sidebar-group-row-enter-duration: 180ms;
   --sidebar-group-row-exit-duration: 130ms;
-  --tabs-sidebar-toggle-duration: 180ms;
+  --tabs-sidebar-toggle-duration: 120ms;
   --tabs-sidebar-traffic-light-inset: 72px;
   --tabs-sidebar-profile-control-margin-left: 6px;
 
@@ -1278,7 +1278,6 @@ html, body, #app {
     --window-sidebar-glass-background,
     var(--window-c-titlebar-background)
   );
-  transition: padding-left 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .window-frame[data-tab-layout='sidebar'][data-sidebar-collapsed='true'] .window-content--sidebar {
@@ -3742,7 +3741,7 @@ html, body, #app {
   position: relative;
   overflow: hidden;
   transition-property: width, border-color;
-  transition-duration: var(--tabs-sidebar-toggle-duration, 180ms);
+  transition-duration: var(--tabs-sidebar-toggle-duration, 120ms);
   transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -3756,6 +3755,7 @@ html, body, #app {
 }
 
 .tabs-sidebar[data-collapsed='true'] {
+  width: 0;
   border-right-color: transparent;
   pointer-events: none;
 }
@@ -3770,6 +3770,25 @@ html, body, #app {
 
 .tabs-sidebar[data-resizing='true'] {
   transition-duration: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs-sidebar {
+    transition-duration: 0ms;
+    --tabs-sidebar-toggle-duration: 0ms;
+  }
+
+  .tabs-sidebar :is(
+    .tabs-sidebar__header,
+    .tabs-sidebar__scroll-area,
+    .tabs-sidebar__pinned-section,
+    .tabs-sidebar__projects-header,
+    .tabs-sidebar__list,
+    .tabs-sidebar__footer,
+    .tabs-sidebar__resize-handle
+  ) {
+    transition-duration: 0ms;
+  }
 }
 
 .tabs-sidebar[data-collapsed='true'] .tabs-sidebar__header,
@@ -3794,7 +3813,7 @@ html, body, #app {
   align-items: center;
   padding-left: var(--tabs-sidebar-traffic-light-inset, 72px);
   padding-right: 8px;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 /* Native macOS fullscreen hides the traffic lights, so reclaim their header
@@ -3866,7 +3885,7 @@ html, body, #app {
   overscroll-behavior: contain;
   position: relative;
   scrollbar-width: none;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
   width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   -webkit-overflow-scrolling: touch;
 }
@@ -3887,7 +3906,7 @@ html, body, #app {
   color: color-mix(in srgb, var(--theme-fg-secondary) 76%, transparent);
   font-size: 13px;
   line-height: 1;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
   -webkit-app-region: drag;
 }
 
@@ -4266,7 +4285,7 @@ html, body, #app {
   gap: 4px;
   flex: 0 0 auto;
   overflow: visible;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__list::-webkit-scrollbar {
@@ -4300,12 +4319,12 @@ html, body, #app {
   background: transparent;
   transition:
     min-height 160ms var(--sidebar-motion-ease),
-    opacity 120ms ease,
+    opacity var(--tabs-sidebar-toggle-duration, 120ms) ease,
     padding 160ms var(--sidebar-motion-ease);
 }
 
 .tabs-sidebar__pinned-section[data-sidebar-pinned-runtime-section='true'] {
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__pinned-section:not([data-empty='true']) {
@@ -6324,7 +6343,7 @@ html, body, #app {
   margin-top: 0;
   margin-bottom: 0;
   background: transparent;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__footer::before {
@@ -6436,7 +6455,7 @@ html, body, #app {
   background: transparent;
   z-index: 60;
   -webkit-app-region: no-drag;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition: background-color 120ms ease, opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__resize-handle::before {

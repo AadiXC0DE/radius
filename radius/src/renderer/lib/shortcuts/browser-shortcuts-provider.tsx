@@ -11,6 +11,7 @@ import type {
   BrowserShortcutId,
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
+import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   ensureKeybindingsSubscription,
   findWebsiteShortcutEntry,
@@ -114,6 +115,12 @@ export function BrowserShortcutsProvider({
           logShortcutDebug('provider.shortcut.invoke', { id: event.id })
         }
         recentMainShortcutAtRef.current[event.id] = window.performance.now()
+        if (event.id === 'sidebar.toggle') {
+          recordBenchmarkSample('sidebarToggle.shortcutDelivery', Math.max(
+            0,
+            Date.now() - (event.dispatchedAtEpochMs ?? Date.now()),
+          ), { route: 'main' })
+        }
         handler()
         if (shouldLogShortcutDebug(event.id)) {
           logShortcutDebug('provider.shortcut.done', { id: event.id })
@@ -174,6 +181,7 @@ export function BrowserShortcutsProvider({
       }
 
       if (entry.conflictPolicy === 'radius-first') {
+        const receivedAtMs = window.performance.now()
         window.setTimeout(() => {
           const recentAt = recentMainShortcutAtRef.current[entry.id] ?? -Infinity
           const elapsedMs = window.performance.now() - recentAt
@@ -186,6 +194,13 @@ export function BrowserShortcutsProvider({
               })
             }
             return
+          }
+          if (entry.id === 'sidebar.toggle') {
+            recordBenchmarkSample(
+              'sidebarToggle.shortcutDelivery',
+              window.performance.now() - receivedAtMs,
+              { route: 'website-fallback' },
+            )
           }
           invokeWebsiteAction('provider.website-keybinding.radius-first-fallback')
         }, RADIUS_FIRST_WEBSITE_FALLBACK_DELAY_MS)
