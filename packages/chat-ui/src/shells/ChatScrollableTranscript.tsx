@@ -3991,6 +3991,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement)
       return
     }
+    pendingVirtualRowMeasuredHeightByUserKeyRef.current.delete(key)
     const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
     if (
       previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
