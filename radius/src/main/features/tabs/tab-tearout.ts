@@ -641,6 +641,10 @@ export function registerTabTearOutHandlers(
     (event, request: TearOutTargetBarLayoutRequest) => {
       const window = BrowserWindow.fromWebContents(event.sender)
       if (!window) return
+      if (request.tabBarRect.width <= 0 || request.tabBarRect.height <= 0) {
+        tabBarLayoutCache.delete(window.id)
+        return
+      }
       tabBarLayoutCache.set(window.id, {
         layout: request,
         updatedAtMs: Date.now(),

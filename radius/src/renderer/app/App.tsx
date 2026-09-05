@@ -33,6 +33,7 @@ import {
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import { beginSidebarToggleMeasurement } from '@renderer/features/tabs/lib/sidebar-toggle-performance'
 import {
   applyTabSearchPopoverResponse,
   buildTabSearchPopoverEntries,
@@ -869,10 +870,12 @@ function AppShell() {
       ? windowContext.url
       : undefined
   const privateBrowsing = currentProfile?.offTheRecord === true
-  const handleToggleSidebar = useCallback(() => {
+  const handleToggleSidebar = useCallback((source: 'button' | 'shortcut' = 'button') => {
+    beginSidebarToggleMeasurement(source)
     setSidebarCollapsed((prev) => !prev)
   }, [])
   const handleEnterFocusMode = useCallback(() => {
+    beginSidebarToggleMeasurement('button')
     setSidebarCollapsed(true)
   }, [])
 
@@ -892,7 +895,7 @@ function AppShell() {
 
   useBrowserShortcut('sidebar.toggle', () => {
     if (isStandaloneWindow || !isSidebar) return
-    handleToggleSidebar()
+    handleToggleSidebar('shortcut')
   })
 
   useEffect(() => {
