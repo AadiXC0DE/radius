@@ -3,23 +3,25 @@
 const {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } = require('node:fs')
 const { createWriteStream } = require('node:fs')
 const { spawn } = require('node:child_process')
 const { createHash } = require('node:crypto')
-const { homedir } = require('node:os')
+const { homedir, tmpdir } = require('node:os')
 const http = require('node:http')
 const https = require('node:https')
 const path = require('node:path')
 
 // Bump when the build args/flags or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 1
+const STAMP_VERSION = 2
 const STAMP_FILENAME = '.radius-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -175,7 +177,7 @@ function isUpToDate(addonDir, fingerprint) {
   return existsSync(productPath)
 }
 
-function runOne(addonDir, relativeAddonDir) {
+function runOne(addonDir, relativeAddonDir, headersDirectory) {
   return new Promise((resolve) => {
     const start = Date.now()
     const child = spawn(
@@ -185,7 +187,7 @@ function runOne(addonDir, relativeAddonDir) {
         '--directory',
         addonDir,
         `--target=${electronHeadersVersion}`,
-        ...getElectronHeadersArgs(),
+        `--nodedir=${headersDirectory}`,
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
@@ -219,7 +221,7 @@ function getElectronHeadersArgs() {
     : [`--dist-url=${electronHeadersDistUrl}`]
 }
 
-function ensureNodeGypHeadersInstalled() {
+function ensureNodeGypHeadersInstalled(headersCacheDirectory) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       nodeGypBin,
@@ -227,6 +229,7 @@ function ensureNodeGypHeadersInstalled() {
         'install',
         `--target=${electronHeadersVersion}`,
         '--ensure',
+        `--devdir=${headersCacheDirectory}`,
         ...getElectronHeadersArgs(),
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -378,18 +381,25 @@ async function main() {
         `(headers ${electronHeadersVersion})`,
     )
   }
-  // Every `node-gyp rebuild` implicitly ensures the target headers are
-  // installed. Starting all rebuilds together can therefore make multiple
-  // processes extract into the same node-gyp cache at once, exposing a
-  // partially written common.gypi to another process. Install the verified
-  // headers once before compilation so the parallel rebuilds only read them.
   console.log(`[native] ensuring Electron ${electronHeadersVersion} headers are installed...`)
-  await ensureNodeGypHeadersInstalled()
-  console.log(`[native] running ${toBuild.length} rebuild(s) in parallel...`)
-
-  const results = await Promise.all(
-    toBuild.map(({ addonDir, relativeAddonDir }) => runOne(addonDir, relativeAddonDir)),
-  )
+  const headersCacheDirectory = mkdtempSync(path.join(tmpdir(), 'radius-native-headers-'))
+  let results
+  try {
+    await ensureNodeGypHeadersInstalled(headersCacheDirectory)
+    const installedHeaders = readdirSync(headersCacheDirectory, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(headersCacheDirectory, entry.name))
+      .filter((directory) => existsSync(path.join(directory, 'include', 'node', 'common.gypi')))
+    if (installedHeaders.length !== 1) {
+      throw new Error(`[native] expected one installed Electron header directory, found ${installedHeaders.length}`)
+    }
+    console.log(`[native] running ${toBuild.length} rebuild(s) in parallel...`)
+    results = await Promise.all(
+      toBuild.map(({ addonDir, relativeAddonDir }) => runOne(addonDir, relativeAddonDir, installedHeaders[0])),
+    )
+  } finally {
+    rmSync(headersCacheDirectory, { recursive: true, force: true })
+  }
 
   for (const result of results) {
     flushAddonOutput(result)
