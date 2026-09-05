@@ -42,6 +42,11 @@ public static class RadiusWorktreeJob {
     public IntPtr ReservedBytes, Input, Output, Error;
   }
   [StructLayout(LayoutKind.Sequential)]
+  struct ExtendedStartupInfo {
+    public StartupInfo Startup;
+    public IntPtr Attributes;
+  }
+  [StructLayout(LayoutKind.Sequential)]
   struct ProcessInfo {
     public IntPtr Process, Thread;
     public uint ProcessId, ThreadId;
@@ -53,15 +58,18 @@ public static class RadiusWorktreeJob {
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting accounting, uint size, IntPtr returnedSize);
   [DllImport("kernel32.dll", SetLastError = true)]
-  static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-  [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool TerminateJobObject(IntPtr job, uint exitCode);
   [DllImport("kernel32.dll", SetLastError = true)]
-  static extern bool TerminateProcess(IntPtr process, uint exitCode);
+  static extern bool InitializeProcThreadAttributeList(IntPtr attributes, int count, uint flags, ref IntPtr size);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool UpdateProcThreadAttribute(IntPtr attributes, uint flags, IntPtr attribute,
+    IntPtr value, IntPtr size, IntPtr previous, IntPtr returnedSize);
+  [DllImport("kernel32.dll")]
+  static extern void DeleteProcThreadAttributeList(IntPtr attributes);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processSecurity,
     IntPtr threadSecurity, bool inheritHandles, uint flags, IntPtr environment, string directory,
-    ref StartupInfo startup, out ProcessInfo process);
+    ref ExtendedStartupInfo startup, out ProcessInfo process);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern uint ResumeThread(IntPtr thread);
   [DllImport("kernel32.dll", SetLastError = true)]
@@ -113,8 +121,10 @@ public static class RadiusWorktreeJob {
         string application = Decode(reader.ReadLine());
         string commandLine = Decode(reader.ReadLine());
         IntPtr job = IntPtr.Zero;
+        IntPtr attributes = IntPtr.Zero;
+        IntPtr jobList = IntPtr.Zero;
+        bool attributesInitialized = false;
         ProcessInfo process = new ProcessInfo();
-        bool assigned = false;
         int result = 1;
         try {
           job = CreateJobObjectW(IntPtr.Zero, null);
@@ -122,16 +132,25 @@ public static class RadiusWorktreeJob {
           ExtendedLimits limits = new ExtendedLimits();
           limits.Basic.Flags = 0x2000;
           Check(SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimits))));
-          StartupInfo startup = new StartupInfo();
-          startup.Size = (uint)Marshal.SizeOf(typeof(StartupInfo));
-          startup.Flags = 0x100;
-          startup.Input = InheritedStandardHandle(-10);
-          startup.Output = InheritedStandardHandle(-11);
-          startup.Error = InheritedStandardHandle(-12);
+          IntPtr attributeSize = IntPtr.Zero;
+          InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attributeSize);
+          Check(attributeSize != IntPtr.Zero);
+          attributes = Marshal.AllocHGlobal(attributeSize);
+          Check(InitializeProcThreadAttributeList(attributes, 1, 0, ref attributeSize));
+          attributesInitialized = true;
+          jobList = Marshal.AllocHGlobal(IntPtr.Size);
+          Marshal.WriteIntPtr(jobList, job);
+          Check(UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x2000d), jobList,
+            new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero));
+          ExtendedStartupInfo startup = new ExtendedStartupInfo();
+          startup.Startup.Size = (uint)Marshal.SizeOf(typeof(ExtendedStartupInfo));
+          startup.Startup.Flags = 0x100;
+          startup.Startup.Input = InheritedStandardHandle(-10);
+          startup.Startup.Output = InheritedStandardHandle(-11);
+          startup.Startup.Error = InheritedStandardHandle(-12);
+          startup.Attributes = attributes;
           Check(CreateProcessW(application, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero,
-            true, 0x08000004, IntPtr.Zero, null, ref startup, out process));
-          Check(AssignProcessToJobObject(job, process.Process));
-          assigned = true;
+            true, 0x08080004, IntPtr.Zero, null, ref startup, out process));
           var control = reader.ReadLineAsync();
           if (!control.IsCompleted) {
             Check(ResumeThread(process.Thread) != 0xffffffff);
@@ -149,13 +168,12 @@ public static class RadiusWorktreeJob {
         } catch (Exception error) {
           Console.Error.WriteLine("Windows workspace process failed: " + error.Message);
         } finally {
-          bool stopped = true;
-          if (process.Process != IntPtr.Zero && !assigned && WaitForSingleObject(process.Process, 0) != 0) {
-            stopped = TerminateProcess(process.Process, 1) && WaitForSingleObject(process.Process, 5000) == 0;
-          }
-          if (job != IntPtr.Zero) stopped = StopJob(job) && stopped;
+          bool stopped = job == IntPtr.Zero || StopJob(job);
           if (process.Thread != IntPtr.Zero) CloseHandle(process.Thread);
           if (process.Process != IntPtr.Zero) CloseHandle(process.Process);
+          if (attributesInitialized) DeleteProcThreadAttributeList(attributes);
+          if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
+          if (jobList != IntPtr.Zero) Marshal.FreeHGlobal(jobList);
           if (job != IntPtr.Zero) CloseHandle(job);
           if (stopped) writer.WriteLine("job-empty");
           else {
