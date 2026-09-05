@@ -41,6 +41,24 @@ static void Capture(NSView* view, NSString* name) {
   [png writeToFile:[directory stringByAppendingPathComponent:name] atomically:YES];
 }
 
+static void CheckButtonLabelFits(BSWorktreeDialogButton* button) {
+  NSFont* font = [NSFont systemFontOfSize:button.labelFontSize weight:button.labelWeight];
+  CGFloat labelWidth = ceil([button.labelText sizeWithAttributes:@{
+    NSFontAttributeName : font
+  }].width) + 2.0;
+  CGFloat availableWidth = button.bounds.size.width - 24.0;
+  if (button.shortcutText.length > 0) {
+    NSFont* shortcutFont = [NSFont systemFontOfSize:button.shortcutBadge ? 10.0 : 14.0
+                                          weight:NSFontWeightMedium];
+    CGFloat shortcutWidth = ceil([button.shortcutText sizeWithAttributes:@{
+      NSFontAttributeName : shortcutFont
+    }].width);
+    if (button.shortcutBadge) shortcutWidth = MAX(26.0, shortcutWidth + 10.0);
+    availableWidth -= shortcutWidth + (button.shortcutBadge ? 8.0 : 6.0);
+  }
+  Check(labelWidth <= availableWidth, "the full button label fits beside its keyboard shortcuts");
+}
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -124,6 +142,93 @@ int main() {
       @"defaultAction" : @"cancel"});
     Key(window, 36, @"\r");
     Check([Result()[@"decision"] isEqual:@"cancel"], "Return preserves a warning's safe default");
+
+    NSDictionary* discard = @{
+      @"fields" : @[],
+      @"title" : @"Discard changes?",
+      @"detail" : @"Your unsaved changes to this file will be lost.",
+      @"primaryLabel" : @"Discard changes",
+      @"primaryKind" : @"danger",
+      @"cancelLabel" : @"Keep editing",
+      @"defaultAction" : @"primary",
+      @"dismissesOnOutsideClick" : @NO,
+    };
+    for (NSString* appearance in @[@"light", @"dark"]) {
+      NSMutableDictionary* payload = [discard mutableCopy];
+      payload[@"appearance"] = appearance;
+      session = show(payload);
+      BSWorktreeDialogButton* keepEditing = (BSWorktreeDialogButton*)session.actionButtons.firstObject;
+      Check([keepEditing.labelText isEqualToString:@"Keep editing"], "keep editing is not abbreviated");
+      Check([keepEditing.shortcutText isEqualToString:@"esc"], "keeping edits advertises Escape only");
+      Check(session.defaultButton == session.primaryButton, "discard is the keyboard default");
+      Check([((BSWorktreeDialogButton*)session.primaryButton).shortcutText isEqualToString:@"↵"], "discard advertises Return");
+      for (NSButton* button in session.actionButtons) {
+        CheckButtonLabelFits((BSWorktreeDialogButton*)button);
+        Check(NSContainsRect(session.dialogCard.bounds, button.frame), "discard actions fit inside the card");
+      }
+      Check(!NSIntersectsRect(keepEditing.frame, session.primaryButton.frame), "discard buttons do not overlap");
+      Capture(session.dialogCard, [NSString stringWithFormat:@"file-discard-%@.png", appearance]);
+      Key(window, 36, @"\r");
+      Check([Result()[@"decision"] isEqual:@"accept"], "Return discards the unsaved edits");
+    }
+    session = show(discard);
+    Key(window, 53, @"\e");
+    Check([Result()[@"decision"] isEqual:@"cancel"], "Escape keeps the unsaved edits");
+    session = show(discard);
+    [session.primaryButton performClick:nil];
+    Check([Result()[@"decision"] isEqual:@"accept"], "explicit discard still accepts");
+
+    NSTextView* fileEditor = [[NSTextView alloc] initWithFrame:NSMakeRect(20, 20, 400, 220)];
+    fileEditor.string = @"Original text with unsaved changes";
+    [window.contentView addSubview:fileEditor];
+    [window makeFirstResponder:fileEditor];
+    fileEditor.selectedRange = NSMakeRange(14, 4);
+    session = show(discard);
+    Key(window, 53, @"\e");
+    Check(window.firstResponder == fileEditor, "Escape returns native focus to the file editor");
+    Check(NSEqualRanges(fileEditor.selectedRange, NSMakeRange(14, 4)), "Escape preserves the file selection");
+    [(NSTextView*)window.firstResponder insertText:@"x" replacementRange:NSMakeRange(NSNotFound, 0)];
+    Check([fileEditor.string isEqualToString:@"Original text x unsaved changes"], "typing resumes at the previous file selection");
+
+    session = show(discard);
+    [session.actionButtons.firstObject performClick:nil];
+    Check(window.firstResponder == fileEditor, "Keep editing returns focus to the file editor");
+    NSTextView* otherEditor = [[NSTextView alloc] initWithFrame:NSMakeRect(440, 20, 300, 220)];
+    [window.contentView addSubview:otherEditor];
+    session = show(discard);
+    [window makeFirstResponder:otherEditor];
+    HideDialogImpl(@"test");
+    Check(window.firstResponder == otherEditor, "closing a dialog does not steal focus from another responder");
+    [window makeFirstResponder:fileEditor];
+    session = show(discard);
+    SetDialogKeyboardActiveImpl(@"test", false);
+    [window makeFirstResponder:otherEditor];
+    HideDialogImpl(@"test");
+    Check(window.firstResponder == otherEditor, "closing an inactive dialog does not restore stale focus");
+    [window makeFirstResponder:fileEditor];
+    [otherEditor removeFromSuperview];
+
+    session = show(discard);
+    [fileEditor removeFromSuperview];
+    Key(window, 53, @"\e");
+    Check(window.firstResponder != fileEditor, "dismissal never restores a detached file editor");
+
+    NSTextField* originalField = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 20, 400, 32)];
+    originalField.stringValue = @"Keep this selection";
+    [window.contentView addSubview:originalField];
+    [window makeFirstResponder:originalField];
+    originalField.currentEditor.selectedRange = NSMakeRange(5, 4);
+    session = show(nil);
+    Key(window, 53, @"\e");
+    Check(window.firstResponder == originalField.currentEditor, "a shared field editor returns to its original field");
+    Check(NSEqualRanges(originalField.currentEditor.selectedRange, NSMakeRange(5, 4)), "the original field selection survives dialog inputs");
+    [window makeFirstResponder:nil];
+    [originalField removeFromSuperview];
+
+    session = show(@{@"fields" : @[], @"secondaryLabel" : @"Use local state", @"defaultAction" : @"secondary"});
+    Check([((BSWorktreeDialogButton*)session.defaultButton).shortcutText isEqualToString:@"↵"], "a secondary default also advertises Return");
+    Key(window, 36, @"\r");
+    Check([Result()[@"decision"] isEqual:@"secondary"], "Return activates the advertised secondary default");
 
     session = show(@{@"fields" : @[],
       @"choices" : @[],

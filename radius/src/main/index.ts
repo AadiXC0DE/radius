@@ -13,6 +13,7 @@ import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
+import { textFileRevision, writeBrowserShellTextFile } from '@main/lib/files/write-text-file'
 import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -378,6 +379,7 @@ async function readBrowserShellTextFile(
     readBytes: buffer.byteLength,
     truncated: stats.size > buffer.byteLength,
     mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+    revision: stats.size === buffer.byteLength ? textFileRevision(buffer) : null,
   }
 }
 
@@ -947,6 +949,7 @@ import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
   BROWSER_SHELL_VIDEO_PREVIEW_MAX_BYTES,
   getBrowserShellFilePreviewMedia,
@@ -955,6 +958,8 @@ import {
   type BrowserShellWorkspaceFileEntry,
   type BrowserShellReadTextFileRequest,
   type BrowserShellReadTextFileResponse,
+  type BrowserShellWriteTextFileRequest,
+  type BrowserShellWriteTextFileResponse,
 } from '@shared/files/contracts'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
@@ -6339,6 +6344,11 @@ app.whenReady().then(async () => {
     BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
     (_event, request: BrowserShellListWorkspaceFilesRequest): Promise<BrowserShellListWorkspaceFilesResponse> =>
       listBrowserShellWorkspaceFiles(request),
+  )
+  ipcMain.handle(
+    BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
+    (_event, request: BrowserShellWriteTextFileRequest): Promise<BrowserShellWriteTextFileResponse> =>
+      writeBrowserShellTextFile(request),
   )
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,

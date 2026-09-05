@@ -225,6 +225,8 @@ import type {
   BrowserShellListWorkspaceFilesResponse,
   BrowserShellReadTextFileRequest,
   BrowserShellReadTextFileResponse,
+  BrowserShellWriteTextFileRequest,
+  BrowserShellWriteTextFileResponse,
 } from '@shared/files/contracts'
 import type {
   DownloadActionResponse,
@@ -2511,6 +2513,7 @@ declare global {
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      writeTextFile: (request: BrowserShellWriteTextFileRequest) => Promise<BrowserShellWriteTextFileResponse>
       listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>

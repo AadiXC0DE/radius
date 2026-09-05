@@ -157,6 +157,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'workspace.removeRecent',
   'workspace.clearRecent',
   'fs.read',
+  'fs.write',
   'fs.list',
   'agent.start',
   'agent.send',

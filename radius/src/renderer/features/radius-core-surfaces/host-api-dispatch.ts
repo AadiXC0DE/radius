@@ -778,6 +778,9 @@ export async function invokeRadiusCoreBrowserShellPath(
   if (profilesReadMethodPaths.has(path) || profilesMutateMethodPaths.has(path)) return await invokeProfilesPath(path, args)
   if (commandsMethodPaths.has(path)) return await invokeCommandsPath(path, args)
   if (workspaceMethodPaths.has(path)) return await invokeWorkspacePath(path, args)
+  if (path === 'fs.write') {
+    return await browserShell.writeTextFile(args[0] as Parameters<typeof browserShell.writeTextFile>[0])
+  }
   if (fsMethodPaths.has(path)) {
     if (path === 'fs.read') return await browserShell.readTextFile(firstArg(args))
     if (path === 'fs.list') return await browserShell.listWorkspaceFiles(firstArg(args))

@@ -49,6 +49,7 @@ export function buildRadiusViteAliases(input: {
     { find: '@shared', replacement: resolve(input.rootDir, 'src/shared') },
     { find: '@devicon/react', replacement: resolve(input.rootDir, 'node_modules/@devicon/react') },
     { find: '@pierre/diffs/worker/worker.js', replacement: resolve(input.rootDir, 'node_modules/@pierre/diffs/dist/worker/worker.js') },
+    { find: '@pierre/diffs/edit', replacement: resolve(input.rootDir, 'node_modules/@pierre/diffs/dist/edit/index.js') },
     { find: '@pierre/diffs/react', replacement: resolve(input.rootDir, 'node_modules/@pierre/diffs/dist/react/index.js') },
     { find: '@pierre/diffs', replacement: resolve(input.rootDir, 'node_modules/@pierre/diffs') },
     { find: '@tiptap/core', replacement: resolve(input.rootDir, 'node_modules/@tiptap/core') },

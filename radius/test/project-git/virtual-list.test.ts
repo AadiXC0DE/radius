@@ -375,14 +375,14 @@ test('separator height constant matches the height Pierre actually renders chips
   const pierreStylesheet = readFileSync(
     join(process.cwd(), 'node_modules/@pierre/diffs/dist/style.js'),
     'utf8',
-  )
+  ).replaceAll('\\"', '"')
   const separatorHeight = pierreStylesheet.match(
-    /\[data-separator='line-info'\][\s\S]{0,200}?height: (\d+)px/,
+    /\[data-separator=['"]line-info['"]\][^{}]*\{[^{}]*?height: (\d+)px/,
   )
   assert.ok(separatorHeight, "Pierre stylesheet no longer declares a line-info separator height — re-derive DIFF_ROW_HUNK_SEPARATOR_HEIGHT")
   // Chips also carry margin-block: --diffs-gap-block (8px), of which one
   // margin survives collapsing — re-derive if Pierre drops the margin rule.
-  assert.match(pierreStylesheet, /\[data-separator='line-info'\][\s\S]{0,80}?margin-block: var\(--diffs-gap-block/)
+  assert.match(pierreStylesheet, /\[data-separator=['"]line-info['"]\][\s\S]{0,80}?margin-block: var\(--diffs-gap-block/)
   assert.equal(DIFF_ROW_HUNK_SEPARATOR_HEIGHT, Number(separatorHeight[1]) + 8)
 })
 

@@ -200,11 +200,14 @@ import {
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
   FILE_DIALOG_SHOW_CHANNEL,
   type BrowserShellListWorkspaceFilesRequest,
   type BrowserShellListWorkspaceFilesResponse,
   type BrowserShellReadTextFileRequest,
   type BrowserShellReadTextFileResponse,
+  type BrowserShellWriteTextFileRequest,
+  type BrowserShellWriteTextFileResponse,
   type BrowserShellFileDialogRequest,
   type BrowserShellFileDialogResponse,
 } from '@shared/files/contracts'
@@ -2873,6 +2876,9 @@ export const browserShell = {
   },
   readTextFile: (request: BrowserShellReadTextFileRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_READ_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellReadTextFileResponse>
+  },
+  writeTextFile: (request: BrowserShellWriteTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellWriteTextFileResponse>
   },
   listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL, request) as Promise<BrowserShellListWorkspaceFilesResponse>

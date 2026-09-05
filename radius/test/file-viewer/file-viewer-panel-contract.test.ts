@@ -12,6 +12,7 @@ const FILE_TREE_SOURCE = readFileSync(
   'utf8',
 )
 const MAIN_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+const EDITING_SOURCE = readFileSync(join(process.cwd(), 'src/renderer/features/file-viewer/use-file-viewer-editing.ts'), 'utf8')
 const FILE_PREVIEW_STREAM_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/files/file-preview-stream.ts'),
   'utf8',
@@ -145,4 +146,34 @@ test('file preview scheme receives all privileges in the shared pre-ready regist
   assert.match(REGISTER_SCHEME_SOURCE, /stream: true/)
   assert.doesNotMatch(FILE_PREVIEW_PROTOCOL_SOURCE, /registerSchemesAsPrivileged/)
   assert.match(FILE_PREVIEW_PROTOCOL_SOURCE, /browserSession\.protocol\.handle/)
+})
+
+test('file editing uses Pierre edit sessions and an explicitly scoped write bridge', () => {
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /from '@pierre\/diffs\/edit'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<EditProvider createEditor=\{createFileEditor\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /edit=\{editing\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onEditComplete=\{rejectFileEdit\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedLines=\{editing \? undefined : selectedLines\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /if \(!allowFileNavigation\(\)\) return/)
+  assert.match(EDITING_SOURCE, /window.addEventListener\('beforeunload'/)
+  assert.match(EDITING_SOURCE, /expectedRevision: session.original.revision/)
+  assert.match(EDITING_SOURCE, /!file.truncated && file.revision/)
+  assert.match(MAIN_SOURCE, /writeBrowserShellTextFile\(request\)/)
+  const capabilities = JSON.parse(readFileSync(join(process.cwd(), 'src/shared/radius-core-surfaces/capabilities.json'), 'utf8'))
+  assert.ok(capabilities.surfaces.files.requestPaths.includes('fs.write'))
+  assert.ok(!capabilities.apiPathGroups.request.fs.includes('fs.write'))
+})
+
+test('file editing actions live below the scrollable content without an edit-mode toggle', () => {
+  const header = FILE_VIEWER_PANEL_SOURCE.slice(FILE_VIEWER_PANEL_SOURCE.indexOf('<header'), FILE_VIEWER_PANEL_SOURCE.indexOf('</header>'))
+  assert.doesNotMatch(header, /editing\.(discard|save|startEditing)/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Edit file"|editor\.focus\(/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<main className="[^"]*flex-1[^"]*overflow-hidden/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<\/main>\s*\{textResponse \? \(\s*<FileViewerEditBar/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onDiscard=\{editing\.discard\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onSave=\{editing\.save\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onDiscardCancelled: restoreEditorFocus/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /focusRef=\{codeRef\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /editorRef\.current\?\.focus\(\{ preventScroll: true \}\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /onAttach: \(editor: Editor<'file'>\) => \{ editorRef\.current = editor \}/)
 })

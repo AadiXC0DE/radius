@@ -18,8 +18,19 @@ import {
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
+import { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE } from '@shared/files/contracts'
 
 const activeJavaScriptDialogOwners = new Map<string, number>()
+
+function isFileDiscardConfirmation(request: BrowserShellJavaScriptDialogRequest): boolean {
+  if (request.kind !== 'confirm' || request.message !== FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE) return false
+  try {
+    const origin = new URL(request.origin)
+    return origin.protocol === 'radius:' && origin.host === 'files'
+  } catch {
+    return false
+  }
+}
 
 function scopedJavaScriptDialogId(
   ownerWebContentsId: number,
@@ -41,6 +52,7 @@ function displayOrigin(origin: string): string | null {
 }
 
 function dialogTitle(request: BrowserShellJavaScriptDialogRequest): string {
+  if (isFileDiscardConfirmation(request)) return 'Discard changes?'
   switch (request.kind) {
     case 'alert':
       return 'Alert'
@@ -60,6 +72,7 @@ function dialogMessage(request: BrowserShellJavaScriptDialogRequest): string {
 }
 
 function dialogDetail(request: BrowserShellJavaScriptDialogRequest): string {
+  if (isFileDiscardConfirmation(request)) return 'Your unsaved changes to this file will be lost.'
   const origin = displayOrigin(request.origin)
   const message = dialogMessage(request)
   if (origin && message) return `${origin}\n\n${message}`
@@ -67,11 +80,13 @@ function dialogDetail(request: BrowserShellJavaScriptDialogRequest): string {
 }
 
 function primaryLabel(request: BrowserShellJavaScriptDialogRequest): string {
+  if (isFileDiscardConfirmation(request)) return 'Discard changes'
   if (request.kind === 'beforeunload') return request.isReload ? 'Reload' : 'Leave'
   return 'OK'
 }
 
 function cancelLabel(request: BrowserShellJavaScriptDialogRequest): string {
+  if (isFileDiscardConfirmation(request)) return 'Keep editing'
   return request.kind === 'beforeunload' ? 'Stay' : 'Cancel'
 }
 
@@ -98,7 +113,8 @@ function nativeJavaScriptDialogPayload(
     title: dialogTitle(request),
     detail: dialogDetail(request),
     primaryLabel: primaryLabel(request),
-    primaryKind: 'primary',
+    primaryKind: isFileDiscardConfirmation(request) ? 'danger' : 'primary',
+    defaultAction: 'primary',
     ...(request.kind === 'alert' ? {} : { cancelLabel: cancelLabel(request) }),
     appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
     acceptsReturnKey: true,
