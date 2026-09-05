@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
@@ -21,7 +21,7 @@ import {
   updateRadiusWorktreeSetupStatus,
 } from './worktree-service'
 import { assertWorkspaceActivityAllowed } from './workspace-activity-guard'
-import { terminateSetupProcessTree } from './worktree-setup-process-tree'
+import { spawnWorktreeProcess, terminateSetupProcessTree } from './worktree-setup-process-tree'
 
 const MAX_SETUP_OUTPUT_CHARS = 1_000_000
 
@@ -170,9 +170,8 @@ export class BrowserShellWorktreeSetupService {
     }) ?? workspace
     let child: ChildProcess
     try {
-      child = spawn(shell.command, shell.args, {
+      child = spawnWorktreeProcess(shell.command, shell.args, {
         cwd: workspace.rootPath,
-        detached: process.platform !== 'win32',
         env: {
           ...process.env,
           ...getProjectSettingsEnvironment(sourceProjectPath),
@@ -186,7 +185,6 @@ export class BrowserShellWorktreeSetupService {
           RADIUS_WORKSPACE_NAME: workspace.label,
           RADIUS_WORKSPACE_PATH: workspace.rootPath,
         },
-        stdio: ['ignore', 'pipe', 'pipe'],
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

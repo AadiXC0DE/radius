@@ -305,17 +305,24 @@ test('a timed-out shutdown remains tracked, blocks retry overlap, and is joined 
   })
 })
 
-test('archive cleanup terminates background children before removing the worktree', {
-  skip: process.platform === 'win32',
-}, async () => {
+test('archive cleanup terminates background children before removing the worktree', async () => {
   await withWorkspace(async (workspaceId, worktreePath, radiusHome) => {
     const workspace = listRadiusWorktrees().worktrees.find((record) => record.id === workspaceId)!
     const settingsDirectory = path.join(workspace.sourceProjectPath!, '.radius')
     const pidFile = path.join(radiusHome, 'archive-child.pid')
+    const archiveScript = path.join(radiusHome, 'archive script.cjs')
+    writeFileSync(archiveScript, [
+      "const { spawn } = require('node:child_process');",
+      "const { writeFileSync } = require('node:fs');",
+      `const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: ${process.platform === 'win32'}, stdio: 'ignore' });`,
+      `writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      'child.unref();',
+    ].join('\n'))
+    const command = `"${process.execPath}" "${archiveScript}"`
     mkdirSync(settingsDirectory, { recursive: true })
     writeFileSync(path.join(settingsDirectory, 'settings.toml'), [
       'version = 1', '[scripts]',
-      `archive = ${JSON.stringify(`sleep 60 >/dev/null 2>&1 & echo $! > '${pidFile}'`)}`,
+      `archive = ${JSON.stringify(command)}`,
     ].join('\n'))
     const deletion = startDeletingRadiusWorktree({ workspaceId })
     assert.equal((await deletion.completion)?.success, true)

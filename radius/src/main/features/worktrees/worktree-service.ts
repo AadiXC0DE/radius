@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   copyFileSync,
@@ -42,7 +42,7 @@ import {
   unblockWorkspaceActivity,
 } from './workspace-activity-guard'
 import { getWorkspaceActivityOwners } from './workspace-activity-owners'
-import { terminateSetupProcessTree } from './worktree-setup-process-tree'
+import { spawnWorktreeProcess, terminateSetupProcessTree } from './worktree-setup-process-tree'
 
 const GIT_TIMEOUT_MS = 60_000
 const LIFECYCLE_SCRIPT_TIMEOUT_MS = 10 * 60_000
@@ -1109,14 +1109,12 @@ function runLifecycleScript(
     let stdout = ''
     let stderr = ''
     let finishing = false
-    const child = spawn(
+    const child = spawnWorktreeProcess(
       process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : '/bin/zsh',
       process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-lc', command],
       {
         cwd,
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
       },
     )
     const finish = (error?: Error, exitCode: number | string | null = null) => {
