@@ -1,5 +1,8 @@
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
 import type {
+  BrowserShellPageViewportBounds,
+} from '../../../../shared/dialogs/contracts.ts'
+import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../../../shared/files/contracts.ts'
@@ -48,6 +51,89 @@ export const RADIUS_CONTENT_WEB_PREFERENCES = 'enableBlinkFeatures=WebBluetooth,
 // Values mirror `--pane-bg-solid` in browser-shell.css.
 export const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'
 export const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'
+
+function pageViewportBoundsForWebContents(
+  webContentsId: number,
+): BrowserShellPageViewportBounds | undefined {
+  const contentViews = Array.from(
+    document.querySelectorAll('contentview'),
+  ) as ContentViewElement[]
+  const contentView = contentViews.find((view) =>
+    view.getBoundWebContentsId?.() === webContentsId ||
+    view.webContents?.id === webContentsId)
+  if (!contentView) return undefined
+
+  const rect = contentView.getBoundingClientRect()
+  if (
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) return undefined
+
+  return {
+    x: Math.round(rect.x * 100) / 100,
+    y: Math.round(rect.y * 100) / 100,
+    width: Math.round(rect.width * 100) / 100,
+    height: Math.round(rect.height * 100) / 100,
+  }
+}
+
+function isPageViewportVisible(webContentsId: number): boolean {
+  const contentViews = Array.from(
+    document.querySelectorAll('contentview'),
+  ) as ContentViewElement[]
+  const contentView = contentViews.find((view) =>
+    view.getBoundWebContentsId?.() === webContentsId ||
+    view.webContents?.id === webContentsId)
+  if (!contentView || !contentView.isConnected) return false
+  if (typeof contentView.checkVisibility === 'function') {
+    return contentView.checkVisibility({
+      checkOpacity: false,
+      checkVisibilityCSS: true,
+    })
+  }
+  return contentView.getClientRects().length > 0 &&
+    window.getComputedStyle(contentView).visibility !== 'hidden'
+}
+
+function isNativeActiveTab(webContentsId: number): boolean {
+  return window.webContents.tabStripStore.getSnapshot().activeTabId === webContentsId
+}
+
+function trackPageViewportForJavaScriptDialog(
+  webContents: WebContentsHandle,
+  dialogId: string,
+): () => void {
+  let animationFrameId = 0
+  let previousState = ''
+  const publishBounds = () => {
+    const webContentsId = webContents.id
+    const pageViewportBounds = pageViewportBoundsForWebContents(webContentsId)
+    const visible = Boolean(pageViewportBounds) &&
+      isPageViewportVisible(webContentsId)
+    const keyboardActive = visible && isNativeActiveTab(webContentsId)
+    const serializedState = JSON.stringify({
+      pageViewportBounds,
+      visible,
+      keyboardActive,
+    })
+    if (serializedState !== previousState) {
+      previousState = serializedState
+      window.browserShell?.updateJavaScriptDialogBounds?.({
+        dialogId,
+        ...(pageViewportBounds ? { pageViewportBounds } : {}),
+        visible,
+        keyboardActive,
+      })
+    }
+    animationFrameId = window.requestAnimationFrame(publishBounds)
+  }
+  animationFrameId = window.requestAnimationFrame(publishBounds)
+  return () => window.cancelAnimationFrame(animationFrameId)
+}
 
 function isCssHexColor(value: string): boolean {
   return /^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(value)
@@ -1101,6 +1187,7 @@ export class TabManager {
   readonly browserName: string
   readonly browserLogo: string
   private defaultUrl: string
+  private connected = true
   private tabs: WebContentsHandle[] = []
   private subs = new Map<WebContentsHandle, PerTabSubscription>()
   private observedStates = new Map<WebContentsHandle, WebContentsObservedState>()
@@ -1139,6 +1226,44 @@ export class TabManager {
 
   setDefaultUrl(defaultUrl: string): void {
     this.defaultUrl = resolveInternalPageAlias(defaultUrl)
+  }
+
+  /** Reconnect after effect replay without recreating or reordering native tabs. */
+  connect(): void {
+    if (this.connected) return
+    this.connected = true
+    this.tabs = this.tabs.filter((wc) => {
+      if (!wc.isDestroyed) return true
+      this.observedStates.delete(wc)
+      return false
+    })
+    for (const wc of this.tabs) {
+      this.attach(wc, { notifySnapshot: false })
+    }
+    this.emit()
+  }
+
+  /** Release only this manager's bindings; native tabs and their projection survive. */
+  disconnect(): void {
+    if (!this.connected) return
+    this.connected = false
+    this.emitScheduled = false
+    this.batchNeedsEmit = false
+    for (const timer of this.pendingDestroyedSnapshotTimers.values()) {
+      clearTimeout(timer)
+    }
+    this.pendingDestroyedSnapshotTimers.clear()
+    const subscriptions = [...this.subs.values()]
+    this.subs.clear()
+    for (const { cleanups } of subscriptions) {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup()
+        } catch {
+          // Continue releasing the remaining bindings if a guest was destroyed.
+        }
+      }
+    }
   }
 
   private resolveLoadTarget(url: string): string {
@@ -2368,13 +2493,14 @@ export class TabManager {
   }
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
-    if (this.subs.has(wc)) return
+    if (!this.connected || this.subs.has(wc)) return
     const attachStartedAtMs = instrumentationNowMs()
+    const alreadyTracked = this.tabs.includes(wc)
     const indexedInsert = typeof options.index === 'number' && Number.isFinite(options.index)
       ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
       : this.tabs.length
     const insertIndex = localPlacementIndex(options.placement, this.tabs, indexedInsert)
-    this.tabs.splice(insertIndex, 0, wc)
+    if (!alreadyTracked) this.tabs.splice(insertIndex, 0, wc)
     const shouldReadInitialObservedState = options.initialObservedState === undefined &&
       options.seedFromNative !== false
     const initialObservedStateStartedAtMs = instrumentationNowMs()
@@ -2773,7 +2899,16 @@ export class TabManager {
           })
         return
       }
-      if (respondToBrowserSurfacePrompt(prompt)) {
+      const pageViewportBounds = pageViewportBoundsForWebContents(wc.id)
+      const pageViewportVisible = Boolean(pageViewportBounds) &&
+        isPageViewportVisible(wc.id)
+      if (respondToBrowserSurfacePrompt(prompt, {
+        ownerTabId: wc.id,
+        pageViewportBounds,
+        keyboardActive: pageViewportVisible && isNativeActiveTab(wc.id),
+        trackJavaScriptDialogViewport: (dialogId) =>
+          trackPageViewportForJavaScriptDialog(wc, dialogId),
+      })) {
         return
       }
       if (prompt.kind !== 'nav-pwa-launch') {
@@ -2907,7 +3042,7 @@ export class TabManager {
     })
 
     this.subs.set(wc, { cleanups })
-    for (const listener of this.tabAddedListeners) {
+    for (const listener of alreadyTracked ? [] : this.tabAddedListeners) {
       try {
         listener(wc)
       } catch (error) {
@@ -2994,6 +3129,7 @@ export class TabManager {
   }
 
   private emit(): void {
+    if (!this.connected) return
     if (this.batchDepth > 0) {
       this.batchNeedsEmit = true
       return
@@ -3020,7 +3156,7 @@ export class TabManager {
   }
 
   private emitSoon(): void {
-    if (this.emitScheduled) return
+    if (!this.connected || this.emitScheduled) return
     this.emitScheduled = true
     scheduleManagerSnapshotEmit(() => {
       if (!this.emitScheduled) return

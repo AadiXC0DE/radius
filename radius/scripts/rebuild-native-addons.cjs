@@ -125,7 +125,13 @@ function computeFingerprint(addonDir) {
   const bindingGyp = path.join(addonDir, 'binding.gyp')
   const srcDir = path.join(addonDir, 'src')
   const targetName = getTargetName(bindingGyp)
-  const inputFiles = [bindingGyp, ...walkSync(srcDir)].sort()
+  // Shared native dialog tokens live above the addon roots. Include them in
+  // cache invalidation so a palette/metric change cannot leave stale addons.
+  const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
+  const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
+  const inputFiles = [bindingGyp, ...walkSync(srcDir),
+    ...(usesSharedDialogStyle ? sharedDialogInputs : []),
+  ].sort()
   const inputs = {}
   for (const file of inputFiles) {
     const stat = statSync(file)

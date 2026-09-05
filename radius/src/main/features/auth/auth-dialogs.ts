@@ -3,6 +3,9 @@ import {
   MessageChannelMain,
   ipcMain,
 } from 'electron'
+import { join } from 'node:path'
+import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
+import { DIALOG_WINDOW_STYLE } from '@main/features/dialogs/dialog-window-style'
 
 import {
   AUTH_SHOW_DIALOG_CHANNEL,
@@ -134,6 +137,7 @@ function authDialogHtml(request: BrowserShellAuthDialogRequest): string {
       color: #1a73e8;
     }
   </style>
+${DIALOG_WINDOW_STYLE}
 </head>
 <body>
   <header>
@@ -178,14 +182,26 @@ function authDialogHtml(request: BrowserShellAuthDialogRequest): string {
 </html>`
 }
 
-function showAuthDialog(
+export async function showAuthDialog(
   parent: BrowserWindow,
   request: BrowserShellAuthDialogRequest,
+  signal?: AbortSignal,
 ): Promise<BrowserShellAuthDialogResponse> {
+  if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
+  const result = await showNativeBrowserDialog(parent, {
+    title: request.isProxy ? 'Proxy sign-in required' : 'Sign in required',
+    detail: `${displayHost(request)} is requesting credentials for ${request.realm || request.scheme || 'Authentication required'}.${request.firstAttempt ? '' : '\n\nThe previous credentials were not accepted.'}`,
+    primaryLabel: 'Sign In', cancelLabel: 'Cancel', dismissesOnOutsideClick: true,
+    fields: [{ id: 'username', label: 'Username' }, { id: 'password', label: 'Password', secure: true }],
+  }, signal)
+  if (result.decision !== 'show-failed') return result.decision === 'accept'
+    ? { action: 'credentials', username: result.values?.username ?? '', password: result.values?.password ?? '' }
+    : { action: 'cancel' }
+  if (signal?.aborted || parent.isDestroyed()) return { action: 'cancel' }
   return new Promise((resolve) => {
     const authWindow = new BrowserWindow({
       width: request.browserSurface?.defaultWidth ?? 420,
-      height: request.browserSurface?.defaultHeight ?? 300,
+      height: 380,
       minWidth: request.browserSurface?.minWidth ?? 360,
       minHeight: request.browserSurface?.minHeight ?? 260,
       maxWidth: request.browserSurface?.maxWidth ?? 520,
@@ -199,6 +215,7 @@ function showAuthDialog(
       title: request.isProxy ? 'Proxy sign-in required' : 'Sign in required',
       backgroundColor: '#f7f7f8',
       webPreferences: {
+        preload: join(__dirname, '../preload/dialog-window.js'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -210,6 +227,7 @@ function showAuthDialog(
     const settle = (response: BrowserShellAuthDialogResponse): void => {
       if (settled) return
       settled = true
+      signal?.removeEventListener('abort', cancel)
       try {
         port1.close()
       } catch {
@@ -218,8 +236,15 @@ function showAuthDialog(
       if (!authWindow.isDestroyed()) authWindow.close()
       resolve(response)
     }
+    const cancel = () => settle({ action: 'cancel' })
+    signal?.addEventListener('abort', cancel, { once: true })
 
     authWindow.setMenuBarVisibility(false)
+    // Escape must work even if a fallback page's port fails to initialize.
+    authWindow.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') { event.preventDefault(); cancel() }
+    })
+    authWindow.webContents.once('render-process-gone', cancel)
     authWindow.webContents.on('will-navigate', (event) => event.preventDefault())
     authWindow.webContents.once('did-finish-load', () => {
       authWindow.webContents.postMessage('browser-shell-auth-dialog-port', null, [
@@ -247,7 +272,7 @@ function showAuthDialog(
 
     void authWindow.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(authDialogHtml(request))}`,
-    )
+    ).catch(cancel)
   })
 }
 

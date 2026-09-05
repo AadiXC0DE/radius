@@ -17,7 +17,18 @@ type Props = {
 // `reactInit`, so this component picks up the existing instrumentation
 // automatically; we don't import `Sentry` directly here to keep the SDK
 // boundary tight.
-function Fallback(): React.ReactElement {
+function Fallback({ resetError }: { resetError: () => void }): React.ReactElement {
+  React.useEffect(() => {
+    const hot = import.meta.hot
+    if (!hot) return
+
+    const recoverAfterUpdate = () => {
+      window.setTimeout(resetError, 0)
+    }
+    hot.on('vite:afterUpdate', recoverAfterUpdate)
+    return () => hot.off('vite:afterUpdate', recoverAfterUpdate)
+  }, [resetError])
+
   return (
     <main className="radius-error-boundary" role="alert">
       <section className="radius-error-boundary__panel">
@@ -31,7 +42,7 @@ function Fallback(): React.ReactElement {
 export function SentryErrorBoundary({ boundaryName, children }: Props): React.ReactElement {
   return (
     <ErrorBoundary
-      fallback={<Fallback />}
+      fallback={Fallback}
       beforeCapture={(scope) => {
         scope.setTag('component', 'react')
         scope.setTag('boundary', boundaryName)

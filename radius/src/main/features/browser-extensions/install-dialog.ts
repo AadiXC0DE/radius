@@ -5,6 +5,7 @@ import {
   app,
   dialog,
   nativeImage,
+  nativeTheme,
   type BrowserWindow,
   type MessageBoxOptions,
 } from 'electron'
@@ -156,7 +157,7 @@ async function resolveExtensionIconDataUrl(
   return resolveFetchedIconDataUrl(parent, iconUrl)
 }
 
-function extensionInstallPayload(
+export function extensionInstallPayload(
   request: BrowserShellExtensionInstallConfirmRequest,
   appName: string,
   iconDataUrl?: string,
@@ -173,7 +174,7 @@ function extensionInstallPayload(
     primaryLabel: `Add to ${appName}`,
     primaryKind: 'primary',
     cancelLabel: 'Cancel',
-    appearance: 'light',
+    appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   }
 }
 

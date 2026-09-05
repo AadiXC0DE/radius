@@ -57,9 +57,10 @@ function tracePermissionSiteChooser(
   console.info('[permission-site-trace][radius.main.choosers]', message, data)
 }
 
-async function showChooserFallbackDialog(
+export async function showChooserFallbackDialog(
   sourceWindow: BrowserWindow,
   request: BrowserShellChooserDialogRequest,
+  signal?: AbortSignal,
 ): Promise<BrowserShellChooserDialogResponse> {
   const isCertificate = request.kind === 'client-certificate'
   const items = isCertificate
@@ -72,6 +73,7 @@ async function showChooserFallbackDialog(
   const cancelId = Math.max(0, buttons.length - 1)
 
   const result = await dialog.showMessageBox(sourceWindow, {
+    signal,
     type: 'question',
     title: chooserTitle(request.kind),
     message: chooserTitle(request.kind),

@@ -22,6 +22,7 @@ export const DIFFS_URL = 'radius://diffs/'
 export const FILES_URL = 'radius://files/'
 export const FILE_VIEWER_LAB_URL = 'radius://file-viewer-lab/'
 export const PROJECT_SETTINGS_URL = 'radius://project-settings/'
+export const DIALOG_PLAYGROUND_URL = 'radius://dialog-playground/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
@@ -32,6 +33,7 @@ export const CHROME_PRINT_URL = 'chrome://print'
 
 const RADIUS_CORE_ALIAS_HOSTS = new Set([
   'chat',
+  'dialog-playground',
   'diffs',
   'file-viewer-lab',
   'files',
@@ -656,6 +658,7 @@ function radiusUrlForRadiusCoreSurface(surfaceName: string, url: URL): string | 
   if (surfaceName === 'file-viewer-lab') return `${FILE_VIEWER_LAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'files') return `${FILES_URL}${url.search}${url.hash}`
   if (surfaceName === 'project-settings') return `${PROJECT_SETTINGS_URL}${url.search}${url.hash}`
+  if (surfaceName === 'dialog-playground') return `${DIALOG_PLAYGROUND_URL}${url.search}${url.hash}`
   return null
 }
 
@@ -699,6 +702,12 @@ function buildRadiusCoreSurfaceUrlForRadius(url: URL): string | null {
   }
   if (url.hostname === 'project-settings') {
     return buildRadiusCoreExtensionSurfaceUrl('project-settings', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'dialog-playground') {
+    return buildRadiusCoreSurfaceUrl('dialog-playground', {
       query: url.searchParams,
       hash: url.hash,
     })

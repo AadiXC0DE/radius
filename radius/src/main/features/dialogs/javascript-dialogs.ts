@@ -11,10 +11,22 @@ import {
   type WorktreeDeleteDialogPayload,
 } from '@main/features/worktrees/native-worktree-delete-dialog-bridge'
 import {
+  JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL,
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+  JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
+  type BrowserShellJavaScriptDialogBoundsUpdate,
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
+
+const activeJavaScriptDialogOwners = new Map<string, number>()
+
+function scopedJavaScriptDialogId(
+  ownerWebContentsId: number,
+  dialogId: string,
+): string {
+  return `${ownerWebContentsId}:${dialogId}`
+}
 
 function displayOrigin(origin: string): string | null {
   try {
@@ -89,6 +101,13 @@ function nativeJavaScriptDialogPayload(
     primaryKind: 'primary',
     ...(request.kind === 'alert' ? {} : { cancelLabel: cancelLabel(request) }),
     appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    acceptsReturnKey: true,
+    trapsFocus: true,
+    dismissesOnOutsideClick: false,
+    dialogStyle: 'settings-modal',
+    presentationScope: request.presentationScope,
+    pageViewportBounds: request.pageViewportBounds,
+    keyboardActive: request.keyboardActive === true,
   }
 }
 
@@ -111,12 +130,33 @@ async function showNativeJavaScriptDialog(
   const bridge = getNativeWorktreeDeleteDialogBridge()
   if (!bridge.isAvailable()) return null
 
+  const rendererDialogId = request.dialogId?.trim() ||
+    `javascript-dialog-${request.kind}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const ownerWebContentsId = parent.webContents.id
+  const promptId = scopedJavaScriptDialogId(
+    ownerWebContentsId,
+    rendererDialogId,
+  )
+  activeJavaScriptDialogOwners.set(promptId, ownerWebContentsId)
+  const requestFocusOwner = () => {
+    if (activeJavaScriptDialogOwners.get(promptId) !== ownerWebContentsId) {
+      return
+    }
+    const ownerTabId = request.ownerTabId
+    if (typeof ownerTabId !== 'number' || !Number.isInteger(ownerTabId)) return
+    if (parent.isDestroyed() || parent.webContents.isDestroyed()) return
+    parent.webContents.send(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, {
+      dialogId: rendererDialogId,
+      ownerTabId,
+    })
+  }
   try {
     if (request.kind === 'prompt') {
       const result = await bridge.showWorktreeCreateDialogWithShowFailure(
-        `javascript-dialog-${request.kind}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        promptId,
         parent.getNativeWindowHandle(),
         nativeJavaScriptPromptPayload(request),
+        requestFocusOwner,
       )
       if (result.decision === 'show-failed') return null
       if (result.decision !== 'accept') return { action: 'cancel' }
@@ -124,9 +164,10 @@ async function showNativeJavaScriptDialog(
     }
 
     const decision = await bridge.showWorktreeDeleteDialogWithShowFailure(
-      `javascript-dialog-${request.kind}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      promptId,
       parent.getNativeWindowHandle(),
       nativeJavaScriptDialogPayload(request),
+      requestFocusOwner,
     )
     if (decision === 'show-failed') return null
     if (request.kind === 'alert') return { action: 'accept' }
@@ -134,6 +175,8 @@ async function showNativeJavaScriptDialog(
   } catch (error) {
     console.warn('[browser-shell:dialogs] native JavaScript dialog failed', error)
     return null
+  } finally {
+    activeJavaScriptDialogOwners.delete(promptId)
   }
 }
 
@@ -179,6 +222,29 @@ async function showJavaScriptDialog(
 }
 
 export function registerJavaScriptDialogHandlers(): void {
+  ipcMain.on(
+    JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
+    (
+      event,
+      request: BrowserShellJavaScriptDialogBoundsUpdate,
+    ) => {
+      const rendererDialogId = request?.dialogId?.trim()
+      if (!rendererDialogId) return
+      const dialogId = scopedJavaScriptDialogId(event.sender.id, rendererDialogId)
+      if (activeJavaScriptDialogOwners.get(dialogId) !== event.sender.id) {
+        return
+      }
+      const bridge = getNativeWorktreeDeleteDialogBridge()
+      if (request.pageViewportBounds) {
+        bridge.setWorktreeDialogBounds(dialogId, request.pageViewportBounds)
+      }
+      bridge.setWorktreeDialogVisible(dialogId, request.visible)
+      bridge.setWorktreeDialogKeyboardActive(
+        dialogId,
+        request.visible && request.keyboardActive === true,
+      )
+    },
+  )
   ipcMain.handle(
     JAVASCRIPT_DIALOG_SHOW_CHANNEL,
     async (

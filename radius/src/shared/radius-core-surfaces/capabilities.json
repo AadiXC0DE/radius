@@ -536,6 +536,21 @@
         "projectSettings",
         "settings"
       ]
+    },
+    "dialog-playground": {
+      "pageChannelGroups": [
+        "radiusCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "radiusCoreApiHost"
+      ],
+      "requestGroups": [],
+      "requestPaths": [
+        "dialogPlayground.show",
+        "dialogPlayground.cancel"
+      ],
+      "subscriptionGroups": []
     }
   }
 }

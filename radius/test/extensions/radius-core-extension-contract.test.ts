@@ -232,11 +232,11 @@ test('Radius core extension manifest declares stable identity and surface metada
   assert.match(RADIUS_CORE_EXTENSION_PUBLIC_KEY, /^MIIBIjANBgkqh/)
   assert.deepEqual(
     Object.keys(RADIUS_CORE_SURFACE_PATHS).sort(),
-    ['chat', 'diffs', 'file-viewer-lab', 'files', 'newtab', 'project-settings', 'terminal'],
+    ['chat', 'dialog-playground', 'diffs', 'file-viewer-lab', 'files', 'newtab', 'project-settings', 'terminal'],
   )
   assert.deepEqual(
     RADIUS_CORE_SURFACES.map((surface) => surface.sourcePage),
-    ['chat', 'newtab', 'terminal', 'diffs', 'files', 'file-viewer-lab', 'project-settings'],
+    ['chat', 'newtab', 'terminal', 'diffs', 'files', 'file-viewer-lab', 'project-settings', 'dialog-playground'],
   )
   assert.equal(manifest.schemaVersion, 1)
   assert.deepEqual(manifest.permissions, ['radius.chat', 'radius.terminal', 'radius.diffs', 'radius.files', 'radius.workspace'])
@@ -247,6 +247,7 @@ test('Radius core extension manifest declares stable identity and surface metada
   assert.deepEqual(manifest.surfaces.files.requiredPermissions, ['radius.files', 'radius.workspace'])
   assert.deepEqual(manifest.surfaces['file-viewer-lab'].requiredPermissions, [])
   assert.deepEqual(manifest.surfaces['project-settings'].requiredPermissions, ['radius.workspace'])
+  assert.deepEqual(manifest.surfaces['dialog-playground'].requiredPermissions, [])
   assert.equal(manifest.surfaces.chat.path, 'pages/chat/index.html')
   assert.equal(manifest.surfaces.newtab.path, 'pages/newtab/index.html')
   assert.equal(manifest.surfaces.terminal.path, 'pages/terminal/index.html')
@@ -433,6 +434,7 @@ test('Radius core surface registry includes first-party tab surfaces', () => {
   assert.equal(isRadiusCoreSurfaceName('files'), true)
   assert.equal(isRadiusCoreSurfaceName('file-viewer-lab'), true)
   assert.equal(isRadiusCoreSurfaceName('project-settings'), true)
+  assert.equal(isRadiusCoreSurfaceName('dialog-playground'), true)
   assert.equal(isRadiusCoreSurfaceName('downloads'), false)
   assert.equal(
     buildRadiusCoreExtensionSurfaceUrl('diffs', {
@@ -452,6 +454,11 @@ test('Radius core surface registry includes first-party tab surfaces', () => {
     }),
     'radius://file-viewer-lab/?workspacePath=%2Frepo%2Fapp',
   )
+  assert.equal(
+    buildRadiusCoreExtensionSurfaceUrl('dialog-playground'),
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/dialog-playground/index.html',
+  )
+  assert.equal(buildRadiusCoreSurfaceUrl('dialog-playground'), 'radius://dialog-playground/')
   assert.equal(buildRadiusCoreExtensionSurfaceUrl('downloads'), null)
   assert.equal(buildRadiusCoreSurfaceUrl('downloads'), null)
 })

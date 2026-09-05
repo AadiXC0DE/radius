@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import {
+  DIALOG_PLAYGROUND_SHOW_CHANNEL,
+  DIALOG_PLAYGROUND_CANCEL_CHANNEL,
+  type DialogPlaygroundHostRequest,
+  type DialogPlaygroundResult,
+} from '@shared/dialogs/playground'
+import {
   RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_REQUEST_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_RESPONSE_CHANNEL,
@@ -162,7 +168,11 @@ import {
   type BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import {
+  JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL,
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+  JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
+  type BrowserShellJavaScriptDialogBoundsUpdate,
+  type BrowserShellJavaScriptDialogFocusOwnerRequest,
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -1980,11 +1990,34 @@ export const browserShell = {
   showAuthDialog: (request: BrowserShellAuthDialogRequest) => {
     return ipcRenderer.invoke(AUTH_SHOW_DIALOG_CHANNEL, request) as Promise<BrowserShellAuthDialogResponse>
   },
+  dialogPlayground: {
+    show: (request: DialogPlaygroundHostRequest) => ipcRenderer.invoke(DIALOG_PLAYGROUND_SHOW_CHANNEL, request) as Promise<DialogPlaygroundResult>,
+    cancel: (request: { ownerBrowserTabId: number }) => ipcRenderer.invoke(DIALOG_PLAYGROUND_CANCEL_CHANNEL, request) as Promise<boolean>,
+  },
   showJavaScriptDialog: (request: BrowserShellJavaScriptDialogRequest) => {
     return ipcRenderer.invoke(
       JAVASCRIPT_DIALOG_SHOW_CHANNEL,
       request,
     ) as Promise<BrowserShellJavaScriptDialogResponse>
+  },
+  updateJavaScriptDialogBounds: (
+    request: BrowserShellJavaScriptDialogBoundsUpdate,
+  ) => {
+    ipcRenderer.send(JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL, request)
+  },
+  onJavaScriptDialogFocusOwner: (
+    callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+  ) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      request: BrowserShellJavaScriptDialogFocusOwnerRequest,
+    ) => {
+      callback(request)
+    }
+    ipcRenderer.on(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    }
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
     tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))

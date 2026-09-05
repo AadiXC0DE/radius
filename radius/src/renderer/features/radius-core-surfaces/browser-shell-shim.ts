@@ -2,6 +2,7 @@ import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
+import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
 import {
   RADIUS_CORE_API_EVENT_CHANNEL,
   RADIUS_CORE_API_REQUEST_CHANNEL,
@@ -416,7 +417,9 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
 
   const postRequest = (path: string, args: unknown[], resolve: (value: unknown) => void, reject: (error: Error) => void) => {
     const requestId = createId('corona-api')
-    const timeoutId = window.setTimeout(() => {
+    // Human-driven previews have no response deadline. Main owns cancellation
+    // and owner lifecycle cleanup; other API calls keep their normal deadline.
+    const timeoutId = path === 'dialogPlayground.show' ? 0 : window.setTimeout(() => {
       const pending = pendingRequests.get(requestId)
       if (pending) clearPendingRequestTimers(pending)
       pendingRequests.delete(requestId)
@@ -925,6 +928,10 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
   const existingBrowserShell = root.browserShell ?? {}
   root.browserShell = {
     ...existingBrowserShell,
+    dialogPlayground: existingBrowserShell.dialogPlayground ?? {
+      show: (request: DialogPlaygroundRequest) => requestOne<DialogPlaygroundResult>(client, 'dialogPlayground.show', request),
+      cancel: () => requestOne<boolean>(client, 'dialogPlayground.cancel', {}),
+    },
     getSettingsPreferences: existingBrowserShell.getSettingsPreferences ?? settingsApi.getPreferences,
     updateSettingsPreferences: existingBrowserShell.updateSettingsPreferences ?? settingsApi.updatePreferences,
     onSettingsPreferencesUpdated: existingBrowserShell.onSettingsPreferencesUpdated ?? settingsApi.onPreferencesUpdated,

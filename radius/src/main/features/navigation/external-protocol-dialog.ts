@@ -1,6 +1,6 @@
+import { showBrowserMessageBox } from '@main/features/dialogs/native-browser-dialog'
 import {
   BrowserWindow,
-  dialog,
   ipcMain,
 } from 'electron'
 
@@ -35,14 +35,16 @@ function externalProtocolAppName(request: ExternalProtocolDialogRequest): string
     .join(' ') || `${scheme} application`
 }
 
-async function showExternalProtocolDialog(
+export async function showExternalProtocolDialog(
   parent: BrowserWindow,
   request: ExternalProtocolDialogRequest,
+  signal?: AbortSignal,
 ): Promise<ExternalProtocolDialogResponse> {
   try {
     const appName = externalProtocolAppName(request)
     const origin = displayOrigin(request)
-    const { response, checkboxChecked } = await dialog.showMessageBox(parent, {
+    const { response, checkboxChecked } = await showBrowserMessageBox(parent, {
+      signal,
       type: 'question',
       title: `Open ${appName}?`,
       message: `Open ${appName}?`,

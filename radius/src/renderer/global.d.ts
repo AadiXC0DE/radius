@@ -5,6 +5,7 @@ import type {
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -107,6 +108,8 @@ import type {
   BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import type {
+  BrowserShellJavaScriptDialogBoundsUpdate,
+  BrowserShellJavaScriptDialogFocusOwnerRequest,
   BrowserShellJavaScriptDialogRequest,
   BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -2155,9 +2158,20 @@ declare global {
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
       ) => Promise<BrowserShellAuthDialogResponse>
+      dialogPlayground: {
+        // The internal-page shim supplies ownership through the trusted host.
+        show: (request: DialogPlaygroundRequest & { ownerBrowserTabId?: number }) => Promise<DialogPlaygroundResult>
+        cancel: (request?: { ownerBrowserTabId: number }) => Promise<boolean>
+      }
       showJavaScriptDialog: (
         request: BrowserShellJavaScriptDialogRequest,
       ) => Promise<BrowserShellJavaScriptDialogResponse>
+      updateJavaScriptDialogBounds: (
+        request: BrowserShellJavaScriptDialogBoundsUpdate,
+      ) => void
+      onJavaScriptDialogFocusOwner: (
+        callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+      ) => () => void
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>

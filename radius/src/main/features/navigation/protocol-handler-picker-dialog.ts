@@ -3,6 +3,9 @@ import {
   MessageChannelMain,
   ipcMain,
 } from 'electron'
+import { join } from 'node:path'
+import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
+import { DIALOG_WINDOW_STYLE } from '@main/features/dialogs/dialog-window-style'
 
 import {
   PROTOCOL_HANDLER_PICKER_DIALOG_SHOW_CHANNEL,
@@ -135,6 +138,7 @@ function protocolHandlerPickerHtml(request: ProtocolHandlerPickerDialogRequest):
       color: #1a73e8;
     }
   </style>
+${DIALOG_WINDOW_STYLE}
 </head>
 <body>
   <header>
@@ -167,10 +171,24 @@ function protocolHandlerPickerHtml(request: ProtocolHandlerPickerDialogRequest):
 </html>`
 }
 
-function showProtocolHandlerPickerDialog(
+export async function showProtocolHandlerPickerDialog(
   parent: BrowserWindow,
   request: ProtocolHandlerPickerDialogRequest,
+  signal?: AbortSignal,
 ): Promise<ProtocolHandlerPickerDialogResponse> {
+  if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
+  const result = await showNativeBrowserDialog(parent, {
+    title: 'Choose protocol handler', detail: `Select an app or site to open ${request.url}.`,
+    primaryLabel: 'Open', cancelLabel: 'Cancel',
+    choices: request.handlers.map((handler, index) => ({ id: String(index), label: handler.url })),
+    selectedId: String(Math.max(0, request.handlers.findIndex((handler) => handler.isDefault))),
+  }, signal)
+  if (result.decision !== 'show-failed') {
+    const index = Number(result.selectedId)
+    return result.decision === 'accept' && result.selectedId !== undefined && Number.isInteger(index) && index >= 0 && index < request.handlers.length
+      ? { action: 'select', handlerIndex: index } : { action: 'cancel' }
+  }
+  if (signal?.aborted || parent.isDestroyed()) return { action: 'cancel' }
   return new Promise((resolve) => {
     const surface = request.browserSurface
     const pickerWindow = new BrowserWindow({
@@ -189,6 +207,7 @@ function showProtocolHandlerPickerDialog(
       title: 'Choose protocol handler',
       backgroundColor: '#f7f7f8',
       webPreferences: {
+        preload: join(__dirname, '../preload/dialog-window.js'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -200,6 +219,7 @@ function showProtocolHandlerPickerDialog(
     const settle = (response: ProtocolHandlerPickerDialogResponse): void => {
       if (settled) return
       settled = true
+      signal?.removeEventListener('abort', cancel)
       try {
         port1.close()
       } catch {
@@ -208,8 +228,14 @@ function showProtocolHandlerPickerDialog(
       if (!pickerWindow.isDestroyed()) pickerWindow.close()
       resolve(response)
     }
+    const cancel = () => settle({ action: 'cancel' })
+    signal?.addEventListener('abort', cancel, { once: true })
 
     pickerWindow.setMenuBarVisibility(false)
+    pickerWindow.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') { event.preventDefault(); cancel() }
+    })
+    pickerWindow.webContents.once('render-process-gone', cancel)
     pickerWindow.webContents.on('will-navigate', (event) => event.preventDefault())
     pickerWindow.webContents.once('did-finish-load', () => {
       pickerWindow.webContents.postMessage('browser-shell-protocol-handler-picker-port', null, [
@@ -221,7 +247,7 @@ function showProtocolHandlerPickerDialog(
     port1.on('message', (event) => {
       const data = event.data as Partial<ProtocolHandlerPickerMessage> | null
       if (!data || typeof data !== 'object') return
-      if (data.type === 'select' && typeof data.handlerIndex === 'number') {
+      if (data.type === 'select' && typeof data.handlerIndex === 'number' && Number.isInteger(data.handlerIndex) && data.handlerIndex >= 0 && data.handlerIndex < request.handlers.length) {
         settle({ action: 'select', handlerIndex: data.handlerIndex })
         return
       }
@@ -233,7 +259,7 @@ function showProtocolHandlerPickerDialog(
 
     void pickerWindow.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(protocolHandlerPickerHtml(request))}`,
-    )
+    ).catch(cancel)
   })
 }
 

@@ -88,6 +88,18 @@
       "placements": ["tab"],
       "restore": "restorable",
       "requiredPermissions": ["radius.workspace"]
+    },
+    {
+      "name": "dialog-playground",
+      "sourcePage": "dialog-playground",
+      "path": "pages/dialog-playground/index.html",
+      "title": "Dialog Playground",
+      "placements": ["tab"],
+      "restore": "restorable",
+      "requiredPermissions": [],
+      "webUiResource": {
+        "patterns": ["/dialog-playground"]
+      }
     }
   ]
 }

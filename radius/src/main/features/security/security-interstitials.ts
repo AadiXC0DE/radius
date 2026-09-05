@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { showBrowserMessageBox } from '@main/features/dialogs/native-browser-dialog'
+import { BrowserWindow, ipcMain } from 'electron'
 
 import {
   SECURITY_INTERSTITIAL_SHOW_CHANNEL,
@@ -66,124 +67,135 @@ function lookalikeUrlDetail(request: BrowserShellSecurityInterstitialRequest): s
   return lines.join('\n')
 }
 
+export async function showSecurityInterstitialDialog(
+  sourceWindow: BrowserWindow,
+  request: BrowserShellSecurityInterstitialRequest,
+  signal?: AbortSignal,
+): Promise<BrowserShellSecurityInterstitialResponse> {
+  if (request.kind === 'captive-portal') {
+    await showBrowserMessageBox(sourceWindow, {
+      signal,
+      type: 'warning',
+      title: 'Network sign-in may be required',
+      message: 'Network sign-in may be required',
+      detail: request.loginUrl
+        ? `Chromium detected a captive portal while loading ${displayHost(request.url)}.\nLogin URL: ${request.loginUrl}`
+        : `Chromium detected a captive portal while loading ${displayHost(request.url)}.`,
+      buttons: ['OK'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+    })
+    return { action: 'acknowledge' }
+  }
+
+  if (request.kind === 'https-only-mode') {
+    const result = await showBrowserMessageBox(sourceWindow, {
+      signal,
+      type: 'warning',
+      title: 'Use insecure connection?',
+      message: 'Use insecure connection?',
+      detail: httpsOnlyDetail(request),
+      buttons: ['Back', 'Continue'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+    })
+    return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
+  }
+
+  if (request.kind === 'insecure-form') {
+    const result = await showBrowserMessageBox(sourceWindow, {
+      signal,
+      type: 'warning',
+      title: 'Submit form insecurely?',
+      message: 'Submit form insecurely?',
+      detail: insecureFormDetail(request),
+      buttons: ['Cancel', 'Send anyway'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+    })
+    return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
+  }
+
+  if (request.kind === 'mixed-form') {
+    const result = await showBrowserMessageBox(sourceWindow, {
+      signal,
+      type: 'warning',
+      title: 'Submit form insecurely?',
+      message: 'Submit form insecurely?',
+      detail: insecureFormDetail(request),
+      buttons: ['Cancel', 'Send anyway'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+    })
+    return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
+  }
+
+  if (request.kind === 'malicious-site') {
+    const result = await showBrowserMessageBox(sourceWindow, {
+      signal,
+      type: 'error',
+      title: 'Dangerous site blocked',
+      message: 'Dangerous site blocked',
+      detail: maliciousSiteDetail(request),
+      buttons: ['Back', 'Continue'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+    })
+    return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
+  }
+
+  if (request.kind === 'lookalike-url') {
+    const result = await showBrowserMessageBox(sourceWindow, {
+      signal,
+      type: 'warning',
+      title: 'Possible deceptive site',
+      message: 'Possible deceptive site',
+      detail: lookalikeUrlDetail(request),
+      buttons: ['Back', 'Continue'],
+      cancelId: 0,
+      defaultId: 0,
+      noLink: true,
+    })
+    return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
+  }
+
+  if (request.kind === 'ssl-error' && request.isMainFrameRequest === false) {
+    return { action: 'deny' }
+  }
+
+  const buttons = request.strictEnforcement
+    ? ['Back']
+    : ['Back', 'Continue']
+  const result = await showBrowserMessageBox(sourceWindow, {
+    signal,
+    type: 'warning',
+    title: 'Your connection is not private',
+    message: 'Your connection is not private',
+    detail: certificateDetail(request),
+    buttons,
+    cancelId: 0,
+    defaultId: 0,
+    noLink: true,
+  })
+
+  if (!request.strictEnforcement && result.response === 1) {
+    return { action: 'proceed' }
+  }
+  return { action: 'deny' }
+}
+
 export function registerSecurityInterstitialHandlers(): void {
   ipcMain.handle(
     SECURITY_INTERSTITIAL_SHOW_CHANNEL,
-    async (
-      event,
-      request: BrowserShellSecurityInterstitialRequest,
-    ): Promise<BrowserShellSecurityInterstitialResponse> => {
+    async (event, request: BrowserShellSecurityInterstitialRequest): Promise<BrowserShellSecurityInterstitialResponse> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return { action: 'deny' }
-
-      if (request.kind === 'captive-portal') {
-        await dialog.showMessageBox(sourceWindow, {
-          type: 'warning',
-          title: 'Network sign-in may be required',
-          message: 'Network sign-in may be required',
-          detail: request.loginUrl
-            ? `Chromium detected a captive portal while loading ${displayHost(request.url)}.\nLogin URL: ${request.loginUrl}`
-            : `Chromium detected a captive portal while loading ${displayHost(request.url)}.`,
-          buttons: ['OK'],
-          cancelId: 0,
-          defaultId: 0,
-          noLink: true,
-        })
-        return { action: 'acknowledge' }
-      }
-
-      if (request.kind === 'https-only-mode') {
-        const result = await dialog.showMessageBox(sourceWindow, {
-          type: 'warning',
-          title: 'Use insecure connection?',
-          message: 'Use insecure connection?',
-          detail: httpsOnlyDetail(request),
-          buttons: ['Back', 'Continue'],
-          cancelId: 0,
-          defaultId: 0,
-          noLink: true,
-        })
-        return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
-      }
-
-      if (request.kind === 'insecure-form') {
-        const result = await dialog.showMessageBox(sourceWindow, {
-          type: 'warning',
-          title: 'Submit form insecurely?',
-          message: 'Submit form insecurely?',
-          detail: insecureFormDetail(request),
-          buttons: ['Cancel', 'Send anyway'],
-          cancelId: 0,
-          defaultId: 0,
-          noLink: true,
-        })
-        return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
-      }
-
-      if (request.kind === 'mixed-form') {
-        const result = await dialog.showMessageBox(sourceWindow, {
-          type: 'warning',
-          title: 'Submit form insecurely?',
-          message: 'Submit form insecurely?',
-          detail: insecureFormDetail(request),
-          buttons: ['Cancel', 'Send anyway'],
-          cancelId: 0,
-          defaultId: 0,
-          noLink: true,
-        })
-        return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
-      }
-
-      if (request.kind === 'malicious-site') {
-        const result = await dialog.showMessageBox(sourceWindow, {
-          type: 'error',
-          title: 'Dangerous site blocked',
-          message: 'Dangerous site blocked',
-          detail: maliciousSiteDetail(request),
-          buttons: ['Back', 'Continue'],
-          cancelId: 0,
-          defaultId: 0,
-          noLink: true,
-        })
-        return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
-      }
-
-      if (request.kind === 'lookalike-url') {
-        const result = await dialog.showMessageBox(sourceWindow, {
-          type: 'warning',
-          title: 'Possible deceptive site',
-          message: 'Possible deceptive site',
-          detail: lookalikeUrlDetail(request),
-          buttons: ['Back', 'Continue'],
-          cancelId: 0,
-          defaultId: 0,
-          noLink: true,
-        })
-        return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
-      }
-
-      if (request.kind === 'ssl-error' && request.isMainFrameRequest === false) {
-        return { action: 'deny' }
-      }
-
-      const buttons = request.strictEnforcement
-        ? ['Back']
-        : ['Back', 'Continue']
-      const result = await dialog.showMessageBox(sourceWindow, {
-        type: 'warning',
-        title: 'Your connection is not private',
-        message: 'Your connection is not private',
-        detail: certificateDetail(request),
-        buttons,
-        cancelId: 0,
-        defaultId: 0,
-        noLink: true,
-      })
-
-      if (!request.strictEnforcement && result.response === 1) {
-        return { action: 'proceed' }
-      }
-      return { action: 'deny' }
+      return showSecurityInterstitialDialog(sourceWindow, request)
     },
   )
 }

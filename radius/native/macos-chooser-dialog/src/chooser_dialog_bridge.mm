@@ -1,4 +1,4 @@
-// Browser-shell native module: Chrome-like macOS chooser dialogs.
+// Browser-shell native module: Radius-styled macOS chooser dialogs.
 //
 // Presents USB/HID/Serial/Bluetooth/client-certificate chooser prompts as a
 // small AppKit card above Electron's native contentview surface. The card is
@@ -7,6 +7,8 @@
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#define RADIUS_DIALOG_BUTTON_CLASS BSChooserDialogButtonBase
+#include "../../dialog-button.inc.h"
 
 #include <node_api.h>
 #include <memory>
@@ -106,17 +108,6 @@ NSString* PrimaryLabelForKind(NSString* kind) {
   return @"Connect";
 }
 
-NSColor* ColorRGB(int red, int green, int blue, CGFloat alpha = 1.0) {
-  return [NSColor colorWithSRGBRed:red / 255.0
-                             green:green / 255.0
-                              blue:blue / 255.0
-                             alpha:alpha];
-}
-
-NSFont* ChromeFont(CGFloat size, NSFontWeight weight = NSFontWeightRegular) {
-  return [NSFont systemFontOfSize:size weight:weight];
-}
-
 NSString* HexId(NSDictionary* item, NSString* key) {
   id value = item[key];
   if (![value respondsToSelector:@selector(integerValue)]) return @"0000";
@@ -182,9 +173,27 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 @property(nonatomic, weak) NSView* cardView;
 @end
 
-@interface BSChooserButton : NSButton
+@interface BSChooserButton : BSChooserDialogButtonBase
 @property(nonatomic, assign) BOOL chooserPrimary;
+@property(nonatomic, assign) BOOL dark;
 - (void)refreshChooserStyle;
+@end
+
+// Keep native selection/accessibility behavior; only customize row painting.
+@interface BSChooserTableRowView : NSTableRowView
+@property(nonatomic, assign) BOOL dark;
+@end
+
+@implementation BSChooserTableRowView
+- (void)drawSelectionInRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  if (self.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone) return;
+  [[RadiusDialogStyle::title(self.dark) colorWithAlphaComponent:self.dark ? 0.14 : 0.10] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 4, 2) xRadius:6 yRadius:6] fill];
+}
+- (NSBackgroundStyle)interiorBackgroundStyle {
+  return NSBackgroundStyleNormal;
+}
 @end
 
 @interface BSChooserDialogSession
@@ -202,6 +211,10 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 @property(nonatomic, strong) NSProgressIndicator* progressIndicator;
 @property(nonatomic, assign) BOOL resolved;
 @property(nonatomic, assign) BOOL isCertificate;
+@property(nonatomic, assign) BOOL dark;
+@property(nonatomic, strong) NSButton* cancelButton;
+@property(nonatomic, strong) id keyMonitor;
+@property(nonatomic, strong) id closeObserver;
 @property(nonatomic, assign) napi_threadsafe_function tsfn;
 - (instancetype)initWithPromptId:(NSString*)promptId
                             kind:(NSString*)kind
@@ -220,8 +233,8 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   if (!self) return nil;
   self.bordered = NO;
   self.wantsLayer = YES;
-  self.layer.cornerRadius = frameRect.size.height / 2.0;
-  self.font = ChromeFont(12.0, NSFontWeightMedium);
+  self.layer.cornerRadius = RadiusDialogStyle::buttonRadius;
+  self.font = RadiusDialogStyle::bodyFont();
   [self refreshChooserStyle];
   return self;
 }
@@ -232,30 +245,33 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 }
 
 - (void)refreshChooserStyle {
-  NSColor* background = nil;
-  NSColor* text = nil;
+  BOOL primary = self.chooserPrimary && self.enabled;
+  self.normalFill = primary ? RadiusDialogStyle::primary(self.dark) : RadiusDialogStyle::secondary(self.dark);
+  self.normalTextColor = primary ? RadiusDialogStyle::primaryText(self.dark) : RadiusDialogStyle::title(self.dark);
+  self.hoverFill = self.enabled ? [self.normalFill blendedColorWithFraction:0.10 ofColor:self.normalTextColor] : self.normalFill;
+  self.hoverTextColor = self.normalTextColor;
+  self.labelWeight = self.chooserPrimary ? NSFontWeightSemibold : NSFontWeightMedium;
+  self.darkAppearance = self.dark;
+  self.shortcutText = self.chooserPrimary ? @"↵" : @"esc";
+  self.shortcutBadge = !self.chooserPrimary;
+  [self updateAppearance];
+  // The shared button leaves disabled fills to its presenter. Clear the
+  // previously enabled fill when discovery leaves the chooser unselected.
   if (!self.enabled) {
-    background = ColorRGB(232, 232, 232);
-    text = ColorRGB(155, 155, 155);
-  } else if (self.chooserPrimary) {
-    background = ColorRGB(26, 115, 232);
-    text = NSColor.whiteColor;
-  } else {
-    background = ColorRGB(218, 232, 255);
-    text = ColorRGB(46, 72, 122);
+    self.layer.backgroundColor = self.normalFill.CGColor;
+    [self setNeedsDisplay:YES];
   }
-  self.layer.backgroundColor = background.CGColor;
-  self.attributedTitle = [[NSAttributedString alloc]
-    initWithString:self.title ?: @""
-        attributes:@{
-          NSForegroundColorAttributeName : text,
-          NSFontAttributeName : ChromeFont(12.0, NSFontWeightMedium),
-        }];
 }
 
 @end
 
 @implementation BSChooserRootView
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  [RadiusDialogStyle::scrim(self.session.dark) setFill];
+  NSRectFill(self.bounds);
+}
 
 - (BOOL)acceptsFirstResponder {
   return YES;
@@ -310,19 +326,26 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   if (!label) {
     label = [NSTextField labelWithString:@""];
     label.identifier = @"device-cell";
-    label.font = ChromeFont(11.0);
-    label.textColor = ColorRGB(36, 36, 36);
+    label.font = RadiusDialogStyle::bodyFont();
+    label.textColor = RadiusDialogStyle::title(self.dark);
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.maximumNumberOfLines = 1;
   }
   NSDictionary* item = self.items[(NSUInteger)row];
   label.stringValue = self.isCertificate ? LabelForCertificate(item, row)
                                          : LabelForDevice(item);
+  label.toolTip = label.stringValue;
   return label;
 }
 
+- (NSTableRowView*)tableView:(NSTableView*)tableView rowViewForRow:(NSInteger)row {
+  BSChooserTableRowView* rowView = [[BSChooserTableRowView alloc] initWithFrame:NSZeroRect];
+  rowView.dark = self.dark;
+  return rowView;
+}
+
 - (CGFloat)tableView:(NSTableView*)tableView heightOfRow:(NSInteger)row {
-  return 30.0;
+  return 34.0;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification*)notification {
@@ -336,8 +359,8 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 }
 
 - (void)layoutCard {
-  const CGFloat cardWidth = 340.0;
-  const CGFloat cardHeight = 286.0;
+  const CGFloat cardWidth = self.cardView.frame.size.width;
+  const CGFloat cardHeight = self.cardView.frame.size.height;
   NSRect bounds = self.containerView.bounds;
   self.overlayView.frame = bounds;
   self.cardView.frame =
@@ -349,6 +372,20 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 - (void)showInSourceView:(NSView*)sourceView payload:(NSDictionary*)payload {
   NSWindow* window = sourceView.window;
   self.containerView = window.contentView;
+  self.dark = [[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+  const CGFloat padding = RadiusDialogStyle::padding;
+  const CGFloat contentWidth = RadiusDialogStyle::width - padding * 2;
+  NSString* titleText = TitleForKind(self.kind, self.origin);
+  const CGFloat titleHeight = MIN(60.0, MAX(20.0, ceil([titleText boundingRectWithSize:NSMakeSize(contentWidth, CGFLOAT_MAX)
+                                                                               options:NSStringDrawingUsesLineFragmentOrigin
+                                                                            attributes:@{NSFontAttributeName : RadiusDialogStyle::titleFont()}]
+                                                      .size.height)));
+  const CGFloat listY = RadiusDialogStyle::topPadding + titleHeight + 22;
+  const CGFloat listHeight = 170;
+  const CGFloat statusY = listY + listHeight + 14;
+  const CGFloat actionY = statusY + 20 + 16;
+  const CGFloat buttonHeight = RadiusDialogStyle::buttonHeight;
+  const CGFloat cardHeight = actionY + buttonHeight + RadiusDialogStyle::bottomPadding;
 
   self.overlayView =
     [[BSChooserRootView alloc] initWithFrame:self.containerView.bounds];
@@ -356,14 +393,8 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   self.overlayView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
   BSChooserFlippedView* card =
-    [[BSChooserFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 340, 286)];
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  card.layer.cornerRadius = 8.0;
-  card.layer.shadowColor = NSColor.blackColor.CGColor;
-  card.layer.shadowOpacity = 0.22;
-  card.layer.shadowRadius = 18.0;
-  card.layer.shadowOffset = NSMakeSize(0, -2);
+    [[BSChooserFlippedView alloc] initWithFrame:NSMakeRect(0, 0, RadiusDialogStyle::width, cardHeight)];
+  RadiusDialogStyle::card(card, self.dark);
   card.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin |
                           NSViewMinYMargin | NSViewMaxYMargin;
   self.cardView = card;
@@ -371,71 +402,81 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   [self.overlayView addSubview:card];
 
   NSTextField* title =
-    [NSTextField labelWithString:TitleForKind(self.kind, self.origin)];
-  title.font = ChromeFont(13.0, NSFontWeightSemibold);
-  title.textColor = ColorRGB(48, 48, 48);
-  title.lineBreakMode = NSLineBreakByTruncatingTail;
-  title.maximumNumberOfLines = 1;
-  title.frame = NSMakeRect(16, 14, 308, 18);
+    [NSTextField wrappingLabelWithString:titleText];
+  title.font = RadiusDialogStyle::titleFont();
+  title.textColor = RadiusDialogStyle::title(self.dark);
+  title.lineBreakMode = NSLineBreakByWordWrapping;
+  title.cell.usesSingleLineMode = NO;
+  title.maximumNumberOfLines = 3;
+  title.toolTip = titleText;
+  title.frame = NSMakeRect(padding, RadiusDialogStyle::topPadding, contentWidth, titleHeight);
   [card addSubview:title];
 
   NSScrollView* scrollView =
-    [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 43, 308, 170)];
-  scrollView.borderType = NSLineBorder;
+    [[NSScrollView alloc] initWithFrame:NSMakeRect(padding, listY, contentWidth, listHeight)];
+  scrollView.borderType = NSNoBorder;
+  scrollView.wantsLayer = YES;
+  scrollView.layer.cornerRadius = RadiusDialogStyle::buttonRadius;
+  scrollView.layer.masksToBounds = YES;
   scrollView.hasVerticalScroller = YES;
   scrollView.autohidesScrollers = YES;
   scrollView.drawsBackground = YES;
-  scrollView.backgroundColor = NSColor.whiteColor;
+  scrollView.backgroundColor = RadiusDialogStyle::input(self.dark);
 
   self.tableView =
-    [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 308, 170)];
+    [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, contentWidth, listHeight)];
+  self.tableView.backgroundColor = RadiusDialogStyle::input(self.dark);
+  self.tableView.focusRingType = NSFocusRingTypeNone;
   self.tableView.headerView = nil;
   self.tableView.dataSource = self;
   self.tableView.delegate = self;
   self.tableView.allowsEmptySelection = YES;
-  self.tableView.usesAlternatingRowBackgroundColors = YES;
+  self.tableView.usesAlternatingRowBackgroundColors = NO;
   self.tableView.intercellSpacing = NSMakeSize(0, 0);
   NSTableColumn* column =
     [[NSTableColumn alloc] initWithIdentifier:@"device"];
-  column.width = 300.0;
+  column.width = contentWidth;
   [self.tableView addTableColumn:column];
   scrollView.documentView = self.tableView;
   [card addSubview:scrollView];
 
   NSImageView* helpIcon =
-    [[NSImageView alloc] initWithFrame:NSMakeRect(17, 237, 14, 14)];
+    [[NSImageView alloc] initWithFrame:NSMakeRect(padding, statusY + 3, 14, 14)];
   if (@available(macOS 11.0, *)) {
     helpIcon.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle"
                                accessibilityDescription:@"Help"];
   }
-  helpIcon.contentTintColor = ColorRGB(85, 85, 85);
+  helpIcon.contentTintColor = RadiusDialogStyle::detail(self.dark);
   [card addSubview:helpIcon];
 
   self.progressIndicator =
-    [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(45, 236, 14, 14)];
+    [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(padding + 24, statusY + 3, 14, 14)];
   self.progressIndicator.style = NSProgressIndicatorStyleSpinning;
   self.progressIndicator.controlSize = NSControlSizeSmall;
   self.progressIndicator.displayedWhenStopped = NO;
   [card addSubview:self.progressIndicator];
 
   self.statusLabel = [NSTextField labelWithString:@""];
-  self.statusLabel.font = ChromeFont(11.0);
-  self.statusLabel.textColor = ColorRGB(90, 90, 90);
-  self.statusLabel.frame = NSMakeRect(63, 236, 105, 16);
+  self.statusLabel.font = RadiusDialogStyle::bodyFont();
+  self.statusLabel.textColor = RadiusDialogStyle::detail(self.dark);
+  self.statusLabel.frame = NSMakeRect(padding + 46, statusY, contentWidth - 46, 20);
   [card addSubview:self.statusLabel];
 
   BSChooserButton* cancel =
-    [[BSChooserButton alloc] initWithFrame:NSMakeRect(217, 231, 58, 28)];
-  cancel.title = @"Cancel";
+    [[BSChooserButton alloc] initWithFrame:NSMakeRect(RadiusDialogStyle::width - padding - 232, actionY, 110, buttonHeight)];
+  cancel.dark = self.dark;
+  cancel.labelText = @"Cancel";
   cancel.chooserPrimary = NO;
   [cancel refreshChooserStyle];
   cancel.target = self;
   cancel.action = @selector(cancelClicked:);
   [card addSubview:cancel];
+  self.cancelButton = cancel;
 
   self.primaryButton =
-    [[BSChooserButton alloc] initWithFrame:NSMakeRect(282, 231, 50, 28)];
-  self.primaryButton.title = PrimaryLabelForKind(self.kind);
+    [[BSChooserButton alloc] initWithFrame:NSMakeRect(RadiusDialogStyle::width - padding - 110, actionY, 110, buttonHeight)];
+  self.primaryButton.dark = self.dark;
+  self.primaryButton.labelText = PrimaryLabelForKind(self.kind);
   self.primaryButton.chooserPrimary = YES;
   self.primaryButton.target = self;
   self.primaryButton.action = @selector(primaryClicked:);
@@ -445,6 +486,34 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   [self layoutCard];
   [self.containerView addSubview:self.overlayView positioned:NSWindowAbove relativeTo:nil];
   [window makeFirstResponder:self.overlayView];
+  __weak BSChooserDialogSession* weakSession = self;
+  self.closeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:window queue:nil usingBlock:^(__unused NSNotification* note) { [weakSession cancel]; }];
+  self.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                          handler:^NSEvent*(NSEvent* event) {
+                                                            BSChooserDialogSession* session = weakSession;
+                                                            if (!session || session.resolved || event.window != session.overlayView.window) return event;
+                                                            NSResponder* responder = event.window.firstResponder;
+                                                            if (![responder isKindOfClass:NSView.class] || ![(NSView*)responder isDescendantOf:session.overlayView]) return event;
+                                                            if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return event;
+                                                            if (event.keyCode == 53) {
+                                                              [session cancel];
+                                                              return nil;
+                                                            }
+                                                            if (event.keyCode == 36 || event.keyCode == 76) {
+                                                              if (responder == session.cancelButton) [session cancel];
+                                                              else [session primaryClicked:nil];
+                                                              return nil;
+                                                            }
+                                                            if (event.keyCode == 48) {
+                                                              NSArray<NSView*>* controls = session.primaryButton.enabled ? @[ session.tableView, session.cancelButton, session.primaryButton ] : @[ session.tableView, session.cancelButton ];
+                                                              NSUInteger index = [controls indexOfObject:(NSView*)responder];
+                                                              BOOL backwards = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+                                                              NSUInteger next = index == NSNotFound ? (backwards ? controls.count - 1 : 0) : (index + (backwards ? controls.count - 1 : 1)) % controls.count;
+                                                              [event.window makeFirstResponder:controls[next]];
+                                                              return nil;
+                                                            }
+                                                            return event;
+                                                          }];
 }
 
 - (void)updateWithPayload:(NSDictionary*)payload {
@@ -475,7 +544,7 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
     self.statusLabel.stringValue = @"Scanning...";
     [self.progressIndicator startAnimation:nil];
   } else {
-    self.statusLabel.stringValue = @"";
+    self.statusLabel.stringValue = self.items.count ? @"" : @"No devices available";
     [self.progressIndicator stopAnimation:nil];
   }
   [self refreshPrimaryEnabled];
@@ -484,6 +553,14 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 - (void)settleWithJson:(NSString*)json {
   if (self.resolved) return;
   self.resolved = YES;
+  if (self.keyMonitor) {
+    [NSEvent removeMonitor:self.keyMonitor];
+    self.keyMonitor = nil;
+  }
+  if (self.closeObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:self.closeObserver];
+    self.closeObserver = nil;
+  }
   NSLog(@"[permission-site-trace][radius.native.chooser-dialog] resolving promptId=%@ kind=%@ result=%@",
     self.promptId, self.kind, json);
 
