@@ -1,4 +1,6 @@
 import React from 'react'
+import { toast } from 'sonner'
+import type { BrowserShellWorktreeDeletionFinishedPayload } from '@shared/worktrees/contracts'
 import { encodeGroupId, encodeTabId } from '@sandbox-technologies/radius-cli/protocol'
 
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
@@ -90,9 +92,8 @@ type UseWorktreeDialogsResult = {
 /**
  * Owns the "Create Worktree" and "Delete Worktree" flows for project groups:
  * the worktree IPC calls, naming defaults, and delete confirmation response
- * handling. Workspace-tab opening/deletion is injected by the tabs provider so
- * tab grouping, recent-workspace updates, and focus policy stay in one renderer
- * orchestration path.
+ * handling. Workspace opening is injected by the tabs provider; deletion and
+ * native tab shutdown are coordinated by main independently of this hook.
  */
 export function useWorktreeDialogs({
   openWorkspaceTab,
@@ -105,6 +106,60 @@ export function useWorktreeDialogs({
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
   const worktreeDialogPendingRef = React.useRef(false)
   const retryingTabIdsRef = React.useRef(new Set<number>())
+  const projectsRef = React.useRef(projectsById)
+  React.useLayoutEffect(() => {
+    projectsRef.current = projectsById
+  }, [projectsById])
+
+  React.useEffect(() => {
+    const pending = new Set<string>()
+    const toastId = (workspaceId: string) => `worktree-deletion:${workspaceId}`
+    const showResult = (payload: BrowserShellWorktreeDeletionFinishedPayload) => {
+      const id = toastId(payload.workspaceId)
+      if (payload.response.success) {
+        toast.success('Worktree deleted', { id, duration: 2_000 })
+      } else {
+        toast.error('Worktree cleanup needs attention', {
+          id,
+          description: payload.response.error,
+          duration: Infinity,
+          action: {
+            label: 'Retry',
+            onClick: () => {
+              toast.loading('Deleting worktree…', { id })
+              void window.browserShell.worktrees.delete({
+                workspaceId: payload.workspaceId,
+                rootPath: payload.rootPath,
+              }).then((response) => showResult({ ...payload, response }), (error: unknown) => {
+                toast.error('Worktree cleanup needs attention', {
+                  id, description: error instanceof Error ? error.message : String(error),
+                })
+              })
+            },
+          },
+        })
+      }
+    }
+    const unsubscribeAccepted = window.browserShell.worktrees.onDeletionAccepted((payload) => {
+      if (!Object.values(projectsRef.current).some((project) =>
+        project.workspaceId === payload.workspaceId ||
+        normalizeProjectRootPath(project.rootPath) === normalizeProjectRootPath(payload.rootPath))) return
+      pending.add(payload.workspaceId)
+      toast.loading('Deleting worktree…', {
+        id: toastId(payload.workspaceId),
+        description: 'Closing tabs and stopping workspace activity.',
+      })
+    })
+    const unsubscribeFinished = window.browserShell.worktrees.onDeletionFinished((payload) => {
+      if (!pending.delete(payload.workspaceId)) return
+      showResult(payload)
+    })
+    return () => {
+      unsubscribeAccepted()
+      unsubscribeFinished()
+      for (const workspaceId of pending) toast.dismiss(toastId(workspaceId))
+    }
+  }, [])
 
   const createWorktreeFromProjectSource = React.useCallback((
     source: WorktreeCreationSource,
@@ -255,7 +310,6 @@ export function useWorktreeDialogs({
     if (worktreeDialogPendingRef.current) return
     worktreeDialogPendingRef.current = true
 
-    const groupId = group.id
     const rootPath = project.rootPath
     void (async () => {
       try {
@@ -272,7 +326,7 @@ export function useWorktreeDialogs({
           }
           return
         }
-        onWorktreeDeleted(groupId, rootPath)
+        if (!response.success) onWorktreeDeleted(group.id, rootPath)
       } catch (error: unknown) {
         console.warn('[worktrees] failed to delete worktree:', error)
       } finally {

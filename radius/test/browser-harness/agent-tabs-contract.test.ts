@@ -123,6 +123,21 @@ test('claimed tab indicator ids include all agent-controlled tabs', () => {
   assert.deepEqual([...store.claimedTabIds()], [10, 20])
 })
 
+test('workspace closure prunes native-absent agent claims in one publication', () => {
+  const store = new AgentTabsOwnershipStore()
+  store.set(10, { ownership: 'owned' })
+  store.set(20, { ownership: 'borrowed' })
+  store.set(30, { ownership: 'owned' })
+  let publications = 0
+  const unsubscribe = store.subscribe(() => { publications += 1 })
+  store.prune(new Set([30]))
+  assert.deepEqual([...store.claimedTabIds()], [30])
+  assert.equal(publications, 1)
+  store.prune(new Set([30]))
+  assert.equal(publications, 1)
+  unsubscribe()
+})
+
 test('turn registry cleanup leaves browser target lifetime to the session layer', async () => {
   const turnRegistry = await source('radius/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const sessionRegistry = await source('radius/src/main/features/browser-harness/session/session-registry.ts')

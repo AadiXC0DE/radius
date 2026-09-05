@@ -6,6 +6,9 @@ export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
 export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
 export const WORKTREE_CREATION_PREPARED_EVENT = 'browser-shell:worktrees:creation-prepared'
 export const WORKTREE_DELETION_ACCEPTED_EVENT = 'browser-shell:worktrees:deletion-accepted'
+export const WORKTREE_CLOSE_TABS_EVENT = 'browser-shell:worktrees:close-tabs'
+export const WORKTREE_CLOSE_TABS_RESULT_CHANNEL = 'browser-shell:worktrees:close-tabs-result'
+export const WORKTREE_DELETION_FINISHED_EVENT = 'browser-shell:worktrees:deletion-finished'
 export const WORKTREE_GET_SETUP_CHANNEL = 'browser-shell:worktrees:get-setup'
 export const WORKTREE_RUN_SETUP_CHANNEL = 'browser-shell:worktrees:run-setup'
 export const WORKTREE_SHOW_FAILURE_CHANNEL = 'browser-shell:worktrees:show-failure'
@@ -14,6 +17,21 @@ export type BrowserShellWorktreeFailureDialogRequest = { label: string; error: s
 export type BrowserShellWorktreeFailureDialogAction = 'retry' | 'close-group' | 'dismiss'
 
 export type BrowserShellWorkspaceKind = 'project' | 'worktree'
+
+export interface WorktreeTabScope {
+  workspaceId: string
+  rootPath: string
+}
+
+export interface WorktreeCloseTabsRequest extends WorktreeTabScope {
+  operationId: string
+  tabIds: number[]
+}
+
+export interface WorktreeCloseTabsResult {
+  operationId: string
+  error?: string
+}
 
 export type BrowserShellWorktreeStatus = 'ready' | 'creating' | 'failed' | 'deleting'
 
@@ -84,6 +102,7 @@ export interface BrowserShellWorkspaceRecord {
     origin?: BrowserShellWorktreeOrigin
     ownerId?: string
     status: BrowserShellWorktreeStatus
+    deletionRequestedAt?: number
     errorMessage?: string | null
     lastErrorAt?: number | null
     setup?: {
@@ -170,6 +189,10 @@ export interface BrowserShellDeleteWorktreeWithConfirmationRequest extends Brows
 export interface BrowserShellWorktreeDeletionAcceptedPayload {
   workspaceId: string
   rootPath: string
+}
+
+export interface BrowserShellWorktreeDeletionFinishedPayload extends BrowserShellWorktreeDeletionAcceptedPayload {
+  response: BrowserShellDeleteWorktreeResponse
 }
 
 export type BrowserShellDeleteWorktreeResponse =

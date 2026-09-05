@@ -40,6 +40,8 @@ import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-per
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { NativeActiveTabCloseCommittedPayload } from '@shared/tabs/native-active-close'
+import { worktreeOwnsGroupMetadata, worktreeOwnsProject } from '@shared/worktrees/tab-ownership'
+import { closeWorktreeTabs } from '../lib/close-worktree-tabs'
 import {
   captureActiveTabThumbnail,
   pruneTabThumbnails,
@@ -8738,6 +8740,13 @@ export function useContentViewRuntime(options: {
       } = {},
     ): number | null => {
       const snapshot = result.snapshot
+      const latestWorkspace = workspaceModelRef.current?.getLatest()
+      const revision = Math.max(result.acceptedRevision, snapshot?.revision ?? 0)
+      const layoutRevision = Math.max(result.acceptedLayoutRevision, snapshot?.layoutRevision ?? 0)
+      if (latestWorkspace && (
+        revision < latestWorkspace.nativeRevision ||
+        (revision === latestWorkspace.nativeRevision && layoutRevision < latestWorkspace.nativeLayoutRevision)
+      )) return activeTabIdRef.current
       const closedTabIdSet = new Set(result.closedTabIds)
       const authoritativeIds = options.workspaceSnapshot?.orderedTabIds ?? result.ids ?? snapshot?.ids ?? null
       if (result.closedTabIds.length > 0 && !authoritativeIds) {
@@ -11180,11 +11189,87 @@ export function useContentViewRuntime(options: {
     return createdTabId
   }, [createActiveTab, manager])
 
+  React.useEffect(() => {
+    if (!enabled || !webContentsReady) return
+    return window.browserShell.worktrees.onCloseTabs(async (request) => {
+      await closeWorktreeTabs(request, {
+        snapshot: () => {
+          const namespace = getWebContentsNamespace()
+          const snapshot = namespace.getCurrentWindowSnapshot()
+          if (!snapshot.membershipComplete || !snapshot.validation.valid) {
+            throw new Error('Native workspace snapshot is incomplete or invalid.')
+          }
+          let changed = false
+          if (snapshot.ids.length > 0) {
+            for (const group of snapshot.groups) {
+              if (!worktreeOwnsGroupMetadata(request, group.metadata) ||
+                snapshot.states.some((state) => state.groupId === group.id)) continue
+              namespace.deleteTabGroup(group.id)
+              changed = true
+            }
+          }
+          return changed ? namespace.getCurrentWindowSnapshot() : snapshot
+        },
+        close: async (tabIds) => {
+          const handles = getWebContentsNamespace().fromIds(tabIds, { adopt: true })
+          for (const tabId of tabIds) closingTabIdsRef.current.add(tabId)
+          try {
+            return await manager.requestCloseTabs(handles, {
+              waitForBeforeUnload: false,
+              chromePhase: 'fast-if-no-beforeunload',
+              cause: { source: 'radius', label: 'worktree.close-tabs', operationId: request.operationId },
+            })
+          } finally {
+            for (const tabId of tabIds) closingTabIdsRef.current.delete(tabId)
+          }
+        },
+        commit: (snapshot, closedTabIds) => {
+          const liveIds = new Set(snapshot.ids)
+          const groups = mergeNativeAndProductTabGroups(
+            tabGroupsRef.current,
+            buildTabGroupsFromNativeSnapshots(
+              snapshot.states.map((state) => ({ tabId: state.id, groupId: state.groupId ?? -1 })),
+              snapshot.groups,
+              tabGroupsRef.current,
+            ),
+            snapshot.ids,
+          ).filter((group) => !worktreeOwnsProject(request, group.projectId) ||
+            group.tabIds.some((tabId) => liveIds.has(tabId)))
+          const splits = projectNativeLayoutWithStableSingleTabIdentity(
+            snapshot.layout as TabSlotsState,
+            snapshot.ids,
+            snapshot.activeTabId,
+            tabSlotsRef.current,
+          )
+          if (!workspaceModel.foldNativeCommit({
+            revision: snapshot.revision,
+            layoutRevision: snapshot.layoutRevision,
+            ids: snapshot.ids,
+            statesById: new Map(snapshot.states.map((state) => [state.id, state])),
+            activeTabId: snapshot.activeTabId,
+          }, { groups, splits })) return
+          tabGroupsRef.current = groups
+          adoptNativeCloseSnapshot({
+            snapshot,
+            acceptedRevision: snapshot.revision,
+            acceptedLayoutRevision: snapshot.layoutRevision,
+            closedTabIds,
+            blockedTabIds: [],
+            results: {},
+          }, { workspaceSnapshot: workspaceModel.getLatest(), reason: 'worktree-close-tabs' })
+          manager.foldNativeSnapshotOrder(snapshot.ids, snapshot.handles)
+          manager.foldNativeSnapshotStates(snapshot.states)
+          agentTabsOwnershipStore.prune(liveIds)
+          setEditingTabGroupId((current) => groups.some((group) => group.id === current) ? current : null)
+        },
+      })
+    })
+  }, [adoptNativeCloseSnapshot, enabled, manager, webContentsReady, workspaceModel])
+
   const deleteTabGroup = React.useCallback(async (
     groupId: string,
     options: {
       deferredSnapshotDelayMs?: number
-      presentImmediately?: boolean
       recordRecentlyClosed?: boolean
       snapshotMode?: 'full' | 'deferred'
       waitForBeforeUnload?: boolean
@@ -11212,17 +11297,6 @@ export function useContentViewRuntime(options: {
       activeTabIdRef.current,
       closingTabIds,
     )
-
-    if (options.presentImmediately) {
-      // Worktree deletion has already been accepted by main. Hide the group
-      // synchronously so native WebContents destruction and snapshot work stay
-      // off the user's perceived deletion path.
-      presentAcceptedSidebarTabClose({
-        activeTabId: nextActiveTabId,
-        closedTabIds: handlesToClose.map((handle) => handle.id),
-        removedGroupIds: [group.id],
-      })
-    }
 
     const recentlyClosedGroupRequest: BrowserShellRecentlyClosedTabGroupRecordRequest | null =
       offTheRecord || options.recordRecentlyClosed === false

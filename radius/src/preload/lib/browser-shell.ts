@@ -546,6 +546,11 @@ import {
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_DELETION_ACCEPTED_EVENT,
+  WORKTREE_DELETION_FINISHED_EVENT,
+  type BrowserShellWorktreeDeletionFinishedPayload,
+  WORKTREE_CLOSE_TABS_EVENT,
+  WORKTREE_CLOSE_TABS_RESULT_CHANNEL,
+  type WorktreeCloseTabsRequest,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
@@ -3068,6 +3073,24 @@ export const browserShell = {
   worktrees: {
     showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) =>
       ipcRenderer.invoke(WORKTREE_SHOW_FAILURE_CHANNEL, request) as Promise<BrowserShellWorktreeFailureDialogAction>,
+    onDeletionFinished: (callback: (payload: BrowserShellWorktreeDeletionFinishedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeDeletionFinishedPayload) => callback(payload)
+      ipcRenderer.on(WORKTREE_DELETION_FINISHED_EVENT, handler)
+      return () => ipcRenderer.removeListener(WORKTREE_DELETION_FINISHED_EVENT, handler)
+    },
+    onCloseTabs: (callback: (request: WorktreeCloseTabsRequest) => Promise<void>) => {
+      const handler = (_event: IpcRendererEvent, request: WorktreeCloseTabsRequest) => {
+        void Promise.resolve().then(() => callback(request)).then(
+          () => ipcRenderer.send(WORKTREE_CLOSE_TABS_RESULT_CHANNEL, { operationId: request.operationId }),
+          (error: unknown) => ipcRenderer.send(WORKTREE_CLOSE_TABS_RESULT_CHANNEL, {
+            operationId: request.operationId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      }
+      ipcRenderer.on(WORKTREE_CLOSE_TABS_EVENT, handler)
+      return () => ipcRenderer.removeListener(WORKTREE_CLOSE_TABS_EVENT, handler)
+    },
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },

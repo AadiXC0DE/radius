@@ -104,7 +104,7 @@ test('confirmed worktree deletion releases the renderer before physical cleanup 
   const confirmedDeleteHandler = ipcSource.slice(handlerStart)
 
   assert.match(confirmedDeleteHandler, /startDeletingRadiusWorktree\(request\)/)
-  assert.match(confirmedDeleteHandler, /void deletion\.completion\.then\(/)
+  assert.match(ipcSource, /setWorktreeDeletionFinishedListener/)
   assert.match(confirmedDeleteHandler, /return deletion\.response/)
   assert.match(confirmedDeleteHandler, /if \(deletion\.response\.errorType !== 'not-found'\) \{\s*await showNativeWorktreeDeleteError/)
   assert.doesNotMatch(confirmedDeleteHandler, /await deleteRadiusWorktree\(request\)/)
@@ -127,30 +127,20 @@ test('Dev menu owns the worktree creation scenarios and packaged IPC ignores ren
   assert.doesNotMatch(rendererSource, /WorktreeCreationDebugControl/)
 })
 
-test('accepted deletion closes matching worktree groups without beforeunload or restore history', () => {
+test('worktree deletion uses a main-owned native close request instead of optimistic group hiding', () => {
   const ipcSource = readSource('src/main/features/worktrees/worktree-ipc.ts')
   const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
   assert.match(ipcSource, /BrowserWindow\.getAllWindows\(\)/)
   assert.match(ipcSource, /WORKTREE_DELETION_ACCEPTED_EVENT/)
-  assert.match(tabsContextSource, /worktrees\.onDeletionAccepted/)
-  assert.match(tabsContextSource, /closingWorktreeGroupIdsRef/)
-  assert.match(tabsContextSource, /presentImmediately: true/)
-  assert.match(tabsContextSource, /recordRecentlyClosed: false/)
-  assert.match(tabsContextSource, /snapshotMode: 'deferred'/)
-  assert.match(tabsContextSource, /deferredSnapshotDelayMs: 80/)
-  assert.match(tabsContextSource, /waitForBeforeUnload: false/)
-  assert.match(runtimeSource, /if \(options\.presentImmediately\)/)
-  assert.match(runtimeSource, /presentAcceptedSidebarTabClose\(\{/)
-  assert.match(runtimeSource, /options\.recordRecentlyClosed === false/)
-  assert.match(runtimeSource, /snapshotMode: options\.snapshotMode/)
-  assert.match(runtimeSource, /deferredSnapshotDelayMs: options\.deferredSnapshotDelayMs/)
-  assert.match(runtimeSource, /waitForBeforeUnload: options\.waitForBeforeUnload/)
-
-  const immediatePresentation = runtimeSource.indexOf('if (options.presentImmediately)')
-  const nativeClose = runtimeSource.indexOf('closeResult = await manager.requestCloseTabs', immediatePresentation)
-  assert.ok(immediatePresentation >= 0 && nativeClose > immediatePresentation)
+  assert.doesNotMatch(tabsContextSource, /closingWorktreeGroupIdsRef|closeAcceptedWorktreeGroup/)
+  assert.doesNotMatch(runtimeSource, /presentImmediately/)
+  assert.match(runtimeSource, /worktrees\.onCloseTabs/)
+  const handler = runtimeSource.slice(runtimeSource.indexOf('worktrees.onCloseTabs'), runtimeSource.indexOf('const deleteTabGroup ='))
+  assert.match(handler, /waitForBeforeUnload: false/)
+  assert.match(handler, /workspaceModel\.foldNativeCommit/)
+  assert.doesNotMatch(handler, /presentAcceptedSidebarTabClose|recordRecentlyClosed/)
 })
 
 test('extension install dialog uses the worktree AppKit overlay bridge', () => {

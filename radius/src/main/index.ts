@@ -790,6 +790,7 @@ import {
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
+import { browserShellWorktreeTabService, registerWorktreeTabGuards } from '@main/features/worktrees/worktree-tab-service'
 import { browserShellWorktreeSetupService } from '@main/features/worktrees/worktree-setup-service'
 import {
   getWorktreeCreationDebugScenario,
@@ -6019,6 +6020,7 @@ app.whenReady().then(async () => {
     windowCount: BrowserWindow.getAllWindows().length,
   })
   setWorkspaceActivityOwners({
+    tabs: browserShellWorktreeTabService,
     setup: browserShellWorktreeSetupService,
     terminal: browserShellTerminalService,
     chat: chatTurnService,
@@ -6278,6 +6280,7 @@ app.whenReady().then(async () => {
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
   registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })
+  registerWorktreeTabGuards()
   registerRecentWorkspaceHandlers()
   // Re-broadcast recent workspaces whenever a worktree is marked deleting,
   // removed, or restored as failed, since those transitions change the merged

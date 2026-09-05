@@ -44,6 +44,14 @@ export class AgentTabsOwnershipStore {
     return record
   }
 
+  prune(liveTabIds: ReadonlySet<number>): void {
+    let changed = false
+    for (const tabId of this.records.keys()) {
+      if (!liveTabIds.has(tabId)) changed = this.records.delete(tabId) || changed
+    }
+    if (changed) this.notify()
+  }
+
   private notify(): void {
     this.version += 1
     for (const listener of [...this.listeners]) {

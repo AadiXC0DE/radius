@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -14,9 +14,11 @@ import {
   type WorkspaceActivityOwners,
 } from '../../src/main/features/worktrees/workspace-activity-owners.ts'
 import {
+  canOpenWorktreeTab,
   createRadiusWorktree,
   listRadiusWorktrees,
   reconcileInterruptedRadiusWorktreeDeletions,
+  recoverRadiusWorktreeAfterFailedDeletion,
   startDeletingRadiusWorktree,
   waitForActiveWorktreeDeletions,
 } from '../../src/main/features/worktrees/worktree-service.ts'
@@ -51,6 +53,7 @@ function createRepo(): string {
 function owners(overrides: Partial<WorkspaceActivityOwners> = {}): WorkspaceActivityOwners {
   const idle = { stoppedCount: 0, remainingCount: 0 }
   return {
+    tabs: overrides.tabs ?? { hasActive: () => false, stop: async () => undefined },
     setup: overrides.setup ?? { hasActive: () => false, stop: async () => undefined },
     terminal: overrides.terminal ?? { hasActiveProject: () => false, stopProject: async () => idle },
     chat: overrides.chat ?? { hasActiveProject: () => false, stopProject: async () => idle },
@@ -149,6 +152,29 @@ test('deletion waits for every activity owner before removing the worktree', asy
   })
 })
 
+test('tab admission preserves external worktrees but rejects pending and completed deletions', async () => {
+  await withWorkspace(async (workspaceId, worktreePath, radiusHome) => {
+    const externalPath = path.join(radiusHome, 'external-worktree')
+    mkdirSync(externalPath)
+    const external = { workspaceId: 'external', rootPath: externalPath }
+    const managed = { workspaceId, rootPath: worktreePath }
+    assert.equal(canOpenWorktreeTab(external), true)
+    assert.equal(canOpenWorktreeTab(managed), true)
+    assert.equal(canOpenWorktreeTab({ workspaceId: 'stale-id', rootPath: worktreePath }), true)
+    setWorkspaceActivityOwners(owners())
+    const deletion = startDeletingRadiusWorktree({ workspaceId })
+    assert.equal(deletion.response.success, true)
+    assert.equal(canOpenWorktreeTab(managed), false)
+    assert.equal(canOpenWorktreeTab({ workspaceId: 'stale-id', rootPath: worktreePath }), false)
+    assert.equal(canOpenWorktreeTab(external), true)
+    assert.equal((await deletion.completion)?.success, true)
+    assert.equal(canOpenWorktreeTab(managed), false)
+    assert.equal(canOpenWorktreeTab(external), true)
+    rmSync(externalPath, { recursive: true })
+    assert.equal(canOpenWorktreeTab(external), false)
+  })
+})
+
 test('app shutdown can join an accepted worktree deletion', async () => {
   await withWorkspace(async (workspaceId, worktreePath) => {
     let releaseTerminal: (() => void) | null = null
@@ -196,8 +222,114 @@ test('unacknowledged activity aborts before Git and leaves a retryable worktree'
       assert.equal(completed.errorType, 'activity-shutdown-failed')
     }
     assert.equal(existsSync(worktreePath), true)
-    assert.equal(blockedWorkspaceActivity(worktreePath), null)
+    assert.ok(blockedWorkspaceActivity(worktreePath))
     assert.equal(listRadiusWorktrees().worktrees[0]?.worktree?.status, 'failed')
+  })
+})
+
+test('tab destruction is a deletion barrier and repeated requests share one operation', async () => {
+  await withWorkspace(async (workspaceId, worktreePath) => {
+    let release!: () => void
+    const stopped = new Promise<void>((resolve) => { release = resolve })
+    let calls = 0
+    setWorkspaceActivityOwners(owners({ tabs: {
+      hasActive: () => true,
+      stop: async () => { calls += 1; await stopped },
+    } }))
+    const first = startDeletingRadiusWorktree({ workspaceId })
+    const second = startDeletingRadiusWorktree({ rootPath: worktreePath })
+    assert.equal(first.completion, second.completion)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls, 1)
+    assert.equal(existsSync(worktreePath), true)
+    release()
+    assert.equal((await first.completion)?.success, true)
+    assert.equal(existsSync(worktreePath), false)
+  })
+})
+
+test('a synchronous tab shutdown failure still stops all other owners and preserves files', async () => {
+  await withWorkspace(async (workspaceId, worktreePath) => {
+    let terminalStopped = false
+    setWorkspaceActivityOwners(owners({
+      tabs: { hasActive: () => true, stop: () => { throw new Error('native close failed') } },
+      terminal: {
+        hasActiveProject: () => true,
+        stopProject: async () => { terminalStopped = true; return { stoppedCount: 1, remainingCount: 0 } },
+      },
+    }))
+    const deletion = startDeletingRadiusWorktree({ workspaceId })
+    assert.equal((await deletion.completion)?.success, false)
+    assert.equal(terminalStopped, true)
+    assert.equal(existsSync(worktreePath), true)
+    assert.ok(blockedWorkspaceActivity(worktreePath))
+    assert.ok(listRadiusWorktrees().worktrees[0]?.worktree?.deletionRequestedAt)
+    assert.equal(await recoverRadiusWorktreeAfterFailedDeletion({ workspaceId }), true)
+    assert.equal(blockedWorkspaceActivity(worktreePath), null)
+    assert.equal(listRadiusWorktrees().worktrees[0]?.worktree?.deletionRequestedAt, undefined)
+  })
+})
+
+test('a timed-out shutdown remains tracked, blocks retry overlap, and is joined by app quit', async (context) => {
+  await withWorkspace(async (workspaceId, worktreePath) => {
+    let release!: () => void
+    const stopped = new Promise<void>((resolve) => { release = resolve })
+    let calls = 0
+    setWorkspaceActivityOwners(owners({ tabs: {
+      hasActive: () => true,
+      stop: async () => { calls += 1; await stopped },
+    } }))
+    context.mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      const deletion = startDeletingRadiusWorktree({ workspaceId })
+      await new Promise((resolve) => setImmediate(resolve))
+      context.mock.timers.tick(5_001)
+      assert.equal((await deletion.completion)?.success, false)
+      assert.equal(existsSync(worktreePath), true)
+      assert.ok(blockedWorkspaceActivity(worktreePath))
+      assert.equal(startDeletingRadiusWorktree({ workspaceId }).completion, deletion.completion)
+      assert.equal(await recoverRadiusWorktreeAfterFailedDeletion({ workspaceId }), false)
+      let joined = false
+      const joining = waitForActiveWorktreeDeletions().then(() => { joined = true })
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(joined, false)
+      assert.equal(calls, 1)
+      release()
+      await joining
+      assert.equal(joined, true)
+      assert.ok(blockedWorkspaceActivity(worktreePath))
+    } finally {
+      release()
+      context.mock.timers.reset()
+    }
+  })
+})
+
+test('archive cleanup terminates background children before removing the worktree', async () => {
+  await withWorkspace(async (workspaceId, worktreePath, radiusHome) => {
+    const workspace = listRadiusWorktrees().worktrees.find((record) => record.id === workspaceId)!
+    const settingsDirectory = path.join(workspace.sourceProjectPath!, '.radius')
+    const pidFile = path.join(radiusHome, 'archive-child.pid')
+    const archiveScript = path.join(radiusHome, 'archive script.cjs')
+    writeFileSync(archiveScript, [
+      "const { spawn } = require('node:child_process');",
+      "const { writeFileSync } = require('node:fs');",
+      `const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: ${process.platform === 'win32'}, stdio: 'ignore' });`,
+      `writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      'child.unref();',
+    ].join('\n'))
+    const command = `"${process.execPath}" "${archiveScript}"`
+    mkdirSync(settingsDirectory, { recursive: true })
+    writeFileSync(path.join(settingsDirectory, 'settings.toml'), [
+      'version = 1', '[scripts]',
+      `archive = ${JSON.stringify(command)}`,
+    ].join('\n'))
+    const deletion = startDeletingRadiusWorktree({ workspaceId })
+    assert.equal((await deletion.completion)?.success, true)
+    const childPid = Number(readFileSync(pidFile, 'utf8').trim())
+    assert.ok(Number.isInteger(childPid) && childPid > 0)
+    assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' })
+    assert.equal(existsSync(worktreePath), false)
   })
 })
 
