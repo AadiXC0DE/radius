@@ -94,7 +94,8 @@ export function spawnWindowsWorktreeProcess(command: string, args: readonly stri
   ownedProcesses.set(child, {
     stop: async (timeoutMs) => {
       stopping = true
-      if (!settled && connection && !connection.destroyed && !verifiedEmpty) connection.write('stop\n')
+      if (!settled && connection && !connection.destroyed && !verifiedEmpty &&
+        child.exitCode === null && child.signalCode === null) connection.write('stop\n')
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         return await Promise.race([
