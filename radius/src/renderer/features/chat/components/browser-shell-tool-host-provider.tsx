@@ -20,10 +20,10 @@ import { shimmerTextStyles } from '@inspector/chat-ui/styles'
 import {
   buildRadiusCoreFileViewerPageUrl,
   parseFileViewerPageUrl,
-  parseLocalFileReferenceUrl,
 } from '@shared/internal-pages/urls'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import {
+  resolveChatFileReference,
   resolveChatLinkNavigationTarget,
   type ChatLinkNavigationTarget,
 } from '@shared/chat/link-navigation'
@@ -208,7 +208,7 @@ export function BrowserShellToolHostProvider({
   }, [onOpenLink, openInEditor, workspacePath])
 
   const normalizeMarkdownHref = React.useCallback((href: string) => {
-    const localFileReference = parseLocalFileReferenceUrl(href)
+    const localFileReference = resolveChatFileReference(href, { workspacePath })
     if (!localFileReference) return href
     return buildRadiusCoreFileViewerPageUrl({
       ...localFileReference,
@@ -221,7 +221,7 @@ export function BrowserShellToolHostProvider({
     normalizedHref,
   ) => {
     const fileReference =
-      parseLocalFileReferenceUrl(href) ??
+      resolveChatFileReference(href, { workspacePath }) ??
       parseFileViewerPageUrl(href) ??
       parseFileViewerPageUrl(normalizedHref)
     if (!fileReference) return null
@@ -229,7 +229,7 @@ export function BrowserShellToolHostProvider({
       filePath: fileReference.filePath,
       line: fileReference.line,
     }
-  }, [])
+  }, [workspacePath])
 
   const openMarkdownFileHref = React.useCallback<NonNullable<ToolHostContextValue['openMarkdownFileHref']>>((href) => {
     return openLinkHref(href)

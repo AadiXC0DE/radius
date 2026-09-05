@@ -566,6 +566,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, weak) NSWindow* parentWindow;
 @property(nonatomic, weak) NSView* sourceView;
 @property(nonatomic, weak) NSView* containerView;
+@property(nonatomic, weak) NSView* previousFocusView;
+@property(nonatomic, assign) NSRange previousSelectionRange;
 @property(nonatomic, strong) BSWorktreeDeleteDialogRootView* overlayView;
 @property(nonatomic, weak) NSTextField* inputField;
 @property(nonatomic, strong) NSDictionary<NSString*, NSTextField*>* formFields;
@@ -778,6 +780,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)closeWithoutCallback {
   [self removeObservers];
   for (NSTextField* field in self.formFields.allValues) field.stringValue = @"";
+  const BOOL restoreFocus = self.keyboardActive && !self.overlayView.hidden && [self ownsFirstResponder];
   if ([self ownsFirstResponder]) [self.parentWindow makeFirstResponder:nil];
   if (self.activationTsfn) {
     napi_threadsafe_function activationTsfn = self.activationTsfn;
@@ -785,6 +788,20 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
   }
   [self.overlayView removeFromSuperview];
+  NSView* previousFocusView = self.previousFocusView;
+  if (restoreFocus && previousFocusView.window == self.parentWindow &&
+      !previousFocusView.isHiddenOrHasHiddenAncestor &&
+      (![previousFocusView isKindOfClass:NSControl.class] || ((NSControl*)previousFocusView).enabled)) {
+    [self.parentWindow makeFirstResponder:previousFocusView];
+    if (self.previousSelectionRange.location != NSNotFound &&
+        [previousFocusView isKindOfClass:NSTextField.class]) {
+      NSText* editor = ((NSTextField*)previousFocusView).currentEditor;
+      NSUInteger location = MIN(self.previousSelectionRange.location, editor.string.length);
+      editor.selectedRange = NSMakeRange(location,
+        MIN(self.previousSelectionRange.length, editor.string.length - location));
+    }
+  }
+  self.previousFocusView = nil;
   self.overlayView = nil;
   self.parentWindow = nil;
   self.sourceView = nil;
@@ -992,6 +1009,16 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
       self.overlayView.hidden || [self ownsFirstResponder]) {
     return;
   }
+  NSResponder* previousResponder = self.parentWindow.firstResponder;
+  self.previousSelectionRange = NSMakeRange(NSNotFound, 0);
+  if ([previousResponder isKindOfClass:NSTextView.class] && ((NSTextView*)previousResponder).fieldEditor) {
+    NSTextView* fieldEditor = (NSTextView*)previousResponder;
+    if ([fieldEditor.delegate isKindOfClass:NSView.class]) {
+      self.previousSelectionRange = fieldEditor.selectedRange;
+      previousResponder = (NSView*)fieldEditor.delegate;
+    }
+  }
+  self.previousFocusView = [previousResponder isKindOfClass:NSView.class] ? (NSView*)previousResponder : nil;
   if (self.inputField) {
     [self.parentWindow makeFirstResponder:self.inputField];
     [self.inputField selectText:nil];
@@ -1186,6 +1213,29 @@ NSTextField* Label(NSString* text,
     label.cell.usesSingleLineMode = YES;
   }
   return label;
+}
+
+CGFloat DialogActionButtonWidth(NSString* title,
+  NSFontWeight weight,
+  NSString* shortcut,
+  BOOL shortcutBadge,
+  CGFloat minimumWidth) {
+  NSFont* labelFont = [NSFont systemFontOfSize:14.0 weight:weight];
+  CGFloat labelWidth = ceil([title sizeWithAttributes:@{
+    NSFontAttributeName : labelFont
+  }]
+                           .width) +
+                       2.0;
+  if (shortcut.length == 0) return MAX(minimumWidth, labelWidth + 32.0);
+  NSFont* shortcutFont = [NSFont systemFontOfSize:shortcutBadge ? 10.0 : 14.0
+                                           weight:NSFontWeightMedium];
+  CGFloat shortcutWidth = ceil([shortcut sizeWithAttributes:@{
+    NSFontAttributeName : shortcutFont
+  }]
+      .width);
+  if (shortcutBadge) shortcutWidth = MAX(26.0, shortcutWidth + 10.0);
+  return MAX(minimumWidth,
+    labelWidth + 24.0 + (shortcutBadge ? 8.0 : 6.0) + shortcutWidth);
 }
 
 NSButton* StyledButton(NSString* title,
@@ -1847,27 +1897,34 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     [card addSubview:closeButton];
   }
 
-  CGFloat primaryWidth = MIN(160.0, MAX(settingsModalStyle ? 96.0 : 76.0, ceil([primaryLabel sizeWithAttributes:@{
-    NSFontAttributeName :
-      [NSFont systemFontOfSize:settingsModalStyle ? 14.0 : 13.0]
-  }]
-                                                                              .width) +
-                                                                            (settingsModalStyle ? 58.0 : 32.0)));
+  NSString* cancelShortcut = settingsModalStyle
+                               ? (session.acceptsReturnKey && [defaultAction isEqualToString:@"cancel"]
+                                     ? @"esc / ↵"
+                                     : @"esc")
+                               : @"";
+  NSString* primaryShortcut = settingsModalStyle && session.acceptsReturnKey &&
+                                  [defaultAction isEqualToString:@"primary"]
+                                ? @"↵"
+                                : @"";
+  NSString* secondaryShortcut = settingsModalStyle && session.acceptsReturnKey &&
+                                    [defaultAction isEqualToString:@"secondary"]
+                                  ? @"↵"
+                                  : @"";
+  NSFontWeight primaryWeight = settingsModalStyle || danger
+                                 ? NSFontWeightSemibold
+                                 : NSFontWeightRegular;
+  NSFontWeight cancelWeight = settingsModalStyle
+                                ? NSFontWeightMedium
+                                : NSFontWeightRegular;
+  CGFloat primaryWidth = DialogActionButtonWidth(primaryLabel, primaryWeight,
+    primaryShortcut, NO, settingsModalStyle ? 96.0 : 76.0);
   CGFloat secondaryWidth = session.hasSecondary
-                             ? MIN(160.0, MAX(96.0, ceil([secondaryLabel sizeWithAttributes:@{
-                                 NSFontAttributeName :
-                                   [NSFont systemFontOfSize:13]
-                               }]
-                                                        .width) +
-                                                      32.0))
+                             ? DialogActionButtonWidth(secondaryLabel, NSFontWeightMedium,
+                                 secondaryShortcut, NO, 96.0)
                              : 0.0;
   CGFloat cancelWidth = session.hasCancel
-                          ? MIN(120.0, MAX(settingsModalStyle ? 110.0 : 76.0, ceil([cancelLabel sizeWithAttributes:@{
-                              NSFontAttributeName :
-                                [NSFont systemFontOfSize:settingsModalStyle ? 14.0 : 13.0]
-                            }]
-                                                                                  .width) +
-                                                                                (settingsModalStyle ? 62.0 : 32.0)))
+                          ? DialogActionButtonWidth(cancelLabel, cancelWeight,
+                              cancelShortcut, YES, settingsModalStyle ? 110.0 : 76.0)
                           : 0.0;
   const NSInteger secondaryButtonCount = session.hasSecondary ? 1 : 0;
   const NSInteger cancelButtonCount = session.hasCancel ? 1 : 0;
@@ -1895,11 +1952,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
         : SecondaryButtonBackground(dark),
       SecondaryButtonText(dark),
       settingsModalStyle ? nil : BorderColor(dark),
-      settingsModalStyle ? NSFontWeightMedium : NSFontWeightRegular);
+      cancelWeight);
     if (settingsModalStyle) {
       BSWorktreeDialogButton* settingsCancelButton =
         (BSWorktreeDialogButton*)cancelButton;
-      settingsCancelButton.shortcutText = @"esc";
+      settingsCancelButton.shortcutText = cancelShortcut;
       settingsCancelButton.shortcutBadge = YES;
       settingsCancelButton.darkAppearance = dark;
     }
@@ -1916,6 +1973,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       RadiusDialogStyle::secondary(dark), SecondaryButtonText(dark),
       nil, NSFontWeightMedium);
     if (secondaryHelp.length > 0) secondaryButton.toolTip = secondaryHelp;
+    if (secondaryShortcut.length > 0) {
+      BSWorktreeDialogButton* settingsSecondaryButton =
+        (BSWorktreeDialogButton*)secondaryButton;
+      settingsSecondaryButton.shortcutText = secondaryShortcut;
+      settingsSecondaryButton.darkAppearance = dark;
+    }
     [card addSubview:secondaryButton];
     [actionButtons addObject:secondaryButton];
     if ([defaultAction isEqualToString:@"secondary"]) session.defaultButton = secondaryButton;
@@ -1927,11 +1990,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
         primaryWidth, buttonHeight),
       danger ? DangerButtonBackground() : PrimaryButtonBackground(dark),
       danger ? NSColor.whiteColor : PrimaryButtonText(dark), nil,
-      settingsModalStyle || danger ? NSFontWeightSemibold : NSFontWeightRegular);
-  if (settingsModalStyle && session.acceptsReturnKey && [defaultAction isEqualToString:@"primary"]) {
+      primaryWeight);
+  if (primaryShortcut.length > 0) {
     BSWorktreeDialogButton* settingsPrimaryButton =
       (BSWorktreeDialogButton*)primaryButton;
-    settingsPrimaryButton.shortcutText = @"↵";
+    settingsPrimaryButton.shortcutText = primaryShortcut;
     settingsPrimaryButton.shortcutBadge = NO;
     settingsPrimaryButton.darkAppearance = dark;
   }

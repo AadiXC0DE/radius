@@ -99,6 +99,7 @@ type CoronaExtensionWindow = Window & {
     getPathForFile?: (file: File) => string
     writeClipboardText?: (text: string) => Promise<boolean>
     readTextFile?: (request: unknown) => Promise<unknown>
+    writeTextFile?: (request: unknown) => Promise<unknown>
     listWorkspaceFiles?: (request: unknown) => Promise<unknown>
   }
   chrome?: Record<string, unknown>
@@ -955,6 +956,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     // internal pages can resolve dropped Files to absolute paths.
     getPathForFile: existingBrowserShell.getPathForFile ?? root.radiusGetPathForFile,
     readTextFile: existingBrowserShell.readTextFile ?? ((request: unknown) => requestOne(client, 'fs.read', request)),
+    writeTextFile: existingBrowserShell.writeTextFile ?? ((request: unknown) => requestOne(client, 'fs.write', request)),
     listWorkspaceFiles: existingBrowserShell.listWorkspaceFiles ?? ((request: unknown) => requestOne(client, 'fs.list', request)),
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,
