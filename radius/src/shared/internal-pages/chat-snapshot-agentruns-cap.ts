@@ -1,4 +1,4 @@
-import type { AgentEventItem, AgentRunEntry, ToolItem } from '@inspector/chat-core'
+import type { AgentEventItem, AgentRunEntry, ThinkingSegment, ToolItem } from '@inspector/chat-core'
 
 /**
  * Per-string cap applied to the heavy tool/terminal/DOM payloads carried in a
@@ -43,8 +43,8 @@ export const SNAPSHOT_AGENTRUNS_BUDGET: SnapshotAgentRunsBudget = {
  *
  * The per-field cap targets heavy NON-PROSE fields — tool result/args/streaming
  * output and expanded-view histories. Top-level assistant/thinking prose is not
- * subject to that per-field cap, but the final aggregate compatibility budget
- * can truncate any string once the fallback as a whole reaches its hard limit.
+ * subject to that per-field cap. The aggregate budget reserves the model's
+ * structure before shortening content, so it cannot erase item kinds or IDs.
  *
  * Non-mutating: returns new objects and leaves the caller's store entries (which
  * feed the live render) untouched. Capping is deterministic, so two snapshots with
@@ -76,15 +76,19 @@ export function capAgentRunsForSnapshot(
     if (items.length > 0) perFieldCapped.unshift({ ...run, items })
   }
   const stringBudget = { remaining: maxTotalStringChars }
-  const cappedRuns = deepLimitStringChars(
-    perFieldCapped,
-    stringBudget,
-    new WeakSet(),
-  ) as AgentRunEntry[]
+  const admittedRuns = reserveSnapshotStructure(perFieldCapped, stringBudget)
+  const cappedRuns = admittedRuns.map((run) => ({
+    ...run,
+    items: run.items.map((item) => mapItemContent(item, (content) => (
+      deepLimitStringChars(content, stringBudget, new WeakSet())
+    ))),
+  }))
   if (usage) {
     Object.assign(usage, {
       runCount: cappedRuns.length,
-      itemCount: maxItems - itemBudget.remaining,
+      itemCount: cappedRuns.reduce((total, run) => (
+        total + run.items.reduce((count, item) => count + countItems(item), 0)
+      ), 0),
       stringChars: maxTotalStringChars - stringBudget.remaining,
     })
   }
@@ -105,6 +109,73 @@ interface StringBudgetState {
   remaining: number
 }
 
+type SnapshotItem = AgentEventItem | ThinkingSegment
+
+/** Only content may be shortened; unlisted fields are preserved by default. */
+function mapItemContent<T extends SnapshotItem>(item: T, mapContent: (value: unknown) => unknown): T {
+  const next: Record<string, unknown> = { ...item }
+  for (const field of [
+    'text', 'message', 'label', 'payload', 'streamingContent',
+    'thinkingHistory', 'activityHistory', 'details',
+  ]) {
+    if (Object.prototype.hasOwnProperty.call(next, field)) next[field] = mapContent(next[field])
+  }
+  if (item.kind === 'tool' && Array.isArray(item.contentHistory)) {
+    next.contentHistory = item.contentHistory.map((entry) => ({
+      ...entry,
+      content: mapContent(entry.content),
+    }))
+  }
+  if (item.kind === 'thinking' && item.children) {
+    next.children = item.children.map((child) => mapItemContent(child, mapContent))
+  } else if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+    next.items = item.items.map((child) => mapItemContent(child, mapContent))
+  }
+  return next as T
+}
+
+function countStringChars(value: unknown): number {
+  if (typeof value === 'string') return value.length
+  if (Array.isArray(value)) return value.reduce((total, entry) => total + countStringChars(entry), 0)
+  if (value && typeof value === 'object') {
+    return Object.values(value).reduce<number>((total, entry) => total + countStringChars(entry), 0)
+  }
+  return 0
+}
+
+function countItems(item: SnapshotItem): number {
+  const children = item.kind === 'thinking'
+    ? item.children ?? []
+    : item.kind === 'explore' || item.kind === 'interleaved-explore' ? item.items : []
+  return 1 + children.reduce((total, child) => total + countItems(child), 0)
+}
+
+/**
+ * Reserve every structural string before any prose/output consumes the budget.
+ * If even an item's metadata cannot fit, omit that whole item. Admit newest first
+ * instead of publishing an object with empty discriminants or identifiers.
+ */
+function reserveSnapshotStructure(runs: AgentRunEntry[], budget: StringBudgetState): AgentRunEntry[] {
+  const admitted: AgentRunEntry[] = []
+  for (let runIndex = runs.length - 1; runIndex >= 0; runIndex -= 1) {
+    const run = runs[runIndex]
+    const runChars = countStringChars({ ...run, items: [] })
+    if (runChars > budget.remaining) continue
+    budget.remaining -= runChars
+    const items: AgentEventItem[] = []
+    for (let itemIndex = run.items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+      const item = run.items[itemIndex]
+      const structuralChars = countStringChars(mapItemContent(item, () => undefined))
+      if (structuralChars > budget.remaining) continue
+      budget.remaining -= structuralChars
+      items.unshift(item)
+    }
+    if (items.length > 0) admitted.unshift({ ...run, items })
+    else budget.remaining += runChars
+  }
+  return admitted
+}
+
 const AGGREGATE_TRUNCATION_MARKER = '\n… chat snapshot budget reached …'
 
 function boundedString(value: string, state: StringBudgetState): string {
@@ -120,7 +191,7 @@ function boundedString(value: string, state: StringBudgetState): string {
   return output
 }
 
-/** Clone while enforcing one character budget across every string field. */
+/** Clone content while enforcing its remaining aggregate character budget. */
 function deepLimitStringChars(
   value: unknown,
   state: StringBudgetState,

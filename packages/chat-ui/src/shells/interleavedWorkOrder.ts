@@ -5,6 +5,13 @@ import type {
   ToolItem,
 } from '@inspector/chat-core'
 
+function isValidInterleavedChild(child: InterleavedExploreItem['items'][number]): boolean {
+  return Boolean(child && (
+    child.kind === 'tool'
+    || (child.kind === 'thinking-segment' && typeof child.text === 'string')
+  ))
+}
+
 function getLastRenderableInterleavedIndex(item: InterleavedExploreItem): number {
   for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
     const interleavedItem = item.items[idx]
@@ -58,6 +65,12 @@ function createInterleavedToolGroupItem(
  */
 export function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventItem[] {
   if (item.kind !== 'interleaved-explore') return [item]
+
+  // Older capped projections could contain empty kinds or missing text. Do not
+  // let one malformed cached child take down the entire transcript.
+  if (!item.items.every(isValidInterleavedChild)) {
+    item = { ...item, items: item.items.filter(isValidInterleavedChild) }
+  }
 
   const lastRenderableIndex = getLastRenderableInterleavedIndex(item)
   const hasTool = item.items.some((interleavedItem) => interleavedItem.kind === 'tool')

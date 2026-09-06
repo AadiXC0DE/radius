@@ -1,8 +1,26 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { AgentRunEntry } from '@inspector/chat-core'
+import type { AgentRunEntry, InterleavedExploreItem, ToolItem } from '@inspector/chat-core'
+import * as interleavedWorkOrderModule from '../../../packages/chat-ui/src/shells/interleavedWorkOrder.ts'
 import { capAgentRunsForSnapshot } from '../../src/shared/internal-pages/chat-snapshot-agentruns-cap.ts'
+import { CHAT_TURN_VIEWPORT_PROJECTION_MAX_STRING_CHARS } from '../../src/shared/chat/contracts.ts'
+
+const { expandInterleavedWorkInArrivalOrder } = (
+  interleavedWorkOrderModule as typeof interleavedWorkOrderModule & {
+    default?: typeof interleavedWorkOrderModule
+  }
+).default ?? interleavedWorkOrderModule
+
+function stringChars(value: unknown): number {
+  if (typeof value === 'string') return value.length
+  if (Array.isArray(value)) return value.reduce((total, entry) => total + stringChars(entry), 0)
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>)
+      .reduce<number>((total, entry) => total + stringChars(entry), 0)
+  }
+  return 0
+}
 
 const CAP = 10
 const BIG = 'x'.repeat(100)
@@ -90,6 +108,94 @@ test('empty runs pass through', () => {
   assert.deepEqual(cap([]), [])
 })
 
+test('a budget-exhausted historical turn keeps interleaved tools renderable after JSON reload', () => {
+  const limit = CHAT_TURN_VIEWPORT_PROJECTION_MAX_STRING_CHARS
+  const tool: ToolItem = {
+    ...bigTool(),
+    kind: 'tool',
+    status: 'completed',
+    toolName: 'Bash',
+    tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
+    contentHistory: [{ type: 'text', content: BIG }],
+  }
+  const group: InterleavedExploreItem = {
+    kind: 'interleaved-explore', key: 'work', runId: 'r0', isActive: false,
+    items: [
+      { kind: 'thinking-segment', key: 'reasoning', text: 'x'.repeat(limit) },
+      tool,
+    ],
+  }
+  const original = [run([group]), { ...run([bigTool()]), runId: 'later-run', key: 'later-key' }]
+  const usage = { runCount: 0, itemCount: 0, stringChars: 0 }
+  const capped = capAgentRunsForSnapshot(original, 50_000, {
+    maxRuns: 32, maxItems: 2_000, maxTotalStringChars: limit,
+  }, usage)
+  const restored: AgentRunEntry[] = JSON.parse(JSON.stringify(capped))
+  const restoredGroup = restored[0].items[0] as InterleavedExploreItem
+
+  // This was the actual reload crash in RADIUS-5V: kind became "", so the
+  // transcript treated a tool without a text field as a thinking segment.
+  assert.doesNotThrow(() => expandInterleavedWorkInArrivalOrder(restoredGroup))
+  assert.equal(restoredGroup.items[1].kind, 'tool')
+  assert.equal(restoredGroup.items[1].key, tool.key)
+  assert.equal((restoredGroup.items[1] as typeof tool).callId, tool.callId)
+  assert.equal((restoredGroup.items[1] as typeof tool).status, tool.status)
+  assert.deepEqual((restoredGroup.items[1] as typeof tool).tool, tool.tool)
+  assert.equal(restored[1].runId, 'later-run')
+  assert.equal(restored[1].key, 'later-key')
+  assert.equal(restored[1].items[0].kind, 'tool')
+  assert.ok(stringChars(restored) <= limit)
+  assert.equal(usage.stringChars, stringChars(restored))
+  assert.equal(usage.itemCount, 4)
+  assert.equal(group.items[0].kind === 'thinking-segment' && group.items[0].text.length, limit)
+  assert.equal(tool.kind, 'tool', 'the live source is not mutated')
+})
+
+test('nested work and content-history types survive exhausted content budgets', () => {
+  const original = [run([{
+    kind: 'thinking', key: 'thinking', runId: 'r0', text: BIG.repeat(10), isComplete: true,
+    children: [{ kind: 'explore', key: 'explore', runId: 'r0', optimisticActive: false, items: [bigTool()] }],
+  }])]
+  const before = JSON.stringify(original)
+  const usage = { runCount: 0, itemCount: 0, stringChars: 0 }
+  const out = capAgentRunsForSnapshot(original, 50_000, {
+    maxRuns: 1, maxItems: 10, maxTotalStringChars: 100,
+  }, usage)
+  const thinking = out[0].items[0]
+  assert.equal(thinking.kind, 'thinking')
+  if (thinking.kind !== 'thinking') return
+  const explore = thinking.children?.[0]
+  assert.equal(explore?.kind, 'explore')
+  if (explore?.kind !== 'explore') return
+  const tool = explore.items[0]
+  assert.equal(tool.kind, 'tool')
+  assert.equal(tool.status, 'completed')
+  assert.equal(tool.contentHistory?.[0].type, 'text')
+  assert.equal(usage.itemCount, 3)
+  assert.equal(usage.stringChars, stringChars(out))
+  assert.ok(usage.stringChars <= 100)
+  assert.equal(JSON.stringify(original), before)
+})
+
+test('metadata that cannot fit is omitted as whole items, preferring recent items', () => {
+  const newer = { kind: 'assistant', key: 'new', runId: 'r0', segmentId: 's1', text: '', isFinal: true }
+  const older = { ...newer, key: 'old', segmentId: 's0' }
+  const original = [run([older, newer])]
+  const limit = stringChars([run([newer])])
+  const usage = { runCount: 0, itemCount: 0, stringChars: 0 }
+  assert.deepEqual(capAgentRunsForSnapshot(original, 50_000, {
+    maxRuns: 1, maxItems: 10, maxTotalStringChars: limit,
+  }, usage), [run([newer])])
+  assert.deepEqual(usage, { runCount: 1, itemCount: 1, stringChars: limit })
+
+  for (const maxTotalStringChars of [0, 1, limit - 1]) {
+    assert.deepEqual(capAgentRunsForSnapshot([run([newer])], 50_000, {
+      maxRuns: 1, maxItems: 10, maxTotalStringChars,
+    }, usage), [])
+    assert.deepEqual(usage, { runCount: 0, itemCount: 0, stringChars: 0 })
+  }
+})
+
 test('aggregate run, item, and character budgets prioritize the newest fallback data', () => {
   const runs = Array.from({ length: 4 }, (_, runIndex) => run([
     { kind: 'assistant', key: `a-${runIndex}-0`, runId: `r-${runIndex}`, segmentId: 's0', text: `old-${runIndex}-${'x'.repeat(30)}`, isFinal: true },
@@ -105,16 +211,6 @@ test('aggregate run, item, and character budgets prioritize the newest fallback 
     maxItems: 3,
     maxTotalStringChars: 80,
   })
-  const stringChars = (value: unknown): number => {
-    if (typeof value === 'string') return value.length
-    if (Array.isArray(value)) return value.reduce((total, entry) => total + stringChars(entry), 0)
-    if (value && typeof value === 'object') {
-      return Object.values(value as Record<string, unknown>)
-        .reduce((total, entry) => total + stringChars(entry), 0)
-    }
-    return 0
-  }
-
   assert.deepEqual(out.map((entry) => entry.runId), ['r-2', 'r-3'])
   assert.equal(out.reduce((total, entry) => total + entry.items.length, 0), 3)
   assert.ok(stringChars(out) <= 80)

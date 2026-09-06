@@ -1,3 +1,7 @@
+function isValidInterleavedChild(child) {
+    return Boolean(child && (child.kind === 'tool'
+        || (child.kind === 'thinking-segment' && typeof child.text === 'string')));
+}
 function getLastRenderableInterleavedIndex(item) {
     for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
         const interleavedItem = item.items[idx];
@@ -39,6 +43,11 @@ function createInterleavedToolGroupItem(parent, tools, groupStartIndex, groupEnd
 export function expandInterleavedWorkInArrivalOrder(item) {
     if (item.kind !== 'interleaved-explore')
         return [item];
+    // Older capped projections could contain empty kinds or missing text. Do not
+    // let one malformed cached child take down the entire transcript.
+    if (!item.items.every(isValidInterleavedChild)) {
+        item = { ...item, items: item.items.filter(isValidInterleavedChild) };
+    }
     const lastRenderableIndex = getLastRenderableInterleavedIndex(item);
     const hasTool = item.items.some((interleavedItem) => interleavedItem.kind === 'tool');
     const hasVisibleThinking = item.items.some((interleavedItem, idx) => (interleavedItem.kind === 'thinking-segment' &&
