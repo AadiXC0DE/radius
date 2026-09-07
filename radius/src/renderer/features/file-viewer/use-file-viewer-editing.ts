@@ -116,23 +116,29 @@ export function useFileViewerEditing({
   }, [onSaved])
 
   React.useEffect(() => {
-    if (!editing) return
+    if (!editing || (!dirty && !saving)) return
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       const session = sessionRef.current
       if (!session || (!session.saving && session.content === session.original.content)) return
       event.preventDefault()
       event.returnValue = ''
     }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [editing, dirty, saving])
+
+  React.useEffect(() => {
+    if (!editing) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return
       event.preventDefault()
       event.stopPropagation()
       void save()
     }
-    window.addEventListener('beforeunload', handleBeforeUnload)
     window.addEventListener('keydown', handleKeyDown, true)
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload)
       window.removeEventListener('keydown', handleKeyDown, true)
     }
   }, [editing, save])

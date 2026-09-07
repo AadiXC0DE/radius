@@ -12,6 +12,7 @@ import type {
 } from '../../../../shared/downloads/contracts.ts'
 import {
   NEWTAB_URL,
+  parseFileViewerPageUrl,
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
   toUserFacingInternalPageUrl,
@@ -162,6 +163,7 @@ export function radiusContentWebPreferences(): string {
 
 export function shouldBypassBeforeUnloadForRadiusOwnedTabClose(wc: WebContentsHandle): boolean {
   const url = toUserFacingInternalPageUrl(wc.url).trim()
+  if (parseFileViewerPageUrl(url)) return false
   return (
     url === '' ||
     url === 'about:blank' ||
@@ -2034,11 +2036,10 @@ export class TabManager {
         phase: 'beforeunload-retry',
       })
       closeResult = await this.requestCloseTabs([fallbackActiveWebContents], {
+        waitForBeforeUnload: true,
+        chromePhase: 'wait-for-close',
         nextActiveTab: options.nextActiveTabId ?? undefined,
         cause,
-        ...(options.expectedRevision !== undefined
-          ? { expectedRevision: options.expectedRevision }
-          : {}),
       })
       recordBenchmarkDuration('tabManager.closeActiveTab.beforeUnloadFallback', fallbackStartedAtMs, {
         blockedTabIds: closeResult.blockedTabIds,
