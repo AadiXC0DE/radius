@@ -1261,11 +1261,13 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
     // to show. While culled we always render the height-reserving spacer.
     if (isMounted && !rendered)
         return null;
-    // Uniform vertical rhythm for every work item: bottom-only padding so the
+    // Reconnect boundaries get their spacing from the disclosure segment so the
+    // first row has the same inset below the divider as subsequent rows.
+    // Other work items use bottom-only padding so the
     // gap between any two items (paired with the container's space-y-1) is
     // consistent. Block events previously used symmetric py-1.5, which left a
     // visibly larger gap after a collapsed tool row than after text.
-    const itemClassName = clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-1', dimmedClasses);
+    const itemClassName = clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', !isReconnectTranscriptStatusItem(agentItem) && 'pb-1', dimmedClasses);
     return (<div ref={ref} data-chat-agent-item-key={agentItem.key} data-chat-agent-item-culled={isMounted ? undefined : 'true'} className={itemClassName} style={isMounted ? dimmedStyle : { ...dimmedStyle, height: culledHeight ?? undefined }}>
       {isMounted ? (<AgentEventPayloadWrapper item={agentItem}>
           {rendered}
@@ -1470,7 +1472,7 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
                         node: seg.entry.content,
                         // The disclosure shell already supplies the transcript inset;
                         // cancel the boundary item's nested AgentItemContentShell inset.
-                        className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                        className: clsx(visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2', isReconnectTranscriptStatusItem(seg.entry.agentItem) && 'pt-2'),
                     }
                     : { kind: 'pinned', key: seg.key, node: seg.node });
             }
@@ -1548,8 +1550,8 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
     if (pendingManifest) {
         renderedItems.splice(0, renderedItems.length);
         const usedSteerOrdinals = new Set();
-        const pendingBoundaryNode = (label, key) => (<div key={key} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-1', dimmedClasses)} style={dimmedStyle}>
-        <div className="text-sm leading-6 text-neutral-400 dark:text-neutral-500">{label}</div>
+        const pendingBoundaryNode = (label, key, reconnecting = false) => (<div key={key} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', !reconnecting && 'pb-1', dimmedClasses)} style={dimmedStyle}>
+        <div className={clsx('text-sm text-neutral-400 dark:text-neutral-500', reconnecting ? 'truncate leading-5' : 'leading-6')}>{label}</div>
       </div>);
         pendingManifest.orderedBlocks.forEach((blockRef, orderedIndex) => {
             const layoutBlock = pendingLayoutPlan?.blocks[orderedIndex];
@@ -1595,8 +1597,8 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
                     segments.push({
                         kind: 'pinned',
                         key: `projection-reconnecting-${blockRef.blockIndex}-${segments.length}`,
-                        node: pendingBoundaryNode('Reconnecting…', `projection-reconnecting-boundary-${blockRef.blockIndex}-${segments.length}`),
-                        className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                        node: pendingBoundaryNode('Reconnecting…', `projection-reconnecting-boundary-${blockRef.blockIndex}-${segments.length}`, true),
+                        className: clsx(visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2', 'pt-2'),
                     });
                 }
                 if (segments.length === 0) {
