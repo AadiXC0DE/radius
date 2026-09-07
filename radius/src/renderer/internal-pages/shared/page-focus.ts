@@ -33,6 +33,12 @@ export class PageFocusController {
     return true
   }
 
+  requestInitialComposerFocus(): void {
+    this.revision += 1
+    this.pending = true
+    this.flush()
+  }
+
   canFocus(revision = this.revision): boolean {
     return revision === this.revision && this.documentHasFocus() &&
       this.intent?.target !== 'address-bar' && this.intent?.target !== 'browser-chrome' &&

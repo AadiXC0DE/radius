@@ -33,7 +33,7 @@ test('chat tab activation owns native guest and composer focus as one operation'
 test('grouped blank-tab creation requests composer focus without changing normal new-tab focus', () => {
   assert.match(
     runtimeSource,
-    /const destination = workspaceModel\.resolveNewTabGroupDestination\(groupId, placement\)[\s\S]*const tabId = await createActiveTab\(rawValue, \{\s*focus: 'preserve',\s*group: destination\.group,[\s\S]*placement,[\s\S]*workspaceGroupId: destination\.workspaceGroupId/s,
+    /const destination = workspaceModel\.resolveNewTabGroupDestination\(groupId, placement\)[\s\S]*const tabId = await createActiveTab\(rawValue, \{\s*focus: 'preserve',\s*initialComposerFocus: \(rawValue\?\.trim\(\) \?\? ''\) === '',\s*group: destination\.group,[\s\S]*placement,[\s\S]*workspaceGroupId: destination\.workspaceGroupId/s,
   )
   assert.match(
     runtimeSource,
@@ -135,6 +135,8 @@ test('performance suite covers every chat composer focus route with guest-side a
   assert.match(benchmarkSource, /split-chat-cell-/)
   assert.match(benchmarkSource, /activeGuestFocus\.readyHandoff/)
   assert.match(benchmarkSource, /composerFocused/)
+  assert.match(benchmarkSource, /bootComposerFocused/)
+  assert.match(benchmarkSource, /initialInputFocusObservedElapsedMs/)
   assert.match(benchmarkSource, /documentHasFocus/)
   assert.match(benchmarkSource, /maxChatFocusFailures/)
   assert.match(benchmarkSource, /maxChatFocusFrameP95Ms/)

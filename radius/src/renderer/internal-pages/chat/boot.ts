@@ -19,7 +19,11 @@
 
 import '@renderer/shared/styles/browser-shell.css'
 
-import { parseChatPageUrl } from '@shared/chat/chat-url'
+import {
+  hasInitialChatComposerFocus,
+  parseChatPageUrl,
+  stripInitialChatComposerFocus,
+} from '@shared/chat/chat-url'
 import {
   cacheNewtabPresentationSeed,
   clearStagedNewtabPresentationSeed,
@@ -87,6 +91,7 @@ try {
 }
 
 const urlPresentationSeed = readNewtabPresentationSeedFromUrl(window.location.href)
+const initialComposerFocus = hasInitialChatComposerFocus(window.location.href)
 const stagedPresentationSeed = readStagedNewtabPresentationSeed(
   presentationSeedStorage,
   { profileId: urlPresentationSeed?.profile.id },
@@ -108,8 +113,10 @@ if (presentationSeed) {
   .__radiusNewtabPresentationSeed = presentationSeed ?? undefined
 applyInternalPagePrivateState(presentationSeed?.profile.offTheRecord === true)
 
-if (urlPresentationSeed) {
-  const cleanUrl = stripNewtabPresentationSeedFromUrl(window.location.href)
+if (urlPresentationSeed || initialComposerFocus) {
+  const cleanUrl = stripInitialChatComposerFocus(
+    stripNewtabPresentationSeedFromUrl(window.location.href),
+  )
   if (cleanUrl !== window.location.href) {
     try {
       window.history.replaceState(window.history.state, '', cleanUrl)
@@ -141,6 +148,7 @@ if (isChatRenderBenchmarkUrl()) {
   // logo + composer); with a chat id the composer sits at the bottom while
   // the transcript resolves — matching the app's own first frame.
   mountChatBootShell({
+    initialComposerFocus,
     startSurface: parseChatPageUrl(window.location.href) === null,
     presentationSeed,
   })
