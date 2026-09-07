@@ -7,6 +7,11 @@ import {
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
+import * as shellSummaryModule from '@inspector/chat-core/agent/shell-command-summary'
+
+// Match the chat-core CJS/ESM interop used by the other native normalizers.
+const { searchQueryFromShellCommand } =
+  (Reflect.get(shellSummaryModule, 'default') ?? shellSummaryModule) as typeof shellSummaryModule
 
 type CodexFileChangeKind =
   | string
@@ -503,14 +508,6 @@ function shellCommandKind(command: string): CodexShellCommandKind {
   return 'command'
 }
 
-function searchQueryFromShellCommand(command: string): string {
-  const inner = stripShellWrapper(command)
-  const quoted = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:[^\s]*\s+)*["']([^"']+)["']/)
-  if (quoted) return quoted[1]
-  const unquoted = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:-\w+\s+)*([^\s"'-][^\s]*)(?:\s|$)/)
-  return unquoted?.[1] ?? ''
-}
-
 function summarizeShellCommand(command: string): string {
   const inner = stripShellWrapper(command)
   const nlMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))/)
@@ -521,7 +518,7 @@ function summarizeShellCommand(command: string): string {
 
   if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'Listing files'
 
-  const query = searchQueryFromShellCommand(inner)
+  const query = searchQueryFromShellCommand(command)
   if (query) return `Searching for ${query.length > 32 ? `${query.slice(0, 29)}...` : query}`
   if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'Searching files'
 

@@ -62,3 +62,20 @@ test('command output keeps its started identity and classification through failu
     success: { command: item.command, stdout: 'search output', stderr: 'failed', exitCode: 2 },
   })
 })
+
+test('shell-wrapped search labels keep the complete query through every event', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('wrapped-search')
+  const item = {
+    id: 'wrapped-call', type: 'commandExecution',
+    command: String.raw`/bin/zsh -lc "rg -n \"two words\" src"`,
+  }
+  const events = [
+    ...normalizer.normalize({ method: 'item/started', params: { item } }),
+    ...normalizer.normalize({ method: 'item/commandExecution/outputDelta', params: { itemId: item.id, delta: 'match' } }),
+    ...normalizer.normalize({ method: 'item/completed', params: { item: { ...item, status: 'completed', exitCode: 0 } } }),
+  ]
+  for (const event of events) {
+    assert.equal(event.payload.toolId, item.id)
+    assert.match(String(event.payload.label), /two words/)
+  }
+})
