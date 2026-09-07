@@ -2040,9 +2040,6 @@ export class TabManager {
         chromePhase: 'wait-for-close',
         nextActiveTab: options.nextActiveTabId ?? undefined,
         cause,
-        ...(options.expectedRevision !== undefined
-          ? { expectedRevision: options.expectedRevision }
-          : {}),
       })
       recordBenchmarkDuration('tabManager.closeActiveTab.beforeUnloadFallback', fallbackStartedAtMs, {
         blockedTabIds: closeResult.blockedTabIds,
