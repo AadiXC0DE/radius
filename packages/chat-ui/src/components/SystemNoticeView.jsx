@@ -19,7 +19,7 @@ export function SystemNoticeView({ item, isStreaming = false, }) {
         </output>);
         }
         if (item.presentation === 'reconnecting') {
-            return (<div role="status" data-streaming-style-part="reconnecting-status" className="inline-flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500">
+            return (<div role="status" data-streaming-style-part="reconnecting-status" className="flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500">
           <WifiOff data-streaming-style-part="reconnecting-status-icon" className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} aria-hidden="true"/>
           <span data-streaming-style-part="reconnecting-status-text" className="min-w-0 truncate font-normal" style={isStreaming ? shimmerTextStyles : undefined}>
             {item.message}

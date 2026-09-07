@@ -66,7 +66,7 @@ export function SystemNoticeView({
         <div
           role="status"
           data-streaming-style-part="reconnecting-status"
-          className="inline-flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500"
+          className="flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500"
         >
           <WifiOff
             data-streaming-style-part="reconnecting-status-icon"
