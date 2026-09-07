@@ -32,6 +32,30 @@ test('a composer request waits for both editor readiness and native document foc
   assert.equal(focused, 1)
 })
 
+test('initial composer focus waits for native document focus without hydration', () => {
+  let documentFocused = false
+  let focused = 0
+  const controller = new PageFocusController(() => documentFocused)
+  controller.requestInitialComposerFocus()
+  controller.bind(() => { focused += 1; return true })
+  assert.equal(focused, 0)
+  documentFocused = true
+  controller.flush()
+  assert.equal(focused, 1)
+})
+
+test('a newer browser focus owner cancels initial composer focus', () => {
+  let documentFocused = false
+  let focused = 0
+  const controller = new PageFocusController(() => documentFocused)
+  controller.requestInitialComposerFocus()
+  controller.update(intent(1, 'address-bar'))
+  controller.bind(() => { focused += 1; return true })
+  documentFocused = true
+  controller.flush()
+  assert.equal(focused, 0)
+})
+
 test('Cmd+L cancels pending Cmd+E and dismissal never resurrects it', () => {
   const controller = new PageFocusController(() => true)
   let focused = 0

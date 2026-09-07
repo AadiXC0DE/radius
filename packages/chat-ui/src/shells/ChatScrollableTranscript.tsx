@@ -11,7 +11,7 @@
 import * as React from 'react'
 
 import clsx from 'clsx'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react'
 
 import type {
@@ -351,6 +351,7 @@ const CHAT_VIRTUAL_MAX_RUNWAY_VIEWPORTS = 8
 const CHAT_VIRTUAL_TRAILING_RUNWAY_VIEWPORTS = 1
 const CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS = 2
 const CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS = 650
+const WORKED_DISCLOSURE_ANCHOR_MS = 250
 
 type ChatVirtualRowMeasureOptions = {
   measurementIdentity: string
@@ -363,6 +364,8 @@ function ChatVirtualMeasuredRow({
   projectionPlaceholderHeight,
   measurementIdentity,
   allowOverflow = false,
+  anchorToBottom = false,
+  onDisclosureToggle,
   onMeasure,
   children,
 }: {
@@ -371,6 +374,8 @@ function ChatVirtualMeasuredRow({
   projectionPlaceholderHeight?: number
   measurementIdentity: string
   allowOverflow?: boolean
+  anchorToBottom?: boolean
+  onDisclosureToggle: (element: HTMLElement) => void
   onMeasure: (key: string, height: number, options: ChatVirtualRowMeasureOptions) => void
   children: React.ReactNode
 }) {
@@ -400,14 +405,15 @@ function ChatVirtualMeasuredRow({
 
   const geometry = React.useMemo<ChatVirtualRowGeometry>(() => ({
     beginDisclosureTransition,
-    syncDisclosureState(_disclosure, _nextOpen) {
+    syncDisclosureState(disclosure) {
       // The disclosure body may animate for several frames. Keep the row's
       // item subtree mounted and let ResizeObserver publish the real animated
       // height instead of clipping directly to the final semantic height.
       beginDisclosureTransition()
+      onDisclosureToggle(disclosure)
     },
     cullingSuspended,
-  }), [beginDisclosureTransition, cullingSuspended])
+  }), [beginDisclosureTransition, cullingSuspended, onDisclosureToggle])
 
   React.useLayoutEffect(() => {
     const row = rowRef.current
@@ -418,10 +424,12 @@ function ChatVirtualMeasuredRow({
         ?? Math.max(element.offsetHeight, element.getBoundingClientRect().height)
       if (height <= 0) return
       if (urgent) {
-        // Disclosure state changes are authoritative renderer-local geometry.
-        // Update the clipping wrapper before paint so a collapsed child cannot
-        // leave its previously measured expanded height visible as blank space.
+        // Reserve the animated height before paint. The scroll owner applies
+        // the matching correction synchronously, without forcing a React
+        // reconciliation of the transcript from inside ResizeObserver.
         row.style.height = `${Math.ceil(height)}px`
+        onMeasure(rowKey, height, { measurementIdentity, urgent })
+        return
       }
       onMeasure(rowKey, height, { measurementIdentity, urgent })
     }
@@ -458,6 +466,14 @@ function ChatVirtualMeasuredRow({
       style={{
         height: reservedHeight,
         overflow: allowOverflow ? 'visible' : 'clip',
+        // The reservation is rounded, while the drawer inside it animates
+        // through fractional heights.
+        // When following the bottom, put that rounding remainder above the
+        // content: its bottom then moves exactly with the scroll correction.
+        // Keep overflowing replacements top-aligned until they are measured.
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: anchorToBottom ? 'safe flex-end' : 'flex-start',
         ...(projectionPlaceholderHeight === undefined
           ? {}
           : {
@@ -466,7 +482,7 @@ function ChatVirtualMeasuredRow({
       } as React.CSSProperties}
     >
       <ChatVirtualRowGeometryContext.Provider value={geometry}>
-        <div ref={measurementRef} data-chat-virtual-row-measurement="true">
+        <div ref={measurementRef} data-chat-virtual-row-measurement="true" style={{ flexShrink: 0 }}>
           {children}
         </div>
       </ChatVirtualRowGeometryContext.Provider>
@@ -1709,6 +1725,7 @@ const WorkedActivityDisclosure: React.FC<{
   segments,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen)
+  const reducedMotion = useReducedMotion()
   const openRef = React.useRef(defaultOpen)
   const [activeNowMs, setActiveNowMs] = React.useState<number | undefined>(() => (isActive ? Date.now() : undefined))
   const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
@@ -1859,10 +1876,14 @@ const WorkedActivityDisclosure: React.FC<{
               <motion.div
                 key="body"
                 data-streaming-style-part="worked-disclosure-body"
-                initial={{ height: 0, opacity: 0 }}
+                initial={{ height: reducedMotion ? 'auto' : 0, opacity: 0 }}
                 animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }}
+                exit={{
+                  height: reducedMotion ? 'auto' : 0,
+                  opacity: 0,
+                  transition: { duration: reducedMotion ? 0 : 0.15, ease: [0.33, 1, 0.68, 1] },
+                }}
+                transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.33, 1, 0.68, 1] }}
                 style={{ overflow: 'hidden' }}
               >
                 <div className={clsx('mt-2', bodyClassName)}>
@@ -2049,13 +2070,15 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({
   // Only bail out (render nothing) when mounted and there is genuinely nothing
   // to show. While culled we always render the height-reserving spacer.
   if (isMounted && !rendered) return null
-  // Uniform vertical rhythm for every work item: bottom-only padding so the
+  // Reconnect boundaries get their spacing from the disclosure segment so the
+  // first row has the same inset below the divider as subsequent rows.
+  // Other work items use bottom-only padding so the
   // gap between any two items (paired with the container's space-y-1) is
   // consistent. Block events previously used symmetric py-1.5, which left a
   // visibly larger gap after a collapsed tool row than after text.
   const itemClassName = clsx(
     visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-    'pb-1',
+    !isReconnectTranscriptStatusItem(agentItem) && 'pb-1',
     dimmedClasses,
   )
 
@@ -2399,7 +2422,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
               node: seg.entry.content,
               // The disclosure shell already supplies the transcript inset;
               // cancel the boundary item's nested AgentItemContentShell inset.
-              className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+              className: clsx(
+                visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                isReconnectTranscriptStatusItem(seg.entry.agentItem) && 'pt-2',
+              ),
             }
           : { kind: 'pinned', key: seg.key, node: seg.node })
       }
@@ -2507,17 +2533,20 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   if (pendingManifest) {
     renderedItems.splice(0, renderedItems.length)
     const usedSteerOrdinals = new Set<number>()
-    const pendingBoundaryNode = (label: string, key: string) => (
+    const pendingBoundaryNode = (label: string, key: string, reconnecting = false) => (
       <div
         key={key}
         className={clsx(
           visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-          'pb-1',
+          !reconnecting && 'pb-1',
           dimmedClasses,
         )}
         style={dimmedStyle}
       >
-        <div className="text-sm leading-6 text-neutral-400 dark:text-neutral-500">{label}</div>
+        <div className={clsx(
+          'text-sm text-neutral-400 dark:text-neutral-500',
+          reconnecting ? 'truncate leading-5' : 'leading-6',
+        )}>{label}</div>
       </div>
     )
 
@@ -2580,8 +2609,12 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: pendingBoundaryNode(
               'Reconnecting…',
               `projection-reconnecting-boundary-${blockRef.blockIndex}-${segments.length}`,
+              true,
             ),
-            className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+            className: clsx(
+              visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+              'pt-2',
+            ),
           })
         }
         if (segments.length === 0) {
@@ -3275,6 +3308,11 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const virtualScrollSampleRef = React.useRef<{ scrollTop: number; timestamp: number } | null>(null)
 
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
+  const disclosureAnchorRef = React.useRef<{
+    element: HTMLElement
+    top: number
+  } | null>(null)
+  const disclosureAnchorTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const historyLoadSentinelRef = React.useRef<HTMLDivElement | null>(null)
   const shouldAutoScrollRef = React.useRef(true)
   const disclosureAnimationsRef = React.useRef(new Set<symbol>())
@@ -3396,7 +3434,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
       if (
         previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
-        && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1
+        && previousMeasurement.height === nextMeasurement.height
       ) continue
       virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement)
       changed = true
@@ -3988,12 +4026,71 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     virtualizeTurnGroupsEnabled,
   ])
 
+  const restoreDisclosureAnchor = React.useCallback((container: HTMLElement) => {
+    const anchor = disclosureAnchorRef.current
+    if (!anchor) return false
+    if (!anchor.element.isConnected) {
+      disclosureAnchorRef.current = null
+      return false
+    }
+    const delta = anchor.element.getBoundingClientRect().top - anchor.top
+    if (Math.abs(delta) > 1 / 64) {
+      isAutoScrollingRef.current = true
+      container.scrollTop += delta
+      prevScrollTopRef.current = container.scrollTop
+      lastProgrammaticScrollTopRef.current = container.scrollTop
+    }
+    return true
+  }, [])
+
+  const handleDisclosureToggle = React.useCallback((element: HTMLElement) => {
+    // An explicit toggle is a reading action. Keep the control under the
+    // pointer rather than moving the whole work log to follow the answer.
+    disclosureAnchorRef.current = {
+      element,
+      top: element.getBoundingClientRect().top,
+    }
+    shouldAutoScrollRef.current = false
+    pinnedScrollTopRef.current = null
+    // Publish the new alignment once, before the drawer begins animating.
+    bumpVirtualRowMeasurementVersion((version) => version + 1)
+    if (disclosureAnchorTimerRef.current !== null) clearTimeout(disclosureAnchorTimerRef.current)
+    disclosureAnchorTimerRef.current = setTimeout(() => {
+      disclosureAnchorTimerRef.current = null
+      if (disclosureAnchorRef.current?.element !== element) return
+      disclosureAnchorRef.current = null
+      const container = scrollContainerRef.current
+      // Collapsing back to the bottom should resume following future output.
+      // An expanded log or a reader's scroll gesture keeps follow disabled.
+      if (container && container.scrollHeight - container.clientHeight - container.scrollTop <= 1) {
+        shouldAutoScrollRef.current = true
+        syncVirtualViewport(container)
+        bumpVirtualRowMeasurementVersion((version) => version + 1)
+      }
+    }, WORKED_DISCLOSURE_ANCHOR_MS)
+  }, [syncVirtualViewport])
+
+  React.useEffect(() => () => {
+    if (disclosureAnchorTimerRef.current !== null) clearTimeout(disclosureAnchorTimerRef.current)
+    disclosureAnchorRef.current = null
+  }, [])
+
   const handleVirtualRowMeasured = React.useCallback((
     key: string,
     height: number,
     options: ChatVirtualRowMeasureOptions,
   ) => {
     if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX) return
+    if (options.urgent) {
+      const container = scrollContainerRef.current
+      if (container && !restoreDisclosureAnchor(container)
+        && scrollToBottomOnMount && shouldAutoScrollRef.current && pinnedScrollTopRef.current === null) {
+        isAutoScrollingRef.current = true
+        scrollTranscriptToBottom(container)
+        prevScrollTopRef.current = container.scrollTop
+        lastProgrammaticScrollTopRef.current = container.scrollTop
+      }
+    }
     const nextHeight = Math.ceil(height)
     const nextMeasurement: ChatVirtualMeasuredHeightSnapshot = {
       height: nextHeight,
@@ -4007,11 +4104,13 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key)
     if (
       previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
-      && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1
+      // These heights are already rounded. Dropping a one-pixel change leaves
+      // the prefix sums and scroll anchor behind the visible row reservation.
+      && previousMeasurement.height === nextMeasurement.height
     ) return
     virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement)
     bumpVirtualRowMeasurementVersion((version) => version + 1)
-  }, [])
+  }, [restoreDisclosureAnchor, scrollToBottomOnMount])
 
   React.useLayoutEffect(() => {
     if (!virtualizeTurnGroupsEnabled) {
@@ -4021,7 +4120,10 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const container = scrollContainerRef.current
     if (!container) return
     const previous = previousVirtualLayoutRef.current
-    if (shouldRenderVirtualTail) {
+    if (restoreDisclosureAnchor(container)) {
+      // The explicit disclosure anchor owns this transition, including any
+      // range/measurement commit that lands between animation frames.
+    } else if (shouldRenderVirtualTail) {
       isAutoScrollingRef.current = true
       scrollTranscriptToBottom(container)
       prevScrollTopRef.current = container.scrollTop
@@ -4069,6 +4171,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     virtualizeTurnGroupsEnabled,
     virtualRowKeys,
     virtualRowOffsets,
+    restoreDisclosureAnchor,
   ])
 
   const activeHistoricalAgentDeferral = suspendAgentContent ? undefined : deferHistoricalAgentContent
@@ -4228,6 +4331,16 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const container = scrollContainerRef.current
     if (!container) return
 
+    // Corrections already made before paint do not represent a wheel gesture.
+    // Avoid promoting their scroll events into another range update per frame.
+    if (isAutoScrollingRef.current
+      && lastProgrammaticScrollTopRef.current !== null
+      && Math.abs(container.scrollTop - lastProgrammaticScrollTopRef.current) <= 1) {
+      prevScrollTopRef.current = container.scrollTop
+      return
+    }
+    disclosureAnchorRef.current = null
+
     if (virtualizeTurnGroupsEnabledRef.current) {
       const timestamp = performance.now()
       const previousSample = virtualScrollSampleRef.current
@@ -4313,6 +4426,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     // they express zoom intent, not scroll intent.
     if (event.ctrlKey) return
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+    disclosureAnchorRef.current = null
     cancelTranscriptScrollRestore()
     markVirtualScrollActive(
       event.deltaY < 0 ? 'up' : 'down',
@@ -4343,6 +4457,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   }, [cancelTranscriptScrollRestore, markVirtualScrollActive])
 
   const handlePointerDown = React.useCallback(() => {
+    disclosureAnchorRef.current = null
     cancelTranscriptScrollRestore()
   }, [cancelTranscriptScrollRestore])
 
@@ -4932,7 +5047,14 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                             allowOverflow={
                               isStreaming && renderedIndex === renderedTurnGroups.length - 1
                             }
+                            anchorToBottom={
+                              shouldRenderVirtualTail
+                              && virtualTotalHeight > virtualViewport.height
+                              && virtualRowMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
+                                ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity
+                            }
                             onMeasure={handleVirtualRowMeasured}
+                            onDisclosureToggle={handleDisclosureToggle}
                           >
                             {content}
                           </ChatVirtualMeasuredRow>

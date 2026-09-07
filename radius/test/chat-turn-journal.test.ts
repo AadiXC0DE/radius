@@ -13,6 +13,11 @@ import {
   openAgentChatDatabase,
   type AgentChatDatabase,
 } from '../src/main/lib/chat/chat-sqlite.ts'
+import {
+  CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+  parseChatTurnViewportProjection,
+  projectChatTurnForViewport,
+} from '../src/main/lib/chat/chat-turn-viewport-projection.ts'
 
 function event(seq: number, kind: RadiusAgentEventKind, payload: Record<string, unknown> = {}): CanonicalRadiusAgentEvent {
   return {
@@ -41,6 +46,33 @@ async function withJournal(
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('reload rejects projections written by the string-corrupting version 2 cap', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1', conversationId: 'conversation-1', requestId: 'request-1',
+      status: 'running', model: 'openai-codex/gpt-5.5', activeTurnIndex: 0, createdAt: 1,
+    })
+    const events = [event(1, 'turn.started'), event(2, 'turn.completed')]
+    journal.appendEvents(events)
+    journal.completeTurn('turn-1', 'completed')
+    journal.storeViewportProjection('turn-1', 2, JSON.stringify({
+      agentRuns: [{ runId: 'run-1', items: [{ kind: '', key: '' }] }],
+      planProgress: [], renderManifest: { version: 2 }, retainedBytesEstimate: 100,
+    }))
+
+    assert.equal(journal.getStoredViewportProjection(
+      'conversation-1', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+    ), null)
+    assert.deepEqual(journal.getEventsAfter('turn-1', 0), events, 'the original journal can rebuild the projection')
+
+    const rebuilt = projectChatTurnForViewport(0, journal.getEventsAfter('turn-1', 0))
+    journal.storeViewportProjection('turn-1', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify(rebuilt))
+    const stored = journal.getStoredViewportProjection('conversation-1', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION)
+    assert.ok(stored)
+    assert.deepEqual(parseChatTurnViewportProjection(stored.projectionJson), JSON.parse(JSON.stringify(rebuilt)))
+  })
+})
 
 test('chat turn journal appends, dedupes, and replays after seq', async () => {
   await withJournal((journal) => {

@@ -33,7 +33,7 @@ test('chat tab activation owns native guest and composer focus as one operation'
 test('grouped blank-tab creation requests composer focus without changing normal new-tab focus', () => {
   assert.match(
     runtimeSource,
-    /const destination = workspaceModel\.resolveNewTabGroupDestination\(groupId, placement\)[\s\S]*const tabId = await createActiveTab\(rawValue, \{\s*focus: 'preserve',\s*group: destination\.group,[\s\S]*placement,[\s\S]*workspaceGroupId: destination\.workspaceGroupId/s,
+    /const destination = workspaceModel\.resolveNewTabGroupDestination\(groupId, placement\)[\s\S]*const tabId = await createActiveTab\(rawValue, \{\s*focus: 'preserve',\s*initialComposerFocus: \(rawValue\?\.trim\(\) \?\? ''\) === '',\s*group: destination\.group,[\s\S]*placement,[\s\S]*workspaceGroupId: destination\.workspaceGroupId/s,
   )
   assert.match(
     runtimeSource,
@@ -41,7 +41,7 @@ test('grouped blank-tab creation requests composer focus without changing normal
   )
   assert.match(
     runtimeSource,
-    /activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId, \{\s*deferNotificationUntilBound: true,[\s\S]*scheduleActiveContentViewFocus\(\{\s*focusMode: \(rawValue\?\.trim\(\) \?\? ''\) === '' \? 'chat-composer' : undefined,\s*reason: 'active-tab-create',[\s\S]*targetCellId: null,\s*targetTabId: tabId/s,
+    /activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId, \{\s*deferNotificationUntilBound: true,[\s\S]*scheduleGroupedTabFocus\(\{\s*intent: focusIntent,\s*focusMode: \(rawValue\?\.trim\(\) \?\? ''\) === '' \? 'chat-composer' : undefined,\s*targetTabId: tabId/s,
   )
   const groupedCreate = runtimeSource.slice(
     runtimeSource.indexOf('const addTabToGroupRight = React.useCallback'),
@@ -62,10 +62,12 @@ test('grouped blank-tab creation requests composer focus without changing normal
     /resolveNewTabGroupDestination\(groupId, placement\)/,
     'empty and pinned groups must provide their final section placement to native creation',
   )
-  assert.match(
-    runtimeSource,
-    /if \(\(rawValue\?\.trim\(\) \?\? ''\) === ''\) \{\s*createdChatFocusAwaitingObservedUrlRef\.current\.add\(tabId\)/,
+  const groupedFocus = runtimeSource.slice(
+    runtimeSource.indexOf('const scheduleGroupedTabFocus = React.useCallback'),
+    runtimeSource.indexOf('const createTabInNewGroup = React.useCallback'),
   )
+  assert.match(groupedFocus, /if \(focusMode === 'chat-composer'\) \{\s*createdChatFocusAwaitingObservedUrlRef\.current\.add\(request.targetTabId\)/)
+  assert.match(groupedFocus, /scheduleActiveContentViewFocus\(\{[\s\S]*targetCellId: null/)
   assert.match(
     runtimeSource,
     /createdChatFocusAwaitingObservedUrlRef\.current\.delete\(currentActiveTabId\)[\s\S]*activeGuestFocus\.observedCreateConfirmationSkipped/,
@@ -133,6 +135,8 @@ test('performance suite covers every chat composer focus route with guest-side a
   assert.match(benchmarkSource, /split-chat-cell-/)
   assert.match(benchmarkSource, /activeGuestFocus\.readyHandoff/)
   assert.match(benchmarkSource, /composerFocused/)
+  assert.match(benchmarkSource, /bootComposerFocused/)
+  assert.match(benchmarkSource, /initialInputFocusObservedElapsedMs/)
   assert.match(benchmarkSource, /documentHasFocus/)
   assert.match(benchmarkSource, /maxChatFocusFailures/)
   assert.match(benchmarkSource, /maxChatFocusFrameP95Ms/)

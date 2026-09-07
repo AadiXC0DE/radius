@@ -26,7 +26,9 @@ export interface ChatTurnViewportProjection {
   retainedBytesEstimate: number
 }
 
-export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 2
+// Version 2 could erase structural strings when its content budget ran out.
+// Rebuild those disposable projections from the original event journal.
+export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 3
 
 export function parseChatTurnViewportProjection(value: string): ChatTurnViewportProjection | null {
   try {

@@ -33,6 +33,21 @@ function interleaved(
 }
 
 describe('expandInterleavedWorkInArrivalOrder', () => {
+  it('ignores malformed cached children while preserving valid tools and live reasoning', () => {
+    const before = tool('before')
+    const reasoning = { kind: 'thinking-segment' as const, key: 'active-reasoning', text: 'working' }
+    const valid = interleaved([before, reasoning], true)
+    const corrupted = interleaved([
+      before,
+      { kind: '', key: '', status: '' },
+      { kind: 'thinking-segment', key: 'missing-text' },
+      reasoning,
+      { kind: '', key: '' },
+    ] as InterleavedExploreItem['items'], true)
+
+    assert.deepEqual(expandInterleavedWorkInArrivalOrder(corrupted), expandInterleavedWorkInArrivalOrder(valid))
+  })
+
   it('keeps tools in one group across completed reasoning that will not render', () => {
     const item = interleaved([
       tool('before'),
