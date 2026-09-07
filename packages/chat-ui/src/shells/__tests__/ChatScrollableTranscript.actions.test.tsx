@@ -1574,7 +1574,13 @@ describe('ChatScrollableTranscript assistant actions', () => {
     })
   })
 
-  it('freezes measured row heights until an active wheel gesture settles', async () => {
+  it.each([
+    { initialHeight: undefined, nextHeight: 900, scrolling: true },
+    { initialHeight: 900, nextHeight: 901, scrolling: true },
+    { initialHeight: 900, nextHeight: 899, scrolling: true },
+    { initialHeight: 900, nextHeight: 901, scrolling: false },
+    { initialHeight: 900, nextHeight: 899, scrolling: false },
+  ])('publishes measured row heights after active scrolling settles ($initialHeight -> $nextHeight, scrolling=$scrolling)', async ({ initialHeight, nextHeight, scrolling }) => {
     const resizeObservations: Array<{
       callback: ResizeObserverCallback
       element: Element
@@ -1620,21 +1626,30 @@ describe('ChatScrollableTranscript assistant actions', () => {
       ))
       expect(rowObservation).toBeDefined()
       if (!scrollContainer || !row) throw new Error('Expected virtual transcript elements')
+      if (initialHeight !== undefined) {
+        await act(async () => {
+          rowObservation?.callback(
+            [testResizeObserverEntry(rowObservation.element, initialHeight)],
+            {} as ResizeObserver,
+          )
+        })
+      }
       const reservedHeightBeforeGesture = row.style.height
 
       await act(async () => {
-        scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
+        if (scrolling) scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }))
         rowObservation?.callback(
-          [testResizeObserverEntry(rowObservation.element, 900)],
+          [testResizeObserverEntry(rowObservation.element, nextHeight)],
           {} as ResizeObserver,
         )
       })
-      expect(row.style.height).toBe(reservedHeightBeforeGesture)
-
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 140))
-      })
-      expect(row.style.height).toBe('900px')
+      if (scrolling) {
+        expect(row.style.height).toBe(reservedHeightBeforeGesture)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 140))
+        })
+      }
+      expect(row.style.height).toBe(`${nextHeight}px`)
     } finally {
       globalThis.ResizeObserver = originalResizeObserver
     }
@@ -1741,6 +1756,8 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
   it.each([
     { transition: 'manual collapse', collapsedHeight: 200, initiallyActive: false },
+    { transition: 'one-pixel decrease', collapsedHeight: 499, initiallyActive: false },
+    { transition: 'one-pixel increase', collapsedHeight: 501, initiallyActive: false },
     { transition: 'unchanged measurement', collapsedHeight: 500, initiallyActive: false },
     { transition: 'turn completion', collapsedHeight: 200, initiallyActive: true },
   ])('keeps the authoritative height after $transition and scroll settlement', async ({ collapsedHeight, initiallyActive }) => {

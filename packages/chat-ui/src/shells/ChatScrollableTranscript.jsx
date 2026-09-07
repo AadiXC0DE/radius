@@ -10,7 +10,7 @@
  */
 import * as React from 'react';
 import clsx from 'clsx';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { withTurnFilePatchSnapshot } from '@inspector/chat-core';
 import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState';
@@ -88,7 +88,8 @@ const CHAT_VIRTUAL_MAX_RUNWAY_VIEWPORTS = 8;
 const CHAT_VIRTUAL_TRAILING_RUNWAY_VIEWPORTS = 1;
 const CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS = 2;
 const CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS = 650;
-function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, measurementIdentity, allowOverflow = false, onMeasure, children, }) {
+const WORKED_DISCLOSURE_ANCHOR_MS = 250;
+function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, measurementIdentity, allowOverflow = false, anchorToBottom = false, onDisclosureToggle, onMeasure, children, }) {
     const rowRef = React.useRef(null);
     const measurementRef = React.useRef(null);
     const disclosureLayoutUrgentUntilRef = React.useRef(0);
@@ -112,14 +113,15 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
     }, []);
     const geometry = React.useMemo(() => ({
         beginDisclosureTransition,
-        syncDisclosureState(_disclosure, _nextOpen) {
+        syncDisclosureState(disclosure) {
             // The disclosure body may animate for several frames. Keep the row's
             // item subtree mounted and let ResizeObserver publish the real animated
             // height instead of clipping directly to the final semantic height.
             beginDisclosureTransition();
+            onDisclosureToggle(disclosure);
         },
         cullingSuspended,
-    }), [beginDisclosureTransition, cullingSuspended]);
+    }), [beginDisclosureTransition, cullingSuspended, onDisclosureToggle]);
     React.useLayoutEffect(() => {
         const row = rowRef.current;
         const element = measurementRef.current;
@@ -131,10 +133,12 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
             if (height <= 0)
                 return;
             if (urgent) {
-                // Disclosure state changes are authoritative renderer-local geometry.
-                // Update the clipping wrapper before paint so a collapsed child cannot
-                // leave its previously measured expanded height visible as blank space.
+                // Reserve the animated height before paint. The scroll owner applies
+                // the matching correction synchronously, without forcing a React
+                // reconciliation of the transcript from inside ResizeObserver.
                 row.style.height = `${Math.ceil(height)}px`;
+                onMeasure(rowKey, height, { measurementIdentity, urgent });
+                return;
             }
             onMeasure(rowKey, height, { measurementIdentity, urgent });
         };
@@ -159,6 +163,14 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
     return (<div ref={rowRef} data-chat-virtual-row="true" data-chat-virtual-row-key={rowKey} data-chat-virtual-row-overflow={allowOverflow ? 'visible' : 'clip'} data-chat-virtual-row-culling-suspended={cullingSuspended ? 'true' : undefined} style={{
             height: reservedHeight,
             overflow: allowOverflow ? 'visible' : 'clip',
+            // The reservation is rounded, while the drawer inside it animates
+            // through fractional heights.
+            // When following the bottom, put that rounding remainder above the
+            // content: its bottom then moves exactly with the scroll correction.
+            // Keep overflowing replacements top-aligned until they are measured.
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: anchorToBottom ? 'safe flex-end' : 'flex-start',
             ...(projectionPlaceholderHeight === undefined
                 ? {}
                 : {
@@ -166,7 +178,7 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
                 }),
         }}>
       <ChatVirtualRowGeometryContext.Provider value={geometry}>
-        <div ref={measurementRef} data-chat-virtual-row-measurement="true">
+        <div ref={measurementRef} data-chat-virtual-row-measurement="true" style={{ flexShrink: 0 }}>
           {children}
         </div>
       </ChatVirtualRowGeometryContext.Provider>
@@ -1041,6 +1053,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
 };
 const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
+    const reducedMotion = useReducedMotion();
     const openRef = React.useRef(defaultOpen);
     const [activeNowMs, setActiveNowMs] = React.useState(() => (isActive ? Date.now() : undefined));
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
@@ -1138,7 +1151,11 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
       {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
           </div>) : (<AnimatePresence key={segment.key} initial={false}>
-            {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
+            {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: reducedMotion ? 'auto' : 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{
+                    height: reducedMotion ? 'auto' : 0,
+                    opacity: 0,
+                    transition: { duration: reducedMotion ? 0 : 0.15, ease: [0.33, 1, 0.68, 1] },
+                }} transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.33, 1, 0.68, 1] }} style={{ overflow: 'hidden' }}>
                 <div className={clsx('mt-2', bodyClassName)}>
                   <div className="space-y-1">{segment.node}</div>
                 </div>
@@ -1996,6 +2013,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const virtualScrollSettleTimerRef = React.useRef(null);
     const virtualScrollSampleRef = React.useRef(null);
     const scrollContainerRef = React.useRef(null);
+    const disclosureAnchorRef = React.useRef(null);
+    const disclosureAnchorTimerRef = React.useRef(null);
     const historyLoadSentinelRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
     const disclosureAnimationsRef = React.useRef(new Set());
@@ -2113,7 +2132,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 continue;
             const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
             if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
-                && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1)
+                && previousMeasurement.height === nextMeasurement.height)
                 continue;
             virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
             changed = true;
@@ -2605,9 +2624,69 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         virtualizeTurnGroups?.onVisibleTurnIndexesChange,
         virtualizeTurnGroupsEnabled,
     ]);
+    const restoreDisclosureAnchor = React.useCallback((container) => {
+        const anchor = disclosureAnchorRef.current;
+        if (!anchor)
+            return false;
+        if (!anchor.element.isConnected) {
+            disclosureAnchorRef.current = null;
+            return false;
+        }
+        const delta = anchor.element.getBoundingClientRect().top - anchor.top;
+        if (Math.abs(delta) > 1 / 64) {
+            isAutoScrollingRef.current = true;
+            container.scrollTop += delta;
+            prevScrollTopRef.current = container.scrollTop;
+            lastProgrammaticScrollTopRef.current = container.scrollTop;
+        }
+        return true;
+    }, []);
+    const handleDisclosureToggle = React.useCallback((element) => {
+        // An explicit toggle is a reading action. Keep the control under the
+        // pointer rather than moving the whole work log to follow the answer.
+        disclosureAnchorRef.current = {
+            element,
+            top: element.getBoundingClientRect().top,
+        };
+        shouldAutoScrollRef.current = false;
+        pinnedScrollTopRef.current = null;
+        // Publish the new alignment once, before the drawer begins animating.
+        bumpVirtualRowMeasurementVersion((version) => version + 1);
+        if (disclosureAnchorTimerRef.current !== null)
+            clearTimeout(disclosureAnchorTimerRef.current);
+        disclosureAnchorTimerRef.current = setTimeout(() => {
+            disclosureAnchorTimerRef.current = null;
+            if (disclosureAnchorRef.current?.element !== element)
+                return;
+            disclosureAnchorRef.current = null;
+            const container = scrollContainerRef.current;
+            // Collapsing back to the bottom should resume following future output.
+            // An expanded log or a reader's scroll gesture keeps follow disabled.
+            if (container && container.scrollHeight - container.clientHeight - container.scrollTop <= 1) {
+                shouldAutoScrollRef.current = true;
+                syncVirtualViewport(container);
+                bumpVirtualRowMeasurementVersion((version) => version + 1);
+            }
+        }, WORKED_DISCLOSURE_ANCHOR_MS);
+    }, [syncVirtualViewport]);
+    React.useEffect(() => () => {
+        if (disclosureAnchorTimerRef.current !== null)
+            clearTimeout(disclosureAnchorTimerRef.current);
+        disclosureAnchorRef.current = null;
+    }, []);
     const handleVirtualRowMeasured = React.useCallback((key, height, options) => {
         if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX)
             return;
+        if (options.urgent) {
+            const container = scrollContainerRef.current;
+            if (container && !restoreDisclosureAnchor(container)
+                && scrollToBottomOnMount && shouldAutoScrollRef.current && pinnedScrollTopRef.current === null) {
+                isAutoScrollingRef.current = true;
+                scrollTranscriptToBottom(container);
+                prevScrollTopRef.current = container.scrollTop;
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
+            }
+        }
         const nextHeight = Math.ceil(height);
         const nextMeasurement = {
             height: nextHeight,
@@ -2620,11 +2699,13 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         pendingVirtualRowMeasuredHeightByUserKeyRef.current.delete(key);
         const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
         if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
-            && Math.abs(previousMeasurement.height - nextMeasurement.height) <= 1)
+            // These heights are already rounded. Dropping a one-pixel change leaves
+            // the prefix sums and scroll anchor behind the visible row reservation.
+            && previousMeasurement.height === nextMeasurement.height)
             return;
         virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
         bumpVirtualRowMeasurementVersion((version) => version + 1);
-    }, []);
+    }, [restoreDisclosureAnchor, scrollToBottomOnMount]);
     React.useLayoutEffect(() => {
         if (!virtualizeTurnGroupsEnabled) {
             previousVirtualLayoutRef.current = null;
@@ -2634,7 +2715,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         if (!container)
             return;
         const previous = previousVirtualLayoutRef.current;
-        if (shouldRenderVirtualTail) {
+        if (restoreDisclosureAnchor(container)) {
+            // The explicit disclosure anchor owns this transition, including any
+            // range/measurement commit that lands between animation frames.
+        }
+        else if (shouldRenderVirtualTail) {
             isAutoScrollingRef.current = true;
             scrollTranscriptToBottom(container);
             prevScrollTopRef.current = container.scrollTop;
@@ -2679,6 +2764,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         virtualizeTurnGroupsEnabled,
         virtualRowKeys,
         virtualRowOffsets,
+        restoreDisclosureAnchor,
     ]);
     const activeHistoricalAgentDeferral = suspendAgentContent ? undefined : deferHistoricalAgentContent;
     const shouldDeferHistoricalAgentContent = Boolean(activeHistoricalAgentDeferral);
@@ -2809,6 +2895,15 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const container = scrollContainerRef.current;
         if (!container)
             return;
+        // Corrections already made before paint do not represent a wheel gesture.
+        // Avoid promoting their scroll events into another range update per frame.
+        if (isAutoScrollingRef.current
+            && lastProgrammaticScrollTopRef.current !== null
+            && Math.abs(container.scrollTop - lastProgrammaticScrollTopRef.current) <= 1) {
+            prevScrollTopRef.current = container.scrollTop;
+            return;
+        }
+        disclosureAnchorRef.current = null;
         if (virtualizeTurnGroupsEnabledRef.current) {
             const timestamp = performance.now();
             const previousSample = virtualScrollSampleRef.current;
@@ -2883,6 +2978,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             return;
         if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
             return;
+        disclosureAnchorRef.current = null;
         cancelTranscriptScrollRestore();
         markVirtualScrollActive(event.deltaY < 0 ? 'up' : 'down', Math.abs(event.deltaY) / 16);
         if (event.deltaY >= 0)
@@ -2909,6 +3005,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         shouldAutoScrollRef.current = false;
     }, [cancelTranscriptScrollRestore, markVirtualScrollActive]);
     const handlePointerDown = React.useCallback(() => {
+        disclosureAnchorRef.current = null;
         cancelTranscriptScrollRestore();
     }, [cancelTranscriptScrollRestore]);
     const hasScrollContent = allItems.length > 0;
@@ -3330,7 +3427,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return virtualizeTurnGroupsEnabled ? (<ChatVirtualMeasuredRow key={`turn-${group.userEntry.key}`} rowKey={group.userEntry.key} reservedHeight={virtualRowHeights[renderedIndex]
                         ?? virtualRows[renderedIndex]?.estimatedHeight
                         ?? 0} projectionPlaceholderHeight={virtualRows[renderedIndex]?.projectionPlaceholderHeight} measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity
-                        ?? group.userEntry.key} allowOverflow={isStreaming && renderedIndex === renderedTurnGroups.length - 1} onMeasure={handleVirtualRowMeasured}>
+                        ?? group.userEntry.key} allowOverflow={isStreaming && renderedIndex === renderedTurnGroups.length - 1} anchorToBottom={shouldRenderVirtualTail
+                        && virtualTotalHeight > virtualViewport.height
+                        && virtualRowMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
+                            ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity} onMeasure={handleVirtualRowMeasured} onDisclosureToggle={handleDisclosureToggle}>
                             {content}
                           </ChatVirtualMeasuredRow>) : (<React.Fragment key={`turn-${group.userEntry.key}`}>
                             {content}
