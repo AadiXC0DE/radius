@@ -4,6 +4,7 @@ import {
 } from '../radius-core-surfaces'
 
 const CHAT_URL_PREFIX = 'radius://chat/'
+const CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM = 'radiusInitialComposerFocus'
 
 function isChatPageProtocol(url: URL): boolean {
   return url.protocol === 'radius:'
@@ -48,5 +49,35 @@ export function isChatPageUrl(rawUrl: string | undefined | null): boolean {
     return isChatPageProtocol(url) && url.hostname === 'chat'
   } catch {
     return false
+  }
+}
+
+export function withInitialChatComposerFocus(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl)
+    if (!isChatPageUrl(url.toString())) return rawUrl
+    url.searchParams.set(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM, '1')
+    return url.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
+export function hasInitialChatComposerFocus(rawUrl: string): boolean {
+  try {
+    return isChatPageUrl(rawUrl) &&
+      new URL(rawUrl).searchParams.get(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function stripInitialChatComposerFocus(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl)
+    url.searchParams.delete(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM)
+    return url.toString()
+  } catch {
+    return rawUrl
   }
 }

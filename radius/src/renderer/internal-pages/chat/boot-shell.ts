@@ -368,7 +368,7 @@ function bootShellMarkup(
   )
 }
 
-function wireComposerTextarea(container: HTMLElement): void {
+function wireComposerTextarea(container: HTMLElement, initialComposerFocus: boolean): void {
   const textarea = container.querySelector<HTMLTextAreaElement>('textarea[data-radius-boot-composer-input]')
   if (!textarea) return
   const sendButton = container.querySelector<HTMLButtonElement>('button[data-radius-boot-composer-send]')
@@ -422,10 +422,11 @@ function wireComposerTextarea(container: HTMLElement): void {
   connectPageFocus()
   const unbindFocus = pageFocus.bind(() => {
     if (!textarea.isConnected) return false
-    textarea.focus({ preventScroll: true })
+    if (document.activeElement !== textarea) textarea.focus({ preventScroll: true })
     return document.activeElement === textarea
   })
   onPrelaunchBootShellDismiss(unbindFocus)
+  if (initialComposerFocus) pageFocus.requestInitialComposerFocus()
   syncFocusHint()
 }
 
@@ -492,6 +493,7 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
  */
 export function mountChatBootShell(options: {
   startSurface: boolean
+  initialComposerFocus?: boolean
   presentationSeed?: NewtabPresentationSeed | null
 }): void {
   if (document.getElementById(BOOT_SHELL_ELEMENT_ID)) return
@@ -512,7 +514,7 @@ export function mountChatBootShell(options: {
   const mount = () => {
     if (!document.body) return
     document.body.appendChild(container)
-    wireComposerTextarea(container)
+    wireComposerTextarea(container, options.initialComposerFocus === true)
     // Measure after the markup is live so the logo/composer sit exactly where
     // the app's measured layout (useInputFrameHeightVar) will put them.
     syncBootShellInputFrameGeometry(container)
