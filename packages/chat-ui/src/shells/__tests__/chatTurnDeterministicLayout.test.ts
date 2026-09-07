@@ -36,6 +36,23 @@ function assistantRun(text: string): AgentRunEntry {
 }
 
 describe('deterministic chat turn layout', () => {
+  it.each([320, 640])('keeps truncated reconnect rows at 28px at %ipx width', (width) => {
+    const run: AgentRunEntry = {
+      key: 'run', runId: 'run', turnIndex: 1,
+      items: ['Reconnecting… 1/5', 'Reconnecting to the provider… '.repeat(12)].map((message, index) => ({
+        kind: 'system', key: `reconnect-${index}`, runId: 'run', level: 'info',
+        display: 'status', presentation: 'reconnecting', message,
+      })),
+    }
+    const layout = buildChatTurnLayoutPlan([run], width, {
+      measurer: deterministicMeasurer,
+      fontFamily: 'Test Sans',
+    })
+    const work = layout.blocks.find((block) => block.kind === 'work')
+    expect(work?.workSegmentHeights).toEqual([28, 28])
+    expect(work?.height).toBe(40 + 2 * 28)
+  })
+
   it.each([
     [1, 111],
     [2, 148],
