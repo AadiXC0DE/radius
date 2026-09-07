@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const tabsContextSource = readFileSync(
   new URL('../../src/renderer/features/tabs/context/tabs-context.tsx', import.meta.url),
@@ -127,15 +128,15 @@ const benchmarkSource = readFileSync(
   'utf8',
 )
 const electronContentViewElementSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
+  resolveElectronSourcePath('electron/lib/renderer/content-view/content-view-element.ts'),
   'utf8',
 )
 const webContentsHolderSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
+  resolveElectronSourcePath('electron/shell/browser/api/electron_api_web_contents_holder.cc'),
   'utf8',
 )
 const viewportSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_viewport.cc', import.meta.url),
+  resolveElectronSourcePath('electron/shell/browser/api/electron_api_viewport.cc'),
   'utf8',
 )
 
@@ -257,8 +258,9 @@ test('native new-tab shortcut paints from the compact ACK and converges through 
     /if \(!adoptedNewTabAppend\) \{[\s\S]{0,400}reconcileNativeWindowHandles\(/,
   )
   assert.doesNotMatch(contentviewRuntimeSource, /nativeWindowChanged\.fastNewTabAppend/)
-  assert.match(contentviewRuntimeSource, /scheduleBlankTabAddressBarFocus\(activeTabId, \{ traceId: 'native-tab-create-ack' \}\)/)
-  assert.match(contentviewRuntimeSource, /blankNewtabFocusTabIdRef\.current = activeTabId/)
+  assert.match(contentviewRuntimeSource, /scheduleAcceptedNewTabAddressBarFocus\(\s*activeTabId,\s*ack\.cause\.operationId,\s*'native-tab-create-ack',\s*\)/)
+  assert.match(contentviewRuntimeSource, /acceptNewTabFocusOperation\(\s*handledNewTabFocusOperationIdsRef\.current,\s*operationId,/)
+  assert.match(contentviewRuntimeSource, /blankNewtabFocusTabIdRef\.current = targetTabId\s*scheduleBlankTabAddressBarFocus\(targetTabId, \{ traceId \}\)/)
   assert.match(globalsSource, /activeWebContentsId\?: number/)
   assert.match(contentviewRuntimeSource, /nativeWindowSnapshot\.alreadyFoldedSkipped/)
   assert.match(contentviewRuntimeSource, /foldedNativeSnapshotRevisionRef/)
@@ -266,11 +268,11 @@ test('native new-tab shortcut paints from the compact ACK and converges through 
   assert.doesNotMatch(contentviewRuntimeSource, /orderedNumberListsEqual\(snapshot\.ids, acceptedIds\)/)
   assert.match(contentviewRuntimeSource, /requestAddressBarFocus/)
   const forkWebContentsSource = readFileSync(
-    new URL('../../../electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts', import.meta.url),
+    resolveElectronSourcePath('electron/lib/renderer/web-contents/web-contents.ts'),
     'utf8',
   )
   const forkHolderSource = readFileSync(
-    new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
+    resolveElectronSourcePath('electron/shell/browser/api/electron_api_web_contents_holder.cc'),
     'utf8',
   )
   assert.doesNotMatch(forkWebContentsSource, /shouldSuppressCurrentWindowSnapshotForCause/)

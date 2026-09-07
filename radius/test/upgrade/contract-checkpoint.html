@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Fork Contract Checkpoint</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px system-ui; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 12px; border-bottom: 1px solid #aaa; }
+  button, input { padding: 8px; margin: 4px; }
+  contentview { display: inline-flex; flex: 1; min-height: 0; width: 100%; }
+  #status { padding: 10px; margin: 0; white-space: pre-wrap; }
+  dialog { border: 1px solid #666; border-radius: 4px; max-width: 440px; }
+</style>
+<header>
+  <strong>Fork Contract Checkpoint</strong>
+  <button id="a">Page A</button><button id="b">Page B</button><button id="back">Back</button>
+</header>
+<pre id="status">Starting</pre>
+<contentview id="cv" src="about:blank"></contentview>
+<dialog id="promptDialog">
+  <p id="message"></p><input id="value" aria-label="Prompt value">
+  <button id="cancel">Cancel request</button><button id="accept">Accept request</button>
+</dialog>
+<script>
+  const { ipcRenderer } = require('electron');
+  const status = document.getElementById('status');
+  const cv = document.getElementById('cv');
+  const dialog = document.getElementById('promptDialog');
+  const input = document.getElementById('value');
+  const emit = value => { status.textContent = JSON.stringify(value); ipcRenderer.send('checkpoint', value); };
+  let pending;
+  let responses = 0;
+  const wc = window.webContents.create({ url: `${location.origin}/a` });
+  wc.prompts.onRequest(event => {
+    pending = event;
+    document.getElementById('message').textContent = `${event.kind}: ${event.payload?.message || ''}`;
+    input.value = event.payload?.defaultValue || '';
+    input.hidden = event.kind !== 'js-prompt';
+    dialog.showModal();
+    emit({ state: 'request', kind: event.kind });
+  });
+  const respond = async accept => {
+    const request = pending;
+    if (!request) return;
+    pending = undefined;
+    dialog.close();
+    await request.respond({ accept, value: input.value });
+    emit({ state: 'responded', kind: request.kind, accept, responses: ++responses });
+  };
+  document.getElementById('accept').onclick = () => respond(true);
+  document.getElementById('cancel').onclick = () => respond(false);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); void respond(false); });
+  document.getElementById('a').onclick = () => wc.loadURL(`${location.origin}/a`);
+  document.getElementById('b').onclick = () => wc.loadURL(`${location.origin}/b`);
+  document.getElementById('back').onclick = () => wc.goBack();
+  (async () => {
+    for (let attempt = 0; typeof cv.bindWebContents !== 'function' && attempt < 100; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    await wc.whenReady();
+    await cv.bindWebContents(wc);
+    await cv.whenGuestReady();
+    emit({ state: 'ready', id: wc.id });
+  })().catch(error => emit({ error: error.message }));
+</script>
+</html>

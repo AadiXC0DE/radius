@@ -396,7 +396,7 @@ test('fork promoteDetachedTab promotes via native binding and re-arms the event 
   const promote = sliceBetween(
     source,
     'promoteDetachedTab(',
-    'createTab(params: WebContentsCreateTabParams',
+    '\n  createGroupedTab(params:',
   )
   assert.match(promote, /binding\.promoteToCurrentWindow\(/)
   // Promote carries no client remote (unlike adoptIntoCurrentWindow), so the

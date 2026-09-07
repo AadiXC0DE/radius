@@ -306,7 +306,7 @@ test('Corona public registry stays aligned with configured host paths', () => {
   }
   assert.deepEqual(
     allCoronaStateDomains(),
-    ['commands', 'profiles', 'runtime', 'settings', 'skills', 'tabs', 'windows', 'workspace'],
+    ['commands', 'profiles', 'projectSettings', 'runtime', 'settings', 'skills', 'tabs', 'windows', 'workspace'],
     'stateful Corona domains should be explicit and reviewed when they change',
   )
 })
