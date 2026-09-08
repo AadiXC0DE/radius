@@ -35,7 +35,7 @@ import {
 import {
   parseRadiusCoreSurfaceUrl,
 } from '@shared/radius-core-surfaces'
-import { isChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, withInitialChatComposerFocus } from '@shared/chat/chat-url'
 import { agentPermissionSettingFromPermissionMode } from '@shared/chat/agent-permission-settings'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
@@ -7735,6 +7735,7 @@ export function useContentViewRuntime(options: {
       options: {
         expectedRevision?: number
         focus?: ActiveGuestFocusMode
+        initialComposerFocus?: boolean
         onTabCreated?: (tabId: number) => void
         placement?: BrowserShellElectronWebContentsPlacement
         group?: BrowserShellElectronWebContentsCreateTabGroup
@@ -7749,10 +7750,13 @@ export function useContentViewRuntime(options: {
       const isBlankTabCreation = trimmedRawValue.length === 0
       const target = resolveTargetUrl(trimmedRawValue, initialUrl)
       if (!target) return null
-      const loadTarget = withCurrentNewtabPresentation(
+      const presentedLoadTarget = withCurrentNewtabPresentation(
         resolveInternalPageAlias(target),
         currentNewtabPresentationSeedRef.current,
       )
+      const loadTarget = options.initialComposerFocus
+        ? withInitialChatComposerFocus(presentedLoadTarget)
+        : presentedLoadTarget
       // Active newtab creates use the same native model as Cmd+T: the tab is
       // born at the resolved newtab URL with its surface metadata already
       // stamped. Do not route active tabs through the blank prewarm/deferred
@@ -10722,6 +10726,7 @@ export function useContentViewRuntime(options: {
     const focusIntent = requestBrowserFocus(null, (rawValue?.trim() ?? '') === '' ? 'chat-composer' : 'page')
     const tabId = await createActiveTab(rawValue, {
       focus: 'preserve',
+      initialComposerFocus: (rawValue?.trim() ?? '') === '',
       group: destination.group,
       placement,
       tabExtras: options.tabExtras,

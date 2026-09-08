@@ -222,6 +222,9 @@ test('boot shell renders the settled composer replica: model, speed, effort, per
   assert.match(boot, /selectNewtabPresentationSeed/)
   assert.match(boot, /clearStagedNewtabPresentationSeed/)
   assert.match(boot, /stripNewtabPresentationSeedFromUrl/)
+  assert.match(boot, /hasInitialChatComposerFocus\(window\.location\.href\)/)
+  assert.match(boot, /stripInitialChatComposerFocus/)
+  assert.match(bootShell, /if \(initialComposerFocus\) pageFocus\.requestInitialComposerFocus\(\)/)
   // Geometry mirrors useInputFrameHeightVar so the composer/logo land on the
   // app's measured positions, not the CSS fallback constants.
   assert.match(bootShell, /function syncBootShellInputFrameGeometry/)

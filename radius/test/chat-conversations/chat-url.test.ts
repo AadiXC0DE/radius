@@ -3,8 +3,11 @@ import test from 'node:test'
 
 import {
   buildChatPageUrl,
+  hasInitialChatComposerFocus,
   isChatPageUrl,
   parseChatPageUrl,
+  stripInitialChatComposerFocus,
+  withInitialChatComposerFocus,
 } from '../../src/shared/chat/chat-url.ts'
 import {
   buildTerminalPopoutPageUrl,
@@ -40,6 +43,16 @@ test('chat page detector accepts chat URLs even before they have ids', () => {
   assert.equal(isChatPageUrl('radius://chat/?projectAttached=1'), true)
   assert.equal(isChatPageUrl('radius://newtab/'), false)
   assert.equal(isChatPageUrl('https://example.com'), false)
+})
+
+test('initial composer focus is a one-navigation chat hint', () => {
+  const rawUrl = 'radius://chat/?id=chat%3Aabc'
+  const focusedUrl = withInitialChatComposerFocus(rawUrl)
+
+  assert.equal(hasInitialChatComposerFocus(focusedUrl), true)
+  assert.equal(parseChatPageUrl(focusedUrl), 'chat:abc')
+  assert.equal(stripInitialChatComposerFocus(focusedUrl), rawUrl)
+  assert.equal(withInitialChatComposerFocus('https://example.com'), 'https://example.com')
 })
 
 test('terminal popout URLs round-trip same-session terminal identity', () => {

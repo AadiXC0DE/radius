@@ -513,6 +513,15 @@ test('cold and grouped creation reserve ownership before awaiting native acknowl
   assert.match(groupedFocus, /!isCurrentBrowserFocusIntent\(request.intent\)[\s\S]*return;\s*cancelActiveAddressBarForTabLifecycle/)
 })
 
+test('Command+N bootstraps composer focus in the initial chat navigation', async () => {
+  const runtime = prepareGroupedCreation()
+  await runtime.open('command-n')
+  assert.equal(
+    (runtime.nativeCreates[0] as { initialComposerFocus?: boolean }).initialComposerFocus,
+    true,
+  )
+})
+
 test('sidechat focus consumes its request before the native acknowledgement arrives', async () => {
   const chatSource = readFileSync(new URL('../../src/renderer/features/chat/components/chat-surface.tsx', import.meta.url), 'utf8')
   const start = chatSource.indexOf('  const focusChatInput = React.useCallback(')

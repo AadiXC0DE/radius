@@ -558,7 +558,11 @@ function layoutTurnSource(source, width, options) {
             const workSegmentHeights = block.segments.map((segment) => {
                 if (segment.kind === 'work')
                     return 56;
-                // The pinned boundary renderer is one 24px line inside a pb-1 shell.
+                // Reconnects are one truncated 20px line with 8px above it, including
+                // the first row below the disclosure header/divider.
+                if (segment.kind === 'reconnecting')
+                    return 28;
+                // Steering boundaries use a 24px line inside a pb-1 shell.
                 // The previous 28px base plus a line counted that line twice, adding
                 // 24px for every steering/reconnecting boundary in historical rows.
                 return 4 + wrappedLineCount(segment.status, contentWidth, `400 ${ASSISTANT_FONT_SIZE_PX}px ${options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif')}`, options.measurer ?? getBrowserChatTextMeasurer()) * STATUS_LINE_HEIGHT_PX;
