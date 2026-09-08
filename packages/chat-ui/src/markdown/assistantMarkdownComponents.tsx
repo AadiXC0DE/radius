@@ -2,6 +2,7 @@ import * as React from 'react'
 import type { Components } from 'react-markdown'
 
 import { CodeBlock } from './CodeBlock'
+import { MarkdownImage } from './MarkdownImage'
 import {
   MARKDOWN_BLOCK_FRAME_CLASS,
   MarkdownBlockCopyButton,
@@ -38,11 +39,6 @@ function formatCodeBytes(bytes: number): string {
 
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
 const FILE_TREE_LANGUAGES = new Set(['tree', 'directory', 'structure'])
-
-function positiveImageDimension(value: unknown): number | null {
-  const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : null
-}
 
 export interface AssistantMarkdownFileLink {
   filePath: string
@@ -375,38 +371,7 @@ export function createAssistantMarkdownComponents(options?: {
       return <hr className="my-4 border-neutral-300 dark:border-neutral-700" {...props} />
     },
     img(props: any) {
-      const { src, alt, width, height, ...rest } = props
-      const intrinsicWidth = positiveImageDimension(width)
-      const intrinsicHeight = positiveImageDimension(height)
-      const hasIntrinsicSize = intrinsicWidth !== null && intrinsicHeight !== null
-      const aspectRatio = hasIntrinsicSize ? intrinsicWidth / intrinsicHeight : 16 / 9
-      const maxRenderedWidth = hasIntrinsicSize
-        ? Math.min(intrinsicWidth, 360 * aspectRatio)
-        : undefined
-      // Reserve deterministic geometry before decode. The intrinsic bitmap is
-      // used when the markdown source supplies dimensions; unknown images use
-      // the shared 16:9 fallback so off-screen mounting/decoding cannot shift
-      // the transcript.
-      return (
-        <span
-          className="my-2 block max-h-[360px] max-w-full overflow-hidden rounded"
-          style={{
-            aspectRatio,
-            width: maxRenderedWidth === undefined ? '100%' : `min(100%, ${maxRenderedWidth}px)`,
-          }}
-        >
-          <img
-            src={src}
-            alt={alt}
-            width={intrinsicWidth ?? undefined}
-            height={intrinsicHeight ?? undefined}
-            className="h-full w-full object-contain"
-            loading="lazy"
-            decoding="async"
-            {...rest}
-          />
-        </span>
-      )
+      return <MarkdownImage {...props} />
     },
     table(props: any) {
       return (

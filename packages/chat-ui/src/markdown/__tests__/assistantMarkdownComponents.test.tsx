@@ -68,7 +68,7 @@ describe('assistant markdown shell blocks', () => {
       <>{Image?.({ src: 'known.png', alt: 'Known', width: 120, height: 240 })}</>,
     )
     expect(known).toContain('aspect-ratio:0.5')
-    expect(known).toContain('width:min(100%, 120px)')
+    expect(known).toContain('width:120px')
     expect(known).toContain('width="120"')
     expect(known).toContain('height="240"')
 
@@ -76,7 +76,29 @@ describe('assistant markdown shell blocks', () => {
       <>{Image?.({ src: 'unknown.png', alt: 'Unknown' })}</>,
     )
     expect(unknown).toContain('aspect-ratio:1.7777777777777777')
-    expect(unknown).toContain('width:100%')
+    expect(unknown).toContain('width:300px')
+  })
+
+  it('keeps inline images compact, left-aligned, and rounded without stretching small images', () => {
+    const Image = createAssistantMarkdownComponents().img
+    const landscape = renderToStaticMarkup(
+      <>{Image?.({ src: 'landscape.png', alt: 'Landscape', width: 1200, height: 630 })}</>,
+    )
+    expect(landscape).toContain('width:300px')
+    expect(landscape).toContain('ml-0 mr-auto')
+    expect(landscape).toContain('rounded-[8px]')
+    expect(landscape).toContain('block h-auto w-full rounded-[8px]')
+
+    const portrait = renderToStaticMarkup(
+      <>{Image?.({ src: 'portrait.png', alt: 'Portrait', width: 600, height: 1200 })}</>,
+    )
+    expect(portrait).toContain('width:150px')
+    expect(portrait).toContain('aspect-ratio:0.5')
+
+    const small = renderToStaticMarkup(
+      <>{Image?.({ src: 'small.png', alt: 'Small', width: 80, height: 60 })}</>,
+    )
+    expect(small).toContain('width:80px')
   })
 
   it('keeps text architecture diagrams as code instead of inferring a file tree', () => {
