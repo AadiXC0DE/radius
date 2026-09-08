@@ -1,140 +1,106 @@
-import { execFile } from 'node:child_process'
-import { basename, dirname, extname, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+export const MACOS_DOCK_REPAIR_DISABLED_ENV = 'RADIUS_DISABLE_DOCK_REPAIR'
 
-const execFileAsync = promisify(execFile)
+export type MacOSDockResult =
+  | 'unchanged'
+  | 'repaired'
+  | 'pinned'
+  | 'temporary-installation'
+  | 'invalid-app-bundle'
+  | 'preferences-unavailable'
+  | 'preferences-changed'
+  | 'managed-preferences'
+  | 'verification-failed'
+  | 'failed'
+  | 'refresh-failed'
+  | 'disabled'
+  | 'unsupported'
 
-export const RADIUS_MACOS_BUNDLE_IDENTIFIER = 'com.inspector.radiusbrowser'
-
-type CommandResult = {
-  stdout: string
+export type MacOSDockBridge = {
+  reconcile: (executablePath: string, allowCreate: boolean) => Promise<MacOSDockResult>
 }
 
-export type MacOSDockCommandRunner = (
-  executable: string,
-  args: readonly string[],
-) => Promise<CommandResult>
-
-export type MacOSDockPinResult =
-  | { status: 'skipped'; reason: 'not-macos' | 'not-packaged' | 'invalid-app-bundle' }
-  | { status: 'already-pinned'; appBundlePath: string }
-  | { status: 'pinned'; appBundlePath: string }
-  | { status: 'failed'; appBundlePath: string }
-
-async function runDockCommand(executable: string, args: readonly string[]): Promise<CommandResult> {
-  const result = await execFileAsync(executable, [...args], {
-    encoding: 'utf8',
-    timeout: 5_000,
-  })
-  return { stdout: result.stdout }
-}
-
-export function resolveMacOSAppBundlePath(executablePath: string): string | null {
-  const macOSDirectory = dirname(executablePath)
-  if (basename(macOSDirectory) !== 'MacOS') return null
-
-  const contentsDirectory = dirname(macOSDirectory)
-  if (basename(contentsDirectory) !== 'Contents') return null
-
-  const appBundlePath = dirname(contentsDirectory)
-  return extname(appBundlePath).toLowerCase() === '.app' ? appBundlePath : null
-}
-
-function quoteOpenStepString(value: string): string {
-  return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
-}
-
-function appBundleUrl(appBundlePath: string): string {
-  return pathToFileURL(appBundlePath.endsWith(sep) ? appBundlePath : `${appBundlePath}${sep}`).href
-}
-
-export function dockPersistentAppsContainsApp(
-  persistentApps: string,
-  bundleIdentifier: string,
-  appBundlePath: string,
-): boolean {
-  const bundleIdentifierEntry = `"bundle-identifier" = ${quoteOpenStepString(bundleIdentifier)};`
-  const appUrlEntry = `"_CFURLString" = ${quoteOpenStepString(appBundleUrl(appBundlePath))};`
-  return persistentApps.includes(bundleIdentifierEntry) || persistentApps.includes(appUrlEntry)
-}
-
-export function createDockPersistentAppValue(
-  appBundlePath: string,
-  bundleIdentifier: string,
-  appName: string,
-): string {
-  return [
-    '{"tile-data"={',
-    `"bundle-identifier"=${quoteOpenStepString(bundleIdentifier)};`,
-    '"file-data"={',
-    `"_CFURLString"=${quoteOpenStepString(appBundleUrl(appBundlePath))};`,
-    '"_CFURLStringType"=15;',
-    '};',
-    `"file-label"=${quoteOpenStepString(appName)};`,
-    '};"tile-type"="file-tile";}',
-  ].join('')
-}
-
-function commandErrorText(error: unknown): string {
-  if (!(error instanceof Error)) return String(error)
-  const commandError = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer }
-  return [commandError.stderr, commandError.stdout, error.message]
-    .filter(Boolean)
-    .map(String)
-    .join('\n')
-}
-
-export function isMissingDockPersistentAppsError(error: unknown): boolean {
-  return commandErrorText(error).includes(
-    'The domain/default pair of (com.apple.dock, persistent-apps) does not exist',
-  )
-}
-
-export async function ensureMacOSDockPin(options: {
+export function createMacOSDockReconciler(options: {
+  platform: NodeJS.Platform
   isPackaged: boolean
-  executablePath: string
-  platform?: NodeJS.Platform
-  bundleIdentifier?: string
-  appName?: string
-  runCommand?: MacOSDockCommandRunner
-}): Promise<MacOSDockPinResult> {
-  const platform = options.platform ?? process.platform
-  if (platform !== 'darwin') return { status: 'skipped', reason: 'not-macos' }
-  if (!options.isPackaged) return { status: 'skipped', reason: 'not-packaged' }
+  executablePath: () => string
+  isDisabled: () => boolean
+  loadBridge: () => MacOSDockBridge | null
+  refreshDock: () => Promise<void>
+  report: (result: MacOSDockResult) => void
+}): (allowCreate?: boolean) => Promise<MacOSDockResult> {
+  let pending: Promise<MacOSDockResult> | null = null
 
-  const appBundlePath = resolveMacOSAppBundlePath(options.executablePath)
-  if (!appBundlePath) return { status: 'skipped', reason: 'invalid-app-bundle' }
-
-  const bundleIdentifier = options.bundleIdentifier ?? RADIUS_MACOS_BUNDLE_IDENTIFIER
-  const appName = options.appName ?? 'Radius'
-  const runCommand = options.runCommand ?? runDockCommand
-  let persistentApps = ''
-  try {
-    const result = await runCommand('/usr/bin/defaults', [
-      'read',
-      'com.apple.dock',
-      'persistent-apps',
-    ])
-    persistentApps = result.stdout
-  } catch (error) {
-    if (!isMissingDockPersistentAppsError(error)) return { status: 'failed', appBundlePath }
+  async function reconcile(allowCreate: boolean): Promise<MacOSDockResult> {
+    if (options.platform !== 'darwin' || !options.isPackaged) return 'unsupported'
+    if (options.isDisabled()) return 'disabled'
+    let result: MacOSDockResult
+    try {
+      const bridge = options.loadBridge()
+      result = bridge
+        ? await bridge.reconcile(options.executablePath(), allowCreate)
+        : 'failed'
+      if (result === 'repaired' || result === 'pinned') {
+        try {
+          await options.refreshDock()
+        } catch {
+          result = 'refresh-failed'
+        }
+      }
+    } catch {
+      result = 'failed'
+    }
+    try {
+      options.report(result)
+    } catch {
+      return result
+    }
+    return result
   }
-  if (dockPersistentAppsContainsApp(persistentApps, bundleIdentifier, appBundlePath)) {
-    return { status: 'already-pinned', appBundlePath }
-  }
 
-  try {
-    await runCommand('/usr/bin/defaults', [
-      'write',
-      'com.apple.dock',
-      'persistent-apps',
-      '-array-add',
-      createDockPersistentAppValue(appBundlePath, bundleIdentifier, appName),
-    ])
-    await runCommand('/usr/bin/killall', ['Dock'])
-    return { status: 'pinned', appBundlePath }
-  } catch {
-    return { status: 'failed', appBundlePath }
+  return async (allowCreate = false) => {
+    while (pending) {
+      const result = await pending
+      if (!allowCreate) return result
+    }
+    const operation = reconcile(allowCreate)
+    pending = operation
+    try {
+      return await operation
+    } finally {
+      if (pending === operation) pending = null
+    }
+  }
+}
+
+export function createMacOSDockInteraction(options: {
+  hasFocusedWindow: () => boolean
+  confirmInstallation: () => Promise<boolean>
+  moveToApplications: () => boolean
+  showInstallFailure: () => Promise<void>
+  showPinFailure: () => Promise<void>
+}): (result: MacOSDockResult, explicit: boolean) => Promise<void> {
+  let installOfferShown = false
+  let pending = false
+  return async (result, explicit) => {
+    if (pending) return
+    if (!explicit && (result !== 'temporary-installation' || installOfferShown || !options.hasFocusedWindow())) return
+    pending = true
+    try {
+      if (result === 'temporary-installation') {
+        installOfferShown = true
+        if (!await options.confirmInstallation()) return
+        let moved = false
+        try {
+          moved = options.moveToApplications()
+        } catch {
+          moved = false
+        }
+        if (!moved) await options.showInstallFailure()
+      } else if (explicit && !['unchanged', 'repaired', 'pinned'].includes(result)) {
+        await options.showPinFailure()
+      }
+    } finally {
+      pending = false
+    }
   }
 }
