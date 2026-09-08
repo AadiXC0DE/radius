@@ -1607,7 +1607,9 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
             if (!usedSteerOrdinals.has(steerOrdinal))
                 pendingItems.push(renderIntraTurnUserEntry(entry));
         });
-        renderedItems.splice(0, renderedItems.length, <div key="projection-pending" data-chat-projection-pending="true" role="status" aria-label="Loading earlier response…" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', dimmedClasses)} style={dimmedStyle}>
+        // Contain the absolute sr-only label in its row so it cannot add overflow
+        // to the outer transcript wrapper and create a second scrollbar.
+        renderedItems.splice(0, renderedItems.length, <div key="projection-pending" data-chat-projection-pending="true" role="status" aria-label="Loading earlier response…" className={clsx('relative', visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', dimmedClasses)} style={dimmedStyle}>
         {pendingItems}
         <span className="sr-only">Loading earlier response…</span>
       </div>);
