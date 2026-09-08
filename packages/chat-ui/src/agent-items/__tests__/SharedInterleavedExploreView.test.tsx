@@ -754,6 +754,48 @@ describe('SharedInterleavedExploreView', () => {
     expect(container.querySelector('[data-browser-activity-icon="fallback"]')).not.toBeNull()
   })
 
+  it.each([
+    ['grep -r needle src', 'needle'],
+    ['grep -r "two words" src', 'two words'],
+    ['grep -nr needle src', 'needle'],
+    ['rg -nr replacement needle src', 'needle'],
+    ['rg -rreplacement needle src', 'needle'],
+  ])('renders the query through streaming and completion: %s', async (command, query) => {
+    for (const kind of ['grep', 'terminal'] as const) {
+      for (const completed of [false, true]) {
+        const tool = commandTool({
+          label: 'Searching',
+          status: completed ? 'completed' : 'streaming',
+          tool: { kind, protocol: 'bash', isExploreLike: true, command },
+          payload: { args: { command }, streamingOutput: query },
+        })
+        await act(async () => {
+          root.render(
+            <SharedInterleavedExploreView
+              item={completed ? completedExploreItem([tool]) : activeExploreItem(tool)}
+              isStreaming={!completed}
+            />,
+          )
+        })
+        const header = container.querySelector<HTMLButtonElement>(
+          '[data-streaming-style-part="interleaved-button"]',
+        )
+        expect(header?.getAttribute('aria-expanded')).toBe('false')
+        if (completed) {
+          expect(header?.textContent).toBe('Explored 1 search')
+          await act(async () => { header?.click() })
+          const shell = container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')
+          expect(shell?.textContent).toContain(`$ ${command}`)
+          expect(shell?.textContent).toContain(query)
+          await act(async () => { header?.click() })
+        } else {
+          expect(header?.textContent).toContain(`for ${query}`)
+          expect(header?.textContent).not.toContain('for src')
+        }
+      }
+    }
+  })
+
   it('keeps active shell-backed search panels collapsed by default too', async () => {
     await act(async () => {
       root.render(

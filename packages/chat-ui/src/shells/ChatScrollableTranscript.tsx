@@ -2727,6 +2727,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
 
 interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   group: TurnGroup<TUser>
+  measurementIdentity: string
   agentFileChangeSummaryRevision: string
   index: number
   editingIndex: number | null
@@ -2746,7 +2747,7 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton: boolean
-  onTurnGroupMeasuredHeightChange: (key: string, height: number) => void
+  onTurnGroupMeasuredHeightChange: (key: string, height: number, measurementIdentity: string) => void
   onStickyMaskMetricsChange: (metrics: StickyTranscriptMaskMetrics) => void
   renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
   renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
@@ -2829,6 +2830,7 @@ function buildTurnGroupStyle(
 
 function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   group,
+  measurementIdentity,
   agentFileChangeSummaryRevision,
   index,
   editingIndex,
@@ -2924,9 +2926,9 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   const reportTurnGroupHeight = React.useCallback((element: HTMLElement) => {
     const measuredHeight = measureTurnGroupElementHeight(element)
     if (measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX) {
-      onTurnGroupMeasuredHeightChange(group.userEntry.key, measuredHeight)
+      onTurnGroupMeasuredHeightChange(group.userEntry.key, measuredHeight, measurementIdentity)
     }
-  }, [group.userEntry.key, onTurnGroupMeasuredHeightChange])
+  }, [group.userEntry.key, measurementIdentity, onTurnGroupMeasuredHeightChange])
 
   const setTurnGroupElement = React.useCallback((element: HTMLDivElement | null) => {
     turnGroupRef.current = element
@@ -3000,6 +3002,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
       ref={setTurnGroupElement}
       data-message-key={itemKey}
       data-chat-turn-group="true"
+      data-chat-turn-measurement-identity={measurementIdentity}
       data-chat-turn-offscreen-contained={containOffscreen ? 'true' : undefined}
       style={turnGroupStyle}
     >
@@ -3095,6 +3098,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
 
   return (
     areTranscriptEntriesShallowEqual(prev.group.userEntry, next.group.userEntry) &&
+    prev.measurementIdentity === next.measurementIdentity &&
     agentEntryEqual &&
     prev.agentFileChangeSummaryRevision === next.agentFileChangeSummaryRevision &&
     areTranscriptEntryListsEqual(
@@ -3298,6 +3302,11 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const pendingVirtualRowMeasuredHeightByUserKeyRef = React.useRef<
     Map<string, ChatVirtualMeasuredHeightSnapshot>
   >(new Map())
+  // Turn-group heights also feed virtualRows' estimates and background
+  // reservations. They must share the virtual measurement settle boundary.
+  const pendingTurnGroupMeasuredHeightByUserKeyRef = React.useRef<
+    Map<string, ChatVirtualMeasuredHeightSnapshot>
+  >(new Map())
   const virtualRowMeasurementSnapshotByUserKeyRef = React.useRef<
     Map<string, ChatVirtualMeasurementSnapshot>
   >(new Map())
@@ -3423,10 +3432,19 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     })
   }, [syncVirtualViewport])
 
-  const flushPendingVirtualRowMeasurements = React.useCallback(() => {
-    const pendingMeasurements = pendingVirtualRowMeasuredHeightByUserKeyRef.current
-    if (pendingMeasurements.size === 0) return
+  const flushPendingTranscriptMeasurements = React.useCallback(() => {
+    let turnGroupsChanged = false
+    const pendingTurnGroups = pendingTurnGroupMeasuredHeightByUserKeyRef.current
+    for (const [key, measurement] of pendingTurnGroups) {
+      const currentIdentity = virtualRowMeasurementSnapshotByUserKeyRef.current.get(key)?.measurementIdentity
+      if (currentIdentity !== measurement.measurementIdentity) continue
+      if (turnGroupMeasuredHeightByUserKeyRef.current.get(key) === measurement.height) continue
+      turnGroupMeasuredHeightByUserKeyRef.current.set(key, measurement.height)
+      turnGroupsChanged = true
+    }
+    pendingTurnGroups.clear()
 
+    const pendingMeasurements = pendingVirtualRowMeasuredHeightByUserKeyRef.current
     let changed = false
     for (const [key, nextMeasurement] of pendingMeasurements) {
       const currentIdentity = virtualRowMeasurementSnapshotByUserKeyRef.current.get(key)?.measurementIdentity
@@ -3440,6 +3458,8 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       changed = true
     }
     pendingMeasurements.clear()
+    // Both maps are ready before React reconciles the offsets and the anchor.
+    if (turnGroupsChanged) bumpTurnGroupMeasuredHeightVersion((version) => version + 1)
     if (changed) bumpVirtualRowMeasurementVersion((version) => version + 1)
   }, [])
 
@@ -3480,10 +3500,10 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
         runwayViewports: CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS,
       }
       virtualScrollActivityRef.current = idleActivity
-      flushPendingVirtualRowMeasurements()
+      flushPendingTranscriptMeasurements()
       setVirtualScrollActivity(idleActivity)
     }, CHAT_VIRTUAL_SCROLL_SETTLE_MS)
-  }, [flushPendingVirtualRowMeasurements])
+  }, [flushPendingTranscriptMeasurements])
 
   React.useEffect(() => () => {
     if (virtualViewportSyncRafRef.current !== null) {
@@ -3495,6 +3515,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       virtualScrollSettleTimerRef.current = null
     }
     pendingVirtualRowMeasuredHeightByUserKeyRef.current.clear()
+    pendingTurnGroupMeasuredHeightByUserKeyRef.current.clear()
   }, [])
 
   React.useLayoutEffect(() => {
@@ -4242,9 +4263,14 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     })
   }, [])
 
-  const handleTurnGroupMeasuredHeightChange = React.useCallback((key: string, height: number) => {
+  const handleTurnGroupMeasuredHeightChange = React.useCallback((key: string, height: number, measurementIdentity: string) => {
     if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX) return
     const nextHeight = Math.ceil(height)
+    if (virtualizeTurnGroupsEnabledRef.current && virtualScrollActivityRef.current.isScrolling) {
+      pendingTurnGroupMeasuredHeightByUserKeyRef.current.set(key, { height: nextHeight, measurementIdentity })
+      return
+    }
+    pendingTurnGroupMeasuredHeightByUserKeyRef.current.delete(key)
     const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current
     const prevHeight = heightByUserKey.get(key)
     // Keep real one-pixel changes: these heights also reserve suspended turns
@@ -4278,6 +4304,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       handleTurnGroupMeasuredHeightChange(
         messageKey.slice('user-'.length),
         measureTurnGroupElementHeight(element),
+        element.dataset.chatTurnMeasurementIdentity ?? '',
       )
     })
   }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroupKeysSignature])
@@ -4312,6 +4339,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
           handleTurnGroupMeasuredHeightChange(
             messageKey.slice('user-'.length),
             measureTurnGroupElementHeight(element),
+            element.dataset.chatTurnMeasurementIdentity ?? '',
           )
         }
       },
@@ -4988,6 +5016,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                             ) : null}
                             <MemoizedTurnGroupContent
                               group={group}
+                              measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity ?? group.userEntry.key}
                               agentFileChangeSummaryRevision={
                                 isLastGroup && group.agentItem
                                   ? collectChatFileChanges(group.agentItem.entry.items)

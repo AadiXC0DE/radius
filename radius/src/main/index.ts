@@ -755,7 +755,7 @@ import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
-import { ensureMacOSDockPin } from '@main/lib/macos-dock-pin'
+import { keepRadiusInDock, scheduleMacOSDockRepair } from '@main/lib/macos-dock-integration'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
@@ -3681,6 +3681,7 @@ function refreshApplicationMenu(): void {
     repairTerminalCommand: () => {
       void showRadiusTerminalCommandRepair()
     },
+    keepInDock: keepRadiusInDock,
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
     listProfiles: () => profileRegistry.listProfiles(),
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
@@ -5970,13 +5971,6 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
   }
 }
 
-function scheduleMacOSDockPin(): void {
-  void ensureMacOSDockPin({
-    isPackaged: app.isPackaged,
-    executablePath: app.getPath('exe'),
-  })
-}
-
 // Agent-harness seed hook: when INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE points at
 // a Chrome profile dir, import its cookies into the default profile (the one the
 // harness agent operates in), record a sentinel, and exit — so the harness can
@@ -6052,7 +6046,6 @@ app.whenReady().then(async () => {
     revision: initialAppearance.revision,
   })
   setDevelopmentDockIcon()
-  scheduleMacOSDockPin()
   scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
@@ -6795,6 +6788,7 @@ app.whenReady().then(async () => {
       windowCount: BrowserWindow.getAllWindows().length,
     })
     scheduleStartupAgentRuntimeProvisioning('initial-window-restore-complete')
+    scheduleMacOSDockRepair()
   }
   app.on('activate', () => {
     startupDebug('main:app-activate', {

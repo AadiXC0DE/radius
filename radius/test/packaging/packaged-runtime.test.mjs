@@ -63,6 +63,19 @@ for (const arch of ['arm64', 'x64']) {
   }
 }
 
+test('packaged runtime verifier rejects an app missing the Dock repair binding', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+  try {
+    const appPath = createFixture(fixtureRoot, 'arm64')
+    rmSync(path.join(appPath, 'Contents', 'Resources', 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node'))
+    const result = spawnSync(process.execPath, [scriptPath, appPath, '--arch', 'arm64', '--skip-execute'], { encoding: 'utf8' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /macOS Dock repair native binding.*missing/)
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true })
+  }
+})
+
 test('packaged runtime verifier rejects an app missing the target sharp binding', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'x64')
