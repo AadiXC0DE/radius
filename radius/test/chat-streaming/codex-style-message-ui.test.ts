@@ -41,6 +41,21 @@ test('interleaved exploration keeps the compact Codex-style activity rows', asyn
   assert.doesNotMatch(source, /text-\[color-mix\(in_srgb,var\(--browser-chrome-icon-hover\)_47%,transparent\)\]/)
 })
 
+test('interleaved activity icons and labels share the parent hover transition', async () => {
+  const source = await readFile(join(chatUiRoot, 'agent-items/SharedInterleavedExploreView.tsx'), 'utf8')
+
+  assert.match(
+    source,
+    /group\/collapsed-tool-activity[\s\S]{0,300}transition-colors[\s\S]{0,300}hover:text-neutral-700/,
+    'the activity row should own the hover color transition for both its icon and label',
+  )
+  assert.doesNotMatch(
+    source,
+    /interleaved-header[\s\S]{0,400}group-hover\/collapsed-tool-activity:text-neutral-700/,
+    'the label must not bypass the parent transition with its own immediate hover color',
+  )
+})
+
 test('worked activity, inline code, and links use the selected palette without changing block surfaces', async () => {
   const transcript = await readFile(join(chatUiRoot, 'shells/ChatScrollableTranscript.tsx'), 'utf8')
   const markdown = await readFile(join(chatUiRoot, 'markdown/MarkdownMessage.tsx'), 'utf8')

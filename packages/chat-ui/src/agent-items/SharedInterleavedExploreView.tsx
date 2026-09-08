@@ -1520,10 +1520,7 @@ export function SharedInterleavedExploreView({
       )}
       <span
         data-streaming-style-part="interleaved-header"
-        className={clsx(
-          'flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5',
-          isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200',
-        )}
+        className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5"
         style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined}
         title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}
       >
