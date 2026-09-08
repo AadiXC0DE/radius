@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@inspector/ui'
 import { rehypeStreamingTokens } from './rehypeStreamingTokens'
 import { normalizeCodeFences } from './normalizeCodeFences'
+import { MarkdownImage } from './MarkdownImage'
 
 export { normalizeCodeFences } from './normalizeCodeFences'
 
@@ -43,6 +44,7 @@ function createDefaultComponents(variant: MarkdownMessageVariant): Components {
       : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto'
 
   return {
+    img: MarkdownImage,
     p({ node, children, ...props }: any) {
       const firstChild = node?.children?.[0]
       if (firstChild && firstChild.tagName === 'code') {

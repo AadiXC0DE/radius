@@ -1135,10 +1135,24 @@ export function buildChatInputAttachmentFeature(
   }
 }
 
-type MessageAttachmentPreviewDescriptor = {
+export type MessageAttachmentPreviewDescriptor = {
   id: string
   isVideo: boolean
   path?: string
+}
+
+export async function resolveMessageAttachmentPreview(
+  descriptor: MessageAttachmentPreviewDescriptor,
+): Promise<readonly [string, string] | null> {
+  const record = await getStoredImageAttachment(descriptor.id).catch(() => null)
+  if (record) return [descriptor.id, URL.createObjectURL(record.blob)]
+  if (!descriptor.path || typeof window === 'undefined' || typeof window.browserShell?.readTextFile !== 'function') {
+    return null
+  }
+  const response = await window.browserShell.readTextFile({ path: descriptor.path }).catch(() => null)
+  return response?.success && response.previewKind === (descriptor.isVideo ? 'video' : 'image')
+    ? [descriptor.id, response.previewUrl]
+    : null
 }
 
 function collectMessageAttachmentPreviewDescriptors(
@@ -1178,22 +1192,7 @@ export function useBrowserShellMessageAttachmentPreviews(messages: ChatMessage[]
     const descriptors = JSON.parse(attachmentKey) as MessageAttachmentPreviewDescriptor[]
 
     Promise.all(
-      descriptors.map(async (descriptor) => {
-        const record = await getStoredImageAttachment(descriptor.id).catch(() => null)
-        if (record) return [descriptor.id, URL.createObjectURL(record.blob)] as const
-        if (
-          !descriptor.isVideo
-          || !descriptor.path
-          || typeof window === 'undefined'
-          || typeof window.browserShell?.readTextFile !== 'function'
-        ) {
-          return null
-        }
-        const response = await window.browserShell.readTextFile({ path: descriptor.path }).catch(() => null)
-        return response?.success && response.previewKind === 'video'
-          ? [descriptor.id, response.previewUrl] as const
-          : null
-      }),
+      descriptors.map(resolveMessageAttachmentPreview),
     ).then((entries) => {
       const next = new Map<string, string>()
       for (const entry of entries) {

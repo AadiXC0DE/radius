@@ -32,6 +32,7 @@ import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-dat
 import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
 import { ComputerUseApplicationIcon } from './computer-use-application-icon'
 import { preloadApplicationIcons } from './application-icon-cache'
+import { resolveMarkdownImageSource } from './markdown-image-source'
 import {
   faviconSourceForBrowserActivityTarget,
   type BrowserActivityFaviconTab,
@@ -233,6 +234,10 @@ export function BrowserShellToolHostProvider({
     })
   }, [workspacePath])
 
+  const resolveMarkdownImageSrc = React.useCallback((src: string) => {
+    return resolveMarkdownImageSource(src, workspacePath, window.browserShell?.readTextFile)
+  }, [workspacePath])
+
   const fileLinkFromMarkdownHref = React.useCallback<NonNullable<ToolHostContextValue['fileLinkFromMarkdownHref']>>((
     href,
     normalizedHref,
@@ -263,6 +268,7 @@ export function BrowserShellToolHostProvider({
       openInEditor,
       renderOpenInEditor,
       normalizeMarkdownHref,
+      resolveMarkdownImageSrc,
       fileLinkFromMarkdownHref,
       openMarkdownFileHref,
       openLinkHref,
@@ -279,6 +285,7 @@ export function BrowserShellToolHostProvider({
       openLinkHref,
       onPermissionReply,
       normalizeMarkdownHref,
+      resolveMarkdownImageSrc,
       onPlanReply,
       openInEditor,
       renderBrowserActivityIcon,
