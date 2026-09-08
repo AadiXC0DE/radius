@@ -79,3 +79,18 @@ test('shell-wrapped search labels keep the complete query through every event', 
     assert.match(String(event.payload.label), /two words/)
   }
 })
+
+for (const command of ['grep -r needle src', 'grep -nr needle src', 'rg -nr replacement needle src']) {
+  test(`recursive grep and ripgrep replacement retain query labels: ${command}`, () => {
+    const normalizer = new CodexCanonicalEventNormalizer('recursive-search')
+    const item = { id: 'recursive-call', type: 'commandExecution', command }
+    const events = [
+      ...normalizer.normalize({ method: 'item/started', params: { item } }),
+      ...normalizer.normalize({ method: 'item/commandExecution/outputDelta', params: { itemId: item.id, delta: 'needle' } }),
+      ...normalizer.normalize({ method: 'item/completed', params: { item: { ...item, status: 'completed', exitCode: 0 } } }),
+    ]
+    assert.deepEqual(events.map(event => event.kind), ['tool.started', 'tool.output.delta', 'tool.completed'])
+    assert.deepEqual(events.map(event => event.payload.label), ['Searching for needle', 'Searching for needle', 'Searched for "needle"'])
+    for (const event of events) assert.equal(event.payload.toolId, item.id)
+  })
+}

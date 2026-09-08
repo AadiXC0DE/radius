@@ -10,8 +10,13 @@ const SEARCH_VALUE_OPTIONS = new Set([
   '-m', '--max-count', '-M', '--max-columns', '-j', '--threads',
   '--max-depth', '--max-filesize', '--encoding', '--engine', '--color', '--colors',
   '--sort', '--sortr', '--ignore-file', '--path-separator', '--pre', '--pre-glob',
-  '-r', '--replace', '--include', '--exclude', '--exclude-dir', '--exclude-from',
+  '--include', '--exclude', '--exclude-dir', '--exclude-from',
 ])
+// Unlike grep's recursive flag, ripgrep's -r consumes a replacement string.
+function searchOptionTakesValue(executable: string, option: string): boolean {
+  return SEARCH_VALUE_OPTIONS.has(option)
+    || (executable === 'rg' && (option === '-r' || option === '--replace'))
+}
 const PROCESS_VALUE_OPTIONS = new Set(['-u', '-U', '-g', '-G', '-P', '-s', '-t', '-F', '-d', '--ns', '--nslist'])
 const FIND_PATTERNS = new Set(['-name', '-iname', '-path', '-ipath', '-regex', '-iregex', '-wholename', '-iwholename'])
 
@@ -163,16 +168,29 @@ function queryFromSegment(words: ShellWord[], depth: number): ShellWord | undefi
       if (PROCESS_VALUE_OPTIONS.has(value)) index++
       continue
     }
-    if (value === '-e' || value === '--regexp') return words[index + 1]
+    if (value === '--regexp') return words[index + 1]
     if (value.startsWith('--regexp=')) return { ...word, value: value.slice('--regexp='.length) }
-    if (value.startsWith('-e') && value.length > 2) return { ...word, value: value.slice(2) }
-    if (value === '-f' || value === '--file' || value.startsWith('--file=')) {
+    if (value === '--file' || value.startsWith('--file=')) {
       patternsFromFile = true
       if (!value.includes('=')) index++
       continue
     }
-    const shortValueOption = /^-[^-]+$/.test(value) && SEARCH_VALUE_OPTIONS.has(`-${value.at(-1)}`)
-    if (SEARCH_VALUE_OPTIONS.has(value) || shortValueOption) index++
+    if (value.startsWith('--')) {
+      if (searchOptionTakesValue(executable, value)) index++
+      continue
+    }
+    // Scan short flags left to right. Once a flag takes a value, the rest
+    // of this word is that value (e.g. -nrreplacement), not more flags.
+    for (let flagIndex = 1; flagIndex < value.length; flagIndex++) {
+      const option = `-${value[flagIndex]}`
+      const attached = value.slice(flagIndex + 1)
+      if (option === '-e') return attached ? { ...word, value: attached } : words[index + 1]
+      if (option === '-f') patternsFromFile = true
+      if (option === '-f' || searchOptionTakesValue(executable, option)) {
+        if (!attached) index++
+        break
+      }
+    }
   }
   return patternsFromFile ? undefined : positional
 }
