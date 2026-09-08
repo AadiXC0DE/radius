@@ -33,6 +33,7 @@ type ApplicationMenuDeps = {
   importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
   repairTerminalCommand: () => void
+  keepInDock: () => void
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
@@ -250,6 +251,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         {
           label: 'Repair Terminal Command…',
           click: () => deps.repairTerminalCommand(),
+        },
+        {
+          label: 'Keep Radius in Dock…',
+          enabled: app.isPackaged,
+          click: () => deps.keepInDock(),
         },
         { type: 'separator' },
         { role: 'services' },

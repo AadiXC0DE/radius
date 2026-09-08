@@ -667,6 +667,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   const arch = expectedArch({ requestedArch, executablePath })
   const resourcesPath = path.join(appPath, 'Contents', 'Resources')
 
+  assertFile(path.join(resourcesPath, 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node'), 'macOS Dock repair native binding', 100)
   const radiusCli = assertPackagedRadiusCli(resourcesPath)
   assertPackagedSharpRuntime(resourcesPath, arch)
   assertPackagedRadiusCoreExtension(resourcesPath)
@@ -744,6 +745,10 @@ function makeFixture(root, arch) {
       + 'console.log("fixture");\n'.repeat(80),
   })
   writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
+
+  const dockBindingPath = path.join(resourcesPath, 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node')
+  mkdirSync(path.dirname(dockBindingPath), { recursive: true })
+  writeFileSync(dockBindingPath, 'fake Dock binding'.repeat(20))
 
   for (const relativePath of [runtime.bindingPath, runtime.libvipsPath]) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
