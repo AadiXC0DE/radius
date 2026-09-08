@@ -8,8 +8,19 @@ import type { BrowserShellReadTextFileResponse, BrowserShellWriteTextFileRequest
 
 type TextFile = Extract<BrowserShellReadTextFileResponse, { previewKind: 'text' }>
 
-test('file editing saves snapshots, retains failed drafts and guards navigation', async () => {
+test('file editing saves snapshots, retains failed drafts and guards navigation', async (context) => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://radius.test' })
+  const beforeUnloadListeners = new Set<unknown>()
+  const addEventListener = dom.window.addEventListener.bind(dom.window)
+  const removeEventListener = dom.window.removeEventListener.bind(dom.window)
+  context.mock.method(dom.window, 'addEventListener', (type, listener, options) => {
+    if (type === 'beforeunload') beforeUnloadListeners.add(listener)
+    return addEventListener(type, listener, options)
+  })
+  context.mock.method(dom.window, 'removeEventListener', (type, listener, options) => {
+    if (type === 'beforeunload') beforeUnloadListeners.delete(listener)
+    return removeEventListener(type, listener, options)
+  })
   const previousWindow = globalThis.window
   const previousDocument = globalThis.document
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
@@ -58,12 +69,14 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
     await React.act(async () => { root.render(<Harness />) })
     assert.equal(controls!.editing, true, 'text files are editable without entering edit mode')
     assert.equal(controls!.dirty, false)
+    assert.equal(beforeUnloadListeners.size, 0, 'opening a clean file must not register an unload guard')
     const cleanUnload = new dom.window.Event('beforeunload', { cancelable: true })
     dom.window.dispatchEvent(cleanUnload)
     assert.equal(cleanUnload.defaultPrevented, false)
     await React.act(async () => { edit('changed') })
     assert.equal(controls!.editing, true)
     assert.equal(controls!.dirty, true)
+    assert.equal(beforeUnloadListeners.size, 1, 'unsaved edits register an unload guard')
     assert.equal(controls!.allowNavigation(), false)
     assert.equal(focusRestored, 1, 'cancelling file navigation restores editor focus')
     const beforeUnload = new dom.window.Event('beforeunload', { cancelable: true })
@@ -83,6 +96,7 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
     await React.act(async () => { dom.window.dispatchEvent(shortcut) })
     assert.equal(shortcut.defaultPrevented, true)
     assert.equal(controls!.saving, true)
+    assert.equal(beforeUnloadListeners.size, 1, 'saving retains the unload guard')
     assert.equal(controls!.allowNavigation(), false)
     assert.equal(focusRestored, 1, 'blocked navigation during save does not steal focus')
     await React.act(async () => { await controls.save() })
@@ -92,6 +106,7 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
     assert.equal(controls!.editing, true, 'saving keeps the file editable')
     assert.equal(controls!.dirty, false)
     assert.equal(controls!.recoveryPath, null, 'successful saves clear recovery UI after the baseline updates')
+    assert.equal(beforeUnloadListeners.size, 0, 'saving a clean baseline removes the unload guard')
 
     await React.act(async () => { edit('discard me') })
     await React.act(async () => { controls.discard() })
@@ -103,6 +118,7 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
     assert.equal(focusRestored, 2, 'confirmed discard does not restore the old editor')
     assert.equal(controls!.editing, true, 'discarding reloads an editable file')
     assert.equal(controls!.dirty, false)
+    assert.equal(beforeUnloadListeners.size, 0, 'discarding removes the unload guard')
     await React.act(async () => { edit('changed') })
     assert.equal(controls!.dirty, false, 'discard restores the last saved baseline')
 
