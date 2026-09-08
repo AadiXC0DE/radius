@@ -1,3 +1,5 @@
+import { shellSearchQuery } from './shell-search-query'
+
 export type ShellCommandKind = 'read' | 'ls' | 'search' | 'command'
 
 const GENERIC_TOOL_LABELS = new Set([
@@ -87,11 +89,7 @@ export function fileFromShellReadCommand(command: string): string {
 }
 
 export function searchQueryFromShellCommand(command: string): string {
-  const inner = stripShellWrapper(command)
-  const quoted = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:[^\s]*\s+)*["']([^"']+)["']/)
-  if (quoted) return quoted[1]
-  const unquoted = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:-\w+\s+)*([^\s"'-][^\s]*)(?:\s|$)/)
-  return unquoted?.[1] ?? ''
+  return shellSearchQuery(command)?.value ?? ''
 }
 
 export function summarizeShellCommand(command: string): string {
@@ -106,9 +104,9 @@ export function summarizeShellCommand(command: string): string {
 
   if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'Listing files'
 
-  const searchMatch = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:[^\s]*\s+)*["']([^"']+)["']/)
-  if (searchMatch) {
-    const query = searchMatch[1]
+  const search = shellSearchQuery(command)
+  if (search?.quoted) {
+    const query = search.value
     return `Searching for ${query.length > 32 ? `${query.slice(0, 29)}...` : query}`
   }
   if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'Searching files'
