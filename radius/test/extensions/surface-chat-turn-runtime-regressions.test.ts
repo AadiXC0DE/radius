@@ -114,7 +114,7 @@ function projectionResponse(turnIndex: number): BrowserShellChatTurnHydrateRespo
 
 class FakeChatTurnApi implements RadiusCoreChatTurnApi {
   hydrateResponse: BrowserShellChatTurnHydrateResponse = { ok: true, turns: [] }
-  readonly projectionResponses = new Map<number, BrowserShellChatTurnHydrateResponse>()
+  readonly projectionResponses = new Map<number, BrowserShellChatTurnHydrateResponse | Promise<BrowserShellChatTurnHydrateResponse>>()
   activeResponse: BrowserShellChatTurnActiveForConversationResponse = { ok: true, turnId: null }
   readonly resumeByTurn = new Map<string, BrowserShellChatTurnResumeResponse>()
   readonly hydrateCalls: BrowserShellChatTurnHydrateRequest[] = []
@@ -175,6 +175,90 @@ function endAfter(t: { after: (fn: () => void) => void }, runtime: SurfaceChatTu
   t.after(() => runtime.endConversation())
   return runtime
 }
+
+test('publishes a prepared visible response while another visible response is still loading', async (t) => {
+  const api = new FakeChatTurnApi()
+  api.projectionResponses.set(7, projectionResponse(7))
+  let resolveSlow!: (response: BrowserShellChatTurnHydrateResponse) => void
+  api.projectionResponses.set(8, new Promise((resolve) => { resolveSlow = resolve }))
+  t.after(() => resolveSlow(projectionResponse(8)))
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
+  runtime.beginConversation('conversation-1')
+  await flush()
+  const snapshots: ReturnType<typeof runtime.getSnapshot>[] = []
+  const firstResponsePublished = new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('prepared response was blocked by the pending response')), 1000)
+    t.after(() => clearTimeout(timeout))
+    runtime.subscribe(() => {
+      const snapshot = runtime.getSnapshot()
+      snapshots.push(snapshot)
+      if (snapshot.agentRuns.some((run) => run.turnIndex === 7)) {
+        clearTimeout(timeout)
+        resolve()
+      }
+    })
+  })
+
+  const hydration = runtime.ensureRichTurns([7, 8], {
+    visibleTurnIndexes: [7, 8],
+    layoutWidth: 760,
+    incrementalPublication: true,
+  })
+  await firstResponsePublished
+
+  assert.deepEqual(api.projectionCalls().map((call) => call.turnIndex), [7, 8])
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [7],
+    'a slow response must not hold an already prepared response behind a viewport barrier')
+  assert.ok(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.has(7))
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.has(8), false)
+
+  resolveSlow(projectionResponse(8))
+  await hydration
+  await flushCoalescedCommit()
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [7, 8])
+  for (const snapshot of snapshots) {
+    for (const run of snapshot.agentRuns) {
+      assert.ok(snapshot.viewportLayoutPlansByTurnIndex.has(run.turnIndex!),
+        'each response must publish atomically with its own prepared geometry')
+    }
+  }
+})
+
+test('a failed visible projection does not prevent another response from appearing', async (t) => {
+  const api = new FakeChatTurnApi()
+  api.failOnceTurnIndexes.add(7)
+  api.projectionResponses.set(8, projectionResponse(8))
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
+  runtime.beginConversation('conversation-1')
+  await flush()
+  await runtime.ensureRichTurns([7, 8], {
+    layoutWidth: 760, incrementalPublication: true,
+  })
+  await flushCoalescedCommit()
+  assert.deepEqual(runtime.getSnapshot().viewportProjectionUnavailableTurnIndexes, [7])
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [8])
+  assert.ok(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.has(8))
+})
+
+test('bootstrap width does not compile one-pixel geometry or repeat hydration after measurement', async (t) => {
+  const api = new FakeChatTurnApi()
+  api.projectionResponses.set(7, projectionResponse(7))
+  const runtime = endAfter(t, new SurfaceChatTurnRuntime(() => api))
+  runtime.beginConversation('conversation-1')
+  await flush()
+  await runtime.ensureRichTurns([7], { layoutWidth: 0, incrementalPublication: true })
+  await flushCoalescedCommit()
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.size, 0)
+  assert.deepEqual(runtime.getSnapshot().agentRuns.map((run) => run.turnIndex), [7],
+    'available content stays visible even before the viewport has been measured')
+
+  await runtime.ensureRichTurns([7], { layoutWidth: 760, incrementalPublication: true })
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.get(7)?.width, 728) // 32px transcript padding
+  await runtime.preloadLayoutPlans([7], { layoutWidth: 0 })
+  assert.equal(runtime.getSnapshot().viewportLayoutPlansByTurnIndex.get(7)?.width, 728,
+    'a transient zero-width preload must retain the last measured geometry')
+  assert.equal(api.projectionCalls().length, 1)
+})
 
 /** Hydrate turns 0 and 1 as raw history, then attach a live turn 2. */
 async function runtimeWithLiveTurn(api: FakeChatTurnApi): Promise<SurfaceChatTurnRuntime> {

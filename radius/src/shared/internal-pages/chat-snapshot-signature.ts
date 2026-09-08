@@ -75,6 +75,10 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     s?.activeTurnIndex ?? '',
     s?.lastTurnEnd ? `${s.lastTurnEnd.ok ? 1 : 0}|${s.lastTurnEnd.message ?? ''}` : '',
     foldTextLen((s?.messages ?? []) as ReadonlyArray<{ id?: unknown; parts?: ReadonlyArray<unknown> }>, 'parts'),
+    (s?.messages ?? []).map((message) => {
+      const layout = message.metadata?.restoredTurnLayout as { revision?: string } | undefined
+      return layout?.revision ? `${message.id}:${layout.revision}` : ''
+    }).join(','),
     foldTextLen(
       (s?.agentRuns ?? []) as ReadonlyArray<{ runId?: unknown; key?: unknown; items?: ReadonlyArray<unknown> }>,
       'items',

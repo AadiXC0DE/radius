@@ -86,8 +86,8 @@ export type ChatWorkBlockSegmentRenderSource =
 /**
  * Canonical transcript presentation before text is measured. This is built
  * from the same event semantics as the compact historical manifest, but is
- * intentionally local-only: callers derive geometry and then release its
- * strings instead of serializing another copy of the transcript over IPC.
+ * normally local-only. Restoration can retain a bounded copy of visible text
+ * via buildChatTurnRestorationSource; collapsed tool output is never retained.
  */
 export interface ChatTurnRenderSource {
   version: 1
@@ -576,7 +576,10 @@ function buildWorkManifest(block: ChatWorkBlockRenderSource): ChatWorkBlockRende
 }
 
 export function buildChatTurnRenderManifest(runs: readonly AgentRunEntry[]): ChatTurnRenderManifest {
-  const source = buildChatTurnRenderSource(runs)
+  return buildChatTurnRenderManifestFromSource(buildChatTurnRenderSource(runs))
+}
+
+export function buildChatTurnRenderManifestFromSource(source: ChatTurnRenderSource): ChatTurnRenderManifest {
   return {
     version: 2,
     finalAssistantBlocks: source.finalAssistantBlocks.map(buildChatTextRenderManifest),
@@ -588,4 +591,46 @@ export function buildChatTurnRenderManifest(runs: readonly AgentRunEntry[]): Cha
     fileSummaryCounts: source.fileSummaryCounts,
     orderedBlocks: source.orderedBlocks,
   }
+}
+
+export const CHAT_TURN_RESTORATION_SOURCE_MAX_CHARS = 64_000
+
+/** Preserve exact visible Markdown, not the potentially huge collapsed work body. */
+export function buildChatTurnRestorationSource(runs: readonly AgentRunEntry[]): ChatTurnRenderSource | null {
+  const source = buildChatTurnRenderSource(runs)
+  source.workBlocks = source.workBlocks.map((block) => (
+    block.hasError ? block : { ...block, expandedTextBlocks: [] }
+  ))
+  // Reject an oversized source as a unit: truncating Markdown changes geometry.
+  return JSON.stringify(source).length <= CHAT_TURN_RESTORATION_SOURCE_MAX_CHARS ? source : null
+}
+
+/** Validate disposable persisted geometry before giving it to the compiler. */
+export function isChatTurnRestorationSource(value: unknown): value is ChatTurnRenderSource {
+  if (!isPlainObject(value) || value.version !== 1) return false
+  const count = (entry: unknown) => typeof entry === 'number' && Number.isFinite(entry) && entry >= 0
+  const strings = (entries: unknown) => Array.isArray(entries) && entries.every((entry) => typeof entry === 'string')
+  if (!strings(value.finalAssistantBlocks) || !strings(value.topLevelStatusBlocks) || !strings(value.planDocumentBlocks)
+    || !count(value.contextCompactionCount) || !count(value.compactionToolCount)
+    || !Array.isArray(value.fileSummaryCounts) || !value.fileSummaryCounts.every(count)
+    || !Array.isArray(value.workBlocks) || !Array.isArray(value.orderedBlocks)) return false
+  if (!value.workBlocks.every((block) => isPlainObject(block)
+    && count(block.itemCount) && count(block.toolRowCount) && typeof block.hasError === 'boolean'
+    && (block.durationMs === undefined || count(block.durationMs))
+    && strings(block.expandedTextBlocks) && strings(block.pinnedStatusBlocks)
+    && Array.isArray(block.segments) && block.segments.every((segment) => isPlainObject(segment)
+      && (segment.kind === 'work' || (typeof segment.status === 'string'
+        && (segment.kind === 'reconnecting' || (segment.kind === 'steering' && count(segment.steerOrdinal)))))))) return false
+  const arrays: Record<string, unknown> = {
+    work: value.workBlocks, 'final-assistant': value.finalAssistantBlocks,
+    'top-level-status': value.topLevelStatusBlocks, 'plan-document': value.planDocumentBlocks,
+    'file-summary': value.fileSummaryCounts,
+  }
+  return value.orderedBlocks.every((block) => {
+    if (!isPlainObject(block)) return false
+    if (block.kind === 'context-compaction' || block.kind === 'compaction-tool') return true
+    const entries = arrays[String(block.kind)]
+    return Array.isArray(entries) && typeof block.blockIndex === 'number'
+      && Number.isInteger(block.blockIndex) && block.blockIndex >= 0 && block.blockIndex < entries.length
+  })
 }

@@ -896,7 +896,10 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
             })}
               </div>) : null}
 
-            <div className={cn('relative', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
+            {/* TipTap mounts after the first commit. Reserve its empty 22.5px
+            text line + 20px vertical padding immediately, so measuring the
+            floating composer cannot move an already painted transcript. */}
+            <div data-chat-composer-editor-row="true" className={cn('relative min-h-[42.5px]', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
               {showFocusHint ? (<div aria-hidden="true" className="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]">
                   {focusHint}
                 </div>) : null}

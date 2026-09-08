@@ -17,8 +17,8 @@ import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-r
 import type {
   AgentEventItem,
   AgentRunEntry,
-  ChatTextRenderManifest,
   ChatTurnRenderManifest,
+  ChatTurnRenderSource,
   InterleavedItem,
   ToolItem,
 } from '@inspector/chat-core'
@@ -39,9 +39,9 @@ import {
   CHAT_FILE_SUMMARY_VISIBLE_LIMIT,
   getCachedChatUserMessageHeight,
   getCachedChatTurnLayoutPlan,
+  getCachedChatTurnLayoutPlanFromSource,
   CHAT_TURN_LAYOUT_PLAN_VERSION,
   invalidateChatTurnLayoutCaches,
-  layoutChatFileSummaryHeight,
   type ChatTurnLayoutPlan,
 } from './chatTurnDeterministicLayout'
 import {
@@ -74,7 +74,6 @@ import {
   computeChatVirtualOffsets,
   DEFAULT_CHAT_TURN_OVERSCAN_PX,
   dropStaleChatVirtualMeasurements,
-  estimateChatTextRenderManifestHeight,
   estimateChatTurnRenderManifestHeight,
   estimateWrappedTextLineCount,
   findChatVirtualPrefetchRange,
@@ -362,6 +361,7 @@ function ChatVirtualMeasuredRow({
   rowKey,
   reservedHeight,
   projectionPlaceholderHeight,
+  projectionPlaceholderContentHeight,
   measurementIdentity,
   allowOverflow = false,
   anchorToBottom = false,
@@ -372,6 +372,7 @@ function ChatVirtualMeasuredRow({
   rowKey: string
   reservedHeight: number
   projectionPlaceholderHeight?: number
+  projectionPlaceholderContentHeight?: number
   measurementIdentity: string
   allowOverflow?: boolean
   anchorToBottom?: boolean
@@ -413,7 +414,9 @@ function ChatVirtualMeasuredRow({
       onDisclosureToggle(disclosure)
     },
     cullingSuspended,
-  }), [beginDisclosureTransition, cullingSuspended, onDisclosureToggle])
+    projectionPlaceholderHeight,
+    projectionPlaceholderContentHeight,
+  }), [beginDisclosureTransition, cullingSuspended, onDisclosureToggle, projectionPlaceholderHeight, projectionPlaceholderContentHeight])
 
   React.useLayoutEffect(() => {
     const row = rowRef.current
@@ -474,11 +477,6 @@ function ChatVirtualMeasuredRow({
         display: 'flex',
         flexDirection: 'column',
         justifyContent: anchorToBottom ? 'safe flex-end' : 'flex-start',
-        ...(projectionPlaceholderHeight === undefined
-          ? {}
-          : {
-              '--chat-projection-placeholder-height': `${Math.max(56, projectionPlaceholderHeight)}px`,
-            }),
       } as React.CSSProperties}
     >
       <ChatVirtualRowGeometryContext.Provider value={geometry}>
@@ -525,7 +523,9 @@ function estimateAgentItemHeight(
           wrappedLineCount,
           Number.isFinite(explicitLineCount) ? Math.floor(explicitLineCount) : 1,
         )
-        return 24 + lineCount * 22
+        // The skeleton is inside an item shell (pb-1) and a response with
+        // an action row, even while its copy button is invisible.
+        return 24 + lineCount * 22 + 4 + (includeAgentRunActions ? CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX : 0)
       }
       return 24 + estimateWrappedTextLineCount(item.message, charactersPerLine) * 22
     }
@@ -1910,7 +1910,7 @@ function ProjectionPendingSkeletonBlock({
       data-chat-projection-pending-block="true"
       aria-hidden="true"
       className="relative animate-pulse overflow-hidden"
-      style={{ minHeight: Math.max(compact ? 24 : 56, Math.ceil(minHeight)) }}
+      style={{ height: minHeight, minHeight }}
     >
       <ProjectionTextSkeleton minHeight={minHeight} compact={compact} />
     </div>
@@ -1935,16 +1935,6 @@ function projectionPendingLayoutPlan(item: AgentRunEntry): ChatTurnLayoutPlan | 
     ? pending.details?.projectionPendingLayoutPlan as ChatTurnLayoutPlan | undefined
     : undefined
   return layoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION ? layoutPlan : null
-}
-
-function projectionTextHeight(
-  manifest: ChatTextRenderManifest | undefined,
-  lineHeight: number,
-  padding: number,
-): number {
-  return manifest
-    ? padding + estimateChatTextRenderManifestHeight(manifest, 72, lineHeight)
-    : Math.max(56, padding + lineHeight * 2)
 }
 
 // ----------------------------------------------------------------------------
@@ -2531,151 +2521,62 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const pendingManifest = projectionPendingManifest(item.entry)
   const pendingLayoutPlan = projectionPendingLayoutPlan(item.entry)
   if (pendingManifest) {
-    renderedItems.splice(0, renderedItems.length)
+    // A prepared response has one geometry owner. Do not reconstruct Worked,
+    // reconnect, or file-card UI during loading: its wrappers/minimum heights
+    // create a second layout that can disagree with the prepared reservation.
+    const pendingItems: React.ReactNode[] = []
     const usedSteerOrdinals = new Set<number>()
-    const pendingBoundaryNode = (label: string, key: string, reconnecting = false) => (
-      <div
-        key={key}
-        className={clsx(
-          visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-          !reconnecting && 'pb-1',
-          dimmedClasses,
-        )}
-        style={dimmedStyle}
-      >
-        <div className={clsx(
-          'text-sm text-neutral-400 dark:text-neutral-500',
-          reconnecting ? 'truncate leading-5' : 'leading-6',
-        )}>{label}</div>
-      </div>
-    )
-
+    const contentHeight = Math.max(0, pendingLayoutPlan
+      ? pendingLayoutPlan.height - (pendingLayoutPlan.includeAgentRunActions ? CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX : 0)
+      : estimateChatTurnRenderManifestHeight(pendingManifest, 72, { includeAgentRunActions: false }) ?? 56)
+    let skeletonStart = 0
+    let blockTop = 0
+    const appendSkeletonThrough = (offset: number) => {
+      const end = Math.min(contentHeight, Math.max(skeletonStart, offset))
+      if (end > skeletonStart) {
+        pendingItems.push(<ProjectionPendingSkeletonBlock key={`skeleton-${pendingItems.length}`}
+          minHeight={end - skeletonStart} compact={end - skeletonStart <= 64} />)
+      }
+      skeletonStart = end
+    }
     pendingManifest.orderedBlocks.forEach((blockRef, orderedIndex) => {
       const layoutBlock = pendingLayoutPlan?.blocks[orderedIndex]
-      const hasFollowingContent = orderedIndex < pendingManifest.orderedBlocks.length - 1
       if (blockRef.kind === 'work') {
         const block = pendingManifest.workBlocks[blockRef.blockIndex]
-        if (!block) return
-        const workSegmentCount = Math.max(
-          1,
-          block.segments.filter((segment) => segment.kind === 'work').length,
-        )
-        const expandedHeight = layoutBlock?.workBodyHeight ?? block.toolRowCount * 38 + block.expandedTextBlocks.reduce(
-          (height, text) => height + projectionTextHeight(text, 20, 16),
-          0,
-        )
-        const segments: WorkDisclosureSegment[] = []
-        let workSegmentIndex = 0
-        for (const segment of block.segments) {
-          if (segment.kind === 'work') {
-            const segmentIndex = workSegmentIndex++
-            segments.push({
-              kind: 'work',
-              key: `projection-work-${blockRef.blockIndex}-${segmentIndex}`,
-              node: (
-                <ProjectionPendingSkeletonBlock
-                  minHeight={block.hasError
-                    ? layoutBlock?.workSegmentHeights?.[segmentIndex] ?? expandedHeight / workSegmentCount
-                    : 56}
-                />
-              ),
-            })
-            continue
-          }
+        let segmentTop = blockTop + 24
+        const workCount = block?.segments.filter((segment) => segment.kind === 'work').length ?? 0
+        block?.segments.forEach((segment, segmentIndex) => {
           if (segment.kind === 'steering') {
             const bubble = intraTurnUserEntries[segment.steerOrdinal]
-            if (bubble) {
+            if (bubble && !usedSteerOrdinals.has(segment.steerOrdinal)) {
+              appendSkeletonThrough(segmentTop)
               usedSteerOrdinals.add(segment.steerOrdinal)
-              segments.push({
-                kind: 'pinned',
-                key: `projection-user-${bubble.key}`,
-                node: renderIntraTurnUserEntry(bubble),
-              })
+              pendingItems.push(renderIntraTurnUserEntry(bubble))
             }
-            segments.push({
-              kind: 'pinned',
-              key: `projection-steering-${blockRef.blockIndex}-${segment.steerOrdinal}`,
-              node: pendingBoundaryNode(
-                'Steered conversation',
-                `projection-steering-boundary-${blockRef.blockIndex}-${segment.steerOrdinal}`,
-              ),
-              className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
-            })
-            continue
           }
-          segments.push({
-            kind: 'pinned',
-            key: `projection-reconnecting-${blockRef.blockIndex}-${segments.length}`,
-            node: pendingBoundaryNode(
-              'Reconnecting…',
-              `projection-reconnecting-boundary-${blockRef.blockIndex}-${segments.length}`,
-              true,
-            ),
-            className: clsx(
-              visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
-              'pt-2',
-            ),
-          })
-        }
-        if (segments.length === 0) {
-          segments.push({
-            kind: 'work',
-            key: `projection-work-${blockRef.blockIndex}-fallback`,
-            node: <ProjectionPendingSkeletonBlock minHeight={Math.max(56, expandedHeight)} />,
-          })
-        }
-        renderedItems.push(
-          <div
-            key={`projection-worked-${blockRef.blockIndex}`}
-            data-chat-projection-pending-worked="true"
-            className={workShellClassName}
-            style={dimmedStyle}
-          >
-            <WorkedActivityDisclosure
-              workItems={[]}
-              durationMsOverride={block.durationMs}
-              isActive={false}
-              defaultOpen={block.hasError}
-              hasError={block.hasError}
-              hasFollowingContent={hasFollowingContent}
-              bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'}
-              segments={segments}
-            />
-          </div>,
-        )
-        return
+          if (segment.kind === 'work') {
+            if (block.hasError) segmentTop += (8 + (layoutBlock?.workBodyHeight ?? 0)) / Math.max(1, workCount)
+          } else {
+            segmentTop += layoutBlock?.workSegmentHeights?.[segmentIndex] ?? 28
+          }
+        })
       }
-
-      let height = 56
-      if (blockRef.kind === 'final-assistant') {
-        height = projectionTextHeight(pendingManifest.finalAssistantBlocks[blockRef.blockIndex], 24, 24)
-      } else if (blockRef.kind === 'top-level-status') {
-        height = projectionTextHeight(pendingManifest.topLevelStatusBlocks[blockRef.blockIndex], 22, 24)
-      } else if (blockRef.kind === 'plan-document') {
-        height = projectionTextHeight(pendingManifest.planDocumentBlocks[blockRef.blockIndex], 22, 72)
-      } else if (blockRef.kind === 'context-compaction') {
-        height = 64
-      } else if (blockRef.kind === 'compaction-tool') {
-        height = 56
-      } else if (blockRef.kind === 'file-summary') {
-        const fileCount = pendingManifest.fileSummaryCounts[blockRef.blockIndex] ?? 0
-        height = layoutChatFileSummaryHeight(fileCount)
-      }
-      if (layoutBlock) height = Math.max(24, layoutBlock.height - 8)
-      renderedItems.push(
-        <div
-          key={`projection-${blockRef.kind}-${orderedIndex}`}
-          className={visualStyle === 'inline-start' ? 'pl-3.5 pr-2 pb-2' : 'px-2 pb-2'}
-        >
-          <ProjectionPendingSkeletonBlock minHeight={height} compact={height <= 64} />
-        </div>,
-      )
+      blockTop += layoutBlock?.height ?? 0
     })
-
+    appendSkeletonThrough(contentHeight)
     intraTurnUserEntries.forEach((entry, steerOrdinal) => {
-      if (!usedSteerOrdinals.has(steerOrdinal)) renderedItems.push(renderIntraTurnUserEntry(entry))
+      if (!usedSteerOrdinals.has(steerOrdinal)) pendingItems.push(renderIntraTurnUserEntry(entry))
     })
-    lastRenderedContentKind = renderedItems.length > 0 ? 'agent' : null
+    renderedItems.splice(0, renderedItems.length,
+      <div key="projection-pending" data-chat-projection-pending="true" role="status"
+        aria-label="Loading earlier response…"
+        className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', dimmedClasses)}
+        style={dimmedStyle}>
+        {pendingItems}
+        <span className="sr-only">Loading earlier response…</span>
+      </div>,
+    )
+    lastRenderedContentKind = 'agent'
   }
 
   const hasIntraTurnUserEntries = intraTurnUserEntries.length > 0
@@ -3733,10 +3634,27 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   // ----- Build combined sorted items and turn groups -----
 
   const allItems = React.useMemo<TranscriptItem<TUser>[]>(() => {
+    void fontMetricsVersion
     const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry))
     const items: TranscriptItem<TUser>[] = [
       ...topLevelUserEntries.map((entry, order) => ({ kind: 'user' as const, entry, order })),
-      ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent' as const, entry, order })),
+      ...groupedAgentRunEntries.map((entry, order) => {
+        // Resolve the restored source once at the actual viewport width. Both
+        // virtual row reservation and the structural skeleton consume this plan.
+        const pending = entry.items.find((item) => item.kind === 'system' && item.details?.projectionPending === true)
+        const source = pending?.kind === 'system'
+          ? pending.details?.projectionPendingRenderSource as ChatTurnRenderSource | undefined
+          : undefined
+        if (!source) return { kind: 'agent' as const, entry, order }
+        const plan = getCachedChatTurnLayoutPlanFromSource(source, Math.max(320, virtualViewport.width || 760), {
+          includeAgentRunActions: !suppressAgentRunCopyButton,
+        })
+        return {
+          kind: 'agent' as const, order,
+          entry: { ...entry, items: entry.items.map((item) => item === pending && item.kind === 'system'
+            ? { ...item, details: { ...item.details, projectionPendingLayoutPlan: plan } } : item) },
+        }
+      }),
     ]
 
     items.sort((a, b) => {
@@ -3791,6 +3709,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     isCompacting,
     isStreaming,
     sessionLifecycle,
+    fontMetricsVersion,
+    virtualViewport.width,
+    suppressAgentRunCopyButton,
   ])
 
   const turnGroups = React.useMemo<TurnGroup<TUser>[]>(() => {
@@ -3879,6 +3800,13 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       const needsAgentPlaceholderGeometry = pendingProjection
         || suspendAgentContent !== undefined
         || deferHistoricalAgentContent !== undefined
+      const fallbackItem = group.agentItem?.entry.items.find((item) => item.kind === 'system'
+        && item.details?.projectionPending === true
+        && !item.details.projectionPendingRenderManifest
+        && !item.details.projectionPendingLayoutPlan)
+      const fallbackContentHeight = fallbackItem
+        ? estimateAgentItemHeight(fallbackItem, Math.max(32, Math.floor((Math.max(320, virtualViewport.width || 760) - 48) / 8)), false) - 4
+        : undefined
       const deterministicHeight = measuredTurnHeight === undefined
         ? isStreamingTail && previousMeasurement
           ? previousMeasurement.estimatedHeight
@@ -3893,6 +3821,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
         key: group.userEntry.key,
         estimatedHeight: deterministicHeight,
         measurementIdentity,
+        projectionPlaceholderContentHeight: fallbackContentHeight,
         projectionPlaceholderHeight: needsAgentPlaceholderGeometry
           ? estimateProjectionPlaceholderHeight(
               group,
@@ -5068,6 +4997,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                             }
                             projectionPlaceholderHeight={
                               virtualRows[renderedIndex]?.projectionPlaceholderHeight
+                            }
+                            projectionPlaceholderContentHeight={
+                              virtualRows[renderedIndex]?.projectionPlaceholderContentHeight
                             }
                             measurementIdentity={
                               virtualRows[renderedIndex]?.measurementIdentity
