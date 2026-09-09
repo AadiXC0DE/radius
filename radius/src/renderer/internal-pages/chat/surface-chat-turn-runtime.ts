@@ -804,7 +804,7 @@ export class SurfaceChatTurnRuntime {
     this.resetTransientProjectionFailuresForEnteredTurns(normalized, previouslyDesiredTurnIndexes)
     this.viewportProjectionPublicationDeferred = options.deferPublication === true
     this.viewportProjectionIncrementalPublication = options.incrementalPublication === true
-    const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
+    const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth) && options.layoutWidth > 0
       ? Math.max(1, Math.round(options.layoutWidth))
       : this.viewportLayoutWidth
     const nextIncludesActions = options.includeAgentRunActions !== false
@@ -874,7 +874,7 @@ export class SurfaceChatTurnRuntime {
       .map(normalizeTurnIndex)
       .filter((turnIndex): turnIndex is number => turnIndex !== null))]
     this.desiredLayoutPlanTurnIndexes = normalized
-    const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth)
+    const nextLayoutWidth = typeof options.layoutWidth === 'number' && Number.isFinite(options.layoutWidth) && options.layoutWidth > 0
       ? Math.max(1, Math.round(options.layoutWidth))
       : this.viewportLayoutWidth
     const nextIncludesActions = options.includeAgentRunActions !== false

@@ -37,6 +37,7 @@ import {
 import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
 
 import { mountChatBootShell } from './boot-shell'
+import { chatBootstrapSnapshot } from './bootstrap-snapshot'
 import { dismissPrelaunchBootShell, isPrelaunchBootShellDismissed } from './prelaunch-composer'
 
 // If the app never signals handoff (crash before the composer mounts,
@@ -153,6 +154,14 @@ if (isChatRenderBenchmarkUrl()) {
     presentationSeed,
   })
 }
+
+const connectBootstrapSnapshot = () => chatBootstrapSnapshot.connect(
+  window.contentViewPage,
+  parseChatPageUrl(window.location.href),
+  presentationSeed?.generation ?? null,
+)
+window.addEventListener('electron-contentview-page-ready', connectBootstrapSnapshot, { once: true })
+connectBootstrapSnapshot()
 
 // Start fetching/parsing the app immediately behind first paint. The build
 // also emits a <link rel="modulepreload"> for this chunk so the fetch begins

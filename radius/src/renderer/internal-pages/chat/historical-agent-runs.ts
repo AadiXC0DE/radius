@@ -11,7 +11,7 @@ function resolveModuleNamespace<T extends object>(module: T): T {
   return module
 }
 
-const { buildChatTextRenderManifest } = resolveModuleNamespace(chatTurnRenderManifestModule)
+const { buildChatTextRenderManifest, buildChatTurnRenderManifestFromSource, isChatTurnRestorationSource } = resolveModuleNamespace(chatTurnRenderManifestModule)
 
 function getFinalAssistantMessageText(message: Pick<ChatMessage, 'parts'>): string {
   for (let index = message.parts.length - 1; index >= 0; index -= 1) {
@@ -193,6 +193,12 @@ export function maskPendingHistoricalAgentRuns(
 ): AgentRunEntry[] {
   if (pendingTurnIndexes.size === 0) return historicalRuns as AgentRunEntry[]
   const steeringCounts = steeringMessageCountsByTurnIndex(messages, historicalRuns)
+  const restoredLayoutByRunKey = new Map<string, unknown>()
+  for (const message of messages) {
+    if (message.role === 'assistant' && message.metadata?.restoredTurnLayout) {
+      restoredLayoutByRunKey.set(`message-run-${message.id}`, message.metadata.restoredTurnLayout)
+    }
+  }
   return historicalRuns.map((run) => {
     if (!pendingTurnIndexes.has(run.turnIndex)) return run
     const fallbackAssistantText = [...run.items]
@@ -201,13 +207,20 @@ export function maskPendingHistoricalAgentRuns(
     const fallbackLineCount = fallbackAssistantText
       ? fallbackAssistantText.split('\n').length
       : 1
+    const restoredLayout = restoredLayoutByRunKey.get(run.key) as { turnId?: string; source?: unknown } | undefined
+    const restoredSource = isChatTurnRestorationSource(restoredLayout?.source) ? restoredLayout.source : undefined
+    const hasPreparedGeometry = renderManifestsByTurnIndex.has(run.turnIndex)
+      || layoutPlansByTurnIndex.has(run.turnIndex)
+    const renderSource = hasPreparedGeometry ? undefined : restoredSource
     const renderManifest = renderManifestsByTurnIndex.get(run.turnIndex)
+      ?? (restoredSource ? buildChatTurnRenderManifestFromSource(restoredSource) : undefined)
       ?? steeringAwareFallbackManifest(
         fallbackAssistantText,
         steeringCounts.get(run.turnIndex) ?? 0,
       )
     return {
       ...run,
+      ...(restoredLayout?.turnId ? { turnId: restoredLayout.turnId } : {}),
       key: `projection-pending-${run.key}`,
       items: [{
         kind: 'system',
@@ -216,14 +229,14 @@ export function maskPendingHistoricalAgentRuns(
         level: 'info',
         message: 'Loading earlier response…',
         display: 'status',
-        // Keep only compact layout metrics from the durable fallback. The
-        // skeleton can then reserve roughly the same response height without
-        // mounting or duplicating the historical markdown string.
+        // Reuse saved visible structure until runtime-owned geometry arrives.
+        // Older/unavailable records retain the bounded text-metrics fallback.
         details: {
           projectionPending: true,
           projectionPendingCharacterCount: fallbackAssistantText.length,
           projectionPendingLineCount: fallbackLineCount,
           ...(renderManifest ? { projectionPendingRenderManifest: renderManifest } : {}),
+          ...(renderSource ? { projectionPendingRenderSource: renderSource } : {}),
           ...(layoutPlansByTurnIndex.has(run.turnIndex)
             ? { projectionPendingLayoutPlan: layoutPlansByTurnIndex.get(run.turnIndex) }
             : {}),

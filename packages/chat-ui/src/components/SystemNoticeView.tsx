@@ -3,6 +3,7 @@ import { WifiOff } from 'lucide-react'
 
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { ProjectionTextSkeleton } from './ProjectionTextSkeleton'
+import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext'
 
 export type SharedSystemNoticeLevel = 'info' | 'warning' | 'error'
 
@@ -24,11 +25,15 @@ export function SystemNoticeView({
   item: SharedSystemItem
   isStreaming?: boolean
 }) {
+  const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   if (item.display === 'status') {
     if (item.details?.projectionPending === true) {
-      const pendingLayoutHeight = Number(
-        (item.details.projectionPendingLayoutPlan as { height?: unknown } | undefined)?.height,
+      const requestedHeight = Number(
+        virtualRowGeometry?.projectionPlaceholderContentHeight
+          ?? virtualRowGeometry?.projectionPlaceholderHeight
+          ?? (item.details.projectionPendingLayoutPlan as { height?: unknown } | undefined)?.height,
       )
+      const pendingHeight = Number.isFinite(requestedHeight) ? Math.max(56, requestedHeight) : 56
       return (
         <div
           role="status"
@@ -43,11 +48,9 @@ export function SystemNoticeView({
           }
           aria-label={item.message}
           className="relative min-h-14 animate-pulse overflow-hidden"
-          style={{ minHeight: 'var(--chat-projection-placeholder-height, 3.5rem)' }}
+          style={{ minHeight: pendingHeight }}
         >
-          <ProjectionTextSkeleton
-            minHeight={Number.isFinite(pendingLayoutHeight) ? Math.max(56, pendingLayoutHeight) : 56}
-          />
+          <ProjectionTextSkeleton minHeight={pendingHeight} />
           <span className="sr-only">{item.message}</span>
         </div>
       )

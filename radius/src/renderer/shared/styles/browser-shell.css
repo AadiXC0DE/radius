@@ -2893,6 +2893,15 @@ html, body, #app {
   pointer-events: auto;
 }
 
+.browser-shell-chat-branch-reservation {
+  min-height: 38px;
+}
+
+[data-browser-shell-chat-presentation='fullscreen'] .browser-shell-chat-branch-reservation {
+  /* 30px trigger plus the branch row's 1px top padding. */
+  min-height: 31px;
+}
+
 [data-browser-shell-chat-presentation='fullscreen'] .browser-shell-chat-branch {
   min-height: 28px;
   padding-bottom: 0;

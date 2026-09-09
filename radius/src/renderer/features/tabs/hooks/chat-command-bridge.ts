@@ -76,6 +76,7 @@ import {
   subscribeHydratedBrowserShellActiveTurn,
 } from '@renderer/features/chat/host/browser-shell-chat-turn-hydration'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
+import { mergeRestoredChatHistory } from '@renderer/features/chat/transport/merge-restored-chat-history'
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
@@ -830,6 +831,9 @@ export function installChatCommandBridge(
   // SAME key is a no-op so a conversation switch never tears down subscriptions
   // it doesn't need to — and never touches the connection-level command listener.
   let boundSessionKey: string | null = null
+  let historyBindingGeneration = 0
+  const pendingHistoryLoads = new Map<string, { generation: number; promise: Promise<void> }>()
+  const initializingHistorySessions = new Set<string>()
   let pendingChatActionFocusRequestId = 0
   const pendingChatActionFocusTimerIds = new Set<ReturnType<typeof window.setTimeout>>()
   const handledClientMessageIds = new Set<string>()
@@ -901,6 +905,9 @@ export function installChatCommandBridge(
     const messages = sessionState?.messages ?? (context
       ? BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
       : [])
+    if (context && messages.length === 0 && (
+      pendingHistoryLoads.has(sessionKeyForContext(context)) || initializingHistorySessions.has(sessionKeyForContext(context))
+    )) return
     const radiusTurnSnapshot = context
       ? browserShellRadiusTurnStore.getSnapshot(context.identity.scopeId, context.identity.sessionId)
       : null
@@ -1280,10 +1287,51 @@ export function installChatCommandBridge(
     }
   }
 
+  const refreshSessionHistory = (
+    selected: ActiveConversationIdentity,
+    context: ResolvedChatContext,
+    seed?: ChatPageSeedSnapshot,
+  ): Promise<void> => {
+    const sessionKey = sessionKeyForContext(context)
+    const pending = pendingHistoryLoads.get(sessionKey)
+    const generation = historyBindingGeneration
+    if (pending?.generation === generation) return pending.promise
+    const beforeLoad = BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
+    const load = browserShellChatPersistence.load(context.identity.scopeId, context.identity.sessionId,
+      { persistenceRootPath: context.identity.persistenceRootPath })
+      .then((persisted) => {
+        if (disposed || boundSessionKey !== sessionKey || historyBindingGeneration !== generation) return
+        const current = BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
+        const streaming = browserShellRadiusTurnStore.getSnapshot(context.identity.scopeId, context.identity.sessionId).isStreaming
+        const messages = mergeRestoredChatHistory(current, persisted.messages ?? [], current === beforeLoad && !streaming)
+        if (messages === current) return
+        if (messages.length) getDeps().markConversationMessageActivity(context.identity.scopeId, selected.conversation.id)
+        BrowserShellStreamingSessionService.setMessages(context.identity.scopeId, context.identity.sessionId, messages)
+      })
+      .catch((error) => {
+        warnChatSendDebug('chat-bridge:hydrate-persisted-session-failed', {
+          chatId: selected.conversation.id, message: error instanceof Error ? error.message : String(error),
+        })
+      })
+      .finally(() => {
+        if (pendingHistoryLoads.get(sessionKey)?.promise === load) {
+          initializingHistorySessions.delete(sessionKey)
+          pendingHistoryLoads.delete(sessionKey)
+        }
+        if (disposed || boundSessionKey !== sessionKey || historyBindingGeneration !== generation) return
+        const latest = latestSessionForSnapshot(selected, context)
+        sendChatSnapshot(latest.identity.conversation.id, true, latest.identity.conversation.label,
+          latest.identity, latest.context, seed)
+      })
+    pendingHistoryLoads.set(sessionKey, { generation, promise: load })
+    return load
+  }
+
   const bindLiveSession = async (
     selected: ActiveConversationIdentity,
     rawContext: ResolvedChatContext,
     seed?: ChatPageSeedSnapshot,
+    refreshHistory = false,
   ) => {
     const context = contextWithFreshSelectedRuntime(rawContext)
     const sessionKey = sessionKeyForContext(context)
@@ -1308,6 +1356,7 @@ export function installChatCommandBridge(
     // in-flight send. selectedSession/context were already refreshed above.
     if (sameSessionLive) {
       if (turnHydrationMode === 'legacy') void hydrateTurnJournal(selected, context, seed)
+      if (refreshHistory) await refreshSessionHistory(selected, context, seed)
       return
     }
 
@@ -1320,6 +1369,8 @@ export function installChatCommandBridge(
     unsubscribeSession?.()
     unsubscribeRadiusTurn?.()
     boundSessionKey = sessionKey
+    historyBindingGeneration += 1
+    initializingHistorySessions.add(sessionKey)
     refreshProjectGitSurfaceState(selected, context, seed)
     unsubscribeSession = BrowserShellStreamingSessionService.subscribe(
       context.identity.scopeId,
@@ -1385,44 +1436,7 @@ export function installChatCommandBridge(
     )
     if (turnHydrationMode === 'legacy') void hydrateTurnJournal(selected, context, seed)
 
-    const existingMessages = BrowserShellStreamingSessionService.getMessages(
-      context.identity.scopeId,
-      context.identity.sessionId,
-    )
-    if (existingMessages.length > 0) {
-      getDeps().markConversationMessageActivity(context.identity.scopeId, selected.conversation.id)
-      logChatSendDebug('chat-bridge:session-has-existing-messages', {
-        chatId: selected.conversation.id,
-        messageCount: existingMessages.length,
-      })
-      return
-    }
-
-    try {
-      const persisted = await browserShellChatPersistence.load(
-        context.identity.scopeId,
-        context.identity.sessionId,
-        { persistenceRootPath: context.identity.persistenceRootPath },
-      )
-      if (persisted.messages?.length) {
-        getDeps().markConversationMessageActivity(context.identity.scopeId, selected.conversation.id)
-        logChatSendDebug('chat-bridge:hydrated-persisted-session', {
-          chatId: selected.conversation.id,
-          messageCount: persisted.messages.length,
-        })
-        BrowserShellStreamingSessionService.setMessages(
-          context.identity.scopeId,
-          context.identity.sessionId,
-          persisted.messages,
-        )
-      }
-    } catch (error) {
-      warnChatSendDebug('chat-bridge:hydrate-persisted-session-failed', {
-        chatId: selected.conversation.id,
-        message: error instanceof Error ? error.message : String(error),
-      })
-      // History hydration is best effort; a live send can still proceed.
-    }
+    await refreshSessionHistory(selected, context, seed)
   }
 
   const getRequest = (activeTab: BrowserTab) => ({
@@ -1452,7 +1466,7 @@ export function installChatCommandBridge(
   const resolveSelectedChatContext = (selected: ActiveConversationIdentity | null | undefined) =>
     getDeps().resolveChatContext(selected, { browserTabs: getDeps().browserTabs })
 
-  const handleReady = (chatId: string | null) => {
+  const handleReady = (chatId: string | null, refreshHistory = true) => {
     const activeTab = getTab()
     if (!activeTab) return
     const { getBrowserTabExtras, appearanceSnapshot, profilePayload, selectConversationForTab } = getDeps()
@@ -1493,11 +1507,11 @@ export function installChatCommandBridge(
       hasContext: Boolean(context),
       hasSeed: Boolean(seed?.prompt),
     })
-    sendChatSnapshot(effectiveChatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
     if (selected && context) {
+      void bindLiveSession(selected, context, seed, refreshHistory)
       refreshProjectGitSurfaceState(selected, context, seed)
-      void bindLiveSession(selected, context, seed)
     }
+    sendChatSnapshot(effectiveChatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
   }
 
   const handleOpenSidePanel = (chatId: string) => {
@@ -2593,14 +2607,14 @@ export function installChatCommandBridge(
     commandCleanups.push(() => rawWebContents.removeEventListener?.('ipc-message', onRawIpcMessage))
   }
 
-  const runChatReadyForUrl = (url: string | undefined) => {
+  const runChatReadyForUrl = (url: string | undefined, refreshHistory = true) => {
     if (disposed) return
     const activeTab = getTab()
     if (!activeTab) return
     const resolvedUrl = url ?? activeTab.url
     if (!isChatPageUrl(resolvedUrl)) return
     const urlChatId = parseChatPageUrl(resolvedUrl)
-    handleReady(urlChatId)
+    handleReady(urlChatId, refreshHistory)
   }
 
   // A deferred resend of the active tab's chat snapshot. Both the runtime
@@ -2614,7 +2628,9 @@ export function installChatCommandBridge(
     if (activeTabSnapshotRefreshTimer) clearTimeout(activeTabSnapshotRefreshTimer)
     activeTabSnapshotRefreshTimer = setTimeout(() => {
       activeTabSnapshotRefreshTimer = null
-      runChatReadyForUrl(getTab()?.url)
+      // Settings, Git and queue changes only need a fresh snapshot. Reading
+      // durable history is reserved for a page ready/reload or a new binding.
+      runChatReadyForUrl(getTab()?.url, false)
     }, 0)
   }
   chatSnapshotRefreshByWebContentsId.set(wc.id, scheduleActiveTabSnapshotRefresh)

@@ -4,6 +4,16 @@ import test from 'node:test'
 import type { ChatPageSnapshot } from '../../src/shared/internal-pages/contracts/chat.ts'
 import { computeChatSnapshotSignature } from '../../src/shared/internal-pages/chat-snapshot-signature.ts'
 
+test('restoration geometry arrival and revision invalidate the snapshot signature without text changes', () => {
+  const snapshot = base()
+  const before = computeChatSnapshotSignature(snapshot)
+  snapshot.session!.messages[1].metadata = { restoredTurnLayout: { revision: 'turn:5:5:1' } }
+  const restored = computeChatSnapshotSignature(snapshot)
+  assert.notEqual(restored, before)
+  snapshot.session!.messages[1].metadata = { restoredTurnLayout: { revision: 'turn:6:6:1' } }
+  assert.notEqual(computeChatSnapshotSignature(snapshot), restored)
+})
+
 // A fresh, fully-populated snapshot each call (new object identity, same content).
 function base(): ChatPageSnapshot {
   return {

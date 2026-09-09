@@ -25,6 +25,7 @@ import {
 import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
 import { extractEventImageBlobs } from './chat-event-blobs.ts'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
+import { restorationSourceJsonFromProjection } from './chat-turn-restoration-layout.ts'
 
 export type ChatTurnStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
@@ -678,15 +679,16 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     `)
     this.upsertViewportProjection = this.db.prepare(`
       INSERT INTO turn_viewport_projections (
-        turn_id, schema_version, event_count, last_event_seq, projection_json, created_at
+        turn_id, schema_version, event_count, last_event_seq, projection_json, created_at, restoration_source_json
       )
-      VALUES (?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(turn_id) DO UPDATE SET
         schema_version = excluded.schema_version,
         event_count = excluded.event_count,
         last_event_seq = excluded.last_event_seq,
         projection_json = excluded.projection_json,
-        created_at = excluded.created_at
+        created_at = excluded.created_at,
+        restoration_source_json = excluded.restoration_source_json
     `)
     this.deleteViewportProjectionForTurn = this.db.prepare(
       'DELETE FROM turn_viewport_projections WHERE turn_id = ?',
@@ -1216,6 +1218,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       Math.max(0, eventIdentity?.last_event_seq ?? 0),
       projectionJson,
       Date.now(),
+      restorationSourceJsonFromProjection(projectionJson) ?? 'null',
     )
   }
 

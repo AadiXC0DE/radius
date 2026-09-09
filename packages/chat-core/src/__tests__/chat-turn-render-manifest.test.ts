@@ -4,10 +4,30 @@ import {
   buildChatTextRenderManifest,
   buildChatTurnRenderSource,
   buildChatTurnRenderManifest,
+  buildChatTurnRestorationSource,
+  isChatTurnRestorationSource,
   type AgentRunEntry,
 } from '../index'
 
 describe('chat turn render manifest', () => {
+  it('retains expanded error text and rejects oversized visible Markdown without truncation', () => {
+    const run: AgentRunEntry = {
+      key: 'run', runId: 'run', turnIndex: 0,
+      items: [
+        { kind: 'thinking', key: 'work', runId: 'run', text: 'Details needed to understand the failure', isComplete: true },
+        { kind: 'error', key: 'error', runId: 'run', message: 'Failed' },
+        { kind: 'assistant', key: 'answer', runId: 'run', segmentId: 'answer', text: 'Try again.', isFinal: true },
+      ],
+    }
+    const source = buildChatTurnRestorationSource([run])!
+    expect(source.workBlocks[0].hasError).toBe(true)
+    expect(source.workBlocks[0].expandedTextBlocks).toContain('Details needed to understand the failure')
+    expect(isChatTurnRestorationSource(source)).toBe(true)
+    expect(isChatTurnRestorationSource({ ...source, orderedBlocks: [{ kind: 'final-assistant', blockIndex: 100 }] })).toBe(false)
+    const answer = run.items.at(-1)!
+    if (answer.kind === 'assistant') answer.text = 'Large answer '.repeat(10_000)
+    expect(buildChatTurnRestorationSource([run])).toBeNull()
+  })
   it('separates wrapping prose from capped code-block geometry', () => {
     expect(buildChatTextRenderManifest('Before\n```ts\nconst a = 1\nconst b = 2\n```\nAfter')).toEqual({
       proseCharacterCount: 12,

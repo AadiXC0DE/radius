@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentRunEntry } from '@inspector/chat-core'
+import { buildChatTurnRestorationSource } from '@inspector/chat-core'
 import {
   buildChatTurnLayoutPlan,
+  getCachedChatTurnLayoutPlanFromSource,
+  invalidateChatTurnLayoutCaches,
   layoutChatFileSummaryHeight,
   layoutChatUserMessageHeight,
   layoutChatMarkdownHeight,
@@ -53,6 +56,34 @@ describe('deterministic chat turn layout', () => {
     expect(work?.height).toBe(40 + 2 * 28)
   })
 
+  it('uses the same width and font-aware compiler for restored and rich turns', () => {
+    const run = assistantRun('## Result\n\n' + 'WWWW wide words and iii narrow words. '.repeat(25) + '\n\n| File | Change |\n|---|---|\n| one | two |')
+    run.items.unshift(
+      { kind: 'thinking', key: 'work', text: 'Hidden work '.repeat(10_000), isComplete: true },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        kind: 'system' as const, key: `reconnect-${index}`, level: 'info' as const,
+        display: 'status' as const, presentation: 'reconnecting' as const, message: 'Reconnecting…',
+      })),
+    )
+    const source = buildChatTurnRestorationSource([run])!
+    source.fileSummaryCounts = [6]
+    source.orderedBlocks.push({ kind: 'file-summary', blockIndex: 0 })
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    for (const width of [360, 640, 800, 1_200]) {
+      for (const includeAgentRunActions of [true, false]) {
+        const restored = getCachedChatTurnLayoutPlanFromSource(source, width, { ...options, includeAgentRunActions })
+        const rich = buildChatTurnLayoutPlan([run], width, { ...options, includeAgentRunActions })
+        expect(restored.height).toBe(rich.height + layoutChatFileSummaryHeight(6))
+        expect(restored.blocks[0].height).toBe(152)
+        expect(restored.blocks.at(-1)?.height).toBe(222)
+      }
+    }
+    const narrow = getCachedChatTurnLayoutPlanFromSource(source, 360, options)
+    expect(getCachedChatTurnLayoutPlanFromSource(source, 360, options)).toBe(narrow)
+    expect(getCachedChatTurnLayoutPlanFromSource(source, 800, options).height).toBeLessThan(narrow.height)
+    invalidateChatTurnLayoutCaches()
+    expect(getCachedChatTurnLayoutPlanFromSource(source, 360, options)).not.toBe(narrow)
+  })
   it.each([
     [1, 111],
     [2, 148],

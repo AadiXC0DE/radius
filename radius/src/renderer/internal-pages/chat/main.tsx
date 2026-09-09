@@ -235,6 +235,7 @@ import {
   prioritizeLayoutPlanTurnIndexes,
 } from './historical-agent-runs'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
+import { chatBootstrapSnapshot } from './bootstrap-snapshot'
 import {
   dismissPrelaunchBootShell,
   isPrelaunchBootShellDismissed,
@@ -768,7 +769,7 @@ function joinEditorHtmlFragments(...fragments: string[]): string {
 }
 
 function ChatInternalPage({ chatId }: { chatId: string | null }) {
-  const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
+  const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(() => chatBootstrapSnapshot.read(chatId))
   const [draft, setDraft] = React.useState('')
   const draftHtmlRef = React.useRef<string | undefined>(undefined)
   const [showMissingChat, setShowMissingChat] = React.useState(false)
@@ -1303,9 +1304,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [chatId, restoreStoredPageState])
 
   React.useEffect(() => {
-    const chatApi = getRadiusCoreChatApi()
-    if (!chatApi) return undefined
-    return chatApi.onSnapshot((payload) => {
+    chatBootstrapSnapshot.connect(window.contentViewPage, chatId, BOOTSTRAP_PRESENTATION_SEED?.generation ?? null)
+    return chatBootstrapSnapshot.subscribe((payload) => {
       if (chatId && payload.route.chatId !== chatId) return
       debugProjectGitBranchSync('chat-page:snapshot-received', {
         routeChatId: payload.route.chatId,
