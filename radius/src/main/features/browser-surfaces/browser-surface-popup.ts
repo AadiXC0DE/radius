@@ -128,6 +128,12 @@ type BrowserWindowWithBrowserSurfaceOwner = BrowserWindow & {
   setBrowserSurfaceOwnerWindowId?: (ownerWindowId: number) => boolean
 }
 
+type ExtensionPopupWebContents = WebContents & {
+  isExtensionPopup?: () => boolean
+  on(event: 'content-size-changed', listener: (event: Electron.Event, size: Electron.Size) => void): WebContents
+  off(event: 'content-size-changed', listener: (event: Electron.Event, size: Electron.Size) => void): WebContents
+}
+
 function browserSurfaceOwnerWindowId(
   browserSurface: BrowserShellBrowserSurface | null | undefined,
 ): number | undefined {
@@ -382,13 +388,22 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       title: options.title,
       backgroundColor: options.backgroundColor ?? '#ffffff',
       hasShadow: true,
-      paintWhenInitiallyHidden: options.paintWhenInitiallyHidden ?? false,
+      // Extension popups initialize layout and animation work while loading.
+      // Let that work finish before showing the window instead of deferring it
+      // until the first visible frame.
+      paintWhenInitiallyHidden: options.paintWhenInitiallyHidden ??
+        options.browserSurface?.type === 'extension-action-popup',
       width: popupBounds.width,
       height: popupBounds.height,
       x: popupBounds.x,
       y: popupBounds.y,
       webPreferences: {
         session: options.browserSession,
+        // The fork sets the extension view type before creating any renderer
+        // context and uses Blink's continuous intrinsic popup sizing.
+        ...(options.browserSurface?.type === 'extension-action-popup'
+          ? { extensionPopup: true }
+          : {}),
         nodeIntegration: false,
         contextIsolation: true,
         webviewTag: false,
@@ -421,6 +436,9 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
     let entry: BrowserSurfacePopupEntry<Metadata, Reason>
     let hostedView: WebContentsView | undefined
     const activeWebContents = options.hostedWebContents ?? popupWindow.webContents
+    const extensionPopupWebContents = activeWebContents as ExtensionPopupWebContents
+    const nativeExtensionPopup =
+      extensionPopupWebContents.isExtensionPopup?.() === true
     let blurCloseTimer: NodeJS.Timeout | undefined
     const autoSizeTimers = new Set<NodeJS.Timeout>()
     let cleanup: () => void = () => {}
@@ -455,8 +473,38 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       event.preventDefault()
       popupWindow.setTitle(options.title)
     }
+    const applyContentSize = (contentSize: { width: number, height: number }) => {
+      if (
+        entry.closed || popupWindow.isDestroyed() || ownerWindow.isDestroyed() ||
+        !Number.isFinite(contentSize.width) || !Number.isFinite(contentSize.height) ||
+        contentSize.width <= 0 || contentSize.height <= 0
+      ) return
+
+      const nextContentWidth = requestedPopupWidth ?? clamp(contentSize.width, minWidth, maxWidth)
+      const nextContentHeight = requestedPopupHeight ?? clamp(contentSize.height, minHeight, maxHeight)
+      const currentContentBounds = popupWindow.getContentBounds()
+      if (
+        currentContentBounds.width === nextContentWidth &&
+        currentContentBounds.height === nextContentHeight
+      ) return
+
+      popupWindow.setContentSize(nextContentWidth, nextContentHeight, false)
+      const nextWindowBounds = popupWindow.getBounds()
+      popupWindow.setBounds(getBrowserSurfacePopupBounds(
+        ownerWindow,
+        options.anchorRect,
+        nextWindowBounds.width,
+        nextWindowBounds.height,
+        options.placement,
+      ))
+      onPopupResized()
+    }
+    const onContentSizeChanged = (_event: Electron.Event, size: { width: number, height: number }) => {
+      if (options.autoSize && nativeExtensionPopup) applyContentSize(size)
+    }
     const applyContentAutoSize = async () => {
       if (
+        nativeExtensionPopup ||
         !options.autoSize ||
         entry.closed ||
         popupWindow.isDestroyed() ||
@@ -475,29 +523,10 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
         return
       }
 
-      const nextContentWidth = requestedPopupWidth ?? clamp(contentSize.width, minWidth, maxWidth)
-      const nextContentHeight = requestedPopupHeight ?? clamp(contentSize.height, minHeight, maxHeight)
-      const currentContentBounds = popupWindow.getContentBounds()
-      if (
-        currentContentBounds.width === nextContentWidth &&
-        currentContentBounds.height === nextContentHeight
-      ) {
-        return
-      }
-
-      popupWindow.setContentSize(nextContentWidth, nextContentHeight, false)
-      const nextWindowBounds = popupWindow.getBounds()
-      popupWindow.setBounds(getBrowserSurfacePopupBounds(
-        ownerWindow,
-        options.anchorRect,
-        nextWindowBounds.width,
-        nextWindowBounds.height,
-        options.placement,
-      ))
-      onPopupResized()
+      applyContentSize(contentSize)
     }
     const scheduleContentAutoSize = (delayMs: number) => {
-      if (!options.autoSize) return
+      if (!options.autoSize || nativeExtensionPopup) return
       const timer = setTimeout(() => {
         autoSizeTimers.delete(timer)
         void applyContentAutoSize()
@@ -544,6 +573,7 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       activeWebContents.off('did-fail-load', onDidFailLoad)
       activeWebContents.off('page-title-updated', onPageTitleUpdated)
       activeWebContents.off('destroyed', onHostedDestroyed)
+      extensionPopupWebContents.off('content-size-changed', onContentSizeChanged)
       ownerWindow.off('closed', onOwnerClosed)
       ownerWindow.off('move', onOwnerMoved)
       ownerWindow.off('resize', onOwnerResized)
@@ -557,6 +587,7 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
     activeWebContents.on('did-fail-load', onDidFailLoad)
     activeWebContents.on('page-title-updated', onPageTitleUpdated)
     activeWebContents.on('destroyed', onHostedDestroyed)
+    extensionPopupWebContents.on('content-size-changed', onContentSizeChanged)
     ownerWindow.once('closed', onOwnerClosed)
     ownerWindow.on('move', onOwnerMoved)
     ownerWindow.on('resize', onOwnerResized)

@@ -2008,7 +2008,8 @@ test('model-first mutations rely on native observers and have no structural fall
   assertIncludes(updateGroup, 'Live tab group has no authoritative TabStripModel')
   assertIncludes(
     updateGroup,
-    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_sol_metadata;',
+    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_sol_metadata ||\n      requested_supported_model_visuals;',
+    'accepted visual updates must publish before the caller reads their revision; structural mutations remain observer-owned',
   )
 
   const observer = sliceBetween(
@@ -2026,7 +2027,7 @@ test('model-first mutations rely on native observers and have no structural fall
     'all native structural observer paths schedule canonical publication',
   )
 })
-test('manual current-window publication is limited to suppressed commits and non-native state', () => {
+test('manual current-window publication is limited to suppressed commits, visual updates and non-native state', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
@@ -2061,7 +2062,7 @@ test('manual current-window publication is limited to suppressed commits and non
       1,
     ],
     [
-      'live metadata or empty-group update',
+      'live metadata, accepted visual or empty-group update',
       'bool WebContentsHolder::UpdateTabGroup(',
       'bool WebContentsHolder::UpdatePreservedEmptyTabGroup(',
       1,

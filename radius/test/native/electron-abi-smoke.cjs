@@ -18,7 +18,8 @@ let terminal
 
 app.whenReady().then(async () => {
   assert.equal(process.versions.modules, process.env.RADIUS_EXPECTED_MODULE_ABI || '149')
-  assert.equal(process.versions.electron, process.env.RADIUS_EXPECTED_ELECTRON_VERSION || '44.2.0-sandbox.1.0.16')
+  assert.ok(process.env.RADIUS_EXPECTED_ELECTRON_VERSION, 'provide the exact receipt version for this runtime')
+  assert.equal(process.versions.electron, process.env.RADIUS_EXPECTED_ELECTRON_VERSION)
   const headersVersion = process.versions.electron.split('-sandbox.')[0]
   for (const entry of fs.readdirSync(path.join(root, 'native'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue

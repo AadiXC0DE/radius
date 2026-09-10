@@ -1475,8 +1475,9 @@ test('Electron keeps extension tab-util redirect and tri-source tab merge fork-o
     'ExtensionFunction::ResponseAction TabsCaptureVisibleTabFunction::Run()',
   )
   assertIncludes(tabsQuery, 'electron::extension_tabs::GetExtensionTabsForBrowserContext(')
-  assertIncludes(tabsQuery, 'ResolveLastExtensionActionTabInfo(this)')
-  assertIncludes(tabsQuery, 'CreateTabObject(*info, extension(), browser_context())')
+  // A toolbar grant must not freeze later active-tab queries after a switch.
+  // Behavioral coverage is in Electron's api-extension-active-tab-spec.ts.
+  assertNotIncludes(tabsQuery, 'ResolveLastExtensionActionTabInfo(this)')
 
   const tabMutations = sliceBetween(
     tabsApi,
@@ -11094,7 +11095,9 @@ test('Electron keeps Chrome session recording separate while contentview restore
     'WebContentsHolder::RestoreWindowSession(',
     'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
-  assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertIncludes(restore, 'EnsureAuthoritativeBrowserWindowForContext(embedder,')
+  assertIncludes(restore, 'TabStripModel* restore_tab_strip_model = authoritative_restore_model;')
+  assertIncludes(restore, 'wc_id, embedder, restore_browser_context, std::move(params),')
   assertIncludes(restore, 'InsertHolderTabIntoModel(')
   assertIncludes(restore, 'MirrorTabStripModelStateToHolders(')
   assertNotIncludes(restore, 'ReconcileTabOrderForEmbedder')
@@ -15260,7 +15263,8 @@ test('Electron keeps Chrome shared-highlighting promo split from user-education 
   assertIncludes(userEducationStubs, 'BrowserUserEducationInterface::MaybeGetForWebContentsInTab(')
   assert.match(userEducationStubs, /MaybeGetForWebContentsInTab[\s\S]*?return nullptr;/)
   assert.match(userEducationStubs, /BrowserUserEducationInterface::From[\s\S]*?return nullptr;/)
-  assertNotIncludes(userEducationStubs, 'MaybeShowFeaturePromo')
+  assert.match(userEducationStubs, /bool MaybeShowFeaturePromo[\s\S]*?if \(!user_education\)\s*return false;\s*return user_education->MaybeShowFeaturePromo/)
+  assertNotIncludes(userEducationStubs, 'kIPHDesktopSharedHighlightingFeature')
 
   const chromiumSrcBuild = readWorkspaceFile('electron-dev/src/electron/chromium_src/BUILD.gn')
   assertIncludes(
@@ -31115,7 +31119,9 @@ test('Electron M5 retained profile and session boundaries reflect native-only ta
     'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
   assertIncludes(restore, 'ScopedCurrentWindowNotificationSuppression')
-  assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertIncludes(restore, 'EnsureAuthoritativeBrowserWindowForContext(embedder,')
+  assertIncludes(restore, 'TabStripModel* restore_tab_strip_model = authoritative_restore_model;')
+  assertIncludes(restore, 'wc_id, embedder, restore_browser_context, std::move(params),')
   assertIncludes(restore, 'authoritativeTabStripModelUnavailable')
   assertIncludes(restore, 'insertFailed')
   assertNotIncludes(restore, 'holderFallback')
@@ -31164,7 +31170,9 @@ test('Radius TabStripModel migration lanes keep Chromium as the sole live mutati
     'WebContentsHolder::RestoreWindowSession(',
     'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
-  assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertIncludes(restore, 'EnsureAuthoritativeBrowserWindowForContext(embedder,')
+  assertIncludes(restore, 'TabStripModel* restore_tab_strip_model = authoritative_restore_model;')
+  assertIncludes(restore, 'wc_id, embedder, restore_browser_context, std::move(params),')
   assertIncludes(restore, 'InsertHolderTabIntoModel(')
   assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder')
   assertNotIncludes(restore, 'TabOrderByEmbedder')

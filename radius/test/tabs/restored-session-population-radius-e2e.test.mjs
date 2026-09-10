@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import WebSocket from 'ws'
+import { isRadiusHostTarget } from '../lib/radius-host-target.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
@@ -358,6 +359,10 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
   delete env.ELECTRON_OVERRIDE_DIST_PATH
 
   const packagedAppExecPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH
+  const prebuiltAppDir = process.env.RADIUS_PREBUILT_APP_DIR
+  if (prebuiltAppDir && (!electronPath || !existsSync(join(prebuiltAppDir, 'out/main/main.js')))) {
+    throw new Error('Prebuilt Radius testing requires an explicit Electron executable and built main entry')
+  }
   const devArgs = process.env.RADIUS_RESTORE_E2E_SKIP_PREDEV === '1'
     ? ['exec', 'electron-vite', 'dev', '--', ...electronArgs]
     : ['dev']
@@ -368,7 +373,11 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
-    : spawn(discoverPnpmCommand(), devArgs, {
+    : prebuiltAppDir
+      ? spawn(electronPath, [resolve(prebuiltAppDir), ...electronArgs], {
+          cwd: resolve(prebuiltAppDir), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : spawn(discoverPnpmCommand(), devArgs, {
         cwd: radiusRoot,
         env,
         detached: true,
@@ -498,10 +507,7 @@ async function waitForCurrentWindowBridge(hostClient) {
 async function connectToHostWindow(cdpPort, vitePort) {
   const hostTarget = await waitForTarget(
     cdpPort,
-    (target) => target.type === 'page' && (
-      String(target.url).includes(`127.0.0.1:${vitePort}`) ||
-      String(target.url).includes(`localhost:${vitePort}`)
-    ),
+    (target) => isRadiusHostTarget(target, { vitePort, prebuiltAppDir: process.env.RADIUS_PREBUILT_APP_DIR }),
     APP_READY_TIMEOUT_MS,
     'Radius host target',
   )
