@@ -134,8 +134,10 @@ test('command actions split compound commands into stable semantic rows', () => 
 
   assert.deepEqual(started.map((event) => event.payload.toolId), ['compound-call:0', 'compound-call:1'])
   assert.deepEqual(started.map((event) => event.payload.tool?.kind), ['read', 'grep'])
-  assert.deepEqual(output.map((event) => event.payload.toolId), ['compound-call:0', 'compound-call:1'])
+  assert.deepEqual(output.map((event) => event.payload.toolId), ['compound-call:0'])
   assert.deepEqual(completed.map((event) => event.payload.toolId), ['compound-call:0', 'compound-call:1'])
+  assert.equal(completed[0].payload.result?.success?.stdout, 'output')
+  assert.equal(completed[1].payload.result?.success?.stdout, undefined)
   assert.equal(started[0].payload.args?.path, '/workspace/package.json')
   assert.equal(started[1].payload.args?.query, 'scripts')
 })

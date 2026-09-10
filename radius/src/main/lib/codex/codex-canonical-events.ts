@@ -272,8 +272,36 @@ function isCodexComputerUseMcp(info: CodexMcpToolInfo): boolean {
   return CODEX_COMPUTER_USE_MCP_SERVERS.has(info.serverId.trim().toLowerCase())
 }
 
+function isJavaScriptIdentifierCharacter(char: string | undefined): boolean {
+  if (!char) return false
+  const code = char.charCodeAt(0)
+  return (code >= 48 && code <= 57)
+    || (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122)
+    || char === '_'
+    || char === '$'
+}
+
+function hasCuaCall(code: string, method: string): boolean {
+  const callee = `cua.${method}`
+  let searchFrom = 0
+  while (searchFrom < code.length) {
+    const start = code.indexOf(callee, searchFrom)
+    if (start < 0) return false
+    searchFrom = start + callee.length
+    if (isJavaScriptIdentifierCharacter(code[start - 1])) continue
+
+    let index = searchFrom
+    while (index < code.length && /\s/.test(code[index])) index += 1
+    if (code[index] === '(') return true
+  }
+  return false
+}
+
 function isBroadComputerUseDiscovery(code: string): boolean {
-  return code.includes('cua.getState(') || code.includes('cua.listApps(') || code.includes('cua.listBrowsers(')
+  return hasCuaCall(code, 'getState')
+    || hasCuaCall(code, 'listApps')
+    || hasCuaCall(code, 'listBrowsers')
 }
 
 function computerUseLabel(args: Record<string, unknown>, completed: boolean): string {
@@ -850,17 +878,21 @@ export class CodexCanonicalEventNormalizer {
       if (!text) return []
       const itemId = stringField(params.itemId) || `codex-command-${Date.now()}`
       const actions = this.commandActionsByItemId.get(itemId) ?? [fallbackCommandAction(undefined)]
-      return actions.map((action, index) => toolEvent({
+      // App-server output is scoped to the command item, not an individual
+      // semantic action. Keep a single stable owner instead of duplicating the
+      // full stream under every derived row.
+      const action = actions[0] ?? fallbackCommandAction(undefined)
+      return [toolEvent({
         kind: 'tool.output.delta',
         status: 'running',
-        toolId: commandActionToolId(itemId, index, actions.length),
+        toolId: commandActionToolId(itemId, 0, actions.length),
         toolName: 'CodexCommandExec',
         label: commandActionLabel(action, false),
         args: commandActionArgs(action, undefined),
         text,
         tool: commandActionToolMetadata(action),
         raw,
-      }))
+      })]
     }
 
     if (method === 'item/fileChange/outputDelta') {
@@ -1235,6 +1267,13 @@ export class CodexCanonicalEventNormalizer {
           ? (item as { exitCode: number }).exitCode
           : 0
     const status = isFailed || exitCode !== 0 ? 'failed' : 'completed'
+    const stdout = stringField(result?.stdout)
+      || stringField((item as { stdout?: unknown }).stdout)
+      || stringField(item.aggregated_output)
+      || stringField((item as { aggregatedOutput?: unknown }).aggregatedOutput)
+      || stringField((item as { formatted_output?: unknown }).formatted_output)
+      || stringField((item as { formattedOutput?: unknown }).formattedOutput)
+    const stderr = stringField(result?.stderr) || stringField((item as { stderr?: unknown }).stderr)
     return actions.map((action, index) => toolEvent({
       kind: 'tool.completed',
       status,
@@ -1245,17 +1284,10 @@ export class CodexCanonicalEventNormalizer {
       result: {
         success: {
           command: action.command || item.command,
-          // The app-server sends output as top-level item fields (stdout /
-          // aggregated_output / formatted_output, casing varies by protocol
-          // revision); only reading result.stdout rendered real output as
-          // "No output" in the chat UI.
-          stdout: stringField(result?.stdout)
-            || stringField((item as { stdout?: unknown }).stdout)
-            || stringField(item.aggregated_output)
-            || stringField((item as { aggregatedOutput?: unknown }).aggregatedOutput)
-            || stringField((item as { formatted_output?: unknown }).formatted_output)
-            || stringField((item as { formattedOutput?: unknown }).formattedOutput),
-          stderr: stringField(result?.stderr) || stringField((item as { stderr?: unknown }).stderr),
+          // The app-server sends command-level output without action-level
+          // attribution. Store it only on the first semantic row so compound
+          // commands do not multiply output in persistence and presentation.
+          ...(index === 0 ? { stdout, stderr } : {}),
           exitCode,
         },
       },

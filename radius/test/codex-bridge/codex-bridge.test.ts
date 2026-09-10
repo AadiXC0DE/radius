@@ -1406,7 +1406,7 @@ test('codex cua_repl calls use the model title and retain the selected applicati
         tool: 'js',
         status: 'inProgress',
         arguments: {
-          code: 'await cua.getState();',
+          code: 'await cua.getState ();',
           title: 'Inspect available applications',
         },
       },
