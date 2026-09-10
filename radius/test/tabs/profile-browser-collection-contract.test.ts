@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import test from 'node:test'
+import { assertCodeIncludes, sourceBlock, sourceDeclaration } from '../helpers/source-contract'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
@@ -874,10 +875,9 @@ test('Electron keeps TabLifecycleUnitSource on canonical browser and adapter tab
   assertIncludes(focusedTab, 'TabListInterface::From(focused_browser)')
   assertIncludes(focusedTab, 'active_tab ? active_tab->GetContents() : nullptr')
 
-  const tabStripChanges = sliceBetween(
+  const tabStripChanges = sourceBlock(
     source,
     'void TabLifecycleUnitSource::OnTabStripModelChanged(',
-    'void TabLifecycleUnitSource::OnTabChangedAt(',
   )
   assertIncludes(tabStripChanges, 'OnTabInserted(tab_strip_model, contents.contents,')
   assertIncludes(tabStripChanges, 'OnTabDetached(contents.contents);')
@@ -1262,15 +1262,22 @@ test('Electron keeps extension tab-util redirect and tri-source tab merge fork-o
 
   const shimScrub = sliceBetween(
     shim,
-    'bool HasPrivilegedTabInfo(',
+    'bool ShouldExposeCommittedTabInfo(',
     'tabs::Tab ExtensionTabUtil::CreateTabObject(',
   )
   assertIncludes(shimScrub, 'ShouldExposeCommittedTabInfo(scrub_tab_behavior, extension, web_contents,')
-  assertIncludes(shimScrub, 'ShouldExposePendingTabInfo(scrub_tab_behavior, extension, web_contents,')
+  assertIncludes(shimScrub, 'ShouldExposePendingTabInfo(scrub_tab_behavior, extension, info.tab_id,')
   assertIncludes(shimScrub, 'ExtensionTabUtil::kDontScrubTab')
-  assertIncludes(shimScrub, 'HasPrivilegedTabInfo(extension, web_contents, tab_id)')
+  assertCodeIncludes(sourceBlock(shim, 'bool ShouldExposeCommittedTabInfo('),
+    'electron::extension_tabs::CanAccessExtensionTabUrl(extension, tab_id, web_contents->GetLastCommittedURL())')
+  assertCodeIncludes(sourceBlock(shim, 'bool ShouldExposePendingTabInfo('),
+    'electron::extension_tabs::CanAccessExtensionTabUrl(extension, tab_id, pending_url)')
+  const urlAccess = sourceBlock(tabUtil, 'bool CanAccessExtensionTabUrl(')
+  assertCodeIncludes(urlAccess, 'if (!extension) return false;')
+  assertCodeIncludes(urlAccess, 'HasAPIPermissionForTab(tab_id, ::extensions::mojom::APIPermissionID::kTab)')
+  assertCodeIncludes(urlAccess, 'HasHostPermission(url)')
   assertIncludes(shimScrub, 'tab.fav_icon_url = favicon.url.spec();')
-  assertIncludes(shimScrub, 'tab.pending_url = pending->GetURL().spec();')
+  assertIncludes(shimScrub, 'tab.pending_url = pending->GetVirtualURL().spec();')
   assertIncludes(shimScrub, 'tab.discarded = web_contents->WasDiscarded();')
   assertIncludes(shimScrub, 'tab.frozen = info.frozen;')
 
@@ -1749,7 +1756,18 @@ test('Electron keeps Chrome bookmark UI helpers split from bookmark ownership', 
   assert.match(chromeBookmarkDialogWall, /ShowQuestionMessageBoxAsync[\s\S]*?MESSAGE_BOX_RESULT_YES/)
   assert.match(chromeBookmarkDialogWall, /ShowBookmarkAccountStorageMoveDialog[\s\S]*?std::move\(closed_callback\)\.Run\(\);/)
   assert.match(chromeBookmarkDialogWall, /ShowBookmarkAccountStorageUploadDialog[\s\S]*?std::move\(closed_callback\)\.Run\(\);/)
-  assert.match(chromeBookmarkDialogWall, /bool IsURLAllowedInIncognito[\s\S]*?return true;/)
+  const incognitoPolicy = readWorkspaceFile('electron-dev/src/chrome/browser/ui/incognito_allowed_url.cc')
+  const incognitoUrl = sourceBlock(incognitoPolicy, 'bool IsURLAllowedInIncognito(')
+  assertIncludes(incognitoUrl, 'url.scheme() == content::kViewSourceScheme')
+  assertIncludes(incognitoUrl, 'stripped_url.is_valid() && IsURLAllowedInIncognito(stripped_url)')
+  assertIncludes(incognitoUrl, 'return IsHostAllowedInIncognito(url);')
+  const incognitoHost = sourceBlock(incognitoPolicy, 'bool IsHostAllowedInIncognito(')
+  assertCodeIncludes(incognitoHost, 'if (scheme != content::kChromeUIScheme) { return true; }')
+  for (const host of ['kChromeUISettingsHost', 'kChromeUIHistoryHost', 'kChromeUIExtensionsHost']) {
+    assertIncludes(incognitoHost, `host != chrome::${host}`)
+  }
+  assertIncludes(incognitoHost, 'host != password_manager::kChromeUIPasswordManagerHost')
+  assertNotIncludes(bookmarkUiShims, 'bool IsURLAllowedInIncognito(')
   assertNotIncludes(chromeBookmarkDialogWall, 'ElectronBookmarksUI')
   assertNotIncludes(chromeBookmarkDialogWall, 'ElectronBookmarkServiceFactory')
 
@@ -2251,10 +2269,9 @@ test('Electron lets Chrome enterprise management command land on Electron manage
   const chromePagesHeader = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/chrome_pages.h',
   )
-  const managementDeclaration = sliceBetween(
+  const managementDeclaration = sourceDeclaration(
     chromePagesHeader,
-    '// Shows the enterprise management info page in a browser tab.',
-    '#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)',
+    'void ShowEnterpriseManagementPageInTabbedBrowser(',
   )
   assertIncludes(managementDeclaration, 'void ShowEnterpriseManagementPageInTabbedBrowser(')
   assertIncludes(managementDeclaration, 'BrowserWindowInterface* browser')
@@ -2385,10 +2402,9 @@ test('Electron keeps Chrome shared-tab-group activity command split from saved-g
   const upstreamChromePages = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/chrome_pages.cc',
   )
-  const upstreamSharedTabGroupActivityCommand = sliceBetween(
+  const upstreamSharedTabGroupActivityCommand = sourceBlock(
     upstreamChromePages,
     'void ShowSharedTabGroupActivity(Profile* profile)',
-    '#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)',
   )
   assertIncludes(upstreamSharedTabGroupActivityCommand, 'auto* browser = GetOrCreateBrowserForProfile(profile)')
   assertIncludes(upstreamSharedTabGroupActivityCommand, 'ShowSingletonTab(browser,')
@@ -2582,7 +2598,7 @@ test('Electron keeps Chrome shared-tab-group recent activity bubble split from s
   assertIncludes(rowActionOwner, 'tab_strip_model->ActivateTabAt(')
   assertIncludes(rowActionOwner, 'tab_groups::SavedTabGroupUtils::GetBrowserWithTabGroupId(')
   assertIncludes(rowActionOwner, 'tab_groups::SavedTabGroupUtils::OpenTabInBrowser(')
-  assertIncludes(rowActionOwner, 'TabGroupEditorBubbleView::Show(')
+  assertIncludes(rowActionOwner, 'browser->tab_strip_model()->OpenTabGroupEditor(group_id.value());')
   assertIncludes(rowActionOwner, 'collaboration::CollaborationServiceFactory::GetForProfile(')
   assertIncludes(rowActionOwner, 'CollaborationControllerDelegateDesktop')
   assertIncludes(rowActionOwner, 'service->StartShareOrManageFlow(')
@@ -2633,7 +2649,7 @@ test('Electron keeps Chrome shared-tab-group recent activity bubble split from s
   assertIncludes(recentActivityEntryPoint, 'RecentActivityBubbleCoordinator::From(browser_)')
   assertIncludes(recentActivityEntryPoint, 'browser_->tab_strip_model()->GetActiveWebContents()')
   assertIncludes(recentActivityEntryPoint, 'tab_groups::SavedTabGroupUtils::GetRecentActivity(')
-  assertIncludes(recentActivityEntryPoint, 'browser_->profile(), group_')
+  assertIncludes(recentActivityEntryPoint, 'browser_->GetProfile(), group_')
   assertNotIncludes(recentActivityEntryPoint, 'ElectronSavedTabGroupService')
 
   const linkShims = readWorkspaceFile(
@@ -2929,10 +2945,9 @@ test('Electron keeps Chrome shared-tab-group browser-window controllers split fr
   const browserWindowFeaturesSource = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_window_features.cc',
   )
-  const sharedGroupWindowStoreSetup = sliceBetween(
+  const sharedGroupWindowStoreSetup = sourceBlock(
     browserWindowFeaturesSource,
     'if (profile->IsRegularProfile() &&\n        browser->GetTabStripModel()->SupportsTabGroups() &&\n        tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile)) {',
-    'if (base::FeatureList::IsEnabled(contextual_cueing::kContextualCueingV2))',
   )
   assertIncludes(sharedGroupWindowStoreSetup, 'tab_groups::SessionServiceTabGroupSyncObserver')
   assertIncludes(sharedGroupWindowStoreSetup, 'profile, browser->GetTabStripModel(), browser->GetSessionID()')
@@ -3174,10 +3189,9 @@ test('Electron keeps Chrome data-sharing bubble flow split from saved-group owne
   const browserWindowFeaturesSource = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_window_features.cc',
   )
-  const dataSharingBubbleConstruction = sliceBetween(
+  const dataSharingBubbleConstruction = sourceDeclaration(
     browserWindowFeaturesSource,
     'data_sharing_bubble_controller_ =',
-    'content_setting_bubble_model_delegate_ =',
   )
   assertIncludes(
     dataSharingBubbleConstruction,
@@ -3352,11 +3366,11 @@ test('Electron keeps Chrome data-sharing bubble flow split from saved-group owne
   assertIncludes(delegateSource, 'controller->SetOnCloseCallback(base::BindOnce(')
   assertIncludes(delegateSource, 'controller->Show(*request_info)')
   assertIncludes(delegateSource, 'SavedTabGroupUtils::OpenSavedTabGroup(')
-  assertIncludes(delegateSource, 'browser_->window()->Activate()')
+  assertIncludes(delegateSource, 'browser_->GetWindow()->Activate()')
   assertIncludes(delegateSource, 'collaboration_service_->GetServiceStatus()')
   assertIncludes(delegateSource, 'chrome::ShowSettingsSubPage(browser_, chrome::kSyncSetupSubPage)')
   assertIncludes(delegateSource, 'signin_ui_util::ShowReauthForAccount(')
-  assertIncludes(delegateSource, 'IdentityManagerFactory::GetForProfile(browser_->profile())')
+  assertIncludes(delegateSource, 'IdentityManagerFactory::GetForProfile(browser_->GetProfile())')
   assertIncludes(delegateSource, 'chrome::ShowBrowserModal(browser_, std::move(dialog_model))')
   assertIncludes(delegateSource, 'NavigateParams params(browser_, GURL("chrome://settings/help")')
   assertNotIncludes(delegateSource, 'ElectronSavedTabGroupService')
@@ -3557,7 +3571,8 @@ test('Electron keeps Chrome saved-tab-group deletion dialog flow split from save
   assertIncludes(deletionDialogSource, 'saved_tab_groups::prefs::kTabGroupsDeletionSkipDialogOnCloseTab')
   assertIncludes(deletionDialogSource, 'NOTREACHED();')
   assertIncludes(deletionDialogSource, 'tab_strip_model_->AddObserver(this);')
-  assertIncludes(deletionDialogSource, 'chrome::ShowBrowserModal(browser_for_migration, std::move(dialog_model));')
+  assertIncludes(deletionDialogSource, 'chrome::ShowBrowserModal(browser, std::move(dialog_model));')
+  assertCodeIncludes(deletionDialogSource, 'if (weak_ptr) { weak_ptr->widget_ = widget; }')
   assertIncludes(deletionDialogSource, 'if (!CanShowDialog()) {')
   assertIncludes(deletionDialogSource, 'IsDialogSkippedByUserSettings(GetProfile(), metadata.type)')
   assertIncludes(deletionDialogSource, 'DeletionDialogTiming::Synchronous')
@@ -3569,8 +3584,8 @@ test('Electron keeps Chrome saved-tab-group deletion dialog flow split from save
   assertIncludes(deletionDialogSource, 'DeletionDialogTiming::Asynchronous')
   assertIncludes(deletionDialogSource, '.SetId(kDeletionDialogCancelButtonId)')
   assertIncludes(deletionDialogSource, '.SetId(kDeletionDialogOkButtonId)')
-  assertIncludes(deletionDialogSource, '.SetCloseActionCallback(base::BindOnce(')
-  assertIncludes(deletionDialogSource, '.SetDialogDestroyingCallback(base::BindOnce(')
+  assertCodeIncludes(deletionDialogSource, '.SetCloseActionCallback(base::BindOnce(')
+  assertCodeIncludes(deletionDialogSource, '.SetDialogDestroyingCallback(base::BindOnce(')
   assertIncludes(deletionDialogSource, 'if (IsDialogSkippable(metadata.type)) {')
   assertIncludes(deletionDialogSource, 'dialog_builder.AddCheckbox(')
   assertNotIncludes(deletionDialogSource, 'ElectronSavedTabGroupService')
@@ -3769,7 +3784,8 @@ test('Electron keeps Chrome browser tabstrip group UI on canonical tabstrip owne
     'void BrowserTabStripController::CloseTab(',
   )
   assertIncludes(onCloseTab, 'web_app::IsTabClosable(model_, model_index)')
-  assertIncludes(onCloseTab, 'browser_view_->browser()->MaybeWarnBeforeClosing')
+  assertIncludes(onCloseTab, 'UnloadController::From(browser_view_->browser())')
+  assertIncludes(onCloseTab, '->MaybeWarnBeforeClosing(base::BindOnce(')
   assertIncludes(onCloseTab, 'model_->GetGroupsDestroyedFromRemovingIndices({model_index})')
   assertIncludes(onCloseTab, 'if (groups_to_delete.empty())')
   assertIncludes(onCloseTab, 'base::BindOnce(&DialogTimingToSource, std::move(callback), source)')
@@ -3888,7 +3904,7 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   )
   assertIncludes(tabGroupEditorHeader, 'class TabGroupEditorBubbleView : public views::BubbleDialogDelegateView,')
   assertIncludes(tabGroupEditorHeader, 'public TabStripModelObserver')
-  assertIncludes(tabGroupEditorHeader, 'static views::Widget* Show(Browser* browser,')
+  assertCodeIncludes(tabGroupEditorHeader, 'static std::unique_ptr<views::Widget> Show(Browser* browser,')
   assertIncludes(tabGroupEditorHeader, 'void OnTabGroupChanged(const TabGroupChange& change) override;')
   assertIncludes(tabGroupEditorHeader, 'bool CanSaveGroups() const;')
   assertIncludes(tabGroupEditorHeader, 'bool CanShareGroups() const;')
@@ -3899,7 +3915,8 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(tabGroupEditorHeader, 'void UngroupPressed();')
   assertIncludes(tabGroupEditorHeader, 'void ShareOrManagePressed();')
   assertIncludes(tabGroupEditorHeader, 'void CloseGroupPressed();')
-  assertIncludes(tabGroupEditorHeader, 'void ConvertToBookmarkPressed();')
+  // The Chrome-only conversion action was explicitly retired in the migration review.
+  assertNotIncludes(tabGroupEditorHeader, 'void ConvertToBookmarkPressed();')
   assertIncludes(tabGroupEditorHeader, 'void DeleteGroupPressed();')
   assertIncludes(tabGroupEditorHeader, 'void LeaveGroupPressed();')
   assertIncludes(tabGroupEditorHeader, 'void MoveGroupToNewWindowPressed();')
@@ -3908,8 +3925,9 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(tabGroupEditorHeader, 'void RecentActivityPressed();')
   assertIncludes(tabGroupEditorHeader, 'bool CanMoveGroupToNewWindow();')
   assertIncludes(tabGroupEditorHeader, 'void DeleteGroupFromTabstrip();')
-  assertIncludes(tabGroupEditorHeader, 'static void Ungroup(const Browser* browser, tab_groups::TabGroupId group);')
-  assertIncludes(tabGroupEditorHeader, 'const raw_ptr<Browser> browser_;')
+  assertIncludes(tabGroupEditorHeader, 'static void Ungroup(Browser* browser, tab_groups::TabGroupId group);')
+  assertIncludes(tabGroupEditorHeader, 'raw_ptr<Browser> browser_;')
+  assertIncludes(tabGroupEditorHeader, 'base::CallbackListSubscription browser_close_subscription_;')
   assertIncludes(tabGroupEditorHeader, 'const tab_groups::TabGroupId group_;')
   assertIncludes(tabGroupEditorHeader, 'raw_ptr<TitleField> title_field_ = nullptr;')
   assertIncludes(tabGroupEditorHeader, 'TAB_GROUP_HEADER_CXMENU_NEW_TAB_IN_GROUP = 2')
@@ -3930,7 +3948,6 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(editorIncludes, '#include "chrome/browser/collaboration/collaboration_service_factory.h"')
   assertIncludes(editorIncludes, '#include "chrome/browser/data_sharing/data_sharing_service_factory.h"')
   assertIncludes(editorIncludes, '#include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"')
-  assertIncludes(editorIncludes, '#include "chrome/browser/ui/bookmarks/bookmark_utils_desktop.h"')
   assertIncludes(editorIncludes, '#include "chrome/browser/ui/browser_tabstrip.h"')
   assertIncludes(editorIncludes, '#include "chrome/browser/ui/chrome_pages.h"')
   assertIncludes(editorIncludes, '#include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"')
@@ -3943,15 +3960,14 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(editorIncludes, '#include "chrome/browser/ui/views/tabs/groups/recent_activity_bubble_dialog_view.h"')
   assertNotIncludes(editorIncludes, 'ElectronSavedTabGroupService')
 
-  const showAndConstruction = sliceBetween(
-    tabGroupEditorSource,
-    'views::Widget* TabGroupEditorBubbleView::Show(',
-    'TabGroupEditorBubbleView::~TabGroupEditorBubbleView() = default;',
-  )
+  const showAndConstruction = [
+    sourceBlock(tabGroupEditorSource, 'std::unique_ptr<views::Widget> TabGroupEditorBubbleView::Show('),
+    sourceBlock(tabGroupEditorSource, 'TabGroupEditorBubbleView::TabGroupEditorBubbleView('),
+  ].join('\n')
   assertIncludes(showAndConstruction, 'BrowserUserEducationInterface::From(browser)->NotifyAdditionalConditionEvent(')
   assertIncludes(showAndConstruction, '"tab_group_editor_shown"')
   assertIncludes(showAndConstruction, 'new TabGroupEditorBubbleView(browser, group, anchor_view, anchor_rect,')
-  assertIncludes(showAndConstruction, 'BubbleDialogDelegateView::CreateBubble(tab_group_editor_bubble_view)')
+  assertIncludes(showAndConstruction, 'BubbleDialogDelegate::CreateBubble(tab_group_editor_bubble_view)')
   assertIncludes(showAndConstruction, 'widget->Show();')
   assertIncludes(showAndConstruction, 'DCHECK(browser_->tab_strip_model()->SupportsTabGroups());')
   assertIncludes(showAndConstruction, 'SetCloseCallback(base::BindOnce(&TabGroupEditorBubbleView::OnBubbleClose,')
@@ -3983,7 +3999,7 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
     'void TabGroupEditorBubbleView::RebuildMenuContents()',
   )
   assertIncludes(savedAndSharedGates, 'tab_groups::TabGroupSyncServiceFactory::GetForProfile(')
-  assertIncludes(savedAndSharedGates, 'return browser_->profile()->IsRegularProfile() &&')
+  assertIncludes(savedAndSharedGates, 'return browser_->GetProfile()->IsRegularProfile() &&')
   assertIncludes(
     savedAndSharedGates,
     'return tab_groups::SavedTabGroupUtils::SupportsSharedTabGroups() &&\n         CanSaveGroups();',
@@ -4012,7 +4028,7 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(menuContentsOwner, 'if (IsAllowedToCreateSharedGroup())')
   assertIncludes(menuContentsOwner, 'AddChildView(BuildShareGroupButton())')
   assertIncludes(menuContentsOwner, 'AddChildView(BuildRecentActivityButton())')
-  assertIncludes(menuContentsOwner, 'AddChildView(BuildConvertToBookmarkButton())')
+  assertNotIncludes(menuContentsOwner, 'AddChildView(BuildConvertToBookmarkButton())')
   assertIncludes(menuContentsOwner, 'AddChildView(BuildDeleteGroupButton())')
   assertIncludes(menuContentsOwner, 'AddChildView(BuildLeaveGroupButton())')
   assertIncludes(menuContentsOwner, 'button->SetVisible(CanShareGroups() && !IsGroupShared());')
@@ -4030,7 +4046,7 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::NewTabInGroupPressed')
   assertIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::UngroupPressed')
   assertIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::CloseGroupPressed')
-  assertIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::ConvertToBookmarkPressed')
+  assertNotIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::ConvertToBookmarkPressed')
   assertIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::DeleteGroupPressed')
   assertIncludes(buttonBuilders, 'base::BindRepeating(&TabGroupEditorBubbleView::LeaveGroupPressed')
   assertIncludes(buttonBuilders, '&TabGroupEditorBubbleView::MoveGroupToNewWindowPressed')
@@ -4053,9 +4069,7 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   assertIncludes(commandHandlers, 'std::make_unique<CollaborationControllerDelegateDesktop>(browser_)')
   assertIncludes(commandHandlers, 'service->StartShareOrManageFlow(')
   assertIncludes(commandHandlers, 'DeleteGroupFromTabstrip();')
-  assertIncludes(commandHandlers, 'bookmarks::ShowBookmarkTabGroupDialog(')
-  assertIncludes(commandHandlers, 'tab_group_service->RemoveGroup(saved_group->saved_guid());')
-  assertIncludes(commandHandlers, 'tab_groups::SavedTabGroupUtils::RemoveGroupFromTabstrip(')
+  assertNotIncludes(commandHandlers, 'bookmarks::ShowBookmarkTabGroupDialog(')
   assertIncludes(commandHandlers, 'tab_groups::SavedTabGroupUtils::DeleteSavedGroup(browser_,')
   assertIncludes(commandHandlers, 'tab_groups::SavedTabGroupUtils::LeaveSharedGroup(browser_,')
   assertIncludes(commandHandlers, 'browser_->tab_strip_model()->delegate()->MoveGroupToNewWindow(group_);')
@@ -4174,14 +4188,14 @@ test('Electron keeps Chrome saved-tab-group everything menu split from local sav
     'TabStripComboButton::~TabStripComboButton()',
   )
   assertIncludes(comboConstructor, 'SetProperty(views::kElementIdentifierKey, kTabStripComboButtonElementId);')
-  assertIncludes(comboConstructor, 'projects_panel::IsProjectsPanelVisibleForProfile(')
+  assertIncludes(comboConstructor, 'organizer_panel::IsOrganizerPanelVisibleForProfile(')
   assertIncludes(comboConstructor, 'tab_groups::SavedTabGroupUtils::IsEnabledForProfile(')
   assertIncludes(comboConstructor, 'CreateFlatEdgeButtonFor(kActionTabGroupsMenu,')
   assertIncludes(comboConstructor, 'kSavedTabGroupButtonElementId')
   assertIncludes(comboConstructor, 'std::make_unique<views::MenuButtonController>(')
   assertIncludes(comboConstructor, '&TabStripComboButton::ShowEverythingMenu')
   assertIncludes(comboConstructor, 'prefs::kTabSearchPinnedToTabstrip')
-  assertIncludes(comboConstructor, 'prefs::kProjectsPanelPinnedToTabstrip')
+  assertIncludes(comboConstructor, 'prefs::kOrganizerPanelPinnedToTabstrip')
   assertIncludes(comboConstructor, 'prefs::kEverythingMenuPinnedToTabstrip')
   assertIncludes(comboConstructor, 'UpdateButtonsVisibility();')
   assertNotIncludes(comboConstructor, 'ElectronSavedTabGroupService')
@@ -4189,7 +4203,7 @@ test('Electron keeps Chrome saved-tab-group everything menu split from local sav
   const comboEverythingMenu = sliceBetween(
     comboButtonSource,
     'void TabStripComboButton::ShowEverythingMenu()',
-    'void TabStripComboButton::OnProjectsPanelButtonPressed()',
+    'void TabStripComboButton::OnOrganizerPanelButtonPressed()',
   )
   assertIncludes(comboEverythingMenu, 'TabGroups_SavedTabGroups_EverythingButtonPressed_Vertical')
   assertIncludes(comboEverythingMenu, 'TabGroups_SavedTabGroups_EverythingButtonPressed_Horizontal')
@@ -4326,11 +4340,11 @@ test('Electron keeps Chrome saved-tab-group everything menu split from local sav
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::OPEN_IN_BROWSER')
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::OPEN_OR_MOVE_TO_NEW_WINDOW')
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::PIN_OR_UNPIN_GROUP')
-  assertIncludes(tabsMenuBuild, 'SavedTabGroupUtils::IsOwnerOfSharedTabGroup(browser_->profile(),')
+  assertCodeIncludes(tabsMenuBuild, 'SavedTabGroupUtils::IsOwnerOfSharedTabGroup(browser_->GetProfile(),')
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::DELETE_GROUP')
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::LEAVE_GROUP')
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::CONVERT_TO_BOOKMARK')
-  assertIncludes(tabsMenuBuild, 'FaviconServiceFactory::GetForProfile(browser_->profile(),')
+  assertCodeIncludes(tabsMenuBuild, 'FaviconServiceFactory::GetForProfile(browser_->GetProfile(),')
   assertIncludes(tabsMenuBuild, 'TabGroupMenuAction::Type::OPEN_URL')
   assertIncludes(tabsMenuBuild, 'SavedTabGroupUtils::GetBrowserWithTabGroupId(')
   assertIncludes(tabsMenuBuild, 'browser_with_local_group_id->tab_strip_model()')
@@ -4578,7 +4592,7 @@ test('Electron keeps Chrome tab group header view layer on canonical tabstrip ow
   )
   assertIncludes(iconAndA11y, 'features::IsRoundedIconsEnabled() ? kGroupCustomIcon')
   assertIncludes(iconAndA11y, ': kPeopleGroupOldIcon')
-  assertIncludes(iconAndA11y, 'features::IsRoundedIconsEnabled() ? kSyncIcon')
+  assertIncludes(iconAndA11y, 'features::IsRoundedIconsEnabled() ? vector_icons::kSyncIcon')
   assertIncludes(iconAndA11y, 'attention_indicator_->SetVisible(should_show_attention_indicator);')
   assertIncludes(iconAndA11y, 'kDefaultTouchFaviconMaskCustomIcon')
   assertIncludes(iconAndA11y, 'IDS_TAB_GROUPS_NAMED_GROUP_TOOLTIP')
@@ -4841,7 +4855,7 @@ test('Electron keeps Chrome tab drag controller on canonical tabstrip owners', (
   )
   assertIncludes(savedGroupPauseResume, 'drag_data_.group_header_drag_data_.has_value()')
   assertIncludes(savedGroupPauseResume, 'BrowserView::GetBrowserViewForNativeWindow(')
-  assertIncludes(savedGroupPauseResume, 'tab_groups::TabGroupSyncServiceFactory::GetForProfile(browser->profile())')
+  assertCodeIncludes(savedGroupPauseResume, 'tab_groups::TabGroupSyncServiceFactory::GetForProfile(browser->GetProfile())')
   assertIncludes(savedGroupPauseResume, 'tab_group_service->GetGroup(')
   assertIncludes(savedGroupPauseResume, 'observation_pauser_ = tab_group_service->CreateScopedLocalObserverPauser();')
   assertIncludes(savedGroupPauseResume, 'void TabDragController::MaybeResumeTrackingSavedTabGroup()')
@@ -5006,9 +5020,9 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
   assertIncludes(tabStripDelegates, 'return drag_context_->EndDrag(reason);')
 
   const verticalDragHandlerHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_drag_handler.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_drag_handler.h',
   )
-  assertIncludes(verticalDragHandlerHeader, 'class VerticalTabDragHandlerImpl : public VerticalTabDragHandler,')
+  assertIncludes(verticalDragHandlerHeader, 'class TabDragHandlerImpl : public TabDragHandler,')
   assertIncludes(verticalDragHandlerHeader, 'public TabDragContext')
   assertIncludes(verticalDragHandlerHeader, 'void InitializeDrag(TabCollectionNode& node,')
   assertIncludes(verticalDragHandlerHeader, 'TabDragContext* GetDragContext() override;')
@@ -5020,12 +5034,12 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
   assertIncludes(verticalDragHandlerHeader, 'std::map<raw_ptr<const TabCollectionNode>, raw_ptr<TabSlotView>> slot_views_;')
 
   const verticalDragHandlerSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_drag_handler.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc',
   )
   const verticalInitialize = sliceBetween(
     verticalDragHandlerSource,
-    'void VerticalTabDragHandlerImpl::InitializeDrag(',
-    'VerticalTabDragHandlerImpl::DragInitData::DragInitData()',
+    'void TabDragHandlerImpl::InitializeDrag(',
+    'TabDragHandlerImpl::DragInitData::DragInitData()',
   )
   assertIncludes(verticalInitialize, 'ResetDragState();')
   assertIncludes(verticalInitialize, 'drag_controller_ = std::make_unique<TabDragController>();')
@@ -5036,8 +5050,8 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
 
   const verticalRuntime = sliceBetween(
     verticalDragHandlerSource,
-    'bool VerticalTabDragHandlerImpl::ContinueDrag(',
-    'void VerticalTabDragHandlerImpl::HandleDraggedTabsIntoNode(',
+    'bool TabDragHandlerImpl::ContinueDrag(',
+    'void TabDragHandlerImpl::HandleDraggedTabsIntoNode(',
   )
   assertIncludes(verticalRuntime, 'drag_controller_->Drag(screen_location)')
   assertIncludes(verticalRuntime, 'ResetDragState();')
@@ -5047,8 +5061,8 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
 
   const verticalContext = sliceBetween(
     verticalDragHandlerSource,
-    'TabDragContext* VerticalTabDragHandlerImpl::GetDragContext()',
-    'TabCollectionNode* VerticalTabDragHandlerImpl::GetNodeForContents(',
+    'TabDragContext* TabDragHandlerImpl::GetDragContext()',
+    'TabCollectionNode* TabDragHandlerImpl::GetNodeForContents(',
   )
   assertIncludes(verticalContext, 'return this;')
   assertIncludes(verticalContext, 'return browser_view->tab_strip_view()->GetDragContext();')
@@ -5063,21 +5077,21 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
   assertNotIncludes(verticalContext, 'ElectronSavedTabGroupService')
 
   const verticalDraggedTabsHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_dragged_tabs_container.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h',
   )
-  assertIncludes(verticalDraggedTabsHeader, 'class VerticalDraggedTabsContainer : public TabDragTarget,')
+  assertIncludes(verticalDraggedTabsHeader, 'class DraggedTabsContainer : public TabDragTarget,')
   assertIncludes(verticalDraggedTabsHeader, 'TabDragContext* OnTabDragUpdated(TabDragTarget::DragController& controller,')
   assertIncludes(verticalDraggedTabsHeader, 'void OnTabDragEntered() final {}')
   assertIncludes(verticalDraggedTabsHeader, 'bool CanDropTab() final;')
   assertIncludes(verticalDraggedTabsHeader, 'void HandleTabDrop(TabDragTarget::DragController& controller) final {}')
 
   const verticalDraggedTabsSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_dragged_tabs_container.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc',
   )
   const verticalTargetUpdate = sliceBetween(
     verticalDraggedTabsSource,
-    'TabDragContext* VerticalDraggedTabsContainer::OnTabDragUpdated(',
-    'void VerticalDraggedTabsContainer::ApplyUpdatesForDragPositionChange()',
+    'TabDragContext* DraggedTabsContainer::OnTabDragUpdated(',
+    'void DraggedTabsContainer::ApplyUpdatesForDragPositionChange()',
   )
   assertIncludes(verticalTargetUpdate, 'last_drag_point_in_screen_ = point_in_screen;')
   assertIncludes(verticalTargetUpdate, 'drag_controller.GetAttachedContext() !=')
@@ -5087,18 +5101,18 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
 
   const verticalTargetLifecycle = sliceBetween(
     verticalDraggedTabsSource,
-    'void VerticalDraggedTabsContainer::OnTabDragExited(',
+    'void DraggedTabsContainer::OnTabDragExited(',
     'base::CallbackListSubscription',
   )
   assertIncludes(verticalTargetLifecycle, 'ResetDragState();')
-  assertIncludes(verticalTargetLifecycle, 'scroll_handler_.StopScrolling();')
+  assertIncludes(verticalTargetLifecycle, 'scroll_handler_.StopScrolling(*scroll_view);')
   assertIncludes(verticalTargetLifecycle, 'return true;')
   assertIncludes(verticalTargetLifecycle, 'GetDragHandler().HandleDraggedTabsIntoNode(*collection_node_);')
 
   const verticalTargetState = sliceBetween(
     verticalDraggedTabsSource,
-    'void VerticalDraggedTabsContainer::InitializeDragState(',
-    'void VerticalDraggedTabsContainer::InitializeDragStartAnimation(',
+    'void DraggedTabsContainer::InitializeDragState(',
+    'void DraggedTabsContainer::InitializeDragStartAnimation(',
   )
   assertIncludes(verticalTargetState, 'const auto& session_data = controller.GetSessionData();')
   assertIncludes(verticalTargetState, 'BuildDragLayout(session_data);')
@@ -5118,8 +5132,8 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
   assert.match(tabGroupSyncFactoryWall, /TabGroupSyncServiceFactory::GetForProfile\(Profile\*\)[\s\S]*?return nullptr;/)
   assertNotIncludes(tabGroupSyncFactoryWall, 'TabDragContext')
   assertNotIncludes(tabGroupSyncFactoryWall, 'TabDragTarget')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalTabDragHandler')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalDraggedTabsContainer')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'TabDragHandler')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'DraggedTabsContainer')
   assertNotIncludes(tabGroupSyncFactoryWall, 'TabDragContextImpl')
   assertNotIncludes(tabGroupSyncFactoryWall, 'TabDragPositioningDelegate')
   assertNotIncludes(tabGroupSyncFactoryWall, 'OwnDragController')
@@ -5133,8 +5147,8 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
   assertIncludes(savedTabGroupService, 'tab_list->SetTabGroupVisualData(')
   assertNotIncludes(savedTabGroupService, 'TabDragContext')
   assertNotIncludes(savedTabGroupService, 'TabDragTarget')
-  assertNotIncludes(savedTabGroupService, 'VerticalTabDragHandler')
-  assertNotIncludes(savedTabGroupService, 'VerticalDraggedTabsContainer')
+  assertNotIncludes(savedTabGroupService, 'TabDragHandler')
+  assertNotIncludes(savedTabGroupService, 'DraggedTabsContainer')
   assertNotIncludes(savedTabGroupService, 'TabDragContextImpl')
   assertNotIncludes(savedTabGroupService, 'TabDragPositioningDelegate')
   assertNotIncludes(savedTabGroupService, 'OwnDragController')
@@ -5152,8 +5166,8 @@ test('Electron keeps Chrome tab drag contexts and targets on canonical tabstrip 
   assertIncludes(savedGroupSessionApi, 'service->OpenGroup(sync_id, browser_window)')
   assertNotIncludes(savedGroupSessionApi, 'TabDragContext')
   assertNotIncludes(savedGroupSessionApi, 'TabDragTarget')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalTabDragHandler')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalDraggedTabsContainer')
+  assertNotIncludes(savedGroupSessionApi, 'TabDragHandler')
+  assertNotIncludes(savedGroupSessionApi, 'DraggedTabsContainer')
   assertNotIncludes(savedGroupSessionApi, 'TabDragContextImpl')
   assertNotIncludes(savedGroupSessionApi, 'TabDragPositioningDelegate')
   assertNotIncludes(savedGroupSessionApi, 'OwnDragController')
@@ -5379,17 +5393,17 @@ test('Electron keeps Chrome tab hover cards on canonical tabstrip owners', () =>
   assertIncludes(tabGroupHeaderSource, 'SetHoverCardDataFrom(tab_group_data);')
 
   const verticalTabStripView = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_strip_view.cc',
   )
-  const verticalHoverDismissal = sliceBetween(
+  const verticalHoverDismissal = sourceBlock(
     verticalTabStripView,
-    'void VerticalTabStripView::OnMouseExited(',
-    'void VerticalTabStripView::OnWidgetVisibilityChanged(',
+    'void TabStripView::OnMouseExited(',
   )
   assertIncludes(verticalHoverDismissal, 'collection_node_->GetController()->GetHoverCardController()')
   assertIncludes(verticalHoverDismissal, 'TabSlotController::HoverCardUpdateType::kHover')
-  assertIncludes(verticalHoverDismissal, 'TabSlotController::HoverCardUpdateType::kEvent')
-  assertIncludes(verticalTabStripView, 'void VerticalTabStripView::HideHoverCardOnScroll()')
+  assertIncludes(sourceBlock(verticalTabStripView, 'void TabStripView::OnWidgetActivationChanged('),
+    'TabSlotController::HoverCardUpdateType::kEvent')
+  assertIncludes(verticalTabStripView, 'void TabStripView::HideHoverCardOnScroll()')
   assertIncludes(verticalTabStripView, 'TabSlotController::HoverCardUpdateType::kAnimating')
 
   const bookmarkBridgeFactories = readWorkspaceFile(
@@ -5442,11 +5456,11 @@ test('Electron keeps Chrome tabstrip action and new-tab controls on canonical ta
   assertIncludes(actionContainerHeader, 'class TabStripActionContainer : public views::View,')
   assertIncludes(actionContainerHeader, 'public views::AnimationDelegateViews')
   assertIncludes(actionContainerHeader, 'public views::MouseWatcherListener')
-  assertIncludes(actionContainerHeader, 'public glic::GlicNudgeDelegate')
-  assertIncludes(actionContainerHeader, 'public glic::GlicActorNudgeDelegate')
-  assertIncludes(actionContainerHeader, 'public glic::GlicButtonControllerDelegate')
-  assertIncludes(actionContainerHeader, 'BrowserWindowInterface* browser_window_interface,')
-  assertIncludes(actionContainerHeader, 'glic::GlicNudgeController* glic_nudge_controller')
+  assertIncludes(actionContainerHeader, 'public glic::GlicSplitButtonDelegate')
+  assertIncludes(actionContainerHeader, 'void OnTriggerGlicNudgeUI(glic::NudgeParams params) override;')
+  assertIncludes(actionContainerHeader, 'void TriggerGlicActorNudge(const std::u16string& nudge_text) override;')
+  assertIncludes(actionContainerHeader, 'void SetGlicShowState(bool show) override;')
+  assertCodeIncludes(actionContainerHeader, 'explicit TabStripActionContainer(BrowserWindowInterface* browser_window_interface);')
   assertIncludes(actionContainerHeader, 'void DidBecomeActive(BrowserWindowInterface* browser);')
   assertIncludes(actionContainerHeader, 'void DidBecomeInactive(BrowserWindowInterface* browser);')
   assertIncludes(actionContainerHeader, 'std::unique_ptr<glic::TabStripGlicButton> CreateGlicButton();')
@@ -5465,7 +5479,10 @@ test('Electron keeps Chrome tabstrip action and new-tab controls on canonical ta
   )
   assertIncludes(actionContainerConstruction, 'SetProperty(views::kElementIdentifierKey, kTabStripActionContainerElementId);')
   assertIncludes(actionContainerConstruction, 'std::make_unique<views::MouseWatcher>')
-  assertIncludes(actionContainerConstruction, 'glic_nudge_controller_->SetTabStripDelegate(this);')
+  assertIncludes(actionContainerConstruction, 'glic::GlicSplitButtonController::From(browser_window_interface)')
+  assertIncludes(actionContainerConstruction, 'glic_split_button_controller_->SetHorizontalTabsDelegate(this);')
+  assertIncludes(sourceBlock(actionContainerSource, 'TabStripActionContainer::~TabStripActionContainer()'),
+    'glic_split_button_controller_->SetHorizontalTabsDelegate(nullptr);')
   assertIncludes(actionContainerConstruction, 'glic::GlicEnabling::IsProfileEligible(')
   assertIncludes(actionContainerConstruction, 'browser_window_interface_->GetProfile()')
   assertIncludes(actionContainerConstruction, 'features::kGlicActorUi')
@@ -5498,10 +5515,11 @@ test('Electron keeps Chrome tabstrip action and new-tab controls on canonical ta
   assertIncludes(glicClickOwner, 'browser_window_interface_->GetProfile()')
   assertIncludes(glicClickOwner, 'glic_service->IsPanelShowingForBrowser(*browser_window_interface_)')
   assertIncludes(glicClickOwner, 'TabListInterface::From(browser_window_interface_)->GetActiveTab()')
-  assertIncludes(glicClickOwner, 'glic::GlicInvokeOptions options(glic::Target(active_tab), source);')
+  assertIncludes(glicClickOwner, 'glic::GlicInvokeOptions options(glic::Target(*active_tab), source);')
   assertIncludes(glicClickOwner, 'glic_service->Invoke(std::move(options));')
   assertIncludes(glicClickOwner, 'glic_service->ToggleUI(browser_window_interface_,')
-  assertIncludes(glicClickOwner, 'glic_nudge_controller_->OnNudgeActivity(')
+  assertIncludes(glicClickOwner, 'glic_split_button_controller_->nudge_controller()')
+  assertIncludes(glicClickOwner, 'nudge_controller->OnNudgeActivity(')
   assertNotIncludes(glicClickOwner, 'ElectronSavedTabGroupService')
 
   const nudgeModalOwner = sliceBetween(
@@ -5524,21 +5542,18 @@ test('Electron keeps Chrome tabstrip action and new-tab controls on canonical ta
   assertIncludes(controlButtonHeader, 'TabStripControlButton(BrowserWindowInterface* browser_window_interface,')
   assertIncludes(controlButtonHeader, 'raw_ptr<BrowserWindowInterface> browser_window_interface_;')
 
-  const tabSearchHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/tab_search_button.h',
-  )
-  assertIncludes(tabSearchHeader, 'class TabSearchButton : public TabStripControlButton')
-  assertIncludes(tabSearchHeader, 'TabSearchButton(BrowserWindowInterface* browser_window_interface,')
-  assertIncludes(tabSearchHeader, 'void NotifyClick(const ui::Event& event) final;')
-
   const tabSearchSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/tab_search_button.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.cc',
   )
-  assertIncludes(tabSearchSource, 'SetProperty(views::kElementIdentifierKey, kTabSearchButtonElementId);')
-  assertIncludes(tabSearchSource, 'SetTooltipText(l10n_util::GetStringUTF16(IDS_TOOLTIP_TAB_SEARCH));')
-  assertIncludes(tabSearchSource, 'TabStripControlButton::NotifyClick(event);')
-  assertIncludes(tabSearchSource, 'static_cast<views::MenuButtonController*>(button_controller())')
-  assertIncludes(tabSearchSource, '->Activate(&event);')
+  assertIncludes(tabSearchSource, 'CreateFlatEdgeButtonFor(kActionTabSearch, kTabSearchButtonElementId)')
+  const tabSearchActionBinding = sourceBlock(tabSearchSource, 'TabStripComboButton::CreateFlatEdgeButtonFor(')
+  assertIncludes(tabSearchActionBinding, 'std::make_unique<TabStripFlatEdgeButton>()')
+  assertCodeIncludes(tabSearchActionBinding, 'if (!browser_ || !browser_->GetActions()) { return button; }')
+  assertIncludes(tabSearchActionBinding, 'action_id, browser_->GetActions()->root_action_item()')
+  assertCodeIncludes(tabSearchActionBinding, 'action_view_controller_->CreateActionViewRelationship(button.get(), action_item->GetAsWeakPtr());')
+  assertIncludes(tabSearchActionBinding, 'SetProperty(views::kElementIdentifierKey, element_id)')
+  const tabSearchAction = readWorkspaceFile('electron-dev/src/chrome/browser/ui/browser_actions.cc')
+  assertCodeIncludes(tabSearchAction, 'chrome::ShowTabSearch(bwi); }, bwi), kActionTabSearch, IDS_TAB_SEARCH_MENU, IDS_TAB_SEARCH_MENU,')
   assertNotIncludes(tabSearchSource, 'ElectronSavedTabGroupService')
 
   const newTabButtonHeader = readWorkspaceFile(
@@ -5561,7 +5576,7 @@ test('Electron keeps Chrome tabstrip action and new-tab controls on canonical ta
     'void NewTabButton::ShowContextMenuForViewImpl(',
     'void NewTabButton::UpdateBackground()',
   )
-  assertIncludes(newTabContextMenu, 'features::IsTabGroupMenuMoreEntryPointsEnabled()')
+  assertIncludes(newTabContextMenu, 'base::FeatureList::IsEnabled(features::kNewTabButtonContextMenu)')
   assertIncludes(newTabContextMenu, 'context_menu_model_ = std::make_unique<NewTabButtonMenuModel>(browser_);')
   assertIncludes(newTabContextMenu, 'views::MenuRunner::HAS_MNEMONICS | views::MenuRunner::CONTEXT_MENU')
   assertIncludes(newTabContextMenu, 'context_menu_runner_->RunMenuAt(')
@@ -5600,7 +5615,8 @@ test('Electron keeps Chrome tabstrip action and new-tab controls on canonical ta
   assertIncludes(newTabButtonSource, 'AddItemWithStringId(IDC_NEW_SPLIT_TAB, IDS_TAB_CXMENU_NEW_SPLIT_WITH_CURRENT);')
   assertIncludes(newTabButtonSource, 'kNewSplitView')
   assertIncludes(newTabButtonSource, 'TabStripModel* tab_strip_model = browser_->GetTabStripModel();')
-  assertIncludes(newTabButtonSource, '!tab_strip_model->IsActiveTabSplit()')
+  assertIncludes(newTabButtonSource, 'active_tab && active_tab->IsSplit()')
+  assertCodeIncludes(newTabButtonSource, 'SetEnabledAt(GetIndexOfCommandId(IDC_NEW_SPLIT_TAB).value(), !is_active_tab_split);')
   assertNotIncludes(newTabButtonSource, 'ElectronSavedTabGroupService')
 
   const bookmarkBridgeFactories = readWorkspaceFile(
@@ -6454,12 +6470,12 @@ test('Electron keeps Chrome tab slot views on canonical tabstrip owners', () => 
 
 test('Electron keeps Chrome vertical tab collections on canonical tabstrip owners', () => {
   const verticalControllerHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_controller.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h',
   )
-  assertIncludes(verticalControllerHeader, 'class VerticalTabStripController : public TabContextMenuController::Delegate')
-  assertIncludes(verticalControllerHeader, 'VerticalTabStripController(TabStripModel* model,')
+  assertIncludes(verticalControllerHeader, 'class TabStripCollectionController : public TabContextMenuController::Delegate')
+  assertIncludes(verticalControllerHeader, 'TabStripCollectionController(TabStripModel* model,')
   assertIncludes(verticalControllerHeader, 'BrowserView* browser_view,')
-  assertIncludes(verticalControllerHeader, 'VerticalTabDragHandler& drag_handler,')
+  assertIncludes(verticalControllerHeader, 'TabDragHandler& drag_handler,')
   assertIncludes(verticalControllerHeader, 'TabHoverCardController* hover_card_controller,')
   assertIncludes(verticalControllerHeader, 'void ShowContextMenuForNode(TabCollectionNode* collection_node,')
   assertIncludes(verticalControllerHeader, 'void ShiftTabNext(const tabs::TabInterface* tab_interface);')
@@ -6468,21 +6484,21 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertIncludes(verticalControllerHeader, 'void ToggleTabGroupCollapsedState(const TabGroup* group,')
   assertIncludes(verticalControllerHeader, 'tab_groups::TabGroupSyncService* GetTabGroupSyncService();')
   assertIncludes(verticalControllerHeader, 'tabs::VerticalTabStripStateController* GetStateController();')
-  assertIncludes(verticalControllerHeader, 'VerticalTabDragHandler& GetDragHandler()')
+  assertIncludes(verticalControllerHeader, 'TabDragHandler& GetDragHandler()')
   assertIncludes(verticalControllerHeader, 'TabHoverCardController* GetHoverCardController()')
   assertIncludes(verticalControllerHeader, 'raw_ptr<TabStripModel> model_;')
   assertIncludes(verticalControllerHeader, 'raw_ptr<BrowserView> browser_view_;')
-  assertIncludes(verticalControllerHeader, 'const raw_ref<VerticalTabDragHandler> drag_handler_;')
+  assertIncludes(verticalControllerHeader, 'const raw_ref<TabDragHandler> drag_handler_;')
   assertIncludes(verticalControllerHeader, 'raw_ptr<TabHoverCardController> hover_card_controller_;')
   assertNotIncludes(verticalControllerHeader, 'ElectronSavedTabGroupService')
 
   const verticalControllerSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_controller.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc',
   )
   const verticalContextMenuFlow = sliceBetween(
     verticalControllerSource,
-    'void VerticalTabStripController::ShowContextMenuForNode(',
-    'void VerticalTabStripController::ShiftTabNext(',
+    'void TabStripCollectionController::ShowContextMenuForNode(',
+    'void TabStripCollectionController::ShiftTabNext(',
   )
   assertIncludes(verticalContextMenuFlow, 'collection_node->GetNodeData()')
   assertIncludes(verticalContextMenuFlow, 'std::holds_alternative<const tabs::TabInterface*>(node_data)')
@@ -6496,8 +6512,8 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
 
   const verticalModelCommandFlow = sliceBetween(
     verticalControllerSource,
-    'void VerticalTabStripController::MoveTabFirst(',
-    'void VerticalTabStripController::ShowGroupEditorBubble(',
+    'void TabStripCollectionController::MoveTabFirst(',
+    'void TabStripCollectionController::ShowGroupEditorBubble(',
   )
   assertIncludes(verticalModelCommandFlow, 'model_->GetIndexOfTab(tab_interface)')
   assertIncludes(verticalModelCommandFlow, 'model_->IsTabPinned(')
@@ -6518,8 +6534,8 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
 
   const verticalServiceAndFocusFlow = sliceBetween(
     verticalControllerSource,
-    'void VerticalTabStripController::ShowGroupEditorBubble(',
-    'void VerticalTabStripController::ShiftTabRelative(',
+    'void TabStripCollectionController::ShowGroupEditorBubble(',
+    'void TabStripCollectionController::ShiftTabRelative(',
   )
   assertIncludes(verticalServiceAndFocusFlow, 'TabGroupEditorBubbleView::Show(')
   assertIncludes(verticalServiceAndFocusFlow, 'browser_view_->browser(), group_id,')
@@ -6536,7 +6552,7 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(verticalServiceAndFocusFlow, 'ElectronSavedTabGroupService')
 
   const rootNodeHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/root_tab_collection_node.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/root_tab_collection_node.h',
   )
   assertIncludes(rootNodeHeader, 'class RootTabCollectionNode : public TabCollectionNode,')
   assertIncludes(rootNodeHeader, 'public tabs::TabCollectionObserver,')
@@ -6552,14 +6568,14 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(rootNodeHeader, 'ElectronSavedTabGroupService')
 
   const rootNodeSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/root_tab_collection_node.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc',
   )
   const rootInitResetFlow = sliceBetween(
     rootNodeSource,
     'RootTabCollectionNode::RootTabCollectionNode(',
     'base::CallbackListSubscription',
   )
-  assertIncludes(rootInitResetFlow, ': TabCollectionNode(tab_strip_model->Root()),')
+  assertIncludes(rootInitResetFlow, ': TabCollectionNode(tab_strip_model->Root(), orientation),')
   assertIncludes(rootInitResetFlow, 'tab_strip_model_->Root()->AddObserver(this);')
   assertIncludes(rootInitResetFlow, 'tab_strip_model_->SetTabStripUI(this);')
   assertIncludes(rootInitResetFlow, 'add_node_view_to_parent_.Run(Initialize());')
@@ -6583,11 +6599,10 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertIncludes(rootCollectionFlow, 'TabCollectionNode::MoveChild(GetPassKey(), moved_node_handle,')
   assertNotIncludes(rootCollectionFlow, 'ElectronSavedTabGroupService')
 
-  const rootSelectionAndGroupFlow = sliceBetween(
-    rootNodeSource,
-    'void RootTabCollectionNode::OnTabStripModelChanged(',
-    'void RootTabCollectionNode::NotifyOnChildrenAdded()',
-  )
+  const rootSelectionAndGroupFlow = [
+    'OnTabStripModelChanged', 'OnTabWillBeAdded', 'OnTabWillBeRemoved',
+    'OnTabGroupChanged', 'OnTabGroupFocusChanged', 'NotifyTabSelectionChanged',
+  ].map(method => sourceBlock(rootNodeSource, `void RootTabCollectionNode::${method}(`)).join('\n')
   assertIncludes(rootSelectionAndGroupFlow, 'tab_strip_model->closing_all()')
   assertIncludes(rootSelectionAndGroupFlow, 'on_active_tab_changed_callback_list_.Notify(selection.new_tab);')
   assertIncludes(rootSelectionAndGroupFlow, 'tab_strip_model->GetTabAtIndex(index)')
@@ -6602,7 +6617,7 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(rootSelectionAndGroupFlow, 'ElectronSavedTabGroupService')
 
   const collectionNodeHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/tab_collection_node.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_collection_node.h',
   )
   assertIncludes(collectionNodeHeader, 'enum class Type { TABSTRIP, PINNED, UNPINNED, GROUP, SPLIT, TAB };')
   assertIncludes(collectionNodeHeader, 'std::unique_ptr<views::View> Initialize();')
@@ -6613,16 +6628,16 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertIncludes(collectionNodeHeader, 'static void MoveChild(base::PassKey<TabCollectionNode> pass_key,')
   assertIncludes(collectionNodeHeader, 'CustomAttachChildViewCallback attach_child_to_node_;')
   assertIncludes(collectionNodeHeader, 'CustomDetachChildViewCallback detach_child_from_node_;')
-  assertIncludes(collectionNodeHeader, 'raw_ptr<VerticalTabStripController> tab_strip_controller_ = nullptr;')
+  assertIncludes(collectionNodeHeader, 'raw_ptr<TabStripCollectionController> tab_strip_controller_ = nullptr;')
   assertNotIncludes(collectionNodeHeader, 'ElectronSavedTabGroupService')
 
   const collectionNodeSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/tab_collection_node.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_collection_node.cc',
   )
   const collectionTypeAndViewFlow = sliceBetween(
     collectionNodeSource,
     'TabCollectionNode::Type GetTypeFromNode(',
-    'TabCollectionNode::TabCollectionNode(tabs::ConstChildPtr node_data)',
+    'TabCollectionNode::TabCollectionNode(tabs::ConstChildPtr node_data,',
   )
   assertIncludes(collectionTypeAndViewFlow, 'case tabs::TabCollection::Type::TABSTRIP:')
   assertIncludes(collectionTypeAndViewFlow, 'return TabCollectionNode::Type::TABSTRIP;')
@@ -6631,12 +6646,12 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertIncludes(collectionTypeAndViewFlow, 'case tabs::TabCollection::Type::GROUP:')
   assertIncludes(collectionTypeAndViewFlow, 'case tabs::TabCollection::Type::SPLIT:')
   assertIncludes(collectionTypeAndViewFlow, 'return TabCollectionNode::Type::TAB;')
-  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<VerticalTabStripView>(node_for_view);')
-  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<VerticalPinnedTabContainerView>(node_for_view);')
-  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<VerticalUnpinnedTabContainerView>(node_for_view);')
-  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<VerticalSplitTabView>(node_for_view);')
-  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<VerticalTabGroupView>(node_for_view);')
-  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<VerticalTabView>(node_for_view);')
+  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<TabStripView>(node_for_view);')
+  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<PinnedTabContainerView>(node_for_view);')
+  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<UnpinnedTabContainerView>(node_for_view);')
+  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<SplitTabView>(node_for_view);')
+  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<TabGroupView>(node_for_view);')
+  assertIncludes(collectionTypeAndViewFlow, 'return std::make_unique<TabView>(node_for_view);')
   assertNotIncludes(collectionTypeAndViewFlow, 'ElectronSavedTabGroupService')
 
   const collectionMutationFlow = sliceBetween(
@@ -6659,40 +6674,40 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(collectionMutationFlow, 'ElectronSavedTabGroupService')
 
   const verticalTabStripHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_view.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_strip_view.h',
   )
-  assertIncludes(verticalTabStripHeader, 'class VerticalTabStripView final : public views::View,')
-  assertIncludes(verticalTabStripHeader, 'public views::LayoutDelegate,')
+  assertIncludes(verticalTabStripHeader, 'class TabStripView final : public views::View,')
+  assertIncludes(verticalTabStripHeader, 'friend class TabStripViewLayout;')
   assertIncludes(verticalTabStripHeader, 'public views::WidgetObserver')
-  assertIncludes(verticalTabStripHeader, 'void OnActiveTabChanged(const tabs::TabInterface* active_tab);')
+  assertIncludes(verticalTabStripHeader, 'void OnTabChanged(const tabs::TabInterface* active_tab);')
   assertIncludes(verticalTabStripHeader, 'views::View* AddScrollViewContents(std::unique_ptr<views::View> view);')
   assertIncludes(verticalTabStripHeader, 'void HideHoverCardOnScroll();')
   assertIncludes(verticalTabStripHeader, 'raw_ptr<views::ScrollView> pinned_tabs_scroll_view_ = nullptr;')
-  assertIncludes(verticalTabStripHeader, 'raw_ptr<VerticalPinnedTabContainerView> pinned_tabs_container_view_ = nullptr;')
-  assertIncludes(verticalTabStripHeader, 'raw_ptr<VerticalUnpinnedTabContainerView> unpinned_tabs_container_view_ =')
+  assertIncludes(verticalTabStripHeader, 'raw_ptr<PinnedTabContainerView> pinned_tabs_container_view_ = nullptr;')
+  assertIncludes(verticalTabStripHeader, 'raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ =')
   assertNotIncludes(verticalTabStripHeader, 'ElectronSavedTabGroupService')
 
   const verticalTabStripSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_strip_view.cc',
   )
-  const verticalStripConstructionFlow = sliceBetween(
+  const verticalStripConstructionFlow = sourceBlock(
     verticalTabStripSource,
-    'VerticalTabStripView::VerticalTabStripView(TabCollectionNode* collection_node)',
-    'views::ProposedLayout VerticalTabStripView::CalculateProposedLayout(',
+    'TabStripView::TabStripView(TabCollectionNode* collection_node)',
   )
+  assertCodeIncludes(verticalStripConstructionFlow, 'SetLayoutManager(std::make_unique<TabStripViewLayout>(collection_node->orientation()));')
   assertIncludes(verticalStripConstructionFlow, 'pinned_tabs_scroll_view_ = AddChildView(std::make_unique<views::ScrollView>(')
   assertIncludes(verticalStripConstructionFlow, 'unpinned_tabs_scroll_view_ = AddChildView(std::make_unique<views::ScrollView>(')
   assertIncludes(verticalStripConstructionFlow, 'collection_node->set_add_child_to_node(base::BindRepeating(')
-  assertIncludes(verticalStripConstructionFlow, '&VerticalTabStripView::AddScrollViewContents')
+  assertIncludes(verticalStripConstructionFlow, '&TabStripView::AddScrollViewContents')
   assertIncludes(verticalStripConstructionFlow, 'collection_node->set_remove_child_from_node(base::BindRepeating(')
-  assertIncludes(verticalStripConstructionFlow, '&VerticalTabStripView::RemoveScrollViewContents')
+  assertIncludes(verticalStripConstructionFlow, '&TabStripView::RemoveScrollViewContents')
   assertIncludes(verticalStripConstructionFlow, 'collection_node_->RegisterWillDestroyCallback(')
   assertNotIncludes(verticalStripConstructionFlow, 'ElectronSavedTabGroupService')
 
   const verticalStripActivationFlow = sliceBetween(
     verticalTabStripSource,
-    'void VerticalTabStripView::OnMouseExited(',
-    'void VerticalTabStripView::RecordMousePressedInTab()',
+    'void TabStripView::OnMouseExited(',
+    'void TabStripView::RecordMousePressedInTab()',
   )
   assertIncludes(verticalStripActivationFlow, 'collection_node_->GetController()->GetHoverCardController()')
   assertIncludes(verticalStripActivationFlow, 'TabSlotController::HoverCardUpdateType::kHover')
@@ -6703,48 +6718,51 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertIncludes(verticalStripActivationFlow, '->group_model()')
   assertIncludes(verticalStripActivationFlow, 'group_view->ToggleCollapsedState(')
   assertIncludes(verticalStripActivationFlow, 'collection_node_->GetNodeForHandle(active_tab->GetHandle())')
-  assertIncludes(verticalStripActivationFlow, 'pinned_tabs_container_view_->Contains(activated_node_view)')
-  assertIncludes(verticalStripActivationFlow, 'target_scroll_view->RegisterPostLayoutCallback(base::BindRepeating(')
+  assertIncludes(verticalStripActivationFlow, 'ScrollToFitViews(activated_node->view(), nullptr);')
+  assertIncludes(verticalStripActivationFlow, 'pinned_tabs_container_view_->Contains(primary_view)')
+  assertIncludes(verticalStripActivationFlow, 'pinned_tabs_scroll_view_->RegisterPostLayoutCallback(base::BindRepeating(')
+  assertIncludes(verticalStripActivationFlow, 'unpinned_tabs_scroll_view_->RegisterPostLayoutCallback(base::BindRepeating(')
+  assertCodeIncludes(verticalStripActivationFlow, 'views::View* primary_view = (view1 && Contains(view1)) ? view1 : nullptr;')
   assertNotIncludes(verticalStripActivationFlow, 'ElectronSavedTabGroupService')
 
   const verticalStripScrollFlow = sliceBetween(
     verticalTabStripSource,
-    'views::View* VerticalTabStripView::AddScrollViewContents(',
-    'BEGIN_METADATA(VerticalTabStripView)',
+    'views::View* TabStripView::AddScrollViewContents(',
+    'BEGIN_METADATA(TabStripView)',
   )
-  assertIncludes(verticalStripScrollFlow, 'views::AsViewClass<VerticalUnpinnedTabContainerView>(view.get())')
+  assertIncludes(verticalStripScrollFlow, 'views::AsViewClass<UnpinnedTabContainerView>(view.get())')
   assertIncludes(verticalStripScrollFlow, 'unpinned_tabs_scroll_view_->SetContents(std::move(view))')
-  assertIncludes(verticalStripScrollFlow, 'views::AsViewClass<VerticalPinnedTabContainerView>(view.get())')
+  assertIncludes(verticalStripScrollFlow, 'views::AsViewClass<PinnedTabContainerView>(view.get())')
   assertIncludes(verticalStripScrollFlow, 'pinned_tabs_scroll_view_->SetContents(std::move(view))')
   assertIncludes(verticalStripScrollFlow, 'scroll_view->SetUseContentsPreferredSize(true);')
   assertIncludes(verticalStripScrollFlow, 'std::make_unique<VerticalTabStripScrollBar>(')
   assertIncludes(verticalStripScrollFlow, 'collection_node_->GetController()->GetStateController())')
   assertIncludes(verticalStripScrollFlow, 'scroll_view->AddContentsScrolledCallback(')
-  assertIncludes(verticalStripScrollFlow, '&VerticalTabStripView::HideHoverCardOnScroll')
+  assertIncludes(verticalStripScrollFlow, '&TabStripView::HideHoverCardOnScroll')
   assertIncludes(verticalStripScrollFlow, 'hover_card_controller->IsHoverCardVisible()')
   assertIncludes(verticalStripScrollFlow, 'TabSlotController::HoverCardUpdateType::kAnimating')
   assertNotIncludes(verticalStripScrollFlow, 'ElectronSavedTabGroupService')
 
   const verticalTabHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_view.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_view.h',
   )
-  assertIncludes(verticalTabHeader, 'class VerticalTabView : public views::View,')
+  assertIncludes(verticalTabHeader, 'class TabView : public views::View,')
   assertIncludes(verticalTabHeader, 'public views::LayoutDelegate,')
   assertIncludes(verticalTabHeader, 'public AlertIndicatorButton::Delegate,')
   assertIncludes(verticalTabHeader, 'public views::ContextMenuController,')
   assertIncludes(verticalTabHeader, 'public HoverCardAnchorTarget,')
-  assertIncludes(verticalTabHeader, 'explicit VerticalTabView(TabCollectionNode* collection_node);')
+  assertIncludes(verticalTabHeader, 'explicit TabView(TabCollectionNode* collection_node);')
   assertIncludes(verticalTabHeader, 'std::optional<performance_manager::freezing::FreezingVote> freezing_vote_;')
   assertIncludes(verticalTabHeader, 'std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;')
   assertNotIncludes(verticalTabHeader, 'ElectronSavedTabGroupService')
 
   const verticalTabSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_view.cc',
   )
   const verticalTabConstructionFlow = sliceBetween(
     verticalTabSource,
-    'VerticalTabView::VerticalTabView(TabCollectionNode* collection_node)',
-    'VerticalTabView::~VerticalTabView()',
+    'TabView::TabView(TabCollectionNode* collection_node)',
+    'TabView::~TabView()',
   )
   assertIncludes(verticalTabConstructionFlow, 'icon_(AddChildView(std::make_unique<TabIcon>()))')
   assertIncludes(verticalTabConstructionFlow, 'title_(AddChildView(std::make_unique<TabTitle>()))')
@@ -6758,8 +6776,8 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
 
   const verticalTabInteractionFlow = sliceBetween(
     verticalTabSource,
-    'bool VerticalTabView::OnKeyPressed(',
-    'void VerticalTabView::OnPaint(',
+    'bool TabView::OnKeyPressed(',
+    'void TabView::OnPaint(',
   )
   assertIncludes(verticalTabInteractionFlow, 'collection_node_->GetController()->SelectTab(GetTabInterface(),')
   assertIncludes(verticalTabInteractionFlow, 'collection_node_->GetController()->MoveTabFirst(GetTabInterface());')
@@ -6777,8 +6795,8 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
 
   const verticalTabStateFlow = sliceBetween(
     verticalTabSource,
-    'void VerticalTabView::AddedToWidget()',
-    'void VerticalTabView::UpdateTitle(',
+    'void TabView::AddedToWidget()',
+    'void TabView::UpdateTitle(',
   )
   assertIncludes(verticalTabStateFlow, 'collection_node_->GetController()->TabKeyboardFocusChangedTo(')
   assertIncludes(verticalTabStateFlow, 'UpdateHoverCard(this, TabSlotController::HoverCardUpdateType::kFocus);')
@@ -6798,26 +6816,26 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(verticalTabStateFlow, 'ElectronSavedTabGroupService')
 
   const verticalGroupHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_group_view.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_group_view.h',
   )
-  assertIncludes(verticalGroupHeader, 'class VerticalTabGroupView')
-  assertIncludes(verticalGroupHeader, 'public VerticalTabGroupHeaderView::Delegate,')
-  assertIncludes(verticalGroupHeader, 'public VerticalDraggedTabsContainer,')
+  assertIncludes(verticalGroupHeader, 'class TabGroupView')
+  assertIncludes(verticalGroupHeader, 'public TabGroupHeaderView::Delegate,')
+  assertIncludes(verticalGroupHeader, 'public DraggedTabsContainer,')
   assertIncludes(verticalGroupHeader, 'public TabCollectionAnimatingLayoutManager::Delegate')
   assertIncludes(verticalGroupHeader, 'void ToggleCollapsedState(ToggleTabGroupCollapsedStateOrigin origin) override;')
   assertIncludes(verticalGroupHeader, 'std::unique_ptr<tabs::TabGroupDataObserver> tab_group_data_observer_;')
   assertNotIncludes(verticalGroupHeader, 'ElectronSavedTabGroupService')
 
   const verticalGroupSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_group_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_group_view.cc',
   )
   const verticalGroupFlow = sliceBetween(
     verticalGroupSource,
-    'VerticalTabGroupView::VerticalTabGroupView(TabCollectionNode* collection_node)',
-    'BEGIN_METADATA(VerticalTabGroupView)',
+    'TabGroupView::TabGroupView(TabCollectionNode* collection_node)',
+    'BEGIN_METADATA(TabGroupView)',
   )
-  assertIncludes(verticalGroupFlow, 'VerticalDraggedTabsContainer(static_cast<views::View&>(*this),')
-  assertIncludes(verticalGroupFlow, 'std::make_unique<VerticalTabGroupHeaderView>(')
+  assertCodeIncludes(verticalGroupFlow, 'DraggedTabsContainer(static_cast<views::View&>(*this),')
+  assertIncludes(verticalGroupFlow, 'std::make_unique<TabGroupHeaderView>(')
   assertIncludes(verticalGroupFlow, 'std::make_unique<TabCollectionAnimatingLayoutManager>(')
   assertIncludes(verticalGroupFlow, 'collection_node->set_remove_child_from_node(base::BindRepeating(')
   assertIncludes(verticalGroupFlow, 'collection_node->set_attach_child_to_node(base::BindRepeating(')
@@ -6831,9 +6849,9 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(verticalGroupFlow, 'ElectronSavedTabGroupService')
 
   const verticalGroupHeaderHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_group_header_view.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_group_header_view.h',
   )
-  assertIncludes(verticalGroupHeaderHeader, 'class VerticalTabGroupHeaderView : public views::FlexLayoutView,')
+  assertIncludes(verticalGroupHeaderHeader, 'class TabGroupHeaderView : public views::FlexLayoutView,')
   assertIncludes(verticalGroupHeaderHeader, 'public views::ContextMenuController,')
   assertIncludes(verticalGroupHeaderHeader, 'public views::FocusChangeListener,')
   assertIncludes(verticalGroupHeaderHeader, 'public HoverCardAnchorTarget')
@@ -6844,12 +6862,12 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(verticalGroupHeaderHeader, 'ElectronSavedTabGroupService')
 
   const verticalGroupHeaderSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_group_header_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc',
   )
   const verticalGroupHeaderFlow = sliceBetween(
     verticalGroupHeaderSource,
-    'VerticalTabGroupHeaderView::VerticalTabGroupHeaderView(',
-    'void VerticalTabGroupHeaderView::UpdateEditorBubbleButtonVisibility()',
+    'TabGroupHeaderView::TabGroupHeaderView(',
+    'void TabGroupHeaderView::UpdateEditorBubbleButtonVisibility()',
   )
   assertIncludes(verticalGroupHeaderFlow, ': HoverCardAnchorTarget(this),')
   assertIncludes(verticalGroupHeaderFlow, 'editor_bubble_tracker_(state_controller)')
@@ -6866,16 +6884,16 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(verticalGroupHeaderFlow, 'ElectronSavedTabGroupService')
 
   const verticalSplitHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_split_tab_view.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/split_tab_view.h',
   )
-  assertIncludes(verticalSplitHeader, 'class VerticalSplitTabView : public views::View, public views::LayoutDelegate')
+  assertIncludes(verticalSplitHeader, 'class SplitTabView : public views::View, public views::LayoutDelegate')
   assertIncludes(verticalSplitHeader, 'std::optional<BrowserRootView::DropIndex> GetLinkDropIndex(')
   assertIncludes(verticalSplitHeader, 'std::unique_ptr<GlowHoverController> hover_controller_;')
   assertIncludes(verticalSplitHeader, 'std::unique_ptr<views::View> RemoveChildViewForReparenting(')
   assertNotIncludes(verticalSplitHeader, 'ElectronSavedTabGroupService')
 
   const verticalSplitSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_split_tab_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/split_tab_view.cc',
   )
   assertIncludes(verticalSplitSource, 'collection_node->set_detach_child_from_node(')
   assertIncludes(verticalSplitSource, 'collection_node_->GetController()->GetStateController();')
@@ -6889,32 +6907,32 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertNotIncludes(verticalSplitSource, 'ElectronSavedTabGroupService')
 
   const verticalPinnedSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_pinned_tab_container_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc',
   )
-  assertIncludes(verticalPinnedSource, 'VerticalPinnedTabContainerView::VerticalPinnedTabContainerView(')
-  assertIncludes(verticalPinnedSource, 'VerticalDraggedTabsContainer(static_cast<views::View&>(*this),')
+  assertIncludes(verticalPinnedSource, 'PinnedTabContainerView::PinnedTabContainerView(')
+  assertCodeIncludes(verticalPinnedSource, 'DraggedTabsContainer(static_cast<views::View&>(*this),')
   assertIncludes(verticalPinnedSource, 'TabCollectionAnimatingLayoutManager>(')
   assertIncludes(verticalPinnedSource, 'collection_node->set_remove_child_from_node(base::BindRepeating(')
   assertIncludes(verticalPinnedSource, 'collection_node->set_attach_child_to_node(base::BindRepeating(')
   assertIncludes(verticalPinnedSource, 'GetDragHandler().GetLinkDropIndexForNode(')
-  assertIncludes(verticalPinnedSource, 'return views::IsViewClass<VerticalSplitTabView>(&child_view);')
+  assertIncludes(verticalPinnedSource, 'return views::IsViewClass<SplitTabView>(&child_view);')
   assertNotIncludes(verticalPinnedSource, 'ElectronSavedTabGroupService')
 
   const verticalUnpinnedSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_unpinned_tab_container_view.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc',
   )
-  assertIncludes(verticalUnpinnedSource, 'class VerticalUnpinnedTabContainerViewTargeter')
-  assertIncludes(verticalUnpinnedSource, 'VerticalDraggedTabsContainer(static_cast<views::View&>(*this),')
+  assertIncludes(verticalUnpinnedSource, 'class UnpinnedTabContainerViewTargeter')
+  assertCodeIncludes(verticalUnpinnedSource, 'DraggedTabsContainer(static_cast<views::View&>(*this),')
   assertIncludes(verticalUnpinnedSource, 'TabCollectionAnimatingLayoutManager::AnimationAxis::kVertical')
   assertIncludes(verticalUnpinnedSource, 'animate_host_size=*/true')
-  assertIncludes(verticalUnpinnedSource, 'views::AsViewClass<VerticalTabGroupView>(child)')
+  assertIncludes(verticalUnpinnedSource, 'views::AsViewClass<TabGroupView>(view)')
   assertIncludes(verticalUnpinnedSource, 'return group_view->GetLinkDropIndex(loc_in_group);')
   assertIncludes(verticalUnpinnedSource, 'return *group_view;')
-  assertIncludes(verticalUnpinnedSource, 'return views::IsViewClass<VerticalSplitTabView>(&child_view);')
+  assertIncludes(verticalUnpinnedSource, 'return views::IsViewClass<SplitTabView>(&child_view);')
   assertNotIncludes(verticalUnpinnedSource, 'ElectronSavedTabGroupService')
 
   const animatingLayoutHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/tab_collection_animating_layout_manager.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h',
   )
   assertIncludes(animatingLayoutHeader, 'class TabCollectionAnimatingLayoutManager')
   assertIncludes(animatingLayoutHeader, 'public views::LayoutManagerBase,')
@@ -6935,15 +6953,15 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   )
   assertIncludes(tabGroupSyncFactoryWall, 'Saved tab groups are backed by ElectronSavedTabGroupService')
   assert.match(tabGroupSyncFactoryWall, /TabGroupSyncServiceFactory::GetForProfile\(Profile\*\)[\s\S]*?return nullptr;/)
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalTabStripController')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'TabStripCollectionController')
   assertNotIncludes(tabGroupSyncFactoryWall, 'RootTabCollectionNode')
   assertNotIncludes(tabGroupSyncFactoryWall, 'TabCollectionNode')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalTabStripView')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalTabView')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalTabGroupView')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalSplitTabView')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalPinnedTabContainerView')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalUnpinnedTabContainerView')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'TabStripView')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'TabView')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'TabGroupView')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'SplitTabView')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'PinnedTabContainerView')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'UnpinnedTabContainerView')
 
   const savedTabGroupService = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/tab_groups/electron_saved_tab_group_service.cc',
@@ -6951,15 +6969,15 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
   assertIncludes(savedTabGroupService, 'ElectronSavedTabGroupService::OpenGroup(')
   assertIncludes(savedTabGroupService, 'tab_list->AddTabsToGroup(std::nullopt, tabs_to_group)')
   assertIncludes(savedTabGroupService, 'tab_list->SetTabGroupVisualData(')
-  assertNotIncludes(savedTabGroupService, 'VerticalTabStripController')
+  assertNotIncludes(savedTabGroupService, 'TabStripCollectionController')
   assertNotIncludes(savedTabGroupService, 'RootTabCollectionNode')
   assertNotIncludes(savedTabGroupService, 'TabCollectionNode')
-  assertNotIncludes(savedTabGroupService, 'VerticalTabStripView')
-  assertNotIncludes(savedTabGroupService, 'VerticalTabView')
-  assertNotIncludes(savedTabGroupService, 'VerticalTabGroupView')
-  assertNotIncludes(savedTabGroupService, 'VerticalSplitTabView')
-  assertNotIncludes(savedTabGroupService, 'VerticalPinnedTabContainerView')
-  assertNotIncludes(savedTabGroupService, 'VerticalUnpinnedTabContainerView')
+  assertNotIncludes(savedTabGroupService, 'TabStripView')
+  assertNotIncludes(savedTabGroupService, 'TabView')
+  assertNotIncludes(savedTabGroupService, 'TabGroupView')
+  assertNotIncludes(savedTabGroupService, 'SplitTabView')
+  assertNotIncludes(savedTabGroupService, 'PinnedTabContainerView')
+  assertNotIncludes(savedTabGroupService, 'UnpinnedTabContainerView')
 
   const sessionApi = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_session.cc',
@@ -6970,28 +6988,27 @@ test('Electron keeps Chrome vertical tab collections on canonical tabstrip owner
     'v8::Local<v8::Promise> Session::GetBlobData(',
   )
   assertIncludes(savedGroupSessionApi, 'service->OpenGroup(sync_id, browser_window)')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalTabStripController')
+  assertNotIncludes(savedGroupSessionApi, 'TabStripCollectionController')
   assertNotIncludes(savedGroupSessionApi, 'RootTabCollectionNode')
   assertNotIncludes(savedGroupSessionApi, 'TabCollectionNode')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalTabStripView')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalTabView')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalTabGroupView')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalSplitTabView')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalPinnedTabContainerView')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalUnpinnedTabContainerView')
+  assertNotIncludes(savedGroupSessionApi, 'TabStripView')
+  assertNotIncludes(savedGroupSessionApi, 'TabView')
+  assertNotIncludes(savedGroupSessionApi, 'TabGroupView')
+  assertNotIncludes(savedGroupSessionApi, 'SplitTabView')
+  assertNotIncludes(savedGroupSessionApi, 'PinnedTabContainerView')
+  assertNotIncludes(savedGroupSessionApi, 'UnpinnedTabContainerView')
 })
 
 test('Electron keeps Chrome vertical tab strip region state on canonical browser owners', () => {
   const browserWindowFeatures = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_window_features.cc',
   )
-  const verticalStateConstruction = sliceBetween(
+  const verticalStateConstruction = sourceBlock(
     browserWindowFeatures,
     'if (tabs::IsVerticalTabsFeatureEnabled()) {',
-    'if (projects_panel::IsProjectsPanelVisibleForProfile(profile)) {',
   )
-  assertIncludes(verticalStateConstruction, 'raw_browser->is_vertical_tabs_initially_collapsed()')
-  assertIncludes(verticalStateConstruction, 'raw_browser->get_vertical_tabs_initial_uncollapsed_width()')
+  assertCodeIncludes(verticalStateConstruction, 'BrowserInitState::From(raw_browser)->is_vertical_tabs_initially_collapsed()')
+  assertCodeIncludes(verticalStateConstruction, 'BrowserInitState::From(raw_browser)->get_vertical_tabs_initial_uncollapsed_width()')
   assertIncludes(verticalStateConstruction, 'profile->GetPrefs()->GetBoolean(prefs::kVerticalTabsCollapsedState)')
   assertIncludes(verticalStateConstruction, 'profile->GetPrefs()->GetInteger(')
   assertIncludes(verticalStateConstruction, 'prefs::kVerticalTabsUncollapsedWidth')
@@ -7101,7 +7118,7 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   const browserViewConstructionFlow = sliceBetween(
     browserViewSource,
     'auto* const vertical_tab_strip_state_controller =',
-    'auto* const projects_panel_state_controller =',
+    'auto* const organizer_panel_state_controller =',
   )
   assertIncludes(browserViewConstructionFlow, 'tabs::VerticalTabStripStateController::From(browser_)')
   assertIncludes(browserViewConstructionFlow, 'std::make_unique<VerticalTabStripRegionView>(')
@@ -7137,7 +7154,7 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   const browserViewModeSwitchFlow = sliceBetween(
     browserViewSource,
     'void BrowserView::OnVerticalTabStripModeChanged(',
-    'void BrowserView::OnProjectsPanelStateChanged(',
+    'void BrowserView::OnOrganizerPanelStateChanged(',
   )
   assertIncludes(browserViewModeSwitchFlow, 'tabs::TabStripModelSelectionState selection_state(')
   assertIncludes(browserViewModeSwitchFlow, 'browser_->tab_strip_model()->SetSelectionFromModel(')
@@ -7165,39 +7182,45 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   const verticalRegionHeader = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h',
   )
+  const baseRegionHeader = readWorkspaceFile('electron-dev/src/chrome/browser/ui/views/frame/base_tab_strip_region_view.h')
   assertIncludes(verticalRegionHeader, 'class VerticalTabStripRegionView final')
-  assertIncludes(verticalRegionHeader, 'public TabStripRegionView,')
+  assertIncludes(verticalRegionHeader, 'public BaseTabStripRegionView,')
+  assertIncludes(baseRegionHeader, 'public TabStripRegionView,')
   assertIncludes(verticalRegionHeader, 'public views::ResizeAreaDelegate,')
   assertIncludes(verticalRegionHeader, 'public OmniboxTabHelper::Observer,')
   assertIncludes(verticalRegionHeader, 'public tabs::VerticalTabStripStateController::Delegate')
   assertIncludes(verticalRegionHeader, 'tabs::VerticalTabStripStateController* state_controller,')
-  assertIncludes(verticalRegionHeader, 'void InitializeTabStrip() override;')
-  assertIncludes(verticalRegionHeader, 'void ResetTabStrip() override;')
-  assertIncludes(verticalRegionHeader, 'TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen);')
+  assertIncludes(baseRegionHeader, 'void InitializeTabStrip() override;')
+  assertIncludes(baseRegionHeader, 'void ResetTabStrip() override;')
+  assertIncludes(baseRegionHeader, 'TabDragTarget* GetTabDragTarget(const gfx::Point& point_in_screen) override;')
   assertIncludes(verticalRegionHeader, 'void SetCollapsedStateUpdatedCallback(')
   assertIncludes(verticalRegionHeader, 'bool IsCollapsing() override;')
   assertIncludes(verticalRegionHeader, 'void RequestCollapse(bool collapse) override;')
-  assertIncludes(verticalRegionHeader, 'void OnActiveTabChanged(const tabs::TabInterface* active_tab);')
-  assertIncludes(verticalRegionHeader, 'std::unique_ptr<VerticalTabStripController> tab_strip_controller_;')
-  assertIncludes(verticalRegionHeader, 'std::unique_ptr<RootTabCollectionNode> root_node_;')
-  assertIncludes(verticalRegionHeader, 'const raw_ptr<TabStripModel> tab_strip_model_ = nullptr;')
+  assertIncludes(verticalRegionHeader, 'void OnActiveTabChanged(const tabs::TabInterface* active_tab) override;')
+  assertIncludes(baseRegionHeader, 'std::unique_ptr<TabStripCollectionController> tab_strip_controller_;')
+  assertIncludes(baseRegionHeader, 'std::unique_ptr<RootTabCollectionNode> root_node_;')
+  assertIncludes(baseRegionHeader, 'const raw_ptr<TabStripModel> tab_strip_model_ = nullptr;')
   assertIncludes(verticalRegionHeader, 'const raw_ptr<tabs::VerticalTabStripStateController> state_controller_;')
-  assertIncludes(verticalRegionHeader, 'std::unique_ptr<TabHoverCardController> hover_card_controller_;')
-  assertIncludes(verticalRegionHeader, 'std::unique_ptr<HoverTabSelector> hover_tab_selector_;')
+  assertIncludes(baseRegionHeader, 'std::unique_ptr<TabHoverCardController> hover_card_controller_;')
+  assertIncludes(baseRegionHeader, 'std::unique_ptr<HoverTabSelector> hover_tab_selector_;')
   assertIncludes(verticalRegionHeader, 'tabs::VerticalTabStripState target_collapse_state_;')
   assertNotIncludes(verticalRegionHeader, 'ElectronSavedTabGroupService')
 
   const verticalRegionSource = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc',
   )
-  const verticalRegionConstructionFlow = sliceBetween(
-    verticalRegionSource,
-    'VerticalTabStripRegionView::VerticalTabStripRegionView(',
-    'VerticalPinnedTabContainerView*'
-  )
+  const baseRegionSource = readWorkspaceFile('electron-dev/src/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc')
+  const verticalRegionConstructionFlow = [
+    sourceBlock(verticalRegionSource, 'VerticalTabStripRegionView::VerticalTabStripRegionView('),
+    sourceBlock(verticalRegionSource, 'VerticalTabStripRegionView::~VerticalTabStripRegionView()'),
+    sourceBlock(baseRegionSource, 'BaseTabStripRegionView::BaseTabStripRegionView('),
+    sourceBlock(baseRegionSource, 'BaseTabStripRegionView::~BaseTabStripRegionView()'),
+    sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::InitializeTabStrip()'),
+  ].join('\n')
+  assertCodeIncludes(verticalRegionConstructionFlow, ': BaseTabStripRegionView(browser_view, root_action_item, TabStripOrientation::kVertical)')
   assertIncludes(verticalRegionConstructionFlow, 'browser_view_(browser_view),')
-  assertIncludes(verticalRegionConstructionFlow, 'tab_strip_model_(browser_view->browser()->GetTabStripModel()),')
-  assertIncludes(verticalRegionConstructionFlow, 'state_controller_(state_controller),')
+  assertIncludes(verticalRegionConstructionFlow, 'tab_strip_model_(browser_view->browser()->GetTabStripModel())')
+  assertIncludes(verticalRegionConstructionFlow, 'state_controller_(state_controller)')
   assertIncludes(verticalRegionConstructionFlow, 'std::make_unique<TabHoverCardController>(this,')
   assertIncludes(verticalRegionConstructionFlow, 'std::make_unique<HoverTabSelector>(tab_strip_model_)')
   assertIncludes(verticalRegionConstructionFlow, 'std::make_unique<VerticalTabStripTopContainer>(')
@@ -7208,24 +7231,23 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   assertIncludes(verticalRegionConstructionFlow, 'state_controller_->RegisterOnCollapseChanged(base::BindRepeating(')
   assertIncludes(verticalRegionConstructionFlow, 'root_node_->SetController(nullptr);')
   assertIncludes(verticalRegionConstructionFlow, 'tab_strip_controller_.reset();')
-  assertIncludes(verticalRegionConstructionFlow, 'RemoveChildViewT(drag_handler_->GetDragContext());')
+  assertCodeIncludes(verticalRegionConstructionFlow, 'auto* drag_handler = drag_handler_.get(); drag_handler_ = nullptr; RemoveChildViewT(drag_handler->GetDragContext());')
   assertIncludes(verticalRegionConstructionFlow, 'state_controller_->SetDelegate(nullptr);')
   assertNotIncludes(verticalRegionConstructionFlow, 'ElectronSavedTabGroupService')
 
-  const verticalRegionInitResetFlow = sliceBetween(
-    verticalRegionSource,
-    'void VerticalTabStripRegionView::InitializeTabStrip()',
-    'bool VerticalTabStripRegionView::IsTabStripEditable() const',
-  )
+  const verticalRegionInitResetFlow = [
+    sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::InitializeTabStrip()'),
+    sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::ResetTabStrip()'),
+  ].join('\n')
   assertIncludes(verticalRegionInitResetFlow, 'root_node_ = std::make_unique<RootTabCollectionNode>(')
   assertIncludes(verticalRegionInitResetFlow, 'tab_strip_model_,')
-  assertIncludes(verticalRegionInitResetFlow, '&VerticalTabStripRegionView::SetTabStripView')
-  assertIncludes(verticalRegionInitResetFlow, '&VerticalTabStripRegionView::ClearTabStripView')
-  assertIncludes(verticalRegionInitResetFlow, 'browser_view_->browser()->app_controller()->GetTabMenuModelFactory();')
+  assertIncludes(verticalRegionInitResetFlow, '&BaseTabStripRegionView::SetTabStripView')
+  assertIncludes(verticalRegionInitResetFlow, '&BaseTabStripRegionView::ClearTabStripView')
+  assertCodeIncludes(verticalRegionInitResetFlow, 'web_app::AppBrowserController::From(browser_view_->browser())->GetTabMenuModelFactory();')
   assertIncludes(verticalRegionInitResetFlow, 'TabStripModel* tab_strip_model = browser_view_->browser()->GetTabStripModel();')
-  assertIncludes(verticalRegionInitResetFlow, 'std::make_unique<VerticalTabDragHandlerImpl>(')
+  assertIncludes(verticalRegionInitResetFlow, 'std::make_unique<TabDragHandlerImpl>(')
   assertIncludes(verticalRegionInitResetFlow, '*tab_strip_model, *root_node_.get(), *this)')
-  assertIncludes(verticalRegionInitResetFlow, 'std::make_unique<VerticalTabStripController>(')
+  assertIncludes(verticalRegionInitResetFlow, 'std::make_unique<TabStripCollectionController>(')
   assertIncludes(verticalRegionInitResetFlow, 'tab_strip_model, browser_view_, *AddChildView(std::move(drag_handler)),')
   assertIncludes(verticalRegionInitResetFlow, 'hover_card_controller_.get(), std::move(tab_menu_model_factory))')
   assertIncludes(verticalRegionInitResetFlow, 'root_node_->SetController(tab_strip_controller_.get());')
@@ -7243,15 +7265,15 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
     'views::View* VerticalTabStripRegionView::GetDefaultFocusableChild()',
     'gfx::Size VerticalTabStripRegionView::GetMinimumSize() const',
   )
-  assertIncludes(verticalRegionFocusFlow, 'const int active_index = tab_strip_model_->active_index();')
+  assertIncludes(verticalRegionFocusFlow, 'const int active_index = tab_strip_model()->active_index();')
   assertIncludes(verticalRegionFocusFlow, 'return GetTabAnchorViewAt(active_index);')
   assertIncludes(verticalRegionFocusFlow, 'return top_button_container_;')
   assertNotIncludes(verticalRegionFocusFlow, 'ElectronSavedTabGroupService')
 
   const verticalRegionAnchorFlow = sliceBetween(
-    verticalRegionSource,
-    'void VerticalTabStripRegionView::UpdateLoadingAnimations(',
-    'TabDragContext* VerticalTabStripRegionView::GetDragContext()',
+    baseRegionSource,
+    'void BaseTabStripRegionView::UpdateLoadingAnimations(',
+    'TabDragContext* BaseTabStripRegionView::GetDragContext()',
   )
   assertIncludes(verticalRegionAnchorFlow, 'for (tabs::TabInterface* tab : *tab_strip_model_)')
   assertIncludes(verticalRegionAnchorFlow, 'root_node_->GetNodeForHandle(tab->GetHandle())')
@@ -7262,15 +7284,24 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   assertIncludes(verticalRegionAnchorFlow, 'tab_group->GetCollectionHandle()')
   assertNotIncludes(verticalRegionAnchorFlow, 'ElectronSavedTabGroupService')
 
-  const verticalRegionDragDropFlow = sliceBetween(
-    verticalRegionSource,
-    'TabDragTarget* VerticalTabStripRegionView::GetTabDragTarget(',
-    'void VerticalTabStripRegionView::OnResize(',
-  )
+  const verticalRegionDragDropFlow = [
+    'TabDragTarget* BaseTabStripRegionView::GetTabDragTarget(',
+    'TabDragContext* BaseTabStripRegionView::GetDragContext()',
+    'std::optional<BrowserRootView::DropIndex> BaseTabStripRegionView::GetDropIndex(',
+    'bool BaseTabStripRegionView::CanDrop(',
+    'void BaseTabStripRegionView::OnDragEntered(',
+    'int BaseTabStripRegionView::OnDragUpdated(',
+    'void BaseTabStripRegionView::OnDragExited()',
+    'void BaseTabStripRegionView::HandleDragUpdate(',
+    'void BaseTabStripRegionView::HandleDragExited()',
+    'std::unique_ptr<ExpandOnHoverLock> BaseTabStripRegionView::GetExpandOnHoverLock(',
+  ].map(marker => sourceBlock(baseRegionSource, marker)).join('\n')
+    + sourceBlock(verticalRegionSource, 'void VerticalTabStripRegionView::HandleDragUpdate(')
+    + sourceBlock(verticalRegionSource, 'void VerticalTabStripRegionView::HandleDragExited()')
   assertIncludes(verticalRegionDragDropFlow, 'drag_handler_->IsDraggingPinnedTabs()')
   assertIncludes(verticalRegionDragDropFlow, 'GetPinnedTabsContainer()->GetTabDragTarget(point_in_screen)')
   assertIncludes(verticalRegionDragDropFlow, 'GetUnpinnedTabsContainer()->GetTabDragTarget(point_in_screen)')
-  assertIncludes(verticalRegionDragDropFlow, 'return drag_handler_->GetDragContext();')
+  assertIncludes(verticalRegionDragDropFlow, 'return drag_handler_ ? drag_handler_->GetDragContext() : nullptr;')
   assertIncludes(verticalRegionDragDropFlow, 'pinned_container->GetLinkDropIndex(')
   assertIncludes(verticalRegionDragDropFlow, 'unpinned_container->GetLinkDropIndex(')
   assertIncludes(verticalRegionDragDropFlow, 'drag_handler_->GetDragContext()->CanDrop(data)')
@@ -7279,6 +7310,7 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   assertIncludes(verticalRegionDragDropFlow, 'drag_handler_->GetDragContext()->OnDragExited();')
   assertIncludes(verticalRegionDragDropFlow, 'SetLinkDropArrow(index);')
   assertIncludes(verticalRegionDragDropFlow, 'GetExpandOnHoverLock(ExpandOnHoverLockType::kKeepCurrentState)')
+  assertIncludes(verticalRegionDragDropFlow, 'SetLinkDropArrow(std::nullopt);')
   assertIncludes(verticalRegionDragDropFlow, 'link_drag_lock_.reset();')
   assertNotIncludes(verticalRegionDragDropFlow, 'ElectronSavedTabGroupService')
 
@@ -7286,12 +7318,13 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
     verticalRegionSource,
     'void VerticalTabStripRegionView::OnResize(',
     'void VerticalTabStripRegionView::CalculateMouseVelocityForExpandOnHover()',
-  )
-  assertIncludes(verticalRegionStateFlow, 'tab_strip_view_->SetIsAnimatingSize(!done_resizing);')
+  ) + sourceBlock(baseRegionSource, 'views::View* BaseTabStripRegionView::SetTabStripView(')
+    + sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::ClearTabStripView(')
+  assertIncludes(verticalRegionStateFlow, 'tab_strip_view()->SetIsAnimatingSize(!done_resizing);')
   assertIncludes(verticalRegionStateFlow, 'state_controller_->SetUncollapsedWidth(new_state.uncollapsed_width);')
   assertIncludes(verticalRegionStateFlow, 'state_controller_->RequestCollapse(target_collapse_state_.collapsed);')
   assertIncludes(verticalRegionStateFlow, 'update_state_controller_collapsed_callback_ = std::move(callback);')
-  assertIncludes(verticalRegionStateFlow, 'BrowserAnimationController::From(browser_view_->browser())')
+  assertIncludes(verticalRegionStateFlow, 'BrowserAnimationController::From(browser_view()->browser())')
   assertIncludes(verticalRegionStateFlow, 'TabStripAnimations::kVerticalTabStrip')
   assertIncludes(verticalRegionStateFlow, 'TabStripAnimations::kCollapse')
   assertIncludes(verticalRegionStateFlow, 'TabStripAnimations::kExpand')
@@ -7300,7 +7333,7 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
   assertIncludes(verticalRegionStateFlow, 'animation_controller->Reset(TabStripAnimations::kVerticalTabStrip,')
   assertIncludes(verticalRegionStateFlow, 'state_controller_->RegisterOnExpandOnHoverEnabledChanged(')
   assertIncludes(verticalRegionStateFlow, 'RemoveChildViewT(std::exchange(tab_strip_view_, nullptr));')
-  assertIncludes(verticalRegionStateFlow, 'tab_strip_view_->SetCollapsedState(collapsed);')
+  assertIncludes(verticalRegionStateFlow, 'tab_strip_view()->SetCollapsedState(collapsed);')
   assertIncludes(verticalRegionStateFlow, '!state_controller_->ShouldDisplayVerticalTabs()')
   assertIncludes(verticalRegionStateFlow, '!state_controller_->IsCollapsed()')
   assertIncludes(verticalRegionStateFlow, 'state_controller_->IsExpandOnHoverEnabled()')
@@ -7310,16 +7343,19 @@ test('Electron keeps Chrome vertical tab strip region state on canonical browser
     verticalRegionSource,
     'void VerticalTabStripRegionView::OnOmniboxPopupVisibilityChanged(bool is_open)',
     'BEGIN_METADATA(VerticalTabStripRegionView)',
-  )
+  ) + sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::OnActiveTabChanged(')
+    + sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::SetLinkDropArrow(')
+    + sourceBlock(baseRegionSource, 'gfx::Rect BaseTabStripRegionView::GetLinkDropBounds(')
+    + sourceBlock(verticalRegionSource, 'gfx::Point VerticalTabStripRegionView::GetLinkDropArrowPosition(')
   assertIncludes(verticalRegionActiveAndArrowFlow, 'GetExpandOnHoverLock(ExpandOnHoverLockType::kForceCollapse)')
   assertIncludes(verticalRegionActiveAndArrowFlow, 'OmniboxTabHelper::FromWebContents(active_tab->GetContents())')
   assertIncludes(verticalRegionActiveAndArrowFlow, 'omnibox_tab_helper_observation_.Observe(tab_helper);')
-  assertIncludes(verticalRegionActiveAndArrowFlow, 'tab_strip_view_->OnActiveTabChanged(active_tab);')
+  assertCodeIncludes(verticalRegionActiveAndArrowFlow, 'if (tab_strip_view_ && !is_first_window_presentation_) { tab_strip_view_->OnTabChanged(active_tab); }')
   assertIncludes(verticalRegionActiveAndArrowFlow, 'hover_tab_selector_->StartTabTransition(index->index);')
   assertIncludes(verticalRegionActiveAndArrowFlow, 'std::make_unique<DropArrow>(')
-  assertIncludes(verticalRegionActiveAndArrowFlow, 'tab_strip_model_->GetTabAtIndex(drop_index.index)')
-  assertIncludes(verticalRegionActiveAndArrowFlow, 'root_node_->GetNodeForHandle(tab->GetHandle())')
-  assertIncludes(verticalRegionActiveAndArrowFlow, 'tab_strip_model_->group_model()')
+  assertIncludes(verticalRegionActiveAndArrowFlow, 'tab_strip_model()->GetTabAtIndex(drop_index.index)')
+  assertIncludes(verticalRegionActiveAndArrowFlow, 'root_node()->GetNodeForHandle(tab->GetHandle())')
+  assertCodeIncludes(verticalRegionActiveAndArrowFlow, 'tab_strip_model()->group_model()')
   assertIncludes(verticalRegionActiveAndArrowFlow, 'state_controller_->IsCollapsed()')
   assertNotIncludes(verticalRegionActiveAndArrowFlow, 'ElectronSavedTabGroupService')
 
@@ -7494,15 +7530,15 @@ test('Electron keeps Chrome vertical tab strip controls on canonical browser own
   )
   assertIncludes(comboConstructionFlow, 'context_(context),')
   assertIncludes(comboConstructionFlow, 'kTabStripComboButtonElementId')
-  assertIncludes(comboConstructionFlow, 'if (context_ == Context::kVerticalTabStrip ||')
-  assertIncludes(comboConstructionFlow, 'projects_panel::IsProjectsPanelVisibleForProfile(')
-  assertIncludes(comboConstructionFlow, 'kActionToggleProjectsPanel')
+  assertIncludes(comboConstructionFlow, 'if (context_ == Context::kVerticalTabStrip) {')
+  assertIncludes(comboConstructionFlow, 'organizer_panel::IsOrganizerPanelVisibleForProfile(')
+  assertIncludes(comboConstructionFlow, 'kActionToggleOrganizerPanel')
   assertIncludes(comboConstructionFlow, 'tab_groups::SavedTabGroupUtils::IsEnabledForProfile(')
   assertIncludes(comboConstructionFlow, 'kActionTabGroupsMenu')
   assertIncludes(comboConstructionFlow, 'TabStripComboButton::ShowEverythingMenu')
   assertIncludes(comboConstructionFlow, 'CreateFlatEdgeButtonFor(kActionTabSearch, kTabSearchButtonElementId)')
   assertIncludes(comboConstructionFlow, 'prefs::kTabSearchPinnedToTabstrip')
-  assertIncludes(comboConstructionFlow, 'prefs::kProjectsPanelPinnedToTabstrip')
+  assertIncludes(comboConstructionFlow, 'prefs::kOrganizerPanelPinnedToTabstrip')
   assertIncludes(comboConstructionFlow, 'prefs::kEverythingMenuPinnedToTabstrip')
   assertNotIncludes(comboConstructionFlow, 'ElectronSavedTabGroupService')
 
@@ -7521,7 +7557,7 @@ test('Electron keeps Chrome vertical tab strip controls on canonical browser own
   assertIncludes(comboVisibilityAndMenuFlow, 'button->SetShouldShowLabel(context_ == Context::kVerticalTabStrip);')
   assertIncludes(comboVisibilityAndMenuFlow, 'action_view_controller_->CreateActionViewRelationship(')
   assertIncludes(comboVisibilityAndMenuFlow, 'IDC_TAB_SEARCH_TOGGLE_PIN')
-  assertIncludes(comboVisibilityAndMenuFlow, 'IDC_PROJECTS_PANEL_TOGGLE_PIN')
+  assertIncludes(comboVisibilityAndMenuFlow, 'IDC_ORGANIZER_PANEL_TOGGLE_PIN')
   assertIncludes(comboVisibilityAndMenuFlow, 'IDC_EVERYTHING_MENU_TOGGLE_PIN')
   assertIncludes(comboVisibilityAndMenuFlow, 'browser_view->tab_strip_view()->GetExpandOnHoverLock(')
   assertNotIncludes(comboVisibilityAndMenuFlow, 'ElectronSavedTabGroupService')
@@ -7681,10 +7717,10 @@ test('Electron keeps Chrome vertical tab strip controls on canonical browser own
 
 test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip owners', () => {
   const linkDropHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_link_drop_handler.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_link_drop_handler.h',
   )
-  assertIncludes(linkDropHeader, 'class VerticalTabLinkDropHandler')
-  assertIncludes(linkDropHeader, 'explicit VerticalTabLinkDropHandler(TabStripModel& tab_strip_model);')
+  assertIncludes(linkDropHeader, 'class TabLinkDropHandler')
+  assertIncludes(linkDropHeader, 'explicit TabLinkDropHandler(TabStripModel& tab_strip_model);')
   assertIncludes(linkDropHeader, 'std::optional<BrowserRootView::DropIndex> GetDropIndexForNode(')
   assertIncludes(linkDropHeader, 'std::optional<BrowserRootView::DropIndex> GetDropIndexForTab(')
   assertIncludes(linkDropHeader, 'std::optional<BrowserRootView::DropIndex> GetDropIndexForGroup(')
@@ -7695,12 +7731,12 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertNotIncludes(linkDropHeader, 'ElectronSavedTabGroupService')
 
   const linkDropSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_link_drop_handler.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_link_drop_handler.cc',
   )
   const linkDropDispatchFlow = sliceBetween(
     linkDropSource,
-    'VerticalTabLinkDropHandler::VerticalTabLinkDropHandler(',
-    'std::optional<BrowserRootView::DropIndex>\nVerticalTabLinkDropHandler::GetDropIndexForTab(',
+    'TabLinkDropHandler::TabLinkDropHandler(',
+    'std::optional<BrowserRootView::DropIndex>\nTabLinkDropHandler::GetDropIndexForTab(',
   )
   assertIncludes(linkDropDispatchFlow, 'tab_strip_model_(tab_strip_model)')
   assertIncludes(linkDropDispatchFlow, 'case TabCollectionNode::Type::TAB:')
@@ -7717,8 +7753,8 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
 
   const linkDropIndexFlow = sliceBetween(
     linkDropSource,
-    'std::optional<BrowserRootView::DropIndex>\nVerticalTabLinkDropHandler::GetDropIndexForTab(',
-    'std::optional<BrowserRootView::DropIndex>\nVerticalTabLinkDropHandler::GetDropIndexForPinned() const',
+    'std::optional<BrowserRootView::DropIndex>\nTabLinkDropHandler::GetDropIndexForTab(',
+    'std::optional<BrowserRootView::DropIndex>\nTabLinkDropHandler::GetDropIndexForPinned() const',
   )
   assertIncludes(linkDropIndexFlow, 'tab_strip_model_->GetIndexOfTab(tab)')
   assertIncludes(linkDropIndexFlow, 'BrowserRootView::DropIndex::RelativeToIndex::kReplaceIndex')
@@ -7743,33 +7779,33 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertNotIncludes(linkDropContainerFlow, 'ElectronSavedTabGroupService')
 
   const verticalDragHandlerHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_drag_handler.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_drag_handler.h',
   )
-  assertIncludes(verticalDragHandlerHeader, 'class VerticalTabLinkDropHandler;')
+  assertIncludes(verticalDragHandlerHeader, 'class TabLinkDropHandler;')
   assertIncludes(verticalDragHandlerHeader, 'virtual std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForNode(')
   assertIncludes(verticalDragHandlerHeader, 'const raw_ref<TabStripModel> tab_strip_model_;')
-  assertIncludes(verticalDragHandlerHeader, 'std::unique_ptr<VerticalTabLinkDropHandler> link_drop_handler_;')
+  assertIncludes(verticalDragHandlerHeader, 'std::unique_ptr<TabLinkDropHandler> link_drop_handler_;')
   assertNotIncludes(verticalDragHandlerHeader, 'ElectronSavedTabGroupService')
 
   const verticalDragHandlerSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_tab_drag_handler.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc',
   )
   const verticalDragLinkDropFlow = sliceBetween(
     verticalDragHandlerSource,
-    'VerticalTabDragHandlerImpl::VerticalTabDragHandlerImpl(',
-    'void VerticalTabDragHandlerImpl::OnTabWillBeAdded()',
+    'TabDragHandlerImpl::TabDragHandlerImpl(',
+    'void TabDragHandlerImpl::OnTabWillBeAdded()',
   )
   assertIncludes(verticalDragLinkDropFlow, 'tab_strip_model_(tab_strip_model),')
   assertIncludes(verticalDragLinkDropFlow, 'link_drop_handler_(')
-  assertIncludes(verticalDragLinkDropFlow, 'std::make_unique<VerticalTabLinkDropHandler>(tab_strip_model)')
+  assertIncludes(verticalDragLinkDropFlow, 'std::make_unique<TabLinkDropHandler>(tab_strip_model)')
   assertIncludes(verticalDragLinkDropFlow, 'return link_drop_handler_->GetDropIndexForNode(node, position_hint);')
   assertNotIncludes(verticalDragLinkDropFlow, 'ElectronSavedTabGroupService')
 
   const draggedTabsContainerHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_dragged_tabs_container.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h',
   )
-  assertIncludes(draggedTabsContainerHeader, '#include "chrome/browser/ui/views/tabs/vertical/tab_drag_scroll_handler.h"')
-  assertIncludes(draggedTabsContainerHeader, 'class VerticalDraggedTabsContainer : public TabDragTarget,')
+  assertIncludes(draggedTabsContainerHeader, '#include "chrome/browser/ui/views/tabs/common/tab_drag_scroll_handler.h"')
+  assertIncludes(draggedTabsContainerHeader, 'class DraggedTabsContainer : public TabDragTarget,')
   assertIncludes(draggedTabsContainerHeader, 'public views::ViewObserver,')
   assertIncludes(draggedTabsContainerHeader, 'public gfx::AnimationDelegate')
   assertIncludes(draggedTabsContainerHeader, 'TabDragContext* OnTabDragUpdated(')
@@ -7779,12 +7815,12 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertNotIncludes(draggedTabsContainerHeader, 'ElectronSavedTabGroupService')
 
   const draggedTabsContainerSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/vertical_dragged_tabs_container.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc',
   )
   const draggedTabsScrollFlow = sliceBetween(
     draggedTabsContainerSource,
-    'void VerticalDraggedTabsContainer::ApplyUpdatesForDragPositionChange()',
-    'void VerticalDraggedTabsContainer::OnTabDragExited(',
+    'void DraggedTabsContainer::ApplyUpdatesForDragPositionChange()',
+    'void DraggedTabsContainer::OnTabDragExited(',
   )
   assertIncludes(draggedTabsScrollFlow, 'auto* scroll_view = GetScrollViewForContainer();')
   assertIncludes(draggedTabsScrollFlow, 'scroll_handler_.OnDraggedTabPositionUpdated(')
@@ -7794,25 +7830,25 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertNotIncludes(draggedTabsScrollFlow, 'ElectronSavedTabGroupService')
   const draggedTabsExitFlow = sliceBetween(
     draggedTabsContainerSource,
-    'void VerticalDraggedTabsContainer::OnTabDragExited(',
-    'bool VerticalDraggedTabsContainer::CanDropTab()',
+    'void DraggedTabsContainer::OnTabDragExited(',
+    'bool DraggedTabsContainer::CanDropTab()',
   )
   assertIncludes(draggedTabsExitFlow, 'ResetDragState();')
-  assertIncludes(draggedTabsExitFlow, 'scroll_handler_.StopScrolling();')
+  assertIncludes(draggedTabsExitFlow, 'scroll_handler_.StopScrolling(*scroll_view);')
   assertNotIncludes(draggedTabsExitFlow, 'ElectronSavedTabGroupService')
 
   const dragScrollHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/tab_drag_scroll_handler.h',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_drag_scroll_handler.h',
   )
   assertIncludes(dragScrollHeader, 'class TabDragScrollHandler')
   assertIncludes(dragScrollHeader, 'void OnDraggedTabPositionUpdated(')
-  assertIncludes(dragScrollHeader, 'void StopScrolling();')
+  assertIncludes(dragScrollHeader, 'void StopScrolling(views::ScrollView& scroll_view);')
   assertIncludes(dragScrollHeader, 'base::RepeatingTimer scroll_timer_;')
-  assertIncludes(dragScrollHeader, 'float vertical_scroll_increment_;')
+  assertIncludes(dragScrollHeader, 'float scroll_increment_ = 0.0f;')
   assertNotIncludes(dragScrollHeader, 'ElectronSavedTabGroupService')
 
   const dragScrollSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/vertical/tab_drag_scroll_handler.cc',
+    'electron-dev/src/chrome/browser/ui/views/tabs/common/tab_drag_scroll_handler.cc',
   )
   assertIncludes(dragScrollSource, 'auto* host_view = scroll_view.contents();')
   assertIncludes(dragScrollSource, 'constexpr float kScrollIncrement = 5;')
@@ -7821,20 +7857,23 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertIncludes(dragScrollSource, 'dragged_view_bounds_in_scroll_view.bottom() >= scroll_view.height()')
   assertIncludes(dragScrollSource, 'visible_bounds.y() > 0')
   assertIncludes(dragScrollSource, 'dragged_view_bounds_in_scroll_view.y() <= 0')
-  assertIncludes(dragScrollSource, 'StopScrolling();')
+  assertIncludes(dragScrollSource, 'StopScrolling(scroll_view);')
+  assertIncludes(sourceBlock(dragScrollSource, 'void TabDragScrollHandler::StopScrolling('),
+    'scroll_timer_.Stop();')
   assertIncludes(dragScrollSource, 'constexpr base::TimeDelta kScrollTimerDelay = base::Milliseconds(20);')
   assertIncludes(dragScrollSource, 'scroll_timer_.Start(')
   assertIncludes(dragScrollSource, 'base::BindRepeating(&TabDragScrollHandler::UpdateScrollOffset,')
-  assertIncludes(dragScrollSource, 'scroll_view.ScrollByOffset({0, vertical_scroll_increment_});')
+  assertCodeIncludes(sourceBlock(dragScrollSource, 'void TabDragScrollHandler::UpdateScrollOffset('),
+    'if (IsHorizontalScrollEnabled(scroll_view)) { scroll_view.ScrollByOffset({scroll_increment_, 0}); } else if (IsVerticalScrollEnabled(scroll_view)) { scroll_view.ScrollByOffset({0, scroll_increment_}); }')
   assertNotIncludes(dragScrollSource, 'ElectronSavedTabGroupService')
 
   const verticalRegionSource = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc',
   )
-  const regionDropIndexFlow = sliceBetween(
-    verticalRegionSource,
-    'std::optional<BrowserRootView::DropIndex>\nVerticalTabStripRegionView::GetDropIndex(',
-    'BrowserRootView::DropTarget* VerticalTabStripRegionView::GetDropTarget(',
+  const baseRegionSource = readWorkspaceFile('electron-dev/src/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc')
+  const regionDropIndexFlow = sourceBlock(
+    baseRegionSource,
+    'std::optional<BrowserRootView::DropIndex> BaseTabStripRegionView::GetDropIndex(',
   )
   assertIncludes(regionDropIndexFlow, 'GetPinnedTabsContainer()')
   assertIncludes(regionDropIndexFlow, 'pinned_container->GetLinkDropIndex(')
@@ -7842,20 +7881,18 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertIncludes(regionDropIndexFlow, 'unpinned_container->GetLinkDropIndex(')
   assertIncludes(regionDropIndexFlow, 'return std::nullopt;')
   assertNotIncludes(regionDropIndexFlow, 'ElectronSavedTabGroupService')
-  const regionDropArrowFlow = sliceBetween(
-    verticalRegionSource,
-    'void VerticalTabStripRegionView::SetLinkDropArrow(',
-    'gfx::Rect VerticalTabStripRegionView::GetLinkDropBoundsFromPosition(',
-  )
+  const regionDropArrowFlow = sourceBlock(baseRegionSource, 'void BaseTabStripRegionView::SetLinkDropArrow(')
+    + sourceBlock(baseRegionSource, 'gfx::Rect BaseTabStripRegionView::GetLinkDropBounds(')
+    + sourceBlock(verticalRegionSource, 'gfx::Point VerticalTabStripRegionView::GetLinkDropArrowPosition(')
   assertIncludes(regionDropArrowFlow, 'hover_tab_selector_->CancelTabTransition();')
   assertIncludes(regionDropArrowFlow, 'drop_arrow_.reset();')
   assertIncludes(regionDropArrowFlow, 'hover_tab_selector_->StartTabTransition(index->index);')
   assertIncludes(regionDropArrowFlow, 'std::make_unique<DropArrow>(')
-  assertIncludes(regionDropArrowFlow, 'base::BindRepeating(&VerticalTabStripRegionView::GetLinkDropBounds,')
+  assertIncludes(regionDropArrowFlow, 'base::BindRepeating(&BaseTabStripRegionView::GetLinkDropBounds,')
   assertIncludes(regionDropArrowFlow, 'drop_arrow_->SetIndex(*index);')
   assertIncludes(regionDropArrowFlow, 'DropArrow::MaybeAdjustDisplayBounds(display_bounds);')
-  assertIncludes(regionDropArrowFlow, 'tab_strip_model_->GetTabAtIndex(drop_index.index)')
-  assertIncludes(regionDropArrowFlow, 'root_node_->GetNodeForHandle(tab->GetHandle())')
+  assertIncludes(regionDropArrowFlow, 'tab_strip_model()->GetTabAtIndex(drop_index.index)')
+  assertIncludes(regionDropArrowFlow, 'root_node()->GetNodeForHandle(tab->GetHandle())')
   assertIncludes(regionDropArrowFlow, 'DropArrow::Direction::kLeft')
   assertIncludes(regionDropArrowFlow, 'DropArrow::Direction::kRight')
   assertIncludes(regionDropArrowFlow, 'DropArrow::Direction::kDown')
@@ -7942,7 +7979,7 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
     '}  // namespace tab_groups',
   )
   assertIncludes(tabGroupSyncFactoryWall, 'Saved tab groups are backed by ElectronSavedTabGroupService')
-  assertNotIncludes(tabGroupSyncFactoryWall, 'VerticalTabLinkDropHandler')
+  assertNotIncludes(tabGroupSyncFactoryWall, 'TabLinkDropHandler')
   assertNotIncludes(tabGroupSyncFactoryWall, 'TabDragScrollHandler')
   assertNotIncludes(tabGroupSyncFactoryWall, 'DropArrow')
   assertNotIncludes(tabGroupSyncFactoryWall, 'RoundedScrollBar')
@@ -7953,7 +7990,7 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
   assertIncludes(savedTabGroupService, 'ElectronSavedTabGroupService::OpenGroup(')
   assertIncludes(savedTabGroupService, 'tab_list->AddTabsToGroup(std::nullopt, tabs_to_group)')
   assertIncludes(savedTabGroupService, 'tab_list->SetTabGroupVisualData(')
-  assertNotIncludes(savedTabGroupService, 'VerticalTabLinkDropHandler')
+  assertNotIncludes(savedTabGroupService, 'TabLinkDropHandler')
   assertNotIncludes(savedTabGroupService, 'TabDragScrollHandler')
   assertNotIncludes(savedTabGroupService, 'DropArrow')
   assertNotIncludes(savedTabGroupService, 'RoundedScrollBar')
@@ -7967,7 +8004,7 @@ test('Electron keeps Chrome vertical tab drag/drop helpers on canonical tabstrip
     'v8::Local<v8::Promise> Session::GetBlobData(',
   )
   assertIncludes(savedGroupSessionApi, 'service->OpenGroup(sync_id, browser_window)')
-  assertNotIncludes(savedGroupSessionApi, 'VerticalTabLinkDropHandler')
+  assertNotIncludes(savedGroupSessionApi, 'TabLinkDropHandler')
   assertNotIncludes(savedGroupSessionApi, 'TabDragScrollHandler')
   assertNotIncludes(savedGroupSessionApi, 'DropArrow')
   assertNotIncludes(savedGroupSessionApi, 'RoundedScrollBar')
@@ -8065,12 +8102,13 @@ test('Electron keeps Chrome tab context menu models on canonical tabstrip owners
   assertIncludes(tabMenuBuild, 'tab_strip_->WillContextMenuPin(index)')
   assertIncludes(tabMenuBuild, 'AreAllSitesMuted(*tab_strip_, indices)')
   assertIncludes(tabMenuBuild, 'glic::GlicEnabling::IsReadyForProfile(tab_strip_->profile())')
-  assertIncludes(tabMenuBuild, 'features::kGlicMITabContextMenu')
+  assertCodeIncludes(tabMenuBuild, 'const bool show_glic_items = glic::GlicEnabling::IsReadyForProfile(tab_strip_->profile());')
+  assertIncludes(tabMenuBuild, 'if (show_glic_items && !glic_displayed)')
   assertIncludes(tabMenuBuild, 'AppendGlicItems(index, num_tabs, indices);')
   assertIncludes(tabMenuBuild, 'tab_strip_->delegate()->SupportsReadLater()')
   assertIncludes(tabMenuBuild, 'tab_strip_->GetWebContentsAt(index)')
   assertIncludes(tabMenuBuild, 'tab_strip_->IsReadLaterSupportedForAny(indices)')
-  assertIncludes(tabMenuBuild, 'bwi->GetFeatures().immersive_mode_controller()->IsEnabled()')
+  assertIncludes(tabMenuBuild, 'tabs::kVerticalTabsToggleInTabContextMenu.Get() && controller')
   assertIncludes(tabMenuBuild, 'TabStripModel::CommandToggleVertical')
   assertIncludes(tabMenuBuild, 'extensions::ContextMenuMatcher')
   assertIncludes(tabMenuBuild, 'extensions::MenuManager::Get(tab_strip_->profile())->ExtensionIds()')
@@ -8130,8 +8168,9 @@ test('Electron keeps Chrome tab context menu models on canonical tabstrip owners
   assertIncludes(existingWindowShow, 'return tabbed_browser_count > 1;')
   assertNotIncludes(existingWindowShow, 'ElectronBrowserWindowRegistry')
   assertNotIncludes(existingWindowShow, 'ElectronSavedTabGroupService')
-  assertIncludes(existingWindowSource, 'browser->GetBrowserForMigrationOnly()')
-  assertIncludes(existingWindowSource, 'browser_for_migration->GetWindowTitleForMaxWidth(')
+  assertIncludes(existingWindowSource, 'browser ? WindowMetadataController::From(browser) : nullptr')
+  assertCodeIncludes(existingWindowSource, 'if (!metadata) { continue; }')
+  assertIncludes(existingWindowSource, 'metadata->GetWindowTitleForMaxWidth(')
   assertIncludes(existingWindowSource, 'model()->ExecuteAddToExistingWindowCommand(GetContextIndex(), target_index);')
 
   const existingGroupSource = readWorkspaceFile(
@@ -8208,12 +8247,14 @@ test('Electron keeps Chrome tab context menu models on canonical tabstrip owners
   )
   assertIncludes(splitSwapSource, 'SplitTabSwapMenuModel::SplitTabSwapMenuModel(TabStripModel* tab_strip_model,')
   assertIncludes(splitSwapSource, 'tab_strip_model_(tab_strip_model),')
-  assertIncludes(splitSwapSource, 'tab_strip_model_->GetSplitData(split_id)')
+  assertIncludes(splitSwapSource, 'tab_strip_model_->GetSplitData(*split_id)')
+  assertCodeIncludes(sourceBlock(splitSwapSource, 'void SplitTabSwapMenuModel::ExecuteCommand('), 'if (!split_id) { return; }')
   assertIncludes(splitSwapSource, 'split_tab_data->ListTabs()')
   assertIncludes(splitSwapSource, 'tab_strip_model_->UpdateTabInSplit(tabs_in_split[0], tab_index_,')
   assertIncludes(splitSwapSource, 'tab_strip_model_->UpdateTabInSplit(tabs_in_split[1], tab_index_,')
   assertIncludes(splitSwapSource, 'tab_strip_model_->GetActiveTab()')
-  assertIncludes(splitSwapSource, 'tab_strip_model_->GetSplitData(GetSplitTabId())->visual_data()')
+  assertIncludes(splitSwapSource, 'tab_strip_model_->GetSplitData(*split_id)->visual_data()')
+  assertCodeIncludes(sourceBlock(splitSwapSource, 'SplitTabSwapMenuModel::GetSplitLayout() const'), 'if (!split_id.has_value()) { return std::nullopt; }')
   assertNotIncludes(splitSwapSource, 'ElectronSavedTabGroupService')
 
   const splitLayoutSource = readWorkspaceFile(
@@ -8235,8 +8276,10 @@ test('Electron keeps Chrome tab context menu models on canonical tabstrip owners
   assertIncludes(glicTabSubMenuSource, 'tab_strip_model_->selection_model().selected_tabs()')
   assertIncludes(glicTabSubMenuSource, 'tabs::TabInterface::GetFromContents(')
   assertIncludes(glicTabSubMenuSource, 'tab_strip_model_->GetWebContentsAt(context_index_)')
-  assertIncludes(glicTabSubMenuSource, 'CreateNewConversationForTabs(tabs)')
-  assertIncludes(glicTabSubMenuSource, 'ShowInstanceForTabs(')
+  assertIncludes(glicTabSubMenuSource, 'options.target = Target(*target_tab, NewConversation());')
+  assertCodeIncludes(glicTabSubMenuSource, 'options.target = Target(*target_tab, recent_conversations_[conversation_index].instance_id);')
+  assertIncludes(glicTabSubMenuSource, 'TabSharingOptions(tab_handles, GlicPinTrigger::kContextMenu)')
+  assertIncludes(glicTabSubMenuSource, 'service->instance_coordinator().Invoke(std::move(options));')
   assertNotIncludes(glicTabSubMenuSource, 'ElectronAIManager')
   assertNotIncludes(glicTabSubMenuSource, 'ElectronSavedTabGroupService')
 
@@ -8410,7 +8453,7 @@ test('Electron keeps TabListInterface bridge ownership split from ContentView sh
   assertIncludes(chromeTabStripDelegateSource, 'chrome::MoveTabsToExistingWindow(')
   assertIncludes(chromeTabStripDelegateSource, 'chrome::MoveTabsToNewWindow(browser_, indices);')
   assertIncludes(chromeTabStripDelegateSource, 'chrome::MoveGroupToNewWindow(browser_, group);')
-  assertIncludes(chromeTabStripDelegateSource, 'BrowserLiveTabContext::FindContextWithGroup(group, browser_->profile())')
+  assert.match(chromeTabStripDelegateSource, /BrowserLiveTabContext::FindContextWithGroup\(\s*group, browser_->GetProfile\(\)\)/)
   assertIncludes(chromeTabStripDelegateSource, 'tab_groups::SavedTabGroupUtils::MaybeShowSavedTabGroupDeletionDialog(')
   assertIncludes(chromeTabStripDelegateSource, 'return browser_;')
   assertNotIncludes(chromeTabStripDelegateSource, 'ElectronTabListInterface')
@@ -8589,59 +8632,46 @@ test('Electron keeps TabListInterface bridge ownership split from ContentView sh
 
 test('Electron routes Chrome browser-finder helpers through canonical tab/window owners', () => {
   const browserFinderHeader = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/browser_finder.h',
+    'electron-dev/src/chrome/browser/ui/browser_window/public/browser_collection.h',
   )
-  assertIncludes(browserFinderHeader, 'Browser* FindBrowserWithTab(const content::WebContents* web_contents);')
-  assertIncludes(browserFinderHeader, 'size_t GetBrowserCount(Profile* profile);')
-  assertIncludes(browserFinderHeader, 'BrowserWindowInterface is intended to be a replacement for Browser*')
-  assertIncludes(browserFinderHeader, 'WARNING: Do not use this method. See comment at top of file.')
+  assertCodeIncludes(browserFinderHeader, 'BrowserWindowInterface* FindBrowserWithTab(const content::WebContents* web_contents);')
+  assertIncludes(browserFinderHeader, 'virtual size_t GetSize() const = 0;')
 
   const browserFinderSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/browser_finder.cc',
+    'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_collection.cc',
   )
-  assertIncludes(browserFinderSource, 'chrome/browser/ui/browser_window/public/global_browser_collection.h')
-  assertIncludes(browserFinderSource, 'chrome/browser/ui/tab_contents/tab_contents_iterator.h')
   assertIncludes(browserFinderSource, 'components/tabs/public/tab_interface.h')
-  assertIncludes(
-    browserFinderSource,
-    'electron/shell/browser/browser_window/electron_browser_window_interface.h',
-  )
 
-  const browserMatches = sliceBetween(
-    browserFinderSource,
-    'bool BrowserMatches(BrowserWindowInterface* browser,',
-    'size_t GetBrowserCountImpl(Profile* profile,',
-  )
-  assertIncludes(browserMatches, 'Browser* browser_for_migration = browser->GetBrowserForMigrationOnly();')
-  assertIncludes(browserMatches, 'browser_for_migration->CanSupportWindowFeature(window_feature)')
-  assertIncludes(browserMatches, 'DoesBrowserMatchProfile(*browser, profile, match_types)')
-  assertIncludes(browserMatches, 'browser->GetType() != BrowserWindowInterface::TYPE_NORMAL')
+  const profileCollections = readWorkspaceFile('electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc')
+  const browserMatches = sourceBlock(profileCollections,
+    'bool BrowserMatchesProfile(BrowserWindowInterface* browser) const')
+  assertCodeIncludes(browserMatches, 'return browser && !browser->IsDeleteScheduled() && browser->GetProfile() == &profile_.get();')
   assertIncludes(browserMatches, 'browser->IsDeleteScheduled()')
   assertNotIncludes(browserMatches, 'BrowserList')
   assertNotIncludes(browserMatches, 'ElectronBrowserWindowRegistry')
-
-  const browserCount = sliceBetween(
-    browserFinderSource,
-    'size_t GetBrowserCountImpl(Profile* profile,',
-    '// Forward declaration.',
-  )
-  assertIncludes(browserCount, 'GlobalBrowserCollection::GetInstance()->ForEach')
-  assertIncludes(browserCount, 'BrowserMatches(browser, profile,')
-  assertIncludes(browserCount, 'Browser::WindowFeature::kFeatureNone')
+  const profileCollection = sourceBlock(profileCollections, 'class ElectronProfileBrowserCollection')
+  const browserCount = sourceBlock(profileCollection, 'size_t GetSize() const override')
+  assertIncludes(browserCount, 'GetElectronGlobalBrowserCollection()')
+  assertIncludes(browserCount, 'collection->ForEach(')
+  assertCodeIncludes(browserCount, 'if (BrowserMatchesProfile(browser)) { ++size; }')
+  assertIncludes(browserCount, 'return size;')
   assertNotIncludes(browserCount, 'BrowserList')
   assertNotIncludes(browserCount, 'ElectronBrowserWindowRegistry')
+  const findTabbed = sourceBlock(profileCollections, 'BrowserWindowInterface* ProfileBrowserCollection::FindTabbedBrowser(')
+  assertIncludes(findTabbed, 'browser->GetType() != BrowserWindowInterface::TYPE_NORMAL')
+  assertIncludes(findTabbed, 'browser->IsDeleteScheduled()')
 
-  const findBrowserWithTab = sliceBetween(
+  const findBrowserWithTab = sourceBlock(
     browserFinderSource,
-    'Browser* FindBrowserWithTab(const WebContents* web_contents)',
-    'size_t GetBrowserCount(Profile* profile)',
+    'BrowserWindowInterface* BrowserCollection::FindBrowserWithTab(',
   )
-  assertIncludes(findBrowserWithTab, 'tabs::TabInterface::MaybeGetFromContents(mutable_web_contents)')
+  assertCodeIncludes(findBrowserWithTab, 'tabs::TabInterface::MaybeGetFromContents(const_cast<content::WebContents*>(web_contents))')
   assertIncludes(findBrowserWithTab, 'tab->GetBrowserWindowInterface()')
-  assertIncludes(findBrowserWithTab, 'browser_window ? browser_window->GetBrowserForMigrationOnly()')
-  assertIncludes(findBrowserWithTab, 'electron::browser_window::FindRegisteredBrowserWindowForWebContents(')
-  assertIncludes(findBrowserWithTab, 'tabs::ForEachTabInterface([web_contents, &found](tabs::TabInterface* tab)')
-  assertIncludes(findBrowserWithTab, 'tab->GetContents() == web_contents')
+  assertCodeIncludes(findBrowserWithTab, 'if (!tab) { return nullptr; }')
+  assertCodeIncludes(findBrowserWithTab, 'if (!host_browser) { return nullptr; }')
+  assertCodeIncludes(findBrowserWithTab, 'if (host_browser == browser) { found = true; }')
+  assertIncludes(findBrowserWithTab, 'return !found;')
+  assertIncludes(findBrowserWithTab, 'return found ? host_browser : nullptr;')
   assertNotIncludes(findBrowserWithTab, 'BrowserList')
   assertNotIncludes(findBrowserWithTab, 'ElectronBrowserWindowRegistry')
   assertNotIncludes(findBrowserWithTab, 'WebContentsHolder')
@@ -8810,15 +8840,21 @@ test('Electron routes Chrome tab contents iterator through canonical tab lists',
   assertNotIncludes(electronGetAllTabs, 'BrowserTabStripModelDelegate')
 
   const browserFinderSource = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/browser_finder.cc',
+    'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_collection.cc',
   )
-  const findBrowserWithTab = sliceBetween(
+  const findBrowserWithTab = sourceBlock(
     browserFinderSource,
-    'Browser* FindBrowserWithTab(const WebContents* web_contents)',
-    'size_t GetBrowserCount(Profile* profile)',
+    'BrowserWindowInterface* BrowserCollection::FindBrowserWithTab(',
   )
-  assertIncludes(findBrowserWithTab, 'tabs::ForEachTabInterface([web_contents, &found](tabs::TabInterface* tab)')
-  assertIncludes(findBrowserWithTab, 'tab->GetContents() == web_contents')
+  assertIncludes(findBrowserWithTab, 'tab->GetBrowserWindowInterface()')
+  assertIncludes(findBrowserWithTab, 'return found ? host_browser : nullptr;')
+  const lazyTabLookup = sourceBlock(electronBrowserWindowSource,
+    'BrowserWindowInterface* FindBrowserWindowWithLazyTabInterface(')
+  assertIncludes(lazyTabLookup, 'for (auto* tab : tab_list->GetAllTabs())')
+  assertIncludes(lazyTabLookup, 'tab->GetContents() == web_contents')
+  assertIncludes(sourceBlock(electronBrowserWindowSource,
+    'BrowserWindowInterface* FindRegisteredBrowserWindowForWebContents('),
+    'FindBrowserWindowWithLazyTabInterface(collection, web_contents)')
 
   const tabContentsIteratorUnitTest = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/tab_contents/tab_contents_iterator_unittest.cc',
@@ -10027,7 +10063,20 @@ test('Electron keeps Chrome visibility observer on canonical browser owners', ()
   assertIncludes(holderViewportVisibility, 'ScheduleBackgroundFreeze()')
   assertIncludes(holderViewportVisibility, '->SetVisible(visible);')
   assertIncludes(holderViewportVisibility, 'LoadRestoredNavigationIfNeeded();')
-  assertIncludes(holderViewportVisibility, 'auto_pip_controller->OnWebContentsActivated();')
+  const autoPipSource = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/media/electron_auto_picture_in_picture_controller.cc',
+  )
+  const autoPipSubscriptions = sourceBlock(autoPipSource,
+    'ElectronAutoPictureInPictureController::ElectronAutoPictureInPictureController(')
+  assertIncludes(autoPipSubscriptions, 'tabs::TabInterface::MaybeGetFromContents(web_contents)')
+  assertIncludes(autoPipSubscriptions, 'CHECK(tab);')
+  assertCodeIncludes(autoPipSubscriptions,
+    'tab->RegisterDidActivate(base::BindRepeating(&ElectronAutoPictureInPictureController::OnTabActivated,')
+  const autoPipActivation = sourceBlock(autoPipSource,
+    'void ElectronAutoPictureInPictureController::OnTabActivated(')
+  assertIncludes(autoPipActivation, 'tab_is_active_ = true;')
+  assertIncludes(autoPipActivation, 'ExitAutoPictureInPictureForOwnerReturn();')
+  assertIncludes(autoPipActivation, 'HandlePresentationStateChange();')
   assertIncludes(holderViewportVisibility, 'RestorePasswordSavePromptIfNeeded();')
   assertIncludes(holderViewportVisibility, 'HidePasswordSavePromptViewOnly();')
   assertIncludes(holderViewportVisibility, 'PushBrowserTabState();')
@@ -10080,7 +10129,7 @@ test('Electron keeps Chrome visibility observer on canonical browser owners', ()
   const hiddenPagePrefs = sliceBetween(
     webContentsPreferences,
     'prefs->hidden_page = false;',
-    'prefs->offscreen = offscreen_;',
+    'prefs->offscreen = renderer_.offscreen;',
   )
   assertIncludes(hiddenPagePrefs, 'window->IsVisible() && !window->IsMinimized()')
   assertIncludes(hiddenPagePrefs, 'prefs->hidden_page = true;')
@@ -10183,39 +10232,34 @@ test('Electron keeps Chrome unload controller on canonical browser close owners'
   assertIncludes(unloadObserverFlow, 'TabStripModelChange::kRemoved')
   assertIncludes(unloadObserverFlow, 'web_contents_collection_.StartObserving(contents);')
   assertIncludes(unloadObserverFlow, 'weak_factory_.InvalidateWeakPtrs();')
-  assertIncludes(unloadObserverFlow, 'browser_->OnWindowClosing();')
+  assertIncludes(unloadObserverFlow, 'UnloadController::From(browser_)->OnWindowClosing();')
   assertIncludes(unloadObserverFlow, 'web_contents->ClosePage();')
   assertIncludes(unloadObserverFlow, 'base::BindOnce(&UnloadController::ProcessPendingTabs')
   assertNotIncludes(unloadObserverFlow, 'WebContentsHolder')
   assertNotIncludes(unloadObserverFlow, 'ElectronBrowserWindowRegistry')
 
-  const unloadPolicyFlow = sliceBetween(
+  const unloadPolicyFlow = sourceBlock(
     unloadSource,
     'bool UnloadController::IsUnclosableApp() const',
-    '  return web_app::WebAppProvider::GetForWebContents(active_web_contents)',
   )
   assertIncludes(unloadPolicyFlow, 'web_app::AppBrowserController::IsWebApp(browser_.get())')
   assertIncludes(unloadPolicyFlow, 'TabStripModel* tab_strip_model = browser_->tab_strip_model();')
   assertIncludes(unloadPolicyFlow, 'tab_strip_model->GetActiveWebContents()')
-  assertIncludes(
-    unloadSource,
-    '->policy_manager()\n      .IsPreventCloseEnabled(browser_->app_controller()->app_id())',
-  )
+  assertIncludes(unloadPolicyFlow, 'web_app::AppBrowserController::From(browser_)')
+  assertCodeIncludes(unloadPolicyFlow, '->policy_manager().IsPreventCloseEnabled(app_controller->app_id())')
 
   const chromeBrowserSource = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/browser.cc',
   )
-  const browserCloseOwner = sliceBetween(
-    chromeBrowserSource,
-    'Browser::WarnBeforeClosingResult Browser::MaybeWarnBeforeClosing(',
-    'void Browser::SetWindowUserTitle(',
-  )
-  assertIncludes(browserCloseOwner, 'UnloadController::From(this)->force_skip_warning_user_on_close()')
-  assertIncludes(browserCloseOwner, 'return UnloadController::From(this)->GetBrowserClosingStatus();')
-  assertIncludes(browserCloseOwner, 'browser_close_cancelled_callback_list_.Notify(this, close_status);')
-  assertIncludes(browserCloseOwner, 'return UnloadController::From(this)->TryToCloseWindow(skip_beforeunload,')
-  assertIncludes(browserCloseOwner, 'UnloadController::From(this)->ResetTryToCloseWindow();')
-  assertIncludes(browserCloseOwner, 'return UnloadController::From(this)->is_attempting_to_close_browser();')
+  const browserCloseOwner = sourceBlock(unloadSource, 'bool UnloadController::HandleBeforeClose()')
+  assertIncludes(browserCloseOwner, 'force_skip_warning_user_on_close()')
+  assertIncludes(browserCloseOwner, 'return GetBrowserClosingStatus();')
+  assertIncludes(browserCloseOwner, 'browser_->NotifyWindowCloseCancelled(close_status);')
+  assertIncludes(sourceBlock(chromeBrowserSource, 'void Browser::NotifyWindowCloseCancelled('),
+    'browser_close_cancelled_callback_list_.Notify(this, status);')
+  const closeAttempt = sourceBlock(unloadSource, 'bool UnloadController::TryToCloseWindow(')
+  assertCodeIncludes(closeAttempt, 'is_attempting_to_close_browser_ = true; on_close_confirmed_ = on_close_confirmed; ProcessPendingTabs(skip_beforeunload); return !skip_beforeunload;')
+  assertIncludes(sourceBlock(unloadSource, 'void UnloadController::ResetTryToCloseWindow()'), 'CancelWindowClose();')
   assertNotIncludes(browserCloseOwner, 'WebContentsHolder')
 
   const browserContentsClose = sliceBetween(
@@ -10278,7 +10322,10 @@ test('Electron keeps Chrome unload controller on canonical browser close owners'
   assertIncludes(holderCloseOwner, 'web_contents_->NeedToFireBeforeUnloadOrUnloadEvents()')
   assertIncludes(holderCloseOwner, 'frame->NotifyUserActivation(')
   assertIncludes(holderCloseOwner, 'web_contents_->DispatchBeforeUnload(false /* auto_cancel */);')
-  assertIncludes(holderCloseOwner, 'web_contents_->Close();')
+  assertIncludes(holderCloseOwner, 'WebContentsHasBeforeUnloadHandler(web_contents_.get())')
+  assertCodeIncludes(holderCloseOwner, 'if (frozen_) SetFrozen(false);')
+  assertCodeIncludes(holderCloseOwner, 'if (StashForLiveRestoreClose()) return; const int32_t closing_wc_id = wc_id_; Destroy(closing_wc_id);')
+  assertCodeIncludes(holderCloseOwner, 'if (!pending_close_callback_.is_null()) { std::move(callback).Run(false, "close-in-progress"); return; }')
   assertNotIncludes(holderCloseOwner, 'UnloadController')
 
   const holderBeforeUnloadOwner = sliceBetween(
@@ -10366,7 +10413,7 @@ test('Electron keeps Chrome browser close manager on canonical app close owners'
   assertIncludes(closeCancel, 'browser_shutdown::SetTryingToQuit(false);')
   assertIncludes(closeCancel, 'GlobalBrowserCollection::GetInstance()->ForEach(')
   assertIncludes(closeCancel, 'Browser* browser_for_migration =')
-  assertIncludes(closeCancel, 'browser_for_migration->ResetTryToCloseWindow();')
+  assertIncludes(closeCancel, 'UnloadController::From(browser_for_migration)->ResetTryToCloseWindow();')
   assertIncludes(closeCancel, 'BrowserCollection::Order::kCreation')
   assertNotIncludes(closeCancel, 'WebContentsHolder')
   assertNotIncludes(closeCancel, 'ElectronBrowserWindowRegistry')
@@ -10378,7 +10425,7 @@ test('Electron keeps Chrome browser close manager on canonical app close owners'
   )
   assertIncludes(closeTry, 'GlobalBrowserCollection::GetInstance()->ForEach(')
   assertIncludes(closeTry, 'Browser* browser_for_migration = browser->GetBrowserForMigrationOnly();')
-  assertIncludes(closeTry, 'browser_for_migration->TryToCloseWindow(')
+  assertIncludes(closeTry, 'UnloadController::From(browser_for_migration)->TryToCloseWindow(')
   assertIncludes(closeTry, 'base::BindRepeating(')
   assertIncludes(closeTry, '&BrowserCloseManager::OnBrowserReportCloseable')
   assertIncludes(closeTry, 'current_browser_ = browser;')
@@ -10395,7 +10442,7 @@ test('Electron keeps Chrome browser close manager on canonical app close owners'
   assertIncludes(closeDownloads, 'DownloadCoreService::BlockingShutdownCountAllProfiles()')
   assertIncludes(closeDownloads, 'ConfirmCloseWithPendingDownloads(')
   assertIncludes(closeDownloads, 'ForEachCurrentBrowserWindowInterfaceOrderedByActivation(')
-  assertIncludes(closeDownloads, 'browser = bwi->GetBrowserForMigrationOnly();')
+  assertIncludes(closeDownloads, 'browser_window = BrowserWindow::FromBrowser(bwi);')
   assertIncludes(closeDownloads, 'ConfirmBrowserCloseWithPendingDownloads(')
   assertIncludes(closeDownloads, 'void BrowserCloseManager::OnReportDownloadsCancellable(bool proceed)')
   assertIncludes(closeDownloads, 'ShowInProgressDownloads(profile);')
@@ -10441,8 +10488,8 @@ test('Electron keeps Chrome browser close manager on canonical app close owners'
   )
   assertIncludes(profileCloseFlow, 'GlobalBrowserCollection::GetInstance()->ForEach(')
   assertIncludes(profileCloseFlow, 'browser->GetProfile()->GetOriginalProfile() == original_profile')
-  assertIncludes(profileCloseFlow, 'browser->GetBrowserForMigrationOnly()->TryToCloseWindow(')
-  assertIncludes(profileCloseFlow, 'base::BindRepeating(&PostTryToCloseBrowsersForProfile')
+  assertCodeIncludes(profileCloseFlow, 'UnloadController::From(browser->GetBrowserForMigrationOnly())->TryToCloseWindow(')
+  assertCodeIncludes(profileCloseFlow, 'base::BindRepeating(&PostTryToCloseBrowsersForProfile')
   assertIncludes(profileCloseFlow, 'browser->GetWindow()->Close();')
   assertNotIncludes(profileCloseFlow, 'WebContentsHolder')
   assertNotIncludes(profileCloseFlow, 'ElectronBrowserWindowRegistry')
@@ -10713,7 +10760,7 @@ test('Electron keeps Chrome smart restart observers on canonical restart owners'
   assertIncludes(preRestartCounts, 'SessionRestore::StateCounts counts;')
   assertIncludes(preRestartCounts, 'GlobalBrowserCollection::GetInstance()->ForEach(')
   assertIncludes(preRestartCounts, 'browser->GetProfile() != profile')
-  assertIncludes(preRestartCounts, 'browser->GetBrowserForMigrationOnly()\n                  ->omit_from_session_restore()')
+  assertIncludes(preRestartCounts, 'BrowserInitState::From(browser)->omit_from_session_restore()')
   assertIncludes(preRestartCounts, 'BrowserWindowInterface::Type::TYPE_NORMAL')
   assertIncludes(preRestartCounts, 'counts.normal_tabs += browser->GetTabStripModel()->count();')
   assertIncludes(preRestartCounts, 'counts.app_tabs += browser->GetTabStripModel()->count();')
@@ -11132,7 +11179,7 @@ test('Electron keeps Chrome core tab helper browser-command updates on canonical
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 2',
   )
   assertIncludes(chromeAttachTabHelpers, 'CreateSessionServiceTabHelper(web_contents);')
@@ -11245,10 +11292,10 @@ test('Electron keeps Chrome popunder prevention on canonical tab/window owners',
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 2',
   )
-  assertIncludes(
+  assertCodeIncludes(
     chromeAttachTabHelpers,
     'blocked_content::PopupBlockerTabHelper::CreateForWebContents(web_contents);',
   )
@@ -11341,7 +11388,9 @@ test('Electron keeps Chrome popunder prevention on canonical tab/window owners',
   assertIncludes(holderPopupOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);')
   assertIncludes(holderPopupOwner, 'NotifyWebNavigationCreatedNavigationTarget(source, popup_contents,')
   assertIncludes(holderPopupOwner, 'client_->OnNewWindow(')
-  assertIncludes(holderPopupOwner, 'api_wc->Emit("new-window", target_url.spec(),')
+  assertIncludes(holderPopupOwner, 'GURL popup_url = target_url;')
+  assertIncludes(holderPopupOwner, 'popup_url = tracker->url;')
+  assertIncludes(holderPopupOwner, 'api_wc->Emit("new-window", popup_url.spec(),')
   assertNotIncludes(holderPopupOwner, 'PopunderPreventer')
   assertNotIncludes(holderPopupOwner, 'GlobalBrowserCollection')
 
@@ -11438,7 +11487,7 @@ test('Electron keeps Chrome focus-after-navigation helper split from contentview
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(chromeAttachTabHelpers, 'FocusTabAfterNavigationHelper::CreateForWebContents(web_contents);')
@@ -11485,7 +11534,10 @@ test('Electron keeps Chrome focus-after-navigation helper split from contentview
     'void ContentsViewHost::ActivateContents(content::WebContents* contents)',
     'void ContentsViewHost::UpdateTargetURL(',
   )
-  assertIncludes(contentsViewActivation, 'if (!contents || contents != web_contents_)')
+  assertCodeIncludes(contentsViewActivation, 'if (!contents) return;')
+  assertIncludes(contentsViewActivation, 'entry.GetWebContents() == contents')
+  assertCodeIncludes(contentsViewActivation, 'if (target_tab_id < 0) return;')
+  assertCodeIncludes(contentsViewActivation, 'if (target_tab_id != active_tab_id_) SwitchTab(target_tab_id);')
   assertIncludes(contentsViewActivation, 'Focus();')
 
   const contentsViewFocusEvents = sliceBetween(
@@ -11641,10 +11693,11 @@ test('Electron keeps Chrome framebust block helper split from contentview popup 
   assertIncludes(pageReset, 'content_settings::UpdateLocationBarUiForWebContents(web_contents());')
 
   const chromeBrowser = readWorkspaceFile('electron-dev/src/chrome/browser/ui/browser.cc')
-  const didBlockNavigation = sliceBetween(
-    chromeBrowser,
-    'void Browser::OnDidBlockNavigation(',
-    'content::PictureInPictureResult Browser::EnterPictureInPicture(',
+  assertIncludes(sourceBlock(chromeBrowser, 'void Browser::OnDidBlockNavigation('),
+    'BrowserWebContentsDelegate::From(this)->OnDidBlockNavigation(')
+  const didBlockNavigation = sourceBlock(
+    readWorkspaceFile('electron-dev/src/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc'),
+    'void BrowserWebContentsDelegate::OnDidBlockNavigation(',
   )
   assertIncludes(didBlockNavigation, 'blink::mojom::NavigationBlockedReason::kRedirectWithNoUserGesture')
   assertIncludes(didBlockNavigation, 'FramebustBlockTabHelper::FromWebContents(web_contents)')
@@ -11707,7 +11760,7 @@ test('Electron keeps Chrome framebust block helper split from contentview popup 
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(chromeAttachTabHelpers, 'FramebustBlockTabHelper::CreateForWebContents(web_contents);')
@@ -11762,7 +11815,9 @@ test('Electron keeps Chrome framebust block helper split from contentview popup 
   assertIncludes(holderPopupOwner, 'holder_ptr->SetEmbedderWebContents(nullptr);')
   assertIncludes(holderPopupOwner, 'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);')
   assertIncludes(holderPopupOwner, 'client_->OnNewWindow(')
-  assertIncludes(holderPopupOwner, 'api_wc->Emit("new-window", target_url.spec(),')
+  assertIncludes(holderPopupOwner, 'api_wc->Emit("new-window", popup_url.spec(),')
+  assertIncludes(holderPopupOwner, 'GURL popup_url = target_url;')
+  assertIncludes(holderPopupOwner, 'popup_url = tracker->url;')
   assertNotIncludes(holderPopupOwner, 'FramebustBlockTabHelper')
   assertNotIncludes(holderPopupOwner, 'ContentSettingFramebustBlock')
 
@@ -11803,7 +11858,8 @@ test('Electron keeps Chrome framebust block helper split from contentview popup 
   assertIncludes(openGuestWindow, 'const webContents = createWindow({')
   assertIncludes(openGuestWindow, 'const window = new BrowserWindow({')
   assertIncludes(openGuestWindow, 'window.loadURL(url, {')
-  assertIncludes(openGuestWindow, 'handleWindowLifecycleEvents({ embedder, guest: window.webContents, outlivesOpener });')
+  assertIncludes(openGuestWindow, 'const contents = window.webContents;')
+  assertIncludes(openGuestWindow, 'handleWindowLifecycleEvents({ embedder, guest: contents, outlivesOpener });')
   assertIncludes(openGuestWindow, 'embedder.emit(\'did-create-window\', window,')
   assertNotIncludes(openGuestWindow, 'FramebustBlockTabHelper')
   assertNotIncludes(openGuestWindow, 'ContentSettingFramebustBlock')
@@ -11831,7 +11887,7 @@ test('Electron keeps BrowserSyncedTabDelegate split from authoritative contentvi
     'WebContentsHolder* WebContentsHolder::FromId(int32_t wc_id)',
   )
   assertIncludes(restore, 'BrowserContextForPartition(options.partition,')
-  assertIncludes(restore, 'EnsureAuthoritativeBrowserWindowForRestore(embedder,')
+  assertIncludes(restore, 'EnsureAuthoritativeBrowserWindowForContext(embedder,')
   assertIncludes(restore, 'authoritative_restore_browser->GetTabStripModel()')
   assertIncludes(
     restore,
@@ -11885,7 +11941,7 @@ test('Electron routes Chrome FormInteractionTabHelper through Electron performan
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(chromeAttachTabHelpers, 'FormInteractionTabHelper::CreateForWebContents(web_contents);')
@@ -12023,7 +12079,7 @@ test('Electron keeps Chrome IntentPickerTabHelper split from contentview app-lin
     'bool IsShuttingDown(content::WebContents* web_contents)',
   )
   assertIncludes(chromeIntentBubble, 'GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents)')
-  assertIncludes(chromeIntentBubble, 'browser->GetBrowserForMigrationOnly()->window()->ShowIntentPickerBubble(')
+  assertIncludes(chromeIntentBubble, 'BrowserWindow::FromBrowser(browser)->ShowIntentPickerBubble(')
   assertIncludes(chromeIntentBubble, 'apps::IntentPickerBubbleType::kLinkCapturing')
   assertNotIncludes(chromeIntentBubble, 'RequestPrompt(')
 
@@ -12074,8 +12130,7 @@ test('Electron keeps Chrome IntentPickerTabHelper split from contentview app-lin
   assertIncludes(chromeIntentPageAction, 'GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(')
   assertIncludes(chromeIntentPageAction, 'tabs::TabInterface::GetFromContents(&GetWebContents())')
   assertIncludes(chromeIntentPageAction, 'UpdatePageAction(tab_interface, should_show_icon);')
-  assertIncludes(chromeIntentPageAction, 'browser->GetBrowserForMigrationOnly()->window()->UpdatePageActionIcon(')
-  assertIncludes(chromeIntentPageAction, 'PageActionIconType::kIntentPicker')
+  assertNotIncludes(chromeIntentPageAction, 'browser->GetBrowserForMigrationOnly()->window()->UpdatePageActionIcon(')
   assertIncludes(chromeIntentPageAction, 'controller->UpdatePageActionVisibility(show_icon, app_icon(),')
 
   const chromeIntentDelegate = readWorkspaceFile(
@@ -12113,8 +12168,9 @@ test('Electron keeps Chrome IntentPickerTabHelper split from contentview app-lin
     'void ToolbarView::ShowIntentPickerBubble(',
     'void ToolbarView::ShowBookmarkBubble(',
   )
-  assertIncludes(toolbarIntentBubble, 'GetIntentChipButton()')
-  assertIncludes(toolbarIntentBubble, 'GetPageActionView(kActionShowIntentPicker)')
+  assertIncludes(toolbarIntentBubble, 'GetPageActionViewInterface(kActionShowIntentPicker)')
+  assertIncludes(toolbarIntentBubble, 'kIntentPickerPageActionElementId')
+  assertIncludes(toolbarIntentBubble, 'GetBubbleAnchor(std::nullopt)')
   assertIncludes(toolbarIntentBubble, 'IntentPickerBubbleView::ShowBubble(')
 
   const chromeWebAppUiManager = readWorkspaceFile(
@@ -12145,7 +12201,7 @@ test('Electron keeps Chrome IntentPickerTabHelper split from contentview app-lin
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(chromeAttachTabHelpers, 'FramebustBlockTabHelper::CreateForWebContents(web_contents);')
@@ -12439,7 +12495,7 @@ test('Electron keeps Chrome TabModalDialogManager split from contentview prompt 
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -12450,7 +12506,12 @@ test('Electron keeps Chrome TabModalDialogManager split from contentview prompt 
       '      web_contents,',
       '      std::make_unique<JavaScriptTabModalDialogManagerDelegateDesktop>(',
       '          web_contents));',
-      '  ManagePasswordsUIController::CreateForWebContents(web_contents);',
+      '',
+      '  // ManagePasswordsUIController expects ChromePasswordManagerClient to be',
+      '  // created, which is gated by enable_browser_autofill.',
+      '  if (enable_browser_autofill) {',
+      '    ManagePasswordsUIController::CreateForWebContents(web_contents);',
+      '  }',
     ].join('\n'),
   )
 
@@ -12655,7 +12716,7 @@ test('Electron keeps Chrome ManagePasswordsUIController split from contentview p
   assertIncludes(chromeIconAndBubble, 'tabs::TabInterface::MaybeGetFromContents(web_contents())')
   assertIncludes(chromeIconAndBubble, 'tab_features->manage_passwords_page_action_controller()')
   assertIncludes(chromeIconAndBubble, 'kActionShowPasswordsBubbleOrPage')
-  assertIncludes(chromeIconAndBubble, 'controller->UpdateVisibility(state, is_blocklisted, *this,')
+  assertIncludes(chromeIconAndBubble, 'controller->UpdateVisibility(state, *this, *passwords_action_item);')
   assertIncludes(chromeIconAndBubble, 'QueueOrShowBubble(/*user_action=*/false);')
   assertNotIncludes(chromeIconAndBubble, 'PasswordSavePrompt')
 
@@ -12697,7 +12758,8 @@ test('Electron keeps Chrome ManagePasswordsUIController split from contentview p
     'void PasswordBubbleViewBase::SetBubbleHeader(',
   )
   assertIncludes(chromeBubbleFactory, 'GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents)')
-  assertIncludes(chromeBubbleFactory, 'BrowserView::GetBrowserViewForBrowser(browser)')
+  assertIncludes(chromeBubbleFactory, 'ToolbarButtonProvider::From(browser)')
+  assertIncludes(chromeBubbleFactory, 'if (!button_provider)')
   assertIncludes(chromeBubbleFactory, 'button_provider->GetBubbleAnchor(kActionShowPasswordsBubbleOrPage)')
   assertIncludes(chromeBubbleFactory, 'PasswordBubbleViewBase* bubble = CreateBubble(web_contents, anchor, reason);')
   assertIncludes(chromeBubbleFactory, 'new ManagePasswordsView(web_contents, anchor_view)')
@@ -12710,7 +12772,7 @@ test('Electron keeps Chrome ManagePasswordsUIController split from contentview p
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(chromeAttachTabHelpers, 'ChromePasswordManagerClient::CreateForWebContents(web_contents);')
@@ -12721,7 +12783,12 @@ test('Electron keeps Chrome ManagePasswordsUIController split from contentview p
       '      web_contents,',
       '      std::make_unique<JavaScriptTabModalDialogManagerDelegateDesktop>(',
       '          web_contents));',
-      '  ManagePasswordsUIController::CreateForWebContents(web_contents);',
+      '',
+      '  // ManagePasswordsUIController expects ChromePasswordManagerClient to be',
+      '  // created, which is gated by enable_browser_autofill.',
+      '  if (enable_browser_autofill) {',
+      '    ManagePasswordsUIController::CreateForWebContents(web_contents);',
+      '  }',
       '',
       '  if (SearchEngineChoiceTabHelper::IsHelperNeeded()) {',
     ].join('\n'),
@@ -13014,7 +13081,7 @@ test('Electron keeps Chrome SearchEngineChoiceTabHelper split from search-engine
   )
   assertIncludes(
     chromeDialogShow,
-    'SearchEngineChoiceDialogServiceFactory::GetForProfile(browser.profile())',
+    'SearchEngineChoiceDialogServiceFactory::GetForProfile(\n          browser.GetProfile())',
   )
   assertIncludes(chromeDialogShow, 'dialog_service->RegisterDialog(browser,')
   assertIncludes(chromeDialogShow, 'constrained_window::CreateBrowserModalDialogViews(')
@@ -13037,13 +13104,15 @@ test('Electron keeps Chrome SearchEngineChoiceTabHelper split from search-engine
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
     chromeAttachTabHelpers,
     [
-      '  ManagePasswordsUIController::CreateForWebContents(web_contents);',
+      '  if (enable_browser_autofill) {',
+      '    ManagePasswordsUIController::CreateForWebContents(web_contents);',
+      '  }',
       '',
       '  if (SearchEngineChoiceTabHelper::IsHelperNeeded()) {',
       '    SearchEngineChoiceTabHelper::CreateForWebContents(web_contents);',
@@ -13289,7 +13358,7 @@ test('Electron keeps Chrome SadTabHelper split from contentview crash owners', (
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -13457,7 +13526,7 @@ test('Electron keeps Chrome TabDialogsViews split from contentview dialog owners
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -13782,7 +13851,7 @@ test('Electron keeps Chrome ThumbnailTabHelper split from contentview preview ow
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -14072,7 +14141,7 @@ test('Electron keeps Chrome WebContentsModalDialogManager split through contentv
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -14395,10 +14464,10 @@ test('Electron keeps Chrome Compose client split from ContentView AI and form ow
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
-  assertIncludes(
+  assertCodeIncludes(
     chromeAttachTabHelpers,
     [
       '  web_modal::WebContentsModalDialogManager::CreateForWebContents(web_contents);',
@@ -14408,7 +14477,7 @@ test('Electron keeps Chrome Compose client split from ContentView AI and form ow
       '#if BUILDFLAG(ENABLE_COMPOSE)',
       '  // We need to create the ChromeComposeClient to listen for the feature',
       '  // being turned on, even if it is not enabled yet.',
-      '  if (!profile->IsOffTheRecord()) {',
+      '  if (enable_browser_autofill && !profile->IsOffTheRecord()) {',
       '    ChromeComposeClient::CreateForWebContents(web_contents);',
       '  }',
       '#endif',
@@ -14584,7 +14653,7 @@ test('Electron keeps Chrome pre-redirection URL observer split from installed we
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -14839,14 +14908,14 @@ test('Electron keeps Chrome desktop session duration observer split from metrics
     trackerSessionRecording,
     'UMA_HISTOGRAM_LONG_TIMES(\n        "Session.TotalDuration.IgnoreNonInteractiveTimeForOSLaunchedSessions"',
   )
-  assertIncludes(trackerSessionRecording, 'base::PumaHistogramBoolean(')
+  assertIncludes(trackerSessionRecording, 'metrics::private_metrics::PumaHistogramBoolean(')
   assertIncludes(trackerSessionRecording, 'UMA_HISTOGRAM_CUSTOM_TIMES("Session.TotalDurationMax1Day"')
   assertIncludes(trackerSessionRecording, 'g_browser_process->activity_reporter()->ReportActive();')
 
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -15006,7 +15075,7 @@ test('Electron keeps Chrome Hats helper split from survey service owners', () =>
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -15147,7 +15216,7 @@ test('Electron keeps Chrome shared-highlighting promo split from user-education 
   const chromeTabHelpers = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_helpers.cc')
   const chromeAttachTabHelpers = sliceBetween(
     chromeTabHelpers,
-    'void TabHelpers::AttachTabHelpers(WebContents* web_contents)',
+    'void TabHelpers::AttachTabHelpers(WebContents* web_contents,',
     '// --- Section 3',
   )
   assertIncludes(
@@ -16118,7 +16187,9 @@ test('Electron keeps Chrome extension app and IWA window-management helpers spli
     'WebContents* NavigateApplicationWindow(Browser* browser,',
     'WebContents* OpenApplicationWindow(Profile* profile,',
   )
-  assertIncludes(navigateApplicationWindow, 'MaybePopulateLaunchParams(params, extension, url, nav_params);')
+  assertIncludes(navigateApplicationWindow, 'MaybeGetLaunchParams(params, extension, url)')
+  assertIncludes(navigateApplicationWindow, 'nav_params.web_app_navigation_data->SetLaunchParams(')
+  assertIncludes(navigateApplicationWindow, 'nav_params.web_app_navigation_data->SetNavigationCapturingForceOff(true);')
   assertIncludes(navigateApplicationWindow, 'WebContents* const web_contents = nav_params.navigated_or_inserted_contents;')
   assertIncludes(navigateApplicationWindow, 'if (extension && extension->is_app())')
   assertIncludes(navigateApplicationWindow, 'extensions::AppTabHelper::FromWebContents(web_contents)')
@@ -16387,7 +16458,7 @@ test('Electron keeps Chrome extension navigation and tab helpers split from cont
   assertIncludes(navigationEnablePrompt, '->disabled_extensions()\n          .GetExtensionOrAppByURL(url)')
   assertIncludes(navigationEnablePrompt, 'ExtensionPrefs::Get(web_contents()->GetBrowserContext())')
   assertIncludes(navigationEnablePrompt, 'DidExtensionEscalatePermissions(extension->id())')
-  assertIncludes(navigationEnablePrompt, 'std::make_unique<ExtensionInstallPrompt>(web_contents())')
+  assertCodeIncludes(navigationEnablePrompt, 'std::make_unique<ExtensionInstallPrompt>(web_contents(), std::make_unique<InstallPromptData>(type))')
   assertIncludes(navigationEnablePrompt, 'ExtensionInstallPrompt::GetReEnablePromptTypeForExtension(')
   assertIncludes(navigationEnablePrompt, 'extension_install_prompt_->ShowDialog(')
   const navigationPromptDone = sliceBetween(
@@ -16983,9 +17054,9 @@ test('Electron keeps Chrome plugin and printing helpers split from contentview o
     'void PluginObserver::OpenPDF(const GURL& url)',
     'WEB_CONTENTS_USER_DATA_KEY_IMPL(PluginObserver);',
   )
-  assertIncludes(chromePluginOpenPdf, 'extensions::WebViewGuest::FromRenderFrameHost(render_frame_host)')
+  assertIncludes(chromePluginOpenPdf, 'extensions::WebViewGuest::FromRenderFrameHost(&render_frame_host)')
   assertIncludes(chromePluginOpenPdf, 'CanOpenPdfUrl(render_frame_host, url,')
-  assertIncludes(chromePluginOpenPdf, 'render_frame_host->CreateDownloadUrlParameters(url, traffic_annotation)')
+  assertIncludes(chromePluginOpenPdf, 'render_frame_host.CreateDownloadUrlParameters(url, traffic_annotation)')
   assertIncludes(chromePluginOpenPdf, 'web_contents()->GetBrowserContext()->GetDownloadManager()->DownloadUrl(')
   assertNotIncludes(chromePluginOpenPdf, 'ElectronPluginInfoHost')
   assertNotIncludes(chromePluginOpenPdf, 'PrintViewManagerElectron')
@@ -18028,7 +18099,15 @@ test('Electron keeps Chrome connection/page-core/protocol/favicon helper block s
   )
   assertIncludes(contentsViewHelperOwner, 'electron::AttachTabHelpers(wc);')
   assertIncludes(contentsViewHelperOwner, 'WebContentsPermissionHelper::CreateForWebContents(wc);')
-  assertIncludes(contentsViewHelperOwner, 'ElectronAutoPictureInPictureController::CreateForWebContents(wc);')
+  const tabOwnedServices = readWorkspaceFile('electron-dev/src/electron/shell/browser/tab_helpers.cc')
+  for (const entry of ['AttachTabModelOwnedServices', 'EnsureTabModelOwnedServices']) {
+    const attach = sourceBlock(tabOwnedServices, `void ${entry}(`)
+    assertCodeIncludes(attach, 'if (GetOwningTabModel(web_contents)) { ElectronAutoPictureInPictureController::CreateForWebContents(web_contents); }')
+  }
+  const tabModel = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tabs/tab_model.cc')
+  assertIncludes(tabModel, 'electron::AttachTabModelOwnedServices(contents_)')
+  assertIncludes(tabModel, 'electron::EnsureTabModelOwnedServices(contents_)')
+  assertNotIncludes(contentsViewHelperOwner, 'ElectronAutoPictureInPictureController::CreateForWebContents')
   assertIncludes(contentsViewHelperOwner, 'ElectronBrowserContext*>(wc->GetBrowserContext())\n              ->GetFaviconService()')
   assertIncludes(contentsViewHelperOwner, 'favicon::ContentFaviconDriver::CreateForWebContents(wc, favicon_service);')
   assertNotIncludes(contentsViewHelperOwner, 'ConnectionHelpTabHelper')
@@ -18047,7 +18126,7 @@ test('Electron keeps Chrome connection/page-core/protocol/favicon helper block s
   )
   assertIncludes(holderHelperOwner, 'WebContentsPermissionHelper::CreateForWebContents(web_contents_);')
   assertIncludes(holderHelperOwner, 'AttachTabHelpers(web_contents_);')
-  assertIncludes(holderHelperOwner, 'ElectronAutoPictureInPictureController::CreateForWebContents(web_contents_);')
+  assertNotIncludes(holderHelperOwner, 'ElectronAutoPictureInPictureController::CreateForWebContents')
   assertIncludes(holderHelperOwner, 'GetFaviconService())')
   assertIncludes(holderHelperOwner, 'favicon::ContentFaviconDriver::CreateForWebContents(web_contents_,\n                                                        favicon_service);')
   assertNotIncludes(holderHelperOwner, 'ConnectionHelpTabHelper')
@@ -18751,11 +18830,11 @@ test('Electron keeps Chrome mixed-content/navigation/optimization page-content h
   )
   assertNotIncludes(preconnectOptimizationWall, 'ElectronBrowserContextFromProfile')
 
-  const pageContentAnnotationsWall = sliceBetween(
-    linkShims,
-    'namespace page_content_annotations {',
-    'namespace browsing_topics {',
-  )
+  const pageContentAnnotationsWall = [
+    sourceBlock(linkShims, 'namespace page_content_annotations {'),
+    sourceBlock(linkShims, 'PageContentAnnotationsServiceFactory::GetForProfile('),
+    sourceBlock(linkShims, 'PageContentAnnotationsServiceFactory::GetInstance()'),
+  ].join('\n')
   assert.match(pageContentAnnotationsWall, /PageContentExtractionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(pageContentAnnotationsWall, /PageContentExtractionServiceFactory::GetInstance[\s\S]*?return nullptr;/)
   assert.match(pageContentAnnotationsWall, /void FetchPageContext[\s\S]*?\) \{\}/)
@@ -18847,8 +18926,15 @@ test('Electron keeps Chrome page-load/permission/popup/loading-predictor helper 
   )
   assertIncludes(permissionRequestConstructor, 'view_factory_(base::BindRepeating(&PermissionPrompt::Create))')
   assertIncludes(permissionRequestConstructor, 'PermissionsClient::Get()->CreatePermissionUiSelectors(')
-  assertIncludes(permissionRequestConstructor, 'tabs::TabInterface::MaybeGetFromContents(web_contents)')
-  assertIncludes(permissionRequestConstructor, 'tab_interface->RegisterDidInsert(')
+  assertIncludes(permissionRequestConstructor, 'AdoptTabInterfaceIfNeeded(GetTabInterface(web_contents));')
+  assertIncludes(sourceBlock(permissionRequestManager, 'tabs::TabInterface* GetTabInterface('),
+    'tabs::TabInterface::MaybeGetFromContents(web_contents)')
+  const adoptPermissionTab = sourceBlock(permissionRequestManager,
+    'void PermissionRequestManager::AdoptTabInterfaceIfNeeded(')
+  assertIncludes(adoptPermissionTab, 'if (tab_insert_subscription_ || !tab_interface)')
+  assertIncludes(adoptPermissionTab, 'tab_interface->RegisterDidInsert(')
+  assertIncludes(adoptPermissionTab, '&PermissionRequestManager::OnTabAttached')
+  assertIncludes(adoptPermissionTab, 'RegisterTabSubscriptions(tab_interface);')
   const permissionRequestQueue = sliceBetween(
     permissionRequestManager,
     'void PermissionRequestManager::DequeueRequestIfNeeded()',
@@ -19260,7 +19346,7 @@ test('Electron keeps Chrome safe-browsing/site-protection helper block split', (
     '#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)\n  safe_browsing::SafeBrowsingNavigationObserver::MaybeCreateForWebContents(',
     '  SearchEngineTabHelper::CreateForWebContents(web_contents);',
   )
-  assertIncludes(
+  assertCodeIncludes(
     chromeSafeBrowsingBlock,
     [
       '#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)',
@@ -19290,9 +19376,11 @@ test('Electron keeps Chrome safe-browsing/site-protection helper block split', (
       '  // events from PermissionRequestManager and AsyncCheckTracker in its',
       '  // constructor. Therefore, PermissionRequestManager and AsyncCheckTracker need',
       '  // to be created before SafeBrowsingTabObserver is created.',
+      '  if (enable_browser_autofill) {',
       '  safe_browsing::SafeBrowsingTabObserver::CreateForWebContents(',
       '      web_contents,',
       '      std::make_unique<safe_browsing::ChromeSafeBrowsingTabObserverDelegate>());',
+      '  }',
       '  safe_browsing::TriggerCreator::MaybeCreateTriggersForWebContents(',
       '      profile, web_contents);',
       '#endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)',
@@ -20401,11 +20489,10 @@ test('Electron keeps Chrome UKM/V8/VR/one-time-permissions helper block split', 
   )
   assertIncludes(autofillClient, 'ukm::UkmRecorder* ElectronContentAutofillClient::GetUkmRecorder()')
   assertIncludes(autofillClient, 'return nullptr;')
-  const paymentDelegate = readWorkspaceFile(
-    'electron-dev/src/electron/shell/browser/payments/electron_payment_request_delegate.cc',
-  )
-  assertIncludes(paymentDelegate, 'ukm::UkmRecorder* ElectronPaymentRequestDelegate::GetUkmRecorder()')
-  assertIncludes(paymentDelegate, 'return nullptr;')
+  // PaymentRequest no longer asks its delegate for UKM. Check the effective
+  // embedder metrics consent gate, not the removed override.
+  assertCodeIncludes(sourceBlock(metricsClient, 'bool ElectronMetricsServiceClient::IsConsentGiven() const'),
+    'bool ElectronMetricsServiceClient::IsConsentGiven() const { return false; }')
 
   const browserContextSource = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
@@ -21161,8 +21248,6 @@ test('Electron keeps Chrome Android OOM/policy/plugin/task/facilitated-payments 
   const electronPaymentRequestDelegate = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/payments/electron_payment_request_delegate.cc',
   )
-  assertIncludes(electronPaymentRequestDelegate, 'ukm::UkmRecorder* ElectronPaymentRequestDelegate::GetUkmRecorder()')
-  assertIncludes(electronPaymentRequestDelegate, 'return nullptr;')
   assertIncludes(electronPaymentRequestDelegate, 'payment_prompt_id_ = prompt_client->RequestPrompt(')
   assertIncludes(electronPaymentRequestDelegate, 'kPaymentRequestPromptKind')
   assertIncludes(electronPaymentRequestDelegate, 'payload.Set("browserSurface", CreatePaymentRequestBrowserSurfaceInfo());')
@@ -21421,11 +21506,10 @@ test('Electron keeps Chrome web-app settings command split from installed web-ap
   const chromePagesHeader = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/chrome_pages.h',
   )
-  const webAppSettingsDeclarations = sliceBetween(
-    chromePagesHeader,
-    '// Show chrome://app-settings/<app-id> page.',
-    '#endif\n\n}  // namespace chrome',
-  )
+  const webAppSettingsDeclarations = [
+    sourceDeclaration(chromePagesHeader, 'void ShowWebAppSettings(BrowserWindowInterface* browser,'),
+    sourceDeclaration(chromePagesHeader, 'void ShowWebAppSettings(Profile* profile,'),
+  ].join('\n')
   assertIncludes(webAppSettingsDeclarations, 'void ShowWebAppSettings(BrowserWindowInterface* browser,')
   assertIncludes(webAppSettingsDeclarations, 'void ShowWebAppSettings(Profile* profile,')
   assertIncludes(webAppSettingsDeclarations, 'web_app::AppSettingsPageEntryPoint entry_point')
@@ -21433,11 +21517,11 @@ test('Electron keeps Chrome web-app settings command split from installed web-ap
   const upstreamChromePages = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/chrome_pages.cc',
   )
-  const upstreamWebAppSettingsCommand = sliceBetween(
-    upstreamChromePages,
-    'void ShowWebAppSettingsImpl(BrowserWindowInterface* browser,',
-    '#endif\n\n}  // namespace chrome',
-  )
+  const upstreamWebAppSettingsCommand = [
+    sourceBlock(upstreamChromePages, 'void ShowWebAppSettingsImpl(BrowserWindowInterface* browser,'),
+    sourceBlock(upstreamChromePages, 'void ShowWebAppSettings(BrowserWindowInterface* browser,'),
+    sourceBlock(upstreamChromePages, 'void ShowWebAppSettings(Profile* profile,'),
+  ].join('\n')
   assertIncludes(upstreamWebAppSettingsCommand, 'base::UmaHistogramEnumeration(')
   assertIncludes(upstreamWebAppSettingsCommand, 'web_app::kAppSettingsPageEntryPointsHistogramName')
   assertIncludes(upstreamWebAppSettingsCommand, 'const GURL link_destination(chrome::kChromeUIWebAppSettingsURL + app_id)')
@@ -23469,8 +23553,9 @@ test('Electron keeps Chrome Web Store navigation split from Web Store install ow
   )
   assertIncludes(extensionsDataSourceStrings, 'source->AddString("getMoreExtensionsUrl",')
   assertIncludes(extensionsDataSourceStrings, 'extension_urls::GetWebstoreExtensionsCategoryURL().spec()')
-  assertIncludes(extensionsDataSourceStrings, 'source->AddString("extensionsWhatsNewURL",')
-  assertIncludes(extensionsDataSourceStrings, 'extension_urls::GetDocsWhatsNewURL().spec()')
+  assertIncludes(extensionsDataSourceStrings, 'source->AddString("modernWebGuidanceURL",')
+  assertIncludes(extensionsDataSourceStrings, 'extension_urls::GetModernWebGuidanceURL()')
+  assertIncludes(extensionsDataSourceStrings, 'extension_urls::kExtensionsSidebarUtmSource')
   assertNotIncludes(extensionsDataSourceStrings, 'ShowWebStore(')
   assertNotIncludes(extensionsDataSourceStrings, 'ShowSingletonTabIgnorePathOverwriteNTP')
 
@@ -24172,9 +24257,13 @@ test('Electron keeps Chrome extension and theme WebUI data sources owner-separat
   assert.match(chromeWebUiDataSourceWall, /ExtensionIconSource::StartDataRequest[\s\S]*?ElectronRunEmptyDataRequest\(std::move\(callback\)\);/)
   assert.match(chromeWebUiDataSourceWall, /ExtensionIconSource::AllowCaching\(\)[\s\S]*?return true;/)
   assert.match(chromeWebUiDataSourceWall, /ExtensionUninstallDialog::Create[\s\S]*?return nullptr;/)
-  assert.match(chromeWebUiDataSourceWall, /ThemeSource::GenerateColorsCss[\s\S]*?return std::nullopt;/)
-  assert.match(chromeWebUiDataSourceWall, /ThemeSource::StartDataRequest[\s\S]*?ElectronRunEmptyDataRequest\(std::move\(callback\)\);/)
-  assert.match(chromeWebUiDataSourceWall, /ThemeSource::ShouldServiceRequest[\s\S]*?return true;/)
+  const chromeTheme = readWorkspaceFile('electron-dev/src/chrome/browser/ui/webui/theme_source.cc')
+  assertIncludes(sourceBlock(chromeTheme, 'std::optional<std::string> ThemeSource::GenerateColorsCss('), 'return css_string;')
+  assertCodeIncludes(sourceBlock(chromeTheme, 'void ThemeSource::StartDataRequest('),
+    'if (parsed_path == kColorsCssPath) { SendColorsCss(url, wc_getter, std::move(callback)); return; }')
+  assertCodeIncludes(sourceBlock(chromeTheme, 'bool ThemeSource::ShouldServiceRequest('),
+    'return URLDataSource::ShouldServiceRequest(url, browser_context, render_process_id);')
+  assertNotIncludes(chromeWebUiDataSourceWall, 'ThemeSource::StartDataRequest')
   assert.match(chromeWebUiDataSourceWall, /ExtensionsInternalsSource::StartDataRequest[\s\S]*?ElectronRunEmptyDataRequest\(std::move\(callback\)\);/)
   assert.match(chromeWebUiDataSourceWall, /ExtensionsInternalsSource::WriteToString\(\) const[\s\S]*?return "\{\}";/)
   assert.match(chromeWebUiDataSourceWall, /ExtensionInstallUI::Create[\s\S]*?return nullptr;/)
@@ -24502,10 +24591,9 @@ test('Electron keeps Chrome default-browser pin infobar split from canonical win
   const upstreamBrowserWindowFeatures = readWorkspaceFile(
     'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_window_features.cc',
   )
-  const upstreamFeatureConstruction = sliceBetween(
+  const upstreamFeatureConstruction = sourceDeclaration(
     upstreamBrowserWindowFeatures,
-    'signin_view_controller_ = std::make_unique<SigninViewController>(',
-    'data_sharing_bubble_controller_ =',
+    'pin_infobar_controller_ =',
   )
   assertIncludes(upstreamFeatureConstruction, 'CreateInstance<default_browser::PinInfoBarController>(*browser')
   assertIncludes(upstreamFeatureConstruction, 'browser);')
@@ -24805,10 +24893,9 @@ test('Electron routes Chrome visible startup contents but keeps metrics services
   assertNotIncludes(startupMetricsWall, 'ElectronBrowserContext')
   assertNotIncludes(startupMetricsWall, 'UmaHistogram')
 
-  const topChromeWebUiMetricsWall = sliceBetween(
+  const topChromeWebUiMetricsWall = sourceBlock(
     linkShims,
     'void TopChromeWebUIMetricsObserver::RecordFirstContentfulPaint(',
-    'void ProjectsPanelController::AddObserver(',
   )
   assert.match(topChromeWebUiMetricsWall, /RecordFirstContentfulPaint[\s\S]*?\) \{\}/)
   assertNotIncludes(topChromeWebUiMetricsWall, 'ElectronWebUIMetricsReporter')
@@ -25281,11 +25368,11 @@ test('Electron page-info and AI keep Chrome optimization services owner-separate
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
 
-  const pageContentAnnotationsWall = sliceBetween(
-    linkShims,
-    'namespace page_content_annotations {',
-    'namespace browsing_topics {',
-  )
+  const pageContentAnnotationsWall = [
+    sourceBlock(linkShims, 'namespace page_content_annotations {'),
+    sourceBlock(linkShims, 'PageContentAnnotationsServiceFactory::GetForProfile('),
+    sourceBlock(linkShims, 'PageContentAnnotationsServiceFactory::GetInstance()'),
+  ].join('\n')
   assert.match(
     pageContentAnnotationsWall,
     /PageContentExtractionServiceFactory::GetForProfile[\s\S]*?return nullptr;/,
@@ -26158,28 +26245,36 @@ test('Electron keeps Chrome modal and repost UI delegates ownerless', () => {
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
 
-  const chromeDialogWall = sliceBetween(
-    linkShims,
-    'TabModalConfirmDialogDelegate::TabModalConfirmDialogDelegate(',
-    'TopChromeWebUIMetricsObserver::RecordFirstContentfulPaint(',
-  )
+  const modalDelegate = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tab_modal_confirm_dialog_delegate.cc')
+  const chromeDialogWall = modalDelegate + sliceBetween(linkShims,
+    'RepostFormWarningController::RepostFormWarningController(',
+    'TopChromeWebUIMetricsObserver::RecordFirstContentfulPaint(')
   assertIncludes(chromeDialogWall, 'close_delegate_(nullptr)')
   assertIncludes(chromeDialogWall, 'closing_(false)')
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::Accept\(\)[\s\S]*?closing_ = true;/)
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::Cancel\(\)[\s\S]*?closing_ = true;/)
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::Close\(\)[\s\S]*?closing_ = true;/)
-  assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::LinkClicked[\s\S]*?\) \{\}/)
+  for (const [method, callback] of [['Accept', 'OnAccepted'], ['Cancel', 'OnCanceled'], ['Close', 'OnClosed']]) {
+    assertCodeIncludes(sourceBlock(modalDelegate, `void TabModalConfirmDialogDelegate::${method}()`),
+      `if (closing_) { return; } closing_ = true; ${callback}(); CloseDialog();`)
+  }
+  assertCodeIncludes(sourceBlock(modalDelegate, 'void TabModalConfirmDialogDelegate::LinkClicked('),
+    'if (closing_) { return; } OnLinkClicked(disposition);')
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::GetIcon\(\)[\s\S]*?return nullptr;/)
-  assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::GetDialogButtons\(\) const[\s\S]*?return 0;/)
-  assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::GetAcceptButtonTitle\(\)[\s\S]*?return std::u16string\(\);/)
-  assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::GetCancelButtonTitle\(\)[\s\S]*?return std::u16string\(\);/)
+  assertCodeIncludes(sourceBlock(modalDelegate, 'int TabModalConfirmDialogDelegate::GetDialogButtons() const'),
+    'return static_cast<int>(ui::mojom::DialogButton::kOk) | static_cast<int>(ui::mojom::DialogButton::kCancel);')
+  assertIncludes(sourceBlock(modalDelegate, 'std::u16string TabModalConfirmDialogDelegate::GetAcceptButtonTitle()'), 'l10n_util::GetStringUTF16(IDS_OK)')
+  assertIncludes(sourceBlock(modalDelegate, 'std::u16string TabModalConfirmDialogDelegate::GetCancelButtonTitle()'), 'l10n_util::GetStringUTF16(IDS_CANCEL)')
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::GetDefaultDialogButton\(\)[\s\S]*?return std::nullopt;/)
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::GetInitiallyFocusedButton\(\)[\s\S]*?return std::nullopt;/)
-  assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::DidStartLoading\(\) \{\}/)
+  assertCodeIncludes(modalDelegate, 'void TabModalConfirmDialogDelegate::DidStartLoading() { Close(); }')
+  assertCodeIncludes(sourceBlock(modalDelegate, 'TabModalConfirmDialogDelegate::~TabModalConfirmDialogDelegate()'),
+    'close_delegate_ = nullptr; Cancel();')
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::OnAccepted\(\) \{\}/)
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::OnCanceled\(\) \{\}/)
   assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::OnClosed\(\) \{\}/)
-  assert.match(chromeDialogWall, /TabModalConfirmDialogDelegate::CloseDialog\(\) \{\}/)
+  assertCodeIncludes(sourceBlock(modalDelegate, 'void TabModalConfirmDialogDelegate::CloseDialog()'),
+    'if (close_delegate_) { close_delegate_->CloseDialog(); }')
   assert.match(chromeDialogWall, /RepostFormWarningController::GetTitle\(\)[\s\S]*?return std::u16string\(\);/)
   assert.match(chromeDialogWall, /RepostFormWarningController::GetDialogMessage\(\)[\s\S]*?return std::u16string\(\);/)
   assert.match(chromeDialogWall, /RepostFormWarningController::GetAcceptButtonTitle\(\)[\s\S]*?return std::u16string\(\);/)
@@ -26188,7 +26283,7 @@ test('Electron keeps Chrome modal and repost UI delegates ownerless', () => {
   assert.match(chromeDialogWall, /RepostFormWarningController::OnClosed\(\) \{\}/)
   assert.match(chromeDialogWall, /RepostFormWarningController::BeforeFormRepostWarningShow\(\) \{\}/)
   assert.match(chromeDialogWall, /SharingUiController::ClearLastDialog\(\) \{\}/)
-  assert.match(chromeDialogWall, /ClickToCallUiController::GetOrCreateFromWebContents[\s\S]*?return nullptr;/)
+  assertNotIncludes(linkShims, 'ClickToCallUiController')
   assertNotIncludes(chromeDialogWall, 'ContentsViewPromptManager')
   assertNotIncludes(chromeDialogWall, 'RequestPrompt(')
   assertNotIncludes(chromeDialogWall, 'ElectronBrowserContext')
@@ -26350,41 +26445,22 @@ test('Electron keeps Chrome contextual-task and accessibility annotation service
   assert.match(accessibilityLabelsWall, /AccessibilityLabelsService::Init\(\) \{\}/)
   assertNotIncludes(accessibilityLabelsWall, 'ElectronBrowserContextFromProfile')
 
-  const accessibilityQueryWall = sliceBetween(
-    linkShims,
-    'accessibility_annotator::AccessibilityQueryService*\nAccessibilityQueryServiceFactory::GetForProfile(',
-    'namespace compose {',
-  )
-  assert.match(accessibilityQueryWall, /AccessibilityQueryServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(accessibilityQueryWall, /AccessibilityQueryServiceFactory::GetInstance[\s\S]*?return nullptr;/)
-  assertNotIncludes(accessibilityQueryWall, 'ElectronBrowserContextFromProfile')
+  const autofillBase = readWorkspaceFile('electron-dev/src/components/autofill/core/browser/foundations/autofill_client.cc')
+  assertCodeIncludes(autofillBase, 'AtMemoryQueryService* AutofillClient::GetAtMemoryQueryService() { return nullptr; }')
+  const electronAutofillHeader = readWorkspaceFile('electron-dev/src/electron/shell/browser/electron_content_autofill_client.h')
+  assertNotIncludes(electronAutofillHeader, 'GetAtMemoryQueryService')
+  assertNotIncludes(linkShims, 'AccessibilityQueryServiceFactory')
 
-  const projectsPanelWall = sliceBetween(
-    linkShims,
-    'namespace projects_panel {\n\nbool IsProjectsPanelVisibleForProfile(',
-    '}  // namespace projects_panel',
-  )
-  assert.match(projectsPanelWall, /IsProjectsPanelVisibleForProfile[\s\S]*?return false;/)
-  assertNotIncludes(projectsPanelWall, 'ElectronBrowserContextFromProfile')
-
-  const projectsPanelViewWall = sliceBetween(
-    linkShims,
-    'void ProjectsPanelController::AddObserver(',
-    'WEB_CONTENTS_USER_DATA_KEY_IMPL(ChainedBackNavigationTracker);',
-  )
-  assert.match(projectsPanelViewWall, /ProjectsPanelController::AddObserver[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelController::RemoveObserver[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::IsPositionInWindowCaption[\s\S]*?return false;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::GetResizeAnimationValue[\s\S]*?return 0\.0;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::AcceleratorPressed[\s\S]*?return false;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::GetPaneFocusTraversable[\s\S]*?return nullptr;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnTabGroupsInitialized[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnThreadsInitialized[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::ExecuteCommand[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::IsCommandIdChecked[\s\S]*?return false;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::IsCommandIdEnabled[\s\S]*?return false;/)
-  assertNotIncludes(projectsPanelViewWall, 'ElectronSavedTabGroupService')
-  assertNotIncludes(projectsPanelViewWall, 'ElectronAIManager')
+  // ProjectsPanel's controller/threads UI was removed, not adopted by Radius.
+  // Its Organizer successor is default-off and is not a Radius service owner.
+  const organizerFeatures = readWorkspaceFile('electron-dev/src/components/saved_tab_groups/public/features.cc')
+  assertCodeIncludes(organizerFeatures, 'BASE_FEATURE(kOrganizerPanel, base::FEATURE_DISABLED_BY_DEFAULT);')
+  assertIncludes(readWorkspaceFile('electron-dev/src/electron/shell/browser/ui/webui/electron_settings_ui.cc'),
+    'source->AddBoolean("showOrganizerPanelEnabled", false);')
+  const organizerView = readWorkspaceFile('electron-dev/src/chrome/browser/ui/views/tabs/organizer/organizer_panel_view.cc')
+  assertNotIncludes(organizerView, 'ElectronSavedTabGroupService')
+  assertNotIncludes(organizerView, 'ElectronAIManager')
+  assertNotIncludes(organizerView, 'ContextualTasksServiceFactory')
 
   const contextualTasksUiInterfaceWall = sliceBetween(
     linkShims,
@@ -26518,8 +26594,11 @@ test('Electron keeps Chrome Glic and actor keyed services ownerless', () => {
   assert.match(glicWall, /IsZeroStateSuggestionsEnabled\(\)[\s\S]*?return false;/)
   assert.match(glicWall, /PopulateGlicExtraData[\s\S]*?\) \{\}/)
   assert.match(glicWall, /RestoreGlicStateFromExtraData[\s\S]*?\) \{\}/)
-  assert.match(glicWall, /GlicSharingManager::PinTabs[\s\S]*?return false;/)
-  assert.match(glicWall, /GlicSharingManager::UnpinTabs[\s\S]*?return false;/)
+  const glicSharingApi = readWorkspaceFile('electron-dev/src/chrome/browser/glic/public/context/glic_sharing_manager.h')
+  assertCodeIncludes(glicSharingApi, 'bool PinTabs(base::span<const tabs::TabHandle> tab_handles) { return PinTabs(tab_handles, GlicPinTrigger::kUnknown); }')
+  assertCodeIncludes(glicSharingApi, 'bool UnpinTabs(base::span<const tabs::TabHandle> tab_handles) { return UnpinTabs(tab_handles, GlicUnpinTrigger::kUnknown); }')
+  assertCodeIncludes(glicWall, 'bool GlicEnabling::IsEnabledForProfile(Profile* profile) { return false; }')
+  assertCodeIncludes(glicWall, 'bool GlicEnabling::IsReadyForProfile(Profile* profile) { return false; }')
   assert.match(glicWall, /ContextualCueingServiceFactory::GetInstance[\s\S]*?return nullptr;/)
   assert.match(glicWall, /ContextualCueingServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(glicWall, /ContextualCueingService::PrepareToFetchContextualGlicZeroStateSuggestions[\s\S]*?\) \{\}/)
@@ -26597,17 +26676,11 @@ test('Electron privacy, cookies, and Safety Hub settings stay BrowserContext-own
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
 
-  const browsingTopicsWall = sliceBetween(
-    linkShims,
-    'namespace browsing_topics {',
-    'RemoteSuggestionsService* RemoteSuggestionsServiceFactory::GetForProfile(',
-  )
-  assert.match(
-    browsingTopicsWall,
-    /BrowsingTopicsServiceFactory::GetForProfile[\s\S]*?return nullptr;/,
-  )
-  assertNotIncludes(browsingTopicsWall, 'ElectronBrowserContextFromProfile')
-  assertNotIncludes(browsingTopicsWall, 'prefs::kCookieControlsMode')
+  // The Topics API and factory were removed upstream. Reintroduction requires
+  // an explicit privacy review rather than silently reviving the old shim.
+  assertNotIncludes(linkShims, 'BrowsingTopicsServiceFactory')
+  assertNotIncludes(readWorkspaceFile('electron-dev/src/electron/shell/browser/electron_browser_client.cc'),
+    'HandleTopicsWebApi')
 
   const firstPartySetsWall = sliceBetween(
     linkShims,
@@ -27150,7 +27223,11 @@ test('Electron keeps Chrome Mac command and about-url helpers owner-separated', 
   assertIncludes(webUiRouteOwner, 'ElectronVersionUI')
   assertIncludes(webUiRouteOwner, 'IsSupportedWebUIURL(const GURL& url)')
   assertIncludes(webUiRouteOwner, 'url.SchemeIs(content::kChromeUIScheme)')
-  assertIncludes(webUiRouteOwner, 'url.SchemeIs(content::kChromeDevToolsScheme)')
+  assertIncludes(webUiRouteOwner, '.scheme = content::kChromeDevToolsScheme,')
+  assertCodeIncludes(sourceBlock(webUiFactory, 'bool ElectronWebUIControllerFactory::IsSupportedWebUIURL('),
+    'if (url.SchemeIs(route->scheme)) return true;')
+  assertCodeIncludes(sourceBlock(webUiFactory, 'bool ElectronWebUIControllerFactory::IsSupportedWebUIURL('),
+    'return route->host == chrome::kChromeUIDevToolsHost && url.SchemeIs(content::kChromeUIScheme);')
   assertIncludes(webUiRouteOwner, 'FindSupportedWebUIRouteForHost(host)')
   assertNotIncludes(webUiRouteOwner, 'HandleNonNavigationAboutURL')
 
@@ -27743,12 +27820,8 @@ test('Electron keeps Chrome tab feature product hooks split from native tab owne
   assertIncludes(upstreamTabFeatures, 'ask_before_http_dialog_controller_ =')
   assertIncludes(upstreamTabFeatures, 'CreateInstance<AskBeforeHttpDialogController>')
 
-  const upstreamWindowFeatures = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/browser_window/internal/browser_window_features.cc',
-  )
-  assertIncludes(upstreamWindowFeatures, 'contextual_cueing_controller_ =')
-  assertIncludes(upstreamWindowFeatures, 'std::make_unique<contextual_cueing::ContextualCueingController>(')
-  assertIncludes(upstreamWindowFeatures, 'browser, tab_list_bridge_.get()')
+  assertCodeIncludes(upstreamTabFeatures,
+    'if (base::FeatureList::IsEnabled(contextual_cueing::kContextualCueingV2)) { contextual_cueing_controller_ = std::make_unique<contextual_cueing::ContextualCueingController>(&tab); glic::GlicCueTarget::Register(tab); }')
 
   const zoomFeatureWall = sliceBetween(
     linkShims,
@@ -27786,12 +27859,11 @@ test('Electron keeps Chrome tab feature product hooks split from native tab owne
     'ContextualCueingWebContentsObserver::ContextualCueingWebContentsObserver(',
   )
   assertIncludes(contextualCueingWall, 'ContextualCueingController::ContextualCueingController(')
-  assertIncludes(contextualCueingWall, 'BrowserWindowInterface* browser_window_interface')
-  assertIncludes(contextualCueingWall, 'TabListInterface* tab_list_interface')
+  assertIncludes(contextualCueingWall, 'ContextualCueingController::ContextualCueingController(tabs::TabInterface* tab)')
   assertIncludes(contextualCueingWall, 'page_content_annotations_service_(nullptr)')
   assertIncludes(contextualCueingWall, 'optimization_guide_keyed_service_(nullptr)')
   assertIncludes(contextualCueingWall, 'optimization_guide_logger_(nullptr)')
-  assert.match(contextualCueingWall, /OnActiveTabChanged[\s\S]*?\) \{\}/)
+  assert.match(contextualCueingWall, /OnPageContentAnnotated[\s\S]*?\) \{\}/)
   assert.match(contextualCueingWall, /OnTabRemoved[\s\S]*?\) \{\}/)
   assert.match(contextualCueingWall, /ContextualCueingServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assertNotIncludes(contextualCueingWall, 'AddTabListInterfaceObserver')
@@ -27846,15 +27918,14 @@ test('Electron keeps Chrome actionable performance interventions split from perf
   assertNotIncludes(chromePerformanceInterventionWall, 'ImmediatelyDiscardMultiplePages')
   assertNotIncludes(chromePerformanceInterventionWall, 'TabListInterface::From')
 
-  const restoredLoadPolicyWall = sliceBetween(
-    linkShims,
-    'namespace performance_manager::policies {\n\nbool CanScheduleLoadForRestoredTabs()',
-    '}  // namespace performance_manager::policies',
-  )
-  assert.match(restoredLoadPolicyWall, /CanScheduleLoadForRestoredTabs[\s\S]*?return false;/)
-  assert.match(restoredLoadPolicyWall, /ScheduleLoadForRestoredTabs[\s\S]*?\) \{\}/)
-  assertNotIncludes(restoredLoadPolicyWall, 'BackgroundTabLoadingPolicy')
-  assertNotIncludes(restoredLoadPolicyWall, 'PerformanceManager::GetGraph')
+  const restoredLoadPolicy = readWorkspaceFile('electron-dev/src/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc')
+  assertCodeIncludes(restoredLoadPolicy, 'bool CanScheduleLoadForRestoredTabs() { return BackgroundTabLoadingPolicy::GetFromGraph(); }')
+  const restoredSchedule = sourceBlock(restoredLoadPolicy, 'void ScheduleLoadForRestoredTabs(')
+  assertIncludes(restoredSchedule, 'PerformanceManager::GetPrimaryPageNodeForWebContents(content)')
+  assertCodeIncludes(restoredSchedule, 'auto* policy = BackgroundTabLoadingPolicy::GetFromGraph(); CHECK(policy); policy->ScheduleLoadForRestoredTabs(std::move(page_node_data_vector));')
+  assertIncludes(readWorkspaceFile('electron-dev/src/electron/chromium_src/BUILD.gn'),
+    '"//chrome/browser/performance_manager/policies/background_tab_loading_policy.cc"')
+  assertNotIncludes(linkShims, 'bool CanScheduleLoadForRestoredTabs()')
 
   const upstreamDetectionManager = readWorkspaceFile(
     'electron-dev/src/chrome/browser/performance_manager/user_tuning/performance_detection_manager.cc',
@@ -27872,7 +27943,7 @@ test('Electron keeps Chrome actionable performance interventions split from perf
     'electron-dev/src/chrome/browser/ui/performance_controls/performance_intervention_button_controller.cc',
   )
   assertIncludes(upstreamInterventionButton, 'PerformanceDetectionManager::GetInstance()->AddActionableTabsObserver')
-  assertIncludes(upstreamInterventionButton, 'TabStripModel* tab_strip_model = browser->tab_strip_model()')
+  assertIncludes(upstreamInterventionButton, 'TabStripModel* tab_strip_model = browser->GetTabStripModel()')
   assertIncludes(upstreamInterventionButton, 'tab_strip_model->AddObserver(this)')
   assertIncludes(upstreamInterventionButton, 'OnTabStripModelChanged(')
 
@@ -28113,13 +28184,12 @@ test('Electron keeps Chrome Glic sharing and selection UI split from AI owners',
   )
   assert.match(glicSharingSelectionWall, /PopulateGlicExtraData[\s\S]*?\) \{\}/)
   assert.match(glicSharingSelectionWall, /RestoreGlicStateFromExtraData[\s\S]*?\) \{\}/)
-  assert.match(glicSharingSelectionWall, /GlicSharingManager::PinTabs[\s\S]*?return false;/)
-  assert.match(glicSharingSelectionWall, /GlicSharingManager::UnpinTabs[\s\S]*?return false;/)
-  assertIncludes(glicSharingSelectionWall, 'void GlicSharingManager::UnpinAllTabs() {}')
-  assertIncludes(
-    glicSharingSelectionWall,
-    'void GlicCueTarget::Register(BrowserWindowInterface& browser_window_interface) {\n}',
-  )
+  const glicSharingApi = readWorkspaceFile('electron-dev/src/chrome/browser/glic/public/context/glic_sharing_manager.h')
+  assertCodeIncludes(glicSharingApi, 'bool PinTabs(base::span<const tabs::TabHandle> tab_handles) { return PinTabs(tab_handles, GlicPinTrigger::kUnknown); }')
+  assertCodeIncludes(glicSharingApi, 'bool UnpinTabs(base::span<const tabs::TabHandle> tab_handles) { return UnpinTabs(tab_handles, GlicUnpinTrigger::kUnknown); }')
+  assertCodeIncludes(glicSharingApi, 'void UnpinAllTabs() { UnpinAllTabs(GlicUnpinTrigger::kUnknown); }')
+  assertCodeIncludes(linkShims, 'bool GlicEnabling::IsEnabledForProfile(Profile* profile) { return false; }')
+  assertCodeIncludes(glicSharingSelectionWall, 'void GlicCueTarget::Register(tabs::TabInterface& tab) {}')
   assertIncludes(
     glicSharingSelectionWall,
     'GlicSidePanelCoordinatorImpl::GlicSidePanelCoordinatorImpl(\n    tabs::TabInterface* tab,',
@@ -28218,7 +28288,7 @@ test('Electron keeps Chrome Glic sharing and selection UI split from AI owners',
   )
   assertIncludes(upstreamSelectionObserver, 'tab_interface->GetBrowserWindowInterface()')
   assertIncludes(upstreamSelectionObserver, 'bwi->GetFeatures().glic_nudge_controller()')
-  assertIncludes(upstreamSelectionObserver, 'controller->UpdateNudgeLabel(')
+  assertCodeIncludes(sourceBlock(upstreamSelectionObserver, 'void GlicSelectionObserver::ShowSelectionAffordance('), 'if (!ShouldShowSelectionWidget()) { return; }')
   assertIncludes(upstreamSelectionObserver, 'context->source = mojom::AdditionalContextSource::kTextSelection;')
   assertIncludes(upstreamSelectionObserver, 'context->tab_id = tab_interface->GetHandle().raw_value();')
   assertIncludes(upstreamSelectionObserver, 'Profile::FromBrowserContext(web_contents->GetBrowserContext());')
@@ -28227,15 +28297,20 @@ test('Electron keeps Chrome Glic sharing and selection UI split from AI owners',
     'glic_keyed_service_->instance_coordinator().AddGlobalShowHideCallback',
   )
   assertIncludes(upstreamSelectionObserver, 'GlicKeyedService::Get(profile)')
-  assertIncludes(upstreamSelectionObserver, 'GlicInvokeOptions options(glic::Target(tab_interface)')
+  assertIncludes(upstreamSelectionObserver, 'GlicInvokeOptions options(glic::Target(*tab_interface)')
   assertIncludes(upstreamSelectionObserver, 'options.additional_context = AdditionalTabContext(')
   assertIncludes(upstreamSelectionObserver, 'CreateAdditionalContext(web_contents.get(), selected_text)')
   assertIncludes(upstreamSelectionObserver, 'glic_keyed_service->Invoke(std::move(options));')
   assertIncludes(upstreamSelectionObserver, 'ShowSelectionAffordance(selected_text, bwi)')
-  assertIncludes(upstreamSelectionObserver, 'GlicSelectionWidgetDelegate::Show(')
+  assertIncludes(upstreamSelectionObserver, 'std::make_unique<GlicSelectionWidgetDelegate>(')
+  assertIncludes(upstreamSelectionObserver, 'widget_delegate_->ShowWidget();')
   assertIncludes(upstreamSelectionObserver, 'glic_keyed_service_->GetInstanceForTab(tab_interface)')
   assertIncludes(upstreamSelectionObserver, 'glic_keyed_service_->IsPanelShowingForBrowser(*bwi)')
-  assertIncludes(upstreamSelectionObserver, 'instance->SendAdditionalContext(')
+  const sendSelectionContext = sourceBlock(upstreamSelectionObserver, 'void GlicSelectionObserver::SendAdditionalContextToPanel(')
+  assertCodeIncludes(sendSelectionContext, 'if (!glic_keyed_service_) { return; }')
+  assertCodeIncludes(sendSelectionContext, 'if (!IsPageContextEligible() && !selected_text.empty()) { return; }')
+  assertIncludes(sendSelectionContext, 'options.additional_context = AdditionalTabContext(')
+  assertIncludes(sendSelectionContext, 'glic_keyed_service_->Invoke(std::move(options));')
 
   const upstreamSharingManager = readWorkspaceFile(
     'electron-dev/src/chrome/browser/glic/host/context/glic_sharing_manager_impl.cc',
@@ -28255,10 +28330,10 @@ test('Electron keeps Chrome Glic sharing and selection UI split from AI owners',
   const upstreamCueTarget = readWorkspaceFile(
     'electron-dev/src/chrome/browser/glic/suggestions/glic_cue_target.cc',
   )
-  assertIncludes(upstreamCueTarget, 'GlicKeyedService::Get(browser_window_interface.GetProfile())')
+  assertIncludes(upstreamCueTarget, 'GlicKeyedService::Get(tab.GetProfile())')
   assertIncludes(
     upstreamCueTarget,
-    'browser_window_interface.GetFeatures().contextual_cueing_controller()',
+    'tab.GetTabFeatures()->contextual_cueing_controller()',
   )
   assertIncludes(upstreamCueTarget, 'contextual_cueing_controller->RegisterCueTarget')
   assertIncludes(upstreamCueTarget, 'OptimizationGuideKeyedServiceFactory::GetForProfile(')
@@ -28269,7 +28344,7 @@ test('Electron keeps Chrome Glic sharing and selection UI split from AI owners',
   assertIncludes(upstreamGlicService, 'CHECK(GlicEnabling::ShouldShowGlicButton(profile_));')
   assertIncludes(upstreamGlicService, 'instance_coordinator().Toggle(')
   assertIncludes(upstreamGlicService, 'bwi ? bwi : GetActiveGlicEligibleBrowser(profile_)')
-  assertIncludes(upstreamGlicService, 'TabListInterface::From(target_bwi)->GetActiveTab();')
+  assertCodeIncludes(upstreamGlicService, 'if (auto* active_tab = TabListInterface::From(target_bwi)->GetActiveTab()) { options.target = Target(*active_tab); }')
   assertIncludes(
     upstreamGlicService,
     'return instance_coordinator().GetInstanceForTab(tab);',
@@ -28376,7 +28451,7 @@ test('Electron keeps Chrome contextual-task active tab UI split from native tab 
   assertIncludes(upstreamActiveTaskProvider, 'Observe(active_tab ? active_tab->GetContents() : nullptr)')
   assertIncludes(upstreamActiveTaskProvider, 'contextual_tasks_panel_controller_\n                                 ->GetSessionHandleForActiveTabOrPanel()')
   assertIncludes(upstreamActiveTaskProvider, 'contextual_tasks_service_->GetContextForTask(')
-  assertIncludes(upstreamActiveTaskProvider, 'backend_context_tabs_ = GetTabsFromContext(*context, browser_window_)')
+  assertIncludes(upstreamActiveTaskProvider, 'backend_context_tabs_ =\n        GetTabsFromContext(*context, browser_window_, session_handle_.get())')
   assertIncludes(upstreamActiveTaskProvider, 'obs.OnContextTabsChanged(tabs_to_underline)')
 
   const upstreamEntryPointEligibility = readWorkspaceFile(
@@ -28495,94 +28570,45 @@ test('Electron keeps Chrome Projects panel UI split from saved-group and AI owne
     'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
   )
 
-  const projectsPanelEntrypointWall = sliceBetween(
-    linkShims,
-    'namespace projects_panel {\n\nbool IsProjectsPanelVisibleForProfile(',
-    '}  // namespace projects_panel',
-  )
-  assert.match(projectsPanelEntrypointWall, /IsProjectsPanelVisibleForProfile[\s\S]*?return false;/)
-  assertNotIncludes(projectsPanelEntrypointWall, 'prefs::kProjectsPanelEntrypointEnabled')
-  assertNotIncludes(projectsPanelEntrypointWall, 'tab_groups::IsProjectsPanelFeatureEnabled')
+  // Chromium removed ProjectsPanel's group/thread controller. Organizer is a
+  // different, default-disabled UI, not a replacement Radius data owner.
+  assertNotIncludes(linkShims, 'ProjectsPanelController')
+  const organizerFeatures = readWorkspaceFile('electron-dev/src/components/saved_tab_groups/public/features.cc')
+  assertCodeIncludes(organizerFeatures, 'BASE_FEATURE(kOrganizerPanel, base::FEATURE_DISABLED_BY_DEFAULT);')
+  const settings = readWorkspaceFile('electron-dev/src/electron/shell/browser/ui/webui/electron_settings_ui.cc')
+  assertIncludes(settings, 'AddBoolean("showOrganizerPanelEnabled", false)')
+  const electronWindow = readWorkspaceFile('electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc')
+  assertNotIncludes(electronWindow, 'OrganizerPanelView')
+  assertNotIncludes(electronWindow, 'ProjectsPanelController')
 
-  const projectsPanelViewWall = sliceBetween(
-    linkShims,
-    'void ProjectsPanelController::AddObserver(',
-    'WEB_CONTENTS_USER_DATA_KEY_IMPL(ChainedBackNavigationTracker);',
-  )
-  assert.match(projectsPanelViewWall, /ProjectsPanelController::AddObserver[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelController::RemoveObserver[\s\S]*?\) \{\}/)
-  assertIncludes(projectsPanelViewWall, 'ProjectsPanelView::ProjectsPanelView(\n    BrowserWindowInterface* browser')
-  assertIncludes(projectsPanelViewWall, ': browser_(browser),\n      root_action_item_(root_action_item),\n      state_controller_(state_controller)')
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnProjectsPanelStateChanged[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::IsPositionInWindowCaption[\s\S]*?return false;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::GetResizeAnimationValue[\s\S]*?return 0\.0;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::Layout\(PassKey pass_key\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::AcceleratorPressed[\s\S]*?return false;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::GetPaneFocusTraversable[\s\S]*?return nullptr;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::GetFocusSearch\(\)[\s\S]*?return nullptr;/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnTabGroupsInitialized[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnTabGroupAdded[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnTabGroupUpdated[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnTabGroupRemoved[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnTabGroupsReordered[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::OnThreadsInitialized[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::ExecuteCommand[\s\S]*?\) \{\}/)
-  assert.match(projectsPanelViewWall, /ProjectsPanelView::IsCommandIdEnabled[\s\S]*?return false;/)
-  assertNotIncludes(projectsPanelViewWall, 'std::make_unique<ProjectsPanelController>')
-  assertNotIncludes(projectsPanelViewWall, 'TabGroupSyncServiceFactory::GetForProfile')
-  assertNotIncludes(projectsPanelViewWall, 'ContextualTasksServiceFactory::GetForProfile')
-  assertNotIncludes(projectsPanelViewWall, 'SavedTabGroupUtils::OpenSavedTabGroup')
-  assertNotIncludes(projectsPanelViewWall, 'STGTabsMenuModel')
-  assertNotIncludes(projectsPanelViewWall, 'ExecuteCommand(IDC_CREATE_NEW_TAB_GROUP)')
-  assertNotIncludes(projectsPanelViewWall, 'browser_->OpenGURL')
-  assertNotIncludes(projectsPanelViewWall, 'ElectronSavedTabGroupService')
-  assertNotIncludes(projectsPanelViewWall, 'ElectronAIManager')
+  const organizerEntrypoint = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tabs/organizer/organizer_utils.cc')
+  assertCodeIncludes(sourceBlock(organizerEntrypoint, 'bool IsOrganizerPanelEntrypointEnabled('), 'return tab_groups::IsOrganizerPanelFeatureEnabled() && profile->GetPrefs()->GetBoolean(prefs::kOrganizerPanelEntrypointEnabled);')
+  const organizerState = readWorkspaceFile('electron-dev/src/chrome/browser/ui/tabs/organizer/organizer_panel_state_controller.cc')
+  assertIncludes(organizerState, 'browser_window->GetUnownedUserDataHost()')
+  assertIncludes(organizerState, 'on_state_changed_callback_list_.Add(std::move(callback))')
+  assertIncludes(organizerState, 'on_state_changed_callback_list_.Notify(this)')
+  assertIncludes(organizerState, 'actions::ActionManager::Get().FindAction(kActionToggleOrganizerPanel,')
 
-  const upstreamProjectsPanelController = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/projects/projects_panel_controller.cc',
-  )
-  assertIncludes(upstreamProjectsPanelController, 'BrowserWindowInterface* browser')
-  assertIncludes(upstreamProjectsPanelController, 'CHECK(tab_group_sync_service);')
-  assertIncludes(upstreamProjectsPanelController, 'tab_group_sync_service_observer_.Observe(tab_group_sync_service)')
-  assertIncludes(upstreamProjectsPanelController, 'contextual_tasks_service_observer_.Observe(contextual_tasks_service)')
-  assertIncludes(upstreamProjectsPanelController, 'SavedTabGroupUtils::OpenSavedTabGroup(')
-  assertIncludes(upstreamProjectsPanelController, 'browser_, group_guid, tab_groups::OpeningSource::kOpenedFromProjectsPanel')
-  assertIncludes(upstreamProjectsPanelController, 'tab_group_sync_service_->ReorderGroupBefore')
-  assertIncludes(upstreamProjectsPanelController, 'tab_group_sync_service_->ReorderGroupAfter')
-  assertIncludes(upstreamProjectsPanelController, 'state_controller_->CanShowAimThreads()')
-  assertIncludes(upstreamProjectsPanelController, 'state_controller_->CanShowGeminiThreads()')
-  assertIncludes(upstreamProjectsPanelController, 'contextual_tasks_service_->GetThreadUrlFromTaskId(')
-  assertIncludes(upstreamProjectsPanelController, 'weak_this->threads_ = std::vector<contextual_tasks::Thread>()')
-  assertIncludes(upstreamProjectsPanelController, 'observer.OnTabGroupsInitialized(tab_groups_)')
-  assertIncludes(upstreamProjectsPanelController, 'observer.OnThreadsInitialized(weak_this->GetThreads())')
-  assertIncludes(upstreamProjectsPanelController, 'browser_->OpenGURL(thread_url, WindowOpenDisposition::NEW_FOREGROUND_TAB)')
-
-  const upstreamProjectsPanelState = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/tabs/projects/projects_panel_state_controller.cc',
-  )
-  assertIncludes(upstreamProjectsPanelState, 'browser_window->GetUnownedUserDataHost()')
-  assertIncludes(upstreamProjectsPanelState, 'aim_eligibility_service_->RegisterEligibilityChangedCallback')
-  assertIncludes(upstreamProjectsPanelState, 'glic_enabling_->RegisterAllowedChanged')
-  assertIncludes(upstreamProjectsPanelState, 'actions::ActionManager::Get().FindAction(kActionToggleProjectsPanel')
-
-  const upstreamProjectsPanelView = readWorkspaceFile(
-    'electron-dev/src/chrome/browser/ui/views/tabs/projects/projects_panel_view.cc',
-  )
-  assertIncludes(upstreamProjectsPanelView, 'ProjectsPanelView::ProjectsPanelView(\n    BrowserWindowInterface* browser')
-  assertIncludes(upstreamProjectsPanelView, 'std::make_unique<ProjectsPanelController>')
-  assertIncludes(upstreamProjectsPanelView, 'TabGroupSyncServiceFactory::GetForProfile(\n          browser->GetProfile())')
-  assertIncludes(upstreamProjectsPanelView, 'ContextualTasksServiceFactory::GetForProfile(\n                browser->GetProfile())')
-  assertIncludes(upstreamProjectsPanelView, 'panel_controller_observer_.Observe(panel_controller_.get())')
-  assertIncludes(upstreamProjectsPanelView, 'std::make_unique<ProjectsPanelTabGroupsView>')
-  assertIncludes(upstreamProjectsPanelView, 'std::make_unique<ProjectsPanelRecentThreadsView>')
-  assertIncludes(upstreamProjectsPanelView, 'panel_controller_->GetTabGroups()')
-  assertIncludes(upstreamProjectsPanelView, 'panel_controller_->GetThreads()')
-  assertIncludes(upstreamProjectsPanelView, 'panel_controller_->OpenTabGroup(group_guid)')
-  assertIncludes(upstreamProjectsPanelView, 'tab_group_service->GetGroup(group_guid)')
-  assertIncludes(upstreamProjectsPanelView, 'std::make_unique<STGTabsMenuModelWithCallback>')
-  assertIncludes(upstreamProjectsPanelView, '.browser_command_controller()\n            ->ExecuteCommand(IDC_CREATE_NEW_TAB_GROUP)')
-  assertIncludes(upstreamProjectsPanelView, 'panel_controller_->OpenThread(thread_server_id)')
-  assertIncludes(upstreamProjectsPanelView, 'browser_->OpenGURL(activity_url, WindowOpenDisposition::SINGLETON_TAB)')
+  const organizerView = readWorkspaceFile('electron-dev/src/chrome/browser/ui/views/tabs/organizer/organizer_panel_view.cc')
+  const organizerConstruction = sourceBlock(organizerView, 'OrganizerPanelView::OrganizerPanelView(')
+  assertIncludes(organizerConstruction, 'BrowserWindowInterface* browser')
+  assertIncludes(organizerConstruction, 'SetVisible(false);')
+  assertIncludes(organizerConstruction, 'std::make_unique<OrganizerPanelControlsView>')
+  assertIncludes(organizerConstruction, 'std::make_unique<OrganizerPanelViewLayout>')
+  const organizerVisibility = sourceBlock(organizerView, 'void OrganizerPanelView::OnOrganizerPanelStateChanged(')
+  assertIncludes(organizerVisibility, 'GetFocusManager()->AddFocusChangeListener(this)')
+  assertIncludes(organizerVisibility, 'GetFocusManager()->RemoveFocusChangeListener(this)')
+  assertIncludes(organizerVisibility, 'last_focused_view_before_opening_.view()')
+  assertIncludes(organizerVisibility, 'event_monitor_.reset();')
+  for (const source of [organizerState, organizerView]) {
+    assertNotIncludes(source, 'TabGroupSyncServiceFactory')
+    assertNotIncludes(source, 'ContextualTasksServiceFactory')
+    assertNotIncludes(source, 'SavedTabGroupUtils::OpenSavedTabGroup')
+    assertNotIncludes(source, 'STGTabsMenuModel')
+    assertNotIncludes(source, 'browser_->OpenGURL')
+    assertNotIncludes(source, 'ElectronSavedTabGroupService')
+    assertNotIncludes(source, 'ElectronAIManager')
+  }
 
   const electronSavedGroupOwner = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/tab_groups/electron_saved_tab_group_service.cc',
@@ -29518,7 +29544,7 @@ test('Electron keeps Chrome account data-sharing and plus-address services owner
   const plusAddressRuntimeWall = sliceBetween(
     linkShims,
     'PlusAddressServiceFactory* PlusAddressServiceFactory::GetInstance()',
-    'accessibility_annotator::AccessibilityQueryService*',
+    'namespace compose {',
   )
   assert.match(plusAddressRuntimeWall, /PlusAddressServiceFactory::GetInstance[\s\S]*?return nullptr;/)
   assert.match(plusAddressRuntimeWall, /PlusAddressServiceFactory::GetForBrowserContext[\s\S]*?return nullptr;/)
@@ -29698,10 +29724,10 @@ test('Electron enterprise policy and profile management stay pref-store-only', (
 
   const devtoolsPolicyTail = sliceBetween(
     linkShims,
-    'namespace policy {\n\nDeveloperToolsPolicyHandler::Availability',
+    'namespace policy {\n\nDeveloperToolsAvailability',
     '}  // namespace policy\n\nnamespace web_app {',
   )
-  assert.match(devtoolsPolicyTail, /DeveloperToolsPolicyHandler::GetEffectiveAvailability[\s\S]*?return Availability::kAllowed;/)
+  assert.match(devtoolsPolicyTail, /DeveloperToolsPolicyHandler::GetEffectiveAvailability[\s\S]*?return DeveloperToolsAvailability::kAllowed;/)
   assert.match(devtoolsPolicyTail, /ExtensionInstallPolicyService::Observer::OnManagerInitializationComplete[\s\S]*?\) \{\}/)
   assertNotIncludes(devtoolsPolicyTail, 'ElectronBrowserContext')
   assertNotIncludes(devtoolsPolicyTail, 'ElectronPolicyService')
@@ -30783,10 +30809,9 @@ test('Electron installed web-app owner backs periodic background sync PWA checks
   assert.match(isolatedWebAppWindowOpenPermissionFactory, /{\s*return nullptr;\s*}/)
   assertNotIncludes(isolatedWebAppWindowOpenPermissionFactory, 'GetInstalledWebAppService')
 
-  const webAppUiManagerFactory = sliceBetween(
+  const webAppUiManagerFactory = sourceBlock(
     linkShims,
     'std::unique_ptr<WebAppUiManager> WebAppUiManager::Create(Profile* profile)',
-    '}  // namespace web_app\n\nnamespace autofill',
   )
   assert.match(webAppUiManagerFactory, /{\s*return nullptr;\s*}/)
   assertNotIncludes(webAppUiManagerFactory, 'GetInstalledWebAppService')
@@ -30818,7 +30843,7 @@ test('Electron keeps Chrome app shell services split from installed web-app owne
   const backgroundContentsWall = sliceBetween(
     linkShims,
     'BackgroundContentsService* BackgroundContentsServiceFactory::GetForProfile(',
-    'TabModalConfirmDialogDelegate::TabModalConfirmDialogDelegate(',
+    'RepostFormWarningController::RepostFormWarningController(',
   )
   assert.match(backgroundContentsWall, /BackgroundContentsServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(backgroundContentsWall, /BackgroundContentsServiceFactory::GetInstance[\s\S]*?return nullptr;/)
@@ -30865,10 +30890,9 @@ test('Electron keeps Chrome app shell services split from installed web-app owne
   assert.match(chromeAppNavigationWall, /ShowSettingsSubPageForProfile[\s\S]*?\) \{\}/)
   assertNotIncludes(chromeAppNavigationWall, 'ElectronInstalledWebAppService')
 
-  const webAppUiManagerWall = sliceBetween(
+  const webAppUiManagerWall = sourceBlock(
     linkShims,
-    'namespace web_app {\n\nstd::unique_ptr<WebAppUiManager> WebAppUiManager::Create(',
-    '}  // namespace web_app\n\nnamespace autofill',
+    'std::unique_ptr<WebAppUiManager> WebAppUiManager::Create(',
   )
   assert.match(webAppUiManagerWall, /WebAppUiManager::Create[\s\S]*?return nullptr;/)
   assertNotIncludes(webAppUiManagerWall, 'ElectronInstalledWebAppService')

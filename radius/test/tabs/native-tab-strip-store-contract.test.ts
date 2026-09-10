@@ -189,7 +189,7 @@ test('session restore requires the authoritative native model and inserts every 
     restore,
     [
       'BrowserContextForPartition(options.partition,',
-      'EnsureAuthoritativeBrowserWindowForRestore(embedder,',
+      'EnsureAuthoritativeBrowserWindowForContext(embedder,',
       'authoritative_restore_browser->GetTabStripModel()',
       'const bool can_restore = restore_browser_context &&',
       'InsertHolderTabIntoModel(',
@@ -255,7 +255,7 @@ test('group enumeration merges native live collections with explicit empty proje
   assertIncludes(groups, 'tab_strip_model->GetTabGroupForTab(index)')
   assertIncludes(groups, 'native_group->visual_data()')
   assertIncludes(groups, 'GetExtensionTabGroupDetailsForBrowserContext(')
-  assertIncludes(groups, 'Empty Radius project groups are semantic window records')
+  assertIncludes(groups, 'Empty Sol project groups are semantic window records')
   assertNotIncludes(groups, 'FirstLiveHolderForTabGroupFromHolderFallback')
 })
 
@@ -331,7 +331,7 @@ test('persistent group identity is one canonical metadata marker', () => {
   const readMarker = sliceBetween(
     holder,
     'std::string PersistentTabGroupIdFromMetadataJson(',
-    'const base::Value::Dict* RadiusGroupMetadataDict(',
+    'const base::Value::Dict* SolGroupMetadataDict(',
   )
   assertIncludes(readMarker, 'FindDict(kPersistentTabGroupMetadataKey)')
   assertIncludes(readMarker, 'FindString("id")')

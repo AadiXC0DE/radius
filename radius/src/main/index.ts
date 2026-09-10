@@ -19,7 +19,8 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { electronClipboard } from '@main/lib/electron-clipboard'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
   registerFilePreviewProtocolForProfile,
@@ -6300,9 +6301,9 @@ app.whenReady().then(async () => {
   // requiring a manual refresh.
   getReplayController().onStateChanged(() => refreshApplicationMenu())
   await applyReplayEnvAtStartup()
-  ipcMain.handle('browser-shell:clipboard:read-text', () => clipboard.readText())
-  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, (_event, text: string) => {
-    clipboard.writeText(String(text ?? ''))
+  ipcMain.handle('browser-shell:clipboard:read-text', () => electronClipboard.readText())
+  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, async (_event, text: string) => {
+    await electronClipboard.writeText(String(text ?? ''))
     return true
   })
   ipcMain.handle(

@@ -318,6 +318,7 @@ import {
 import {
   PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
   PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT,
   PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
   type PasswordSavePromptDecision,
   type PasswordSavePromptHideRequest,
@@ -2807,6 +2808,13 @@ export const browserShell = {
   },
 
   passwordSavePrompt: {
+    onOwnerDeparture: (callback: () => void) => {
+      const handler = () => callback()
+      ipcRenderer.on(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      }
+    },
     show: (request: PasswordSavePromptShowRequest) => {
       return ipcRenderer.invoke(
         PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,

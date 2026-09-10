@@ -21,6 +21,7 @@
 #include <node_api.h>
 #include <memory>
 #include <string>
+#import "password_save_prompt_lifecycle.h"
 
 namespace {
 
@@ -111,6 +112,8 @@ NSMutableDictionary<NSString*, BSPasswordSavePromptSession*>* PromptSessions();
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) napi_threadsafe_function tsfn;
 @property(nonatomic, strong) id eventMonitor;
+@property(nonatomic, strong) BSPasswordPromptOwnerObservation* ownerObservation;
+- (BOOL)canAcceptInput;
 - (void)resolveWithDecision:(NSString*)decision;
 - (void)closeWithoutCallback;
 - (void)saveClicked:(id)sender;
@@ -126,6 +129,7 @@ NSMutableDictionary<NSString*, BSPasswordSavePromptSession*>* PromptSessions();
 }
 
 - (void)mouseDown:(NSEvent*)event {
+  if (![self.session canAcceptInput]) return;
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   if (self.cardView && NSPointInRect(point, self.cardView.frame)) {
     [super mouseDown:event];
@@ -140,6 +144,12 @@ NSMutableDictionary<NSString*, BSPasswordSavePromptSession*>* PromptSessions();
 
 - (void)dealloc {
   [self removeEventMonitor];
+  [self.ownerObservation invalidate];
+}
+
+- (BOOL)canAcceptInput {
+  return !self.resolved && self.panel.isVisible &&
+      BSPasswordPromptOwnerIsEligible(NSApp, self.parentWindow);
 }
 
 - (void)removeEventMonitor {
@@ -154,8 +164,10 @@ NSMutableDictionary<NSString*, BSPasswordSavePromptSession*>* PromptSessions();
 
   if (self.tsfn) {
     auto* payload = new std::string([decision ?: @"dismiss" UTF8String]);
-    napi_acquire_threadsafe_function(self.tsfn);
-    napi_call_threadsafe_function(self.tsfn, payload, napi_tsfn_blocking);
+    if (napi_call_threadsafe_function(self.tsfn, payload, napi_tsfn_blocking) != napi_ok) {
+      delete payload;
+    }
+    // Release the session's initial TSFN ownership after its one decision.
     napi_release_threadsafe_function(self.tsfn, napi_tsfn_release);
     self.tsfn = nullptr;
   }
@@ -165,6 +177,8 @@ NSMutableDictionary<NSString*, BSPasswordSavePromptSession*>* PromptSessions();
 
 - (void)closeWithoutCallback {
   [self removeEventMonitor];
+  [self.ownerObservation invalidate];
+  self.ownerObservation = nil;
   if (self.parentWindow && self.panel) {
     [self.parentWindow removeChildWindow:self.panel];
   }
@@ -174,14 +188,17 @@ NSMutableDictionary<NSString*, BSPasswordSavePromptSession*>* PromptSessions();
 }
 
 - (void)saveClicked:(id)sender {
+  if (![self canAcceptInput]) return;
   [self resolveWithDecision:@"save"];
 }
 
 - (void)declineClicked:(id)sender {
+  if (![self canAcceptInput]) return;
   [self resolveWithDecision:@"decline"];
 }
 
 - (void)neverClicked:(id)sender {
+  if (![self canAcceptInput]) return;
   [self resolveWithDecision:@"never"];
 }
 
@@ -314,6 +331,8 @@ void InstallKeyMonitor(BSPasswordSavePromptSession* session) {
                                  handler:^NSEvent* _Nullable(NSEvent* event) {
                                    BSPasswordSavePromptSession* strongSession = weakSession;
                                    if (!strongSession || strongSession.resolved) return event;
+                                   if (!BSPasswordPromptAcceptsKeyEvent(NSApp, strongSession.parentWindow,
+                                         strongSession.panel, event)) return event;
                                    NSString* chars = event.charactersIgnoringModifiers ?: @"";
                                    if (event.keyCode == 53 || [chars isEqualToString:@"\e"]) {
                                      [strongSession resolveWithDecision:@"decline"];
@@ -333,7 +352,7 @@ bool ShowPromptImpl(NSString* promptId,
   napi_threadsafe_function tsfn) {
   if (!promptId || !sourceView || !payload) return false;
   NSWindow* parentWindow = sourceView.window;
-  if (!parentWindow) return false;
+  if (!BSPasswordPromptOwnerIsEligible(NSApp, parentWindow)) return false;
 
   BSPasswordSavePromptSession* existing = PromptSessions()[promptId];
   if (existing) {
@@ -359,7 +378,8 @@ bool ShowPromptImpl(NSString* promptId,
   panel.backgroundColor = NSColor.clearColor;
   panel.hasShadow = NO;
   panel.movable = NO;
-  panel.hidesOnDeactivate = NO;
+  // Defense in depth; owner observers resolve and dispose rather than resume.
+  panel.hidesOnDeactivate = YES;
   panel.releasedWhenClosed = NO;
   panel.level = NSPopUpMenuWindowLevel;
   panel.collectionBehavior =
@@ -386,8 +406,19 @@ bool ShowPromptImpl(NSString* promptId,
   session.panel = panel;
   PromptSessions()[promptId] = session;
 
+  __weak BSPasswordSavePromptSession* weakSession = session;
+  session.ownerObservation = [[BSPasswordPromptOwnerObservation alloc]
+      initWithParent:parentWindow application:NSApp
+              center:NSNotificationCenter.defaultCenter
+         onDeparture:^{ [weakSession resolveWithDecision:@"dismiss"]; }];
   InstallKeyMonitor(session);
   [parentWindow addChildWindow:panel ordered:NSWindowAbove];
+  // AppKit can re-enter owner observers while attaching the child. A resolved
+  // session must never be ordered front again after its dismissal callback.
+  if (session.resolved || !BSPasswordPromptOwnerIsEligible(NSApp, parentWindow)) {
+    [session resolveWithDecision:@"dismiss"];
+    return true;  // The session already owns (and releases) the callback.
+  }
   [panel orderFront:nil];
   return true;
 }
@@ -433,6 +464,7 @@ napi_value ShowPasswordSavePrompt(napi_env env, napi_callback_info info) {
       }
     });
   }
+  if (!result) napi_release_threadsafe_function(tsfn, napi_tsfn_release);
   return CreateBoolean(env, result);
 }
 

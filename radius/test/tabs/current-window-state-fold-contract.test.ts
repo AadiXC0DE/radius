@@ -1157,7 +1157,7 @@ test('observer-covered renderer transactions skip explicit current-window commit
   const ungroupTabs = sliceBetween(
     renderer,
     '  ungroupTabs(tabs: readonly WebContentsRef[]): boolean {',
-    '  setTabPinned(tab: WebContentsRef, pinned: boolean',
+    '  setTabsPinned(',
   )
   assertOrder(
     ungroupTabs,
@@ -1171,9 +1171,10 @@ test('observer-covered renderer transactions skip explicit current-window commit
 
   const setPinned = sliceBetween(
     renderer,
-    '  setTabsPinned(\n    tabs: readonly WebContentsRef[],',
+    '  setTabsPinned(',
     '  getTabGroups(anchor?: WebContentsRef): WebContentsTabGroup[] {',
   )
+  assertIncludes(setPinned, 'return webContents.setTabsPinned([tab], pinned, options);')
   assertOrder(
     setPinned,
     [
@@ -1389,7 +1390,8 @@ test('explicit renderer transaction commits remain required for create/layout co
       'const nativeResult = getBinding().restoreWindowSession(',
       'diagnostics = parseRestoreDiagnostics(nativeResult.diagnosticsJson);',
       'const handle = webContents.fromId(wcId, {',
-      'webContents.setTabLayout(layout, handles[0]);',
+      'if (handles.length > 0 && session.layout) {',
+      'webContents.setTabLayout(restoreLayoutForHandles(session, handles, tabs), handles[0]);',
       'snapshot: createCurrentWindowSnapshot(handles[0] ?? undefined),',
     ],
     'restore applies renderer layout after native restore, so the transaction commit remains the coalescing boundary',
@@ -2006,7 +2008,7 @@ test('model-first mutations rely on native observers and have no structural fall
   assertIncludes(updateGroup, 'Live tab group has no authoritative TabStripModel')
   assertIncludes(
     updateGroup,
-    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_radius_metadata;',
+    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_sol_metadata;',
   )
 
   const observer = sliceBetween(

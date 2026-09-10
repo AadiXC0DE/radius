@@ -423,7 +423,7 @@ test('Electron fork exposes queued active create and close current-window primit
   assert.match(closeActive, /snapshotDeferred: true/)
   assert.match(closeActive, /activeTabId: ack\.activeTabId/)
   assert.match(closeActive, /closedTabIds: \[activeHandle\.id\]/)
-  assert.doesNotMatch(closeActive, /activeHandle\._markDestroyedFromNativeClose\(\)/)
+  assert.match(closeActive, /activeHandle\._markDestroyedFromNativeClose\(\)/)
   assert.doesNotMatch(closeActive, /createCurrentWindowReplySnapshot\(/)
   assert.doesNotMatch(closeActive, /dispatchCurrentWindowStateIds\(nativeResult, cause\)/)
   assert.doesNotMatch(closeActive, /scheduleDeferredCurrentWindowSnapshot\(anchor/)
