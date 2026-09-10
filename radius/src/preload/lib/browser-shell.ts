@@ -197,7 +197,6 @@ import {
 import {
   CHOOSERS_HIDE_DIALOG_CHANNEL,
   CHOOSERS_SHOW_DIALOG_CHANNEL,
-  CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
@@ -947,7 +946,6 @@ function summarizeChooserRequest(
     promptId: request?.promptId,
     kind: request?.kind,
     origin: request?.origin,
-    deviceCount: request?.devices?.length ?? 0,
     certificateCount: request?.certificates?.length ?? 0,
   }
 }
@@ -2053,17 +2051,6 @@ export const browserShell = {
       })
       return response
     })
-  },
-  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) => {
-    tracePermissionSitePreload('updateChooserDialog invoke', {
-      promptId,
-      ...summarizeChooserRequest(request),
-    })
-    return ipcRenderer.invoke(
-      CHOOSERS_UPDATE_DIALOG_CHANNEL,
-      promptId,
-      request,
-    ) as Promise<boolean>
   },
   hideChooserDialog: (promptId: string) => {
     tracePermissionSitePreload('hideChooserDialog invoke', { promptId })
