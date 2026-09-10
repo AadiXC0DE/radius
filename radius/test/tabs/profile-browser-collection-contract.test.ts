@@ -24330,7 +24330,12 @@ test('Electron keeps Chrome extension and theme WebUI data sources owner-separat
     'void ThemeDataSource::SendColorsCss(',
     'void ThemeDataSource::SendThemeBitmap(',
   )
-  assertIncludes(electronThemeColorsOwner, 'wc_getter.Run()->GetColorProvider()')
+  assertIncludes(electronThemeColorsOwner, 'content::WebContents* web_contents = wc_getter.Run()')
+  assertIncludes(electronThemeColorsOwner, 'if (!web_contents) {')
+  assertIncludes(electronThemeColorsOwner, 'std::move(callback).Run(nullptr)')
+  assertIncludes(electronThemeColorsOwner, 'web_contents->GetColorProvider()')
+  assert.ok(electronThemeColorsOwner.indexOf('if (!web_contents)') <
+    electronThemeColorsOwner.indexOf('web_contents->GetColorProvider()'))
   assertIncludes(electronThemeColorsOwner, 'colors.css requires a')
   assertIncludes(electronThemeColorsOwner, 'ui::ConvertSkColorToCSSColor(color)')
   assertNotIncludes(electronThemeColorsOwner, 'ThemeSource::GenerateColorsCss')
