@@ -94,8 +94,8 @@ for (const fixture of shellSearchRegressions) {
     assert.deepEqual(events.map((event: any) => event.kind), ['tool.started', 'tool.output.delta', 'tool.completed'])
     for (const event of events) {
       assert.equal(event.payload.toolId, 'call-1')
-      assert.equal(event.payload.tool.kind, fixture.kind === 'search' ? 'grep' : 'terminal')
-      assert.match(event.payload.label, fixture.kind === 'search' ? /^Search/ : /^(Running|Ran) /)
+      assert.equal(event.payload.tool.kind, 'terminal')
+      assert.match(event.payload.label, /^(Running|Ran) /)
     }
     assert.equal(events[1].payload.text, 'matching output')
     assert.equal(events[2].payload.result.success.stdout, 'matching output')

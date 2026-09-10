@@ -275,8 +275,8 @@ export function getBrowserHarnessToolInfo(toolName, args, result) {
     };
 }
 export function getBrowserHarnessTarget(toolName, args, result) {
-    const argsTarget = targetFromArgs(toolName, args);
     const resultTarget = targetFromResult(result);
+    const argsTarget = targetFromArgs(toolName, args, !resultTarget);
     if (!argsTarget)
         return resultTarget;
     if (!resultTarget)
@@ -318,7 +318,7 @@ function browserHarnessAction(toolName) {
             return undefined;
     }
 }
-function targetFromArgs(toolName, args) {
+function targetFromArgs(toolName, args, allowLegacyComputerUseCode = true) {
     if (!args)
         return undefined;
     const explicitTarget = targetFromRecord(pickRecord(args.browserTarget) ?? pickRecord(args.target));
@@ -340,24 +340,16 @@ function targetFromArgs(toolName, args) {
         return targetFromUrl(url);
     }
     if (normalized === 'computer_use') {
-        return computerUseTargetFromArgs(args);
+        return computerUseTargetFromArgs(args, allowLegacyComputerUseCode);
     }
     return undefined;
 }
-function computerUseTargetFromArgs(args) {
-    const applicationId = stringValue(args.applicationId)
-        || stringValue(args.appId)
-        || stringValue(args.bundleId);
-    const applicationName = stringValue(args.applicationName)
-        || stringValue(args.appName)
-        || stringValue(args.app);
-    if (applicationId || applicationName) {
-        return targetFromRecord({
-            applicationId,
-            applicationName,
-            label: applicationName || applicationId,
-        });
-    }
+function computerUseTargetFromArgs(args, allowLegacyCode) {
+    const explicitTarget = applicationTargetFromArgs(args);
+    if (explicitTarget)
+        return explicitTarget;
+    if (!allowLegacyCode)
+        return undefined;
     const code = stringValue(args.code);
     const appName = stringArgumentForCuaCall(code, 'getApp');
     if (appName)
@@ -376,11 +368,100 @@ function computerUseTargetFromArgs(args) {
             return targetFromRecord({ applicationName: browserName, label: browserName });
     }
 }
+const MAX_LEGACY_COMPUTER_USE_CODE_LENGTH = 64 * 1024;
+const MAX_LEGACY_COMPUTER_USE_STRING_LENGTH = 4 * 1024;
+function applicationTargetFromArgs(args, depth = 0) {
+    if (depth > 3)
+        return undefined;
+    const applicationId = [
+        args.applicationId,
+        args.appId,
+        args.app_id,
+        args.bundleId,
+        args.bundle_id,
+        args.bundleIdentifier,
+        args.bundle_identifier,
+    ].map(stringValue).find(Boolean) || '';
+    const applicationName = [
+        args.applicationName,
+        args.appName,
+        args.app_name,
+        args.app,
+        args.displayName,
+        args.display_name,
+        args.targetAppName,
+        args.target_app_name,
+    ].map(stringValue).find(Boolean) || '';
+    if (applicationId || applicationName) {
+        return targetFromRecord({
+            applicationId,
+            applicationName,
+            label: applicationName || applicationId,
+        });
+    }
+    for (const key of ['application', 'targetApp', 'target_app']) {
+        const nested = pickRecord(args[key]);
+        const target = nested ? applicationTargetFromArgs(nested, depth + 1) : undefined;
+        if (target)
+            return target;
+    }
+    return undefined;
+}
+function isJavaScriptIdentifierCharacter(char) {
+    if (!char)
+        return false;
+    const code = char.charCodeAt(0);
+    return (code >= 48 && code <= 57)
+        || (code >= 65 && code <= 90)
+        || (code >= 97 && code <= 122)
+        || char === '_'
+        || char === '$';
+}
 function stringArgumentForCuaCall(code, method) {
-    const pattern = new RegExp(`\\bcua\\.${method}\\(\\s*(['"\\x60])((?:\\\\.|(?!\\1)[\\s\\S])*)\\1`);
-    const value = code.match(pattern)?.[2];
-    if (!value)
+    if (!code || code.length > MAX_LEGACY_COMPUTER_USE_CODE_LENGTH)
         return '';
+    const callee = `cua.${method}`;
+    let searchFrom = 0;
+    while (searchFrom < code.length) {
+        const start = code.indexOf(callee, searchFrom);
+        if (start < 0)
+            return '';
+        searchFrom = start + callee.length;
+        if (isJavaScriptIdentifierCharacter(code[start - 1]))
+            continue;
+        let index = searchFrom;
+        while (index < code.length && /\s/.test(code[index]))
+            index += 1;
+        if (code[index] !== '(')
+            continue;
+        index += 1;
+        while (index < code.length && /\s/.test(code[index]))
+            index += 1;
+        const quote = code[index];
+        if (quote !== "'" && quote !== '"' && quote !== '`')
+            continue;
+        let rawValue = '';
+        index += 1;
+        while (index < code.length && rawValue.length <= MAX_LEGACY_COMPUTER_USE_STRING_LENGTH) {
+            const char = code[index];
+            if (char === quote)
+                return decodeJavaScriptStringLiteral(rawValue);
+            if (char === '\\') {
+                if (index + 1 >= code.length)
+                    return '';
+                rawValue += char + code[index + 1];
+                index += 2;
+                continue;
+            }
+            rawValue += char;
+            index += 1;
+        }
+        if (rawValue.length > MAX_LEGACY_COMPUTER_USE_STRING_LENGTH)
+            return '';
+    }
+    return '';
+}
+function decodeJavaScriptStringLiteral(value) {
     return value.replace(/\\([\\'"`bfnrt])/g, (_match, escaped) => {
         switch (escaped) {
             case 'b': return '\b';
@@ -393,6 +474,9 @@ function stringArgumentForCuaCall(code, method) {
     }).trim();
 }
 function targetFromResult(result) {
+    const semanticTarget = targetFromCodexToolSurface(result);
+    if (semanticTarget)
+        return semanticTarget;
     const details = extractBrowserHarnessDetails(result);
     if (!details)
         return undefined;
@@ -418,6 +502,35 @@ function targetFromResult(result) {
     const firstChanged = targetFromRecord(pickRecord(changed?.[0]));
     if (firstChanged)
         return firstChanged;
+    return undefined;
+}
+function targetFromCodexToolSurface(result) {
+    const record = pickRecord(result);
+    const candidates = [record, pickRecord(record?.success)];
+    for (const candidate of candidates) {
+        const meta = pickRecord(candidate?._meta);
+        const surface = pickRecord(meta?.['codex/toolSurface']);
+        if (surface?.kind === 'computerUse') {
+            const app = pickRecord(surface.app);
+            const target = targetFromRecord({
+                applicationId: app?.appId,
+                applicationName: app?.displayName,
+                label: app?.displayName ?? app?.appId,
+            });
+            if (target)
+                return target;
+        }
+        if (surface?.kind === 'browserUse') {
+            const screenshot = pickRecord(surface.screenshot);
+            const target = targetFromRecord({ url: screenshot?.pageUrl });
+            if (target)
+                return target;
+        }
+        const browserUse = pickRecord(meta?.browser_use);
+        const target = targetFromRecord({ url: browserUse?.url });
+        if (target)
+            return target;
+    }
     return undefined;
 }
 const BROWSER_TARGET_RECORD_KEYS = [

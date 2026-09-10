@@ -193,4 +193,35 @@ describe('browser harness tool metadata', () => {
       label: 'Preview',
     })
   })
+
+  it('prefers structured Codex computer-use metadata over source-code inspection', () => {
+    expect(getBrowserHarnessTarget('computer_use', {
+      code: `await cua.getApp("${'\\'.repeat(64)}`,
+    }, {
+      _meta: {
+        'codex/toolSurface': {
+          kind: 'computerUse',
+          app: { appId: 'com.apple.Preview', displayName: 'Preview' },
+        },
+      },
+    })).toEqual({
+      applicationId: 'com.apple.Preview',
+      applicationName: 'Preview',
+      label: 'Preview',
+    })
+  })
+
+  it('fails closed on malformed legacy computer-use source', () => {
+    const startedAt = performance.now()
+    expect(getBrowserHarnessTargetFromPayload('computer_use', {
+      args: { code: `await cua.getApp("${'\\'.repeat(128)}` },
+    })).toBeUndefined()
+    expect(performance.now() - startedAt).toBeLessThan(100)
+  })
+
+  it('bounds oversized legacy computer-use source', () => {
+    expect(getBrowserHarnessTargetFromPayload('computer_use', {
+      args: { code: `await cua.getApp("Preview");${' '.repeat(65 * 1024)}` },
+    })).toBeUndefined()
+  })
 })

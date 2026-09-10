@@ -432,6 +432,13 @@ export interface BrowserToolInfo {
   target?: BrowserToolTargetInfo
 }
 
+export interface CommandActionInfo {
+  type: 'read' | 'listFiles' | 'search' | 'unknown'
+  path?: string
+  query?: string
+  name?: string
+}
+
 /**
  * Structured tool metadata - canonical source of truth for tool classification
  * 
@@ -451,6 +458,8 @@ export interface ToolMetadata {
   browser?: BrowserToolInfo
   /** The shell command, present for bash/terminal tools */
   command?: string
+  /** Provider-parsed command semantics, preferred over reparsing shell text in the UI. */
+  commandAction?: CommandActionInfo
   /**
    * The tool runs as a background task (backgrounded subagent/command). Its
    * row stays "running" long after later text streams, so the transcript
