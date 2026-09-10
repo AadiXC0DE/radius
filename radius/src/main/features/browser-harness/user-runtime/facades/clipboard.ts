@@ -1,4 +1,4 @@
-import { electronClipboard } from '@main/lib/electron-clipboard'
+import { electronClipboard, type ClipboardCompatEntry, type ClipboardCompatItem } from '@main/lib/electron-clipboard'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -7,11 +7,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function writeBrowserRunClipboardItems(items: unknown): Promise<{ itemCount: number; entryCount: number }> {
   const list = Array.isArray(items) ? items : []
   let entryCount = 0
-  const normalizedItems = []
+  const normalizedItems: ClipboardCompatItem[] = []
 
   for (const item of list) {
     const entries = isRecord(item) && Array.isArray(item.entries) ? item.entries : []
-    const normalizedEntries = []
+    const normalizedEntries: ClipboardCompatEntry[] = []
     for (const entry of entries) {
       if (!isRecord(entry)) continue
       entryCount += 1

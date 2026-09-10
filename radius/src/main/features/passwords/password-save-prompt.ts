@@ -51,15 +51,20 @@ export function registerPasswordSavePromptHandlers(): void {
   // Observe before renderer requests, including time spent awaiting availability.
   // Only native owner-window departure counts; host/guest DOM blur does not.
   const observeOwner = (window: BrowserWindow): void => {
-    const departureEvents = ['blur', 'hide', 'minimize', 'close'] as const
     const notifyDeparture = (): void => {
       if (!window.webContents.isDestroyed()) {
         window.webContents.send(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT)
       }
     }
-    for (const event of departureEvents) window.on(event, notifyDeparture)
+    window.on('blur', notifyDeparture)
+    window.on('hide', notifyDeparture)
+    window.on('minimize', notifyDeparture)
+    window.on('close', notifyDeparture)
     window.once('closed', () => {
-      for (const event of departureEvents) window.removeListener(event, notifyDeparture)
+      window.removeListener('blur', notifyDeparture)
+      window.removeListener('hide', notifyDeparture)
+      window.removeListener('minimize', notifyDeparture)
+      window.removeListener('close', notifyDeparture)
     })
   }
   app.on('browser-window-created', (_event, window) => observeOwner(window))

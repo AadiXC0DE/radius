@@ -22,6 +22,15 @@ import { withPreviewCancellation } from '../../src/main/features/dialogs/playgro
 
 const source = (path: string) => readFileSync(resolve(import.meta.dirname, '../../', path), 'utf8')
 
+test('Radius preview catalog only offers its supported certificate chooser', () => {
+  assert.deepEqual(Object.keys(PLAYGROUND_CHOOSER_KINDS), ['client-certificate'])
+  for (const kind of ['usb-device', 'hid-device', 'serial-port', 'bluetooth-device']) {
+    assert.throws(() => parseDialogPlaygroundRequest({ scenarioId: `chooser-${kind}` }))
+  }
+  assert.deepEqual(parseDialogPlaygroundRequest({ scenarioId: 'chooser-client-certificate' }),
+    { scenarioId: 'chooser-client-certificate', variant: 'default' })
+})
+
 test('catalog covers every permission, chooser and security kind with unique validated IDs', () => {
   const ids = new Set(DIALOG_PLAYGROUND_SCENARIOS.map((entry) => entry.id))
   assert.equal(ids.size, DIALOG_PLAYGROUND_SCENARIOS.length)
