@@ -20,6 +20,8 @@ app.whenReady().then(async () => {
   assert.equal(process.versions.modules, process.env.RADIUS_EXPECTED_MODULE_ABI || '149')
   assert.ok(process.env.RADIUS_EXPECTED_ELECTRON_VERSION, 'provide the exact receipt version for this runtime')
   assert.equal(process.versions.electron, process.env.RADIUS_EXPECTED_ELECTRON_VERSION)
+  assert.ok(process.env.RADIUS_EXPECTED_ELECTRON_SOURCE_FINGERPRINT,
+    'provide the exact receipt source fingerprint for native addon provenance')
   const headersVersion = process.versions.electron.split('-sandbox.')[0]
   for (const entry of fs.readdirSync(path.join(root, 'native'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
@@ -28,6 +30,8 @@ app.whenReady().then(async () => {
     const stamp = JSON.parse(fs.readFileSync(path.join(dir, 'build/.radius-stamp.json'), 'utf8'))
     assert.equal(stamp.electronHeadersVersion, headersVersion, `${entry.name}: headers`)
     assert.equal(stamp.headersIdentity.arch, process.arch, `${entry.name}: architecture`)
+    assert.equal(stamp.headersIdentity.local?.sourceFingerprint,
+      process.env.RADIUS_EXPECTED_ELECTRON_SOURCE_FINGERPRINT, `${entry.name}: exact fork source`)
     const file = path.join(dir, 'build/Release', `${stamp.targetName}.node`)
     const exports = Object.getOwnPropertyNames(require(file))
     assert.ok(exports.length > 0, `${entry.name}: native exports`)
