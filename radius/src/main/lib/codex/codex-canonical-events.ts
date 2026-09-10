@@ -4,14 +4,15 @@ import {
   type ToolKind,
   type ToolMetadata,
 } from '@inspector/chat-core'
+import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harness'
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
-import * as shellSummaryModule from '@inspector/chat-core/agent/shell-command-summary'
 
-// Match the chat-core CJS/ESM interop used by the other native normalizers.
-const { searchQueryFromShellCommand } =
-  (Reflect.get(shellSummaryModule, 'default') ?? shellSummaryModule) as typeof shellSummaryModule
+type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
+
+const { getBrowserHarnessTarget } =
+  (Reflect.get(browserHarnessModule, 'default') ?? browserHarnessModule) as BrowserHarnessModule
 
 type CodexFileChangeKind =
   | string
@@ -29,6 +30,8 @@ type CodexItem = {
   text?: string
   status?: string
   command?: string
+  commandActions?: unknown[]
+  command_actions?: unknown[]
   cwd?: string
   changes?: CodexFileChange[]
   error?: { message?: string }
@@ -37,6 +40,15 @@ type CodexItem = {
   exit_code?: number
   query?: string
   items?: Array<{ text: string; completed: boolean }>
+}
+
+type CodexCommandActionType = 'read' | 'listFiles' | 'search' | 'unknown'
+type CodexCommandAction = {
+  type: CodexCommandActionType
+  command: string
+  path?: string
+  query?: string
+  name?: string
 }
 
 type CodexNotification = CodexJsonRpcMessage & {
@@ -52,8 +64,6 @@ type CodexMcpToolState = {
   args: Record<string, unknown>
   tool: ToolMetadata
 }
-type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
-
 const DYNAMIC_TOOLS_USING_SELECTED_BROWSER_TARGET = new Set([
   'browser_observe',
   'browser_run',
@@ -262,120 +272,8 @@ function isCodexComputerUseMcp(info: CodexMcpToolInfo): boolean {
   return CODEX_COMPUTER_USE_MCP_SERVERS.has(info.serverId.trim().toLowerCase())
 }
 
-function decodeJavaScriptStringLiteral(value: string): string {
-  return value.replace(/\\([\\'"`bfnrt])/g, (_match, escaped: string) => {
-    switch (escaped) {
-      case 'b': return '\b'
-      case 'f': return '\f'
-      case 'n': return '\n'
-      case 'r': return '\r'
-      case 't': return '\t'
-      default: return escaped
-    }
-  }).trim()
-}
-
-function stringArgumentForCuaCall(code: string, method: string): string | null {
-  const pattern = new RegExp(`\\bcua\\.${method}\\(\\s*(['"\\x60])((?:\\\\.|(?!\\1)[\\s\\S])*)\\1`)
-  const match = code.match(pattern)
-  return match?.[2] ? decodeJavaScriptStringLiteral(match[2]) : null
-}
-
-function computerUseApplicationTarget(value: string): BrowserToolTargetInfo | undefined {
-  const query = value.trim()
-  if (!query) return undefined
-  const looksLikeBundleId = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(query)
-  return {
-    ...(looksLikeBundleId ? { applicationId: query } : { applicationName: query }),
-    label: query,
-  }
-}
-
-function browserApplicationTarget(value: string): BrowserToolTargetInfo | undefined {
-  switch (value.trim().toLowerCase()) {
-    case 'chrome':
-      return { applicationId: 'com.google.Chrome', applicationName: 'Google Chrome', label: 'Google Chrome' }
-    case 'edge':
-      return { applicationId: 'com.microsoft.edgemac', applicationName: 'Microsoft Edge', label: 'Microsoft Edge' }
-    case 'iab':
-      return { applicationId: 'com.inspector.radiusbrowser', applicationName: 'Radius', label: 'Radius' }
-    default:
-      return computerUseApplicationTarget(value)
-  }
-}
-
-function computerUseTargetFromCode(code: string): BrowserToolTargetInfo | undefined {
-  const app = stringArgumentForCuaCall(code, 'getApp')
-  if (app) return computerUseApplicationTarget(app)
-
-  const createdBrowser = stringArgumentForCuaCall(code, 'createBrowserTab')
-  if (createdBrowser) return browserApplicationTarget(createdBrowser)
-
-  const browserOption = code.match(/\bbrowser\s*:\s*(['"`])((?:\\.|(?!\1)[\s\S])*)\1/)?.[2]
-  if (browserOption) return browserApplicationTarget(decodeJavaScriptStringLiteral(browserOption))
-  return undefined
-}
-
-function computerUseTargetFromDirectArgs(args: Record<string, unknown>): BrowserToolTargetInfo | undefined {
-  for (const key of [
-    'appId',
-    'app_id',
-    'bundleId',
-    'bundle_id',
-    'bundleIdentifier',
-    'bundle_identifier',
-  ]) {
-    const value = cleanedString(args[key])
-    if (value) return { applicationId: value, label: value }
-  }
-  for (const key of [
-    'app',
-    'appName',
-    'app_name',
-    'displayName',
-    'display_name',
-    'targetAppName',
-    'target_app_name',
-  ]) {
-    const value = cleanedString(args[key])
-    if (value) return computerUseApplicationTarget(value)
-    const nested = recordField(args[key])
-    if (nested) {
-      const target = computerUseTargetFromDirectArgs(nested)
-      if (target) return target
-    }
-  }
-  return undefined
-}
-
-function computerUseTargetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
-  const record = recordField(result)
-  const meta = recordField(record?._meta)
-  const surface = recordField(meta?.['codex/toolSurface'])
-  if (surface?.kind === 'computerUse') {
-    const app = recordField(surface.app)
-    const appId = cleanedString(app?.appId)
-    const displayName = cleanedString(app?.displayName)
-    if (appId || displayName) {
-      return {
-        ...(appId ? { applicationId: appId } : {}),
-        ...(displayName ? { applicationName: displayName } : {}),
-        label: displayName ?? appId ?? 'Computer',
-      }
-    }
-  }
-  if (surface?.kind === 'browserUse') {
-    const screenshot = recordField(surface.screenshot)
-    const url = cleanedString(screenshot?.pageUrl)
-    if (url) return { url }
-  }
-  const browserUse = recordField(meta?.browser_use)
-  const url = cleanedString(browserUse?.url)
-  return url ? { url } : undefined
-}
-
 function isBroadComputerUseDiscovery(code: string): boolean {
-  return /\bcua\.(?:getState|listApps|listBrowsers)\s*\(/.test(code)
+  return code.includes('cua.getState(') || code.includes('cua.listApps(') || code.includes('cua.listBrowsers(')
 }
 
 function computerUseLabel(args: Record<string, unknown>, completed: boolean): string {
@@ -494,36 +392,86 @@ function basenameFromPath(value: string): string {
   return value.split('/').filter(Boolean).pop() || value
 }
 
-function stripShellWrapper(command: string): string {
-  const shellMatch = command.match(/(?:\/bin\/(?:zsh|bash|sh)|zsh|bash|sh)\s+(?:-[a-z]+\s+)*['"]?(.+?)['"]?$/)
-  return (shellMatch?.[1] ?? command).trim()
+function normalizedCommandActions(item: CodexItem): CodexCommandAction[] {
+  const values = Array.isArray(item.commandActions)
+    ? item.commandActions
+    : Array.isArray(item.command_actions)
+      ? item.command_actions
+      : []
+  return values.flatMap((value): CodexCommandAction[] => {
+    const action = recordField(value)
+    const type = cleanedString(action?.type)
+    if (type !== 'read' && type !== 'listFiles' && type !== 'search' && type !== 'unknown') return []
+    const command = cleanedString(action?.command) ?? item.command ?? ''
+    return [{
+      type,
+      command,
+      ...(cleanedString(action?.path) ? { path: cleanedString(action?.path) ?? undefined } : {}),
+      ...(cleanedString(action?.query) ? { query: cleanedString(action?.query) ?? undefined } : {}),
+      ...(cleanedString(action?.name) ? { name: cleanedString(action?.name) ?? undefined } : {}),
+    }]
+  })
 }
 
-function shellCommandKind(command: string): CodexShellCommandKind {
-  const inner = stripShellWrapper(command)
-  if (/(?:^|\|\s*|&&\s*|;\s*)sed\b/.test(inner)) return 'command'
-  if (/^\s*(cat|head|tail|less|more|nl)\b/.test(inner)) return 'read'
-  if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'ls'
-  if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'search'
-  return 'command'
+function fallbackCommandAction(command: string | undefined): CodexCommandAction {
+  return { type: 'unknown', command: command ?? '' }
 }
 
-function summarizeShellCommand(command: string): string {
-  const inner = stripShellWrapper(command)
-  const nlMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))/)
-  if (nlMatch) return `Reading ${basenameFromPath(nlMatch[1] ?? nlMatch[2] ?? nlMatch[3] ?? '')}`
+function commandActionToolId(itemId: string, index: number, count: number): string {
+  return count > 1 ? `${itemId}:${index}` : itemId
+}
 
-  const readMatch = inner.match(/\b(?:cat|head|tail|less|more)\s+(?:-[a-zA-Z0-9]+\s+)*["']?([^"'\s|>]+)["']?/)
-  if (readMatch && !readMatch[1].startsWith('<<')) return `Reading ${basenameFromPath(readMatch[1])}`
+function commandActionArgs(action: CodexCommandAction, cwd: string | undefined): Record<string, unknown> {
+  return {
+    command: action.command,
+    cwd,
+    ...(action.path ? { path: action.path } : {}),
+    ...(action.query ? { query: action.query } : {}),
+    ...(action.name ? { name: action.name } : {}),
+  }
+}
 
-  if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'Listing files'
+function commandActionToolMetadata(action: CodexCommandAction): ToolMetadata {
+  const kind: ToolKind = action.type === 'read'
+    ? 'read'
+    : action.type === 'listFiles'
+      ? 'ls'
+      : action.type === 'search'
+        ? 'grep'
+        : 'terminal'
+  return {
+    kind,
+    protocol: 'bash',
+    isExploreLike: kind === 'read' || kind === 'ls' || kind === 'grep',
+    ...(action.command ? { command: action.command } : {}),
+    commandAction: {
+      type: action.type,
+      ...(action.path ? { path: action.path } : {}),
+      ...(action.query ? { query: action.query } : {}),
+      ...(action.name ? { name: action.name } : {}),
+    },
+  }
+}
 
-  const query = searchQueryFromShellCommand(command)
-  if (query) return `Searching for ${query.length > 32 ? `${query.slice(0, 29)}...` : query}`
-  if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'Searching files'
-
-  const truncated = inner.length > 72 ? `${inner.slice(0, 69)}...` : inner
-  return `Running ${truncated || 'command'}`
+function commandActionLabel(action: CodexCommandAction, completed: boolean): string {
+  switch (action.type) {
+    case 'read': {
+      const target = action.name || (action.path ? basenameFromPath(action.path) : '')
+      return target ? `${completed ? 'Read' : 'Reading'} ${target}` : completed ? 'Read file' : 'Reading file'
+    }
+    case 'listFiles':
+      return completed ? 'Listed files' : 'Listing files'
+    case 'search': {
+      if (!action.query) return completed ? 'Searched files' : 'Searching files'
+      const query = action.query.length > 32 ? `${action.query.slice(0, 29)}...` : action.query
+      return completed ? `Searched for "${query}"` : `Searching for ${query}`
+    }
+    case 'unknown': {
+      const command = action.command.trim()
+      const truncated = command.length > 72 ? `${command.slice(0, 69)}...` : command
+      return `${completed ? 'Ran' : 'Running'} ${truncated || 'command'}`
+    }
+  }
 }
 
 function summarizeDiff(diff?: string): { additions: number; deletions: number } {
@@ -671,38 +619,6 @@ function splitTurnDiff(diff: string): CodexFileChange[] {
   })
 }
 
-function commandToolKind(command: string | undefined): ToolKind {
-  if (!command) return 'terminal'
-  const kind = shellCommandKind(command)
-  if (kind === 'read') return 'read'
-  if (kind === 'ls') return 'ls'
-  if (kind === 'search') return 'grep'
-  return 'terminal'
-}
-
-function commandToolMetadata(command: string | undefined): ToolMetadata {
-  const kind = commandToolKind(command)
-  return {
-    kind,
-    protocol: 'bash',
-    isExploreLike: kind === 'read' || kind === 'ls' || kind === 'grep',
-    ...(command ? { command } : {}),
-  }
-}
-
-function commandLabel(command: string | undefined, completed: boolean): string {
-  if (!command?.trim()) return completed ? 'Ran command' : 'Running command'
-  const label = summarizeShellCommand(command)
-  if (completed) {
-    const query = searchQueryFromShellCommand(command)
-    if (query) return `Searched for "${query}"`
-    if (label.startsWith('Running ')) return label.replace(/^Running /, 'Ran ')
-    if (label.startsWith('Reading ')) return label.replace(/^Reading /, 'Read ')
-    if (label.startsWith('Listing ')) return label.replace(/^Listing /, 'Listed ')
-  }
-  return label
-}
-
 function webSearchToolMetadata(): ToolMetadata {
   return {
     kind: 'search',
@@ -822,13 +738,8 @@ function errorMessageFromItem(item: CodexItem): string {
 
 export class CodexCanonicalEventNormalizer {
   private readonly planDeltaTextByCallId = new Map<string, string>()
-  /**
-   * Shell command per command-execution item, learned from item/started.
-   * Output deltas don't carry the command, and their `tool` metadata
-   * overwrites the item's — without this, a `read`/`ls`/`grep`-classified
-   * command flips to plain `terminal` the moment output streams.
-   */
-  private readonly commandByToolId = new Map<string, string>()
+  /** Provider-parsed command actions, learned from item/started for output deltas. */
+  private readonly commandActionsByItemId = new Map<string, CodexCommandAction[]>()
   private readonly mcpToolInfoByItemId = new Map<string, CodexMcpToolState>()
   private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
   private readonly activeFileToolIdByTurnId = new Map<string, string>()
@@ -937,18 +848,19 @@ export class CodexCanonicalEventNormalizer {
     if (method === 'item/commandExecution/outputDelta') {
       const text = stringField(params.delta)
       if (!text) return []
-      const toolId = stringField(params.itemId) || `codex-command-${Date.now()}`
-      const command = this.commandByToolId.get(toolId)
-      return [toolEvent({
+      const itemId = stringField(params.itemId) || `codex-command-${Date.now()}`
+      const actions = this.commandActionsByItemId.get(itemId) ?? [fallbackCommandAction(undefined)]
+      return actions.map((action, index) => toolEvent({
         kind: 'tool.output.delta',
         status: 'running',
-        toolId,
+        toolId: commandActionToolId(itemId, index, actions.length),
         toolName: 'CodexCommandExec',
-        label: command ? commandLabel(command, false) : 'Running command',
+        label: commandActionLabel(action, false),
+        args: commandActionArgs(action, undefined),
         text,
-        tool: commandToolMetadata(command),
+        tool: commandActionToolMetadata(action),
         raw,
-      })]
+      }))
     }
 
     if (method === 'item/fileChange/outputDelta') {
@@ -1068,6 +980,7 @@ export class CodexCanonicalEventNormalizer {
 
     if (method === 'turn/completed' || method === 'turn/failed') {
       this.clearPlanDeltaText()
+      this.commandActionsByItemId.clear()
       this.activeFileToolIdByTurnId.clear()
       return []
     }
@@ -1093,13 +1006,18 @@ export class CodexCanonicalEventNormalizer {
     toolId: string
   }): RuntimeAgentCanonicalEventInput {
     const isQuestion = args.request.kind === 'question'
+    const commandAction = normalizedCommandActions({
+      command: stringField(args.params.command),
+      commandActions: Array.isArray(args.params.commandActions) ? args.params.commandActions : undefined,
+      command_actions: Array.isArray(args.params.command_actions) ? args.params.command_actions : undefined,
+    })[0] ?? fallbackCommandAction(stringField(args.params.command))
     const toolName = isQuestion
       ? 'CodexRequestUserInput'
       : args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
     const tool = isQuestion
       ? { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
       : args.method.includes('commandExecution')
-      ? commandToolMetadata(stringField(args.params.command))
+      ? commandActionToolMetadata(commandAction)
       : genericCodexToolMetadata(toolName)
     return {
       kind: 'permission.requested',
@@ -1289,22 +1207,25 @@ export class CodexCanonicalEventNormalizer {
   ): RuntimeAgentCanonicalEventInput[] {
     const isCompleted = method === 'item/completed' || item.status === 'completed'
     const isFailed = item.status === 'failed' || item.status === 'error'
-    const toolId = item.id ?? `codex-command-${Date.now()}`
+    const itemId = item.id ?? `codex-command-${Date.now()}`
+    const structuredActions = normalizedCommandActions(item)
+    const actions = structuredActions.length > 0 && item.status !== 'declined'
+      ? structuredActions
+      : this.commandActionsByItemId.get(itemId) ?? [fallbackCommandAction(item.command)]
     if (!isCompleted && !isFailed) {
-      if (typeof item.command === 'string' && item.command.trim()) {
-        this.commandByToolId.set(toolId, item.command)
-      }
-      return [toolEvent({
+      this.commandActionsByItemId.set(itemId, actions)
+      return actions.map((action, index) => toolEvent({
         kind: 'tool.started',
         status: 'running',
-        toolId,
+        toolId: commandActionToolId(itemId, index, actions.length),
         toolName: 'CodexCommandExec',
-        label: commandLabel(item.command, false),
-        args: { command: item.command, cwd: item.cwd },
-        tool: commandToolMetadata(item.command),
+        label: commandActionLabel(action, false),
+        args: commandActionArgs(action, item.cwd),
+        tool: commandActionToolMetadata(action),
         raw,
-      })]
+      }))
     }
+    this.commandActionsByItemId.delete(itemId)
     const result = recordField(item.result)
     const exitCode = typeof result?.exitCode === 'number'
       ? result.exitCode
@@ -1314,16 +1235,16 @@ export class CodexCanonicalEventNormalizer {
           ? (item as { exitCode: number }).exitCode
           : 0
     const status = isFailed || exitCode !== 0 ? 'failed' : 'completed'
-    return [toolEvent({
+    return actions.map((action, index) => toolEvent({
       kind: 'tool.completed',
       status,
-      toolId,
+      toolId: commandActionToolId(itemId, index, actions.length),
       toolName: 'CodexCommandExec',
-      label: commandLabel(item.command, true),
-      args: { command: item.command, cwd: item.cwd },
+      label: commandActionLabel(action, true),
+      args: commandActionArgs(action, item.cwd),
       result: {
         success: {
-          command: item.command,
+          command: action.command || item.command,
           // The app-server sends output as top-level item fields (stdout /
           // aggregated_output / formatted_output, casing varies by protocol
           // revision); only reading result.stdout rendered real output as
@@ -1338,9 +1259,9 @@ export class CodexCanonicalEventNormalizer {
           exitCode,
         },
       },
-      tool: commandToolMetadata(item.command),
+      tool: commandActionToolMetadata(action),
       raw,
-    })]
+    }))
   }
 
   private normalizeFileChangeItem(
@@ -1418,9 +1339,7 @@ export class CodexCanonicalEventNormalizer {
     let browserTarget: BrowserToolTargetInfo | undefined
     if (isComputerUse) {
       const code = cleanedString(itemArgs.code) ?? ''
-      const explicitTarget = computerUseTargetFromDirectArgs(itemArgs)
-        ?? computerUseTargetFromCode(code)
-        ?? computerUseTargetFromResult(item.result)
+      const explicitTarget = getBrowserHarnessTarget('computer_use', itemArgs, item.result)
       if (explicitTarget) this.computerUseTarget = explicitTarget
       browserTarget = explicitTarget
         ?? (isBroadComputerUseDiscovery(code) ? undefined : this.computerUseTarget)
