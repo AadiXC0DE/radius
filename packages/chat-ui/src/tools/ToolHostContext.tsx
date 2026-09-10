@@ -123,6 +123,7 @@ export interface ToolHostContextValue {
   onPreviewImage?: (image: ToolHostImage) => void
   /** Host-specific markdown href normalization, e.g. local file links. */
   normalizeMarkdownHref?: (href: string) => string
+  resolveMarkdownImageSrc?: (src: string) => string | null | Promise<string | null>
   /** Host-specific markdown file-link detection after href normalization. */
   fileLinkFromMarkdownHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
   /** Opens a normalized markdown file link through the host's tab router. */

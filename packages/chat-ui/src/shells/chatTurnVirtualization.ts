@@ -12,6 +12,7 @@ export type ChatVirtualRow = {
   measurementIdentity: string
   /** Agent-body reservation used by a rich-projection loading skeleton. */
   projectionPlaceholderHeight?: number
+  projectionPlaceholderContentHeight?: number
 }
 
 export type ChatVirtualMeasurementSnapshot = {

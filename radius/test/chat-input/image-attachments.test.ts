@@ -15,6 +15,7 @@ import {
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
   resetImageAttachmentStoreAvailabilityForTests,
+  resolveMessageAttachmentPreview,
   shouldAttachPastedTextAsFile,
   storeImageAttachment,
   stripTransientAttachmentData,
@@ -23,6 +24,37 @@ import {
 import { createVideoThumbnailDataUrl } from '../../src/renderer/features/chat/input/browser-shell-video-thumbnail.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
+
+test('sent image and video previews recover from disk when the attachment cache is unavailable', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const paths: string[] = []
+  try {
+    for (const isVideo of [false, true]) {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { browserShell: { readTextFile: async ({ path }: { path: string }) => {
+          paths.push(path)
+          return { success: true, previewKind: isVideo ? 'video' : 'image', previewUrl: 'radius-file-preview://preview/media' }
+        } } },
+      })
+      assert.deepEqual(await resolveMessageAttachmentPreview({ id: 'restored', isVideo, path: '/repo/media' }), [
+        'restored', 'radius-file-preview://preview/media',
+      ])
+    }
+    assert.deepEqual(paths, ['/repo/media', '/repo/media'])
+    assert.equal(await resolveMessageAttachmentPreview({ id: 'missing', isVideo: false }), null)
+    assert.equal(await resolveMessageAttachmentPreview({ id: 'wrong-kind', isVideo: false, path: '/repo/media' }), null)
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { browserShell: { readTextFile: async () => { throw new Error('Missing file') } } },
+    })
+    assert.equal(await resolveMessageAttachmentPreview({ id: 'missing', isVideo: false, path: '/repo/media' }), null)
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+    resetImageAttachmentStoreAvailabilityForTests()
+  }
+})
 
 function makeImageAttachmentState(
   overrides: Partial<ReturnType<typeof useBrowserShellImageAttachments>> = {},

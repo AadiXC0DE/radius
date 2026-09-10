@@ -1043,6 +1043,12 @@ test('codex app-server notifications normalize directly to canonical Radius even
         type: 'command_execution',
         status: 'completed',
         command: 'rg "stream-event-gap" radius/src',
+        commandActions: [{
+          type: 'search',
+          command: 'rg "stream-event-gap" radius/src',
+          query: 'stream-event-gap',
+          path: 'radius/src',
+        }],
         result: { stdout: 'match', stderr: '', exitCode: 0 },
       },
     },
@@ -1400,7 +1406,7 @@ test('codex cua_repl calls use the model title and retain the selected applicati
         tool: 'js',
         status: 'inProgress',
         arguments: {
-          code: 'await cua.getState();',
+          code: 'await cua.getState ();',
           title: 'Inspect available applications',
         },
       },
@@ -1408,6 +1414,30 @@ test('codex cua_repl calls use the model title and retain the selected applicati
   })
   const discoveryPayload = discoveryEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
   assert.equal(discoveryPayload?.args?.browserTarget, undefined)
+})
+
+test('codex cua_repl target fallback fails closed on malformed source', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-malformed-computer-use')
+  const startedAt = performance.now()
+  const [event] = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-malformed',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: `await cua.getApp("${'\\'.repeat(128)}`,
+          title: 'Inspect an application',
+        },
+      },
+    },
+  })
+
+  assert.equal((event.payload.args as Record<string, unknown>).browserTarget, undefined)
+  assert.ok(performance.now() - startedAt < 100)
 })
 
 test('codex turn diffs create a synthetic file tool when dynamic tools made the edits', () => {

@@ -37,7 +37,10 @@ async function main() {
       })) }
     } else {
       const normalizer = new CodexCanonicalEventNormalizer('turn-1')
-      const item = { id: 'call-1', type: 'commandExecution', command, cwd: '/tmp' }
+      const item = {
+        id: 'call-1', type: 'commandExecution', command, cwd: '/tmp',
+        commandActions: [{ type: 'unknown', command }],
+      }
       const events = [
         ...normalizer.normalize({ method: 'item/started', params: { item } }),
         ...normalizer.normalize({ method: 'item/commandExecution/outputDelta', params: { itemId: item.id, delta: 'matching output' } }),

@@ -827,6 +827,35 @@ describe('SharedInterleavedExploreView', () => {
     expect(container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')).toBeNull()
   })
 
+  it('uses structured command actions without reparsing shell source', async () => {
+    const malformedCommand = `rg "${'\\'.repeat(128)}`
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={activeExploreItem(commandTool({
+            label: 'Searching for needle',
+            tool: {
+              kind: 'grep',
+              protocol: 'bash',
+              isExploreLike: true,
+              command: malformedCommand,
+              commandAction: { type: 'search', query: 'needle', path: 'src' },
+            },
+            payload: {
+              args: { command: malformedCommand, query: 'needle', path: 'src' },
+            },
+          }))}
+          isStreaming
+        />,
+      )
+    })
+
+    const button = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+    expect(button?.textContent).toContain('for needle')
+  })
+
   it('keeps the parent edit header live and filename-specific while expanded', async () => {
     const renderEdit = async (linesAdded: number, linesRemoved: number, completed = false) => {
       await act(async () => {

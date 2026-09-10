@@ -305,6 +305,7 @@ function classifyTool(item: ToolItem): WorkDetail {
   const metadata = item.tool
   const command = commandFromTool(item)
   const path = pathFromTool(item)
+  const commandAction = metadata?.commandAction
 
   // A blocking user question (Claude Code AskUserQuestion): its own verb
   // so the row reads "Asking/Asked a question" with the Claude mark
@@ -342,7 +343,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     }
   }
 
-  if ((path && isMemoryFilePath(path)) || (command && isMemoryReadShellCommand(command))) {
+  if ((path && isMemoryFilePath(path)) || (!commandAction && command && isMemoryReadShellCommand(command))) {
     return {
       key: item.key,
       verb: 'explored',
@@ -352,18 +353,22 @@ function classifyTool(item: ToolItem): WorkDetail {
     }
   }
 
-  if (command && isShellSedCommand(command)) {
+  if (!commandAction && command && isShellSedCommand(command)) {
     return { key: item.key, verb: 'ran', label: command, tool: item }
   }
 
-  const kind = metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
+  const kind = commandAction
+    ? metadata?.kind
+    : metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
     ? metadata.kind
     : command
       ? shellCommandKind(command)
       : metadata?.kind
 
   if (kind === 'read') {
-    const file = path || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
+    const file = path
+      || (commandAction ? '' : fileFromShellReadCommand(command))
+      || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
     if (isMemoryFilePath(file)) {
       return {
         key: item.key,
@@ -383,7 +388,7 @@ function classifyTool(item: ToolItem): WorkDetail {
   }
 
   if (kind === 'grep' || kind === 'search') {
-    const query = searchQueryFromShellCommand(command)
+    const query = commandAction ? commandAction.query ?? '' : searchQueryFromShellCommand(command)
     return {
       key: item.key,
       verb: 'searched',

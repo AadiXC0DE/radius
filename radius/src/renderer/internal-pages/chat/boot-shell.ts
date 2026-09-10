@@ -359,7 +359,7 @@ function bootShellMarkup(
     + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup() : ''}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
     + composerCardMarkup(presentationSeed)
-    + (startSurface ? startProjectControlsMarkup() : '')
+    + (startSurface ? startProjectControlsMarkup() : '<div class="browser-shell-chat-branch-reservation" aria-hidden="true"></div>')
     + `</div>`
     + `</div>`
     + `</div>`

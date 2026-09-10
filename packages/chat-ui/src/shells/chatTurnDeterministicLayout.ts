@@ -816,12 +816,28 @@ export function getCachedChatTurnLayoutPlan(
   width: number,
   options: BuildChatTurnLayoutPlanOptions = {},
 ): ChatTurnLayoutPlan {
+  return getCachedLayoutPlan(runs.length === 1 ? runs[0] : runs, () => buildChatTurnRenderSource(runs), width, options)
+}
+
+export function getCachedChatTurnLayoutPlanFromSource(
+  source: ChatTurnRenderSource,
+  width: number,
+  options: BuildChatTurnLayoutPlanOptions = {},
+): ChatTurnLayoutPlan {
+  return getCachedLayoutPlan(source, () => source, width, options)
+}
+
+function getCachedLayoutPlan(
+  cacheOwner: object,
+  getSource: () => ChatTurnRenderSource,
+  width: number,
+  options: BuildChatTurnLayoutPlanOptions,
+): ChatTurnLayoutPlan {
   const roundedWidth = Math.max(1, Math.round(width))
   const measurer = options.measurer ?? getBrowserChatTextMeasurer()
   const fontFamily = options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif')
   const monoFontFamily = options.monoFontFamily ?? cssFontFamily('--radius-font-mono', 'Menlo, monospace')
   const identityKey = `${roundedWidth}:${options.includeAgentRunActions === false ? 0 : 1}:${textMeasurerId(measurer)}:${fontFamily}:${monoFontFamily}`
-  const cacheOwner = runs.length === 1 ? runs[0] : runs
   let plans = turnLayoutPlanCache.get(cacheOwner)
   if (!plans) {
     plans = new Map()
@@ -830,7 +846,7 @@ export function getCachedChatTurnLayoutPlan(
   const cached = plans.get(identityKey)
   if (cached) return cached
 
-  const source = buildChatTurnRenderSource(runs)
+  const source = getSource()
   const structuralKey = `${identityKey}:${hashChatTurnRenderSource(source)}`
   const structurallyCached = structuralTurnLayoutPlanCache.get(structuralKey)
   if (structurallyCached) {

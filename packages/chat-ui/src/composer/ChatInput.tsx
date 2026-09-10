@@ -1487,7 +1487,10 @@ export function ChatInput({
               </div>
             ) : null}
 
-            <div className={cn('relative', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
+            {/* TipTap mounts after the first commit. Reserve its empty 22.5px
+                text line + 20px vertical padding immediately, so measuring the
+                floating composer cannot move an already painted transcript. */}
+            <div data-chat-composer-editor-row="true" className={cn('relative min-h-[42.5px]', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
               {showFocusHint ? (
                 <div
                   aria-hidden="true"

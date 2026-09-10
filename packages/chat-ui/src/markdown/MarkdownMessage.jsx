@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { cn } from '@inspector/ui';
 import { rehypeStreamingTokens } from './rehypeStreamingTokens';
 import { normalizeCodeFences } from './normalizeCodeFences';
+import { MarkdownImage } from './MarkdownImage';
 export { normalizeCodeFences } from './normalizeCodeFences';
 const STREAMING_REHYPE_PLUGINS = [
     [rehypeStreamingTokens, { enabled: true }],
@@ -22,6 +23,7 @@ function createDefaultComponents(variant) {
         ? 'rounded bg-neutral-100/60 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1 overflow-x-auto not-italic'
         : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
     return {
+        img: MarkdownImage,
         p({ node, children, ...props }) {
             const firstChild = node?.children?.[0];
             if (firstChild && firstChild.tagName === 'code') {

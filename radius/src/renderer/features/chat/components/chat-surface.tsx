@@ -2716,13 +2716,15 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         focusHint={controller.focusHint}
       />
       {controller.showBranchDropdown ? (
-        <ChatBranchDropdown
-          copyToastContextKey={controller.branchCopyToastContextKey}
-          fallbackBranchName={controller.branchFallbackName}
-          lifecycleStatus={controller.branchLifecycleStatus}
-          projectGit={controller.branchProjectGit}
-          projectPath={controller.branchProjectPath}
-        />
+        <div className="browser-shell-chat-branch-reservation">
+          <ChatBranchDropdown
+            copyToastContextKey={controller.branchCopyToastContextKey}
+            fallbackBranchName={controller.branchFallbackName}
+            lifecycleStatus={controller.branchLifecycleStatus}
+            projectGit={controller.branchProjectGit}
+            projectPath={controller.branchProjectPath}
+          />
+        </div>
       ) : null}
     </div>
   )
