@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import ts from 'typescript'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
@@ -401,6 +402,80 @@ test('current-window snapshot listeners receive each committed native revision o
     ],
     'native reply transaction fold',
   )
+})
+
+type SubscriptionSnapshot = { revision: number; activeTabId: number }
+
+function createSnapshotSubscriptionHarness(initialRevision: number) {
+  const renderer = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  const method = sliceBetween(renderer,
+    '  onCurrentWindowSnapshotChanged(',
+    '  validateCurrentWindowTabModel(',
+  )
+  const listeners = new Set<(snapshot: SubscriptionSnapshot) => void>()
+  let current = { revision: initialRevision, activeTabId: 1 }
+  const code = ts.transpileModule(`const subscriptionApi = { ${method} };`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  // Execute the actual fork subscription method with controlled native events.
+  const api = new Function('ensureEventSubscription', 'currentWindowSnapshotListeners',
+    'createCurrentWindowSnapshot', `${code}\nreturn subscriptionApi;`)(
+    () => {}, listeners, () => current,
+  ) as { onCurrentWindowSnapshotChanged(callback: (snapshot: SubscriptionSnapshot) => void): () => void }
+  return {
+    subscribe: api.onCurrentWindowSnapshotChanged,
+    setCurrent(revision: number) { current = { revision, activeTabId: revision } },
+    emit(revision: number) {
+      for (const listener of [...listeners]) listener({ revision, activeTabId: revision })
+    },
+    listeners,
+  }
+}
+
+test('snapshot subscription suppresses queued echoes of its initial revision and older state', () => {
+  const harness = createSnapshotSubscriptionHarness(4)
+  const revisions: number[] = []
+  harness.subscribe(snapshot => revisions.push(snapshot.revision))
+  harness.emit(4)
+  harness.emit(3)
+  harness.emit(5)
+  harness.emit(5)
+  assert.deepEqual(revisions, [4, 5])
+})
+
+test('snapshot subscription fences are independent and unsubscribe removes only its listener', () => {
+  const harness = createSnapshotSubscriptionHarness(1)
+  const first: number[] = []
+  const second: number[] = []
+  const unsubscribe = harness.subscribe(snapshot => first.push(snapshot.revision))
+  harness.setCurrent(2)
+  harness.subscribe(snapshot => second.push(snapshot.revision))
+  harness.emit(2)
+  harness.emit(3)
+  assert.deepEqual(first, [1, 2, 3])
+  assert.deepEqual(second, [2, 3])
+  unsubscribe()
+  assert.equal(harness.listeners.size, 1)
+  harness.emit(4)
+  assert.deepEqual(first, [1, 2, 3])
+  assert.deepEqual(second, [2, 3, 4])
+})
+
+test('snapshot subscription records a revision before a callback can reenter delivery', () => {
+  const harness = createSnapshotSubscriptionHarness(1)
+  const revisions: number[] = []
+  let echoed = false
+  harness.subscribe(snapshot => {
+    revisions.push(snapshot.revision)
+    if (snapshot.revision === 2 && !echoed) {
+      echoed = true
+      harness.emit(2)
+    }
+  })
+  harness.emit(2)
+  assert.deepEqual(revisions, [1, 2])
 })
 
 test('tab activation returns a minimal native acknowledgement and leaves full publication to observers', () => {
