@@ -1285,7 +1285,71 @@ function probeChatSurfacesScript(options) {
     const freshId = created?.createdTabIds?.['fresh-chat'] ?? created?.snapshot?.activeTabId
     const freshHandle = ns.getCurrentWindowSnapshot().handles.find((handle) => handle.id === freshId)
     const fresh = freshHandle ? await probeHandle(freshHandle) : null
-    return { initial, fresh, expectedConversationId: probeOptions.conversationId }
+    const lifecycle = []
+    if (freshHandle) {
+      const roundTrip = async (stage) => {
+        await freshHandle.internalPages.whenReady()
+        // Observe a real host-generated snapshot in the actual Radius chat
+        // page. Do not manufacture a ready event or a chat snapshot in tests.
+        const result = await freshHandle.executeJavaScript(`(${() => new Promise((resolveSnapshot, rejectSnapshot) => {
+          const bridge = window.contentViewPage
+          if (!bridge) return rejectSnapshot(new Error('Missing actual Radius core bridge'))
+          const timer = setTimeout(() => {
+            unsubscribe()
+            rejectSnapshot(new Error('No host chat:snapshot after page ready command'))
+          }, 10000)
+          const unsubscribe = bridge.onMessage('chat:snapshot', (snapshot) => {
+            if (snapshot?.route?.chatId !== null) return
+            clearTimeout(timer)
+            unsubscribe()
+            resolveSnapshot({
+              href: location.href,
+              timeOrigin: performance.timeOrigin,
+              chatId: snapshot.route.chatId,
+              receivedSnapshot: true,
+              allowedEmbedderChannels: bridge.info.allowedEmbedderChannels,
+              allowedPageChannels: bridge.info.allowedPageChannels,
+            })
+          })
+          bridge.postMessage('chat:command', {
+            type: 'ready', chatId: null,
+            presentationGeneration: window.__radiusNewtabPresentationSeed?.generation ?? null,
+            capabilities: { surfaceOwnedTurnHydration: 1 },
+          })
+        })})()`)
+        lifecycle.push({ stage, ...result })
+        return result
+      }
+      const first = await roundTrip('fresh')
+      freshHandle.reload()
+      let replaced = false
+      for (let poll = 0; poll < 200; poll += 1) {
+        try {
+          replaced = await freshHandle.executeJavaScript(`performance.timeOrigin !== ${JSON.stringify(first.timeOrigin)} && document.readyState === 'complete'`)
+        } catch {
+          // The old document's pending script may be cancelled by commit.
+        }
+        if (replaced) break
+        await sleep(50)
+      }
+      if (!replaced) throw new Error('Same-URL chat reload did not replace its document')
+      await probeHandle(freshHandle)
+      await roundTrip('same-url-reload')
+      freshHandle.loadURL('about:blank?chat-lifecycle-away')
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (freshHandle.url.includes('chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      if (!freshHandle.url.includes('chat-lifecycle-away')) throw new Error('Chat navigate-away did not commit')
+      freshHandle.goBack()
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (!freshHandle.url.includes('chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      await probeHandle(freshHandle)
+      await roundTrip('history-return')
+    }
+    return { initial, fresh, lifecycle, expectedConversationId: probeOptions.conversationId }
   }})(${JSON.stringify(options)})`
 }
 
@@ -1952,6 +2016,16 @@ async function runRestoreScenario(scenario) {
         assert.equal(probe.fresh.hasStartScreen, true, context(`fresh chat tab should render the new-chat start screen: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasChatSurface, true, context(`fresh chat tab should render the chat surface: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasComposer, true, context(`fresh chat tab should render the composer: ${JSON.stringify(probe)}`))
+        assert.deepEqual(probe.lifecycle.map((entry) => entry.stage), ['fresh', 'same-url-reload', 'history-return'])
+        for (const entry of probe.lifecycle) {
+          assert.equal(entry.receivedSnapshot, true, context(`actual chat bridge must receive a host snapshot: ${JSON.stringify(entry)}`))
+          assert.equal(entry.chatId, null, context('readiness must not create a conversation'))
+          assert.equal(new URL(entry.href).hostname, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the fixed Radius core extension identity'))
+          assert.ok(entry.allowedEmbedderChannels.includes('chat:snapshot'))
+          assert.ok(entry.allowedPageChannels.includes('chat:command'))
+          assert.ok(!entry.allowedPageChannels.includes('followup:forbidden'))
+        }
+        assert.notEqual(probe.lifecycle[0].timeOrigin, probe.lifecycle[1].timeOrigin, context('same-URL reload must replace the document'))
       }
 
       if (scenario.mutateRestoredProjectGroup === true) {
