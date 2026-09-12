@@ -1317,7 +1317,8 @@ function probeChatSurfacesScript(options) {
             capabilities: { surfaceOwnedTurnHydration: 1 },
           })
         })})()`)
-        lifecycle.push({ stage, ...result })
+        const ui = await probeHandle(freshHandle)
+        lifecycle.push({ stage, ...result, ui })
         return result
       }
       const first = await roundTrip('fresh')
@@ -1333,7 +1334,6 @@ function probeChatSurfacesScript(options) {
         await sleep(50)
       }
       if (!replaced) throw new Error('Same-URL chat reload did not replace its document')
-      await probeHandle(freshHandle)
       await roundTrip('same-url-reload')
       freshHandle.loadURL('about:blank?chat-lifecycle-away')
       for (let poll = 0; poll < 200; poll += 1) {
@@ -1346,7 +1346,6 @@ function probeChatSurfacesScript(options) {
         if (!freshHandle.url.includes('chat-lifecycle-away') && !freshHandle.loading) break
         await sleep(50)
       }
-      await probeHandle(freshHandle)
       await roundTrip('history-return')
     }
     return { initial, fresh, lifecycle, expectedConversationId: probeOptions.conversationId }
@@ -2019,6 +2018,9 @@ async function runRestoreScenario(scenario) {
         assert.deepEqual(probe.lifecycle.map((entry) => entry.stage), ['fresh', 'same-url-reload', 'history-return'])
         for (const entry of probe.lifecycle) {
           assert.equal(entry.receivedSnapshot, true, context(`actual chat bridge must receive a host snapshot: ${JSON.stringify(entry)}`))
+          assert.equal(entry.ui.hasStartScreen, true, context(`chat start screen must render after ${entry.stage}`))
+          assert.equal(entry.ui.hasChatSurface, true, context(`chat surface must render after ${entry.stage}`))
+          assert.equal(entry.ui.hasComposer, true, context(`chat composer must render after ${entry.stage}`))
           assert.equal(entry.chatId, null, context('readiness must not create a conversation'))
           assert.equal(new URL(entry.href).hostname, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the fixed Radius core extension identity'))
           assert.ok(entry.allowedEmbedderChannels.includes('chat:snapshot'))
