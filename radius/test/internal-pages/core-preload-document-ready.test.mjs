@@ -34,6 +34,9 @@ for (const transport of ['native', 'ipc']) {
     const { window, document, sent } = install({ transport })
     window.dispatchEvent(new Event(requestReadyEvent))
     assert.equal(sent.length, 0, 'a loading document is not ready')
+    document.readyState = 'interactive'
+    window.dispatchEvent(new Event(requestReadyEvent))
+    assert.equal(sent.length, 0, 'deferred modules may still be loading before DOMContentLoaded')
     document.readyState = 'complete'
     window.dispatchEvent(new Event('DOMContentLoaded'))
     assert.equal(sent.length, 1)

@@ -142,7 +142,8 @@
     }
   }
   function reannounceReady() {
-    if (document.readyState === 'loading') return;
+    // Interactive can precede deferred modules and DOMContentLoaded.
+    if (!sentReady) return;
     sentReady = false;
     maybeEmitReady();
   }
