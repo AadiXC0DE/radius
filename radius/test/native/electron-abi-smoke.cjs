@@ -7,6 +7,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { app } = require('electron')
+const { validateAddonProvenance } = require('../lib/native-addon-provenance.cjs')
 
 const root = path.resolve(__dirname, '../..')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'radius-abi-smoke-'))
@@ -20,24 +21,27 @@ app.whenReady().then(async () => {
   assert.equal(process.versions.modules, process.env.RADIUS_EXPECTED_MODULE_ABI || '149')
   assert.ok(process.env.RADIUS_EXPECTED_ELECTRON_VERSION, 'provide the exact receipt version for this runtime')
   assert.equal(process.versions.electron, process.env.RADIUS_EXPECTED_ELECTRON_VERSION)
-  assert.ok(process.env.RADIUS_EXPECTED_ELECTRON_SOURCE_FINGERPRINT,
-    'provide the exact receipt source fingerprint for native addon provenance')
-  const headersVersion = process.versions.electron.split('-sandbox.')[0]
+  const published = process.env.RADIUS_EXPECTED_PUBLISHED_ELECTRON
+    ? JSON.parse(process.env.RADIUS_EXPECTED_PUBLISHED_ELECTRON) : null
+  report.publishedArtifact = published
   for (const entry of fs.readdirSync(path.join(root, 'native'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const dir = path.join(root, 'native', entry.name)
     if (!fs.existsSync(path.join(dir, 'binding.gyp'))) continue
     const stamp = JSON.parse(fs.readFileSync(path.join(dir, 'build/.radius-stamp.json'), 'utf8'))
-    assert.equal(stamp.electronHeadersVersion, headersVersion, `${entry.name}: headers`)
-    assert.equal(stamp.headersIdentity.arch, process.arch, `${entry.name}: architecture`)
-    assert.equal(stamp.headersIdentity.local?.sourceFingerprint,
-      process.env.RADIUS_EXPECTED_ELECTRON_SOURCE_FINGERPRINT, `${entry.name}: exact fork source`)
+    validateAddonProvenance(stamp, { version: process.versions.electron, arch: process.arch,
+      sourceFingerprint: process.env.RADIUS_EXPECTED_ELECTRON_SOURCE_FINGERPRINT, published })
     const file = path.join(dir, 'build/Release', `${stamp.targetName}.node`)
     const exports = Object.getOwnPropertyNames(require(file))
     assert.ok(exports.length > 0, `${entry.name}: native exports`)
     report.addons.push({ name: entry.name, file, sha256: hash(file), exports })
   }
   assert.ok(report.addons.length > 0, 'native inventory must not be empty')
+  const ptyRoot = path.dirname(require.resolve('node-pty/package.json'))
+  const ptyStamp = JSON.parse(fs.readFileSync(path.join(ptyRoot, 'build/.radius-stamp.json'), 'utf8'))
+  validateAddonProvenance(ptyStamp, { version: process.versions.electron, arch: process.arch,
+    sourceFingerprint: process.env.RADIUS_EXPECTED_ELECTRON_SOURCE_FINGERPRINT, published })
+  report.ptySha256 = hash(path.join(ptyRoot, 'build/Release', `${ptyStamp.targetName}.node`))
   const pty = require('node-pty')
   const output = await new Promise((resolve, reject) => {
     let text = ''
