@@ -1464,13 +1464,19 @@ test('explicit renderer transaction commits remain required for create/layout co
     [
       'const nativeResult = getBinding().restoreWindowSession(',
       'diagnostics = parseRestoreDiagnostics(nativeResult.diagnosticsJson);',
-      'const handle = webContents.fromId(wcId, {',
+      'const adopted = new Map(webContents.fromIds(adoptIds, {',
+      'initialObservedStates,',
+      'const handle = adopted.get(wcId);',
       'if (handles.length > 0 && session.layout) {',
       'webContents.setTabLayout(restoreLayoutForHandles(session, handles, tabs), handles[0]);',
       'snapshot: createCurrentWindowSnapshot(handles[0] ?? undefined),',
     ],
     'restore applies renderer layout after native restore, so the transaction commit remains the coalescing boundary',
   )
+  assert.equal(countMatches(restoreWindowSession, /webContents\.fromIds\(/g), 1,
+    'restore validates and adopts the batch once')
+  assertNotIncludes(restoreWindowSession, 'webContents.fromId(',
+    'restore must not revalidate whole-window membership once per tab')
 })
 
 test('Radius tab transactions mirror accepted native snapshots', () => {
