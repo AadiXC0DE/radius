@@ -197,7 +197,6 @@ import {
 import {
   CHOOSERS_HIDE_DIALOG_CHANNEL,
   CHOOSERS_SHOW_DIALOG_CHANNEL,
-  CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
@@ -318,6 +317,7 @@ import {
 import {
   PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
   PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT,
   PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
   type PasswordSavePromptDecision,
   type PasswordSavePromptHideRequest,
@@ -946,7 +946,6 @@ function summarizeChooserRequest(
     promptId: request?.promptId,
     kind: request?.kind,
     origin: request?.origin,
-    deviceCount: request?.devices?.length ?? 0,
     certificateCount: request?.certificates?.length ?? 0,
   }
 }
@@ -2053,17 +2052,6 @@ export const browserShell = {
       return response
     })
   },
-  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) => {
-    tracePermissionSitePreload('updateChooserDialog invoke', {
-      promptId,
-      ...summarizeChooserRequest(request),
-    })
-    return ipcRenderer.invoke(
-      CHOOSERS_UPDATE_DIALOG_CHANNEL,
-      promptId,
-      request,
-    ) as Promise<boolean>
-  },
   hideChooserDialog: (promptId: string) => {
     tracePermissionSitePreload('hideChooserDialog invoke', { promptId })
     return ipcRenderer.invoke(CHOOSERS_HIDE_DIALOG_CHANNEL, promptId) as Promise<boolean>
@@ -2807,6 +2795,13 @@ export const browserShell = {
   },
 
   passwordSavePrompt: {
+    onOwnerDeparture: (callback: () => void) => {
+      const handler = () => callback()
+      ipcRenderer.on(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      }
+    },
     show: (request: PasswordSavePromptShowRequest) => {
       return ipcRenderer.invoke(
         PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,

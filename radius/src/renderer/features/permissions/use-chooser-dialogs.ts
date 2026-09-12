@@ -3,7 +3,6 @@ import * as React from 'react'
 import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
 import type {
   BrowserShellChooserCertificate,
-  BrowserShellChooserDevice,
   BrowserShellChooserDialogRequest,
   BrowserShellChooserDialogResponse,
   BrowserShellChooserKind,
@@ -22,12 +21,6 @@ interface PromptRequestEvent {
   defaultAction?: 'accept' | 'deny' | 'dismiss'
   timeoutMs?: number
   respond?: (response: unknown) => Promise<void>
-}
-
-interface PromptUpdateEvent {
-  id: string
-  kind: string
-  payload: unknown
 }
 
 interface PromptCancelEvent {
@@ -54,20 +47,17 @@ interface ChooserSession {
   cancelled: boolean
 }
 
+// Only the TLS client certificate chooser reaches the embedder. USB / HID /
+// Serial / Bluetooth device requests inside a ContentView open Chromium's
+// native device chooser dialog in the Electron fork, so no `chooser-usb` /
+// `chooser-hid` / `chooser-serial` / `chooser-bluetooth` prompt is ever
+// emitted.
 const PROMPT_TO_CHOOSER_KIND: Record<string, BrowserShellChooserKind> = {
-  'chooser-bluetooth': 'bluetooth-device',
-  'chooser-usb': 'usb-device',
-  'chooser-serial': 'serial-port',
-  'chooser-hid': 'hid-device',
   'chooser-client-certificate': 'client-certificate',
 }
 
 const CHOOSER_BROWSER_SURFACE_TYPES = new Set([
-  'bluetooth-device-chooser',
   'client-certificate-chooser',
-  'hid-device-chooser',
-  'serial-port-chooser',
-  'usb-device-chooser',
 ])
 
 const BROWSER_SURFACE_FOCUS_MODES = new Set([
@@ -135,27 +125,6 @@ function browserSurfaceFromPayload(payload: Record<string, unknown>): BrowserShe
   return browserSurface
 }
 
-function devicesFromPayload(payload: Record<string, unknown>): BrowserShellChooserDevice[] {
-  const rawDevices = Array.isArray(payload.devices) ? payload.devices : []
-  return rawDevices
-    .map((entry): BrowserShellChooserDevice | null => {
-      const device = asRecord(entry)
-      const deviceId = stringValue(device.deviceId)
-      const name = stringValue(device.name) || stringValue(device.deviceName)
-      if (!deviceId && !name) return null
-      const metadata = asRecord(device.metadata)
-      return {
-        deviceId,
-        name,
-        ...(numberValue(device.vendorId) !== undefined ? { vendorId: numberValue(device.vendorId) } : {}),
-        ...(numberValue(device.productId) !== undefined ? { productId: numberValue(device.productId) } : {}),
-        ...(stringValue(device.serialNumber) ? { serialNumber: stringValue(device.serialNumber) } : {}),
-        ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
-      }
-    })
-    .filter((device): device is BrowserShellChooserDevice => device !== null)
-}
-
 function certificatesFromPayload(payload: Record<string, unknown>): BrowserShellChooserCertificate[] {
   const rawCertificates = Array.isArray(payload.certificates) ? payload.certificates : []
   return rawCertificates
@@ -180,36 +149,14 @@ function requestFromPrompt(prompt: PromptRequestEvent): BrowserShellChooserDialo
   const kind = PROMPT_TO_CHOOSER_KIND[String(prompt.kind || '')]
   if (!kind) return null
   const payload = asRecord(prompt.payload)
-  const common = {
+  return {
     promptId: String(prompt.id || ''),
     kind,
     origin: stringValue(payload.origin) || String(prompt.origin || ''),
     browserSurface: browserSurfaceFromPayload(payload),
-  }
-  if (kind === 'client-certificate') {
-    return {
-      ...common,
-      certificates: certificatesFromPayload(payload),
-      host: stringValue(payload.host),
-      port: numberValue(payload.port),
-    }
-  }
-  return {
-    ...common,
-    devices: devicesFromPayload(payload),
-  }
-}
-
-function requestFromUpdate(
-  previous: BrowserShellChooserDialogRequest,
-  update: PromptUpdateEvent,
-): BrowserShellChooserDialogRequest {
-  const payload = asRecord(update.payload)
-  if (previous.kind === 'client-certificate') return previous
-  return {
-    ...previous,
-    browserSurface: browserSurfaceFromPayload(payload) ?? previous.browserSurface,
-    devices: devicesFromPayload(payload),
+    certificates: certificatesFromPayload(payload),
+    host: stringValue(payload.host),
+    port: numberValue(payload.port),
   }
 }
 
@@ -219,16 +166,10 @@ function eventDetail<T>(event: Event | T): T {
 }
 
 function chooserPromptResponse(
-  request: BrowserShellChooserDialogRequest,
   response: BrowserShellChooserDialogResponse,
-): unknown {
-  if (request.kind === 'client-certificate') {
-    return {
-      certIndex: response.action === 'select-certificate' ? response.certIndex : null,
-    }
-  }
+): { certIndex: number | null } {
   return {
-    deviceId: response.action === 'select-device' ? response.deviceId : null,
+    certIndex: response.action === 'select-certificate' ? response.certIndex : null,
   }
 }
 
@@ -271,7 +212,7 @@ export function useChooserDialogs(cv: PromptHost | null): void {
             origin: session.request.origin,
           })
           sessions.delete(nextId)
-          void session.prompt.respond?.(chooserPromptResponse(session.request, { action: 'cancel' }))
+          void session.prompt.respond?.(chooserPromptResponse({ action: 'cancel' }))
         }
         return
       }
@@ -287,7 +228,6 @@ export function useChooserDialogs(cv: PromptHost | null): void {
           promptId: nextId,
           kind: session.request.kind,
           origin: session.request.origin,
-          deviceCount: session.request.devices?.length ?? 0,
           certificateCount: session.request.certificates?.length ?? 0,
         })
 
@@ -299,7 +239,7 @@ export function useChooserDialogs(cv: PromptHost | null): void {
               kind: session.request.kind,
               action: response.action,
             })
-            return session.prompt.respond?.(chooserPromptResponse(session.request, response))
+            return session.prompt.respond?.(chooserPromptResponse(response))
           })
           .catch((error) => {
             if (!session.cancelled && !disposed) {
@@ -308,7 +248,7 @@ export function useChooserDialogs(cv: PromptHost | null): void {
                 kind: session.request.kind,
                 error: error instanceof Error ? error.message : String(error),
               })
-              void session.prompt.respond?.(chooserPromptResponse(session.request, { action: 'cancel' }))
+              void session.prompt.respond?.(chooserPromptResponse({ action: 'cancel' }))
             }
           })
           .finally(() => {
@@ -326,7 +266,7 @@ export function useChooserDialogs(cv: PromptHost | null): void {
       if (!request) return
       const promptId = request.promptId || String(prompt.id || '')
       if (!promptId) {
-        void prompt.respond?.(chooserPromptResponse(request, { action: 'cancel' }))
+        void prompt.respond?.(chooserPromptResponse({ action: 'cancel' }))
         return
       }
 
@@ -347,7 +287,7 @@ export function useChooserDialogs(cv: PromptHost | null): void {
           kind: request.kind,
           origin: request.origin,
         })
-        void prompt.respond?.(chooserPromptResponse(request, { action: 'cancel' }))
+        void prompt.respond?.(chooserPromptResponse({ action: 'cancel' }))
         return
       }
 
@@ -362,24 +302,6 @@ export function useChooserDialogs(cv: PromptHost | null): void {
       sessions.set(promptId, session)
       queue.push(promptId)
       presentNext()
-    }
-
-    const handleUpdate = (event: unknown): void => {
-      const update = eventDetail<PromptUpdateEvent>(event as Event | PromptUpdateEvent)
-      const promptId = String(update.id || '')
-      const session = sessions.get(promptId)
-      if (!session || session.cancelled) return
-      session.request = requestFromUpdate(session.request, update)
-      permissionSiteTrace('radius.renderer.chooser-hook', 'chooser prompt update', {
-        promptId,
-        rawKind: update.kind,
-        kind: session.request.kind,
-        active: activeId === promptId,
-        deviceCount: session.request.devices?.length ?? 0,
-      })
-      if (activeId === promptId) {
-        void window.browserShell?.updateChooserDialog?.(promptId, session.request)
-      }
     }
 
     const handleCancel = (event: unknown): void => {
@@ -412,11 +334,9 @@ export function useChooserDialogs(cv: PromptHost | null): void {
 
     if (target === promptTarget) {
       target.addEventListener('request', handleRequest)
-      target.addEventListener('update', handleUpdate)
       target.addEventListener('cancel', handleCancel)
     } else {
       target.addEventListener('prompt-request', handleRequest)
-      target.addEventListener('prompt-update', handleUpdate)
       target.addEventListener('prompt-cancelled', handleCancel)
     }
 
@@ -424,18 +344,16 @@ export function useChooserDialogs(cv: PromptHost | null): void {
       disposed = true
       if (target === promptTarget) {
         target.removeEventListener?.('request', handleRequest)
-        target.removeEventListener?.('update', handleUpdate)
         target.removeEventListener?.('cancel', handleCancel)
       } else {
         target.removeEventListener?.('prompt-request', handleRequest)
-        target.removeEventListener?.('prompt-update', handleUpdate)
         target.removeEventListener?.('prompt-cancelled', handleCancel)
       }
 
       for (const [promptId, session] of sessions) {
         session.cancelled = true
         void window.browserShell?.hideChooserDialog?.(promptId)
-        void session.prompt.respond?.(chooserPromptResponse(session.request, { action: 'cancel' }))
+        void session.prompt.respond?.(chooserPromptResponse({ action: 'cancel' }))
       }
       sessions.clear()
       queue.length = 0

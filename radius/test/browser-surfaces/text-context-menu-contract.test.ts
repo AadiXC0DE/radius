@@ -15,7 +15,8 @@ test('page context menus retain the originating frame for edit commands', () => 
 })
 
 test('page context menus keep link and image clipboard actions', () => {
-  assert.match(source, /label: 'Copy Link',[\s\S]*?clipboard\.writeText\(linkURL\)/)
+  assert.match(source, /import \{ electronClipboard \} from '\.\/electron-clipboard\.ts'/)
+  assert.match(source, /label: 'Copy Link',[\s\S]*?void electronClipboard\.writeText\(linkURL\)\.catch\(/)
   assert.match(source, /label: 'Copy Image',[\s\S]*?copyImageAt\.call\(wc, params\.x, params\.y\)/)
-  assert.match(source, /label: 'Copy Image Address',[\s\S]*?clipboard\.writeText\(srcURL\)/)
+  assert.match(source, /label: 'Copy Image Address',[\s\S]*?void electronClipboard\.writeText\(srcURL\)\.catch\(/)
 })

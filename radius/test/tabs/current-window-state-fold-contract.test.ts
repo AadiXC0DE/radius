@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import ts from 'typescript'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 const workspaceRoot = resolve(repoRoot, '..')
@@ -401,6 +402,80 @@ test('current-window snapshot listeners receive each committed native revision o
     ],
     'native reply transaction fold',
   )
+})
+
+type SubscriptionSnapshot = { revision: number; activeTabId: number }
+
+function createSnapshotSubscriptionHarness(initialRevision: number) {
+  const renderer = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  const method = sliceBetween(renderer,
+    '  onCurrentWindowSnapshotChanged(',
+    '  validateCurrentWindowTabModel(',
+  )
+  const listeners = new Set<(snapshot: SubscriptionSnapshot) => void>()
+  let current = { revision: initialRevision, activeTabId: 1 }
+  const code = ts.transpileModule(`const subscriptionApi = { ${method} };`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  // Execute the actual fork subscription method with controlled native events.
+  const api = new Function('ensureEventSubscription', 'currentWindowSnapshotListeners',
+    'createCurrentWindowSnapshot', `${code}\nreturn subscriptionApi;`)(
+    () => {}, listeners, () => current,
+  ) as { onCurrentWindowSnapshotChanged(callback: (snapshot: SubscriptionSnapshot) => void): () => void }
+  return {
+    subscribe: api.onCurrentWindowSnapshotChanged,
+    setCurrent(revision: number) { current = { revision, activeTabId: revision } },
+    emit(revision: number) {
+      for (const listener of [...listeners]) listener({ revision, activeTabId: revision })
+    },
+    listeners,
+  }
+}
+
+test('snapshot subscription suppresses queued echoes of its initial revision and older state', () => {
+  const harness = createSnapshotSubscriptionHarness(4)
+  const revisions: number[] = []
+  harness.subscribe(snapshot => revisions.push(snapshot.revision))
+  harness.emit(4)
+  harness.emit(3)
+  harness.emit(5)
+  harness.emit(5)
+  assert.deepEqual(revisions, [4, 5])
+})
+
+test('snapshot subscription fences are independent and unsubscribe removes only its listener', () => {
+  const harness = createSnapshotSubscriptionHarness(1)
+  const first: number[] = []
+  const second: number[] = []
+  const unsubscribe = harness.subscribe(snapshot => first.push(snapshot.revision))
+  harness.setCurrent(2)
+  harness.subscribe(snapshot => second.push(snapshot.revision))
+  harness.emit(2)
+  harness.emit(3)
+  assert.deepEqual(first, [1, 2, 3])
+  assert.deepEqual(second, [2, 3])
+  unsubscribe()
+  assert.equal(harness.listeners.size, 1)
+  harness.emit(4)
+  assert.deepEqual(first, [1, 2, 3])
+  assert.deepEqual(second, [2, 3, 4])
+})
+
+test('snapshot subscription records a revision before a callback can reenter delivery', () => {
+  const harness = createSnapshotSubscriptionHarness(1)
+  const revisions: number[] = []
+  let echoed = false
+  harness.subscribe(snapshot => {
+    revisions.push(snapshot.revision)
+    if (snapshot.revision === 2 && !echoed) {
+      echoed = true
+      harness.emit(2)
+    }
+  })
+  harness.emit(2)
+  assert.deepEqual(revisions, [1, 2])
 })
 
 test('tab activation returns a minimal native acknowledgement and leaves full publication to observers', () => {
@@ -1157,7 +1232,7 @@ test('observer-covered renderer transactions skip explicit current-window commit
   const ungroupTabs = sliceBetween(
     renderer,
     '  ungroupTabs(tabs: readonly WebContentsRef[]): boolean {',
-    '  setTabPinned(tab: WebContentsRef, pinned: boolean',
+    '  setTabsPinned(',
   )
   assertOrder(
     ungroupTabs,
@@ -1171,9 +1246,10 @@ test('observer-covered renderer transactions skip explicit current-window commit
 
   const setPinned = sliceBetween(
     renderer,
-    '  setTabsPinned(\n    tabs: readonly WebContentsRef[],',
+    '  setTabsPinned(',
     '  getTabGroups(anchor?: WebContentsRef): WebContentsTabGroup[] {',
   )
+  assertIncludes(setPinned, 'return webContents.setTabsPinned([tab], pinned, options);')
   assertOrder(
     setPinned,
     [
@@ -1388,12 +1464,19 @@ test('explicit renderer transaction commits remain required for create/layout co
     [
       'const nativeResult = getBinding().restoreWindowSession(',
       'diagnostics = parseRestoreDiagnostics(nativeResult.diagnosticsJson);',
-      'const handle = webContents.fromId(wcId, {',
-      'webContents.setTabLayout(layout, handles[0]);',
+      'const adopted = new Map(webContents.fromIds(adoptIds, {',
+      'initialObservedStates,',
+      'const handle = adopted.get(wcId);',
+      'if (handles.length > 0 && session.layout) {',
+      'webContents.setTabLayout(restoreLayoutForHandles(session, handles, tabs), handles[0]);',
       'snapshot: createCurrentWindowSnapshot(handles[0] ?? undefined),',
     ],
     'restore applies renderer layout after native restore, so the transaction commit remains the coalescing boundary',
   )
+  assert.equal(countMatches(restoreWindowSession, /webContents\.fromIds\(/g), 1,
+    'restore validates and adopts the batch once')
+  assertNotIncludes(restoreWindowSession, 'webContents.fromId(',
+    'restore must not revalidate whole-window membership once per tab')
 })
 
 test('Radius tab transactions mirror accepted native snapshots', () => {
@@ -2006,7 +2089,8 @@ test('model-first mutations rely on native observers and have no structural fall
   assertIncludes(updateGroup, 'Live tab group has no authoritative TabStripModel')
   assertIncludes(
     updateGroup,
-    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_radius_metadata;',
+    'const bool should_notify_current_window_manually =\n      !live_tab_strip_model || requested_sol_metadata ||\n      requested_supported_model_visuals;',
+    'accepted visual updates must publish before the caller reads their revision; structural mutations remain observer-owned',
   )
 
   const observer = sliceBetween(
@@ -2024,7 +2108,7 @@ test('model-first mutations rely on native observers and have no structural fall
     'all native structural observer paths schedule canonical publication',
   )
 })
-test('manual current-window publication is limited to suppressed commits and non-native state', () => {
+test('manual current-window publication is limited to suppressed commits, visual updates and non-native state', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
@@ -2059,7 +2143,7 @@ test('manual current-window publication is limited to suppressed commits and non
       1,
     ],
     [
-      'live metadata or empty-group update',
+      'live metadata, accepted visual or empty-group update',
       'bool WebContentsHolder::UpdateTabGroup(',
       'bool WebContentsHolder::UpdatePreservedEmptyTabGroup(',
       1,

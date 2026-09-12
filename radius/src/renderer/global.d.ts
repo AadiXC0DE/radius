@@ -2186,10 +2186,6 @@ declare global {
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
-      updateChooserDialog: (
-        promptId: string,
-        request: BrowserShellChooserDialogRequest,
-      ) => Promise<boolean>
       hideChooserDialog: (promptId: string) => Promise<boolean>
       showFileDialog: (
         request: BrowserShellFileDialogRequest,
@@ -2463,6 +2459,7 @@ declare global {
       }
 
       passwordSavePrompt: {
+        onOwnerDeparture: (callback: () => void) => () => void
         show: (request: PasswordSavePromptShowRequest) => Promise<PasswordSavePromptDecision>
         hide: (request: PasswordSavePromptHideRequest) => Promise<boolean>
         isNativeAvailable: () => Promise<boolean>

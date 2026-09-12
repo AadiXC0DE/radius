@@ -92,7 +92,8 @@ test('Cmd+Shift+[/] traversal delegates slot stepping and focus memory to the fo
   assert.doesNotMatch(traversal, /runtime\.tabSlots/)
   assert.doesNotMatch(traversal, /lastActiveTabIdBySlotIdRef/)
   assert.match(runtime, /activateAdjacentTabSlot\(/)
-  assert.match(runtime, /switchAdjacentTabSlot\.nativeActivation/)
+  assert.match(runtime, /recordBenchmarkDuration\(`\$\{benchmarkPrefix\}\.nativeActivation`/)
+  assert.match(runtime, /commitTabSlotActivation\(\s*activationOutcome,\s*switchStartedAtMs,\s*'switchAdjacentTabSlot'/)
 })
 
 test('group-collapse adoption keeps split partners adjacent to their grouped anchor', () => {

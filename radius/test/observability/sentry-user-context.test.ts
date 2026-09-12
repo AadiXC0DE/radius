@@ -105,6 +105,6 @@ test('Sentry user sync ignores stale WorkOS session reads', async () => {
 test('main process resyncs Sentry user context after WorkOS auth changes', () => {
   assert.match(
     MAIN_PROCESS_SOURCE,
-    /registerWorkOSAuthIpcHandlers\(\{\s*onChanged:\s*\(\) => \{\s*void syncSentryUser\(\)/,
+    /registerWorkOSAuthIpcHandlers\(\{\s*openAuthWindow: openWorkOSAuthPagePopup,\s*onChanged:\s*\(\) => \{[\s\S]*?void syncSentryUser\(\)[\s\S]*?\n    \},\s*\}\)/,
   )
 })
