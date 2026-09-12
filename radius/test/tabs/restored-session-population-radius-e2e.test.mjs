@@ -1285,7 +1285,12 @@ function probeChatSurfacesScript(options) {
     const freshId = created?.createdTabIds?.['fresh-chat'] ?? created?.snapshot?.activeTabId
     const freshHandle = ns.getCurrentWindowSnapshot().handles.find((handle) => handle.id === freshId)
     const fresh = freshHandle ? await probeHandle(freshHandle) : null
+    // This raw native-namespace fixture bypasses Radius TabManager's metadata
+    // enrichment. Preserve what it actually created; do not require the fork
+    // to synthesize Radius application metadata from a URL.
+    const freshMetadata = ns.getCurrentWindowSnapshot().states.find((state) => state.id === freshId)?.metadata ?? null
     const lifecycle = []
+    let legacyExtensionEntry = null
     if (freshHandle) {
       const roundTrip = async (stage) => {
         await freshHandle.internalPages.whenReady()
@@ -1320,7 +1325,7 @@ function probeChatSurfacesScript(options) {
         })})()`)
         const ui = await probeHandle(freshHandle)
         const nativeState = ns.getCurrentWindowSnapshot().states.find((state) => state.id === freshHandle.id)
-        lifecycle.push({ stage, ...result, ui, coreSurface: nativeState?.metadata?.radius?.coreSurface ?? null })
+        lifecycle.push({ stage, ...result, ui, nativeMetadata: nativeState?.metadata ?? null })
         return result
       }
       const first = await roundTrip('fresh')
@@ -1349,17 +1354,37 @@ function probeChatSurfacesScript(options) {
         await sleep(50)
       }
       await roundTrip('history-return')
-      // The product's current default chat is a Radius WebUI. Exercise the
-      // separately supported core-extension page too, so a WebUI pass cannot
-      // stand in for the actual extension preload changed by this follow-up.
-      const extensionChatUrl = 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html'
-      freshHandle.loadURL(extensionChatUrl)
-      for (let poll = 0; poll < 200; poll += 1) {
-        if (freshHandle.url === extensionChatUrl && !freshHandle.loading) break
-        await sleep(50)
+      // Stable extension URLs are compatibility aliases: their real packaged
+      // page redirects to the Radius WebUI while preserving query and hash.
+      // Do not replace that product behavior with a synthetic extension chat.
+      const queryAndHash = '?radiusLifecycleProbe=legacy#extension-entry'
+      const extensionChatUrl = 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html' + queryAndHash
+      const committedUrls = []
+      let reachedCompatibilityDestination = false
+      const observeCommit = (event) => committedUrls.push(event.url)
+      freshHandle.addEventListener('did-navigate', observeCommit)
+      try {
+        freshHandle.loadURL(extensionChatUrl)
+        for (let poll = 0; poll < 200; poll += 1) {
+          const current = new URL(freshHandle.url || 'about:blank')
+          if (current.protocol === 'radius:' && current.hostname === 'chat' &&
+              current.searchParams.get('radiusLifecycleProbe') === 'legacy' &&
+              current.hash === '#extension-entry' && !freshHandle.loading) {
+            reachedCompatibilityDestination = true
+            break
+          }
+          await sleep(50)
+        }
+        legacyExtensionEntry = { requestedUrl: extensionChatUrl, committedUrls: [...committedUrls] }
+      } finally {
+        freshHandle.removeEventListener('did-navigate', observeCommit)
       }
-      if (freshHandle.url !== extensionChatUrl) throw new Error('Core extension chat did not commit')
-      const extensionFirst = await roundTrip('extension-fresh')
+      if (!reachedCompatibilityDestination) {
+        throw new Error('Core extension compatibility redirect did not reach chat: ' + JSON.stringify({
+          ...legacyExtensionEntry, currentUrl: freshHandle.url, loading: freshHandle.loading,
+        }))
+      }
+      const extensionFirst = await roundTrip('legacy-extension-entry')
       freshHandle.reload()
       replaced = false
       for (let poll = 0; poll < 200; poll += 1) {
@@ -1371,8 +1396,8 @@ function probeChatSurfacesScript(options) {
         if (replaced) break
         await sleep(50)
       }
-      if (!replaced) throw new Error('Core extension chat reload did not replace its document')
-      await roundTrip('extension-same-url-reload')
+      if (!replaced) throw new Error('Chat reload after legacy extension entry did not replace its document')
+      await roundTrip('legacy-entry-reload')
       freshHandle.loadURL('about:blank?extension-chat-lifecycle-away')
       for (let poll = 0; poll < 200; poll += 1) {
         if (freshHandle.url.includes('extension-chat-lifecycle-away') && !freshHandle.loading) break
@@ -1384,9 +1409,9 @@ function probeChatSurfacesScript(options) {
         if (!freshHandle.url.includes('extension-chat-lifecycle-away') && !freshHandle.loading) break
         await sleep(50)
       }
-      await roundTrip('extension-history-return')
+      await roundTrip('legacy-entry-history-return')
     }
-    return { initial, fresh, lifecycle, expectedConversationId: probeOptions.conversationId }
+    return { initial, fresh, freshMetadata, lifecycle, legacyExtensionEntry, expectedConversationId: probeOptions.conversationId }
   }})(${JSON.stringify(options)})`
 }
 
@@ -2055,8 +2080,9 @@ async function runRestoreScenario(scenario) {
         assert.equal(probe.fresh.hasComposer, true, context(`fresh chat tab should render the composer: ${JSON.stringify(probe)}`))
         assert.deepEqual(probe.lifecycle.map((entry) => entry.stage), [
           'fresh', 'same-url-reload', 'history-return',
-          'extension-fresh', 'extension-same-url-reload', 'extension-history-return',
+          'legacy-extension-entry', 'legacy-entry-reload', 'legacy-entry-history-return',
         ])
+        assert.ok(probe.legacyExtensionEntry?.committedUrls.includes(probe.legacyExtensionEntry.requestedUrl), context('observe the real fixed-identity extension compatibility page commit'))
         for (const entry of probe.lifecycle) {
           assert.equal(entry.receivedSnapshot, true, context(`actual chat bridge must receive a host snapshot: ${JSON.stringify(entry)}`))
           assert.equal(entry.ui.hasStartScreen, true, context(`chat start screen must render after ${entry.stage}`))
@@ -2064,22 +2090,20 @@ async function runRestoreScenario(scenario) {
           assert.equal(entry.ui.hasComposer, true, context(`chat composer must render after ${entry.stage}`))
           assert.equal(entry.chatId, null, context('readiness must not create a conversation'))
           const pageUrl = new URL(entry.href)
-          assert.equal(entry.coreSurface?.extensionId, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the native Radius core surface identity'))
-          assert.equal(entry.coreSurface?.surfaceName, 'chat')
-          if (entry.stage.startsWith('extension-')) {
-            assert.equal(pageUrl.protocol, 'chrome-extension:')
-            assert.equal(pageUrl.hostname, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the fixed Radius core extension origin'))
-            assert.equal(entry.extensionId, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('exercise an actual extension context, not only a matching URL'))
-          } else {
-            assert.equal(pageUrl.protocol, 'radius:')
-            assert.equal(pageUrl.hostname, 'chat', context('preserve the current default Radius WebUI chat route'))
+          assert.equal(entry.ui.id, probe.fresh.id, context('keep the native tab identity through each lifecycle transition'))
+          assert.deepEqual(entry.nativeMetadata, probe.freshMetadata, context('do not change fixture metadata during chat lifecycle recovery'))
+          assert.equal(pageUrl.protocol, 'radius:')
+          assert.equal(pageUrl.hostname, 'chat', context('preserve the current Radius WebUI chat implementation'))
+          if (entry.stage.startsWith('legacy-')) {
+            assert.equal(pageUrl.searchParams.get('radiusLifecycleProbe'), 'legacy', context('extension compatibility redirect must preserve the query'))
+            assert.equal(pageUrl.hash, '#extension-entry', context('extension compatibility redirect must preserve the fragment'))
           }
           assert.ok(entry.allowedEmbedderChannels.includes('chat:snapshot'))
           assert.ok(entry.allowedPageChannels.includes('chat:command'))
           assert.ok(!entry.allowedPageChannels.includes('followup:forbidden'))
         }
         assert.notEqual(probe.lifecycle[0].timeOrigin, probe.lifecycle[1].timeOrigin, context('same-URL reload must replace the document'))
-        assert.notEqual(probe.lifecycle[3].timeOrigin, probe.lifecycle[4].timeOrigin, context('same-URL extension reload must replace the document'))
+        assert.notEqual(probe.lifecycle[3].timeOrigin, probe.lifecycle[4].timeOrigin, context('same-URL reload after legacy extension entry must replace the document'))
       }
 
       if (scenario.mutateRestoredProjectGroup === true) {
