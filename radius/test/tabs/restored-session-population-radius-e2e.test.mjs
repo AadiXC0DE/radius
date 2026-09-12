@@ -1300,10 +1300,11 @@ function probeChatSurfacesScript(options) {
           }, 10000)
           const unsubscribe = bridge.onMessage('chat:snapshot', (snapshot) => {
             if (snapshot?.route?.chatId !== null) return
-            clearTimeout(timer)
+            window.clearTimeout(timer)
             unsubscribe()
             resolveSnapshot({
-              href: location.href,
+              href: window.location.href,
+              extensionId: window.chrome?.runtime?.id ?? null,
               timeOrigin: performance.timeOrigin,
               chatId: snapshot.route.chatId,
               receivedSnapshot: true,
@@ -1318,7 +1319,8 @@ function probeChatSurfacesScript(options) {
           })
         })})()`)
         const ui = await probeHandle(freshHandle)
-        lifecycle.push({ stage, ...result, ui })
+        const nativeState = ns.getCurrentWindowSnapshot().states.find((state) => state.id === freshHandle.id)
+        lifecycle.push({ stage, ...result, ui, coreSurface: nativeState?.metadata?.radius?.coreSurface ?? null })
         return result
       }
       const first = await roundTrip('fresh')
@@ -1347,6 +1349,42 @@ function probeChatSurfacesScript(options) {
         await sleep(50)
       }
       await roundTrip('history-return')
+      // The product's current default chat is a Radius WebUI. Exercise the
+      // separately supported core-extension page too, so a WebUI pass cannot
+      // stand in for the actual extension preload changed by this follow-up.
+      const extensionChatUrl = 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html'
+      freshHandle.loadURL(extensionChatUrl)
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (freshHandle.url === extensionChatUrl && !freshHandle.loading) break
+        await sleep(50)
+      }
+      if (freshHandle.url !== extensionChatUrl) throw new Error('Core extension chat did not commit')
+      const extensionFirst = await roundTrip('extension-fresh')
+      freshHandle.reload()
+      replaced = false
+      for (let poll = 0; poll < 200; poll += 1) {
+        try {
+          replaced = await freshHandle.executeJavaScript(`performance.timeOrigin !== ${JSON.stringify(extensionFirst.timeOrigin)} && document.readyState === 'complete'`)
+        } catch {
+          // Commit cancels pending execution in the replaced document.
+        }
+        if (replaced) break
+        await sleep(50)
+      }
+      if (!replaced) throw new Error('Core extension chat reload did not replace its document')
+      await roundTrip('extension-same-url-reload')
+      freshHandle.loadURL('about:blank?extension-chat-lifecycle-away')
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (freshHandle.url.includes('extension-chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      if (!freshHandle.url.includes('extension-chat-lifecycle-away')) throw new Error('Core extension chat navigate-away did not commit')
+      freshHandle.goBack()
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (!freshHandle.url.includes('extension-chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      await roundTrip('extension-history-return')
     }
     return { initial, fresh, lifecycle, expectedConversationId: probeOptions.conversationId }
   }})(${JSON.stringify(options)})`
@@ -2015,19 +2053,33 @@ async function runRestoreScenario(scenario) {
         assert.equal(probe.fresh.hasStartScreen, true, context(`fresh chat tab should render the new-chat start screen: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasChatSurface, true, context(`fresh chat tab should render the chat surface: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasComposer, true, context(`fresh chat tab should render the composer: ${JSON.stringify(probe)}`))
-        assert.deepEqual(probe.lifecycle.map((entry) => entry.stage), ['fresh', 'same-url-reload', 'history-return'])
+        assert.deepEqual(probe.lifecycle.map((entry) => entry.stage), [
+          'fresh', 'same-url-reload', 'history-return',
+          'extension-fresh', 'extension-same-url-reload', 'extension-history-return',
+        ])
         for (const entry of probe.lifecycle) {
           assert.equal(entry.receivedSnapshot, true, context(`actual chat bridge must receive a host snapshot: ${JSON.stringify(entry)}`))
           assert.equal(entry.ui.hasStartScreen, true, context(`chat start screen must render after ${entry.stage}`))
           assert.equal(entry.ui.hasChatSurface, true, context(`chat surface must render after ${entry.stage}`))
           assert.equal(entry.ui.hasComposer, true, context(`chat composer must render after ${entry.stage}`))
           assert.equal(entry.chatId, null, context('readiness must not create a conversation'))
-          assert.equal(new URL(entry.href).hostname, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the fixed Radius core extension identity'))
+          const pageUrl = new URL(entry.href)
+          assert.equal(entry.coreSurface?.extensionId, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the native Radius core surface identity'))
+          assert.equal(entry.coreSurface?.surfaceName, 'chat')
+          if (entry.stage.startsWith('extension-')) {
+            assert.equal(pageUrl.protocol, 'chrome-extension:')
+            assert.equal(pageUrl.hostname, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('keep the fixed Radius core extension origin'))
+            assert.equal(entry.extensionId, 'ipfpagldkkhnhogkiickbhfhealnoimd', context('exercise an actual extension context, not only a matching URL'))
+          } else {
+            assert.equal(pageUrl.protocol, 'radius:')
+            assert.equal(pageUrl.hostname, 'chat', context('preserve the current default Radius WebUI chat route'))
+          }
           assert.ok(entry.allowedEmbedderChannels.includes('chat:snapshot'))
           assert.ok(entry.allowedPageChannels.includes('chat:command'))
           assert.ok(!entry.allowedPageChannels.includes('followup:forbidden'))
         }
         assert.notEqual(probe.lifecycle[0].timeOrigin, probe.lifecycle[1].timeOrigin, context('same-URL reload must replace the document'))
+        assert.notEqual(probe.lifecycle[3].timeOrigin, probe.lifecycle[4].timeOrigin, context('same-URL extension reload must replace the document'))
       }
 
       if (scenario.mutateRestoredProjectGroup === true) {
