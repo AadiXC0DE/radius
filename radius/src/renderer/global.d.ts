@@ -51,7 +51,6 @@ import type {
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
   PendingTearOutAdoption,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   TargetTearOutAdoptedRequest,
   TearOutHapticPattern,
@@ -2019,8 +2018,6 @@ declare global {
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>
-      primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => Promise<void>
-      discardTabTearOutPrime: () => Promise<void>
       consumePendingTabTearOut: () => Promise<PendingTearOutAdoption | null>
       openPagePopupWindow: (
         request: BrowserShellOpenPagePopupWindowRequest,

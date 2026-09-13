@@ -64,8 +64,6 @@ interface UseSidebarOverlayDragBridgeOptions {
   ) => Promise<void> | void
 
   // Tear-out lifecycle callbacks
-  primeTabTearOutPreview: (options?: { debugRunId?: string }) => Promise<void>
-  discardTabTearOutPrime: () => Promise<void>
   beginTabTearOutPreview: (
     tabId: number,
     pointer: { x: number; y: number },
@@ -194,7 +192,6 @@ export function useSidebarOverlayDragBridge(
       case 'drag-prime': {
         if (typeof event.tabId !== 'number') return
         drag.prime(event.tabId)
-        void opts.primeTabTearOutPreview()
         return
       }
       case 'drag-begin-preview': {
@@ -315,8 +312,6 @@ export function useSidebarOverlayDragBridge(
         drag.reset()
         if (previewSessionId) {
           void opts.cancelTabTearOutPreview(previewSessionId)
-        } else {
-          void opts.discardTabTearOutPrime()
         }
         return
       }

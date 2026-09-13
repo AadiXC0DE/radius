@@ -93,6 +93,7 @@ import {
   type WebContentsHandle,
   type WebContentsObservedState,
 } from '@renderer/features/tabs/lib/tab-manager'
+import { verifyTearOutAdoption } from '@renderer/features/tabs/runtime/tearout-adoption-verification'
 import { WarmNewtabSurfaceKeeper } from '@renderer/features/tabs/runtime/warm-newtab-surface'
 import {
   projectClosedTabs,
@@ -135,6 +136,7 @@ import {
   type WorkspaceSnapshot,
   type WorkspaceTabSlotActivationOutcome,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
+import { syncSavedProjectGroups } from '@renderer/features/tabs/groups/saved-project-group-sync'
 import { TabAutomationAdapter } from '@renderer/features/tabs/automation/tab-automation-adapter'
 import type { AutomationProjectChatOpenRequest } from '@renderer/features/tabs/automation/tab-automation-adapter'
 import {
@@ -2824,6 +2826,21 @@ export function useContentViewRuntime(options: {
   const nativeSnapshotIdsRef = React.useRef<readonly number[]>([])
   const nativeSnapshotRevisionRef = React.useRef(0)
   const nativeSnapshotKnownRef = React.useRef(false)
+  const savedGroupNativeSnapshotRef = React.useRef<BrowserShellElectronWebContentsCurrentWindowSnapshot | null>(null)
+  const [savedGroupNativeSnapshotRevision, setSavedGroupNativeSnapshotRevision] = React.useState(-1)
+  const retainSavedGroupNativeSnapshot = React.useCallback((
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  ) => {
+    if (
+      !snapshot.membershipComplete || !snapshot.validation.valid ||
+      snapshot.revision < acceptedNativeTabRevisionRef.current ||
+      snapshot.revision <= (savedGroupNativeSnapshotRef.current?.revision ?? -1)
+    ) return
+    // Keep the delivered receipt itself. Compact ACKs may publish this same
+    // revision before its full group membership arrives; wake the sync then.
+    savedGroupNativeSnapshotRef.current = snapshot
+    setSavedGroupNativeSnapshotRevision(snapshot.revision)
+  }, [])
   const sidebarNativeTransactionSnapshotGateRef = React.useRef(
     new SidebarNativeTransactionSnapshotGate<BrowserShellElectronWebContentsCurrentWindowSnapshot>(),
   )
@@ -2846,6 +2863,7 @@ export function useContentViewRuntime(options: {
   // post-commit layout effect is its single coherent publish point.
   const foldAcceptedNativeTransactionIntoWorkspace = React.useCallback(
     (result: BrowserShellElectronWebContentsTabTransactionResult) => {
+      retainSavedGroupNativeSnapshot(result.snapshot)
       workspaceModelRef.current?.foldNativeCommit({
         revision: result.snapshot.revision,
         layoutRevision: result.snapshot.layoutRevision,
@@ -2857,7 +2875,7 @@ export function useContentViewRuntime(options: {
         activeTabId: null,
       })
     },
-    [],
+    [retainSavedGroupNativeSnapshot],
   )
   nativeTransactionWorkspaceFold = foldAcceptedNativeTransactionIntoWorkspace
   const flushCompactNativeMutationProjection = React.useCallback((reason: string) => {
@@ -3561,6 +3579,7 @@ export function useContentViewRuntime(options: {
     ) => {
       const syncStartedAtMs = window.performance.now()
       if (syncOptions.nativeSnapshot) {
+        retainSavedGroupNativeSnapshot(syncOptions.nativeSnapshot)
         nativeSnapshotKnownRef.current = true
         nativeSnapshotIdsRef.current = syncOptions.nativeSnapshot.ids
         nativeSnapshotRevisionRef.current = syncOptions.nativeSnapshot.revision
@@ -3686,7 +3705,7 @@ export function useContentViewRuntime(options: {
         },
       )
     },
-    [logTabSelectionDebug, manager, workspaceModel],
+    [logTabSelectionDebug, manager, retainSavedGroupNativeSnapshot, workspaceModel],
   )
   const refreshTabPresentationRef = React.useRef(refreshTabPresentation)
   refreshTabPresentationRef.current = refreshTabPresentation
@@ -4912,6 +4931,7 @@ export function useContentViewRuntime(options: {
       }
       tabGroupsRef.current = restoredGroups
       foldWorkspaceGroups((current) => areTabGroupsEqual(current, restoredGroups) ? current : restoredGroups)
+      retainSavedGroupNativeSnapshot(nativeWindowSnapshot)
       workspaceModel.restoreCommittedSnapshot(nativeWindowSnapshot, {
         activeTabId: restoredActiveId,
         groups: restoredGroups,
@@ -4983,7 +5003,7 @@ export function useContentViewRuntime(options: {
       })
     }
     return undefined
-  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, scheduleActiveContentViewFocus, scheduleBlankTabAddressBarFocus, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
+  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialLoadUrl, initialUrl, manager, newtabPresentationSeed, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, foldWorkspaceSplits, refreshTabPresentation, retainSavedGroupNativeSnapshot, scheduleActiveContentViewFocus, scheduleBlankTabAddressBarFocus, webContentsReady, workspaceModel, stageActiveTabCursor, foldWorkspaceGroups])
 
   const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
     const orderedTabIds = manager.list().map((handle) => handle.id)
@@ -5556,6 +5576,7 @@ export function useContentViewRuntime(options: {
       reason: string,
       handles: readonly WebContentsHandle[] = [],
     ): number | null => {
+      retainSavedGroupNativeSnapshot(snapshot)
       const knownHandles = [...manager.list(), ...handles]
       const snapshotHandles = getCurrentWindowWebContentsHandlesById(snapshot.ids, knownHandles) ?? handles
       for (const handle of snapshotHandles) {
@@ -5614,7 +5635,7 @@ export function useContentViewRuntime(options: {
       })
       return nextActiveTabId
     },
-    [manager, stageActiveTabCursor, foldWorkspaceSplits, refreshTabPresentation, foldWorkspaceGroups],
+    [manager, stageActiveTabCursor, foldWorkspaceSplits, refreshTabPresentation, foldWorkspaceGroups, retainSavedGroupNativeSnapshot],
   )
 
   const consumePendingTearOutAdoption = React.useCallback(async () => {
@@ -5634,14 +5655,6 @@ export function useContentViewRuntime(options: {
         })
         return
       }
-      // Do not close the prewarmed target tabs yet: adoption may fail (e.g. a
-      // dead source handle), and closing them first would leave the target
-      // window with zero tabs. They are closed after adoption verifiably
-      // succeeded.
-      const prewarmedTargetHandles = pending.insertionIndex === undefined
-        ? [...manager.list()]
-        : []
-
       const targetIndex = Math.max(
         0,
         Math.min(manager.list().length, pending.insertionIndex ?? manager.list().length),
@@ -5756,10 +5769,7 @@ export function useContentViewRuntime(options: {
             acceptedLayoutRevision = grouped.acceptedLayoutRevision
           }
         }
-        for (const handle of prewarmedTargetHandles) {
-          if (handle.isDestroyed || pendingGroupWebContentsIds.includes(handle.id)) continue
-          manager.close(handle)
-        }
+        verifyTearOutAdoption(nativeSnapshot, pendingGroupWebContentsIds)
         adoptNativeTearOutWindowSnapshot(
           nativeSnapshot,
           acceptedLayoutRevision,
@@ -5798,11 +5808,6 @@ export function useContentViewRuntime(options: {
       return
     }
 
-    // Do not close the prewarmed target tabs yet: validate the adopted handle
-    // first so a dead source handle cannot leave the window with zero tabs.
-    const prewarmedTargetHandles = pending.insertionIndex === undefined
-      ? [...manager.list()]
-      : []
     if (typeof pending.insertionIndex === 'number') {
       // Clamp like the group path: the source computed the index against a
       // possibly-stale published layout, and this strip may have mutated.
@@ -5825,12 +5830,7 @@ export function useContentViewRuntime(options: {
       return
     }
     const adoptedHandles = result.handles.filter((handle) => handle && !handle.isDestroyed)
-    const adoptedTabIds = new Set(adoptedHandles.map((handle) => handle.id))
-
-    for (const handle of prewarmedTargetHandles) {
-      if (handle.isDestroyed || adoptedTabIds.has(handle.id)) continue
-      manager.close(handle)
-    }
+    verifyTearOutAdoption(result.snapshot, pendingWebContentsIds)
 
     // A torn-out split row re-splits on the target: chain the extra leaves
     // onto the first adopted tab so the block lands as one split slot again.
@@ -6420,6 +6420,9 @@ export function useContentViewRuntime(options: {
         })
         return
       }
+      // Same-revision snapshots can still complete a compact mutation ACK.
+      // Retain them after quarantine, before the projection-only skip below.
+      retainSavedGroupNativeSnapshot(snapshot)
       if (staleFoldedSnapshot || supersededPendingSnapshot) {
         recordBenchmarkEvent('nativeWindowSnapshot.alreadyFoldedSkipped', {
           causeLabel: snapshot.cause?.label ?? null,
@@ -6736,6 +6739,7 @@ export function useContentViewRuntime(options: {
     logTabSelectionDebug,
     manager,
     reconcileNativeWindowHandles,
+    retainSavedGroupNativeSnapshot,
     scheduleDeferredTabPresentationRefresh,
     webContentsReady,
     workspaceModel,
@@ -8812,6 +8816,7 @@ export function useContentViewRuntime(options: {
         return activeTabIdRef.current
       }
       if (!authoritativeIds) return activeTabIdRef.current
+      if (snapshot) retainSavedGroupNativeSnapshot(snapshot)
       nativeSnapshotKnownRef.current = true
       nativeSnapshotIdsRef.current = [...authoritativeIds]
       nativeSnapshotRevisionRef.current = Math.max(
@@ -8907,7 +8912,7 @@ export function useContentViewRuntime(options: {
       })
       return nextActiveTabId
     },
-    [logTabSelectionDebug, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits],
+    [logTabSelectionDebug, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, retainSavedGroupNativeSnapshot],
   )
 
   const adoptMainNativeCloseCommit = React.useCallback((
@@ -10423,132 +10428,65 @@ export function useContentViewRuntime(options: {
   React.useEffect(() => {
     const ensureSavedTabGroup = window.browserShell?.ensureSavedTabGroup
     if (typeof ensureSavedTabGroup !== 'function') return
-
-    const projectGroups = tabGroups.filter(isProjectFolderTabGroup)
-    const liveNativeGroupIds = new Set(
-      getNativeTabGroups().map((nativeGroup) => Number(nativeGroup.groupId ?? nativeGroup.id)),
-    )
-    const liveProjectIds = new Set(projectGroups.map((group) => group.projectId))
-    for (const projectId of savedProjectGroupSyncSignaturesRef.current.keys()) {
-      if (!liveProjectIds.has(projectId)) {
-        savedProjectGroupSyncSignaturesRef.current.delete(projectId)
-      }
-    }
-
-    const pinnedProjectGroups = projectGroups.filter((group) => group.pinned === true)
-    projectGroups.forEach((group) => {
-      const projectId = group.projectId
-      if (!projectId) return
-      const position = pinnedProjectGroups.findIndex((candidate) => candidate.projectId === projectId)
-      const nativeGroupId = typeof group.nativeGroupId === 'number' && liveNativeGroupIds.has(group.nativeGroupId)
-        ? group.nativeGroupId
-        : null
-      const localGroupId = nativeGroupId !== null
-        ? nativeGroupId
-        : typeof group.nativeGroupId === 'number' || group.tabIds.length === 0
-          ? null
-          : undefined
-      const request = {
-        ...(group.savedGroupId ? { id: group.savedGroupId } : {}),
-        projectId,
-        title: group.name,
-        ...(group.color ? { color: group.color } : {}),
-        pinned: group.pinned === true,
-        ...(position >= 0 ? { position } : {}),
-        ...(localGroupId !== undefined ? { localGroupId } : {}),
-      }
-      const signature = JSON.stringify(request)
-      if (savedProjectGroupSyncSignaturesRef.current.get(projectId) === signature) {
-        return
-      }
-      savedProjectGroupSyncSignaturesRef.current.set(projectId, signature)
-
-      void ensureSavedTabGroup(request).then((savedGroup) => {
-        if (savedProjectGroupSyncSignaturesRef.current.get(projectId) !== signature) return
-        if (!savedGroup) {
-          if (savedProjectGroupSyncSignaturesRef.current.get(projectId) === signature) {
-            savedProjectGroupSyncSignaturesRef.current.delete(projectId)
-          }
-          return
+    void syncSavedProjectGroups({
+      signatures: savedProjectGroupSyncSignaturesRef.current,
+      getCurrentState: () => ({
+        groups: workspaceModel.getLatest().groups,
+        nativeSnapshot: savedGroupNativeSnapshotRef.current,
+        acceptedRevision: Math.max(
+          acceptedNativeTabRevisionRef.current,
+          workspaceModel.getLatest().nativeRevision,
+        ),
+      }),
+      ensureSavedTabGroup,
+      foldGroups: foldWorkspaceGroups,
+      linkNativeGroup: ({ group, groups, nativeGroupId, anchorTabId, expectedRevision }) => {
+        const anchor = manager.list().find((candidate) => candidate.id === anchorTabId)
+          ?? getWebContentsNamespace().fromId(anchorTabId)
+        if (!anchor || anchor.isDestroyed || anchor.groupId !== nativeGroupId) return false
+        const cause = {
+          source: 'radius' as const,
+          label: 'runtime.link-project-saved-tab-group',
         }
-
-        const groupsWithSavedIdentity = tabGroupsRef.current.map((candidate) => {
-          if (!isProjectFolderTabGroup(candidate) || candidate.projectId !== projectId) {
-            return candidate
-          }
-          return candidate.savedGroupId === savedGroup.id
-            ? candidate
-            : { ...candidate, savedGroupId: savedGroup.id }
-        })
-        foldWorkspaceGroups(groupsWithSavedIdentity as TabGroup[])
-
-        // This resolves after an async IPC round trip, so the closure's
-        // record and native id can be stale by several native commits.
-        // Writing identity-bearing metadata from the stale closure stamped
-        // one group's radius.group identity onto another group's live native
-        // group (the cross-group membership corruption): re-resolve the
-        // record by project at write time and bail unless it still owns the
-        // same live native group.
-        const freshGroup = groupsWithSavedIdentity.find((candidate) =>
-          isProjectFolderTabGroup(candidate) && candidate.projectId === projectId)
-        if (
-          freshGroup &&
-          nativeGroupId !== null &&
-          freshGroup.nativeGroupId === nativeGroupId &&
-          resolveLiveNativeTabGroupId(freshGroup) === nativeGroupId &&
-          group.savedGroupId !== savedGroup.id
-        ) {
-          try {
-            const anchorTabId = freshGroup.tabIds[0]
-            const anchor = typeof anchorTabId === 'number'
-              ? manager.list().find((candidate) => candidate.id === anchorTabId)
-                ?? getWebContentsNamespace().fromId(anchorTabId)
-              : null
-            if (!anchor || anchor.isDestroyed || anchor.groupId !== nativeGroupId) return
-            const linkedGroup = { ...freshGroup, savedGroupId: savedGroup.id, nativeGroupId }
-            const cause = {
-              source: 'radius' as const,
-              label: 'runtime.link-project-saved-tab-group',
-            }
-            const result = getWebContentsNamespace().updateTabGroupMetadata(
-              nativeGroupId,
-              nativeTabGroupTitleProperties(linkedGroup, groupsWithSavedIdentity).metadata,
-              {
-                anchor,
-                cause,
-              },
-            )
-            acceptedNativeTabRevisionRef.current = Math.max(
-              acceptedNativeTabRevisionRef.current,
-              result.acceptedRevision,
-            )
-            acceptedNativeLayoutRevisionRef.current = Math.max(
-              acceptedNativeLayoutRevisionRef.current,
-              result.acceptedLayoutRevision,
-            )
-            const latest = workspaceModel.getLatest()
-            workspaceModel.foldNativeCommit({
-              revision: result.acceptedRevision,
-              layoutRevision: result.acceptedLayoutRevision,
-              ids: latest.orderedTabIds,
-              statesById: latest.statesById,
-              activeTabId: latest.activeTabId,
-              cause,
-            }, {
-              groups: groupsWithSavedIdentity as TabGroup[],
-            })
-          } catch (error) {
-            console.warn('[browser-shell] failed to link native project group to saved group', error)
-          }
-        }
-      }).catch((error) => {
-        if (savedProjectGroupSyncSignaturesRef.current.get(projectId) === signature) {
-          savedProjectGroupSyncSignaturesRef.current.delete(projectId)
-        }
-        console.warn('[browser-shell] failed to sync project saved tab group', error)
-      })
+        const result = getWebContentsNamespace().updateTabGroupMetadata(
+          nativeGroupId,
+          nativeTabGroupTitleProperties(group, groups).metadata,
+          { anchor, cause, expectedRevision },
+        )
+        acceptedNativeTabRevisionRef.current = Math.max(
+          acceptedNativeTabRevisionRef.current,
+          result.acceptedRevision,
+        )
+        acceptedNativeLayoutRevisionRef.current = Math.max(
+          acceptedNativeLayoutRevisionRef.current,
+          result.acceptedLayoutRevision,
+        )
+        const latest = workspaceModel.getLatest()
+        workspaceModel.foldNativeCommit({
+          revision: result.acceptedRevision,
+          layoutRevision: result.acceptedLayoutRevision,
+          ids: latest.orderedTabIds,
+          statesById: latest.statesById,
+          activeTabId: latest.activeTabId,
+          cause,
+        }, { groups })
+        return true
+      },
+      onError: (phase, error) => console.warn(
+        phase === 'link'
+          ? '[browser-shell] failed to link native project group to saved group'
+          : '[browser-shell] failed to sync project saved tab group',
+        error,
+      ),
     })
-  }, [foldWorkspaceGroups, manager, tabGroups, workspaceModel])
+  }, [
+    foldWorkspaceGroups,
+    manager,
+    savedGroupNativeSnapshotRevision,
+    tabGroups,
+    workspaceModel,
+    workspaceSnapshot.nativeRevision,
+  ])
 
   // Stage-B write-through (spec §10): the workspace model owns group
   // creation; the command cursor adopts the returned generation.
@@ -11552,16 +11490,6 @@ export function useContentViewRuntime(options: {
     [],
   )
 
-  const primeTabTearOutPreview = React.useCallback(async (options?: { debugRunId?: string }) => {
-    await window.browserShell.primeTabTearOutPreview({
-      debugRunId: options?.debugRunId,
-    })
-  }, [])
-
-  const discardTabTearOutPrime = React.useCallback(async () => {
-    await window.browserShell.discardTabTearOutPrime()
-  }, [])
-
   const buildTearOutTabSnapshot = React.useCallback(
     (tabId: number): TearOutTabSnapshot | null => {
       const tab = browser.tabs.find((candidate) => candidate.tabId === tabId)
@@ -12150,8 +12078,6 @@ export function useContentViewRuntime(options: {
     cancelTabTearOutPreview,
     commitTabTearOut,
     commitTabGroupTearOut,
-    primeTabTearOutPreview,
-    discardTabTearOutPrime,
     reorderTab,
     reorderTabBlock,
     reorderTabEntryBlock,
@@ -12207,7 +12133,6 @@ export function useContentViewRuntime(options: {
     createActiveTab,
     createTab,
     deleteTabGroup,
-    discardTabTearOutPrime,
     duplicateTab,
     editingTabGroupId,
     focusActiveTabSurface,
@@ -12229,7 +12154,6 @@ export function useContentViewRuntime(options: {
     moveSplitTab,
     openAdvancedSettings,
     openPrintPreview,
-    primeTabTearOutPreview,
     reload,
     renameTabGroup,
     reorderTab,

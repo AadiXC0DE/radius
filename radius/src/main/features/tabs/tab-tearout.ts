@@ -51,8 +51,6 @@ import {
   TEAROUT_PREVIEW_CANCEL_CHANNEL,
   TEAROUT_PREVIEW_COMMIT_CHANNEL,
   TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
-  TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL,
-  TEAROUT_PREVIEW_PRIME_CHANNEL,
   TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL,
   TEAROUT_PREVIEW_UPDATE_CHANNEL,
   TEAROUT_SOURCE_HOVER_STATE_EVENT,
@@ -78,7 +76,6 @@ import {
 
 const tearOutPreviewBridge = createNativeTabTearOutPreviewBridge()
 const PREVIEW_READY_WAIT_TIMEOUT_MS = 250
-const PRIME_TTL_MS = 8000
 
 async function waitForNativePreviewReady(previewSessionId: string): Promise<void> {
   const startedAt = Date.now()
@@ -88,14 +85,6 @@ async function waitForNativePreviewReady(previewSessionId: string): Promise<void
     }
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
-}
-
-type TearOutPrimeState = {
-  sourceBounds: Electron.Rectangle
-  sourceWindowId: number
-  targetWindow: BrowserWindow
-  windowSnapshotDataUrl?: string
-  staleTimeoutId: ReturnType<typeof setTimeout>
 }
 
 type CrossWindowHoverState = {
@@ -152,25 +141,19 @@ type TearOutPreviewSession = {
   sourceWindowId: number
   tab: BeginTearOutPreviewRequest['tab']
   tabRect: ScreenRect
-  targetWindow: BrowserWindow
+  /** Allocated only after a committed drop needs a new window. */
+  targetWindow: BrowserWindow | null
+  targetWindowBounds: Electron.Rectangle
   targetWindowOffset: ScreenPoint
   /** Currently-hovered cross-window drop target, or null when no other
    *  window's strip is under the cursor. */
   crossWindowHover: CrossWindowHoverState | null
-  /**
-   * Set when the commit routed adoption to a hovered same-profile window
-   * instead of the prewarmed `targetWindow`. Causes
-   * `TEAROUT_TARGET_ADOPTED_CHANNEL` to skip `showInactive()` on the
-   * prewarmed window (already destroyed) and just clear session state.
-   * The `adoptingWindowId` records which existing window will fire the
-   * adopted-channel ack so we can route teardown correctly.
-   */
+  /** Existing window selected by a committed cross-window drop. */
   committedCrossWindow: { adoptingWindowId: number } | null
   /**
-   * Armed at commit: if the adopting window never acks via
-   * `markTabTearOutTargetAdopted` (renderer adopt failure, dead window),
-   * the pending adoption is re-routed to the source window so the dragged
-   * tab is never stranded. Cleared on ack and on session cleanup.
+   * Armed at commit: an unconsumed adoption is returned to the source if
+   * the destination fails to start. Once consumed, ownership may already
+   * have transferred, so only the destination ACK completes the handoff.
    */
   adoptAckTimeoutId?: ReturnType<typeof setTimeout>
 }
@@ -182,14 +165,6 @@ type TabBarLayoutCacheEntry = {
 
 const tearOutPreviewSessions = new Map<string, TearOutPreviewSession>()
 const pendingAdoptions = new Map<number, PendingTearOutAdoption>()
-const prewarmedTargetWindowIds = new Set<number>()
-/**
- * Keyed by source window id. Source windows can only have one prime in flight
- * at a time; a fresh prime supersedes the previous one to keep the prewarmed
- * window aligned with the source's current bounds.
- */
-const tearOutPreviewPrimes = new Map<number, TearOutPrimeState>()
-
 /**
  * Per-window cached tab-bar layout (strip rect + per-slot rects in screen
  * coords) published by every TabsBar on mount/resize/tab-mutation/window-
@@ -201,9 +176,7 @@ const tabBarLayoutCache = new Map<number, TabBarLayoutCacheEntry>()
  *  hit-test, defending against missed window-move polls. */
 const TAB_BAR_LAYOUT_STALE_MS = 5_000
 
-/** How long a committed tear-out may wait for the adopting window's
- *  `markTabTearOutTargetAdopted` ack before the pending adoption falls back
- *  to the source window (renderer adopt failure, dead target window). */
+/** Deadline for an unconsumed handoff to fall back to its source window. */
 const TEAROUT_ADOPT_ACK_TIMEOUT_MS = 5_000
 
 /** Tracks which window currently holds an active cross-window hover for a
@@ -241,19 +214,6 @@ async function captureWindowSnapshotDataUrl(window: BrowserWindow): Promise<stri
   return windowSnapshotDataUrl
 }
 
-function discardPrimeForSourceWindow(sourceWindowId: number): void {
-  const prime = tearOutPreviewPrimes.get(sourceWindowId)
-  if (!prime) {
-    return
-  }
-  tearOutPreviewPrimes.delete(sourceWindowId)
-  prewarmedTargetWindowIds.delete(prime.targetWindow.id)
-  clearTimeout(prime.staleTimeoutId)
-  if (!prime.targetWindow.isDestroyed()) {
-    prime.targetWindow.close()
-  }
-}
-
 function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number, mode: 'cancel' | 'commit' | 'discard' = 'discard'): void {
   const session = tearOutPreviewSessions.get(previewSessionId)
   if (!session) {
@@ -265,8 +225,9 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
     clearTimeout(session.adoptAckTimeoutId)
     session.adoptAckTimeoutId = undefined
   }
-  pendingAdoptions.delete(session.targetWindow.id)
-  prewarmedTargetWindowIds.delete(session.targetWindow.id)
+  if (session.targetWindow) {
+    pendingAdoptions.delete(session.targetWindow.id)
+  }
   // Always tear down any cross-window hover state for this session so a
   // stale phantom slot cannot persist in a target's tab bar after the
   // session dies for any reason (cancel, commit, source-window close).
@@ -285,50 +246,19 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
     tearOutPreviewBridge.endPreview(previewSessionId)
   }
 
-  // In `commit` mode the target window is the brand-new home for the torn
-  // tab — closing it here would immediately destroy the window the user
-  // just dragged out. Only the `cancel` / `discard` paths should free the
-  // speculatively-created target window. (Confirmed via runtime logs:
-  // `targetIsDestroyed: true` 250 ms after `showInactive` previously.)
-  if (mode !== 'commit' && reasonWindowId !== session.targetWindow.id && !session.targetWindow.isDestroyed()) {
-    session.targetWindow.close()
+  // A committed window survives its preview. Failed handoffs release it.
+  const targetWindow = session.targetWindow
+  if (mode !== 'commit' && targetWindow && reasonWindowId !== targetWindow.id && !targetWindow.isDestroyed()) {
+    targetWindow.close()
   }
 }
 
 export function cleanupTabTearOutState(windowId: number): void {
   pendingAdoptions.delete(windowId)
-  prewarmedTargetWindowIds.delete(windowId)
   tabBarLayoutCache.delete(windowId)
 
-  // Clear primes that referenced this window, either as source or as the
-  // already-allocated hidden target.
-  discardPrimeForSourceWindow(windowId)
-  for (const [sourceWindowId, prime] of tearOutPreviewPrimes) {
-    if (prime.targetWindow.id === windowId) {
-      discardPrimeForSourceWindow(sourceWindowId)
-    }
-  }
-
-  // Drop any session whose source or pre-warmed target window just closed,
-  // and clear cross-window hover state if this window was the hover target.
   for (const [previewSessionId, session] of tearOutPreviewSessions) {
-    // Cross-window commit decommissions the unused prewarmed window via
-    // `prewarmed.close()`, which fires this cleanup. We MUST keep the
-    // session alive until the actual adopting window's `markTabTearOut
-    // TargetAdopted` ack arrives — otherwise the adopted-channel
-    // handler's `if (!session) return` short-circuits and the
-    // closeSourceWindow side-effect (closing the source window when its
-    // last tab moved cross-window) never runs. Confirmed by debug logs:
-    // session.targetWindow.id === closing windowId triggered
-    // cleanupPreviewSession → session deletion → adopted handler saw
-    // sessionExists:false → no source close.
-    const isCrossWindowAdoptionPending =
-      session.committedCrossWindow !== null &&
-      session.targetWindow.id === windowId
-    if (isCrossWindowAdoptionPending) {
-      continue
-    }
-    if (session.sourceWindowId === windowId || session.targetWindow.id === windowId) {
+    if (session.sourceWindowId === windowId || session.targetWindow?.id === windowId) {
       cleanupPreviewSession(previewSessionId, windowId)
     } else if (session.crossWindowHover?.targetWindowId === windowId) {
       session.crossWindowHover = null
@@ -338,7 +268,12 @@ export function cleanupTabTearOutState(windowId: number): void {
 }
 
 export function registerTabTearOutHandlers(
-  createWindow: (options?: { bounds?: Electron.Rectangle; profileId?: string; show?: boolean }) => BrowserWindow,
+  createWindow: (options?: {
+    bounds?: Electron.Rectangle
+    profileId?: string
+    show?: boolean
+    beforeLoad?: (window: BrowserWindow) => void
+  }) => BrowserWindow,
   getWindowProfileId: (windowId: number) => string | null,
   /**
    * Enumerator for all live windows belonging to a given profile. Drives
@@ -367,10 +302,6 @@ export function registerTabTearOutHandlers(
       if (candidate.id === sourceWindowId) continue
       if (candidate.isDestroyed()) continue
       if (candidate.isMinimized() || !candidate.isVisible()) continue
-      // Skip windows we treat as ephemeral targets for the *current*
-      // gesture: the prewarmed hidden new-window has not been shown yet
-      // and is not a valid drop destination.
-      if (prewarmedTargetWindowIds.has(candidate.id)) continue
       const cached = tabBarLayoutCache.get(candidate.id)
       if (!cached) continue
       if (nowMs - cached.updatedAtMs > TAB_BAR_LAYOUT_STALE_MS) continue
@@ -444,9 +375,8 @@ export function registerTabTearOutHandlers(
   }
 
   /**
-   * If the adopting window never acks the handoff, re-route the pending
-   * adoption to the source window (append at end) so the dragged tab is
-   * never stranded in limbo, then tear the preview session down.
+   * Return an unconsumed handoff to the source (append at end) if the
+   * destination fails to start. Consumed transfers await their renderer ACK.
    */
   function armAdoptAckFallback(
     previewSessionId: string,
@@ -460,7 +390,11 @@ export function registerTabTearOutHandlers(
       session.adoptAckTimeoutId = undefined
       if (tearOutPreviewSessions.get(previewSessionId) !== session) return
       const pending = pendingAdoptions.get(adoptingWindowId) ?? null
-      if (pending) pendingAdoptions.delete(adoptingWindowId)
+      // Once consumed, the renderer may already own the native tabs. A cold
+      // destination can still be applying that transfer when this timer fires;
+      // retain it and accept its eventual ACK instead of destroying its tabs.
+      if (!pending || pending.previewSessionId !== previewSessionId) return
+      pendingAdoptions.delete(adoptingWindowId)
       const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
       // Never close the source after a failed handoff, even if the dragged
       // tab was its last one — the tab is about to come back.
@@ -473,7 +407,7 @@ export function registerTabTearOutHandlers(
         !sourceWindow.isDestroyed()
       ) {
         // A defined insertionIndex keeps the source renderer's adopt path
-        // out of its "replace prewarmed placeholder tabs" branch; the
+        // out of its "replace initial target tabs" branch; the
         // renderer clamps it to the end of the strip.
         queuePendingTabAdoption(sourceWindow, {
           ...pending,
@@ -686,44 +620,6 @@ export function registerTabTearOutHandlers(
     },
   )
 
-  ipcMain.handle(TEAROUT_PREVIEW_PRIME_CHANNEL, async (event) => {
-    const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-    if (!sourceWindow) {
-      return
-    }
-
-    // A new prime supersedes any stale one so the prewarmed window's bounds
-    // stay in sync with the source if the user moved/resized between presses.
-    discardPrimeForSourceWindow(sourceWindow.id)
-
-    const sourceBounds = sourceWindow.getBounds()
-    const targetWindow = createWindow({
-      bounds: { ...sourceBounds },
-      profileId: getWindowProfileId(sourceWindow.id) ?? undefined,
-      show: false,
-    })
-    const windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceWindow)
-    prewarmedTargetWindowIds.add(targetWindow.id)
-    const staleTimeoutId = setTimeout(() => {
-      discardPrimeForSourceWindow(sourceWindow.id)
-    }, PRIME_TTL_MS)
-    tearOutPreviewPrimes.set(sourceWindow.id, {
-      sourceBounds,
-      sourceWindowId: sourceWindow.id,
-      targetWindow,
-      windowSnapshotDataUrl,
-      staleTimeoutId,
-    })
-  })
-
-  ipcMain.handle(TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL, (event) => {
-    const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-    if (!sourceWindow) {
-      return
-    }
-    discardPrimeForSourceWindow(sourceWindow.id)
-  })
-
   ipcMain.handle(
     TEAROUT_PREVIEW_BEGIN_CHANNEL,
     async (event, request: BeginTearOutPreviewRequest): Promise<BeginTearOutPreviewResponse> => {
@@ -736,33 +632,14 @@ export function registerTabTearOutHandlers(
       const debugRunId = request.debugRunId ?? previewSessionId
       const sourceBounds = sourceWindow.getBounds()
 
-      // Consume a prewarmed hidden window if one exists for this source so the
-      // begin path is ~free of heavy work and the visible motion can start in
-      // the same frame as the renderer's tab collapse.
-      const primedState = tearOutPreviewPrimes.get(sourceWindow.id) ?? null
-      let targetWindow: BrowserWindow
-      let windowSnapshotDataUrl = primedState?.windowSnapshotDataUrl
-      if (primedState && !primedState.targetWindow.isDestroyed()) {
-        clearTimeout(primedState.staleTimeoutId)
-        tearOutPreviewPrimes.delete(sourceWindow.id)
-        targetWindow = primedState.targetWindow
-        targetWindow.setBounds(
-          getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect),
-        )
-      } else {
-        targetWindow = createWindow({
-          bounds: getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect),
-          profileId: getWindowProfileId(sourceWindow.id) ?? undefined,
-          show: false,
-        })
-      }
-      prewarmedTargetWindowIds.add(targetWindow.id)
-
-      if (!windowSnapshotDataUrl) {
-        windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceWindow)
+      // The native panel owns the preview. Creating a BrowserWindow here
+      // restores the entire persistent profile even for a same-window split.
+      const targetBounds = getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect)
+      const windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceWindow)
+      if (sourceWindow.isDestroyed()) {
+        throw new Error('Tear-out source window closed during preview capture')
       }
 
-      const targetBounds = targetWindow.getBounds()
       const previewSize = getPreviewSizeForSourceBounds(sourceBounds)
       const sourceOrientation: TabsOrientation = request.orientation ?? 'horizontal'
       const previewOffset = getPreviewOffset(request.pointer, request.tabRect, previewSize, sourceOrientation)
@@ -802,7 +679,8 @@ export function registerTabTearOutHandlers(
         sourceWindowId: sourceWindow.id,
         tab: request.tab,
         tabRect: request.tabRect,
-        targetWindow,
+        targetWindow: null,
+        targetWindowBounds: targetBounds,
         targetWindowOffset: {
           x: Math.round(request.pointer.x - targetBounds.x),
           y: Math.round(request.pointer.y - targetBounds.y),
@@ -836,7 +714,6 @@ export function registerTabTearOutHandlers(
 
       return {
         previewSessionId,
-        windowId: targetWindow.id,
       }
     },
   )
@@ -847,18 +724,14 @@ export function registerTabTearOutHandlers(
       return
     }
 
-    const targetWindow = session.targetWindow
-    if (targetWindow.isDestroyed()) {
-      cleanupPreviewSession(request.previewSessionId, targetWindow.id)
-      return
-    }
+    // Ignore late pointer updates after adoption has started.
+    if (session.targetWindow || session.committedCrossWindow) return
 
     const phase = request.phase ?? 'lifting'
     if (phase === 'reordering') {
       // In-strip drag: keep the panel at docked size + tab strip Y, slide
-      // X with the pointer. Don't move the hidden target window — its
-      // position only matters once we commit to a tear-out, and committing
-      // requires transitioning to the lifting phase first.
+      // X with the pointer. The eventual window bounds matter only after
+      // transitioning to lifting and committing a tear-out.
       //
       // Cross-window hover does not apply during reordering (cursor is
       // still inside the source's tab band). Defensively clear any stale
@@ -896,7 +769,7 @@ export function registerTabTearOutHandlers(
       return
     }
 
-    const bounds = targetWindow.getBounds()
+    const bounds = session.targetWindowBounds
     const liftedPanelBounds = getPreviewBounds(request.pointer, session.previewOffset, session.previewSize)
 
     // Cross-window hit-test: is the cursor over another same-profile
@@ -929,17 +802,12 @@ export function registerTabTearOutHandlers(
     // window's currently-active tab keeps focus).
     const nextPanelBounds = liftedPanelBounds
 
-    if (directive === 'idle' || directive === 'leave') {
-      // Lifted, no target hovered (or just stopped hovering one) — keep
-      // the prewarmed window following the cursor so a release-outside
-      // commits at the right visual position. We catch up the prewarmed
-      // window on `leave` too because we paused tracking it during the
-      // hover and the cursor likely traveled meaningfully in between.
-      targetWindow.setBounds({
-        ...bounds,
-        x: Math.round(request.pointer.x - session.targetWindowOffset.x),
-        y: Math.round(request.pointer.y - session.targetWindowOffset.y),
-      })
+    // Keep geometry current even over another window, in case that target
+    // closes before release and the drop needs a new window instead.
+    session.targetWindowBounds = {
+      ...bounds,
+      x: Math.round(request.pointer.x - session.targetWindowOffset.x),
+      y: Math.round(request.pointer.y - session.targetWindowOffset.y),
     }
     session.lastPointer = request.pointer
     session.lastPreviewBounds = nextPanelBounds
@@ -1036,6 +904,9 @@ export function registerTabTearOutHandlers(
 
   ipcMain.handle(TEAROUT_PREVIEW_CANCEL_CHANNEL, (_event, request: CancelTearOutPreviewRequest) => {
     const session = tearOutPreviewSessions.get(request.previewSessionId)
+    // Release transferred ownership to the destination. A late pointer-cancel
+    // cannot roll that transfer back by closing the destination window.
+    if (session?.targetWindow || session?.committedCrossWindow) return
     const cancelMode = (request as CancelTearOutPreviewRequest & { mode?: 'cancel' | 'discard' }).mode
     if (session && session.crossWindowHover) {
       // Snap the phantom slot closed before the panel snaps back into
@@ -1062,10 +933,11 @@ export function registerTabTearOutHandlers(
       throw new Error(`No tear-out preview session found for commit: ${request.previewSessionId}`)
     }
 
-    // Cross-window drop: if the cursor was over an existing same-profile
-    // window's tab bar at release, route the adoption to *that* window
-    // and discard the prewarmed new window. Otherwise the legacy path
-    // commits into the prewarmed window as today.
+    // A repeated release must not start another handoff or reject a transfer
+    // already in progress (the source rolls its tabs back on rejection).
+    if (session.targetWindow || session.committedCrossWindow) return
+
+    // Existing windows receive the handoff without allocating another one.
     const crossWindowHover = session.crossWindowHover
     if (crossWindowHover) {
       const adoptingWindow = BrowserWindow.fromId(crossWindowHover.targetWindowId)
@@ -1101,45 +973,40 @@ export function registerTabTearOutHandlers(
         }
         adoptingWindow.webContents.send(TEAROUT_TARGET_COMMIT_EVENT, commitPayload)
 
-        // Decommission the prewarmed window — we are not committing into
-        // it. The cleanup happens up front because we no longer need it
-        // and want to free its renderer process. The native preview
-        // panel keeps its current bounds (already snapped onto the
-        // target slot during the last `update`) until the target
-        // renderer fires `markTabTearOutTargetAdopted`, at which point
-        // the adopted-channel handler tears the panel down.
-        const prewarmed = session.targetWindow
-        prewarmedTargetWindowIds.delete(prewarmed.id)
-        if (!prewarmed.isDestroyed()) {
-          prewarmed.close()
-        }
         return
       }
-      // The hovered window vanished between hit-test and release; fall
-      // through to the legacy prewarmed-window path so the user does not
-      // lose the dragged tab.
-    }
-
-    const targetWindow = session.targetWindow
-    if (targetWindow.isDestroyed()) {
-      cleanupPreviewSession(request.previewSessionId, targetWindow.id)
-      throw new Error(`Tear-out target window was destroyed before commit: ${request.previewSessionId}`)
+      // The hovered window vanished before release; create a new destination.
     }
 
     session.closeSourceWindow = request.closeSourceWindow
-    prewarmedTargetWindowIds.delete(targetWindow.id)
-    pendingAdoptions.set(targetWindow.id, {
-      chatTransfer: request.chatTransfer,
-      group: request.group ?? session.group,
-      previewSessionId: request.previewSessionId,
-      tab: request.tab ?? session.tab,
-      tabs: request.tabs,
-      transferToken: request.transferToken,
-    })
-    armAdoptAckFallback(request.previewSessionId, session, targetWindow.id)
-    targetWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
-      previewSessionId: request.previewSessionId,
-    })
+    try {
+      const targetWindow = createWindow({
+        bounds: session.targetWindowBounds,
+        profileId: session.sourceProfileId ?? undefined,
+        show: false,
+        // Bootstrap must see the adoption before it considers restoring the
+        // renderer session. No speculative window or pending marker is needed.
+        beforeLoad: (targetWindow) => {
+          session.targetWindow = targetWindow
+          pendingAdoptions.set(targetWindow.id, {
+            chatTransfer: request.chatTransfer,
+            group: request.group ?? session.group,
+            previewSessionId: request.previewSessionId,
+            tab: request.tab ?? session.tab,
+            tabs: request.tabs,
+            transferToken: request.transferToken,
+          })
+          armAdoptAckFallback(request.previewSessionId, session, targetWindow.id)
+        },
+      })
+      targetWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
+        previewSessionId: request.previewSessionId,
+      })
+    } catch (error) {
+      cleanupPreviewSession(request.previewSessionId, undefined, 'cancel')
+      // The source renderer restores its detached tabs when commit rejects.
+      throw error
+    }
   })
 
   ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (event, request: TargetTearOutAdoptedRequest) => {
@@ -1159,10 +1026,7 @@ export function registerTabTearOutHandlers(
     }
 
     if (session.committedCrossWindow) {
-      // Cross-window adoption: the prewarmed `targetWindow` was already
-      // closed at commit time; nothing to show. The native panel fades
-      // out via cleanupPreviewSession → endPreview, cross-fading into
-      // the just-adopted tab's slot in the existing target window.
+      // The existing destination is already visible; finish its native preview.
       cleanupPreviewSession(request.previewSessionId, undefined, 'commit')
       const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
       if (session.closeSourceWindow && sourceWindow && !sourceWindow.isDestroyed()) {
@@ -1172,7 +1036,7 @@ export function registerTabTearOutHandlers(
     }
 
     const targetWindow = session.targetWindow
-    if (!targetWindow.isDestroyed()) {
+    if (targetWindow && !targetWindow.isDestroyed()) {
       targetWindow.showInactive()
     }
     cleanupPreviewSession(request.previewSessionId, undefined, 'commit')
@@ -1189,7 +1053,6 @@ export function registerTabTearOutHandlers(
       return null
     }
 
-    prewarmedTargetWindowIds.delete(window.id)
     const pending = pendingAdoptions.get(window.id) ?? null
     if (pending) {
       pendingAdoptions.delete(window.id)
@@ -1200,7 +1063,7 @@ export function registerTabTearOutHandlers(
   ipcMain.on(TEAROUT_HAS_PENDING_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     event.returnValue = window
-      ? (pendingAdoptions.has(window.id) || prewarmedTargetWindowIds.has(window.id))
+      ? pendingAdoptions.has(window.id)
       : false
   })
 }

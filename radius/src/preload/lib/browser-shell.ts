@@ -23,7 +23,6 @@ import type {
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
   PendingTearOutAdoption,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   TargetTearOutAdoptedRequest,
   TearOutHapticPattern,
@@ -43,8 +42,6 @@ import {
   TEAROUT_PREVIEW_CANCEL_CHANNEL,
   TEAROUT_PREVIEW_COMMIT_CHANNEL,
   TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
-  TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL,
-  TEAROUT_PREVIEW_PRIME_CHANNEL,
   TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL,
   TEAROUT_CONSUME_PENDING_CHANNEL,
   TEAROUT_HAS_PENDING_CHANNEL,
@@ -1536,16 +1533,12 @@ export const browserShell = {
   returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL, request) as Promise<boolean>
   },
-  primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => {
-    return ipcRenderer.invoke(TEAROUT_PREVIEW_PRIME_CHANNEL, request) as Promise<void>
-  },
-  discardTabTearOutPrime: () => {
-    return ipcRenderer.invoke(TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL) as Promise<void>
-  },
   consumePendingTabTearOut: () => {
     return (ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>)
       .then((pending) => {
-        pendingTabTearOutCache.markConsumed()
+        if (pending) {
+          pendingTabTearOutCache.markConsumed()
+        }
         return pending
       })
   },
