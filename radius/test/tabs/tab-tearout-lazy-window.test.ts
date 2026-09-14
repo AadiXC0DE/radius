@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -12,7 +13,8 @@ const root = resolve(import.meta.dirname, '../..')
 // Run the actual main-process handlers; fake only Electron and the native panel.
 function harness() {
   const handlers = new Map<string, Function>()
-  const timers = new Set<Function>()
+  const timers = new Map<Function, number>()
+  let now = 0
   const windows = new Map<number, FakeWindow>()
   const created: FakeWindow[] = []
   const panels: Array<{ method: string; args: unknown[] }> = []
@@ -20,17 +22,20 @@ function harness() {
   let creationError: Error | undefined
   let pendingAtBootstrap: boolean | undefined
   let capture = async () => ({ isEmpty: () => true })
-  class FakeWindow {
+  class FakeWindow extends EventEmitter {
     id = nextId++
     destroyed = false
     visible = true
+    url = 'file:///fixture/renderer/index.html'
     bounds = { x: 100, y: 100, width: 1200, height: 800 }
     sent: Array<{ channel: string; payload: unknown }> = []
-    webContents = {
+    webContents = Object.assign(new EventEmitter(), {
       capturePage: () => capture(),
       send: (channel: string, payload: unknown) => this.sent.push({ channel, payload }),
-    }
-    constructor() { windows.set(this.id, this) }
+      isDestroyed: () => this.destroyed,
+      getURL: () => this.url,
+    })
+    constructor() { super(); windows.set(this.id, this) }
     static fromId(id: number) { return windows.get(id) ?? null }
     static fromWebContents(sender: unknown) {
       return [...windows.values()].find((window) => window.webContents === sender) ?? null
@@ -43,9 +48,11 @@ function harness() {
     showInactive() { this.visible = true }
     show() { this.visible = true }
     close() {
+      if (this.destroyed) return
       this.destroyed = true
       windows.delete(this.id)
       main.cleanupTabTearOutState(this.id)
+      this.emit('closed')
     }
   }
   const bridge = new Proxy({}, {
@@ -80,7 +87,7 @@ function harness() {
     }
     new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', code)(
       require, module, module.exports,
-      (callback: Function) => { timers.add(callback); return callback },
+      (callback: Function, delay = 0) => { timers.set(callback, now + delay); return callback },
       (callback: Function) => timers.delete(callback),
     )
     modules.set(path, module.exports)
@@ -98,6 +105,7 @@ function harness() {
     const target = new FakeWindow()
     target.bounds = options.bounds
     target.visible = options.show
+    target.url = 'about:blank'
     created.push(target)
     options.beforeLoad?.(target)
     pendingAtBootstrap = call(channels.TEAROUT_HAS_PENDING_CHANNEL, {}, target)
@@ -112,8 +120,18 @@ function harness() {
     source, created, panels, timers, tab, call, begin,
     addWindow: () => new FakeWindow(),
     pendingAtBootstrap: () => pendingAtBootstrap,
+    documentReady: (window = created[0]) => {
+      window.url = 'file:///fixture/renderer/index.html'
+      window.webContents.emit('dom-ready')
+    },
+    advanceTime: (ms: number) => {
+      now += ms
+      for (const [callback, deadline] of [...timers]) {
+        if (deadline <= now) { timers.delete(callback); callback() }
+      }
+    },
     expireTimers: () => {
-      for (const callback of [...timers]) { timers.delete(callback); callback() }
+      for (const callback of [...timers.keys()]) { timers.delete(callback); callback() }
     },
     failCreation: (error: Error) => { creationError = error },
     delayCapture: (promise: Promise<void>) => { capture = async () => { await promise; return { isEmpty: () => true } } },
@@ -209,6 +227,7 @@ test('an unconsumed adoption timeout returns the tab to its source and closes th
   const h = harness()
   const { previewSessionId } = await h.begin()
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  h.documentReady()
   h.expireTimers()
   const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL)
   assert.equal(pending.tab.id, 81)
@@ -222,6 +241,7 @@ test('a slow destination that consumed its transfer survives the timeout and can
   const { previewSessionId } = await h.begin()
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
   const target = h.created[0]
+  h.documentReady()
   h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
   h.expireTimers()
   assert.equal(target.destroyed, false, 'a timer must not destroy already transferred native tabs')
@@ -232,6 +252,8 @@ test('a slow destination that consumed its transfer survives the timeout and can
   assert.equal(target.destroyed, false)
   assert.equal(h.source.destroyed, true)
   assert.equal(h.timers.size, 0)
+  assert.equal(target.webContents.eventNames().length, 0)
+  assert.equal(target.listenerCount('closed'), 0)
 })
 
 test('a late drag cancellation cannot close a destination that already claimed the transfer', async () => {
@@ -246,4 +268,120 @@ test('a late drag cancellation cannot close a destination that already claimed t
   h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
   assert.equal(target.visible, true)
   assert.equal(h.source.destroyed, true)
+})
+
+test('a cold group destination keeps its pending transfer until its shell document is ready', async () => {
+  const h = harness()
+  const { previewSessionId } = await h.begin()
+  const group = { id: 'project-group', nativeGroupId: 7, tabs: [{ webContentsId: 81 }, { webContentsId: 82 }] }
+  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, group, closeSourceWindow: true })
+  const target = h.created[0]
+  assert.equal(h.timers.size, 0)
+  target.webContents.emit('dom-ready') // Constructor's about:blank is not shell readiness.
+  h.advanceTime(30_000)
+  h.call(channels.TEAROUT_PREVIEW_CANCEL_CHANNEL, { previewSessionId })
+  assert.equal(h.timers.size, 0)
+  assert.equal(target.destroyed, false)
+  assert.equal(h.call(channels.TEAROUT_HAS_PENDING_CHANNEL, {}, target), true)
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
+
+  h.documentReady()
+  assert.equal(h.timers.size, 1)
+  h.advanceTime(4_999)
+  assert.equal(target.destroyed, false)
+  const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  assert.deepEqual(pending.group, group)
+  assert.equal(h.timers.size, 0)
+  h.advanceTime(30_000)
+  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
+  assert.equal(target.visible, true)
+  assert.equal(h.source.destroyed, true)
+  assert.equal(target.webContents.eventNames().length, 0)
+  assert.equal(target.listenerCount('closed'), 0)
+})
+
+for (const failure of ['main-frame load', 'renderer gone', 'window closed'] as const) {
+  test(`an unconsumed destination ${failure} returns the transfer without waiting for document readiness`, async () => {
+    const h = harness()
+    const { previewSessionId } = await h.begin()
+    h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+    const target = h.created[0]
+    if (failure === 'main-frame load') target.webContents.emit('did-fail-load', {}, -105, 'failed', target.url, true)
+    else if (failure === 'renderer gone') target.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    else target.close()
+    const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL)
+    assert.equal(pending.tab.id, 81)
+    assert.equal(pending.insertionIndex, Number.MAX_SAFE_INTEGER)
+    assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null, 'fallback is queued only once')
+    assert.equal(h.source.destroyed, false)
+    assert.equal(target.destroyed, true)
+    assert.equal(h.timers.size, 0)
+    assert.equal(target.webContents.eventNames().length, 0)
+    assert.equal(target.listenerCount('closed'), 0)
+    h.documentReady(target)
+    h.advanceTime(10_000)
+    assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
+  })
+}
+
+test('subframe failure or a superseded load does not cancel the destination shell', async () => {
+  const h = harness()
+  const { previewSessionId } = await h.begin()
+  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
+  const target = h.created[0]
+  target.webContents.emit('did-fail-load', {}, -105, 'failed', target.url, false)
+  target.webContents.emit('did-fail-load', {}, -3, 'aborted', target.url, true)
+  assert.equal(target.destroyed, false)
+  h.documentReady()
+  h.advanceTime(5_000)
+  assert.equal(target.destroyed, true, 'a ready but unconsumed shell still expires')
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL).tab.id, 81)
+  assert.equal(target.webContents.eventNames().length, 0)
+})
+
+test('a consumed transfer is not rolled back by a later host renderer failure', async () => {
+  const h = harness()
+  const { previewSessionId } = await h.begin()
+  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  const target = h.created[0]
+  h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  target.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+  assert.equal(target.destroyed, false)
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
+  assert.equal(target.webContents.eventNames().length, 0)
+  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
+  assert.equal(target.visible, true)
+  assert.equal(h.source.destroyed, true)
+})
+
+test('closing the source during destination loading releases its listeners and pending state', async () => {
+  const h = harness()
+  const { previewSessionId } = await h.begin()
+  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
+  const target = h.created[0]
+  h.source.close()
+  assert.equal(target.destroyed, true)
+  assert.equal(h.timers.size, 0)
+  assert.equal(target.webContents.eventNames().length, 0)
+  assert.equal(target.listenerCount('closed'), 0)
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target), null)
+})
+
+test('closing an existing destination before it claims a transfer returns it to the source', async () => {
+  const h = harness()
+  const target = h.addWindow()
+  h.call(channels.TEAROUT_TARGET_BAR_LAYOUT_CHANNEL, {
+    tabBarRect: { x: 1400, y: 100, width: 600, height: 40 },
+    slots: [{ rect: { x: 1400, y: 100, width: 200, height: 40 }, tabIds: [1] }],
+  }, target)
+  const { previewSessionId } = await h.begin()
+  h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL, { previewSessionId, pointer: { x: 1650, y: 120 } })
+  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  assert.equal(h.timers.size, 1, 'an existing shell is already ready')
+  target.close()
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL).tab.id, 81)
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
+  assert.equal(h.source.destroyed, false)
+  assert.equal(h.timers.size, 0)
+  assert.equal(target.webContents.eventNames().length, 0)
 })

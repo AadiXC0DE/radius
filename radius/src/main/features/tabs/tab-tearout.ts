@@ -151,11 +151,12 @@ type TearOutPreviewSession = {
   /** Existing window selected by a committed cross-window drop. */
   committedCrossWindow: { adoptingWindowId: number } | null
   /**
-   * Armed at commit: an unconsumed adoption is returned to the source if
-   * the destination fails to start. Once consumed, ownership may already
-   * have transferred, so only the destination ACK completes the handoff.
+   * Armed after the destination document is ready: an unconsumed adoption
+   * is returned to the source if bootstrap fails. Once consumed, ownership
+   * may already have transferred, so only the destination ACK completes it.
    */
   adoptAckTimeoutId?: ReturnType<typeof setTimeout>
+  stopWatchingAdoptionTarget?: () => void
 }
 
 type TabBarLayoutCacheEntry = {
@@ -176,7 +177,7 @@ const tabBarLayoutCache = new Map<number, TabBarLayoutCacheEntry>()
  *  hit-test, defending against missed window-move polls. */
 const TAB_BAR_LAYOUT_STALE_MS = 5_000
 
-/** Deadline for an unconsumed handoff to fall back to its source window. */
+/** Deadline after document readiness for an unconsumed handoff to fall back. */
 const TEAROUT_ADOPT_ACK_TIMEOUT_MS = 5_000
 
 /** Tracks which window currently holds an active cross-window hover for a
@@ -221,6 +222,7 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   }
 
   tearOutPreviewSessions.delete(previewSessionId)
+  session.stopWatchingAdoptionTarget?.()
   if (session.adoptAckTimeoutId !== undefined) {
     clearTimeout(session.adoptAckTimeoutId)
     session.adoptAckTimeoutId = undefined
@@ -253,18 +255,47 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   }
 }
 
+function returnUnconsumedAdoptionToSource(
+  previewSessionId: string,
+  session: TearOutPreviewSession,
+  adoptingWindowId: number,
+  reasonWindowId?: number,
+): boolean {
+  if (tearOutPreviewSessions.get(previewSessionId) !== session) return false
+  const pending = pendingAdoptions.get(adoptingWindowId)
+  // Once consumed, native ownership may already have transferred. Keep the
+  // destination and its eventual ACK instead of duplicating or closing tabs.
+  if (!pending || pending.previewSessionId !== previewSessionId) return false
+  pendingAdoptions.delete(adoptingWindowId)
+  session.closeSourceWindow = false
+  const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
+  cleanupPreviewSession(previewSessionId, reasonWindowId, 'cancel')
+  if (sourceWindow && !sourceWindow.isDestroyed()) {
+    queuePendingTabAdoption(sourceWindow, {
+      ...pending,
+      // The source clamps this to the end of its surviving native tab strip.
+      insertionIndex: Number.MAX_SAFE_INTEGER,
+    })
+  }
+  return true
+}
+
 export function cleanupTabTearOutState(windowId: number): void {
-  pendingAdoptions.delete(windowId)
   tabBarLayoutCache.delete(windowId)
 
   for (const [previewSessionId, session] of tearOutPreviewSessions) {
-    if (session.sourceWindowId === windowId || session.targetWindow?.id === windowId) {
+    if (session.targetWindow?.id === windowId || session.committedCrossWindow?.adoptingWindowId === windowId) {
+      if (!returnUnconsumedAdoptionToSource(previewSessionId, session, windowId, windowId)) {
+        cleanupPreviewSession(previewSessionId, windowId)
+      }
+    } else if (session.sourceWindowId === windowId) {
       cleanupPreviewSession(previewSessionId, windowId)
     } else if (session.crossWindowHover?.targetWindowId === windowId) {
       session.crossWindowHover = null
       sessionToHoveredTargetWindowId.delete(previewSessionId)
     }
   }
+  pendingAdoptions.delete(windowId)
 }
 
 export function registerTabTearOutHandlers(
@@ -375,46 +406,72 @@ export function registerTabTearOutHandlers(
   }
 
   /**
-   * Return an unconsumed handoff to the source (append at end) if the
-   * destination fails to start. Consumed transfers await their renderer ACK.
+   * A new destination must finish loading its document before the bootstrap
+   * deadline starts. Explicit load/crash/close failures still return an
+   * unconsumed transfer immediately; claimed transfers await their renderer ACK.
    */
-  function armAdoptAckFallback(
+  function watchAdoptionTarget(
     previewSessionId: string,
     session: TearOutPreviewSession,
-    adoptingWindowId: number,
+    adoptingWindow: BrowserWindow,
   ): void {
-    if (session.adoptAckTimeoutId !== undefined) {
-      clearTimeout(session.adoptAckTimeoutId)
-    }
-    session.adoptAckTimeoutId = setTimeout(() => {
-      session.adoptAckTimeoutId = undefined
-      if (tearOutPreviewSessions.get(previewSessionId) !== session) return
-      const pending = pendingAdoptions.get(adoptingWindowId) ?? null
-      // Once consumed, the renderer may already own the native tabs. A cold
-      // destination can still be applying that transfer when this timer fires;
-      // retain it and accept its eventual ACK instead of destroying its tabs.
-      if (!pending || pending.previewSessionId !== previewSessionId) return
-      pendingAdoptions.delete(adoptingWindowId)
-      const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
-      // Never close the source after a failed handoff, even if the dragged
-      // tab was its last one — the tab is about to come back.
-      session.closeSourceWindow = false
-      cleanupPreviewSession(previewSessionId, undefined, 'cancel')
-      if (
-        pending &&
-        pending.previewSessionId === previewSessionId &&
-        sourceWindow &&
-        !sourceWindow.isDestroyed()
-      ) {
-        // A defined insertionIndex keeps the source renderer's adopt path
-        // out of its "replace initial target tabs" branch; the
-        // renderer clamps it to the end of the strip.
-        queuePendingTabAdoption(sourceWindow, {
-          ...pending,
-          insertionIndex: Number.MAX_SAFE_INTEGER,
-        })
+    session.stopWatchingAdoptionTarget?.()
+    const adoptingWindowId = adoptingWindow.id
+    const targetContents = adoptingWindow.webContents
+    let stopped = false
+    const stopWatching = () => {
+      if (stopped) return
+      stopped = true
+      targetContents.removeListener('dom-ready', onDocumentReady)
+      targetContents.removeListener('did-fail-load', onLoadFailed)
+      targetContents.removeListener('render-process-gone', onTargetFailed)
+      adoptingWindow.removeListener('closed', onTargetClosed)
+      if (session.adoptAckTimeoutId !== undefined) {
+        clearTimeout(session.adoptAckTimeoutId)
+        session.adoptAckTimeoutId = undefined
       }
-    }, TEAROUT_ADOPT_ACK_TIMEOUT_MS)
+      if (session.stopWatchingAdoptionTarget === stopWatching) {
+        session.stopWatchingAdoptionTarget = undefined
+      }
+    }
+    const onTargetFailed = () => {
+      returnUnconsumedAdoptionToSource(previewSessionId, session, adoptingWindowId)
+    }
+    const onTargetClosed = () => {
+      returnUnconsumedAdoptionToSource(previewSessionId, session, adoptingWindowId, adoptingWindowId)
+    }
+    const onLoadFailed = (
+      _event: Electron.Event,
+      errorCode: number,
+      _errorDescription: string,
+      _validatedURL: string,
+      isMainFrame: boolean,
+    ) => {
+      // Subframe failures and superseded navigations do not fail the host.
+      if (isMainFrame && errorCode !== -3) onTargetFailed()
+    }
+    const onDocumentReady = () => {
+      if (stopped || targetContents.isDestroyed()) return
+      // The constructor's empty document is not the destination shell.
+      const url = targetContents.getURL()
+      if (!url || url === 'about:blank') return
+      targetContents.removeListener('dom-ready', onDocumentReady)
+      if (pendingAdoptions.get(adoptingWindowId)?.previewSessionId !== previewSessionId) return
+      session.adoptAckTimeoutId = setTimeout(() => {
+        session.adoptAckTimeoutId = undefined
+        onTargetFailed()
+      }, TEAROUT_ADOPT_ACK_TIMEOUT_MS)
+    }
+    session.stopWatchingAdoptionTarget = stopWatching
+    targetContents.on('did-fail-load', onLoadFailed)
+    targetContents.on('render-process-gone', onTargetFailed)
+    adoptingWindow.on('closed', onTargetClosed)
+    if (session.targetWindow === adoptingWindow) {
+      targetContents.on('dom-ready', onDocumentReady)
+    } else {
+      // A live drop target has already published its document's tab strip.
+      onDocumentReady()
+    }
   }
 
   function buildHoverTabSnapshot(
@@ -962,7 +1019,7 @@ export function registerTabTearOutHandlers(
             crossWindowHover.insertionIndex,
           ),
         })
-        armAdoptAckFallback(request.previewSessionId, session, adoptingWindow.id)
+        watchAdoptionTarget(request.previewSessionId, session, adoptingWindow)
         adoptingWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
           previewSessionId: request.previewSessionId,
         })
@@ -996,7 +1053,7 @@ export function registerTabTearOutHandlers(
             tabs: request.tabs,
             transferToken: request.transferToken,
           })
-          armAdoptAckFallback(request.previewSessionId, session, targetWindow.id)
+          watchAdoptionTarget(request.previewSessionId, session, targetWindow)
         },
       })
       targetWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
@@ -1056,6 +1113,7 @@ export function registerTabTearOutHandlers(
     const pending = pendingAdoptions.get(window.id) ?? null
     if (pending) {
       pendingAdoptions.delete(window.id)
+      tearOutPreviewSessions.get(pending.previewSessionId)?.stopWatchingAdoptionTarget?.()
     }
     return pending
   })
