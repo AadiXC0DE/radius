@@ -1183,6 +1183,7 @@ function liveRestoreClosedBehindSplitSmokeScript() {
       throw new Error(`failed to form expected split: ${JSON.stringify(split)}`)
     }
 
+    await bridge.focusTab(oldId)
     await bridge.closeTabs([oldId])
     await sleep(250)
     const afterClose = ns.getCurrentWindowSnapshot()
@@ -1191,12 +1192,22 @@ function liveRestoreClosedBehindSplitSmokeScript() {
     }
 
     await bridge.runShortcut('tabs.reopen-closed')
-    let afterRestore = ns.getCurrentWindowSnapshot()
     const restoreDeadline = Date.now() + 15_000
-    while (!afterRestore.ids.includes(oldId) && Date.now() < restoreDeadline) {
+    while (!document.querySelector(`[data-tab-id="${oldId}"]`) && Date.now() < restoreDeadline) {
       await sleep(50)
-      afterRestore = ns.getCurrentWindowSnapshot()
     }
+
+    const restoredHandle = ns.fromId(oldId, { hydrate: false })
+    const targetUrl = 'data:text/html,<title>Radius restored navigation</title><body>restored</body>'
+    const navigationEvents = []
+    restoredHandle.addEventListener('did-navigate', () => navigationEvents.push(restoredHandle.url))
+    restoredHandle.loadURL(targetUrl)
+    const navigationDeadline = Date.now() + 5_000
+    while ((restoredHandle.url !== targetUrl || !navigationEvents.includes(targetUrl)) && Date.now() < navigationDeadline) {
+      await sleep(25)
+    }
+    const observedUrl = restoredHandle.url
+    const afterRestore = ns.getCurrentWindowSnapshot()
 
     return {
       oldId,
@@ -1208,6 +1219,10 @@ function liveRestoreClosedBehindSplitSmokeScript() {
       afterRestoreIds: afterRestore.ids,
       afterRestoreValidation: afterRestore.validation,
       restoredSameId: afterRestore.ids.includes(oldId),
+      splitSurvived: afterRestore.layout.slots.some((slot) => slot.root.kind === 'split'),
+      restoredUrl: observedUrl,
+      targetUrl,
+      navigationEvents,
     }
   }})(${JSON.stringify({ oldUrl, leftUrl, rightUrl })})`
 }
@@ -2925,6 +2940,9 @@ if (process.platform !== 'darwin') {
       assert.equal(result.afterCloseValidation.valid, true)
       assert.equal(result.restoredSameId, true)
       assert.equal(result.afterRestoreValidation.valid, true)
+      assert.equal(result.splitSurvived, true)
+      assert.equal(result.restoredUrl, result.targetUrl)
+      assert.ok(result.navigationEvents.includes(result.targetUrl))
     } catch (error) {
       const output = app.output()
       error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`

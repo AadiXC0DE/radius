@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const tabsContextSource = readFileSync(
   new URL('../../src/renderer/features/tabs/context/tabs-context.tsx', import.meta.url),
@@ -127,15 +128,15 @@ const benchmarkSource = readFileSync(
   'utf8',
 )
 const electronContentViewElementSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
+  resolveElectronSourcePath('electron/lib/renderer/content-view/content-view-element.ts'),
   'utf8',
 )
 const webContentsHolderSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
+  resolveElectronSourcePath('electron/shell/browser/api/electron_api_web_contents_holder.cc'),
   'utf8',
 )
 const viewportSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_viewport.cc', import.meta.url),
+  resolveElectronSourcePath('electron/shell/browser/api/electron_api_viewport.cc'),
   'utf8',
 )
 
@@ -257,8 +258,9 @@ test('native new-tab shortcut paints from the compact ACK and converges through 
     /if \(!adoptedNewTabAppend\) \{[\s\S]{0,400}reconcileNativeWindowHandles\(/,
   )
   assert.doesNotMatch(contentviewRuntimeSource, /nativeWindowChanged\.fastNewTabAppend/)
-  assert.match(contentviewRuntimeSource, /scheduleBlankTabAddressBarFocus\(activeTabId, \{ traceId: 'native-tab-create-ack' \}\)/)
-  assert.match(contentviewRuntimeSource, /blankNewtabFocusTabIdRef\.current = activeTabId/)
+  assert.match(contentviewRuntimeSource, /scheduleAcceptedNewTabAddressBarFocus\(\s*activeTabId,\s*ack\.cause\.operationId,\s*'native-tab-create-ack',\s*\)/)
+  assert.match(contentviewRuntimeSource, /acceptNewTabFocusOperation\(\s*handledNewTabFocusOperationIdsRef\.current,\s*operationId,/)
+  assert.match(contentviewRuntimeSource, /blankNewtabFocusTabIdRef\.current = targetTabId\s*scheduleBlankTabAddressBarFocus\(targetTabId, \{ traceId \}\)/)
   assert.match(globalsSource, /activeWebContentsId\?: number/)
   assert.match(contentviewRuntimeSource, /nativeWindowSnapshot\.alreadyFoldedSkipped/)
   assert.match(contentviewRuntimeSource, /foldedNativeSnapshotRevisionRef/)
@@ -266,11 +268,11 @@ test('native new-tab shortcut paints from the compact ACK and converges through 
   assert.doesNotMatch(contentviewRuntimeSource, /orderedNumberListsEqual\(snapshot\.ids, acceptedIds\)/)
   assert.match(contentviewRuntimeSource, /requestAddressBarFocus/)
   const forkWebContentsSource = readFileSync(
-    new URL('../../../electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts', import.meta.url),
+    resolveElectronSourcePath('electron/lib/renderer/web-contents/web-contents.ts'),
     'utf8',
   )
   const forkHolderSource = readFileSync(
-    new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
+    resolveElectronSourcePath('electron/shell/browser/api/electron_api_web_contents_holder.cc'),
     'utf8',
   )
   assert.doesNotMatch(forkWebContentsSource, /shouldSuppressCurrentWindowSnapshotForCause/)
@@ -585,7 +587,8 @@ test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.match(tabsContextSource, /getWebContentsById: runtime\.getWebContentsById/)
   assert.match(tabsSidebarSource, /useTabsBar\(\)/)
   assert.doesNotMatch(tabsSidebarSource, /useTabs\(\)/)
-  assert.match(tabsSidebarSource, /export const TabsSidebar = memo\(TabsSidebarComponent\)/)
+  assert.match(tabsSidebarSource, /const MemoizedTabsSidebar = memo\(TabsSidebarComponent\)/)
+  assert.match(tabsSidebarSource, /<MemoizedTabsSidebar onEnterFocusMode=\{onEnterFocusMode\}/)
   assert.match(tabsContextSource, /createWorktreeFromProjectSection: \(\.\.\.args\) => currentActions\(\)\.createWorktreeFromProjectSection/)
   assert.match(tabsContextSource, /const tabsBarState = useMemo[\s\S]*projectsById,[\s\S]*tabSwitcherHighlightedTabId/)
   assert.match(tabsContextSource, /\.\.\.tabsBarState,[\s\S]*\.\.\.tabsBarActions/)
@@ -734,7 +737,7 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.match(appSource, /useChatPanelSurfaceState\(\)/)
   assert.match(browserShellFrameSessionSource, /useChatPanelSurfaceState\(\)/)
   assert.doesNotMatch(browserShellFrameSessionSource, /useChatPanel\(\)/)
-  assert.match(appSource, /const handleToggleSidebar = useCallback\(\(\) =>/)
+  assert.match(appSource, /const handleToggleSidebar = useCallback\(\(source: 'button' \| 'shortcut' = 'button'\) =>/)
   assert.match(appSource, /onToggleSidebar=\{handleToggleSidebar\}/)
   assert.match(browserFrameSource, /const BrowserFrame = React\.memo\(function BrowserFrame/)
   assert.match(browserShellFrameShellSource, /export const BrowserShellFrameShell = React\.memo\(function BrowserShellFrameShell/)
@@ -748,7 +751,7 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.match(browserCellActionsSource, /latestActionStateRef\.current\.tabId/)
   assert.doesNotMatch(browserCellActionsSource, /const cellOpts = React\.useMemo/)
   assert.match(browserSplitCellSource, /latestLeafIdRef/)
-  assert.match(browserSplitCellSource, /focusCellRef\.current\(latestLeafIdRef\.current\)/)
+  assert.match(browserSplitCellSource, /focusCellRef\.current\(latestLeafIdRef\.current, \{/)
   assert.match(browserSplitCellSource, /closeCellRef\.current\(latestLeafIdRef\.current\)/)
   assert.match(browserSplitCellSource, /\[bindFrameContentView, leaf\.id\]/)
   assert.match(browserCellTopBarSource, /const MemoizedBrowserTopBar = React\.memo\(BrowserTopBar\)/)

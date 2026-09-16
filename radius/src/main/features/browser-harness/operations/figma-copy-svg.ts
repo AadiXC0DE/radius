@@ -1,9 +1,10 @@
-import { clipboard } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+
+import { electronClipboard } from '@main/lib/electron-clipboard'
 
 import { browserSessions } from '../session/index.ts'
 
@@ -291,7 +292,14 @@ export async function figmaCopySvg(
   // other (a false positive), and writing after the click could clobber a copy
   // that already landed (a false negative). Sentinel-first, single click, then poll.
   const sentinel = `__figma_copy_svg_sentinel_${Date.now()}__`
-  clipboard.write({ text: sentinel, html: sentinel })
+  await electronClipboard.write([
+    {
+      entries: [
+        { mimeType: 'text/plain', text: sentinel },
+        { mimeType: 'text/html', text: sentinel },
+      ],
+    },
+  ])
 
   const copySvg = await walkStep(() => fireMenuItem('Copy as', 'hover', { preferRight: true }), 'Copy as SVG', 'click', { preferRight: true })
   if (copySvg.disabled) throw new Error('Figma "Copy as SVG" is disabled for the current selection.')
@@ -300,8 +308,10 @@ export async function figmaCopySvg(
   let svg = ''
   for (let attempt = 0; attempt < 25; attempt += 1) {
     await sleep(200)
-    const text = clipboard.readText()
-    const html = clipboard.readHTML()
+    const items = await electronClipboard.read()
+    const entries = items.flatMap((item) => item.entries)
+    const text = entries.find((entry) => entry.mimeType === 'text/plain')?.text ?? ''
+    const html = entries.find((entry) => entry.mimeType === 'text/html')?.text ?? ''
     const source = text.includes('<svg') ? text : html.includes('<svg') ? html : ''
     if (source) {
       const match = source.match(/<svg[\s\S]*?<\/svg>/i)

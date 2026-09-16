@@ -1,6 +1,6 @@
 // Browser-shell native module: Radius-styled macOS chooser dialogs.
 //
-// Presents USB/HID/Serial/Bluetooth/client-certificate chooser prompts as a
+// Presents TLS client-certificate chooser prompts as a
 // small AppKit card above Electron's native contentview surface. The card is
 // inserted into the host NSWindow content view, not rendered in React, so it
 // stays above active web content.
@@ -83,52 +83,12 @@ NSString* DisplayHost(NSString* origin) {
   return origin;
 }
 
-NSString* TitleForKind(NSString* kind, NSString* origin) {
-  NSString* host = DisplayHost(origin);
-  if ([kind isEqualToString:@"bluetooth-device"]) {
-    return [NSString stringWithFormat:@"%@ wants to pair", host];
-  }
-  if ([kind isEqualToString:@"serial-port"]) {
-    return [NSString stringWithFormat:@"%@ wants to connect to a serial port",
-      host];
-  }
-  if ([kind isEqualToString:@"hid-device"]) {
-    return [NSString stringWithFormat:@"%@ wants to connect to a HID device",
-      host];
-  }
-  if ([kind isEqualToString:@"client-certificate"]) {
-    return [NSString stringWithFormat:@"%@ wants to use a certificate", host];
-  }
-  return [NSString stringWithFormat:@"%@ wants to connect", host];
-}
-
-NSString* PrimaryLabelForKind(NSString* kind) {
-  if ([kind isEqualToString:@"bluetooth-device"]) return @"Pair";
-  if ([kind isEqualToString:@"client-certificate"]) return @"Select";
-  return @"Connect";
-}
-
-NSString* HexId(NSDictionary* item, NSString* key) {
-  id value = item[key];
-  if (![value respondsToSelector:@selector(integerValue)]) return @"0000";
-  return [NSString stringWithFormat:@"%04lx", (long)[value integerValue] & 0xffff];
-}
-
-NSString* LabelForDevice(NSDictionary* item) {
-  NSString* name = StringFromDictionary(item, @"name");
-  if (name.length == 0) {
-    name = StringFromDictionary(item, @"deviceName");
-  }
-  if (name.length > 0) return name;
-
-  NSString* vendor = HexId(item, @"vendorId");
-  NSString* product = HexId(item, @"productId");
-  if (![vendor isEqualToString:@"0000"] || ![product isEqualToString:@"0000"]) {
-    return [NSString stringWithFormat:@"Unknown Device (%@:%@)", vendor, product];
-  }
-
-  NSString* deviceId = StringFromDictionary(item, @"deviceId");
-  return deviceId.length > 0 ? deviceId : @"Unknown Device";
+// Only the TLS client certificate chooser is rendered here. USB / HID /
+// Serial / Bluetooth device requests inside a ContentView open Chromium's
+// native device chooser dialog in the Electron fork and never reach Radius.
+NSString* TitleForOrigin(NSString* origin) {
+  return [NSString stringWithFormat:@"%@ wants to use a certificate",
+    DisplayHost(origin)];
 }
 
 NSString* LabelForCertificate(NSDictionary* item, NSInteger row) {
@@ -207,10 +167,7 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
 @property(nonatomic, strong) NSView* cardView;
 @property(nonatomic, strong) NSTableView* tableView;
 @property(nonatomic, strong) BSChooserButton* primaryButton;
-@property(nonatomic, strong) NSTextField* statusLabel;
-@property(nonatomic, strong) NSProgressIndicator* progressIndicator;
 @property(nonatomic, assign) BOOL resolved;
-@property(nonatomic, assign) BOOL isCertificate;
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, strong) NSButton* cancelButton;
 @property(nonatomic, strong) id keyMonitor;
@@ -221,7 +178,6 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
                           origin:(NSString*)origin
                             tsfn:(napi_threadsafe_function)tsfn;
 - (void)showInSourceView:(NSView*)sourceView payload:(NSDictionary*)payload;
-- (void)updateWithPayload:(NSDictionary*)payload;
 - (void)settleWithJson:(NSString*)json;
 - (void)cancel;
 @end
@@ -308,7 +264,6 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   self.kind = kind ?: @"";
   self.origin = origin ?: @"";
   self.items = @[];
-  self.isCertificate = [self.kind isEqualToString:@"client-certificate"];
   self.tsfn = tsfn;
   return self;
 }
@@ -321,19 +276,18 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   viewForTableColumn:(NSTableColumn*)tableColumn
                  row:(NSInteger)row {
   NSTextField* label =
-    [tableView makeViewWithIdentifier:@"device-cell"
+    [tableView makeViewWithIdentifier:@"certificate-cell"
                                 owner:self];
   if (!label) {
     label = [NSTextField labelWithString:@""];
-    label.identifier = @"device-cell";
+    label.identifier = @"certificate-cell";
     label.font = RadiusDialogStyle::bodyFont();
     label.textColor = RadiusDialogStyle::title(self.dark);
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     label.maximumNumberOfLines = 1;
   }
   NSDictionary* item = self.items[(NSUInteger)row];
-  label.stringValue = self.isCertificate ? LabelForCertificate(item, row)
-                                         : LabelForDevice(item);
+  label.stringValue = LabelForCertificate(item, row);
   label.toolTip = label.stringValue;
   return label;
 }
@@ -375,7 +329,7 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   self.dark = [[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
   const CGFloat padding = RadiusDialogStyle::padding;
   const CGFloat contentWidth = RadiusDialogStyle::width - padding * 2;
-  NSString* titleText = TitleForKind(self.kind, self.origin);
+  NSString* titleText = TitleForOrigin(self.origin);
   const CGFloat titleHeight = MIN(60.0, MAX(20.0, ceil([titleText boundingRectWithSize:NSMakeSize(contentWidth, CGFLOAT_MAX)
                                                                                options:NSStringDrawingUsesLineFragmentOrigin
                                                                             attributes:@{NSFontAttributeName : RadiusDialogStyle::titleFont()}]
@@ -434,7 +388,7 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   self.tableView.usesAlternatingRowBackgroundColors = NO;
   self.tableView.intercellSpacing = NSMakeSize(0, 0);
   NSTableColumn* column =
-    [[NSTableColumn alloc] initWithIdentifier:@"device"];
+    [[NSTableColumn alloc] initWithIdentifier:@"certificate"];
   column.width = contentWidth;
   [self.tableView addTableColumn:column];
   scrollView.documentView = self.tableView;
@@ -448,19 +402,6 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   }
   helpIcon.contentTintColor = RadiusDialogStyle::detail(self.dark);
   [card addSubview:helpIcon];
-
-  self.progressIndicator =
-    [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(padding + 24, statusY + 3, 14, 14)];
-  self.progressIndicator.style = NSProgressIndicatorStyleSpinning;
-  self.progressIndicator.controlSize = NSControlSizeSmall;
-  self.progressIndicator.displayedWhenStopped = NO;
-  [card addSubview:self.progressIndicator];
-
-  self.statusLabel = [NSTextField labelWithString:@""];
-  self.statusLabel.font = RadiusDialogStyle::bodyFont();
-  self.statusLabel.textColor = RadiusDialogStyle::detail(self.dark);
-  self.statusLabel.frame = NSMakeRect(padding + 46, statusY, contentWidth - 46, 20);
-  [card addSubview:self.statusLabel];
 
   BSChooserButton* cancel =
     [[BSChooserButton alloc] initWithFrame:NSMakeRect(RadiusDialogStyle::width - padding - 232, actionY, 110, buttonHeight)];
@@ -476,13 +417,15 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   self.primaryButton =
     [[BSChooserButton alloc] initWithFrame:NSMakeRect(RadiusDialogStyle::width - padding - 110, actionY, 110, buttonHeight)];
   self.primaryButton.dark = self.dark;
-  self.primaryButton.labelText = PrimaryLabelForKind(self.kind);
+  self.primaryButton.labelText = @"Select";
   self.primaryButton.chooserPrimary = YES;
   self.primaryButton.target = self;
   self.primaryButton.action = @selector(primaryClicked:);
   [card addSubview:self.primaryButton];
 
-  [self updateWithPayload:payload];
+  self.items = DictionaryArrayFromPayload(payload, @"certificates") ?: @[];
+  [self.tableView reloadData];
+  [self refreshPrimaryEnabled];
   [self layoutCard];
   [self.containerView addSubview:self.overlayView positioned:NSWindowAbove relativeTo:nil];
   [window makeFirstResponder:self.overlayView];
@@ -514,40 +457,6 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
                                                             }
                                                             return event;
                                                           }];
-}
-
-- (void)updateWithPayload:(NSDictionary*)payload {
-  NSArray<NSDictionary*>* nextItems = self.isCertificate
-                                        ? DictionaryArrayFromPayload(payload, @"certificates")
-                                        : DictionaryArrayFromPayload(payload, @"devices");
-  NSString* selectedId = nil;
-  NSInteger selectedRow = self.tableView.selectedRow;
-  if (!self.isCertificate && selectedRow >= 0 &&
-      selectedRow < (NSInteger)self.items.count) {
-    selectedId = StringFromDictionary(self.items[(NSUInteger)selectedRow],
-      @"deviceId");
-  }
-  self.items = nextItems ?: @[];
-  [self.tableView reloadData];
-  if (selectedId.length > 0) {
-    NSUInteger row = [self.items indexOfObjectPassingTest:^BOOL(
-      NSDictionary* item, NSUInteger idx, BOOL* stop) {
-      return [StringFromDictionary(item, @"deviceId") isEqualToString:selectedId];
-    }];
-    if (row != NSNotFound) {
-      [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row]
-                  byExtendingSelection:NO];
-    }
-  }
-
-  if ([self.kind isEqualToString:@"bluetooth-device"]) {
-    self.statusLabel.stringValue = @"Scanning...";
-    [self.progressIndicator startAnimation:nil];
-  } else {
-    self.statusLabel.stringValue = self.items.count ? @"" : @"No devices available";
-    [self.progressIndicator stopAnimation:nil];
-  }
-  [self refreshPrimaryEnabled];
 }
 
 - (void)settleWithJson:(NSString*)json {
@@ -587,25 +496,12 @@ NSMutableDictionary<NSString*, BSChooserDialogSession*>* ChooserSessions();
   NSInteger row = self.tableView.selectedRow;
   if (row < 0 || row >= (NSInteger)self.items.count) return;
   NSDictionary* item = self.items[(NSUInteger)row];
-  if (self.isCertificate) {
-    NSInteger certIndex = [item[@"certIndex"] respondsToSelector:@selector(integerValue)]
-                            ? [item[@"certIndex"] integerValue]
-                            : row;
-    [self settleWithJson:JsonString(@{
-      @"action" : @"select-certificate",
-      @"certIndex" : @(certIndex),
-    })];
-    return;
-  }
-
-  NSString* deviceId = StringFromDictionary(item, @"deviceId");
-  if (deviceId.length == 0) {
-    [self cancel];
-    return;
-  }
+  NSInteger certIndex = [item[@"certIndex"] respondsToSelector:@selector(integerValue)]
+                          ? [item[@"certIndex"] integerValue]
+                          : row;
   [self settleWithJson:JsonString(@{
-    @"action" : @"select-device",
-    @"deviceId" : deviceId,
+    @"action" : @"select-certificate",
+    @"certIndex" : @(certIndex),
   })];
 }
 
@@ -666,19 +562,6 @@ bool ShowChooserImpl(NSString* promptId,
   return true;
 }
 
-bool UpdateChooserImpl(NSString* promptId, NSDictionary* payload) {
-  BSChooserDialogSession* session = ChooserSessions()[promptId];
-  if (!session || !payload) {
-    NSLog(@"[permission-site-trace][radius.native.chooser-dialog] update missed promptId=%@ hasPayload=%d",
-      promptId, payload != nil);
-    return false;
-  }
-  [session updateWithPayload:payload];
-  NSLog(@"[permission-site-trace][radius.native.chooser-dialog] update promptId=%@ kind=%@ count=%lu",
-    promptId, session.kind, (unsigned long)session.items.count);
-  return true;
-}
-
 bool HideChooserImpl(NSString* promptId) {
   BSChooserDialogSession* session = ChooserSessions()[promptId];
   if (!session) {
@@ -732,29 +615,6 @@ napi_value ShowChooserDialog(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
-napi_value UpdateChooserDialog(napi_env env, napi_callback_info info) {
-  size_t argc = 2;
-  napi_value args[2];
-  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-  if (argc < 2) return CreateBoolean(env, false);
-
-  NSString* promptId = GetStringArgument(env, args[0]);
-  NSDictionary* payload = ParseJsonPayload(GetStringArgument(env, args[1]));
-  __block bool result = false;
-  if ([NSThread isMainThread]) {
-    @autoreleasepool {
-      result = UpdateChooserImpl(promptId, payload);
-    }
-  } else {
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      @autoreleasepool {
-        result = UpdateChooserImpl(promptId, payload);
-      }
-    });
-  }
-  return CreateBoolean(env, result);
-}
-
 napi_value HideChooserDialog(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
@@ -780,8 +640,6 @@ napi_value HideChooserDialog(napi_env env, napi_callback_info info) {
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
     {"showChooserDialog", nullptr, ShowChooserDialog, nullptr, nullptr,
-      nullptr, napi_default, nullptr},
-    {"updateChooserDialog", nullptr, UpdateChooserDialog, nullptr, nullptr,
       nullptr, napi_default, nullptr},
     {"hideChooserDialog", nullptr, HideChooserDialog, nullptr, nullptr,
       nullptr, napi_default, nullptr},

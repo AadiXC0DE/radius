@@ -155,7 +155,12 @@ test('private browsing windows preload Radius core before creating the first tab
   )
   assert.ok(
     privateWindowSource.indexOf('await loadRadiusCoreExtensionForProfile(profile)') <
-      privateWindowSource.indexOf('const window = createBrowserWindow({'),
+      privateWindowSource.indexOf('const window = createPrivateBrowsingWindowForProfile(profile, request)'),
     'Radius core must load into the private partition before the private window creates its first tab',
   )
+  const createPrivateWindowSource = mainSource.slice(
+    mainSource.indexOf('function createPrivateBrowsingWindowForProfile('),
+    mainSource.indexOf('async function openPrivateBrowsingWindow'),
+  )
+  assert.match(createPrivateWindowSource, /const window = createBrowserWindow\(\{/)
 })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const radiusRoot = resolve(import.meta.dirname, '../..')
 
@@ -10,7 +11,9 @@ function readRadiusSource(relativePath: string): string {
 }
 
 function readRepoSource(relativePath: string): string {
-  return readFileSync(resolve(radiusRoot, '..', relativePath), 'utf8')
+  return readFileSync(relativePath.startsWith('electron-dev/src/')
+    ? resolveElectronSourcePath(relativePath.slice('electron-dev/src/'.length))
+    : resolve(radiusRoot, '..', relativePath), 'utf8')
 }
 
 test('electron fork new-window events surface Chromium window features', () => {

@@ -150,7 +150,6 @@ async function presentPreview(
     const count = empty ? 0 : stress ? 24 : 3
     const chooser: BrowserShellChooserDialogRequest = {
       promptId, kind, origin: ORIGIN, host: 'dialog-playground.example.invalid', port: 443,
-      devices: Array.from({ length: count }, (_, index) => ({ deviceId: `fake-device-${index}`, name: copy(`Preview device ${index + 1}`), vendorId: 0x1234, productId: index })),
       certificates: Array.from({ length: count }, (_, index) => ({ certIndex: index, subject: copy(`Preview certificate ${index + 1}`), issuer: 'Playground (not a real CA)', validNotBefore: '2026-01-01', validNotAfter: '2027-01-01', serialNumber: `fake-${index}`, fingerprintSha256: 'preview-only' })),
     }
     if (bridge.isAvailable()) {

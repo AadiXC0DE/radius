@@ -27,6 +27,7 @@ import { buildProfilePartition } from '@main/features/profiles/registry/partitio
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerFilePreviewProtocolForProfile } from '@main/features/files/file-preview-protocol'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
+import { registerWebAuthnAccountSelectionForSession } from '@main/features/profiles/session/webauthn-accounts'
 import { loadRadiusCoreExtensionForProfile } from '@main/features/radius-core-surfaces/loader'
 import { registerRadiusWebUiResourceBundlesForProfile } from '@main/features/radius-webui-resource-bundles/loader'
 import { writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
@@ -268,6 +269,7 @@ function enableChromeInternalPages(
   browserSession.setChromeSettingsEnabled?.(true)
   browserSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(browserSession)
+  registerWebAuthnAccountSelectionForSession(browserSession)
   registerDownloadsForSession(browserSession, profileOrPartition)
   return browserSession.getBrowserProfile?.() ?? {}
 }

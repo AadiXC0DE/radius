@@ -18,7 +18,12 @@ test('contentview HTML fullscreen is reflected from holder events only', () => {
   assert.match(tabManagerSource, /wc\.addEventListener\('enter-html-full-screen', onEnterHtmlFullScreen\)/)
   assert.match(tabManagerSource, /wc\.addEventListener\('leave-html-full-screen', onLeaveHtmlFullScreen\)/)
   assert.match(tabManagerSource, /requestContentViewHtmlFullscreenSync\(\{\s*webContentsId: wc\.id,/s)
-  assert.match(tabManagerSource, /const onDestroyed = \(\) => \{\s*requestContentViewHtmlFullscreen\(false\)/s)
+  const destroyedStart = tabManagerSource.indexOf('const onDestroyed = () => {')
+  const nextHandler = tabManagerSource.indexOf('\n    const on', destroyedStart + 10)
+  assert.ok(destroyedStart >= 0 && nextHandler > destroyedStart)
+  const destroyedHandler = tabManagerSource.slice(destroyedStart, nextHandler)
+  assert.match(destroyedHandler, /requestContentViewHtmlFullscreen\(false\)/)
+  assert.match(destroyedHandler, /replacement && replacement !== wc && !replacement\.isDestroyed/)
   assert.match(fullscreenEventsSource, /dispatchContentViewHtmlFullscreenChange\(detail\)/)
 
   assert.doesNotMatch(preloadSource, /WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL/)

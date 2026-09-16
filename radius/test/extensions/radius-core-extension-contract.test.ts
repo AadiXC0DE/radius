@@ -921,7 +921,7 @@ test('Radius Core surface host API bridge waits for extension contentview readin
   assert.match(chatCommandBridgeSource, /setRadiusCoreSurfaceChatConversationScope\(wc, chatId\)/)
   assert.match(chatCommandBridgeSource, /settingsPreferencesStore\.subscribe/)
   assert.match(chatCommandBridgeSource, /settingsPreferencesRuntimeSignature/)
-  assert.match(chatCommandBridgeSource, /runChatReadyForUrl\(getTab\(\)\?\.url\)/)
+  assert.match(chatCommandBridgeSource, /runChatReadyForUrl\(getTab\(\)\?\.url, false\)/)
   assert.doesNotMatch(chatInternalPageBridgeSource, /chatBridgeRef/)
   assert.doesNotMatch(chatInternalPageBridgeSource, /host\.defaultInferenceProvider/)
 })

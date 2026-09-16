@@ -2,12 +2,13 @@ import {
   BrowserWindow,
   Menu,
   app,
-  clipboard,
   shell,
   type ContextMenuParams,
   type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron'
+
+import { electronClipboard } from './electron-clipboard.ts'
 
 /**
  * Show a native text context menu (Cut/Copy/Paste/Select All, plus link and
@@ -78,7 +79,7 @@ function appendLinkItems(
     {
       label: 'Copy Link',
       click: () => {
-        clipboard.writeText(linkURL)
+        void electronClipboard.writeText(linkURL).catch(() => undefined)
       },
     },
     { type: 'separator' },
@@ -109,7 +110,7 @@ function appendImageItems(
     items.push({
       label: 'Copy Image Address',
       click: () => {
-        clipboard.writeText(srcURL)
+        void electronClipboard.writeText(srcURL).catch(() => undefined)
       },
     })
   }

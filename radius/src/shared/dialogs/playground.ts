@@ -30,10 +30,6 @@ export const PLAYGROUND_SECURITY_KINDS = {
 } satisfies Record<BrowserShellSecurityInterstitialKind, string>
 
 export const PLAYGROUND_CHOOSER_KINDS = {
-  'usb-device': 'USB device',
-  'hid-device': 'HID device',
-  'serial-port': 'Serial port',
-  'bluetooth-device': 'Bluetooth device',
   'client-certificate': 'Client certificate',
 } satisfies Record<BrowserShellChooserKind, string>
 

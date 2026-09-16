@@ -413,7 +413,13 @@ test('TabManager ignores malformed popup events without a URL', () => {
   assert.equal(manager.size(), 1)
 })
 
-test('TabManager confirms and opens PWA app-window handoff prompts', async () => {
+test('TabManager confirms and opens PWA app-window handoff prompts', async (t) => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { querySelectorAll: () => [] } })
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
   const { pwaRequests } = installFakeWebContentsNamespace()
   const manager = new TabManager({ defaultUrl: 'about:blank' })
   const source = manager.open('https://source.example/')
