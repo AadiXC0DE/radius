@@ -712,7 +712,22 @@ function subscribeDocumentVisible(onStoreChange: () => void): () => void {
 }
 
 function useDocumentVisible(): boolean {
-  return React.useSyncExternalStore(subscribeDocumentVisible, getDocumentVisible, () => true)
+  const [visible, setVisible] = React.useState(getDocumentVisible)
+  React.useEffect(() => {
+    // The flip is applied inside a transition on purpose. A synchronous store
+    // update here would re-render the whole page inside the visibilitychange
+    // dispatch, ahead of the renderer's first frame after a tab return. The
+    // transcript DOM is already current (hidden text settles as it arrives),
+    // so nothing visible depends on this flag landing in that first frame;
+    // letting React yield keeps the first paint on the earliest vsync.
+    const update = () => {
+      const next = getDocumentVisible()
+      React.startTransition(() => setVisible(next))
+    }
+    update()
+    return subscribeDocumentVisible(update)
+  }, [])
+  return visible
 }
 
 function isChatPageForegroundForTranscript(
