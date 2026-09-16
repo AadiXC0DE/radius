@@ -14,7 +14,11 @@ test('modern chat page declares surface-owned hydration and does not read snapsh
 test('visible chat pages start viewport hydration before host visibility replay', async () => {
   const pageSource = await readFile(pagePath, 'utf8')
   assert.match(pageSource, /const documentVisible = useDocumentVisible\(\)/)
-  assert.match(pageSource, /if \(!visibilityState\) return documentVisible/)
+  // The document's own visibility is an immediate foreground signal, both
+  // before the host replays its payload and on every later tab return, so
+  // transcript work never waits on the shell's post-activation effect.
+  assert.match(pageSource, /if \(documentVisible\) return true/)
+  assert.match(pageSource, /if \(!visibilityState\) return false/)
   assert.match(
     pageSource,
     /isChatPageForegroundForTranscript\(\s*hostVisibilityState,\s*documentVisible,?\s*\)/,

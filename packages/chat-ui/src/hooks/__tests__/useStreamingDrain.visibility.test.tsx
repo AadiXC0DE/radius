@@ -81,14 +81,18 @@ describe('hidden text settlement and foreground streaming', () => {
     await act(async () => root.render(<StreamingProbe text={head} />))
     await act(async () => vi.advanceTimersByTime(300))
     await act(async () => setVisibility('hidden'))
-    await act(async () => root.render(<StreamingProbe text={restoredText} />))
-    expect(container.textContent).toBe(head)
     finishToken.mockClear()
+    // Hidden text settles in the commit that delivers it and its token fades
+    // are finished right away, so the hidden DOM is what the first frame after
+    // return will show.
+    await act(async () => root.render(<StreamingProbe text={restoredText} />))
+    expect(container.textContent).toBe(restoredText)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+    expect(finishToken).toHaveBeenCalled()
 
     await act(async () => setVisibility('visible'))
     expect(container.textContent).toBe(restoredText)
     expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
-    expect(finishToken).toHaveBeenCalled()
 
     for (let frame = 0; frame < 16; frame++) await advanceFrame()
     finishToken.mockClear()

@@ -719,11 +719,15 @@ function isChatPageForegroundForTranscript(
   visibilityState: ChatPageVisibilityStatePayload | null,
   documentVisible: boolean,
 ): boolean {
-  // A restored or freshly reloaded ContentView can become paint-visible before
-  // the host replays its visibility payload. Treat the document's own lifecycle
-  // signal as the temporary authority so viewport hydration starts on the first
-  // frame instead of leaving a visible chat permanently on coarse skeletons.
-  if (!visibilityState) return documentVisible
+  // The document's own lifecycle signal is the renderer's truth about whether
+  // it can paint: it flips the moment Chromium shows or hides this widget. The
+  // host payload only arrives after the shell's activation commit, so it can
+  // trail the first frames after a tab return by tens of milliseconds. Treat
+  // either signal as foreground so transcript work never waits on the shell.
+  // (A restored or freshly reloaded ContentView can also become paint-visible
+  // before the host replays its payload; the same rule covers that.)
+  if (documentVisible) return true
+  if (!visibilityState) return false
 
   // `pageVisible` is native/compositor state and can lag a tab activation while
   // the ContentView rebinds. Treat the active chat tab as foreground for
