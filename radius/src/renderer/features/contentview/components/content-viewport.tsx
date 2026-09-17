@@ -108,8 +108,20 @@ function shouldLogContentViewportDebug(): boolean {
   }
 }
 
+// Only measure when the verbose log is actually on. These rects are built
+// eagerly as log-call arguments, so without this guard every bind/unbind/focus
+// event on a tab switch paid a forced style+layout of the shell (~5 ms per
+// switch in a CPU profile) to describe an element to a log that was disabled.
+let contentViewportDebugEnabledCache: boolean | null = null
+function contentViewportDebugEnabled(): boolean {
+  if (contentViewportDebugEnabledCache === null) {
+    contentViewportDebugEnabledCache = shouldLogContentViewportDebug()
+  }
+  return contentViewportDebugEnabledCache
+}
+
 function rectForDebug(element: Element | null | undefined) {
-  if (!element) return null
+  if (!element || !contentViewportDebugEnabled()) return null
   const rect = element.getBoundingClientRect()
   return {
     x: Math.round(rect.left),

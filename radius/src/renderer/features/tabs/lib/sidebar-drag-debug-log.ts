@@ -379,6 +379,11 @@ function sidebarVisualDebugElements(): HTMLElement[] {
 
 export function captureSidebarVisualDebugState(): SidebarVisualDebugRow[] {
   if (typeof document === 'undefined') return []
+  // Call sites pass this as an eager log argument; the log itself early-returns
+  // when debugging is off, but the capture (up to 120 rects, computed styles and
+  // sub-queries, each forcing layout) had already run on every native
+  // transaction fold, i.e. every tab switch, in every build.
+  if (!isSidebarDragDebugEnabled() && !isSidebarDragDebugAlwaysEnabled()) return []
   return sidebarVisualDebugElements().slice(0, 120).map((visualElement, index) => {
     const rect = visualElement.getBoundingClientRect()
     const style = window.getComputedStyle(visualElement)
