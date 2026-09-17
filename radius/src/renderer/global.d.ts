@@ -1775,6 +1775,8 @@ declare global {
     materializeTab(
       webContentsId: number,
     ): BrowserShellElectronWebContentsMaterializeTabResult
+    /** Fork ≥ 44.2 sandbox 2.0.4: wake a hidden tab's renderer ahead of its bind. */
+    prewarmTab?(webContentsId: number): boolean
     validateCurrentWindowTabModel(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabModelValidationResult
