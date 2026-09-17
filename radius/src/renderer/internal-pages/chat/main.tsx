@@ -1068,6 +1068,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // a full-history layout preload in every restored ContentView would make
   // background tabs compete for main/renderer time during startup.
   const canPreloadFullTranscript = hostVisibilityState !== null && isInternalChatPageVisible
+  // Bottom-follow must survive a hidden interval. Dropping the transcript's
+  // follow flag with the tab left the hidden transcript at the scroll offset it
+  // had when it was hidden while the answer grew below it; re-enabling follow on
+  // return then scrolled to the bottom one frame after the answer had already
+  // been shown. Once this page has been foreground, keep following: the
+  // transcript pins the hidden DOM to the bottom as it settles, so the first
+  // frame after a tab return is already the final one.
+  const [hasBeenForeground, setHasBeenForeground] = React.useState(false)
+  React.useEffect(() => {
+    if (isInternalChatPageVisible) setHasBeenForeground(true)
+  }, [isInternalChatPageVisible])
+  const transcriptFollowsBottom = isInternalChatPageVisible || hasBeenForeground
 
   const requestBranchDropdownProjectGit = React.useCallback((
     projectPath: string,
@@ -4048,7 +4060,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
-        scrollToBottomOnMount={isInternalChatPageVisible}
+        scrollToBottomOnMount={transcriptFollowsBottom}
         containOffscreenTurnGroups={false}
         virtualizeTurnGroups={transcriptVirtualization}
       />
