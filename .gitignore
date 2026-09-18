@@ -87,8 +87,17 @@ Thumbs.db
 !.agents/skills/radius-tabstrip-migration-resolver/**
 !.agents/skills/radius-omnibox-parity-port-resolver/
 !.agents/skills/radius-omnibox-parity-port-resolver/**
-.claude/
-.codex/
+# Agent config dirs stay local, except the Entire hook configuration and its
+# agent-help skills, which are tracked so every clone and worktree captures
+# sessions and links checkpoints to commits (see .entire/settings.json).
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/entire/
+!.claude/skills/entire-search/
+.codex/*
+!.codex/hooks.json
 .gemini/
 .opencode/
 .windsurf/
