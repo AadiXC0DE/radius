@@ -48,26 +48,21 @@ test('single-tab tear-out target adoption delegates to the native current-window
   assert.doesNotMatch(adoptionSource, /manager\.move\(adopted/)
 })
 
-test('new-window single-tab tear-out clears prewarmed target tabs only after validating native adoption', () => {
+test('new-window single-tab adoption verifies every handle and preserves persistent destination tabs', () => {
   const runtimeSource = readRuntimeSource()
-  const captureSource = sliceBetween(
-    runtimeSource,
-    'if (!pending.tab) {',
-    'const result = getWebContentsNamespace().adoptTabsIntoCurrentWindow',
-  )
   const adoptionSource = sliceBetween(
     runtimeSource,
-    'if (!pending.tab) {',
-    'adoptNativeTearOutWindowSnapshot(',
+    'const consumePendingTearOutAdoption = React.useCallback',
+    'const reconcileNativeWindowHandles = React.useCallback',
   )
-
-  assert.match(captureSource, /const prewarmedTargetHandles = pending\.insertionIndex === undefined/)
-  assert.match(captureSource, /\[\.\.\.manager\.list\(\)\]/)
-  assert.doesNotMatch(captureSource, /manager\.close\(handle\)/)
+  assert.doesNotMatch(adoptionSource, /closeTabs\(|manager\.close\(|\.destroy\(/)
   assert.match(
     adoptionSource,
-    /if \(!adoptedTab \|\| adoptedTab\.isDestroyed\)[\s\S]*?for \(const handle of prewarmedTargetHandles\)[\s\S]*?manager\.close\(handle\)/,
+    /if \(!adoptedTab \|\| adoptedTab\.isDestroyed\)[\s\S]*?return[\s\S]*?verifyTearOutAdoption\(result\.snapshot, pendingWebContentsIds\)/,
   )
+  const singleTabSource = adoptionSource.slice(adoptionSource.indexOf('if (!pending.tab) {'))
+  assert.ok(singleTabSource.indexOf('verifyTearOutAdoption(') < singleTabSource.indexOf('adoptNativeTearOutWindowSnapshot('))
+  assert.ok(singleTabSource.indexOf('verifyTearOutAdoption(') < singleTabSource.indexOf('markTabTearOutTargetAdopted('))
 })
 
 test('single-tab tear-out mirrors active tab, pinned tabs, and split layout from the native snapshot', () => {
@@ -84,7 +79,8 @@ test('single-tab tear-out mirrors active tab, pinned tabs, and split layout from
     snapshotSource,
     /activeTabIdFromNativeSnapshot\(\s*snapshot,\s*getFocusedLeaf\(tabSlotsRef\.current\)\?\.tabId \?\? null,\s*\)/,
   )
-  assert.match(snapshotSource, /pinnedTabIdsFromNativeSnapshot\(snapshot\)/)
+  assert.match(snapshotSource, /workspaceModelRef\.current\?\.foldNativeCommit\(/)
+  assert.match(snapshotSource, /statesById: new Map\(snapshot\.states\.map\(\(state\) => \[state\.id, state\]\)\)/)
   assert.match(snapshotSource, /acceptedNativeLayoutRevisionRef\.current = Math\.max/)
   assert.match(snapshotSource, /acceptedLayoutRevision/)
   assert.match(snapshotSource, /snapshot\.layoutRevision/)
@@ -142,26 +138,18 @@ test('group tear-out target adoption moves native groups instead of reopening ta
   assert.doesNotMatch(groupSource, /initialObservedState/)
 })
 
-test('group tear-out new-window adoption clears target tabs only after validating native adoption', () => {
-  const runtimeSource = readRuntimeSource()
-  const captureSource = sliceBetween(
-    runtimeSource,
-    'if (pending.group) {',
-    'const targetIndex = Math.max',
-  )
+test('group adoption verifies the transferred block without clearing persistent replicas', () => {
   const groupSource = sliceBetween(
-    runtimeSource,
+    readRuntimeSource(),
     'if (pending.group) {',
     'if (!pending.tab) {',
   )
-
-  assert.match(captureSource, /const prewarmedTargetHandles = pending\.insertionIndex === undefined/)
-  assert.match(captureSource, /\[\.\.\.manager\.list\(\)\]/)
-  assert.doesNotMatch(captureSource, /manager\.close\(handle\)/)
+  assert.doesNotMatch(groupSource, /closeTabs\(|manager\.close\(|\.destroy\(/)
   assert.match(
     groupSource,
-    /for \(const handle of prewarmedTargetHandles\) \{\s*if \(handle\.isDestroyed \|\| pendingGroupWebContentsIds\.includes\(handle\.id\)\) continue\s*manager\.close\(handle\)/,
+    /verifyTearOutAdoption\(nativeSnapshot, pendingGroupWebContentsIds\)[\s\S]*?adoptNativeTearOutWindowSnapshot\(/,
   )
+  assert.ok(groupSource.indexOf('verifyTearOutAdoption(') < groupSource.indexOf('markTabTearOutTargetAdopted('))
 })
 
 test('group tear-out source cleanup detaches live handles for native target adoption', () => {

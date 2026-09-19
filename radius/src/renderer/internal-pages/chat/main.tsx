@@ -712,18 +712,37 @@ function subscribeDocumentVisible(onStoreChange: () => void): () => void {
 }
 
 function useDocumentVisible(): boolean {
-  return React.useSyncExternalStore(subscribeDocumentVisible, getDocumentVisible, () => true)
+  const [visible, setVisible] = React.useState(getDocumentVisible)
+  React.useEffect(() => {
+    // The flip is applied inside a transition on purpose. A synchronous store
+    // update here would re-render the whole page inside the visibilitychange
+    // dispatch, ahead of the renderer's first frame after a tab return. The
+    // transcript DOM is already current (hidden text settles as it arrives),
+    // so nothing visible depends on this flag landing in that first frame;
+    // letting React yield keeps the first paint on the earliest vsync.
+    const update = () => {
+      const next = getDocumentVisible()
+      React.startTransition(() => setVisible(next))
+    }
+    update()
+    return subscribeDocumentVisible(update)
+  }, [])
+  return visible
 }
 
 function isChatPageForegroundForTranscript(
   visibilityState: ChatPageVisibilityStatePayload | null,
   documentVisible: boolean,
 ): boolean {
-  // A restored or freshly reloaded ContentView can become paint-visible before
-  // the host replays its visibility payload. Treat the document's own lifecycle
-  // signal as the temporary authority so viewport hydration starts on the first
-  // frame instead of leaving a visible chat permanently on coarse skeletons.
-  if (!visibilityState) return documentVisible
+  // The document's own lifecycle signal is the renderer's truth about whether
+  // it can paint: it flips the moment Chromium shows or hides this widget. The
+  // host payload only arrives after the shell's activation commit, so it can
+  // trail the first frames after a tab return by tens of milliseconds. Treat
+  // either signal as foreground so transcript work never waits on the shell.
+  // (A restored or freshly reloaded ContentView can also become paint-visible
+  // before the host replays its payload; the same rule covers that.)
+  if (documentVisible) return true
+  if (!visibilityState) return false
 
   // `pageVisible` is native/compositor state and can lag a tab activation while
   // the ContentView rebinds. Treat the active chat tab as foreground for
@@ -1049,6 +1068,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // a full-history layout preload in every restored ContentView would make
   // background tabs compete for main/renderer time during startup.
   const canPreloadFullTranscript = hostVisibilityState !== null && isInternalChatPageVisible
+  // Bottom-follow must survive a hidden interval. Dropping the transcript's
+  // follow flag with the tab left the hidden transcript at the scroll offset it
+  // had when it was hidden while the answer grew below it; re-enabling follow on
+  // return then scrolled to the bottom one frame after the answer had already
+  // been shown. Once this page has been foreground, keep following: the
+  // transcript pins the hidden DOM to the bottom as it settles, so the first
+  // frame after a tab return is already the final one.
+  const [hasBeenForeground, setHasBeenForeground] = React.useState(false)
+  React.useEffect(() => {
+    if (isInternalChatPageVisible) setHasBeenForeground(true)
+  }, [isInternalChatPageVisible])
+  const transcriptFollowsBottom = isInternalChatPageVisible || hasBeenForeground
 
   const requestBranchDropdownProjectGit = React.useCallback((
     projectPath: string,
@@ -4029,7 +4060,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
-        scrollToBottomOnMount={isInternalChatPageVisible}
+        scrollToBottomOnMount={transcriptFollowsBottom}
         containOffscreenTurnGroups={false}
         virtualizeTurnGroups={transcriptVirtualization}
       />

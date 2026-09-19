@@ -49,8 +49,6 @@ export function SidebarOverlayHotZone({ enabled }: { enabled: boolean }) {
     cancelTabTearOutPreview,
     commitTabTearOut,
     updateTabTearOutPreview,
-    primeTabTearOutPreview,
-    discardTabTearOutPrime,
   } = useTabsBar()
 
   const show = useSidebarOverlayShow({
@@ -76,8 +74,6 @@ export function SidebarOverlayHotZone({ enabled }: { enabled: boolean }) {
     removeTab,
     reorderTabEntryBlock,
     splitTabWithTab,
-    primeTabTearOutPreview,
-    discardTabTearOutPrime,
     beginTabTearOutPreview,
     beginTabTearOutLift,
     updateTabTearOutPreview,

@@ -611,22 +611,30 @@ test('sidebar publishes entry-aligned slots and republishes on cross-window hove
   assert.match(sharedSource, /tabIds\?: number\[\]/)
 })
 
-test('main converts entry insertion indexes to tab indexes and arms an adopt-ack fallback', () => {
+test('main converts entry insertion indexes to tab indexes and watches the adoption target', () => {
   const mainSource = readSource('src/main/features/tabs/tab-tearout.ts')
   assert.match(mainSource, /function tabAlignedInsertionIndex\(/)
   assert.match(
     mainSource,
     /insertionIndex: tabAlignedInsertionIndex\(\s*adoptingWindow\.id,\s*crossWindowHover\.insertionIndex,\s*\)/,
   )
-  assert.match(mainSource, /function armAdoptAckFallback\(/)
-  assert.match(mainSource, /armAdoptAckFallback\(request\.previewSessionId, session, adoptingWindow\.id\)/)
-  assert.match(mainSource, /armAdoptAckFallback\(request\.previewSessionId, session, targetWindow\.id\)/)
+  // Both commit paths (cross-window drop and lazily created new window) watch
+  // the destination: the ack timer arms only once the destination shell
+  // document is ready, and failure/close/timeout returns the tab to source.
+  assert.match(mainSource, /function watchAdoptionTarget\(/)
+  assert.match(mainSource, /watchAdoptionTarget\(request\.previewSessionId, session, adoptingWindow\)/)
+  assert.match(mainSource, /watchAdoptionTarget\(request\.previewSessionId, session, targetWindow\)/)
+  assert.match(mainSource, /function returnUnconsumedAdoptionToSource\(/)
   assert.match(mainSource, /queuePendingTabAdoption\(sourceWindow, \{/)
   assert.match(mainSource, /TEAROUT_ADOPT_ACK_TIMEOUT_MS/)
-  // Ack clears the timeout; cleanup clears it too.
+  // Ack clears the timeout; the watcher's stop path clears it too.
   assert.match(
     mainSource,
     /TEAROUT_TARGET_ADOPTED_CHANNEL[\s\S]{0,1000}?clearTimeout\(session\.adoptAckTimeoutId\)/,
+  )
+  assert.match(
+    mainSource,
+    /const stopWatching = \(\) => \{[\s\S]{0,600}?clearTimeout\(session\.adoptAckTimeoutId\)/,
   )
 })
 
