@@ -11,6 +11,7 @@ import type {
 import { getBrowserShellChatContext } from '../host/browser-shell-chat-context-registry'
 import { browserShellRadiusTurnStore } from '../host/browser-shell-radius-turn-store'
 import { scheduleCoalesced } from '../lib/coalesced-schedule'
+import { setUnthrottledInterval } from '../lib/unthrottled-interval'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
 import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
@@ -351,7 +352,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     const deltaTextBySegment = new Map<string, string>()
     let offEvents: (() => void) | undefined
     let offEnd: (() => void) | undefined
-    let resumePollTimer: ReturnType<typeof setInterval> | undefined
+    let stopResumePoll: (() => void) | undefined
     let resumeInFlight = false
     let finished = false
     let aborted = false
@@ -500,9 +501,9 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     }
 
     const clearResumePoll = () => {
-      if (!resumePollTimer) return
-      clearInterval(resumePollTimer)
-      resumePollTimer = undefined
+      if (!stopResumePoll) return
+      stopResumePoll()
+      stopResumePoll = undefined
     }
 
     const detachTurnListeners = () => {
@@ -554,7 +555,8 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
 
     const startResumePoll = () => {
       clearResumePoll()
-      resumePollTimer = setInterval(() => {
+      // Worker-driven: the lease heartbeat must survive hidden-window timer throttling.
+      stopResumePoll = setUnthrottledInterval(() => {
         void resumeFromJournal()
       }, TURN_RESUME_POLL_INTERVAL_MS)
     }

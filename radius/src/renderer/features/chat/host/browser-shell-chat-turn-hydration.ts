@@ -1,4 +1,5 @@
 import { browserShellRadiusTurnStore } from './browser-shell-radius-turn-store'
+import { setUnthrottledInterval } from '../lib/unthrottled-interval'
 import {
   CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
   CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
@@ -100,7 +101,7 @@ export function subscribeHydratedBrowserShellActiveTurn({
     applyEvents(payload.events)
   })
   const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
-  const poll = window.setInterval(() => {
+  const stopPoll = setUnthrottledInterval(() => {
     void resume()
   }, 2_000)
   void resume()
@@ -109,7 +110,7 @@ export function subscribeHydratedBrowserShellActiveTurn({
     disposed = true
     offEvents()
     offEnd()
-    window.clearInterval(poll)
+    stopPoll()
     observer.release()
   }
 }
