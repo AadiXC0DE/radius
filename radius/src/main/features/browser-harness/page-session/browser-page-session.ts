@@ -18,6 +18,7 @@ import {
   insertText,
 } from './input-dispatch.ts'
 import type {
+  BrowserPageAxSnapshot,
   BrowserPageClickInput,
   BrowserPageDragInput,
   BrowserPageInputModifiers,
@@ -127,8 +128,23 @@ export class BrowserPageSession {
     }
   }
 
-  async observe(maxTextChars = 4_000): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('observe', [maxTextChars]))
+  async observe(maxTextChars = 4_000, axMaxChars = 16_000): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars]))
+  }
+
+  /** Accessibility-tree snapshot with `[ref=eN]` handles; `root` scopes to one ref. */
+  async axSnapshot(options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto' } = {}): Promise<BrowserPageAxSnapshot> {
+    const record = valueRecord(await this.helper.callHelper('axSnapshot', [options]))
+    return {
+      text: typeof record.text === 'string' ? record.text : '',
+      truncated: record.truncated === true,
+      nodeCount: Number(record.nodeCount) || 0,
+      refCount: Number(record.refCount) || 0,
+      lineCount: Number(record.lineCount) || 0,
+      maxChars: Number(record.maxChars) || 0,
+      mode: record.mode === 'diff' ? 'diff' : 'full',
+      changed: typeof record.changed === 'number' ? record.changed : null,
+    }
   }
 
   /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */

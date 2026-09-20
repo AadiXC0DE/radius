@@ -33,7 +33,21 @@ export type BrowserPageScreenshotResult = {
   data: string
 }
 
-export type BrowserPageLocatorKind = 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid' | 'alttext' | 'title'
+export type BrowserPageLocatorKind = 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid' | 'alttext' | 'title' | 'ref'
+
+/** Accessibility-tree snapshot returned by the in-page helper (`axSnapshot`). */
+export type BrowserPageAxSnapshot = {
+  text: string
+  truncated: boolean
+  nodeCount: number
+  refCount: number
+  lineCount: number
+  maxChars: number
+  /** 'diff' when only changes since the previous snapshot of the same root are returned. */
+  mode: 'full' | 'diff'
+  /** Changed line count for diff mode; null for a full tree. */
+  changed: number | null
+}
 
 export type BrowserPageLocatorDescriptor = {
   kind: BrowserPageLocatorKind
@@ -100,6 +114,8 @@ export type BrowserHelperRect = {
 
 export type BrowserHelperControl = {
   node_id: string
+  /** Short accessibility-tree handle (`eN`) usable with tab.ax.* and { kind: 'ref' } locators. */
+  ref?: string
   role: string
   tag: string
   name: string
