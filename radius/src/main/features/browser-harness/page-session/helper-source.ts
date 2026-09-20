@@ -3,7 +3,7 @@ export const RADIUS_HELPER_KEY = '__radiusBrowserHarness'
 
 const browserPageHelperFactory = () => {
   type LocatorDescriptor = {
-    kind: 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid' | 'alttext' | 'title'
+    kind: 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid' | 'alttext' | 'title' | 'ref'
     value: string
     valuePattern?: string
     exact?: boolean
@@ -904,6 +904,11 @@ const browserPageHelperFactory = () => {
       case 'css':
         nodes = queryAllDeep(scope, descriptor.value)
         break
+      case 'ref': {
+        const target = axNodeForRef(descriptor.value)
+        nodes = target && (scope === document || scope === target || scope.contains(target)) ? [target] : []
+        break
+      }
       case 'text':
         nodes = allElementsDeep(scope)
           .filter((node) => isVisible(node))
@@ -1001,7 +1006,7 @@ const browserPageHelperFactory = () => {
   // locator was looking for. CSS/testid selectors are precise — a fuzzy
   // suggestion there would be noise — so they get no candidates.
   const suggestCandidates = (descriptor: LocatorDescriptor): Array<{ role: string; name: string; cssPath: string; elementHtml: string }> => {
-    if (descriptor.kind === 'css' || descriptor.kind === 'testid') return []
+    if (descriptor.kind === 'css' || descriptor.kind === 'testid' || descriptor.kind === 'ref') return []
     const wantedRole = descriptor.kind === 'role' ? clean(descriptor.value).toLowerCase() : ''
     const wantedText = clean(descriptor.kind === 'role' ? (descriptor.name || '') : (descriptor.value || ''))
     if (!wantedRole && !wantedText) return []
@@ -1041,7 +1046,20 @@ const browserPageHelperFactory = () => {
   }
   const resolveActionTarget = (descriptor: LocatorDescriptor) => {
     const nodes = resolve(document, descriptor)
-    if (nodes.length === 0) return { ok: false, error: 'element not found', matchCount: 0, candidates: suggestCandidates(descriptor) }
+    if (nodes.length === 0) {
+      // A ref that resolves to nothing is almost always stale: the page (or
+      // the element) changed since the tree that minted it. Say so, and say
+      // what to do, instead of the generic "element not found".
+      if (descriptor.kind === 'ref') {
+        return {
+          ok: false,
+          error: 'element not found: ref ' + normalizeAxRef(descriptor.value) + ' is not in the current accessibility tree (the page changed since the tab.ax.get() that produced it). Call tab.ax.get() again and use a fresh ref.',
+          matchCount: 0,
+          candidates: [],
+        }
+      }
+      return { ok: false, error: 'element not found', matchCount: 0, candidates: suggestCandidates(descriptor) }
+    }
     if (nodes.length === 1) return { ok: true, node: nodes[0], matchCount: 1, visibleMatchCount: isVisible(nodes[0]) ? 1 : 0 }
 
     const visibleNodes = nodes.filter((node) => isVisible(node))
@@ -1742,6 +1760,7 @@ const browserPageHelperFactory = () => {
     const options = optionSummaryFor(node)
     return {
       node_id: nodeIdFor(node),
+      ref: axRefFor(node),
       role,
       tag,
       type: clean(node.getAttribute('type') || tag),
@@ -1772,7 +1791,345 @@ const browserPageHelperFactory = () => {
     }
     return values
   }
-  const observe = (maxTextChars = 4_000) => {
+  // === Accessibility tree snapshot with short element refs =================
+  // The model-facing observation: an indented role tree in Playwright
+  // aria-snapshot style ("- link \"Docs\" [ref=e4]:" / "  - /url: ..."), built
+  // from the same role/name computation the locator engine uses. Interactive and
+  // landmark elements carry a short `[ref=eN]` handle that `tab.ax.*` actions and
+  // `{ kind: 'ref' }` locators resolve back to the live element, so the model
+  // never copies CSS paths. Refs are stable for the document's lifetime (WeakMap
+  // keyed by element) and survive re-snapshots.
+  const axRefByNode = new WeakMap<Element, string>()
+  const axNodeByRef = new Map<string, WeakRef<Element>>()
+  let axRefCounter = 0
+  const axRefFor = (node: Element): string => {
+    const existing = axRefByNode.get(node)
+    if (existing) return existing
+    axRefCounter += 1
+    const ref = `e${axRefCounter}`
+    axRefByNode.set(node, ref)
+    axNodeByRef.set(ref, new WeakRef(node))
+    return ref
+  }
+  const normalizeAxRef = (ref: unknown): string => {
+    if (typeof ref === 'number' && Number.isFinite(ref)) return `e${Math.trunc(ref)}`
+    if (ref && typeof ref === 'object' && typeof (ref as { ref?: unknown }).ref === 'string') return normalizeAxRef((ref as { ref: string }).ref)
+    return clean(ref, 32).replace(/^\[?ref=/, '').replace(/\]$/, '')
+  }
+  const axNodeForRef = (ref: unknown): Element | null => {
+    const weak = axNodeByRef.get(normalizeAxRef(ref))
+    const node = weak ? weak.deref() : undefined
+    return node && node.isConnected ? node : null
+  }
+  const AX_INTERACTIVE_ROLES = new Set([
+    'button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio',
+    'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'slider', 'spinbutton',
+    'treeitem', 'scrollbar',
+  ])
+  const AX_CONTAINER_REF_ROLES = new Set([
+    'dialog', 'alertdialog', 'navigation', 'main', 'banner', 'contentinfo', 'complementary', 'region',
+    'form', 'search', 'table', 'grid', 'list', 'tablist', 'tabpanel', 'menu', 'tree', 'article',
+    'row', 'rowgroup', 'listitem',
+  ])
+  const AX_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'head', 'meta', 'link', 'title'])
+  const AX_CONTENT_NAME_CONTAINERS = new Set([
+    'row', 'cell', 'gridcell', 'columnheader', 'rowheader', 'rowgroup', 'table', 'grid', 'treegrid',
+    'list', 'listitem', 'group', 'region', 'article', 'tabpanel', 'menu', 'menubar', 'toolbar',
+    'tree', 'directory', 'feed', 'figure', 'term', 'definition',
+  ])
+  const isAxInteractive = (node: Element, role: string): boolean => {
+    if (AX_INTERACTIVE_ROLES.has(role)) return true
+    try {
+      if (node.matches(INTERACTIVE_SELECTOR)) return true
+    } catch {
+      // Invalid selector contexts (e.g. SVG-only documents) fall through.
+    }
+    if ((node as HTMLElement).isContentEditable) return true
+    const tabindex = node.getAttribute('tabindex')
+    return tabindex !== null && Number(tabindex) >= 0
+  }
+  const axStateAttrs = (node: Element, role: string): string[] => {
+    const attrs: string[] = []
+    if (role === 'heading') {
+      const level = levelFor(node)
+      if (level) attrs.push(`level=${level}`)
+    }
+    const checked = checkedState(node)
+    if (checked === true) attrs.push('checked')
+    else if (checked === 'mixed') attrs.push('checked=mixed')
+    if (isDisabled(node)) attrs.push('disabled')
+    if (expandedState(node) === true) attrs.push('expanded')
+    if (pressedState(node) === true) attrs.push('pressed')
+    if (selectedState(node) === true) attrs.push('selected')
+    if ((node as HTMLInputElement).required === true || node.getAttribute('aria-required') === 'true') attrs.push('required')
+    if (isReadonly(node) === true) attrs.push('readonly')
+    const inputType = node.tagName.toLowerCase() === 'input' ? clean(node.getAttribute('type') || 'text').toLowerCase() : ''
+    const valueless = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'hidden'])
+    const summary = valueless.has(inputType) ? undefined : valueSummaryFor(node) as Record<string, unknown> | undefined
+    if (summary) {
+      if (Array.isArray(summary.selectedText) && summary.selectedText.length) {
+        attrs.push(`value="${String(summary.selectedText.join(', ')).replace(/"/g, '\\"').slice(0, 120)}"`)
+      } else if (summary.redacted === true) {
+        attrs.push('value=redacted')
+      } else if (summary.empty === true) {
+        attrs.push('empty')
+      } else if (typeof summary.charCount === 'number' && summary.charCount > 0) {
+        attrs.push(`value=${summary.charCount} chars`)
+      }
+    }
+    return attrs
+  }
+  const axChildNodes = (node: Element): Node[] => {
+    if (node.tagName.toLowerCase() === 'slot' && typeof (node as HTMLSlotElement).assignedNodes === 'function') {
+      const assigned = (node as HTMLSlotElement).assignedNodes({ flatten: true })
+      if (assigned.length) return assigned
+    }
+    const shadowRoot = (node as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot
+    if (shadowRoot) return Array.from(shadowRoot.childNodes)
+    return Array.from(node.childNodes)
+  }
+  // Last full tree per document (the helper lives for one document), keyed by
+  // root ref so a scoped snapshot never diffs against a whole-page one. Lets
+  // `mode: 'auto'` return only what changed since the previous snapshot — the
+  // same first-full-then-diff behaviour the Codex Chrome plugin uses instead of
+  // re-sending the whole tree after every action.
+  const axLastLines = new Map<string, string[]>()
+  const axIndentOf = (line: string) => line.length - line.replace(/^ */, '').length
+  const axAncestorsOf = (lines: string[], index: number): string[] => {
+    const out: string[] = []
+    let indent = axIndentOf(lines[index])
+    for (let i = index - 1; i >= 0 && indent > 0; i -= 1) {
+      const current = axIndentOf(lines[i])
+      if (current < indent) {
+        out.unshift(lines[i])
+        indent = current
+      }
+    }
+    return out
+  }
+  const axDiff = (previous: string[], current: string[]): { text: string; added: number; removed: number } | null => {
+    const count = (arr: string[]) => {
+      const map = new Map<string, number>()
+      for (const line of arr) map.set(line, (map.get(line) || 0) + 1)
+      return map
+    }
+    const prevCount = count(previous)
+    const currCount = count(current)
+    const addedIdx: number[] = []
+    const removedIdx: number[] = []
+    const seenCurr = new Map<string, number>()
+    current.forEach((line, i) => {
+      const seen = (seenCurr.get(line) || 0) + 1
+      seenCurr.set(line, seen)
+      if (seen > (prevCount.get(line) || 0)) addedIdx.push(i)
+    })
+    const seenPrev = new Map<string, number>()
+    previous.forEach((line, i) => {
+      const seen = (seenPrev.get(line) || 0) + 1
+      seenPrev.set(line, seen)
+      if (seen > (currCount.get(line) || 0)) removedIdx.push(i)
+    })
+    if (!addedIdx.length && !removedIdx.length) return { text: '', added: 0, removed: 0 }
+    const out: string[] = []
+    const emitted = new Set<string>()
+    const pushWithContext = (lines: string[], index: number, marker: string) => {
+      for (const ancestor of axAncestorsOf(lines, index)) {
+        const key = `  ${ancestor}`
+        if (!emitted.has(key) && !emitted.has(`+ ${ancestor}`) && !emitted.has(`- ${ancestor}`)) {
+          out.push(key)
+          emitted.add(key)
+        }
+      }
+      const line = `${marker} ${lines[index]}`
+      if (!emitted.has(line)) {
+        out.push(line)
+        emitted.add(line)
+      }
+    }
+    for (const i of removedIdx) pushWithContext(previous, i, '-')
+    for (const i of addedIdx) pushWithContext(current, i, '+')
+    return { text: out.join('\n'), added: addedIdx.length, removed: removedIdx.length }
+  }
+  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' } = {}) => {
+    const maxChars = Math.max(500, Math.min(Number(options.maxChars) || 16_000, 60_000))
+    const mode = options.mode === 'diff' || options.mode === 'auto' ? options.mode : 'full'
+    const rootNode = options.root !== undefined && options.root !== null && options.root !== '' ? axNodeForRef(options.root) : null
+    if (options.root && !rootNode) {
+      return { text: `- [ref ${normalizeAxRef(options.root)} is stale or removed; call tab.ax.get() for a fresh tree]`, truncated: false, nodeCount: 0, refCount: 0, lineCount: 1, maxChars, mode: 'full' as const, changed: null }
+    }
+    const diffKey = rootNode ? axRefFor(rootNode) : '*'
+    const start: Element | null = rootNode || document.body || document.documentElement
+    const lines: string[] = []
+    const refs = new Set<string>()
+    let nodeCount = 0
+    let hardCap = false
+    const MAX_NODES = 5_000
+    const quote = (value: string, limit = 120) => `"${clean(value, limit).replace(/"/g, '\\"')}"`
+    const emitLine = (depth: number, line: string) => {
+      lines.push(`${'  '.repeat(depth)}${line}`)
+      return lines.length - 1
+    }
+    const visit = (
+      node: Element,
+      depth: number,
+      run: { parts: string[]; depth: number } | null = null,
+      flushParent: () => void = () => undefined,
+    ): void => {
+      if (hardCap) return
+      const tag = node.tagName.toLowerCase()
+      if (AX_SKIP_TAGS.has(tag)) return
+      if (node.getAttribute('aria-hidden') === 'true') return
+      const style = computedStyleOf(node)
+      if (style && !passesStyleVisibility(node, style)) return
+      nodeCount += 1
+      if (nodeCount > MAX_NODES) {
+        hardCap = true
+        return
+      }
+      const box = node.getBoundingClientRect()
+      const hasBox = box.width > 0 && box.height > 0
+      const role = roleFor(node)
+      const wrapper = !role || role === 'generic' || role === 'none' || role === 'presentation'
+      const interactive = hasBox && isAxInteractive(node, role)
+      const explicitName = node.hasAttribute('aria-label') || node.hasAttribute('aria-labelledby') || node.hasAttribute('title')
+      // Containers that take their name from content (rows, cells, lists, regions)
+      // would repeat their whole text as a name; show only explicit labels there.
+      const contentNamedContainer = AX_CONTENT_NAME_CONTAINERS.has(role) && !explicitName
+      const name = !contentNamedContainer && ((hasBox && (!wrapper || interactive)) || (wrapper && node.hasAttribute('aria-label'))) ? accessibleNameFor(node) : ''
+      const emits = hasBox && (!wrapper || interactive || Boolean(name))
+      let lineIndex = -1
+      if (emits) {
+        flushParent()
+        const shownRole = wrapper ? 'generic' : role
+        const attrs = axStateAttrs(node, role)
+        let ref = ''
+        if (interactive || AX_CONTAINER_REF_ROLES.has(role) || tag === 'iframe') {
+          ref = axRefFor(node)
+          refs.add(ref)
+        }
+        const parts = [`- ${shownRole}`]
+        if (name) parts.push(quote(name))
+        for (const attr of attrs) parts.push(`[${attr}]`)
+        if (ref) parts.push(`[ref=${ref}]`)
+        lineIndex = emitLine(depth, parts.join(' '))
+        const childDepth = depth + 1
+        if (tag === 'a' && (node as HTMLAnchorElement).href) {
+          emitLine(childDepth, `- /url: ${clean((node as HTMLAnchorElement).href, 160)}`)
+        }
+        if (tag === 'iframe') {
+          let frameBody: Element | null = null
+          try {
+            frameBody = (node as HTMLIFrameElement).contentDocument?.body || null
+          } catch {
+            frameBody = null
+          }
+          if (frameBody) visit(frameBody, childDepth)
+          else emitLine(childDepth, '- [cross-origin frame: use tab.playwright.frameLocator(...)]')
+        }
+      }
+      const childDepth = emits ? depth + 1 : depth
+      // Text inside a <label> that labels a control is already the control's name.
+      const labelsControl = tag === 'label' && Boolean((node as HTMLLabelElement).control)
+      const ownRun = emits ? { parts: [] as string[], depth: childDepth } : run
+      const flush = (target: { parts: string[]; depth: number } | null) => {
+        if (!target || !target.parts.length) return
+        const text = clean(target.parts.join(' '), 300)
+        target.parts.length = 0
+        if (!text) return
+        // Roles named from content already show this text in their name.
+        if (emits && name && allowsNameFromContent(role, false) && name.includes(text)) return
+        emitLine(target.depth, `- text: ${text}`)
+      }
+      let emittedChildren = 0
+      const MAX_CHILDREN = 60
+      for (const child of axChildNodes(node)) {
+        if (hardCap) break
+        if (child.nodeType === 3) {
+          const text = clean(child.textContent || '', 200)
+          if (!text || !hasBox || labelsControl) continue
+          // Roles that take their name from content already show the text.
+          if (emits && name && allowsNameFromContent(role, false) && name.includes(text)) continue
+          if (ownRun) ownRun.parts.push(text)
+          continue
+        }
+        if (child.nodeType !== 1) continue
+        const before = lines.length
+        const beforeRunLen = ownRun ? ownRun.parts.length : 0
+        visit(child as Element, childDepth, ownRun, () => flush(ownRun))
+        if (lines.length > before) {
+          emittedChildren += 1
+          if (emittedChildren >= MAX_CHILDREN) {
+            const remaining = axChildNodes(node).filter((n) => n.nodeType === 1).length - emittedChildren
+            if (remaining > 0) {
+              const scope = lineIndex >= 0 ? lines[lineIndex].match(/\[ref=(e\d+)\]/)?.[1] : undefined
+              emitLine(childDepth, `- [${remaining} more children omitted${scope ? `; tab.ax.get({ root: "${scope}" })` : ''}]`)
+            }
+            break
+          }
+        } else if (ownRun && ownRun.parts.length === beforeRunLen) {
+          // nothing rendered for this child
+        }
+      }
+      if (emits) flush(ownRun)
+      if (lineIndex >= 0) {
+        const prefix = `${'  '.repeat(depth + 1)}- text: `
+        if (lines.length === lineIndex + 2 && lines[lineIndex + 1].startsWith(prefix)) {
+          // Single text child collapses onto the element line: "- paragraph: Hello".
+          const text = lines[lineIndex + 1].slice(prefix.length)
+          lines.length = lineIndex + 1
+          lines[lineIndex] = `${lines[lineIndex]}: ${text}`
+        } else if (lines.length > lineIndex + 1 && lines[lineIndex + 1].startsWith(`${'  '.repeat(depth + 1)}- `)) {
+          lines[lineIndex] = `${lines[lineIndex]}:`
+        }
+      }
+    }
+    if (start) visit(start, 0)
+    const previous = axLastLines.get(diffKey)
+    axLastLines.set(diffKey, lines)
+    if (mode !== 'full' && previous) {
+      const diff = axDiff(previous, lines)
+      if (diff && diff.added === 0 && diff.removed === 0) {
+        return { text: '- [no accessibility-tree changes since the previous snapshot; call tab.ax.get({ mode: "full" }) to re-read it]', truncated: false, nodeCount, refCount: refs.size, lineCount: lines.length, maxChars, mode: 'diff' as const, changed: 0 }
+      }
+      const fullChars = lines.reduce((sum, line) => sum + line.length + 1, 0)
+      // A diff that is nearly the whole tree is worse than the tree itself.
+      if (diff && diff.text.length < Math.min(maxChars, fullChars) * 0.6) {
+        const header = `- [changes since the previous snapshot: +${diff.added} -${diff.removed} lines; unchanged ancestors shown for context; tab.ax.get({ mode: "full" }) re-reads the whole tree]`
+        let body = diff.text
+        let truncatedDiff = false
+        if (header.length + 1 + body.length > maxChars) {
+          body = body.slice(0, Math.max(0, maxChars - header.length - 80))
+          body = body.slice(0, body.lastIndexOf('\n'))
+          truncatedDiff = true
+        }
+        return {
+          text: `${header}\n${body}${truncatedDiff ? '\n- [diff truncated; call tab.ax.get({ mode: "full", maxChars: ' + Math.min(60_000, maxChars * 2) + ' })]' : ''}`,
+          truncated: truncatedDiff,
+          nodeCount,
+          refCount: refs.size,
+          lineCount: lines.length,
+          maxChars,
+          mode: 'diff' as const,
+          changed: diff.added + diff.removed,
+        }
+      }
+    }
+    let text = ''
+    let kept = 0
+    for (const line of lines) {
+      if (text.length + line.length + 1 > maxChars) break
+      text += (text ? '\n' : '') + line
+      kept += 1
+    }
+    const omitted = lines.length - kept
+    const truncated = omitted > 0 || hardCap
+    if (truncated) {
+      const rootHint = rootNode ? '' : ' or tab.ax.get({ root: "eN" }) to expand one region'
+      text += `${text ? '\n' : ''}- [truncated: ${omitted} more lines${hardCap ? ', node cap reached' : ''}; call tab.ax.get({ maxChars: ${Math.min(60_000, maxChars * 2)} })${rootHint}]`
+    }
+    return { text, truncated, nodeCount, refCount: refs.size, lineCount: lines.length, maxChars, mode: 'full' as const, changed: null }
+  }
+  const observe = (maxTextChars = 4_000, axMaxChars = 16_000) => {
     const textLimit = Math.max(0, Math.min(Number(maxTextChars) || 4_000, 20_000))
     const controls = collectVisible(INTERACTIVE_SELECTOR, 160, controlFromNode)
     const links = controls.filter((control) => control.role === 'link' || control.tag === 'a').slice(0, 80).map((control) => ({
@@ -1832,6 +2189,7 @@ const browserPageHelperFactory = () => {
     }))
     const surfaceSummary = (node: Element, rect: { x: number; y: number; width: number; height: number }) => ({
       node_id: nodeIdFor(node),
+      ref: axRefFor(node),
       role: roleFor(node),
       tag: node.tagName.toLowerCase(),
       name: accessibleNameFor(node),
@@ -1854,6 +2212,7 @@ const browserPageHelperFactory = () => {
       title: document.title,
       viewport: viewport(),
       text: clean(document.body?.innerText || '', textLimit),
+      ax: axSnapshot({ maxChars: axMaxChars }),
       activeElement: active,
       focusedElement: active,
       headings,
@@ -1875,16 +2234,18 @@ const browserPageHelperFactory = () => {
   const compactObserve = () => {
     const controls = collectVisible(INTERACTIVE_SELECTOR, 40, (node, rect) => ({
       node_id: nodeIdFor(node),
+      ref: axRefFor(node),
       role: roleFor(node),
       name: clean(accessibleNameFor(node) || (node as HTMLElement).innerText || node.textContent || '', 80),
       rect,
     }))
     const activeEl = document.activeElement
     const focused = activeEl instanceof Element && activeEl !== document.body
-      ? { node_id: nodeIdFor(activeEl), role: roleFor(activeEl), name: clean(accessibleNameFor(activeEl), 80) }
+      ? { node_id: nodeIdFor(activeEl), ref: axRefFor(activeEl), role: roleFor(activeEl), name: clean(accessibleNameFor(activeEl), 80) }
       : null
     const dialogs = collectVisible('[role="dialog"],[role="alertdialog"],[aria-modal="true"]', 5, (node, rect) => ({
       node_id: nodeIdFor(node),
+      ref: axRefFor(node),
       role: roleFor(node),
       name: clean(accessibleNameFor(node), 80),
       rect,
@@ -2037,6 +2398,7 @@ const browserPageHelperFactory = () => {
   return {
     inspectPage,
     observe,
+    axSnapshot,
     compactObserve,
     findLinks,
     searchText,
@@ -2059,6 +2421,8 @@ const browserPageHelperFactory = () => {
     _obstructionInternals: { describeHitTarget, overlayContainerFor, dismissControlWithin },
     // Exposed for the no-match candidate-suggestion test (see locator-actions.test.ts).
     _resolveInternals: { suggestCandidates },
+    // Exposed for the accessibility-tree snapshot test (see ax-snapshot.test.ts).
+    _axInternals: { axSnapshot, axNodeForRef, axRefFor, resolve },
   }
 }
 

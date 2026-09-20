@@ -11,6 +11,28 @@ import {
 } from '../../operations/page-query.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 
+/**
+ * Agents call these Playwright-style — `tab.query.findText(/wind|radar/i,
+ * { maxResults: 50 })` — but the parsers want one object with a string
+ * `pattern`. A RegExp serialises to `{}` and used to fail as
+ * "search_page expects a non-empty pattern string" (Mind2Web traces, both
+ * arms). Fold a RegExp or string first argument plus an options object into
+ * the parser shape.
+ */
+export function normalizeQueryInput(input: unknown, extra?: unknown): unknown {
+  const options = extra && typeof extra === 'object' ? (extra as Record<string, unknown>) : {}
+  if (input instanceof RegExp) {
+    return {
+      ...options,
+      pattern: input.source,
+      regex: true,
+      caseSensitive: !input.flags.includes('i'),
+    }
+  }
+  if (typeof input === 'string') return { ...options, pattern: input }
+  return input
+}
+
 export type BrowserRunQueryFacadeOptions = {
   wc: WebContents
   recordAction?: BrowserRunActionTraceRecorder
@@ -27,14 +49,14 @@ export function createBrowserRunQueryFacade(options: BrowserRunQueryFacadeOption
   }
 
   return {
-    searchPage: async (input: unknown) => {
-      const parsed = parseBrowserSearchPageInput(input)
+    searchPage: async (input: unknown, extra?: unknown) => {
+      const parsed = parseBrowserSearchPageInput(normalizeQueryInput(input, extra))
       const result = await evaluateSearchPageInWebContents(options.wc, parsed, 'tab.query.searchPage')
       await recordQuery('searchPage', parsed.pattern)
       return result
     },
-    findText: async (input: unknown) => {
-      const parsed = parseBrowserFindTextInput(input)
+    findText: async (input: unknown, extra?: unknown) => {
+      const parsed = parseBrowserFindTextInput(normalizeQueryInput(input, extra))
       const result = await evaluateSearchPageInWebContents(options.wc, parsed, 'tab.query.findText')
       await recordQuery('findText', parsed.pattern)
       return result

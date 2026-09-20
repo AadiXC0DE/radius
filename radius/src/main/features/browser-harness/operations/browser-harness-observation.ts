@@ -27,6 +27,13 @@ export type BrowserHarnessTabIdentity = {
  */
 export type BrowserHarnessControl = BrowserHelperControl
 
+export type BrowserHarnessAxSnapshot = {
+  text: string
+  truncated: boolean
+  nodeCount: number
+  refCount: number
+}
+
 export type BrowserHarnessObservation = {
   observedAt: string
   tab: BrowserHarnessTabIdentity
@@ -46,6 +53,12 @@ export type BrowserHarnessObservation = {
     dataBytes?: number
     deviceScaleFactor?: number
   }
+  /**
+   * Model-facing accessibility tree (Playwright aria-snapshot style) with
+   * `[ref=eN]` handles. This is what the model reads; the flat control list,
+   * text blob, and visibleDom below stay available to workbench code and logs.
+   */
+  ax: BrowserHarnessAxSnapshot | null
   activeElement: Record<string, unknown> | null
   focusedElement: Record<string, unknown> | null
   headings: Array<Record<string, unknown>>
@@ -98,8 +111,12 @@ export type BrowserHarnessActionDelta = {
 
 type BrowserHarnessObservationOptions = {
   maxTextChars?: number
+  /** Character budget for the accessibility tree (default 16k ≈ 4k tokens). */
+  axMaxChars?: number
   screenshot?: BrowserHarnessObservation['screenshot']
 }
+
+const DEFAULT_AX_LIMIT = 16_000
 
 const DEFAULT_TEXT_LIMIT = 4_000
 
@@ -262,7 +279,8 @@ export async function buildBrowserHarnessObservation(
 ): Promise<BrowserHarnessObservation> {
   const tab = normalizeBrowserHarnessTab(context, wc)
   const maxTextChars = Math.max(0, Math.min(options.maxTextChars ?? DEFAULT_TEXT_LIMIT, 20_000))
-  const pageState = await getBrowserPageSession(wc).observe(maxTextChars)
+  const axMaxChars = Math.max(500, Math.min(options.axMaxChars ?? DEFAULT_AX_LIMIT, 60_000))
+  const pageState = await getBrowserPageSession(wc).observe(maxTextChars, axMaxChars)
     .catch(async (error) => {
       return {
         error: error instanceof Error ? error.message : String(error),
@@ -294,6 +312,15 @@ export async function buildBrowserHarnessObservation(
   const text = typeof pageState.text === 'string' ? pageState.text : ''
   const activeElement = pageState.activeElement && typeof pageState.activeElement === 'object'
     ? pageState.activeElement as Record<string, unknown>
+    : null
+  const axRecord = pageState.ax && typeof pageState.ax === 'object' ? pageState.ax as Record<string, unknown> : null
+  const ax: BrowserHarnessAxSnapshot | null = axRecord && typeof axRecord.text === 'string'
+    ? {
+        text: axRecord.text,
+        truncated: axRecord.truncated === true,
+        nodeCount: Number(axRecord.nodeCount) || 0,
+        refCount: Number(axRecord.refCount) || 0,
+      }
     : null
   const dom = {
     url: typeof pageState.url === 'string' ? pageState.url : tab.url,
@@ -333,6 +360,7 @@ export async function buildBrowserHarnessObservation(
     title: typeof pageState.title === 'string' ? pageState.title : tab.title,
     viewport,
     ...(options.screenshot ? { screenshot: options.screenshot } : {}),
+    ax,
     activeElement,
     focusedElement: activeElement,
     headings,

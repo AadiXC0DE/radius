@@ -13,12 +13,22 @@ import {
   type AgentTabsCommandPayload,
   type AgentTabsErrorCode,
   type AgentTabsResponse,
+  type AgentTabControlState,
+  agentTabOwnerId,
 } from '@shared/tabs/agent-tabs'
 
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 import { isChatSurfaceUrl } from '../session/chat-surface-url.ts'
 
 const AGENT_TABS_TIMEOUT_MS = 8_000
+const AGENT_TABS_LIFECYCLE_DEBUG_ENABLED =
+  process.env.RADIUS_CHAT_DEBUG === '1' ||
+  process.env.RADIUS_CHAT_SEND_DEBUG === '1'
+
+function logAgentTabsLifecycle(stage: string, detail: Record<string, unknown>): void {
+  if (!AGENT_TABS_LIFECYCLE_DEBUG_ENABLED) return
+  console.info('[browser-shell:agent-tabs-lifecycle]', stage, detail)
+}
 
 type AgentTabsTurn = {
   lease?: RadiusAgentHostBrowserHarnessControlLease
@@ -46,6 +56,68 @@ function unresolvedResponse(
  * the WebContents from the identities this transport reports.
  */
 export class AgentTabsController {
+  private readonly rendererHostsByOwner = new Map<string, Set<WebContents>>()
+  private readonly controlStateByOwner = new Map<string, AgentTabControlState | 'revoked'>()
+  private readonly pendingMutationsByOwner = new Map<string, number>()
+
+  private ownerMutationId(command: AgentTabsCommand): string | null {
+    if (command.kind !== 'open' && command.kind !== 'commitClaim') return null
+    return command.ownerId ?? null
+  }
+
+  private beginOwnerMutation(ownerId: string | null): void {
+    if (!ownerId) return
+    if (!this.controlStateByOwner.has(ownerId)) this.controlStateByOwner.set(ownerId, 'active')
+    this.pendingMutationsByOwner.set(ownerId, (this.pendingMutationsByOwner.get(ownerId) ?? 0) + 1)
+  }
+
+  private finishOwnerMutation(ownerId: string | null): void {
+    if (!ownerId) return
+    const next = (this.pendingMutationsByOwner.get(ownerId) ?? 1) - 1
+    if (next > 0) this.pendingMutationsByOwner.set(ownerId, next)
+    else this.pendingMutationsByOwner.delete(ownerId)
+    this.cleanupRevokedOwner(ownerId)
+  }
+
+  private cleanupRevokedOwner(ownerId: string): void {
+    if (this.controlStateByOwner.get(ownerId) !== 'revoked') return
+    if ((this.pendingMutationsByOwner.get(ownerId) ?? 0) > 0) return
+    if ((this.rendererHostsByOwner.get(ownerId)?.size ?? 0) > 0) return
+    this.controlStateByOwner.delete(ownerId)
+  }
+
+  private rememberRendererHost(ownerId: string | null, webContents: WebContents): void {
+    if (!ownerId || webContents.isDestroyed()) return
+    const hosts = this.rendererHostsByOwner.get(ownerId) ?? new Set<WebContents>()
+    hosts.add(webContents)
+    this.rendererHostsByOwner.set(ownerId, hosts)
+    const state = this.controlStateByOwner.get(ownerId)
+    logAgentTabsLifecycle('remember-renderer-host', {
+      webContentsId: webContents.id,
+      hostCount: hosts.size,
+      controlState: state ?? 'active',
+    })
+    if (state === 'stale') {
+      void this.sendTo(webContents, { kind: 'setControlState', state, ownerId })
+    } else if (state === 'revoked') {
+      void this.sendTo(webContents, { kind: 'releaseOwner', ownerId }).finally(() => {
+        hosts.delete(webContents)
+        if (hosts.size === 0) this.rendererHostsByOwner.delete(ownerId)
+        this.cleanupRevokedOwner(ownerId)
+      })
+    }
+  }
+
+  private liveRendererHosts(ownerId: string): WebContents[] {
+    const hosts = this.rendererHostsByOwner.get(ownerId)
+    if (!hosts) return []
+    for (const host of hosts) {
+      if (host.isDestroyed()) hosts.delete(host)
+    }
+    if (hosts.size === 0) this.rendererHostsByOwner.delete(ownerId)
+    return [...hosts]
+  }
+
   private turnForContext(
     context: RadiusAgentHostBrowserHarnessContext | undefined,
     requestId: string,
@@ -71,7 +143,10 @@ export class AgentTabsController {
       ...payload,
       requestId,
       ...(turn.lease ? { controlLease: turn.lease } : {}),
+      ...(turn.lease ? { ownerId: agentTabOwnerId(turn.lease) ?? undefined } : {}),
     }
+    const mutationOwnerId = this.ownerMutationId(command)
+    this.beginOwnerMutation(mutationOwnerId)
     const channel = agentTabsReplyChannel(requestId)
     const timeoutMs = AGENT_TABS_TIMEOUT_MS
 
@@ -82,6 +157,10 @@ export class AgentTabsController {
         settled = true
         clearTimeout(timer)
         ipcMain.removeListener(channel, onReply)
+        if (value.ok && (command.kind === 'open' || command.kind === 'commitClaim')) {
+          this.rememberRendererHost(command.ownerId ?? null, turn.webContents)
+        }
+        this.finishOwnerMutation(mutationOwnerId)
         resolve(value)
       }
       const onReply = (event: IpcMainEvent, reply: AgentTabsResponse): void => {
@@ -206,6 +285,47 @@ export class AgentTabsController {
     input: Omit<Extract<AgentTabsCommandPayload, { kind: 'release' }>, 'kind'>,
   ): Promise<AgentTabsResponse> {
     return this.command(context, { kind: 'release', ...input })
+  }
+
+  setControlState(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    state: AgentTabControlState,
+  ): Promise<AgentTabsResponse[]> {
+    const ownerId = agentTabOwnerId(context?.controlLease)
+    if (!ownerId) return Promise.resolve([])
+    this.controlStateByOwner.set(ownerId, state)
+    const hosts = this.liveRendererHosts(ownerId)
+    logAgentTabsLifecycle('set-control-state', {
+      requestId: context?.controlLease?.requestId ?? null,
+      turnId: context?.controlLease?.turnId ?? null,
+      state,
+      rendererHostIds: hosts.map((webContents) => webContents.id),
+    })
+    return Promise.all(hosts.map((webContents) => (
+      this.sendTo(webContents, { kind: 'setControlState', state, ownerId })
+    )))
+  }
+
+  async releaseOwner(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+  ): Promise<AgentTabsResponse[]> {
+    const ownerId = agentTabOwnerId(context?.controlLease)
+    if (!ownerId) return []
+    this.controlStateByOwner.set(ownerId, 'revoked')
+    const hosts = this.liveRendererHosts(ownerId)
+    logAgentTabsLifecycle('release-owner', {
+      requestId: context?.controlLease?.requestId ?? null,
+      turnId: context?.controlLease?.turnId ?? null,
+      rendererHostIds: hosts.map((webContents) => webContents.id),
+      pendingMutationCount: this.pendingMutationsByOwner.get(ownerId) ?? 0,
+    })
+    const responses = await Promise.all(hosts.map((webContents) => (
+      this.sendTo(webContents, { kind: 'releaseOwner', ownerId })
+    )))
+    for (const webContents of hosts) this.rendererHostsByOwner.get(ownerId)?.delete(webContents)
+    this.rendererHostsByOwner.delete(ownerId)
+    this.cleanupRevokedOwner(ownerId)
+    return responses
   }
 }
 

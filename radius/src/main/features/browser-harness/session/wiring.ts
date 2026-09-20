@@ -2,12 +2,14 @@ import { BrowserWindow, webContents, type WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 
 import { AgentPage } from './agent-page.ts'
+import { isChatSurfaceUrl } from './chat-surface-url.ts'
 import type { AgentBrowserSessionDeps, CreateOwnedPageOptions } from './agent-browser-session.ts'
 import {
   rendererTabIdentity,
@@ -125,6 +127,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         rendererManaged: true,
       })
       page.rendererTab = rendererTabIdentity(response.tab)
+      page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
       wireVisibilityEmulation(page)
       await page.applyBackgroundEmulation()
       page.markReady()
@@ -147,6 +150,17 @@ function createSessionDeps(): AgentBrowserSessionDeps {
 
     findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id, null),
 
+    async describeClaimableTabs(context) {
+      const live = await agentTabsController.list(context)
+      if (!live.ok || !Array.isArray(live.tabs)) return null
+      const rows = live.tabs.filter((tab) => tab.url && !isChatSurfaceUrl(tab.url)).slice(0, 6)
+      if (rows.length === 0) return null
+      const lines = rows.map((tab) => (
+        `browserTabId=${tab.browserTabId}${tab.active ? ' (current)' : ''} ${JSON.stringify(tab.title || 'Untitled')} ${tab.url}`
+      ))
+      return `Claimable tabs right now (pass one browserTabId to browser_claim_tab): ${lines.join('; ')}.`
+    },
+
     async releaseRendererPage(page, options, context): Promise<void> {
       noteShell(context)
       if (!page.rendererTab) return
@@ -154,6 +168,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         tabId: page.rendererTab.tabId,
         browserTabId: page.rendererTab.browserTabId,
         closeOwned: options.closeOwned,
+        ...(page.rendererOwnerId ? { ownerId: page.rendererOwnerId } : {}),
       }
       const turn = getBrowserHarnessTurn(context?.controlLease)
       if (turn) {

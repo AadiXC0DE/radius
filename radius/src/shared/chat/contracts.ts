@@ -40,6 +40,8 @@ export const CHAT_CONVERSATION_CANCEL_CHANNEL = 'browser-shell:chat.conversation
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
+export const CHAT_TURN_CONTROL_ATTACH_CHANNEL = 'browser-shell:chat.turn.control-attach'
+export const CHAT_TURN_CONTROL_DETACH_CHANNEL = 'browser-shell:chat.turn.control-detach'
 export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
@@ -325,12 +327,37 @@ export interface BrowserShellChatTurnSubscribeRequest {
    * the subscriber if the turn belongs to that conversation.
    */
   conversationId?: string
+  /** Exact attachment granted by main; required when releasing that attachment. */
+  subscriptionId?: string
 }
 
 export interface BrowserShellChatTurnSubscribeResponse {
   ok: boolean
   /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
   active: boolean
+  /** Opaque attachment id returned for an active subscription. */
+  subscriptionId?: string
+  error?: string
+}
+
+export interface BrowserShellChatTurnControlAttachRequest {
+  turnId: string
+  /** Host-stamped conversation identity used to authorize the attachment. */
+  conversationId: string
+  /** Stable identity of the mounted chat surface requesting browser control. */
+  surfaceId: string
+}
+
+export interface BrowserShellChatTurnControlDetachRequest extends BrowserShellChatTurnControlAttachRequest {
+  /** Exact control attachment granted by main. */
+  attachmentId: string
+}
+
+export interface BrowserShellChatTurnControlAttachResponse {
+  ok: boolean
+  /** True when the turn is still live in main; false when it already ended. */
+  active: boolean
+  attachmentId?: string
   error?: string
 }
 

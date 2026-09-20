@@ -7,6 +7,7 @@ export const AGENT_TABS_ERROR_UNAVAILABLE = 'agent-tabs/unavailable'
 export type AgentTabsErrorCode = typeof AGENT_TABS_ERROR_UNAVAILABLE
 
 export type AgentTabOwnership = 'owned' | 'borrowed'
+export type AgentTabControlState = 'active' | 'stale'
 
 export type AgentTabIdentity = {
   tabId: string
@@ -88,10 +89,22 @@ export type AgentTabsReleaseCommand = {
   browserTabId?: string
   targetId?: string
   closeOwned?: boolean
+  ownerId?: string
 }
 
 export type AgentTabsListCommand = {
   kind: 'list'
+}
+
+export type AgentTabsSetControlStateCommand = {
+  kind: 'setControlState'
+  state: AgentTabControlState
+  ownerId?: string
+}
+
+export type AgentTabsReleaseOwnerCommand = {
+  kind: 'releaseOwner'
+  ownerId?: string
 }
 
 export type AgentTabsCommandPayload =
@@ -101,6 +114,8 @@ export type AgentTabsCommandPayload =
   | AgentTabsCommitClaimCommand
   | AgentTabsReleaseCommand
   | AgentTabsListCommand
+  | AgentTabsSetControlStateCommand
+  | AgentTabsReleaseOwnerCommand
 
 export type AgentTabsCommand = AgentTabsCommandPayload & {
   requestId: string
@@ -110,6 +125,15 @@ export type AgentTabsCommand = AgentTabsCommandPayload & {
    * is disposed) run after the turn ended and carry no lease.
    */
   controlLease?: RadiusAgentHostBrowserHarnessControlLease
+  /** Stable ownership key retained by session cleanup after the lease is gone. */
+  ownerId?: string
+}
+
+export function agentTabOwnerId(
+  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
+): string | null {
+  if (!lease?.requestId || !lease.turnId || !lease.token) return null
+  return `${lease.requestId}:${lease.turnId}:${lease.token}`
 }
 
 export type AgentTabsResponse =

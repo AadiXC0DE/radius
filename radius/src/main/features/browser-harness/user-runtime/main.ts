@@ -31,6 +31,7 @@ import { createAutofillFacades } from './facades/autofill.ts'
 import { createBrowserMetaFacade, type AgentTabsBridge } from './facades/browser.ts'
 import { createCaptchaFacade } from './facades/captcha.ts'
 import { createBrowserRunClipboardFacade } from './facades/clipboard.ts'
+import { createAxFacade } from './facades/ax.ts'
 import { createCuaFacade } from './facades/cua.ts'
 import { createDomCuaFacade } from './facades/dom-cua.ts'
 import { createBrowserRunPageFetch } from './facades/fetch.ts'
@@ -153,6 +154,7 @@ function createBrowserRuntimeApi(
     recordAction: options.recordAction,
   })
   const cua = createCuaFacade({ wc, cursor: options.cursor, recordAction: options.recordAction })
+  const ax = createAxFacade({ wc, recordAction: options.recordAction })
   const dom_cua = createDomCuaFacade({
     wc,
     cursor: options.cursor,
@@ -340,6 +342,7 @@ function createBrowserRuntimeApi(
     network,
     storage,
     capabilities: tabCapabilities,
+    ax,
     radiuswright,
     playwright,
     cdp,

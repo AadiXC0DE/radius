@@ -1,5 +1,6 @@
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import type { AgentPage } from '../session/agent-page.ts'
@@ -45,6 +46,7 @@ export async function bindSnapshotToSession(
     expectedUrl: snapshot.url,
   })
   page.rendererTab = rendererTabIdentity(snapshot)
+  page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
   return page
 }
 

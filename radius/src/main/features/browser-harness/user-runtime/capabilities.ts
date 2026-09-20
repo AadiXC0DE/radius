@@ -1,5 +1,12 @@
 export const BROWSER_RUN_TAB_CAPABILITIES = {
-  observation: ['observe', 'visibleDom', 'screenshot', 'inspect', 'inspectRoutes'],
+  observation: ['ax.get', 'ax.snapshot', 'observe', 'visibleDom', 'screenshot', 'inspect', 'inspectRoutes'],
+  ax: {
+    note: 'tab.ax.get() returns the accessibility tree the observation shows: one line per element ("- role \\"name\\" [state] [ref=eN]"), nested by hierarchy, text in reading order. Act on a ref directly; refs stay valid until the element is removed.',
+    read: ['get({ maxChars?, root?, mode?: "full" | "diff" | "auto" })', 'snapshot()'],
+    diff: 'The first tab.ax.get() on a document returns the whole tree; later calls return only added (+) and removed (-) lines with their unchanged ancestors for context. Pass { mode: "full" } to re-read everything.',
+    actions: ['click', 'dblclick', 'hover', 'fill', 'clear', 'replaceText', 'type', 'press', 'check', 'uncheck', 'selectOption', 'scrollIntoView', 'focus', 'innerText', 'textContent', 'getAttribute', 'isVisible', 'isEnabled', 'boundingBox', 'locator'],
+    example: 'const tree = await tab.ax.get(); await tab.ax.fill("e14", "radius"); await tab.ax.press("e14", "Enter"); return await tab.ax.get({ maxChars: 8000 })',
+  },
   query: ['searchPage', 'findText', 'findElements'],
   nativeInput: ['click', 'doubleClick', 'move', 'drag', 'type', 'keypress', 'scroll'],
   domInput: ['click', 'doubleClick', 'scroll', 'type', 'keypress'],

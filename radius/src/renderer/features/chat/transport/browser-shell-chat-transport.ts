@@ -11,14 +11,17 @@ import type {
 import { getBrowserShellChatContext } from '../host/browser-shell-chat-context-registry'
 import { browserShellRadiusTurnStore } from '../host/browser-shell-radius-turn-store'
 import { scheduleCoalesced } from '../lib/coalesced-schedule'
+import { setUnthrottledInterval } from '../lib/unthrottled-interval'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
 import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
+import { isPiCodexIntelligenceLevel, isPiCodexSpeed } from '@shared/pi/codex-runtime-settings'
 import {
   resolveBrowserShellRuntimeSelection,
   runtimeSelectionForProviderExecution,
 } from '../runtime/browser-shell-runtime-selection'
 import { resolveChatRequestActiveTurnIndex } from './chat-turn-index'
+import { observeBrowserShellChatTurn } from './browser-shell-chat-turn-subscription'
 
 interface AsyncChunkQueue<T> {
   push(chunk: T): void
@@ -234,8 +237,8 @@ function effectiveRuntimeForRequest(
       ...(request.provider ? { provider: request.provider } : {}),
       ...(request.model ? { model: request.model } : {}),
       ...(request.credentialSource ? { credentialSource: request.credentialSource } : {}),
-      ...(request.intelligenceLevel ? { intelligenceLevel: request.intelligenceLevel } : {}),
-      ...(request.speed ? { speed: request.speed } : {}),
+      ...(isPiCodexIntelligenceLevel(request.intelligenceLevel) ? { intelligenceLevel: request.intelligenceLevel } : {}),
+      ...(isPiCodexSpeed(request.speed) ? { speed: request.speed } : {}),
       ...(request.agentExecutionMode ? { agentExecutionMode: request.agentExecutionMode } : {}),
     },
   })
@@ -349,7 +352,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     const deltaTextBySegment = new Map<string, string>()
     let offEvents: (() => void) | undefined
     let offEnd: (() => void) | undefined
-    let resumePollTimer: ReturnType<typeof setInterval> | undefined
+    let stopResumePoll: (() => void) | undefined
     let resumeInFlight = false
     let finished = false
     let aborted = false
@@ -358,6 +361,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     let flushScheduled = false
     const controlKey = activeTurnControlKey(context.identity.scopeId, sessionId)
     let abortListener: (() => void) | undefined
+    let turnSubscription: ReturnType<typeof observeBrowserShellChatTurn> | null = null
 
     debugChatSend('chat-transport:context-resolved', {
       requestId,
@@ -497,9 +501,9 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     }
 
     const clearResumePoll = () => {
-      if (!resumePollTimer) return
-      clearInterval(resumePollTimer)
-      resumePollTimer = undefined
+      if (!stopResumePoll) return
+      stopResumePoll()
+      stopResumePoll = undefined
     }
 
     const detachTurnListeners = () => {
@@ -508,6 +512,8 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       offEvents = undefined
       offEnd?.()
       offEnd = undefined
+      turnSubscription?.release()
+      turnSubscription = null
       activeTurnControls.delete(controlKey)
       if (abortListener && options?.signal) {
         options.signal.removeEventListener('abort', abortListener)
@@ -549,7 +555,8 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
 
     const startResumePoll = () => {
       clearResumePoll()
-      resumePollTimer = setInterval(() => {
+      // Worker-driven: the lease heartbeat must survive hidden-window timer throttling.
+      stopResumePoll = setUnthrottledInterval(() => {
         void resumeFromJournal()
       }, TURN_RESUME_POLL_INTERVAL_MS)
     }
@@ -778,6 +785,11 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       conversationId: context.identity.conversationId,
       projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,
     })
+    turnSubscription = observeBrowserShellChatTurn(
+      activeTurnId,
+      context.identity.conversationId,
+      'transport',
+    )
     installTurnListeners(turnId)
     startResumePoll()
     if (finished || options?.signal?.aborted) {

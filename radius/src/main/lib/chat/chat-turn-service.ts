@@ -36,6 +36,9 @@ import {
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlAttachResponse,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
@@ -70,10 +73,14 @@ import {
 } from '@main/features/worktrees/workspace-activity-guard'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
+  BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS,
   createBrowserHarnessControlLease,
+  deactivateBrowserHarnessControlLease,
+  reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
+import { agentTabsController } from '@main/features/browser-harness/agent-tabs/agent-tabs-controller'
 import { browserHarnessRpcServer } from '@main/features/browser-harness/rpc/browser-harness-rpc-server.ts'
 import { radiusAutomationEnvironment } from '@main/features/automation/automation-server.ts'
 import { decodeTabId, encodeTabId, encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
@@ -341,6 +348,18 @@ interface ActiveTurn {
    * released, so we count subscriptions per webContents.
    */
   subscribers: Map<WebContents, number>
+  /** Exact event-observer subscriptions, separate from browser-control authority. */
+  observerAttachments: Map<string, {
+    webContents: WebContents
+    onDestroyed: () => void
+  }>
+  /** Exact visible-surface attachments authorized to keep browser control live. */
+  controlAttachments: Map<string, {
+    webContents: WebContents
+    surfaceId: string
+    state: 'active' | 'stale'
+    onDestroyed: () => void
+  }>
   /**
    * Payloads (event batches + end) actually received by a live webContents.
    * Still zero at turn end means the turn ran headless — every subscriber was
@@ -356,6 +375,7 @@ interface ActiveTurn {
   request: BrowserShellChatTurnStartRequest
   phase: ActiveTurnPhase
   controlLease: RadiusAgentHostBrowserHarnessControlLease
+  controlLeaseExpiry: NodeJS.Timeout | null
   pendingPermissions: Map<string, PendingPermission>
   worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
@@ -638,6 +658,8 @@ export class ChatTurnService {
       startedAt: now,
       webContents,
       subscribers: new Map([[webContents, 1]]),
+      observerAttachments: new Map(),
+      controlAttachments: new Map(),
       deliveredPayloadCount: 0,
       nextSeq: 1,
       emittedTerminalEventKinds: new Set(),
@@ -645,6 +667,7 @@ export class ChatTurnService {
       request,
       phase: 'starting',
       controlLease,
+      controlLeaseExpiry: null,
       pendingPermissions: new Map(),
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch((error) => {
         warnChatSendDebug('chat-turn-service:worktree-baseline-failed', {
@@ -691,7 +714,7 @@ export class ChatTurnService {
       requestedModel: request.context.runtime.model,
       webContentsId: webContents.id,
     })
-    registerBrowserHarnessCursorTurn(controlLease, webContents)
+    this.activateBrowserControl(active, webContents)
 
     const transcript = transcriptCapabilitiesForSource(source)
     const initial = this.appendServiceEvent(active, 'turn.started', {
@@ -757,6 +780,8 @@ export class ChatTurnService {
       source: args.source,
       startedAt: now,
       subscribers: new Map(),
+      observerAttachments: new Map(),
+      controlAttachments: new Map(),
       deliveredPayloadCount: 0,
       nextSeq: 1,
       emittedTerminalEventKinds: new Set(),
@@ -764,6 +789,7 @@ export class ChatTurnService {
       request,
       phase: 'running',
       controlLease,
+      controlLeaseExpiry: null,
       pendingPermissions: new Map(),
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
@@ -783,6 +809,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
+    this.scheduleBrowserControlExpiry(active)
     this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
@@ -909,20 +936,20 @@ export class ChatTurnService {
 	      })
 	      return { ok: true }
 	    }
-	    if (active.phase !== 'starting') {
-	      warnChatSendDebug('chat-turn-service:continue-turn-not-starting', {
-	        requestId: active.requestId,
-	        turnId: active.turnId,
-	        phase: active.phase,
-	      })
-	      return { ok: false, error: 'Chat turn is no longer accepting work.' }
-	    }
-	    if (blockedWorkspaceActivity(active.cwd)) {
-	      this.cancelActiveTurn(active)
-	      return { ok: false, error: 'This workspace is being deleted and cannot start new activity.' }
-	    }
-	    refreshBrowserHarnessControlLease(active.controlLease)
-	    active.phase = 'launching'
+    if (active.phase !== 'starting') {
+      warnChatSendDebug('chat-turn-service:continue-turn-not-starting', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        phase: active.phase,
+      })
+      return { ok: false, error: 'Chat turn is no longer accepting work.' }
+    }
+    if (blockedWorkspaceActivity(active.cwd)) {
+      this.cancelActiveTurn(active)
+      return { ok: false, error: 'This workspace is being deleted and cannot start new activity.' }
+    }
+    this.refreshBrowserControl(active)
+    active.phase = 'launching'
 
     logChatSendDebug('chat-turn-service:continue-turn-scheduling-run', {
       requestId: active.requestId,
@@ -960,7 +987,10 @@ export class ChatTurnService {
     return { ok: true }
   }
 
-  resumeTurn(request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse {
+  resumeTurn(
+    request: BrowserShellChatTurnResumeRequest,
+    webContents?: WebContents,
+  ): BrowserShellChatTurnResumeResponse {
     if (request.conversationId && !this.turnBelongsToConversation(request.turnId, request.conversationId)) {
       warnChatSendDebug('chat-turn-service:resume-turn-forbidden', {
         turnId: request.turnId,
@@ -969,7 +999,7 @@ export class ChatTurnService {
       return { ok: false, events: [], error: 'Turn does not belong to this conversation.' }
     }
     const active = this.activeByTurnId.get(request.turnId)
-    if (active) refreshBrowserHarnessControlLease(active.controlLease)
+    if (active) this.refreshBrowserControl(active, webContents)
     const response: BrowserShellChatTurnResumeResponse = {
       ok: true,
       events: this.journal.getEventsAfter(request.turnId, request.afterSeq),
@@ -1690,7 +1720,7 @@ export class ChatTurnService {
       })
       if (!response.ok) return { ok: false, error: response.error }
     }
-    refreshBrowserHarnessControlLease(active.controlLease)
+    this.refreshBrowserControl(active)
     return {
       ok: true,
       requestId: active.requestId,
@@ -2161,6 +2191,106 @@ export class ChatTurnService {
     return delivered
   }
 
+  private scheduleBrowserControlExpiry(active: ActiveTurn): void {
+    if (active.controlLeaseExpiry) clearTimeout(active.controlLeaseExpiry)
+    active.controlLeaseExpiry = setTimeout(() => {
+      active.controlLeaseExpiry = null
+      this.deactivateBrowserControl(active, 'heartbeat-timeout')
+    }, BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS + 1)
+    active.controlLeaseExpiry.unref()
+  }
+
+  private refreshBrowserControl(active: ActiveTurn, webContents?: WebContents): boolean {
+    if (webContents) {
+      const matching = [...active.controlAttachments.values()].filter((attachment) => (
+        attachment.webContents.id === webContents.id && !attachment.webContents.isDestroyed()
+      ))
+      if (matching.length === 0) return false
+      if (matching.some((attachment) => attachment.state === 'stale')) {
+        for (const attachment of matching) attachment.state = 'active'
+        return this.activateBrowserControl(active, webContents)
+      }
+    }
+    const refreshed = refreshBrowserHarnessControlLease(active.controlLease)
+    if (refreshed) this.scheduleBrowserControlExpiry(active)
+    return refreshed
+  }
+
+  private activateBrowserControl(active: ActiveTurn, webContents: WebContents): boolean {
+    if (webContents.isDestroyed()) return false
+    if (!reactivateBrowserHarnessControlLease(active.controlLease)) return false
+    hideBrowserHarnessCursorForLease(active.controlLease)
+    registerBrowserHarnessCursorTurn(active.controlLease, webContents)
+    this.scheduleBrowserControlExpiry(active)
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    void agentTabsController.setControlState(context, 'active').then((responses) => {
+      logChatSendDebug('chat-turn-service:browser-control-active-dispatched', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        webContentsId: webContents.id,
+        attachmentCount: active.controlAttachments.size,
+        rendererResponseCount: responses.length,
+        rendererFailureCount: responses.filter((response) => !response.ok).length,
+      })
+    }).catch((error) => {
+      warnChatSendDebug('chat-turn-service:browser-control-active-dispatch-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+    return true
+  }
+
+  private deactivateBrowserControl(active: ActiveTurn, reason: string): void {
+    if (active.controlLeaseExpiry) {
+      clearTimeout(active.controlLeaseExpiry)
+      active.controlLeaseExpiry = null
+    }
+    if (reason === 'heartbeat-timeout') {
+      for (const attachment of active.controlAttachments.values()) attachment.state = 'stale'
+    }
+    const leaseChanged = deactivateBrowserHarnessControlLease(active.controlLease)
+    logChatSendDebug('chat-turn-service:browser-control-deactivate', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      reason,
+      leaseChanged,
+      attachments: [...active.controlAttachments.entries()].map(([attachmentId, attachment]) => ({
+        attachmentId,
+        surfaceId: attachment.surfaceId,
+        webContentsId: attachment.webContents.id,
+        destroyed: attachment.webContents.isDestroyed(),
+        state: attachment.state,
+      })),
+    })
+    if (!leaseChanged) return
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    void agentTabsController.setControlState(context, 'stale').then((responses) => {
+      logChatSendDebug('chat-turn-service:browser-control-stale-dispatched', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        reason,
+        rendererResponseCount: responses.length,
+        rendererFailureCount: responses.filter((response) => !response.ok).length,
+      })
+    }).catch((error) => {
+      warnChatSendDebug('chat-turn-service:browser-control-stale-dispatch-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        reason,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+    unregisterBrowserHarnessCursorTurn(active.controlLease)
+    logChatSendDebug('chat-turn-service:browser-control-stale', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      reason,
+      attachmentCount: active.controlAttachments.size,
+    })
+  }
+
   subscribeTurn(
     request: BrowserShellChatTurnSubscribeRequest,
     webContents: WebContents,
@@ -2179,14 +2309,32 @@ export class ChatTurnService {
       // resumeTurn and reads the end payload there. Nothing live to attach to.
       return { ok: true, active: false }
     }
+    if (webContents.isDestroyed()) {
+      return { ok: false, active: false, error: 'Chat surface is no longer available.' }
+    }
+    const subscriptionId = `chat-sub-${randomUUID()}`
+    const onDestroyed = () => {
+      logChatSendDebug('chat-turn-service:observer-renderer-destroyed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        subscriptionId,
+        webContentsId: webContents.id,
+        observerAttachmentCount: active.observerAttachments.size,
+      })
+      this.detachTurnObserver(active, subscriptionId, webContents)
+    }
+    active.observerAttachments.set(subscriptionId, { webContents, onDestroyed })
+    webContents.once('destroyed', onDestroyed)
     active.subscribers.set(webContents, (active.subscribers.get(webContents) ?? 0) + 1)
     logChatSendDebug('chat-turn-service:subscribe-turn', {
       turnId: request.turnId,
       webContentsId: webContents.id,
       refCount: active.subscribers.get(webContents) ?? 0,
       subscriberCount: active.subscribers.size,
+      observerAttachmentCount: active.observerAttachments.size,
+      controlAttachmentCount: active.controlAttachments.size,
     })
-    return { ok: true, active: true }
+    return { ok: true, active: true, subscriptionId }
   }
 
   unsubscribeTurn(
@@ -2206,14 +2354,176 @@ export class ChatTurnService {
       })
       return
     }
+    let subscriptionId = request.subscriptionId
+    if (subscriptionId) {
+      const attachment = active.observerAttachments.get(subscriptionId)
+      if (!attachment || attachment.webContents.id !== webContents.id) {
+        warnChatSendDebug('chat-turn-service:unsubscribe-turn-unknown-subscription', {
+          turnId: request.turnId,
+          subscriptionId,
+          webContentsId: webContents.id,
+        })
+        return
+      }
+    } else {
+      subscriptionId = [...active.observerAttachments.entries()].find(([, attachment]) => (
+        attachment.webContents.id === webContents.id
+      ))?.[0]
+    }
+    if (!subscriptionId) return
+    this.detachTurnObserver(active, subscriptionId, webContents)
+  }
+
+  private detachTurnObserver(
+    active: ActiveTurn,
+    subscriptionId: string,
+    webContents: WebContents,
+  ): void {
+    const attachment = active.observerAttachments.get(subscriptionId)
+    if (!attachment || attachment.webContents.id !== webContents.id) return
+    active.observerAttachments.delete(subscriptionId)
+    if (!attachment.webContents.isDestroyed()) {
+      attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+    }
     const next = (active.subscribers.get(webContents) ?? 0) - 1
     if (next > 0) active.subscribers.set(webContents, next)
     else active.subscribers.delete(webContents)
-    logChatSendDebug('chat-turn-service:unsubscribe-turn', {
-      turnId: request.turnId,
+    logChatSendDebug('chat-turn-service:observer-detached', {
+      turnId: active.turnId,
       webContentsId: webContents.id,
       refCount: Math.max(next, 0),
       subscriberCount: active.subscribers.size,
+      subscriptionId,
+      observerAttachmentCount: active.observerAttachments.size,
+      controlAttachmentCount: active.controlAttachments.size,
+    })
+  }
+
+  attachBrowserControl(
+    request: BrowserShellChatTurnControlAttachRequest,
+    webContents: WebContents,
+  ): BrowserShellChatTurnControlAttachResponse {
+    if (!this.turnBelongsToConversation(request.turnId, request.conversationId)) {
+      return { ok: false, active: false, error: 'Turn does not belong to this conversation.' }
+    }
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active) return { ok: true, active: false }
+    if (webContents.isDestroyed()) {
+      return { ok: false, active: false, error: 'Chat surface is no longer available.' }
+    }
+    const surfaceId = typeof request.surfaceId === 'string' ? request.surfaceId.trim() : ''
+    if (!surfaceId) {
+      return { ok: false, active: false, error: 'Browser control attachment requires a surface id.' }
+    }
+    const attachmentId = `chat-control-${randomUUID()}`
+    const onDestroyed = () => {
+      logChatSendDebug('chat-turn-service:control-attachment-renderer-destroyed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        attachmentId,
+        surfaceId,
+        webContentsId: webContents.id,
+        controlAttachmentCount: active.controlAttachments.size,
+      })
+      this.detachBrowserControlAttachment(active, attachmentId, webContents, 'renderer-destroyed')
+    }
+    active.controlAttachments.set(attachmentId, {
+      webContents,
+      surfaceId,
+      state: 'active',
+      onDestroyed,
+    })
+    webContents.once('destroyed', onDestroyed)
+    if (!this.activateBrowserControl(active, webContents)) {
+      webContents.removeListener('destroyed', onDestroyed)
+      active.controlAttachments.delete(attachmentId)
+      return { ok: false, active: false, error: 'Browser control lease is no longer available.' }
+    }
+    logChatSendDebug('chat-turn-service:control-attachment-attached', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      attachmentId,
+      surfaceId,
+      webContentsId: webContents.id,
+      controlAttachmentCount: active.controlAttachments.size,
+    })
+    return { ok: true, active: true, attachmentId }
+  }
+
+  detachBrowserControl(
+    request: BrowserShellChatTurnControlDetachRequest,
+    webContents: WebContents,
+  ): void {
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active || active.conversationId !== request.conversationId) return
+    const attachment = active.controlAttachments.get(request.attachmentId)
+    if (
+      !attachment ||
+      attachment.webContents.id !== webContents.id ||
+      attachment.surfaceId !== request.surfaceId
+    ) {
+      warnChatSendDebug('chat-turn-service:control-detach-unknown-attachment', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        attachmentId: request.attachmentId,
+        surfaceId: request.surfaceId,
+        webContentsId: webContents.id,
+      })
+      return
+    }
+    this.detachBrowserControlAttachment(
+      active,
+      request.attachmentId,
+      webContents,
+      'last-control-surface-detached',
+    )
+  }
+
+  private detachBrowserControlAttachment(
+    active: ActiveTurn,
+    attachmentId: string,
+    webContents: WebContents,
+    staleReason: string,
+  ): void {
+    const attachment = active.controlAttachments.get(attachmentId)
+    if (!attachment || attachment.webContents.id !== webContents.id) {
+      warnChatSendDebug('chat-turn-service:control-attachment-detach-ignored', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        attachmentId,
+        webContentsId: webContents.id,
+        attachmentFound: Boolean(attachment),
+        attachmentWebContentsId: attachment?.webContents.id ?? null,
+        staleReason,
+      })
+      return
+    }
+    logChatSendDebug('chat-turn-service:control-attachment-detach', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      attachmentId,
+      surfaceId: attachment.surfaceId,
+      webContentsId: webContents.id,
+      staleReason,
+      controlAttachmentCountBefore: active.controlAttachments.size,
+    })
+    active.controlAttachments.delete(attachmentId)
+    if (!attachment.webContents.isDestroyed()) {
+      attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+    }
+    const remaining = [...active.controlAttachments.values()].findLast((candidate) => (
+      candidate.state === 'active' && !candidate.webContents.isDestroyed()
+    ))
+    if (remaining) this.activateBrowserControl(active, remaining.webContents)
+    else this.deactivateBrowserControl(active, staleReason)
+    logChatSendDebug('chat-turn-service:control-attachment-detached', {
+      turnId: active.turnId,
+      webContentsId: webContents.id,
+      subscriberCount: active.subscribers.size,
+      attachmentId,
+      surfaceId: attachment.surfaceId,
+      controlAttachmentCount: active.controlAttachments.size,
+      staleReason,
     })
   }
 
@@ -2466,14 +2776,30 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    void agentTabsController.releaseOwner(context).catch(() => undefined)
     this.releaseAgentControlledTabsAtTurnEnd(active)
     void active.worktreeBaselinePromise
       .then((snapshot) => disposeTurnWorktreeSnapshot(snapshot))
       .catch(() => undefined)
     clearInterval(active.heartbeat)
+    if (active.controlLeaseExpiry) clearTimeout(active.controlLeaseExpiry)
+    active.controlLeaseExpiry = null
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)
     active.subscribers.clear()
+    for (const attachment of active.observerAttachments.values()) {
+      if (!attachment.webContents.isDestroyed()) {
+        attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+      }
+    }
+    active.observerAttachments.clear()
+    for (const attachment of active.controlAttachments.values()) {
+      if (!attachment.webContents.isDestroyed()) {
+        attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+      }
+    }
+    active.controlAttachments.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
     // Safety net: finishTurnTccTelemetry already popped the record on the end

@@ -33,6 +33,7 @@ import { useBrowserShellChatHost } from '../browser-shell-chat-host'
 import {
   hydrateBrowserShellChatTurnJournal,
   expandBrowserShellChatTurnHydration,
+  attachVisibleBrowserShellActiveTurnControl,
   subscribeHydratedBrowserShellActiveTurn,
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
@@ -55,10 +56,14 @@ export type BrowserShellUseChatSessionReturn =
       options?: BrowserShellSendMessageWithPreflightOptions,
     ) => Promise<void>
     resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
+    /** Widen the hydrated turn window for this conversation (older turns on demand). */
+    expandHydration: () => void
   }
 
-type OptionsWithBody = { body?: SendMessageOptions['body'] }
-export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions['body']>>
+// chat-core types `sendMessage` options on ChatMessageLike but the preflight
+// path on ChatMessage; the host merge keeps whichever the caller passed.
+type OptionsWithBody = { body?: SendMessageOptions<ChatMessage>['body'] | SendMessageOptions['body'] }
+export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions<ChatMessage>['body']>>
 
 function imageAttachmentToSteerImage(attachment: ChatAttachment):
   | { type: 'image'; data: string; mimeType: string }
@@ -89,7 +94,7 @@ export type BrowserShellSendMessageWithPreflightOptions =
 function mergeOptionsWithHostBody<T extends OptionsWithBody>(
   options: T | undefined,
   host: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>,
-): T & { body: NonNullable<SendMessageOptions['body']> } {
+): T & { body: NonNullable<T['body']> } {
   return {
     ...(options as T),
     body: {
@@ -107,7 +112,7 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
       agentExecutionMode: options?.body?.agentExecutionMode ?? host.runtime.agentExecutionMode,
     },
-  } as T & { body: NonNullable<SendMessageOptions['body']> }
+  } as T & { body: NonNullable<T['body']> }
 }
 
 function cancelActiveBrowserShellRadiusTurn(scopeId: string, sessionId: string): void {
@@ -146,6 +151,7 @@ export function stopBrowserShellChatSession(
  */
 export function useBrowserShellChatSession(
   identity: ActiveConversationIdentity,
+  surfaceId?: string,
 ): BrowserShellUseChatSessionReturn {
   const host = useBrowserShellChatHost()
   const { resolveChatContext } = host
@@ -159,7 +165,7 @@ export function useBrowserShellChatSession(
     throw new Error('useBrowserShellChatSession could not resolve a chat context for the given identity')
   }
 
-  return useBoundChatSession(chatContext, resolveLatestChatContext)
+  return useBoundChatSession(chatContext, resolveLatestChatContext, surfaceId)
 }
 
 /**
@@ -186,6 +192,7 @@ export function useActiveBrowserShellChatSession(): BrowserShellUseChatSessionRe
 function useBoundChatSession(
   chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>,
   resolveLatestChatContext: () => NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']> | null,
+  surfaceId?: string,
 ): BrowserShellUseChatSessionReturn {
   const scopeId = chatContext.identity.scopeId
   const sessionId = chatContext.identity.sessionId
@@ -257,10 +264,32 @@ function useBoundChatSession(
   ])
 
   React.useEffect(() => {
-    return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
+    if (!surfaceId) return undefined
+    return attachVisibleBrowserShellActiveTurnControl({
+      scopeId,
+      sessionId,
+      conversationId: chatContext.identity.conversationId,
+      surfaceId,
+    }) ?? undefined
   }, [
     scopeId,
     sessionId,
+    chatContext.identity.conversationId,
+    radiusTurnSnapshot.activeTurnId,
+    radiusTurnSnapshot.isStreaming,
+    surfaceId,
+  ])
+
+  React.useEffect(() => {
+    return subscribeHydratedBrowserShellActiveTurn({
+      scopeId,
+      sessionId,
+      conversationId: chatContext.identity.conversationId,
+    }) ?? undefined
+  }, [
+    scopeId,
+    sessionId,
+    chatContext.identity.conversationId,
     radiusTurnSnapshot.activeTurnHydrated,
     radiusTurnSnapshot.activeTurnId,
     radiusTurnSnapshot.isStreaming,

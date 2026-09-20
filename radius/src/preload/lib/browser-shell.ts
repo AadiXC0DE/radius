@@ -381,6 +381,8 @@ import {
   CHAT_TURN_RESUME_CHANNEL,
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+  CHAT_TURN_CONTROL_DETACH_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
@@ -429,6 +431,9 @@ import {
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlAttachResponse,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
@@ -2912,6 +2917,15 @@ export const browserShell = {
   },
   chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
     ipcRenderer.send(CHAT_TURN_UNSUBSCRIBE_CHANNEL, request)
+  },
+  chatTurnControlAttach: (request: BrowserShellChatTurnControlAttachRequest) => {
+    return ipcRenderer.invoke(
+      CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+      request,
+    ) as Promise<BrowserShellChatTurnControlAttachResponse>
+  },
+  chatTurnControlDetach: (request: BrowserShellChatTurnControlDetachRequest) => {
+    ipcRenderer.send(CHAT_TURN_CONTROL_DETACH_CHANNEL, request)
   },
   chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL, request) as Promise<BrowserShellChatTurnActiveForConversationResponse>

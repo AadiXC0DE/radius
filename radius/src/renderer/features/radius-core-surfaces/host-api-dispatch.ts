@@ -17,6 +17,10 @@ import type {
   NativeBrowserTabsSnapshot,
   NativeBrowserTabSnapshot,
 } from '@shared/native-browser/contracts'
+import {
+  attachBrowserShellChatTurnControl,
+  observeBrowserShellChatTurn,
+} from '@renderer/features/chat/transport/browser-shell-chat-turn-subscription'
 
 const runtimeMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('runtime'))
 const capabilityMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('capabilities'))
@@ -67,6 +71,8 @@ const chatSubscriptionPaths = new Set(getRadiusCoreHostApiSubscriptionGroupPaths
  */
 export interface RadiusCoreSurfaceScope {
   chatConversationId: string | null
+  /** Host-stamped identity for one mounted internal surface. */
+  surfaceId?: string | null
   surfaceName?: RadiusCoreSurfaceName | null
   href?: string | null
   browserTabId?: number
@@ -372,32 +378,75 @@ export function scopeChatRequestArgs(
   return [{ ...toRecord(args[0]), conversationId }]
 }
 
+const sharedChatTurnControlAttachments = new Map<string, {
+  refCount: number
+  release: () => void
+}>()
+
+function retainChatTurnControlAttachment(
+  turnId: string,
+  conversationId: string,
+  surfaceId: string | null | undefined,
+): (() => void) | null {
+  const normalizedSurfaceId = surfaceId?.trim()
+  if (!normalizedSurfaceId) return null
+  const key = `${normalizedSurfaceId}\u0000${conversationId}\u0000${turnId}`
+  const existing = sharedChatTurnControlAttachments.get(key)
+  if (existing) {
+    existing.refCount += 1
+  } else {
+    const attachment = attachBrowserShellChatTurnControl(
+      turnId,
+      conversationId,
+      normalizedSurfaceId,
+      'host-api-surface',
+    )
+    sharedChatTurnControlAttachments.set(key, {
+      refCount: 1,
+      release: () => attachment.release(),
+    })
+  }
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    const current = sharedChatTurnControlAttachments.get(key)
+    if (!current) return
+    current.refCount -= 1
+    if (current.refCount > 0) return
+    sharedChatTurnControlAttachments.delete(key)
+    current.release()
+  }
+}
+
 export function subscribeChatTurnStream(
   kind: 'events' | 'end',
   turnId: string,
   conversationId: string,
   emit: (payload: unknown) => void,
+  surfaceId?: string | null,
 ): () => void {
   const shell = window.browserShell
   const off = kind === 'events'
     ? shell.onChatTurnEvents(turnId, (payload) => emit(payload))
     : shell.onChatTurnEnd(turnId, (payload) => emit(payload))
-  let leased = false
+  const observer = observeBrowserShellChatTurn(
+    turnId,
+    conversationId,
+    kind === 'events' ? 'host-api-events' : 'host-api-end',
+  )
+  const releaseControl = retainChatTurnControlAttachment(
+    turnId,
+    conversationId,
+    surfaceId,
+  )
   let disposed = false
-  void shell.chatTurnSubscribe({ turnId, conversationId })
-    .then((response) => {
-      if (!response?.ok || response.active === false) return
-      if (disposed) shell.chatTurnUnsubscribe({ turnId, conversationId })
-      else leased = true
-    })
-    .catch(() => undefined)
   return () => {
+    if (disposed) return
     disposed = true
     off()
-    if (leased) {
-      leased = false
-      shell.chatTurnUnsubscribe({ turnId, conversationId })
-    }
+    observer.release()
+    releaseControl?.()
   }
 }
 
@@ -923,10 +972,10 @@ export function subscribeRadiusCoreBrowserShellPath(
     if (!turnId) throw new Error(`${path} requires a turn id`)
     const conversationId = requireChatConversationId(path, scope)
     if (path === 'agent.turnEvents' || path === 'chat.turnEvents') {
-      return subscribeChatTurnStream('events', turnId, conversationId, emit)
+      return subscribeChatTurnStream('events', turnId, conversationId, emit, scope?.surfaceId)
     }
     if (path === 'agent.turnEnd' || path === 'chat.turnEnd') {
-      return subscribeChatTurnStream('end', turnId, conversationId, emit)
+      return subscribeChatTurnStream('end', turnId, conversationId, emit, scope?.surfaceId)
     }
   }
   if (projectGitSubscriptionPaths.has(path)) {

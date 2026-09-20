@@ -138,6 +138,38 @@ test('workspace closure prunes native-absent agent claims in one publication', (
   unsubscribe()
 })
 
+test('owner-scoped stale state cannot clear another active agent owner', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' }, 'owner-a')
+  store.set(10, { ownership: 'borrowed' }, 'owner-b')
+  store.setOwnerControlState('owner-a', 'stale')
+
+  assert.deepEqual([...store.claimedTabIds()], [10])
+  assert.deepEqual([...store.ownedTabIds()], [10])
+  assert.equal(store.get(10, 'owner-a')?.controlState, 'stale')
+  assert.equal(store.get(10, 'owner-b')?.controlState, 'active')
+
+  store.setOwnerControlState('owner-b', 'stale')
+  assert.deepEqual([...store.claimedTabIds()], [])
+  assert.deepEqual([...store.ownedTabIds()], [10])
+})
+
+test('owner release and popup inheritance preserve unrelated ownership records', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' }, 'owner-a')
+  store.set(10, { ownership: 'borrowed' }, 'owner-b')
+  store.copyOwners(10, 20)
+  store.deleteOwner('owner-a')
+
+  assert.equal(store.get(10, 'owner-a'), undefined)
+  assert.equal(store.get(20, 'owner-a'), undefined)
+  assert.equal(store.get(10, 'owner-b')?.ownership, 'borrowed')
+  assert.equal(store.get(20, 'owner-b')?.ownership, 'borrowed')
+  assert.deepEqual([...store.claimedTabIds()], [10, 20])
+})
+
 test('turn registry cleanup leaves browser target lifetime to the session layer', async () => {
   const turnRegistry = await source('radius/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const sessionRegistry = await source('radius/src/main/features/browser-harness/session/session-registry.ts')
@@ -173,6 +205,12 @@ test('agent tabs controller routes through the browser harness turn registry', a
   assert.doesNotMatch(controller, /browserTabRegistry/)
   assert.doesNotMatch(controller, /rememberAgentSelectedTargetWebContents/)
   assert.match(controller, /sendTo\(webContents: WebContents/)
+  assert.match(controller, /rendererHostsByOwner/)
+  assert.match(controller, /controlStateByOwner/)
+  assert.match(controller, /pendingMutationsByOwner/)
+  assert.match(controller, /state === 'revoked'/)
+  assert.match(controller, /sendTo\(webContents, \{ kind: 'setControlState', state, ownerId \}\)/)
+  assert.match(controller, /sendTo\(webContents, \{ kind: 'releaseOwner', ownerId \}\)/)
   assert.match(controller, /openOwnedTab/)
   assert.match(factory, /\.getBrowserTab\?\.\(browserTabId\)/)
   assert.match(factory, /resolveOwnedPageWebContents/)
