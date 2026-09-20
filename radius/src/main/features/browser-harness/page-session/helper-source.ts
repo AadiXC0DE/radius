@@ -1459,8 +1459,23 @@ const browserPageHelperFactory = () => {
         return first ? first.getAttribute(String(payload.name || '')) : null
       case 'isVisible':
         return first ? isVisible(first) : false
+      case 'isHidden':
+        return first ? !isVisible(first) : true
       case 'isEnabled':
         return first ? !isDisabled(first) : false
+      case 'isDisabled':
+        return first ? isDisabled(first) : false
+      case 'isEditable':
+        return first ? elementState(first, 'editable').matches : false
+      case 'inputValue': {
+        if (!first) return null
+        const field = first as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+        return typeof field.value === 'string' ? field.value : null
+      }
+      case 'innerHTML':
+        return first ? first.innerHTML : null
+      case 'allInnerTexts':
+        return nodes.map((node) => clean((node as HTMLElement).innerText || node.textContent || ''))
       case 'focus':
         if (!first || typeof first.focus !== 'function') return false
         scrollNodeIntoViewIfNeeded(first)

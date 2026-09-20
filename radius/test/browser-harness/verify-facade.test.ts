@@ -246,3 +246,34 @@ test('constraint checklist: declare, cover on passing checkpoint, snapshot unmet
   })
   assert.deepEqual(store.snapshot()?.unmet, ['color: black', 'sorted by price'])
 })
+
+test('not.<matcher> negates locator and page matchers with auto-retry semantics', async () => {
+  const { facade } = makeFacade('https://shop.example/cart')
+  const soldOut = await facade.expect(fakeLocator({ text: 'In stock' }), { timeout: 0 }).not.toContainText('Sold out')
+  assert.equal(soldOut.ok, true)
+  assert.equal(soldOut.matcher, 'not.toContainText')
+
+  const wrong = await facade.expect(fakeLocator({ text: 'Sold out' }), { timeout: 0 }).not.toContainText('Sold out')
+  assert.equal(wrong.ok, false)
+
+  const page = await facade.expect(undefined, { timeout: 0 }).not.toHaveURL('/checkout')
+  assert.equal(page.ok, true)
+})
+
+test('toHaveValue, toBeDisabled, toBeEditable and toHaveClass read the matching locator methods', async () => {
+  const { facade } = makeFacade()
+  const locator = {
+    ...fakeLocator({ attributes: { class: 'btn btn-primary' } }),
+    inputValue: async () => 'hello',
+    isEnabled: async () => false,
+    isEditable: async () => true,
+  }
+  assert.equal((await facade.expect(locator).toHaveValue('hello')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveValue(/hel+o/)).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveValue('nope')).ok, false)
+  assert.equal((await facade.expect(locator).toBeDisabled()).ok, true)
+  assert.equal((await facade.expect(locator).toBeEditable()).ok, true)
+  assert.equal((await facade.expect(locator).toHaveClass('btn-primary')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveClass(/^btn/)).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveClass('primary')).ok, false)
+})

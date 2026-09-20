@@ -46,6 +46,14 @@ export async function claimTab(
   const { tabId, browserTabId, targetId, url } = parseBrowserClaimTabInput(input)
   const live = await agentTabsController.claim(context, { tabId, browserTabId, targetId, url })
   if (live.ok && live.tab) {
+    // The renderer resolves ids in its own namespaces and will happily commit
+    // the chat page itself (a renderer tab handle that collides with the chat
+    // tab's native id does exactly that). The chat surface is never a valid
+    // browser target: undo the commit and refuse, as the no-turn path does.
+    if (isChatSurfaceUrl(live.tab.url)) {
+      await agentTabsController.release(context, { tabId: live.tab.tabId }).catch(() => {})
+      throw new Error('browser_claim_tab cannot claim the chat page target. Pick a page tab from browser_tabs (or open one with the Radius CLI) and claim that browserTabId.')
+    }
     const page = await bindClaimedSnapshotToSession(context, live.tab)
     const target = normalizeBrowserHarnessTab(context, page.wc)
     return {

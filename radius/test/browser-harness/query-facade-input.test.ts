@@ -29,3 +29,12 @@ test('an object input passes through unchanged', () => {
   assert.equal(parsed.pattern, 'baggage')
   assert.equal(parsed.regex, true)
 })
+
+test('a RegExp created in another realm (the browser_run sandbox) is still recognized', async () => {
+  const vm = await import('node:vm')
+  const foreign = vm.runInNewContext('/wind|radar/i')
+  const parsed = parseBrowserSearchPageInput(normalizeQueryInput(foreign, { maxResults: 3 }))
+  assert.equal(parsed.pattern, 'wind|radar')
+  assert.equal(parsed.regex, true)
+  assert.equal(parsed.maxResults, 3)
+})

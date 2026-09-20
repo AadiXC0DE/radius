@@ -568,6 +568,26 @@ test('the no-target error lists claimable tabs when the wiring can describe them
   )
 })
 
+test('seeding retries briefly when the renderer reports a tab the fork lookup cannot resolve yet', async () => {
+  const harness = makeHarness()
+  // Scripted repro (Sep 2026): right after `radius tab open`, the chat host
+  // snapshot already lists the tab (native id 5) but getBrowserTab(5) has no
+  // WebContents for a few hundred ms; the agent's first browser_run failed.
+  const site = new FakeWebContents(90, 'http://127.0.0.1:4000/nav')
+  harness.addTracked(site)
+  setTimeout(() => harness.mapBrowserTab(5, site), 400)
+
+  const started = Date.now()
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    browserTabId: 4,
+    currentBrowserTab: { tabId: '4', browserTabId: '5', title: 'Nav', url: 'http://127.0.0.1:4000/nav' },
+  }), { allowCreate: false })
+
+  assert.equal(created, false)
+  assert.equal(page.wc.id, 90)
+  assert.ok(Date.now() - started >= 300)
+})
+
 test('seeding tolerates hash-only differences between context and live URL', async () => {
   const harness = makeHarness()
   harness.addTracked(new FakeWebContents(7, 'https://example.com/path?x=1'))

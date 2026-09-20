@@ -23,6 +23,21 @@ export type CreateOwnedPageOptions = {
  * session itself stays free of Electron value imports so it can be driven
  * behaviorally under `tsx --test`.
  */
+const SEED_RETRY_ATTEMPTS = 12
+const SEED_RETRY_DELAY_MS = 150
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function contextNamesTab(context: RadiusAgentHostBrowserHarnessContext | undefined): boolean {
+  const current = context?.currentBrowserTab
+  return Boolean(
+    (current && (current.browserTabId !== undefined || current.rendererWebContentsId !== undefined || current.tabId)) ||
+    (context?.visibleBrowserTabs ?? []).length > 0,
+  )
+}
+
 export const NO_TARGET_SELECTED_ERROR =
   'No browser target is selected. From a full-screen chat, open a background tab with the Radius CLI policy, then call browser_claim_tab with the returned tab_... id before using browser_navigate or browser_run.'
 
@@ -170,7 +185,18 @@ export class AgentBrowserSession {
     }
     this.activePage = null
 
-    const seeded = this.seedFromContext(context)
+    let seeded = this.seedFromContext(context)
+    if (!seeded && !allowCreate && contextNamesTab(context)) {
+      // A tab the renderer already reports (fresh `radius tab open`, a tab
+      // still attaching) can lag the fork/WebContents lookups by a few hundred
+      // milliseconds. When we would otherwise refuse, give the lookup a short
+      // window instead of failing the agent's first call.
+      for (let attempt = 0; attempt < SEED_RETRY_ATTEMPTS && !seeded; attempt += 1) {
+        await sleep(SEED_RETRY_DELAY_MS)
+        if (this.disposed) break
+        seeded = this.seedFromContext(context)
+      }
+    }
     if (seeded) {
       this.lostActivePage = null
       return { page: seeded, created: false }

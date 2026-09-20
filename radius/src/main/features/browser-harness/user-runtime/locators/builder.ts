@@ -108,7 +108,7 @@ function traceActionName(action: string): string {
 
 const LOCATOR_API_HINT =
   'click, dblclick, hover, fill, clear, replaceText, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
-  'innerText, textContent, isVisible, isEnabled, focus, boundingBox, count, all, first, last, nth, ' +
+  'innerText, textContent, innerHTML, inputValue, allTextContents, allInnerTexts, isVisible, isHidden, isEnabled, isDisabled, isEditable, setChecked, focus, boundingBox, count, all, first, last, nth, ' +
   'filter, scrollIntoViewIfNeeded, waitFor, evaluate, evaluateAll, ' +
   'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByAltText/getByTitle/getByTestId'
 
@@ -248,8 +248,15 @@ export function createBrowserRunLocator(
     textContent: () => expectNode('textContent'),
     getAttribute: (name: string) => expectNode('getAttribute', { name }),
     isVisible: () => runLocatorAction(wc, descriptor, 'isVisible'),
+    isHidden: () => runLocatorAction(wc, descriptor, 'isHidden'),
     isEnabled: () => runLocatorAction(wc, descriptor, 'isEnabled'),
+    isDisabled: () => runLocatorAction(wc, descriptor, 'isDisabled'),
+    isEditable: () => runLocatorAction(wc, descriptor, 'isEditable'),
     isChecked: () => runLocatorAction(wc, descriptor, 'isChecked'),
+    inputValue: () => expectNode('inputValue'),
+    innerHTML: () => expectNode('innerHTML'),
+    allInnerTexts: () => runLocatorAction(wc, descriptor, 'allInnerTexts'),
+    setChecked: (checked: boolean) => expectNode(checked ? 'check' : 'uncheck'),
     focus: () => runLocatorAction(wc, descriptor, 'focus'),
     boundingBox: () => runLocatorAction(wc, descriptor, 'boundingBox'),
     check: () => expectNode('check'),
