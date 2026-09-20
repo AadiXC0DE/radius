@@ -33,7 +33,10 @@ export type OwnedPageResolveProviders = {
   sleep(ms: number): Promise<void>
 }
 
-export const OWNED_PAGE_RESOLVE_ATTEMPTS = 8
+// Production traces ("opened in the renderer (browserTabId N) but no matching
+// WebContents appeared in the main process") show the renderer materializing a
+// new tab slower than the previous 0.8 s budget under load; allow ~3 s.
+export const OWNED_PAGE_RESOLVE_ATTEMPTS = 30
 export const OWNED_PAGE_RESOLVE_DELAY_MS = 100
 
 type ForkIdentityCarrier = WebContents & {

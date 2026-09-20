@@ -1,7 +1,7 @@
 import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
-import { sleep, urlMatchesPattern, withTimeout } from '../../operations/browser-harness-utils.ts'
+import { sleep, urlMatchesPattern, withTimeout, withInputTimeout } from '../../operations/browser-harness-utils.ts'
 import {
   BROWSER_RUN_INPUT_TIMEOUT_MS,
   BROWSER_RUN_VISIBLE_DOM_LIMIT,
@@ -120,7 +120,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
   return {
     move: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunMoveInput(input, ...rest)
-      await withTimeout((async () => {
+      await withInputTimeout((async () => {
         await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
         await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y })
       })(), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.move')
@@ -136,7 +136,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
     },
     click: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunClickInput(input, ...rest)
-      await withTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.click')
+      await withInputTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.click')
       await options.recordAction?.({
         action: 'CLICK',
         source: 'tab.playwright.mouse.click',
@@ -151,7 +151,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
     },
     wheel: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunScrollInput(input, ...rest)
-      const scrolled = await withTimeout(
+      const scrolled = await withInputTimeout(
         sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'),
         BROWSER_RUN_INPUT_TIMEOUT_MS,
         'tab.playwright.mouse.wheel',
