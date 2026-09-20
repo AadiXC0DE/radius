@@ -241,6 +241,28 @@ export function keyDefinition(key: string): KeyDefinition {
   return { key, code: key, keyCode: 0 }
 }
 
+// Editing shortcuts are resolved by the platform key-equivalent layer, which a
+// CDP key event bypasses: Meta+A dispatched through Input.dispatchKeyEvent
+// reaches the page as a key event but never selects all (live: fill() appended
+// "hello" instead of replacing). Chromium exposes the editor commands directly
+// on the event (`commands`), which is how Playwright makes Mac shortcuts work.
+const EDITING_COMMANDS: Record<string, string[]> = {
+  a: ['selectAll'],
+  c: ['copy'],
+  v: ['paste'],
+  x: ['cut'],
+  z: ['undo'],
+  'shift+z': ['redo'],
+}
+
+export function editingCommandsFor(key: string, modifiers: number, platform: NodeJS.Platform = process.platform): string[] {
+  const primary = platform === 'darwin' ? (modifiers & 4) !== 0 : (modifiers & 2) !== 0
+  if (!primary || (modifiers & 1) !== 0) return []
+  const lower = key.toLowerCase()
+  if ((modifiers & 8) !== 0) return EDITING_COMMANDS[`shift+${lower}`] ?? []
+  return EDITING_COMMANDS[lower] ?? []
+}
+
 export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKeypressInput): Promise<void> {
   const modifiers = modifierMask(input.modifiers)
   const definition = keyDefinition(input.key)
@@ -248,6 +270,7 @@ export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKey
   // select all, not type "a") — Playwright omits `text` the same way.
   const shortcut = (modifiers & 2) !== 0 || (modifiers & 4) !== 0
   const text = shortcut ? undefined : definition.text
+  const commands = editingCommandsFor(definition.key, modifiers)
   await sendJson('Input.dispatchKeyEvent', {
     type: text ? 'keyDown' : 'rawKeyDown',
     key: definition.key,
@@ -256,6 +279,7 @@ export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKey
     nativeVirtualKeyCode: definition.keyCode,
     modifiers,
     ...(text ? { text, unmodifiedText: text } : {}),
+    ...(commands.length > 0 ? { commands } : {}),
   })
   await sendJson('Input.dispatchKeyEvent', {
     type: 'keyUp',

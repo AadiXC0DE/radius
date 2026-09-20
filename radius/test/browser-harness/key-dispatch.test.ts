@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { dispatchKeypress, keyDefinition } from '../../src/main/features/browser-harness/page-session/input-dispatch.ts'
+import { dispatchKeypress, editingCommandsFor, keyDefinition } from '../../src/main/features/browser-harness/page-session/input-dispatch.ts'
 
 test('key definitions carry the virtual key code Chromium needs for default actions and text for printable keys', () => {
   assert.deepEqual(keyDefinition('Enter'), { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' })
@@ -33,4 +33,17 @@ test('dispatchKeypress sends keyDown with text for printable keys and rawKeyDown
   await dispatchKeypress(sendJson as never, { key: 'Enter', modifiers: [] })
   assert.equal(sent[0].params.text, '\r')
   assert.equal(sent[0].params.windowsVirtualKeyCode, 13)
+})
+
+test('Meta/Control editing shortcuts carry Chromium editor commands', async () => {
+  assert.deepEqual(editingCommandsFor('a', 4, 'darwin'), ['selectAll'])
+  assert.deepEqual(editingCommandsFor('A', 4, 'darwin'), ['selectAll'])
+  assert.deepEqual(editingCommandsFor('a', 2, 'darwin'), [])
+  assert.deepEqual(editingCommandsFor('a', 2, 'linux'), ['selectAll'])
+  assert.deepEqual(editingCommandsFor('z', 4 | 8, 'darwin'), ['redo'])
+  assert.deepEqual(editingCommandsFor('v', 4 | 1, 'darwin'), [])
+  const sent: Array<{ method: string; params: Record<string, unknown> }> = []
+  const sendJson = async (method: string, params: Record<string, unknown>) => { sent.push({ method, params }); return {} }
+  await dispatchKeypress(sendJson as never, { key: 'a', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] })
+  assert.deepEqual(sent[0].params.commands, ['selectAll'])
 })
