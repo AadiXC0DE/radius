@@ -65,6 +65,12 @@ export async function claimTab(
         agentSelected: true,
       },
       target,
+      ...(page.restoredDocumentPending
+        ? {
+            documentReady: false,
+            note: 'The tab is claimed but its document is still loading (not ready after 10 s — slow origin or deferred restore). Wait with tab.playwright.waitForLoadState() or re-observe before acting; do not treat the current observation as the page.',
+          }
+        : {}),
       observation: await claimObservation(page.wc, context),
     }
   }

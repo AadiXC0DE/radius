@@ -175,6 +175,27 @@ test('background claim waits for the restored document instead of accepting abou
   assert.equal(waited[0]?.state, 'domcontentloaded')
 })
 
+test('a restored document that is still loading at the deadline binds as pending instead of failing the claim', async () => {
+  const { cdp, page } = makePage({ kind: 'borrowed' })
+  page.markReady()
+  // Repro (Sep 2026): origin answers after 40 s; the placeholder never gives
+  // way within the 10 s budget. The claim used to throw and strand the agent.
+  cdp.evaluatePageFunctionImpl = async () => 'about:blank'
+
+  await page.prepareForControl({
+    expectedUrl: 'https://slow.example/',
+    timeoutMs: 60,
+    pollIntervalMs: 0,
+  })
+
+  assert.equal(page.restoredDocumentPending, true)
+
+  cdp.evaluatePageFunctionImpl = async () => 'https://slow.example/'
+  cdp.waitForLoadStateImpl = async () => {}
+  await page.prepareForControl({ expectedUrl: 'https://slow.example/', timeoutMs: 60, pollIntervalMs: 0 })
+  assert.equal(page.restoredDocumentPending, false)
+})
+
 test('native restored claim does not apply headless device metrics by default', async () => {
   const { cdp, page } = makePage({ kind: 'borrowed' })
   page.markReady()

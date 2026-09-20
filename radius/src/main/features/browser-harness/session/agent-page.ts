@@ -277,12 +277,21 @@ export class AgentPage {
    * navigation replaces the placeholder document, so wait for the document
    * URL and DOM readiness before the session accepts the claim.
    */
+  /**
+   * True after prepareForControl gave up waiting for a restored document that
+   * is still loading (slow origin, pending deferred navigation). The claim is
+   * still bound — the tab exists and will finish on its own — but callers
+   * surface the pending state instead of pretending the page is ready.
+   */
+  restoredDocumentPending = false
+
   async prepareForControl(options: {
     emulateBackground?: boolean
     expectedUrl?: string
     timeoutMs?: number
     pollIntervalMs?: number
   } = {}): Promise<void> {
+    this.restoredDocumentPending = false
     if (this.state === 'destroyed') {
       throw new Error('browser_claim_tab target page was destroyed while materializing.')
     }
@@ -337,8 +346,15 @@ export class AgentPage {
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remainingMs)))
     }
 
-    throw new Error(
-      `browser_claim_tab materialized the tab but its restored document was not ready after ${timeoutMs}ms.`,
+    // Production traces: a restored tab whose origin answers slowly (or whose
+    // deferred navigation is still queued) hit this deadline and the whole claim
+    // failed, leaving the agent with no target even though the tab exists and
+    // will finish loading. Keep the claim, flag the pending document, and let
+    // the caller tell the agent to wait/re-observe. A destroyed page still
+    // throws above.
+    this.restoredDocumentPending = true
+    console.info(
+      `[browser-harness:page] browser_claim_tab materialized the tab but its restored document was not ready after ${timeoutMs}ms; binding it as still loading.`,
     )
   }
 
