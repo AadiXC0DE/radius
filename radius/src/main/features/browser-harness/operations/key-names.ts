@@ -26,6 +26,17 @@ const SPECIAL_KEYS: Record<string, string> = {
   end: 'End',
   pageup: 'PageUp',
   pagedown: 'PageDown',
+  insert: 'Insert',
+  capslock: 'CapsLock',
+  shift: 'Shift',
+  control: 'Control',
+  ctrl: 'Control',
+  alt: 'Alt',
+  option: 'Alt',
+  meta: 'Meta',
+  cmd: 'Meta',
+  command: 'Meta',
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`f${index + 1}`, `F${index + 1}`])),
 }
 
 const PRINTABLE_KEY_NAMES: Record<string, string> = {

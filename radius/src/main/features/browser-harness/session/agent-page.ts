@@ -162,6 +162,7 @@ export class AgentPage {
   private readonly presenter: AgentPagePresenter | null
   private readonly destroyedListeners = new Set<() => void>()
   private emulationApplied = false
+  private inputEmulationApplied = false
 
   constructor(options: AgentPageOptions) {
     this.wc = options.wc
@@ -363,14 +364,52 @@ export class AgentPage {
    * tab, so the user sees real layout instead of a 1440x900 override.
    */
   async clearBackgroundEmulation(): Promise<void> {
-    if (this.state === 'destroyed' || !this.emulationApplied) return
+    if (this.state === 'destroyed') return
+    if (!this.emulationApplied && !this.inputEmulationApplied) return
     try {
-      await this.cdp.sendJson('Emulation.clearDeviceMetricsOverride', {})
+      if (this.emulationApplied) await this.cdp.sendJson('Emulation.clearDeviceMetricsOverride', {})
       await this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false })
+      if (this.inputEmulationApplied && !this.emulationApplied) {
+        try { this.wc.setBackgroundThrottling(true) } catch { /* enhancement only */ }
+      }
       this.emulationApplied = false
+      this.inputEmulationApplied = false
     } catch {
       // Best-effort, mirrors apply.
     }
+  }
+
+  /**
+   * Keep a claimed, non-visible (background) tab answering input. A hidden
+   * ContentView stops producing frames and CDP input waits on the renderer's
+   * acknowledgement, so clicks/fills on such tabs hit the input timeout while
+   * the same calls succeed on the active tab (Outlook trace, Sep 14 2026:
+   * every timed-out input targeted a tab opened with `--background`). Owned
+   * pages already get this through applyBackgroundEmulation; borrowed claims
+   * did not. No device-metrics override here — that can race a freshly
+   * materialized native ContentView — just throttling + focus emulation.
+   */
+  async applyBackgroundInputEmulation(): Promise<void> {
+    if (this.state === 'destroyed' || this.emulationApplied || this.inputEmulationApplied) return
+    try {
+      this.wc.setBackgroundThrottling(false)
+    } catch {
+      // Throttling control is an enhancement, not a precondition.
+    }
+    try {
+      await withTimeout(
+        this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS,
+        'browser_claim_tab background input emulation',
+      )
+      this.inputEmulationApplied = true
+    } catch {
+      // Enhancement only.
+    }
+  }
+
+  hasBackgroundInputEmulation(): boolean {
+    return this.inputEmulationApplied
   }
 
   hasBackgroundEmulation(): boolean {

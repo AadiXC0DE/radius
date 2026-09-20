@@ -286,3 +286,17 @@ test('isSupersededNavigationAbort matches only foreign-URL aborts', () => {
   bare.errno = -3
   assert.equal(isSupersededNavigationAbort(bare, 'https://example.com/'), true)
 })
+
+test('background input emulation disables throttling and focus-emulates without device metrics', async () => {
+  const { wc, cdp, page } = makePage({ kind: 'borrowed' })
+  page.markReady()
+  await page.applyBackgroundInputEmulation()
+  assert.equal(wc.backgroundThrottling, false)
+  assert.equal(page.hasBackgroundInputEmulation(), true)
+  assert.equal(page.hasBackgroundEmulation(), false)
+  assert.ok(cdp.sent.some((entry) => entry.method === 'Emulation.setFocusEmulationEnabled'))
+  assert.ok(!cdp.sent.some((entry) => entry.method === 'Emulation.setDeviceMetricsOverride'))
+  await page.clearBackgroundEmulation()
+  assert.equal(page.hasBackgroundInputEmulation(), false)
+  assert.equal(wc.backgroundThrottling, true)
+})

@@ -101,7 +101,13 @@ type LocatorLike = {
   isEnabled?: () => Promise<unknown>
   isEditable?: () => Promise<unknown>
   isChecked?: () => Promise<unknown>
+  isFocused?: () => Promise<unknown>
+  isInViewport?: (options?: { ratio?: number }) => Promise<unknown>
   inputValue?: () => Promise<unknown>
+  selectedValues?: () => Promise<unknown>
+  innerHTML?: () => Promise<unknown>
+  computedStyle?: (name: string) => Promise<unknown>
+  ariaRole?: () => Promise<unknown>
   getAttribute?: (name: string) => Promise<unknown>
 }
 
@@ -236,6 +242,49 @@ function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: 
       const value = await locator.inputValue?.()
       const text = value == null ? '' : String(value)
       return valueMatches(text, expected) ? ok('toHaveValue', target, text, expected) : fail('toHaveValue', target, text, expected)
+    }, timeoutMs, signal, negate),
+    toBeAttached: () => polled('toBeAttached', target, async () => {
+      const count = await readNumber(locator.count)
+      return count > 0 ? ok('toBeAttached', target, count) : fail('toBeAttached', target, count)
+    }, timeoutMs, signal, negate),
+    toBeEmpty: () => polled('toBeEmpty', target, async () => {
+      const text = (await readText(locator)).trim()
+      const value = await locator.inputValue?.()
+      const empty = text.length === 0 && (value == null || String(value).length === 0)
+      return empty ? ok('toBeEmpty', target, '') : fail('toBeEmpty', target, text || value)
+    }, timeoutMs, signal, negate),
+    toBeFocused: () => polled('toBeFocused', target, async () => {
+      const focused = Boolean(await locator.isFocused?.())
+      return focused ? ok('toBeFocused', target, true) : fail('toBeFocused', target, false)
+    }, timeoutMs, signal, negate),
+    toBeInViewport: (options: { ratio?: number } = {}) => polled('toBeInViewport', target, async () => {
+      const inView = Boolean(await locator.isInViewport?.(options))
+      return inView ? ok('toBeInViewport', target, true) : fail('toBeInViewport', target, false)
+    }, timeoutMs, signal, negate),
+    toContainClass: (expected: unknown) => polled('toContainClass', target, async () => {
+      const classes = String((await locator.getAttribute?.('class')) ?? '').split(/\s+/).filter(Boolean)
+      const wanted = String(expected).split(/\s+/).filter(Boolean)
+      const matched = wanted.every((token) => classes.includes(token))
+      return matched ? ok('toContainClass', target, classes.join(' '), expected) : fail('toContainClass', target, classes.join(' '), expected)
+    }, timeoutMs, signal, negate),
+    toHaveId: (expected: unknown) => polled('toHaveId', target, async () => {
+      const id = String((await locator.getAttribute?.('id')) ?? '')
+      return valueMatches(id, expected) ? ok('toHaveId', target, id, expected) : fail('toHaveId', target, id, expected)
+    }, timeoutMs, signal, negate),
+    toHaveCSS: (name: string, expected: unknown) => polled('toHaveCSS', `${target} css:${name}`, async () => {
+      const actual = String((await locator.computedStyle?.(String(name))) ?? '')
+      return valueMatches(actual, expected) ? ok('toHaveCSS', `${target} css:${name}`, actual, expected) : fail('toHaveCSS', `${target} css:${name}`, actual, expected)
+    }, timeoutMs, signal, negate),
+    toHaveRole: (expected: unknown) => polled('toHaveRole', target, async () => {
+      const role = String((await locator.ariaRole?.()) ?? '')
+      return valueMatches(role, expected) ? ok('toHaveRole', target, role, expected) : fail('toHaveRole', target, role, expected)
+    }, timeoutMs, signal, negate),
+    toHaveValues: (expected: unknown) => polled('toHaveValues', target, async () => {
+      const values = await locator.selectedValues?.()
+      const actual = Array.isArray(values) ? values.map(String) : []
+      const wanted = Array.isArray(expected) ? expected : [expected]
+      const matched = actual.length === wanted.length && wanted.every((item, index) => valueMatches(actual[index], item))
+      return matched ? ok('toHaveValues', target, actual, expected) : fail('toHaveValues', target, actual, expected)
     }, timeoutMs, signal, negate),
     toHaveClass: (expected: unknown) => polled('toHaveClass', target, async () => {
       const className = String((await locator.getAttribute?.('class')) ?? '')

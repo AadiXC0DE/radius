@@ -47,6 +47,8 @@ export async function bindSnapshotToSession(
   })
   page.rendererTab = rendererTabIdentity(snapshot)
   page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
+  // A claimed tab that is not the visible one must keep answering input.
+  if (!snapshot.active) await page.applyBackgroundInputEmulation()
   return page
 }
 

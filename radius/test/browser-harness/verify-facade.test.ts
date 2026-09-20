@@ -277,3 +277,28 @@ test('toHaveValue, toBeDisabled, toBeEditable and toHaveClass read the matching 
   assert.equal((await facade.expect(locator).toHaveClass(/^btn/)).ok, true)
   assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveClass('primary')).ok, false)
 })
+
+test('the remaining Playwright matchers read their locator methods', async () => {
+  const { facade } = makeFacade()
+  const locator = {
+    ...fakeLocator({ count: 1, text: '', attributes: { class: 'a b', id: 'main' } }),
+    inputValue: async () => '',
+    isFocused: async () => true,
+    isInViewport: async () => true,
+    computedStyle: async (name: string) => (name === 'display' ? 'flex' : ''),
+    ariaRole: async () => 'button',
+    selectedValues: async () => ['x', 'y'],
+  }
+  assert.equal((await facade.expect(locator).toBeAttached()).ok, true)
+  assert.equal((await facade.expect(locator).toBeEmpty()).ok, true)
+  assert.equal((await facade.expect(locator).toBeFocused()).ok, true)
+  assert.equal((await facade.expect(locator).toBeInViewport()).ok, true)
+  assert.equal((await facade.expect(locator).toContainClass('b')).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toContainClass('c')).ok, false)
+  assert.equal((await facade.expect(locator).toHaveId('main')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveCSS('display', 'flex')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveRole('button')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveValues(['x', 'y'])).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveValues(['x'])).ok, false)
+  assert.equal((await facade.expect(fakeLocator({ count: 0 }), { timeout: 0 }).not.toBeAttached()).ok, true)
+})

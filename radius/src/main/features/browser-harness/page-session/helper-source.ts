@@ -1474,6 +1474,70 @@ const browserPageHelperFactory = () => {
       }
       case 'innerHTML':
         return first ? first.innerHTML : null
+      case 'blur':
+        if (!first || typeof (first as HTMLElement).blur !== 'function') return false
+        ;(first as HTMLElement).blur()
+        return true
+      case 'selectText': {
+        if (!first) return false
+        const field = first as HTMLInputElement | HTMLTextAreaElement
+        if (typeof field.select === 'function') { field.focus(); field.select(); return true }
+        const selection = window.getSelection()
+        if (!selection) return false
+        const range = document.createRange()
+        range.selectNodeContents(first)
+        selection.removeAllRanges()
+        selection.addRange(range)
+        return true
+      }
+      case 'dispatchEvent': {
+        if (!first) return false
+        const type = String(payload.type || '')
+        if (!type) return false
+        const init = payload.init && typeof payload.init === 'object' ? payload.init as Record<string, unknown> : {}
+        const eventInit = { bubbles: true, cancelable: true, composed: true, ...init }
+        let event: Event
+        if (/^(click|dblclick|mouse|pointer|contextmenu)/.test(type)) event = new MouseEvent(type, eventInit)
+        else if (/^key/.test(type)) event = new KeyboardEvent(type, eventInit)
+        else if (/^(input|change)$/.test(type)) event = new Event(type, eventInit)
+        else if (typeof CustomEvent === 'function' && 'detail' in init) event = new CustomEvent(type, eventInit)
+        else event = new Event(type, eventInit)
+        return first.dispatchEvent(event)
+      }
+      case 'isFocused': {
+        if (!first) return false
+        let active: Element | null = document.activeElement
+        while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement
+        return active === first
+      }
+      case 'isInViewport': {
+        if (!first) return false
+        const ratio = typeof payload.ratio === 'number' ? payload.ratio : 0
+        const rect = first.getBoundingClientRect()
+        if (rect.width === 0 || rect.height === 0) return false
+        const vw = window.innerWidth || document.documentElement.clientWidth
+        const vh = window.innerHeight || document.documentElement.clientHeight
+        const ix = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0))
+        const iy = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0))
+        const visibleRatio = (ix * iy) / (rect.width * rect.height)
+        return ratio > 0 ? visibleRatio >= ratio : visibleRatio > 0
+      }
+      case 'computedStyle':
+        return first ? getComputedStyle(first).getPropertyValue(String(payload.name || '')) : null
+      case 'ariaRole':
+        return first ? roleFor(first) || null : null
+      case 'selectedValues': {
+        if (!first) return null
+        const select = first as HTMLSelectElement
+        if (select.tagName === 'SELECT') return Array.from(select.selectedOptions).map((option) => option.value)
+        const value = (first as HTMLInputElement).value
+        return typeof value === 'string' ? [value] : null
+      }
+      case 'ariaSnapshot': {
+        if (!first) return null
+        const snapshot = axSnapshot({ root: axRefFor(first), mode: 'full', maxChars: Number(payload.maxChars) || 8_000 })
+        return snapshot.text
+      }
       case 'allInnerTexts':
         return nodes.map((node) => clean((node as HTMLElement).innerText || node.textContent || ''))
       case 'focus':

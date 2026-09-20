@@ -407,10 +407,13 @@ test('BrowserPageSession fills locator text through native select-all and insert
       .map((command) => command.params.type),
     ['mouseMoved', 'mousePressed', 'mouseReleased'],
   )
+  // Select-all is a Meta/Control shortcut: dispatched as rawKeyDown (no text),
+  // with the virtual key code Chromium needs to treat it as the accelerator.
   assert.ok(fakeDebugger.commands.some((command) => (
     command.method === 'Input.dispatchKeyEvent' &&
-    command.params.type === 'keyDown' &&
-    command.params.key === 'A'
+    (command.params.type === 'rawKeyDown' || command.params.type === 'keyDown') &&
+    command.params.key === 'A' &&
+    command.params.windowsVirtualKeyCode === 65
   )))
   assert.ok(fakeDebugger.commands.some((command) => (
     command.method === 'Input.insertText' &&

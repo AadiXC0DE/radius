@@ -108,7 +108,8 @@ function traceActionName(action: string): string {
 
 const LOCATOR_API_HINT =
   'click, dblclick, hover, fill, clear, replaceText, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
-  'innerText, textContent, innerHTML, inputValue, allTextContents, allInnerTexts, isVisible, isHidden, isEnabled, isDisabled, isEditable, setChecked, focus, boundingBox, count, all, first, last, nth, ' +
+  'innerText, textContent, innerHTML, inputValue, selectedValues, allTextContents, allInnerTexts, isVisible, isHidden, isEnabled, isDisabled, isEditable, isFocused, isInViewport, ' +
+  'setChecked, focus, blur, selectText, pressSequentially, dispatchEvent, ariaSnapshot, ariaRole, computedStyle, boundingBox, count, all, first, last, nth, ' +
   'filter, scrollIntoViewIfNeeded, waitFor, evaluate, evaluateAll, ' +
   'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByAltText/getByTitle/getByTestId'
 
@@ -255,6 +256,16 @@ export function createBrowserRunLocator(
     isChecked: () => runLocatorAction(wc, descriptor, 'isChecked'),
     inputValue: () => expectNode('inputValue'),
     innerHTML: () => expectNode('innerHTML'),
+    blur: () => runLocatorAction(wc, descriptor, 'blur'),
+    selectText: () => expectNode('selectText'),
+    pressSequentially: (value: string) => expectNode('type', { value }),
+    dispatchEvent: (type: string, init: Record<string, unknown> = {}) => expectNode('dispatchEvent', { type, init }),
+    isFocused: () => runLocatorAction(wc, descriptor, 'isFocused'),
+    isInViewport: (options: { ratio?: number } = {}) => runLocatorAction(wc, descriptor, 'isInViewport', { ratio: options.ratio }),
+    computedStyle: (name: string) => expectNode('computedStyle', { name }),
+    ariaRole: () => expectNode('ariaRole'),
+    selectedValues: () => expectNode('selectedValues'),
+    ariaSnapshot: (options: { maxChars?: number } = {}) => expectNode('ariaSnapshot', { maxChars: options.maxChars }),
     allInnerTexts: () => runLocatorAction(wc, descriptor, 'allInnerTexts'),
     setChecked: (checked: boolean) => expectNode(checked ? 'check' : 'uncheck'),
     focus: () => runLocatorAction(wc, descriptor, 'focus'),
