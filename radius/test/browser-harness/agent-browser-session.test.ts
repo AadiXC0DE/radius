@@ -517,6 +517,27 @@ test('seeding prefers the explicit fork-native browserTabId over the renderer ta
   assert.equal(page.wc.id, 60)
 })
 
+test('seeding borrows the native id from visibleBrowserTabs when the current tab only has the renderer handle', async () => {
+  const harness = makeHarness()
+  // Live diagnostic (verify-a-20260920T042532): currentBrowserTab={tabId:'2'}
+  // with no browserTabId, visibleBrowserTabs=[{tabId:'2', browserTabId:'3'}].
+  const site = new FakeWebContents(80, 'https://www.tumblr.com/')
+  harness.addTracked(site)
+  harness.mapBrowserTab(3, site)
+  harness.mapBrowserTab(2, new FakeWebContents(81, CHAT_SURFACE_URL))
+
+  const context = makeHarnessContext({
+    browserTabId: 2,
+    currentBrowserTab: { tabId: '2', title: 'Tumblr', url: 'https://www.tumblr.com/' },
+  })
+  context.visibleBrowserTabs = [{ tabId: '2', browserTabId: '3', title: 'Tumblr', url: 'https://www.tumblr.com/' }]
+
+  const { page, created } = await harness.session.ensureActivePageWithInfo(context, { allowCreate: false })
+
+  assert.equal(created, false)
+  assert.equal(page.wc.id, 80)
+})
+
 test('seeding falls back to the explicit rendererWebContentsId', async () => {
   const harness = makeHarness()
   const site = new FakeWebContents(70, 'https://example.com/')

@@ -184,6 +184,19 @@ export class AgentBrowserSession {
     }
 
     if (!allowCreate) {
+      // Failure-path diagnostic: which tab ids (and namespaces) the context
+      // offered, so a "no target" report can be traced to a missing or
+      // mismatched id instead of guessed at from the transcript.
+      const current = context?.currentBrowserTab
+      console.info('[browser-harness:session] no target to seed', JSON.stringify({
+        identityBrowserTabId: context?.identity?.browserTabId ?? null,
+        currentTabId: current?.tabId ?? null,
+        currentBrowserTabId: current?.browserTabId ?? null,
+        currentRendererWebContentsId: current?.rendererWebContentsId ?? null,
+        currentUrl: current?.url ?? null,
+        visibleBrowserTabs: (context?.visibleBrowserTabs ?? []).map((tab) => `${tab.tabId}/${tab.browserTabId ?? '-'}`),
+        surfaceMode: context?.surfaceMode ?? null,
+      }))
       throw new Error(`${NO_TARGET_SELECTED_ERROR}${await this.claimableTabsHint(context)}`)
     }
 
@@ -423,6 +436,14 @@ export class AgentBrowserSession {
   private seedFromContext(context: RadiusAgentHostBrowserHarnessContext | undefined): AgentPage | null {
     const current = context?.currentBrowserTab
     const expectedUrl = current?.url?.trim() ?? ''
+    // Some renderer paths (the displayed-card snapshot) rebuild the current
+    // tab with only its renderer handle. The visible-tab list for the same
+    // handle still carries the fork-native / WebContents ids, so borrow them.
+    const visibleTwin = current && (current.browserTabId === undefined || current.rendererWebContentsId === undefined)
+      ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
+      : undefined
+    const nativeBrowserTabId = current?.browserTabId ?? visibleTwin?.browserTabId
+    const rendererWebContentsId = current?.rendererWebContentsId ?? visibleTwin?.rendererWebContentsId
     const byBrowserTab = (id: number) => this.deps.findWebContentsByBrowserTabId(id)
     const byWebContents = (id: number) => this.deps.findWebContentsById(id)
     // A context tab carries up to three ids in different namespaces:
@@ -434,8 +455,8 @@ export class AgentBrowserSession {
     // first is what lets a docked side chat browse its own tab without a
     // `browser_tabs` + `browser_claim_tab` detour.
     const candidates: Array<{ id: number | null; lookups: Array<(id: number) => WebContents | null> }> = [
-      { id: parseWebContentsId(current?.browserTabId), lookups: [byBrowserTab] },
-      { id: parseWebContentsId(current?.rendererWebContentsId), lookups: [byWebContents] },
+      { id: parseWebContentsId(nativeBrowserTabId), lookups: [byBrowserTab] },
+      { id: parseWebContentsId(rendererWebContentsId), lookups: [byWebContents] },
       { id: parseWebContentsId(current?.tabId), lookups: [byBrowserTab, byWebContents] },
       { id: parseWebContentsId(context?.identity?.browserTabId), lookups: [byBrowserTab, byWebContents] },
     ]

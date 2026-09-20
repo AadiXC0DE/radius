@@ -2366,9 +2366,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             // Drive) outrank the current browser view after the user switches
             // the sidechat to a different page.
             if (browserViewContext && !visibleTabIdSet.has(tabId)) return undefined
-            const favicon = overrideTab.favicon ?? openBrowserTabs.find((tab) => tab.tabId === tabId)?.favicon
+            const known = openBrowserTabs.find((tab) => tab.tabId === tabId)
+            const favicon = overrideTab.favicon ?? known?.favicon
+            // Keep the fork-native / WebContents identity from the open-tab
+            // snapshot: the card snapshot only knows the renderer handle, and
+            // the browser harness seeds its target from `browserTabId`.
             return {
               tabId,
+              ...(known?.browserTabId !== undefined ? { browserTabId: known.browserTabId } : {}),
+              ...(known?.rendererWebContentsId !== undefined ? { rendererWebContentsId: known.rendererWebContentsId } : {}),
               title: overrideTab.title,
               url: overrideTab.url,
               ...(favicon ? { favicon } : {}),
