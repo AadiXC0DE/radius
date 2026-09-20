@@ -1046,7 +1046,20 @@ const browserPageHelperFactory = () => {
   }
   const resolveActionTarget = (descriptor: LocatorDescriptor) => {
     const nodes = resolve(document, descriptor)
-    if (nodes.length === 0) return { ok: false, error: 'element not found', matchCount: 0, candidates: suggestCandidates(descriptor) }
+    if (nodes.length === 0) {
+      // A ref that resolves to nothing is almost always stale: the page (or
+      // the element) changed since the tree that minted it. Say so, and say
+      // what to do, instead of the generic "element not found".
+      if (descriptor.kind === 'ref') {
+        return {
+          ok: false,
+          error: 'element not found: ref ' + normalizeAxRef(descriptor.value) + ' is not in the current accessibility tree (the page changed since the tab.ax.get() that produced it). Call tab.ax.get() again and use a fresh ref.',
+          matchCount: 0,
+          candidates: [],
+        }
+      }
+      return { ok: false, error: 'element not found', matchCount: 0, candidates: suggestCandidates(descriptor) }
+    }
     if (nodes.length === 1) return { ok: true, node: nodes[0], matchCount: 1, visibleMatchCount: isVisible(nodes[0]) ? 1 : 0 }
 
     const visibleNodes = nodes.filter((node) => isVisible(node))
