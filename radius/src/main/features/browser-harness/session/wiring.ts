@@ -9,6 +9,7 @@ import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 
 import { AgentPage } from './agent-page.ts'
+import { isChatSurfaceUrl } from './chat-surface-url.ts'
 import type { AgentBrowserSessionDeps, CreateOwnedPageOptions } from './agent-browser-session.ts'
 import {
   rendererTabIdentity,
@@ -148,6 +149,17 @@ function createSessionDeps(): AgentBrowserSessionDeps {
     findWebContentsById: findLiveWebContentsById,
 
     findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id, null),
+
+    async describeClaimableTabs(context) {
+      const live = await agentTabsController.list(context)
+      if (!live.ok || !Array.isArray(live.tabs)) return null
+      const rows = live.tabs.filter((tab) => tab.url && !isChatSurfaceUrl(tab.url)).slice(0, 6)
+      if (rows.length === 0) return null
+      const lines = rows.map((tab) => (
+        `browserTabId=${tab.browserTabId}${tab.active ? ' (current)' : ''} ${JSON.stringify(tab.title || 'Untitled')} ${tab.url}`
+      ))
+      return `Claimable tabs right now (pass one browserTabId to browser_claim_tab): ${lines.join('; ')}.`
+    },
 
     async releaseRendererPage(page, options, context): Promise<void> {
       noteShell(context)
