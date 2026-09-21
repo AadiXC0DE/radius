@@ -68,3 +68,40 @@ export function browserPresentationDetails(value: unknown): Record<string, unkno
 
   return Object.keys(output).length > 0 ? output : undefined
 }
+
+/**
+ * The runtime-owned evaluation evidence a browser result carries: the
+ * verification ledger (`tab.checkpoint` claims with runtime-observed
+ * assertions and decisive proof screenshots) and the per-action trace. These
+ * are what the substrate-native judge and the eval runner score; they are
+ * passed through untouched (image bytes become blob refs downstream in
+ * `extractEventImageBlobs`, exactly as on the pi path). Never model-visible:
+ * the model still only sees the redacted text rendering.
+ */
+export function browserEvalDetails(value: unknown): Record<string, unknown> | undefined {
+  const details = recordValue(value)
+  if (!details) return undefined
+  const output: Record<string, unknown> = {}
+  if (Array.isArray(details.verificationLedger) && details.verificationLedger.length > 0) {
+    output.verificationLedger = details.verificationLedger
+  }
+  if (Array.isArray(details.actionTrace) && details.actionTrace.length > 0) {
+    output.actionTrace = details.actionTrace
+  }
+  if (details.decisiveCheckpointFailed && typeof details.decisiveCheckpointFailed === 'object') {
+    output.decisiveCheckpointFailed = details.decisiveCheckpointFailed
+  }
+  return Object.keys(output).length > 0 ? output : undefined
+}
+
+/**
+ * What the transcript keeps for a browser tool result on the codex-bridge and
+ * claude-code paths: the compact page identity for rendering plus the
+ * evaluation evidence. Full DOMs, observations, and screenshots stay out.
+ */
+export function browserTranscriptDetails(value: unknown): Record<string, unknown> | undefined {
+  const presentation = browserPresentationDetails(value)
+  const evaluation = browserEvalDetails(value)
+  if (!presentation && !evaluation) return undefined
+  return { ...(presentation ?? {}), ...(evaluation ?? {}) }
+}

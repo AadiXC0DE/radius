@@ -3,7 +3,7 @@ import {
   imageUrlFromToolContent,
   textFromToolResult,
 } from '@main/lib/browser-use/definitions.ts'
-import { browserPresentationDetails } from '@main/lib/browser-use/presentation-details.ts'
+import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { ToolDefinition, ToolResult } from '@main/lib/browser-use/types.ts'
 
 export interface CodexDynamicToolSpec {
@@ -36,7 +36,10 @@ export interface CodexDynamicToolResultMetadata {
   details?: unknown
 }
 
-export const codexBrowserPresentationDetails = browserPresentationDetails
+// Transcript details for a browser tool result: page identity for rendering
+// plus the runtime verification ledger / action trace for the eval judges.
+// The model-visible `contentItems` stay the redacted text rendering.
+export const codexBrowserPresentationDetails = browserTranscriptDetails
 
 export const createCodexBrowserToolDefinitions = createRadiusBrowserToolDefinitions
 

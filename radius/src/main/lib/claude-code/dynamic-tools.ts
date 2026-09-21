@@ -6,7 +6,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import { browserHarnessToolResult, toolText } from '@main/lib/browser-use/redaction.ts'
-import { browserPresentationDetails } from '@main/lib/browser-use/presentation-details.ts'
+import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import {
   createBrowserHarnessToolDefinitions,
   createFigmaBrowserToolDefinitions,
@@ -195,7 +195,10 @@ function toSdkTool(
       onResult?.({
         toolName: definition.name,
         args: isRecord(args) ? args : {},
-        details: browserPresentationDetails(result.details),
+        // Page identity for the transcript plus the runtime verification ledger
+        // and action trace for the eval judges; never part of the MCP result
+        // the model sees.
+        details: browserTranscriptDetails(result.details),
       })
       return claudeMcpCallToolResultFromToolResult(result)
     } catch (error) {
