@@ -206,6 +206,7 @@ import type {
   BrowserHarnessCursorNativeHideRequest,
   BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
+import type { BrowserHarnessSyntheticInputEvent } from '@shared/browser-harness/synthetic-input-contracts'
 import type {
   AgentHarnessCreateSessionRequest,
   AgentHarnessCreateSessionResponse,
@@ -2477,6 +2478,13 @@ declare global {
         ack: (payload: BrowserHarnessCursorAck) => void
         moveNative: (request: BrowserHarnessCursorNativeMoveRequest) => Promise<boolean>
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
+      }
+
+      /** Main announces CDP-injected keyboard input per target WebContents; see synthetic-input-contracts. */
+      browserHarnessSyntheticInput?: {
+        onEvent: (
+          callback: (event: BrowserHarnessSyntheticInputEvent) => void,
+        ) => () => void
       }
 
       agentHarness: {

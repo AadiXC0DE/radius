@@ -81,6 +81,7 @@ import {
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
 import { agentTabsController } from '@main/features/browser-harness/agent-tabs/agent-tabs-controller'
+import { resolveBrowserControlDetachOutcome } from '@main/lib/chat/browser-control-detach-policy'
 import { browserHarnessRpcServer } from '@main/features/browser-harness/rpc/browser-harness-rpc-server.ts'
 import { radiusAutomationEnvironment } from '@main/features/automation/automation-server.ts'
 import { decodeTabId, encodeTabId, encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
@@ -376,6 +377,12 @@ interface ActiveTurn {
   phase: ActiveTurnPhase
   controlLease: RadiusAgentHostBrowserHarnessControlLease
   controlLeaseExpiry: NodeJS.Timeout | null
+  /**
+   * Main-side lease refresher while every visible surface is detached but the
+   * originating host window is alive (user closed the side chat mid-turn).
+   * Null whenever a surface holds control or the lease is stale.
+   */
+  controlDetachedHold: NodeJS.Timeout | null
   pendingPermissions: Map<string, PendingPermission>
   worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
@@ -668,6 +675,7 @@ export class ChatTurnService {
       phase: 'starting',
       controlLease,
       controlLeaseExpiry: null,
+      controlDetachedHold: null,
       pendingPermissions: new Map(),
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch((error) => {
         warnChatSendDebug('chat-turn-service:worktree-baseline-failed', {
@@ -790,6 +798,7 @@ export class ChatTurnService {
       phase: 'running',
       controlLease,
       controlLeaseExpiry: null,
+      controlDetachedHold: null,
       pendingPermissions: new Map(),
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
@@ -2200,6 +2209,51 @@ export class ChatTurnService {
     active.controlLeaseExpiry.unref()
   }
 
+  private isTurnHostAlive(active: ActiveTurn): boolean {
+    return Boolean(active.webContents && !active.webContents.isDestroyed())
+  }
+
+  /**
+   * Keep the browser-control lease alive after the last visible chat surface
+   * detached (side chat closed, panel collapsed) while the turn is still
+   * running and its host window exists. Closing the surface hides the run; it
+   * must not strand the agent mid-action with "requires an active visible chat
+   * connection". A surface re-attaching, the turn ending, a heartbeat timeout,
+   * or the host window going away all end the hold.
+   */
+  private holdBrowserControlWhileDetached(active: ActiveTurn, reason: string): void {
+    this.stopDetachedBrowserControlHold(active)
+    const refresh = (): boolean => {
+      if (!this.activeByTurnId.has(active.turnId) || !this.isTurnHostAlive(active)) {
+        this.stopDetachedBrowserControlHold(active)
+        this.deactivateBrowserControl(active, 'detached-host-gone')
+        return false
+      }
+      if (!refreshBrowserHarnessControlLease(active.controlLease)) {
+        // Lease already stale/expired (heartbeat timeout raced us): nothing to hold.
+        this.stopDetachedBrowserControlHold(active)
+        return false
+      }
+      this.scheduleBrowserControlExpiry(active)
+      return true
+    }
+    if (!refresh()) return
+    active.controlDetachedHold = setInterval(refresh, Math.max(1_000, Math.floor(BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS / 2)))
+    active.controlDetachedHold.unref()
+    logChatSendDebug('chat-turn-service:browser-control-held-detached', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      reason,
+      hostWebContentsId: active.webContents?.id ?? null,
+    })
+  }
+
+  private stopDetachedBrowserControlHold(active: ActiveTurn): void {
+    if (!active.controlDetachedHold) return
+    clearInterval(active.controlDetachedHold)
+    active.controlDetachedHold = null
+  }
+
   private refreshBrowserControl(active: ActiveTurn, webContents?: WebContents): boolean {
     if (webContents) {
       const matching = [...active.controlAttachments.values()].filter((attachment) => (
@@ -2219,6 +2273,7 @@ export class ChatTurnService {
   private activateBrowserControl(active: ActiveTurn, webContents: WebContents): boolean {
     if (webContents.isDestroyed()) return false
     if (!reactivateBrowserHarnessControlLease(active.controlLease)) return false
+    this.stopDetachedBrowserControlHold(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     registerBrowserHarnessCursorTurn(active.controlLease, webContents)
     this.scheduleBrowserControlExpiry(active)
@@ -2243,6 +2298,7 @@ export class ChatTurnService {
   }
 
   private deactivateBrowserControl(active: ActiveTurn, reason: string): void {
+    this.stopDetachedBrowserControlHold(active)
     if (active.controlLeaseExpiry) {
       clearTimeout(active.controlLeaseExpiry)
       active.controlLeaseExpiry = null
@@ -2514,7 +2570,13 @@ export class ChatTurnService {
     const remaining = [...active.controlAttachments.values()].findLast((candidate) => (
       candidate.state === 'active' && !candidate.webContents.isDestroyed()
     ))
-    if (remaining) this.activateBrowserControl(active, remaining.webContents)
+    const outcome = resolveBrowserControlDetachOutcome({
+      staleReason,
+      hasRemainingActiveAttachment: Boolean(remaining),
+      hostAlive: this.isTurnHostAlive(active),
+    })
+    if (outcome === 'reactivate-remaining' && remaining) this.activateBrowserControl(active, remaining.webContents)
+    else if (outcome === 'hold-detached') this.holdBrowserControlWhileDetached(active, staleReason)
     else this.deactivateBrowserControl(active, staleReason)
     logChatSendDebug('chat-turn-service:control-attachment-detached', {
       turnId: active.turnId,
@@ -2783,6 +2845,7 @@ export class ChatTurnService {
       .then((snapshot) => disposeTurnWorktreeSnapshot(snapshot))
       .catch(() => undefined)
     clearInterval(active.heartbeat)
+    this.stopDetachedBrowserControlHold(active)
     if (active.controlLeaseExpiry) clearTimeout(active.controlLeaseExpiry)
     active.controlLeaseExpiry = null
     unregisterBrowserHarnessCursorTurn(active.controlLease)

@@ -17,6 +17,7 @@ import {
   shouldLogShortcutAcceleratorDebug,
 } from '@renderer/lib/shortcuts/shortcut-debug'
 import { resolveRadiusWebUiBranding } from '@renderer/shared/browser-branding'
+import { isSyntheticInputActiveFor } from '@renderer/features/contentview/lib/synthetic-input-gate'
 import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
@@ -975,6 +976,17 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           | WebsiteKeybindingEventDetail
           | undefined
         if (!payload?.accelerator) return
+        // The page cannot distinguish a CDP-injected key (browser harness) from
+        // a user keystroke; main announces harness input per target tab, and a
+        // forwarded shortcut inside that hold is the agent's, not the user's.
+        if (isSyntheticInputActiveFor(webContents.id)) {
+          logShortcutDebug('contentview.keybinding-event.synthetic-suppressed', {
+            webContentsId: webContents.id,
+            accelerator: payload.accelerator,
+            defaultPrevented: Boolean(payload.defaultPrevented),
+          })
+          return
+        }
         if (shouldLogShortcutAcceleratorDebug(payload.accelerator)) {
           logShortcutDebug('contentview.keybinding-event', {
             webContentsId: webContents.id,

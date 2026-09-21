@@ -844,6 +844,7 @@ import {
 import {
   agentHarnessApi,
   browserHarnessCursorApi,
+  browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
@@ -2820,6 +2821,8 @@ export const browserShell = {
   },
 
   browserHarnessCursor: browserHarnessCursorApi,
+
+  browserHarnessSyntheticInput: browserHarnessSyntheticInputApi,
 
   agentHarness: agentHarnessApi,
 
