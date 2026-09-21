@@ -40,11 +40,10 @@ export type AgentBrowserSessionDeps = {
   /** Live, non-destroyed WebContents lookup by id. */
   findWebContentsById(id: number): WebContents | null
   /**
-   * Fork-native lookup: browser tab id → live WebContents. Context tab ids
-   * (`currentBrowserTab.tabId`, `identity.browserTabId`) are browser tab ids,
-   * NOT WebContents ids — the chat host sends `String(identity.browserTabId)`
-   * — so seeding must resolve through this before falling back to a raw
-   * WebContents-id lookup.
+   * Browser tab id → live WebContents. Seeding resolves only the explicit
+   * ids a context carries (`currentBrowserTab.browserTabId`, or its
+   * `rendererWebContentsId`); it never guesses from `currentBrowserTab.tabId`
+   * or `identity.browserTabId`, which name the chat host's own tab.
    */
   findWebContentsByBrowserTabId(id: number): WebContents | null
   /**
@@ -446,19 +445,16 @@ export class AgentBrowserSession {
     const rendererWebContentsId = current?.rendererWebContentsId ?? visibleTwin?.rendererWebContentsId
     const byBrowserTab = (id: number) => this.deps.findWebContentsByBrowserTabId(id)
     const byWebContents = (id: number) => this.deps.findWebContentsById(id)
-    // A context tab carries up to three ids in different namespaces:
-    // `browserTabId` (fork-native), `rendererWebContentsId` (main-process
-    // WebContents), and `tabId` (the renderer's tab handle, which the chat
-    // host also copies into `identity.browserTabId`). The renderer handle is
-    // NOT a fork-native id — in a real session renderer tab 2 was native tab 3
-    // — so it must only be a last-resort guess. Resolving the explicit ids
-    // first is what lets a docked side chat browse its own tab without a
-    // `browser_tabs` + `browser_claim_tab` detour.
+    // Only the ids the context states explicitly are resolved, each through
+    // the lookup that owns its namespace. `currentBrowserTab.tabId` and
+    // `identity.browserTabId` are not candidates: they are the renderer's tab
+    // handle and the chat host's own tab, and treating either as a browser
+    // tab id is how a stale or unrelated page used to get bound. Resolving the
+    // explicit ids is what lets a docked side chat browse its own tab without
+    // a `browser_tabs` + `browser_claim_tab` detour.
     const candidates: Array<{ id: number | null; lookups: Array<(id: number) => WebContents | null> }> = [
       { id: parseWebContentsId(nativeBrowserTabId), lookups: [byBrowserTab] },
       { id: parseWebContentsId(rendererWebContentsId), lookups: [byWebContents] },
-      { id: parseWebContentsId(current?.tabId), lookups: [byBrowserTab, byWebContents] },
-      { id: parseWebContentsId(context?.identity?.browserTabId), lookups: [byBrowserTab, byWebContents] },
     ]
     for (const { id, lookups } of candidates) {
       if (id === null) continue

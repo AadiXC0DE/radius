@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { LIVE_BROWSER_TAB_IDS_CHANNEL, type LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
 import {
   DIALOG_PLAYGROUND_SHOW_CHANNEL,
   DIALOG_PLAYGROUND_CANCEL_CHANNEL,
@@ -2823,6 +2824,12 @@ export const browserShell = {
   browserHarnessCursor: browserHarnessCursorApi,
 
   browserHarnessSyntheticInput: browserHarnessSyntheticInputApi,
+
+  tabIdentity: {
+    liveBrowserTabIds: () => {
+      return ipcRenderer.invoke(LIVE_BROWSER_TAB_IDS_CHANNEL) as Promise<LiveBrowserTabIdsResponse>
+    },
+  },
 
   agentHarness: agentHarnessApi,
 

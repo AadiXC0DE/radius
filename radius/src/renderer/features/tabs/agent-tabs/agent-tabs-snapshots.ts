@@ -58,10 +58,12 @@ export function snapshotTab(
   groupId: string | null,
   ownership: AgentTabOwnership | null,
 ): AgentTabSnapshot {
-  const rendererWebContentsId = tab.rendererWebContentsId === undefined
-    ? positiveIdentity(tab.webContentsId)
-    : positiveIdentity(tab.rendererWebContentsId)
-  const browserTabId = String(positiveIdentity(tab.browserTabId) ?? tab.tabId)
+  // Each id is published from the field that owns it. There is no fallback
+  // from one namespace to another: a tab whose main-process WebContents is not
+  // materialized has no rendererWebContentsId, and browserTabId is whatever
+  // the fork reported, never the renderer handle standing in for it.
+  const rendererWebContentsId = positiveIdentity(tab.rendererWebContentsId)
+  const browserTabId = String(tab.browserTabId)
   const browserWindowId = positiveIdentity(tab.browserWindowId)
   const identity = {
     tabId: String(tab.tabId),

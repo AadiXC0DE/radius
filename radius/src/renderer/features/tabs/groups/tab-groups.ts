@@ -2271,6 +2271,7 @@ function persistedLayoutFromTabSlots(
 export function serializeTabGroupsSnapshot(
   tabs: readonly {
     tabId: number
+    browserTabId?: number
     url: string
     title?: string
     favicons?: readonly string[]
@@ -2325,6 +2326,9 @@ export function serializeTabGroupsSnapshot(
       const metadata = cloneJsonValue(tab.metadata)
       return {
         id: `tab-${index}`,
+        ...(Number.isSafeInteger(tab.browserTabId) && tab.browserTabId > 0
+          ? { browserTabId: tab.browserTabId }
+          : {}),
         url: tab.url,
         ...(tab.title ? { title: tab.title } : {}),
         ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),

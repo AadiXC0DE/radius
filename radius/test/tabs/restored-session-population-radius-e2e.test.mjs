@@ -1590,6 +1590,31 @@ async function waitForPersistedCount(userDataDir, minimumCount, expectedTopology
   return maxPersistedTabCount(userDataDir)
 }
 
+
+// After restore the chat host asks main for every live tab id across windows
+// and prunes keys nothing owns (see persisted-tab-state-prune.ts). Wait for
+// that reconciliation and return everything needed to explain a drop.
+function tabStateReconciliationProbeScript() {
+  return `(${async () => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline && !(window.__radiusChatHostTabStatePrunes?.length > 0)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 250))
+    }
+    const raw = window.localStorage.getItem('browser-shell.chat.host.v2')
+    const state = raw ? JSON.parse(raw) : {}
+    return {
+      prunes: window.__radiusChatHostTabStatePrunes ?? [],
+      divergences: window.__radiusTabIdentityDivergences ?? [],
+      persistedExtrasIds: Object.keys(state.tabExtrasById ?? {}).map(Number).sort((left, right) => left - right),
+      liveIds: [...window.webContents.getCurrentWindowSnapshot().ids].sort((left, right) => left - right),
+    }
+  }})()`
+}
+
+function sortedIds(ids) {
+  return [...new Set(ids)].map(Number).sort((left, right) => left - right)
+}
+
 async function runRestoreScenario(scenario) {
   const electronPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH ? null : discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), `radius-restored-session-e2e-${scenario.name}-`))
@@ -1759,6 +1784,10 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed split blocks must retain tab-strip order: ${JSON.stringify(seeded)}`,
       )
     }
+    // The ids live before shutdown are what restore must hand back and what
+    // the chat host's per-tab state (persisted by the host itself, keyed by
+    // these ids) must find live again.
+    let previousCycleIds = sortedIds(seeded.ids)
     await shutdown(scenario.crashAfterSeed === true)
 
     // Restore cycles: every relaunch must expose the full persisted session
@@ -1866,6 +1895,46 @@ async function runRestoreScenario(scenario) {
         [],
         context('route-8 bridge must not record divergence or automatic fallback'),
       )
+
+      // Tab identity across the relaunch. The fork persists its id generator
+      // and restore reuses each tab's persisted id, so the restored ids must be
+      // exactly the ids that were live before shutdown; the chat host's
+      // per-tab state then rebinds by itself and its reconciliation must drop
+      // nothing. Anything dropped is printed with the id sets on both sides so
+      // the reason (an id restore did not reuse, a tab that did not come back)
+      // is visible, not inferred.
+      const restoredIds = sortedIds(restored.ids)
+      const tabState = await hostClient.evaluate(tabStateReconciliationProbeScript(), { awaitPromise: true })
+      console.log('[radius-restore-tab-state]', JSON.stringify({
+        scenario: scenario.name,
+        cycle,
+        previousCycleIds,
+        restoredIds,
+        persistedExtrasIds: tabState.persistedExtrasIds,
+        prunes: tabState.prunes,
+        divergences: tabState.divergences,
+      }))
+      assert.deepEqual(
+        restoredIds,
+        previousCycleIds,
+        context(`restored tab ids must be the persisted ids (missing ${JSON.stringify(previousCycleIds.filter((id) => !restoredIds.includes(id)))}, new ${JSON.stringify(restoredIds.filter((id) => !previousCycleIds.includes(id)))})`),
+      )
+      assert.deepEqual(
+        tabState.divergences,
+        [],
+        context('renderer handle id and fork browserTabId must agree for every tab'),
+      )
+      assert.ok(
+        tabState.prunes.length >= 1,
+        context('chat host must reconcile persisted per-tab state after restore'),
+      )
+      const [prune] = tabState.prunes
+      assert.deepEqual(
+        prune.drop,
+        [],
+        context(`chat host reconciliation must not drop state for any tab (live ${prune.liveCount} across ${prune.windowCount} window(s))`),
+      )
+      previousCycleIds = restoredIds
       if (scenario.verifySplitLayout === true) {
         assert.deepEqual(
           restored.layoutShape,

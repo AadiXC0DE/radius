@@ -2487,6 +2487,11 @@ declare global {
         ) => () => void
       }
 
+      /** Every live browser tab id across all windows; see shared/tabs/live-browser-tab-ids. */
+      tabIdentity?: {
+        liveBrowserTabIds: () => Promise<{ ids: number[]; windowCount: number }>
+      }
+
       agentHarness: {
         createBrowserHarnessSession: (
           request?: AgentHarnessCreateSessionRequest,

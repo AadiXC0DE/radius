@@ -784,6 +784,7 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerLiveBrowserTabIdsHandler } from '@main/windows/live-browser-tab-ids'
 import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import {
@@ -6282,6 +6283,7 @@ app.whenReady().then(async () => {
     },
   )
   registerChatTitleHandlers()
+  registerLiveBrowserTabIdsHandler()
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()

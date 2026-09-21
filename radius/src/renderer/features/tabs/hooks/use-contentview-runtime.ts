@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { readHandleTabIdentity } from '@renderer/features/tabs/runtime/tab-identity'
 import { flushSync, unstable_batchedUpdates } from 'react-dom'
 import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
@@ -654,24 +655,9 @@ async function waitForPrintPreviewUrl(handle: WebContentsHandle): Promise<boolea
 
 function browserTabIdForHandle(handle: WebContentsHandle | null | undefined): number | null {
   if (!handle) return null
-  const typed = handle as BrowserWebContentsHandle
-  if (
-    typeof typed.browserTabId === 'number' &&
-    Number.isFinite(typed.browserTabId) &&
-    typed.browserTabId > 0
-  ) {
-    return typed.browserTabId
-  }
-  try {
-    const identity = typed.getBrowserIdentity?.()
-    return typeof identity?.browserTabId === 'number' &&
-      Number.isFinite(identity.browserTabId) &&
-      identity.browserTabId > 0
-      ? identity.browserTabId
-      : null
-  } catch {
-    return null
-  }
+  // The handle's browserTabId is a plain field seeded by the fork, not a sync
+  // native read, so it is safe to consult for inactive tabs too.
+  return readHandleTabIdentity(handle as BrowserWebContentsHandle).browserTabId
 }
 
 function nativeGroupIdForHandle(handle: WebContentsHandle | null | undefined): number {
@@ -2240,9 +2226,7 @@ function tabFromWebContents(
   const browserTabId =
     typeof observedState?.browserTabId === 'number'
       ? observedState.browserTabId
-      : allowNativeRead
-        ? browserTabIdForHandle(webContents) ?? webContents.id
-        : webContents.id
+      : readHandleTabIdentity(typed).browserTabId
   const browserWindowId =
     typeof observedState?.browserWindowId === 'number'
       ? observedState.browserWindowId
@@ -2382,6 +2366,9 @@ function tabFromNativeSnapshotState(
 ): BrowserTab {
   const tabId = observedState.id
   const active = tabId === activeTabId
+  // Observed state is seeded from the handle at adoption (readInitialObservedState),
+  // so browserTabId is always present here; the fallback only guards a state
+  // record built without a handle and is the same number on the unified fork.
   const browserTabId =
     typeof observedState.browserTabId === 'number' ? observedState.browserTabId : tabId
   const openerTabId =

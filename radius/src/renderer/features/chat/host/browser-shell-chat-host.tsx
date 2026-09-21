@@ -48,6 +48,10 @@ import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browse
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import {
+  planPersistedTabStatePrune,
+  recordPersistedTabStatePrune,
+} from './persisted-tab-state-prune'
+import {
   findConversationById,
   findConversationForTab as findConversationForTabSelector,
   scopeRootForConversation,
@@ -205,6 +209,8 @@ function tabExtrasSyncFieldsEqual(
 }
 
 type RuntimeSelectionByConversationId = Record<string, Partial<BrowserShellRuntimeSelection>>
+
+const PERSISTED_TAB_STATE_PRUNE_SETTLE_MS = 3_000
 
 function browserTabsEqual(
   left: readonly BrowserShellHostBrowserTab[],
@@ -1406,6 +1412,61 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         : { ...prev, browserTabs: tabs }
     ))
   }, [])
+
+  // Persisted per-tab state is keyed by browser tab id and shared across
+  // windows. Once this window's tab list has arrived, ask main for every live
+  // tab id in every window and drop keys nothing owns any more. Runs once per
+  // host mount, after a settle so restore adoption in other windows has
+  // started; every drop is recorded (see persisted-tab-state-prune).
+  const hasBrowserTabs = state.browserTabs.length > 0
+  const prunedPersistedTabStateRef = React.useRef(false)
+  React.useEffect(() => {
+    if (!hasBrowserTabs || prunedPersistedTabStateRef.current) return
+    const liveBrowserTabIds = window.browserShell?.tabIdentity?.liveBrowserTabIds
+    if (typeof liveBrowserTabIds !== 'function') return
+    prunedPersistedTabStateRef.current = true
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void liveBrowserTabIds().then((response) => {
+        if (cancelled || !response || !Array.isArray(response.ids)) return
+        const extrasTabIds = Object.keys(browserShellTabExtrasStore.getSnapshot()).map(Number)
+        const activeConversationTabIds = Object.keys(stateRef.current.activeConversationIdByBrowserTabId).map(Number)
+        const plan = planPersistedTabStatePrune({
+          extrasTabIds,
+          activeConversationTabIds,
+          liveTabIds: response.ids,
+          windowCount: response.windowCount,
+        })
+        const withState = new Set([...extrasTabIds, ...activeConversationTabIds])
+        recordPersistedTabStatePrune({
+          ...plan,
+          at: Date.now(),
+          liveWithoutState: response.ids.filter((id) => !withState.has(id)),
+        })
+        if (plan.drop.length === 0) return
+        for (const entry of plan.drop) {
+          if (entry.hadExtras) browserShellTabExtrasStore.removeExtras(entry.browserTabId)
+        }
+        setState((prev) => {
+          const activeConversationIdByBrowserTabId = { ...prev.activeConversationIdByBrowserTabId }
+          let changed = false
+          for (const entry of plan.drop) {
+            if (entry.browserTabId in activeConversationIdByBrowserTabId) {
+              delete activeConversationIdByBrowserTabId[entry.browserTabId]
+              changed = true
+            }
+          }
+          return changed ? { ...prev, activeConversationIdByBrowserTabId } : prev
+        })
+      }).catch(() => {
+        // Best effort: a failed query leaves persisted state untouched.
+      })
+    }, PERSISTED_TAB_STATE_PRUNE_SETTLE_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [hasBrowserTabs])
 
   const openPanelForTab = React.useCallback(
     (

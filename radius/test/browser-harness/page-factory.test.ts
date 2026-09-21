@@ -50,10 +50,10 @@ function providers(overrides: Partial<OwnedPageResolveProviders> = {}): OwnedPag
 
 test('resolves via the fork-native browserTabId lookup first', async () => {
   const native = new FakeWebContents(99, 'https://linear.app/acme')
-  const seen: Array<{ browserTabId: number; browserWindowId: number | null }> = []
+  const seen: number[] = []
   const p = providers({
-    browserTabTarget: (browserTabId, browserWindowId) => {
-      seen.push({ browserTabId, browserWindowId })
+    browserTabTarget: (browserTabId) => {
+      seen.push(browserTabId)
       return native.asWebContents()
     },
     candidates: () => [new FakeWebContents(3).asWebContents()],
@@ -61,7 +61,7 @@ test('resolves via the fork-native browserTabId lookup first', async () => {
 
   const resolved = await resolveOwnedPageWebContents(snapshot(), p)
   assert.equal(resolved.id, 99)
-  assert.deepEqual(seen, [{ browserTabId: 42, browserWindowId: 1 }])
+  assert.deepEqual(seen, [42])
   assert.deepEqual(p.slept, [])
 })
 

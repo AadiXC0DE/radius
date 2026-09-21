@@ -1656,11 +1656,15 @@ export class ChatTurnService {
     const sourceProjectPath = resolveSourceProjectPathForWorkspace(cwd)
     const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
     const surfaceMode = request.request.surfaceMode ?? request.context.surfaceMode
-    const rawTabId = surfaceMode === 'chat-page'
+    // RADIUS_TAB_ID names the browser tab the agent is working in. A chat page
+    // is its own tab; a docked chat works in the current browser tab, whose
+    // `browserTabId` is the same number the renderer and the CLI use for it.
+    // There is no fallback through the renderer handle (`tabId`): if the
+    // context has no current tab, the chat host's own tab is the target.
+    const currentBrowserTab = request.request.currentBrowserTab ?? request.context.currentBrowserTab
+    const rawTabId = surfaceMode === 'chat-page' || !currentBrowserTab?.browserTabId
       ? String(request.context.identity.browserTabId)
-      : request.request.currentBrowserTab?.tabId
-        ?? request.context.currentBrowserTab?.tabId
-        ?? String(request.context.identity.browserTabId)
+      : currentBrowserTab.browserTabId
     const nativeTabId = decodeTabId(rawTabId)
     const window = active.webContents ? BrowserWindow.fromWebContents(active.webContents) : null
     return {

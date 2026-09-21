@@ -25,7 +25,7 @@ import type { BrowserHarnessRendererTabIdentity } from './renderer-tab-identity.
 
 export type OwnedPageResolveProviders = {
   /** Fork-native lookup: BrowserWindow.getBrowserTab(browserTabId).webContents. */
-  browserTabTarget(browserTabId: number, browserWindowId: number | null): WebContents | null
+  browserTabTarget(browserTabId: number): WebContents | null
   /** Direct Electron lookup for a renderer-reported WebContents id. */
   rendererTarget(rendererWebContentsId: number): WebContents | null
   /** All live tracked WebContents (session/web-contents-tracker). */
@@ -128,11 +128,10 @@ function resolveOnce(
 ): WebContents | null {
   const identity = snapshot.identity
   const browserTabId = parsePositiveInteger(identity?.browserTabId) ?? parsePositiveInteger(snapshot.browserTabId)
-  const browserWindowId = parsePositiveInteger(identity?.browserWindowId)
   const expectedUrl = snapshot.url?.trim() ?? ''
 
   if (browserTabId !== null) {
-    const native = live(providers.browserTabTarget(browserTabId, browserWindowId))
+    const native = live(providers.browserTabTarget(browserTabId))
     if (native) {
       // A corroborated native identity remains authoritative across redirects.
       // Some restored windows can return a numerically colliding WebContents

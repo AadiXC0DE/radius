@@ -1,4 +1,5 @@
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
+import { readHandleTabIdentity } from './tab-identity'
 import type {
   BrowserShellPageViewportBounds,
 } from '../../../../shared/dialogs/contracts.ts'
@@ -567,19 +568,13 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
   } catch {
     // Best-effort cache seed.
   }
-  try {
-    // The fork reports -1 for an identity it has not resolved yet. Store only
-    // real ids: a -1 stored as a number would later be compared against live
-    // fork/native ids as if it were one.
-    const identity = typed.getBrowserIdentity?.()
-    const positive = (value: unknown): number | undefined =>
-      typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
-    const browserTabId = positive(typed.browserTabId) ?? positive(identity?.browserTabId)
-    if (browserTabId !== undefined) state.browserTabId = browserTabId
-    const browserWindowId = positive(typed.browserWindowId) ?? positive(identity?.browserWindowId)
-    if (browserWindowId !== undefined) state.browserWindowId = browserWindowId
-  } catch {
-    // Best-effort cache seed.
+  {
+    // The fork seeds a handle's browserTabId with its own id at construction;
+    // there is no placeholder to filter. A missing or different id is a
+    // contract violation that readHandleTabIdentity records rather than hides.
+    const identity = readHandleTabIdentity(typed)
+    state.browserTabId = identity.browserTabId
+    if (identity.browserWindowId !== null) state.browserWindowId = identity.browserWindowId
   }
   try {
     if (typeof typed.openerTabId === 'number') state.openerTabId = typed.openerTabId
