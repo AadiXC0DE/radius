@@ -4102,6 +4102,27 @@ test('session snapshots persist each tab\'s browser tab id so restore can hand i
     [['tab-0', 1289607531], ['tab-1', 1289607532], ['tab-2', undefined]],
   )
 
+  // The native-snapshot projection carries the fork's browserTabId per state
+  // into the serializer's input.
+  const projected = projectNativeTabSessionSnapshot(
+    {
+      ids: [1289607531, 1289607532],
+      states: [
+        { id: 1289607531, browserTabId: 1289607531, url: 'https://one.test', highlighted: true, groupId: -1 },
+        { id: 1289607532, browserTabId: 1289607532, url: 'https://two.test', highlighted: false, groupId: -1 },
+      ],
+      groups: [],
+      layout: null,
+      validation: { valid: true, issues: [] },
+    } as unknown as Parameters<typeof projectNativeTabSessionSnapshot>[0],
+    [],
+    [],
+  )
+  assert.equal(projected.ok, true)
+  if (projected.ok) {
+    assert.deepEqual(projected.value.tabs.map((tab) => tab.browserTabId), [1289607531, 1289607532])
+  }
+
   // The normalizer keeps the id on the way back in and drops junk.
   const normalized = normalizeBrowserShellTabSessionSnapshot({
     version: 3,

@@ -504,6 +504,8 @@ export function buildTabGroupsFromNativeSnapshots(
 
 export type NativeTabSessionStateSnapshot = {
   id: number
+  /** The fork's browser tab id for this state; the same number as `id` on the unified fork. */
+  browserTabId?: number
   url?: string
   title?: string
   favicons?: readonly unknown[]
@@ -735,6 +737,9 @@ export function projectNativeTabSessionSnapshot(
     )
     return {
       tabId: state.id,
+      ...(Number.isSafeInteger(state.browserTabId) && (state.browserTabId as number) > 0
+        ? { browserTabId: state.browserTabId as number }
+        : {}),
       url: state.url as string,
       ...(state.title ? { title: state.title } : {}),
       ...(favicons?.length ? { favicons } : {}),
