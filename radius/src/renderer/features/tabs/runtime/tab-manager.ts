@@ -568,17 +568,16 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     // Best-effort cache seed.
   }
   try {
+    // The fork reports -1 for an identity it has not resolved yet. Store only
+    // real ids: a -1 stored as a number would later be compared against live
+    // fork/native ids as if it were one.
     const identity = typed.getBrowserIdentity?.()
-    if (typeof typed.browserTabId === 'number') {
-      state.browserTabId = typed.browserTabId
-    } else if (typeof identity?.browserTabId === 'number') {
-      state.browserTabId = identity.browserTabId
-    }
-    if (typeof typed.browserWindowId === 'number') {
-      state.browserWindowId = typed.browserWindowId
-    } else if (typeof identity?.browserWindowId === 'number') {
-      state.browserWindowId = identity.browserWindowId
-    }
+    const positive = (value: unknown): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+    const browserTabId = positive(typed.browserTabId) ?? positive(identity?.browserTabId)
+    if (browserTabId !== undefined) state.browserTabId = browserTabId
+    const browserWindowId = positive(typed.browserWindowId) ?? positive(identity?.browserWindowId)
+    if (browserWindowId !== undefined) state.browserWindowId = browserWindowId
   } catch {
     // Best-effort cache seed.
   }
