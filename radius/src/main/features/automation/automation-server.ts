@@ -26,6 +26,7 @@ import {
   type RadiusAutomationResponse,
 } from '@sandbox-technologies/radius-cli/protocol'
 import { findHostBrowserShellWindow, isBrowserShellWindow } from '@main/lib/browser-shell-windows'
+import { resolveAutomationSocketPath } from '@main/features/automation/automation-socket-path'
 
 import {
   AGENT_FOREGROUND_FOCUS_ERROR,
@@ -69,7 +70,12 @@ function registryDirectory(): string {
 function socketEndpoint(): string {
   if (process.platform === 'win32') return `\\\\.\\pipe\\radius-automation-${process.pid}-${instanceId}`
   const digest = createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 12)
-  return join(tmpdir(), `radius-${process.getuid?.() ?? 'user'}-${digest}-${process.pid}.sock`)
+  const fileName = `radius-${process.getuid?.() ?? 'user'}-${digest}-${process.pid}.sock`
+  // TMPDIR first; `/tmp` and `~/.radius` only when TMPDIR is too deep for a
+  // Unix socket path (macOS caps them at 104 bytes).
+  const resolution = resolveAutomationSocketPath({ fileName, candidateDirs: [tmpdir(), '/tmp', join(homedir(), '.radius')] })
+  if (resolution.fallback) console.warn(`[browser-shell:automation] TMPDIR ${tmpdir()} is too long for a Unix socket path; binding at ${resolution.path}`)
+  return resolution.path
 }
 
 function writeResponse(socket: Socket, response: RadiusAutomationResponse): void {
@@ -364,10 +370,19 @@ export async function startRadiusAutomationServer(): Promise<RadiusAutomationIns
     eventBroker?.publishRendererEvent(encodeWindowId(window.id), automationEvent)
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server?.once('error', reject)
-    server?.listen(endpoint, () => resolve())
-  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server?.once('error', reject)
+      server?.listen(endpoint, () => resolve())
+    })
+  } catch (error) {
+    // Leave the module restartable and let the caller decide; the automation
+    // server is not load-bearing for the browser window.
+    server?.close()
+    server = null
+    eventBroker = null
+    throw error
+  }
   if (process.platform !== 'win32') chmodSync(endpoint, 0o600)
 
   const descriptor: RadiusAutomationInstanceDescriptor = {

@@ -6223,7 +6223,15 @@ app.whenReady().then(async () => {
   )
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
-  await startRadiusAutomationServer()
+  try {
+    await startRadiusAutomationServer()
+  } catch (error) {
+    // The CLI/automation socket is optional for the browser itself: log and
+    // keep starting so a bad TMPDIR or stale socket never costs the window.
+    const message = error instanceof Error ? error.message : String(error)
+    startupDebug('main:automation-server-failed', { message })
+    console.error('[browser-shell:automation] failed to start the automation server:', message)
+  }
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
   })
