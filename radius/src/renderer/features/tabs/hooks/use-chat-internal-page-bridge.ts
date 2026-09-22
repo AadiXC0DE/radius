@@ -150,7 +150,6 @@ export function useChatInternalPageBridge({
     .map((tab) => [
       tab.tabId,
       tab.browserTabId ?? '',
-      tab.rendererWebContentsId ?? '',
       tab.title,
       tab.url,
       tab.favicon ?? '',

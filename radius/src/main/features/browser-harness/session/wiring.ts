@@ -64,7 +64,6 @@ function forkBrowserTabTarget(browserTabId: number): WebContents | null {
 
 const resolveProviders: OwnedPageResolveProviders = {
   browserTabTarget: forkBrowserTabTarget,
-  rendererTarget: (rendererWebContentsId) => webContents.fromId(rendererWebContentsId) ?? null,
   candidates: getAllTrackedWebContents,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }

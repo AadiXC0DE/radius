@@ -15,14 +15,12 @@ function snapshot(overrides: Partial<AgentTabSnapshot> = {}): AgentTabSnapshot {
       tabId: '3',
       browserTabId: '42',
       browserWindowId: '1',
-      rendererWebContentsId: 3,
       targetId: null,
       targetWebContentsId: null,
     },
     tabId: '3',
     browserTabId: '42',
     browserWindowId: '1',
-    webContentsId: 3,
     targetId: null,
     title: 'New Tab',
     url: 'https://linear.app/acme',
@@ -38,7 +36,6 @@ function providers(overrides: Partial<OwnedPageResolveProviders> = {}): OwnedPag
   const slept: number[] = []
   return {
     browserTabTarget: () => null,
-    rendererTarget: () => null,
     candidates: () => [],
     sleep: async (ms: number) => {
       slept.push(ms)
@@ -88,7 +85,7 @@ test('rejects an uncorroborated native lookup collision with no browser identity
   )
 })
 
-test('falls back to a unique fork-identity candidate, then the renderer id', async () => {
+test('falls back to a unique fork-identity candidate', async () => {
   const carrier = new FakeWebContents(7, 'https://linear.app/acme') as FakeWebContents & { browserTabId?: number }
   carrier.browserTabId = 42
   const byIdentity = await resolveOwnedPageWebContents(
@@ -96,33 +93,20 @@ test('falls back to a unique fork-identity candidate, then the renderer id', asy
     providers({ candidates: () => [carrier.asWebContents(), new FakeWebContents(8).asWebContents()] }),
   )
   assert.equal(byIdentity.id, 7)
-
-  const rendererMatch = new FakeWebContents(3, 'https://linear.app/acme')
-  const byRendererId = await resolveOwnedPageWebContents(
-    snapshot(),
-    providers({ candidates: () => [rendererMatch.asWebContents()] }),
-  )
-  assert.equal(byRendererId.id, 3)
 })
 
-test('resolves a cold materialized background tab directly by renderer WebContents id', async () => {
-  const cold = new FakeWebContents(3, 'https://linear.app/acme')
-  const resolved = await resolveOwnedPageWebContents(
-    snapshot(),
-    providers({ rendererTarget: (id) => id === 3 ? cold.asWebContents() : null }),
-    { attempts: 1 },
+test('a candidate is never resolved by a bare WebContents id', async () => {
+  // A tab has one id, so a WebContents whose id merely equals the renderer
+  // tab handle but carries no matching browser tab identity is not the tab.
+  const sameNumber = new FakeWebContents(3, 'https://linear.app/acme')
+  await assert.rejects(
+    resolveOwnedPageWebContents(
+      snapshot(),
+      providers({ candidates: () => [sameNumber.asWebContents()] }),
+      { attempts: 1 },
+    ),
+    /no matching WebContents appeared/,
   )
-  assert.equal(resolved.id, 3)
-})
-
-test('exact renderer WebContents identity tolerates a redirect before native registration', async () => {
-  const redirected = new FakeWebContents(3, 'https://linear.app/login')
-  const resolved = await resolveOwnedPageWebContents(
-    snapshot({ url: 'https://linear.app/acme' }),
-    providers({ rendererTarget: (id) => id === 3 ? redirected.asWebContents() : null }),
-    { attempts: 1 },
-  )
-  assert.equal(resolved.id, 3)
 })
 
 test('retries the registration race and resolves once the WebContents appears', async () => {
@@ -169,23 +153,8 @@ test('ambiguous fork-identity matches are not trusted', async () => {
   b.browserTabId = 42
   await assert.rejects(
     resolveOwnedPageWebContents(
-      snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null }, webContentsId: 0 }),
+      snapshot(),
       providers({ candidates: () => [a.asWebContents(), b.asWebContents()] }),
-      { attempts: 1 },
-    ),
-    /no matching WebContents appeared/,
-  )
-})
-
-test('rejects a renderer-id collision whose live URL belongs to another WebContents', async () => {
-  const extensionPage = new FakeWebContents(3, 'chrome-extension://example/offscreen.html')
-  await assert.rejects(
-    resolveOwnedPageWebContents(
-      snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null } }),
-      providers({
-        rendererTarget: () => extensionPage.asWebContents(),
-        candidates: () => [extensionPage.asWebContents()],
-      }),
       { attempts: 1 },
     ),
     /no matching WebContents appeared/,

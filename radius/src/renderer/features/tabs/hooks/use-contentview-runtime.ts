@@ -1345,9 +1345,12 @@ function readNativeBoolean(
 export type BrowserTab = {
   tabId: number
   openerTabId: number
-  webContentsId: number
-  /** Actual Electron WebContents id when the renderer can resolve it. */
-  rendererWebContentsId?: number | null
+  /**
+   * The fork's browser tab id. The same number as `tabId`: one id per tab
+   * across the renderer handle, main-process WebContents and chrome.tabs.
+   * Kept as a separate field only so that a divergence can be observed (see
+   * runtime/tab-identity.ts), never as a second namespace.
+   */
   browserTabId: number
   browserOpenerTabId: number
   browserWindowId: number
@@ -1445,8 +1448,6 @@ function browserTabsEqual(left: readonly BrowserTab[], right: readonly BrowserTa
       const other = right[index]
       return tab.tabId === other.tabId &&
         tab.openerTabId === other.openerTabId &&
-        tab.webContentsId === other.webContentsId &&
-        tab.rendererWebContentsId === other.rendererWebContentsId &&
         tab.browserTabId === other.browserTabId &&
         tab.browserOpenerTabId === other.browserOpenerTabId &&
         tab.browserWindowId === other.browserWindowId &&
@@ -2314,8 +2315,6 @@ function tabFromWebContents(
   return {
     tabId: webContents.id,
     openerTabId,
-    webContentsId: webContents.id,
-    rendererWebContentsId: webContents.id,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -2423,8 +2422,6 @@ function tabFromNativeSnapshotState(
   return {
     tabId,
     openerTabId,
-    webContentsId: tabId,
-    rendererWebContentsId: null,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -5633,7 +5630,7 @@ export function useContentViewRuntime(options: {
     if (pending.group) {
       const pendingGroup = pending.group
       const pendingGroupWebContentsIds = pendingGroup.tabs
-        .map((tab) => tab.webContentsId)
+        .map((tab) => tab.tabId)
         .filter((tabId) => Number.isFinite(tabId))
       if (pendingGroupWebContentsIds.length === 0) {
         console.error('[browser-shell] failed to adopt pending torn-out group: no live tabs', {
@@ -5785,12 +5782,12 @@ export function useContentViewRuntime(options: {
       ? pending.tabs
       : [pending.tab]
     const pendingWebContentsIds = pendingTabs
-      .map((tab) => tab.webContentsId)
+      .map((tab) => tab.tabId)
       .filter((webContentsId) => Number.isFinite(webContentsId))
     if (pendingWebContentsIds.length === 0) {
       console.error('[browser-shell] failed to adopt pending torn-out tab', {
         previewSessionId: pending.previewSessionId,
-        webContentsId: pending.tab.webContentsId,
+        webContentsId: pending.tab.tabId,
       })
       return
     }
@@ -5812,7 +5809,7 @@ export function useContentViewRuntime(options: {
     if (!adoptedTab || adoptedTab.isDestroyed) {
       console.error('[browser-shell] failed to adopt pending torn-out tab', {
         previewSessionId: pending.previewSessionId,
-        webContentsId: pending.tab.webContentsId,
+        webContentsId: pending.tab.tabId,
       })
       return
     }
@@ -11402,7 +11399,7 @@ export function useContentViewRuntime(options: {
         tabId: tab.tabId,
         title: getBrowserTabChromeTitle(tab),
         url: tab.url,
-        webContentsId: tab.webContentsId,
+        webContentsId: tab.tabId,
       }
       const frame = document.querySelector<HTMLElement>('.window-frame')
       const frameStyles = frame ? window.getComputedStyle(frame) : null
@@ -11493,7 +11490,7 @@ export function useContentViewRuntime(options: {
         tabId: tab.tabId,
         title: getBrowserTabChromeTitle(tab),
         url: tab.url,
-        webContentsId: tab.webContentsId,
+        webContentsId: tab.tabId,
       }
     },
     [browser.tabs, tabSlots],

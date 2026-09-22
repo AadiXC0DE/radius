@@ -137,7 +137,6 @@ export interface BrowserShellChatContext {
 export interface BrowserShellHostBrowserTab {
   tabId: number
   browserTabId?: number
-  rendererWebContentsId?: number | null
   title: string
   url: string
   favicon?: string
@@ -222,7 +221,6 @@ function browserTabsEqual(
       return (
         tab.tabId === other.tabId &&
         tab.browserTabId === other.browserTabId &&
-        tab.rendererWebContentsId === other.rendererWebContentsId &&
         tab.title === other.title &&
         tab.url === other.url &&
         tab.favicon === other.favicon &&
@@ -2435,7 +2433,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             return {
               tabId,
               ...(known?.browserTabId !== undefined ? { browserTabId: known.browserTabId } : {}),
-              ...(known?.rendererWebContentsId !== undefined ? { rendererWebContentsId: known.rendererWebContentsId } : {}),
               title: overrideTab.title,
               url: overrideTab.url,
               ...(favicon ? { favicon } : {}),

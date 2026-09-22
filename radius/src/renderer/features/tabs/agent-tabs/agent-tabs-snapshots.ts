@@ -58,18 +58,16 @@ export function snapshotTab(
   groupId: string | null,
   ownership: AgentTabOwnership | null,
 ): AgentTabSnapshot {
-  // Each id is published from the field that owns it. There is no fallback
-  // from one namespace to another: a tab whose main-process WebContents is not
-  // materialized has no rendererWebContentsId, and browserTabId is whatever
-  // the fork reported, never the renderer handle standing in for it.
-  const rendererWebContentsId = positiveIdentity(tab.rendererWebContentsId)
+  // One id per tab. browserTabId is whatever the fork reported for this tab,
+  // never the renderer handle standing in for it, and there is no separate
+  // WebContents id: on the fork the renderer handle id, the main-process
+  // webContents.id and the chrome.tabs id are the same number.
   const browserTabId = String(tab.browserTabId)
   const browserWindowId = positiveIdentity(tab.browserWindowId)
   const identity = {
     tabId: String(tab.tabId),
     browserTabId,
     browserWindowId: browserWindowId === null ? null : String(browserWindowId),
-    rendererWebContentsId,
     targetId: null,
     targetWebContentsId: null,
   }
@@ -79,7 +77,6 @@ export function snapshotTab(
     tabId: identity.tabId,
     browserTabId,
     browserWindowId: identity.browserWindowId,
-    webContentsId: rendererWebContentsId ?? 0,
     targetId: null,
     targetWebContentsId: null,
     title: tab.displayTitle || tab.title || '',

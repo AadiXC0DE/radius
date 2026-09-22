@@ -41,9 +41,9 @@ export type AgentBrowserSessionDeps = {
   findWebContentsById(id: number): WebContents | null
   /**
    * Browser tab id → live WebContents. Seeding resolves only the explicit
-   * ids a context carries (`currentBrowserTab.browserTabId`, or its
-   * `rendererWebContentsId`); it never guesses from `currentBrowserTab.tabId`
-   * or `identity.browserTabId`, which name the chat host's own tab.
+   * `currentBrowserTab.browserTabId` a context carries; it never guesses from
+   * `currentBrowserTab.tabId` or `identity.browserTabId`, which name the chat
+   * host's own tab.
    */
   findWebContentsByBrowserTabId(id: number): WebContents | null
   /**
@@ -191,7 +191,6 @@ export class AgentBrowserSession {
         identityBrowserTabId: context?.identity?.browserTabId ?? null,
         currentTabId: current?.tabId ?? null,
         currentBrowserTabId: current?.browserTabId ?? null,
-        currentRendererWebContentsId: current?.rendererWebContentsId ?? null,
         currentUrl: current?.url ?? null,
         visibleBrowserTabs: (context?.visibleBrowserTabs ?? []).map((tab) => `${tab.tabId}/${tab.browserTabId ?? '-'}`),
         surfaceMode: context?.surfaceMode ?? null,
@@ -437,24 +436,21 @@ export class AgentBrowserSession {
     const expectedUrl = current?.url?.trim() ?? ''
     // Some renderer paths (the displayed-card snapshot) rebuild the current
     // tab with only its renderer handle. The visible-tab list for the same
-    // handle still carries the fork-native / WebContents ids, so borrow them.
-    const visibleTwin = current && (current.browserTabId === undefined || current.rendererWebContentsId === undefined)
+    // handle still carries the browser tab id, so borrow it.
+    const visibleTwin = current && current.browserTabId === undefined
       ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
       : undefined
     const nativeBrowserTabId = current?.browserTabId ?? visibleTwin?.browserTabId
-    const rendererWebContentsId = current?.rendererWebContentsId ?? visibleTwin?.rendererWebContentsId
     const byBrowserTab = (id: number) => this.deps.findWebContentsByBrowserTabId(id)
-    const byWebContents = (id: number) => this.deps.findWebContentsById(id)
-    // Only the ids the context states explicitly are resolved, each through
-    // the lookup that owns its namespace. `currentBrowserTab.tabId` and
-    // `identity.browserTabId` are not candidates: they are the renderer's tab
-    // handle and the chat host's own tab, and treating either as a browser
-    // tab id is how a stale or unrelated page used to get bound. Resolving the
-    // explicit ids is what lets a docked side chat browse its own tab without
-    // a `browser_tabs` + `browser_claim_tab` detour.
+    // Only the id the context states explicitly is resolved. A tab has one id
+    // on the fork, so there is no second WebContents id to try, and
+    // `currentBrowserTab.tabId` / `identity.browserTabId` are not candidates:
+    // they are the renderer's tab handle and the chat host's own tab, and
+    // treating either as a browser tab id is how a stale or unrelated page used
+    // to get bound. Resolving the explicit id is what lets a docked side chat
+    // browse its own tab without a `browser_tabs` + `browser_claim_tab` detour.
     const candidates: Array<{ id: number | null; lookups: Array<(id: number) => WebContents | null> }> = [
       { id: parseWebContentsId(nativeBrowserTabId), lookups: [byBrowserTab] },
-      { id: parseWebContentsId(rendererWebContentsId), lookups: [byWebContents] },
     ]
     for (const { id, lookups } of candidates) {
       if (id === null) continue

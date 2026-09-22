@@ -2331,7 +2331,7 @@ export function serializeTabGroupsSnapshot(
       const metadata = cloneJsonValue(tab.metadata)
       return {
         id: `tab-${index}`,
-        ...(Number.isSafeInteger(tab.browserTabId) && tab.browserTabId > 0
+        ...(typeof tab.browserTabId === 'number' && Number.isSafeInteger(tab.browserTabId) && tab.browserTabId > 0
           ? { browserTabId: tab.browserTabId }
           : {}),
         url: tab.url,

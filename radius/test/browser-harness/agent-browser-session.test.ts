@@ -542,20 +542,6 @@ test('seeding borrows the native id from visibleBrowserTabs when the current tab
   assert.equal(page.wc.id, 80)
 })
 
-test('seeding falls back to the explicit rendererWebContentsId', async () => {
-  const harness = makeHarness()
-  const site = new FakeWebContents(70, 'https://example.com/')
-  harness.addTracked(site)
-
-  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
-    browserTabId: 2,
-    currentBrowserTab: { tabId: '2', rendererWebContentsId: 70, title: 'Example', url: 'https://example.com/' },
-  }), { allowCreate: false })
-
-  assert.equal(created, false)
-  assert.equal(page.wc.id, 70)
-})
-
 test('the no-target error lists claimable tabs when the wiring can describe them', async () => {
   const harness = makeHarness()
   harness.session = new AgentBrowserSession('scope-1::conv-2', {
@@ -626,7 +612,7 @@ test('seeding never guesses from the renderer handle or the chat host identity',
   // A context with only `tabId` (renderer handle) and `identity.browserTabId`
   // (the chat host's own tab). Both numbers resolve to live pages that even
   // corroborate the URL, and neither may be bound: only an explicit
-  // browserTabId or rendererWebContentsId is a seeding candidate.
+  // browserTabId is a seeding candidate.
   const byHandle = new FakeWebContents(7, 'https://example.com/')
   harness.addTracked(byHandle)
   harness.mapBrowserTab(7, byHandle)

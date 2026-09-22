@@ -70,7 +70,7 @@ export function ExtensionActionToolbar({
       void refreshActions()
     }, ACTION_REFRESH_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [browserTabId, hideActionPopup, refreshActions, tab?.url, tab?.webContentsId])
+  }, [browserTabId, hideActionPopup, refreshActions, tab?.url, tab?.tabId])
 
   React.useEffect(() => {
     if (!openPopup) return undefined

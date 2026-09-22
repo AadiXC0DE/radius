@@ -671,7 +671,6 @@ test('browser harness tab identity uses fork-native browser ids before WebConten
     currentBrowserTab: {
       tabId: '1',
       browserTabId: '1',
-      rendererWebContentsId: 1,
       title: 'Chat',
       url: 'radius://chat/?id=test',
     },
@@ -679,7 +678,6 @@ test('browser harness tab identity uses fork-native browser ids before WebConten
       {
         tabId: '2',
         browserTabId: '2',
-        rendererWebContentsId: 2,
         title: 'X',
         url: 'https://x.com/',
         favicon: 'x-icon',
@@ -687,7 +685,6 @@ test('browser harness tab identity uses fork-native browser ids before WebConten
       {
         tabId: '3',
         browserTabId: '3',
-        rendererWebContentsId: 3,
         title: 'Reddit',
         url: 'https://reddit.com/',
         favicon: 'reddit-icon',
@@ -719,7 +716,6 @@ test('browser harness tab identity uses the session renderer identity across id 
       {
         tabId: '2',
         browserTabId: '3',
-        rendererWebContentsId: 2,
         title: 'X',
         url: 'https://x.com/',
         favicon: 'x-icon',
@@ -727,7 +723,6 @@ test('browser harness tab identity uses the session renderer identity across id 
       {
         tabId: '3',
         browserTabId: '4',
-        rendererWebContentsId: 3,
         title: 'Reddit',
         url: 'https://reddit.com/',
         favicon: 'reddit-icon',
