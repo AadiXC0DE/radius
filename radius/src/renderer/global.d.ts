@@ -2492,6 +2492,11 @@ declare global {
         liveBrowserTabIds: () => Promise<{ ids: number[]; windowCount: number }>
       }
 
+      /** Flush this renderer's DOM storage to disk now; see shared/storage/durable-state-flush. */
+      durableState?: {
+        flush: () => Promise<boolean>
+      }
+
       agentHarness: {
         createBrowserHarnessSession: (
           request?: AgentHarnessCreateSessionRequest,

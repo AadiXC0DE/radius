@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { LIVE_BROWSER_TAB_IDS_CHANNEL, type LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
+import { DURABLE_STATE_FLUSH_CHANNEL } from '@shared/storage/durable-state-flush'
 import {
   DIALOG_PLAYGROUND_SHOW_CHANNEL,
   DIALOG_PLAYGROUND_CANCEL_CHANNEL,
@@ -2828,6 +2829,12 @@ export const browserShell = {
   tabIdentity: {
     liveBrowserTabIds: () => {
       return ipcRenderer.invoke(LIVE_BROWSER_TAB_IDS_CHANNEL) as Promise<LiveBrowserTabIdsResponse>
+    },
+  },
+
+  durableState: {
+    flush: () => {
+      return ipcRenderer.invoke(DURABLE_STATE_FLUSH_CHANNEL) as Promise<boolean>
     },
   },
 

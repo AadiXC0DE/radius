@@ -210,6 +210,22 @@ function tabExtrasSyncFieldsEqual(
 type RuntimeSelectionByConversationId = Record<string, Partial<BrowserShellRuntimeSelection>>
 
 const PERSISTED_TAB_STATE_PRUNE_SETTLE_MS = 3_000
+// Chromium commits localStorage writes in five-second batches. Conversations
+// and their tab bindings are the state a crash or force-quit must not lose, so
+// ask main to flush shortly after each persist; the debounce keeps a burst of
+// state changes to one disk write.
+const DURABLE_STATE_FLUSH_DEBOUNCE_MS = 250
+let durableStateFlushTimer: number | null = null
+function scheduleDurableStateFlush(): void {
+  if (typeof window === 'undefined') return
+  const flush = window.browserShell?.durableState?.flush
+  if (typeof flush !== 'function') return
+  if (durableStateFlushTimer !== null) window.clearTimeout(durableStateFlushTimer)
+  durableStateFlushTimer = window.setTimeout(() => {
+    durableStateFlushTimer = null
+    void flush().catch(() => undefined)
+  }, DURABLE_STATE_FLUSH_DEBOUNCE_MS)
+}
 
 function browserTabsEqual(
   left: readonly BrowserShellHostBrowserTab[],
@@ -713,6 +729,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
     })
+    scheduleDurableStateFlush()
   }, [
     state.activeConversationIdByBrowserTabId,
     state.conversationHistoryByScopeId,

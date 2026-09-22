@@ -453,16 +453,20 @@ function signalProcessGroup(processGroupId, signal) {
 
 async function stopRadius(app, options = {}) {
   if (!app?.child?.pid) return
-  const signal = options.force === true ? 'SIGKILL' : 'SIGTERM'
-  // electron-vite can put Electron in a new process group beneath pnpm. Kill
+  const force = options.force === true
+  const signal = force ? 'SIGKILL' : 'SIGTERM'
+  // electron-vite can put Electron in a new process group beneath pnpm. Signal
   // those descendant groups directly before pnpm exits and reparents them;
   // otherwise they retain the captured stdout/stderr pipes and Node's test
-  // runner never finishes after every scenario has passed. Session durability
-  // is already verified on disk before shutdown, so hard-stopping descendant
-  // app groups is intentional in this isolated smoke harness.
-  for (const processGroupId of descendantProcessGroupIds(app.child.pid)) {
-    if (processGroupId !== app.child.pid) signalProcessGroup(processGroupId, 'SIGKILL')
-  }
+  // runner never finishes after every scenario has passed.
+  //
+  // A graceful stop sends SIGTERM so Electron runs its quit path (which
+  // flushes renderer localStorage: the chat host's conversations are batched
+  // by Chromium for seconds and a SIGKILL drops them). Only `force` (crash
+  // scenarios) and the fallback below hard-kill the app.
+  const descendantGroups = descendantProcessGroupIds(app.child.pid)
+    .filter((processGroupId) => processGroupId !== app.child.pid)
+  for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, signal)
   try {
     process.kill(-app.child.pid, signal)
   } catch {
@@ -472,7 +476,8 @@ async function stopRadius(app, options = {}) {
       // Already gone.
     }
   }
-  if (!(await waitForChildExit(app.child, options.force === true ? 10_000 : 4_000))) {
+  if (!(await waitForChildExit(app.child, force ? 10_000 : 8_000))) {
+    for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, 'SIGKILL')
     try {
       process.kill(-app.child.pid, 'SIGKILL')
     } catch {
@@ -1179,6 +1184,10 @@ function seedSessionScript(scenario) {
       if (!persisted) {
         throw new Error('Chat host did not durably persist the restored conversation fixture')
       }
+      // localStorage.setItem lands in the renderer's cache immediately; the
+      // chat host asks main to flush it to disk on a short debounce. Crash
+      // scenarios kill the app without a quit path, so give that flush time.
+      await sleep(options.chatConversation.flushSettleMs ?? 0)
     }
     const histories = snapshot.handles.map((handle) => ({
       id: handle.id,
@@ -2345,6 +2354,25 @@ const SCENARIOS = [
       id: 'chat:e2e-restored',
       label: 'Restored E2E chat',
       createdAt: 1_750_000_000_000,
+    },
+  },
+  {
+    // Same fixture as chat-surface-recovery, but the seed run is SIGKILLed:
+    // the conversation must survive on disk without the quit-time flush.
+    name: 'chat-surface-recovery-sigkill',
+    targetCount: 2,
+    urls: ['radius://chat/?id=chat%3Ae2e-restored-sigkill'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: true,
+    cycles: 1,
+    crashAfterSeed: true,
+    verifyChatSurfaces: true,
+    chatConversation: {
+      id: 'chat:e2e-restored-sigkill',
+      label: 'Restored E2E chat (sigkill)',
+      createdAt: 1_750_000_000_000,
+      flushSettleMs: 1_000,
     },
   },
   {

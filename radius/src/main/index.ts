@@ -785,6 +785,7 @@ import {
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerLiveBrowserTabIdsHandler } from '@main/windows/live-browser-tab-ids'
+import { flushSessionsStorage, liveWindowSessions, registerDurableStateFlushHandler } from '@main/lib/storage/durable-state-flush'
 import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import {
@@ -6284,6 +6285,7 @@ app.whenReady().then(async () => {
   )
   registerChatTitleHandlers()
   registerLiveBrowserTabIdsHandler()
+  registerDurableStateFlushHandler()
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
@@ -6856,6 +6858,9 @@ app.on('window-all-closed', () => {
 })
 
 async function runAppQuitCleanup(): Promise<void> {
+  // Renderer localStorage commits are batched for seconds; a quit that later
+  // falls through to app.exit() would drop them. Flush first, synchronously.
+  flushSessionsStorage(liveWindowSessions())
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),

@@ -302,6 +302,14 @@ const NATIVE_RENDERED_STATE_COALESCE_MS = 24
 const COMPACT_NATIVE_MUTATION_PROJECTION_QUIET_MS = 4
 const COMPACT_NATIVE_MUTATION_PROJECTION_MAX_WAIT_MS = 32
 const TAB_SESSION_SAVE_DEBOUNCE_MS = 350
+
+function persistentTabMarkerId(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== 'object') return null
+  const marker = (metadata as { electronPersistentTab?: unknown }).electronPersistentTab
+  if (!marker || typeof marker !== 'object') return null
+  const id = (marker as { id?: unknown }).id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
 const IMPORTED_TABS_RESTORE_PROBE_MS = 10000
 const IMPORTED_TABS_RESTORE_LOG_PREFIX = '[browser-shell:imported-tabs]'
 const DEFAULT_BROWSER_STATUS_CACHE_MS = 30_000
@@ -6874,9 +6882,21 @@ export function useContentViewRuntime(options: {
     }, TAB_SESSION_SAVE_DEBOUNCE_MS)
   }, [offTheRecord, saveCurrentTabSessionSnapshot])
 
+  // The fork attaches a persistent-tab marker (`electronPersistentTab`) to a
+  // grouped or pinned tab's native metadata after the tab exists, so a session
+  // written on the workspace revision alone can miss it. A session without the
+  // marker restores that tab with a freshly minted persistent id every launch
+  // and the persistent store accumulates one entry per restore. Re-persist
+  // whenever the set of markers changes.
+  const persistentMarkerSignature = React.useMemo(
+    () => browser.tabs
+      .map((tab) => `${tab.tabId}:${persistentTabMarkerId(tab.metadata) ?? ''}`)
+      .join('|'),
+    [browser.tabs],
+  )
   React.useEffect(() => {
     scheduleTabSessionSnapshotSave()
-  }, [agentTabOwnershipVersion, scheduleTabSessionSnapshotSave, workspaceSnapshot.workspaceRevision])
+  }, [agentTabOwnershipVersion, persistentMarkerSignature, scheduleTabSessionSnapshotSave, workspaceSnapshot.workspaceRevision])
 
   React.useEffect(() => {
     if (offTheRecord || typeof window === 'undefined') return
