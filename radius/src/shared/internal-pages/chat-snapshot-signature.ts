@@ -110,7 +110,7 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     (payload.context?.openBrowserTabs ?? [])
       .map(
         (tab) =>
-          `${tab.tabId}~${tab.browserTabId ?? ''}~${tab.rendererWebContentsId ?? ''}~${(tab.title ?? '').length}:${tab.title ?? ''}~${(tab.url ?? '').length}:${tab.url ?? ''}~${(tab.favicon ?? '').length}:${tab.favicon ?? ''}`,
+          `${tab.tabId}~${tab.browserTabId ?? ''}~${(tab.title ?? '').length}:${tab.title ?? ''}~${(tab.url ?? '').length}:${tab.url ?? ''}~${(tab.favicon ?? '').length}:${tab.favicon ?? ''}`,
       )
       .join(','),
     // Runtime drives the plan/agent, intelligence, speed, execution-mode and

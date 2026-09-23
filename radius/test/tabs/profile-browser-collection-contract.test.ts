@@ -14205,7 +14205,7 @@ test('Electron keeps Chrome WebContentsModalDialogManager split through contentv
   const holderModalHost = sliceBetween(
     holderSource,
     'class WebContentsHolder::WebModalDialogHost',
-    '// static\nint32_t WebContentsHolder::next_wc_id_ = 1;',
+    '// static\nint32_t WebContentsHolder::AllocateHolderId(',
   )
   assertIncludes(holderModalHost, 'public web_modal::WebContentsModalDialogManagerDelegate')
   assertIncludes(holderModalHost, 'public web_modal::WebContentsModalDialogHost')

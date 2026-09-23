@@ -76,7 +76,6 @@ function WebBrowserActivityFavicon({
       tabs: tabs.map((tab) => ({
         tabId: tab.tabId,
         browserTabId: tab.browserTabId,
-        rendererWebContentsId: tab.rendererWebContentsId,
         url: tab.url,
         favicon: tab.favicon?.slice(0, 48),
       })),

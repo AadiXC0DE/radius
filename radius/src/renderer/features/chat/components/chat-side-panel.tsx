@@ -21,7 +21,12 @@ import {
   type WebsiteKeybindingEventDetail,
 } from '@renderer/lib/shortcuts/keybindings-state'
 
-import { resolveChatSidePanelTargetContext } from './chat-side-panel.helpers'
+import { hasActiveChatTurn } from '@renderer/features/chat/transport/active-chat-turns'
+
+import {
+  resolveChatSidePanelTargetContext,
+  shouldCloseChatPanelForWebsiteKeybinding,
+} from './chat-side-panel.helpers'
 import { HeaderActionButton } from './header-action-button'
 
 /**
@@ -149,6 +154,9 @@ export function ChatSidePanel() {
     if (chatTabId !== null) close()
   }, [activeConversation, close, openChatSplit])
 
+  const activeConversationIdRef = React.useRef<string | null>(null)
+  activeConversationIdRef.current = activeConversation?.conversation.id ?? null
+
   React.useEffect(() => {
     if (mode === 'closed') return
     window.browserShell.setChatPanelEscapeShortcutActive(true)
@@ -176,8 +184,14 @@ export function ChatSidePanel() {
 
     const handleWebsiteKeybinding = (event: Event) => {
       const detail = (event as CustomEvent<WebsiteKeybindingEventDetail>).detail
-      if (detail?.accelerator !== 'Esc') return
-      closeForEscape(Boolean(detail.defaultPrevented))
+      if (!detail) return
+      const shouldClose = shouldCloseChatPanelForWebsiteKeybinding({
+        accelerator: detail.accelerator,
+        defaultPrevented: Boolean(detail.defaultPrevented),
+        conversationTurnActive: hasActiveChatTurn(activeConversationIdRef.current),
+      })
+      if (!shouldClose) return
+      closeForEscape(false)
     }
 
     window.addEventListener('keydown', handleKeyDown)

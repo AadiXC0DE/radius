@@ -50,39 +50,39 @@ test('agent tab ids accept the public Radius CLI tab format', () => {
   assert.equal(parseTabId('42'), 42)
 })
 
-test('cold native tabs do not report the browser tab id as a renderer WebContents id', () => {
+test('a tab snapshot publishes one id and no WebContents id of its own', () => {
   const tab = {
-    tabId: 9,
-    browserTabId: 9,
-    browserWindowId: 1,
-    webContentsId: 9,
-    rendererWebContentsId: null,
+    tabId: 1289607531,
+    browserTabId: 1289607531,
+    browserWindowId: 1289607001,
     title: 'Linear',
     url: 'https://linear.app/acme',
     active: false,
   } as BrowserTab
 
   const snapshot = snapshotTab(tab, 'pinned-project', null)
-  assert.equal(snapshot.identity.rendererWebContentsId, null)
-  assert.equal(snapshot.webContentsId, 0)
-  assert.equal(snapshot.identity.browserTabId, '9')
+  assert.deepEqual(snapshot.identity, {
+    tabId: '1289607531',
+    browserTabId: '1289607531',
+    browserWindowId: '1289607001',
+    targetId: null,
+    targetWebContentsId: null,
+  })
+  assert.equal('webContentsId' in snapshot, false)
+  assert.equal('rendererWebContentsId' in snapshot.identity, false)
 })
 
-test('restored X and Reddit tabs retain favicons across distinct identity namespaces', () => {
+test('restored X and Reddit tabs retain favicons', () => {
   const x = snapshotTab(fakeBrowserTab({
     tabId: 25,
-    rendererWebContentsId: 125,
-    webContentsId: 125,
-    browserTabId: 81,
+    browserTabId: 25,
     title: 'Home / X',
     url: 'https://x.com/home',
     favicons: ['https://abs.twimg.com/favicons/twitter.3.ico'],
   }), null, null)
   const reddit = snapshotTab(fakeBrowserTab({
     tabId: 32,
-    rendererWebContentsId: 132,
-    webContentsId: 132,
-    browserTabId: 96,
+    browserTabId: 32,
     title: 'programming - Reddit',
     url: 'https://www.reddit.com/r/programming/',
     favicons: ['https://www.redditstatic.com/shreddit/assets/favicon/64x64.png'],
@@ -91,12 +91,10 @@ test('restored X and Reddit tabs retain favicons across distinct identity namesp
   assert.deepEqual({
     tabId: x.tabId,
     browserTabId: x.browserTabId,
-    rendererWebContentsId: x.identity.rendererWebContentsId,
     favicon: x.favicon,
   }, {
     tabId: '25',
-    browserTabId: '81',
-    rendererWebContentsId: 125,
+    browserTabId: '25',
     favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
   })
   assert.equal(reddit.favicon, 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png')
@@ -392,7 +390,6 @@ test('renderer claim materializes a cold background tab without focusing it', as
     fakeBrowserTab({
       tabId: 11,
       webContentsId: 11,
-      rendererWebContentsId: null,
       browserTabId: 11,
       title: 'Linear',
       url: 'https://linear.app/',
@@ -449,7 +446,7 @@ test('renderer claim materializes a cold background tab without focusing it', as
   } as never)
 
   assert.equal(committed.ok, true)
-  assert.equal(committed.ok ? committed.tab?.identity.rendererWebContentsId : null, 44)
+  assert.equal(committed.ok ? committed.tab?.identity.tabId : null, '11')
   assert.equal(committed.ok ? committed.tab?.identity.browserTabId : null, '11')
   assert.equal(committed.ok ? committed.tab?.identity.browserWindowId : null, '1')
   assert.equal(committed.ok ? committed.tab?.active : null, false)

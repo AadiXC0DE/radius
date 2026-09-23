@@ -82,7 +82,6 @@ function fallbackTabFromWebContents(
   return {
     tabId: wc.id,
     openerTabId,
-    webContentsId: wc.id,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -116,8 +115,6 @@ function materializedTabFromWebContents(
   const live = fallbackTabFromWebContents(wc, current, { active: tab.active })
   return {
     ...tab,
-    webContentsId: wc.id,
-    rendererWebContentsId: wc.id,
     browserTabId: live.browserTabId,
     browserWindowId: live.browserWindowId,
     url: live.url || tab.url,
@@ -160,14 +157,13 @@ export class AgentTabsRendererService {
     if (tabId !== null) {
       const exact = state.tabs.find((tab) => tab.tabId === tabId)
       if (exact) return exact
-      return state.tabs.find((tab) => tab.webContentsId === tabId) ?? null
+      return state.tabs.find((tab) => tab.tabId === tabId) ?? null
     }
     if (browserTabId !== null) {
       return state.tabs.find((tab) => tab.browserTabId === browserTabId) ?? null
     }
     if (targetId !== null) {
       return state.tabs.find((tab) => (
-        tab.webContentsId === targetId ||
         tab.browserTabId === targetId
       )) ?? null
     }
@@ -182,7 +178,7 @@ export class AgentTabsRendererService {
     const current = this.runtimeProvider()
     const existing = current.browser.tabs.find((tab) => (
       tab.tabId === tabId ||
-      tab.webContentsId === tabId
+      tab.tabId === tabId
     ))
     if (existing) return existing
     const wc = current.getWebContentsById(tabId)

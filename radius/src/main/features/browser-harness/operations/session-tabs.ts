@@ -183,7 +183,6 @@ export function agentTabSnapshotForPage(page: AgentPage, agentSelected: boolean)
       tabId: fields.tabId,
       browserTabId: fields.browserTabId,
       browserWindowId: null,
-      rendererWebContentsId: page.wc.id,
       targetId: page.targetId,
       targetWebContentsId: page.wc.id,
     },

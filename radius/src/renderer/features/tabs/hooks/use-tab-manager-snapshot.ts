@@ -170,7 +170,6 @@ function tabFromWebContents(
   return {
     tabId: webContents.id,
     openerTabId,
-    webContentsId: webContents.id,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,

@@ -453,16 +453,20 @@ function signalProcessGroup(processGroupId, signal) {
 
 async function stopRadius(app, options = {}) {
   if (!app?.child?.pid) return
-  const signal = options.force === true ? 'SIGKILL' : 'SIGTERM'
-  // electron-vite can put Electron in a new process group beneath pnpm. Kill
+  const force = options.force === true
+  const signal = force ? 'SIGKILL' : 'SIGTERM'
+  // electron-vite can put Electron in a new process group beneath pnpm. Signal
   // those descendant groups directly before pnpm exits and reparents them;
   // otherwise they retain the captured stdout/stderr pipes and Node's test
-  // runner never finishes after every scenario has passed. Session durability
-  // is already verified on disk before shutdown, so hard-stopping descendant
-  // app groups is intentional in this isolated smoke harness.
-  for (const processGroupId of descendantProcessGroupIds(app.child.pid)) {
-    if (processGroupId !== app.child.pid) signalProcessGroup(processGroupId, 'SIGKILL')
-  }
+  // runner never finishes after every scenario has passed.
+  //
+  // A graceful stop sends SIGTERM so Electron runs its quit path (which
+  // flushes renderer localStorage: the chat host's conversations are batched
+  // by Chromium for seconds and a SIGKILL drops them). Only `force` (crash
+  // scenarios) and the fallback below hard-kill the app.
+  const descendantGroups = descendantProcessGroupIds(app.child.pid)
+    .filter((processGroupId) => processGroupId !== app.child.pid)
+  for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, signal)
   try {
     process.kill(-app.child.pid, signal)
   } catch {
@@ -472,7 +476,8 @@ async function stopRadius(app, options = {}) {
       // Already gone.
     }
   }
-  if (!(await waitForChildExit(app.child, options.force === true ? 10_000 : 4_000))) {
+  if (!(await waitForChildExit(app.child, force ? 10_000 : 8_000))) {
+    for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, 'SIGKILL')
     try {
       process.kill(-app.child.pid, 'SIGKILL')
     } catch {
@@ -1179,6 +1184,10 @@ function seedSessionScript(scenario) {
       if (!persisted) {
         throw new Error('Chat host did not durably persist the restored conversation fixture')
       }
+      // localStorage.setItem lands in the renderer's cache immediately; the
+      // chat host asks main to flush it to disk on a short debounce. Crash
+      // scenarios kill the app without a quit path, so give that flush time.
+      await sleep(options.chatConversation.flushSettleMs ?? 0)
     }
     const histories = snapshot.handles.map((handle) => ({
       id: handle.id,
@@ -1590,6 +1599,31 @@ async function waitForPersistedCount(userDataDir, minimumCount, expectedTopology
   return maxPersistedTabCount(userDataDir)
 }
 
+
+// After restore the chat host asks main for every live tab id across windows
+// and prunes keys nothing owns (see persisted-tab-state-prune.ts). Wait for
+// that reconciliation and return everything needed to explain a drop.
+function tabStateReconciliationProbeScript() {
+  return `(${async () => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline && !(window.__radiusChatHostTabStatePrunes?.length > 0)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 250))
+    }
+    const raw = window.localStorage.getItem('browser-shell.chat.host.v2')
+    const state = raw ? JSON.parse(raw) : {}
+    return {
+      prunes: window.__radiusChatHostTabStatePrunes ?? [],
+      divergences: window.__radiusTabIdentityDivergences ?? [],
+      persistedExtrasIds: Object.keys(state.tabExtrasById ?? {}).map(Number).sort((left, right) => left - right),
+      liveIds: [...window.webContents.getCurrentWindowSnapshot().ids].sort((left, right) => left - right),
+    }
+  }})()`
+}
+
+function sortedIds(ids) {
+  return [...new Set(ids)].map(Number).sort((left, right) => left - right)
+}
+
 async function runRestoreScenario(scenario) {
   const electronPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH ? null : discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), `radius-restored-session-e2e-${scenario.name}-`))
@@ -1759,6 +1793,10 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed split blocks must retain tab-strip order: ${JSON.stringify(seeded)}`,
       )
     }
+    // The ids live before shutdown are what restore must hand back and what
+    // the chat host's per-tab state (persisted by the host itself, keyed by
+    // these ids) must find live again.
+    let previousCycleIds = sortedIds(seeded.ids)
     await shutdown(scenario.crashAfterSeed === true)
 
     // Restore cycles: every relaunch must expose the full persisted session
@@ -1866,6 +1904,46 @@ async function runRestoreScenario(scenario) {
         [],
         context('route-8 bridge must not record divergence or automatic fallback'),
       )
+
+      // Tab identity across the relaunch. The fork persists its id generator
+      // and restore reuses each tab's persisted id, so the restored ids must be
+      // exactly the ids that were live before shutdown; the chat host's
+      // per-tab state then rebinds by itself and its reconciliation must drop
+      // nothing. Anything dropped is printed with the id sets on both sides so
+      // the reason (an id restore did not reuse, a tab that did not come back)
+      // is visible, not inferred.
+      const restoredIds = sortedIds(restored.ids)
+      const tabState = await hostClient.evaluate(tabStateReconciliationProbeScript(), { awaitPromise: true })
+      console.log('[radius-restore-tab-state]', JSON.stringify({
+        scenario: scenario.name,
+        cycle,
+        previousCycleIds,
+        restoredIds,
+        persistedExtrasIds: tabState.persistedExtrasIds,
+        prunes: tabState.prunes,
+        divergences: tabState.divergences,
+      }))
+      assert.deepEqual(
+        restoredIds,
+        previousCycleIds,
+        context(`restored tab ids must be the persisted ids (missing ${JSON.stringify(previousCycleIds.filter((id) => !restoredIds.includes(id)))}, new ${JSON.stringify(restoredIds.filter((id) => !previousCycleIds.includes(id)))})`),
+      )
+      assert.deepEqual(
+        tabState.divergences,
+        [],
+        context('renderer handle id and fork browserTabId must agree for every tab'),
+      )
+      assert.ok(
+        tabState.prunes.length >= 1,
+        context('chat host must reconcile persisted per-tab state after restore'),
+      )
+      const [prune] = tabState.prunes
+      assert.deepEqual(
+        prune.drop,
+        [],
+        context(`chat host reconciliation must not drop state for any tab (live ${prune.liveCount} across ${prune.windowCount} window(s))`),
+      )
+      previousCycleIds = restoredIds
       if (scenario.verifySplitLayout === true) {
         assert.deepEqual(
           restored.layoutShape,
@@ -2276,6 +2354,25 @@ const SCENARIOS = [
       id: 'chat:e2e-restored',
       label: 'Restored E2E chat',
       createdAt: 1_750_000_000_000,
+    },
+  },
+  {
+    // Same fixture as chat-surface-recovery, but the seed run is SIGKILLed:
+    // the conversation must survive on disk without the quit-time flush.
+    name: 'chat-surface-recovery-sigkill',
+    targetCount: 2,
+    urls: ['radius://chat/?id=chat%3Ae2e-restored-sigkill'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: true,
+    cycles: 1,
+    crashAfterSeed: true,
+    verifyChatSurfaces: true,
+    chatConversation: {
+      id: 'chat:e2e-restored-sigkill',
+      label: 'Restored E2E chat (sigkill)',
+      createdAt: 1_750_000_000_000,
+      flushSettleMs: 1_000,
     },
   },
   {

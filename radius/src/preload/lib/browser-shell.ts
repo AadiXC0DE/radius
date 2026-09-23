@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { LIVE_BROWSER_TAB_IDS_CHANNEL, type LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
+import { DURABLE_STATE_FLUSH_CHANNEL } from '@shared/storage/durable-state-flush'
 import {
   DIALOG_PLAYGROUND_SHOW_CHANNEL,
   DIALOG_PLAYGROUND_CANCEL_CHANNEL,
@@ -844,6 +846,7 @@ import {
 import {
   agentHarnessApi,
   browserHarnessCursorApi,
+  browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
@@ -2820,6 +2823,20 @@ export const browserShell = {
   },
 
   browserHarnessCursor: browserHarnessCursorApi,
+
+  browserHarnessSyntheticInput: browserHarnessSyntheticInputApi,
+
+  tabIdentity: {
+    liveBrowserTabIds: () => {
+      return ipcRenderer.invoke(LIVE_BROWSER_TAB_IDS_CHANNEL) as Promise<LiveBrowserTabIdsResponse>
+    },
+  },
+
+  durableState: {
+    flush: () => {
+      return ipcRenderer.invoke(DURABLE_STATE_FLUSH_CHANNEL) as Promise<boolean>
+    },
+  },
 
   agentHarness: agentHarnessApi,
 

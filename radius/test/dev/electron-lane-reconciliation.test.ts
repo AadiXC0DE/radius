@@ -81,7 +81,7 @@ test('reconciliation discovers Git lanes, repairs the pointer, and emits clean J
     assert.equal(state.lanes[1].status, 'Legacy · merged')
     assert.equal(state.lanes[1].legacy, true)
     assert.equal(state.lanes[1].safeToRemove, true)
-    assert.match(state.lanes[1].sourceFingerprint, /^v1:/)
+    assert.match(state.lanes[1].sourceFingerprint, /^v2:[0-9a-f]{40,64}$/)
     assert.equal(realpathSync(state.lanes[1].gitWorktree), realpathSync(join(feature, 'src', 'electron')))
     assert.ok(state.lanes[1].gitDir)
 

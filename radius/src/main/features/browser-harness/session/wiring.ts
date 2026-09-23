@@ -42,17 +42,19 @@ type BrowserWindowWithBrowserTabs = BrowserWindow & {
   getBrowserTab?: (tabId: number) => { webContents?: WebContents | null } | null
 }
 
-/** Fork-native authoritative lookup: browserTabId → main-process WebContents. */
-function forkBrowserTabTarget(browserTabId: number, browserWindowId: number | null): WebContents | null {
+/**
+ * Authoritative lookup: browserTabId → main-process WebContents.
+ *
+ * A browser tab id is globally unique (Chromium's SessionID), so, as in
+ * Chrome's own tab lookup, the window is not part of the key. `webContents.fromId`
+ * resolves the id directly; the per-window scan remains for a tab whose
+ * Electron wrapper has not been created yet.
+ */
+function forkBrowserTabTarget(browserTabId: number): WebContents | null {
+  const direct = webContents.fromId(browserTabId)
+  if (direct && !direct.isDestroyed()) return direct
   if (typeof BrowserWindow?.getAllWindows !== 'function') return null
-  const windows = BrowserWindow.getAllWindows()
-  const ordered = browserWindowId === null
-    ? windows
-    : [
-        ...windows.filter((window) => window.id === browserWindowId),
-        ...windows.filter((window) => window.id !== browserWindowId),
-      ]
-  for (const window of ordered) {
+  for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue
     const wc = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId)?.webContents
     if (wc && !wc.isDestroyed()) return wc
@@ -62,7 +64,6 @@ function forkBrowserTabTarget(browserTabId: number, browserWindowId: number | nu
 
 const resolveProviders: OwnedPageResolveProviders = {
   browserTabTarget: forkBrowserTabTarget,
-  rendererTarget: (rendererWebContentsId) => webContents.fromId(rendererWebContentsId) ?? null,
   candidates: getAllTrackedWebContents,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }
@@ -148,7 +149,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
 
     findWebContentsById: findLiveWebContentsById,
 
-    findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id, null),
+    findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id),
 
     async describeClaimableTabs(context) {
       const live = await agentTabsController.list(context)

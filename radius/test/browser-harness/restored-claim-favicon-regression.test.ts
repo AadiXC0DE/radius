@@ -22,9 +22,9 @@ type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-ha
 const browserHarness = Reflect.get(browserHarnessModule, 'default') ?? browserHarnessModule
 const { getBrowserHarnessTargetFromPayload } = browserHarness as BrowserHarnessModule
 
+// One id per tab: the renderer handle, the main-process WebContents and the
+// browser tab share `browserTabId`.
 type RestoredSite = {
-  rendererTabId: number
-  rendererWebContentsId: number
   browserTabId: number
   url: string
   title: string
@@ -33,16 +33,12 @@ type RestoredSite = {
 
 const restoredSites: RestoredSite[] = [
   {
-    rendererTabId: 25,
-    rendererWebContentsId: 125,
     browserTabId: 81,
     url: 'https://x.com/home',
     title: 'Home / X',
     favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
   },
   {
-    rendererTabId: 32,
-    rendererWebContentsId: 132,
     browserTabId: 96,
     url: 'https://www.reddit.com/r/programming/',
     title: 'programming - Reddit',
@@ -52,10 +48,8 @@ const restoredSites: RestoredSite[] = [
 
 function restoredBrowserTab(site: RestoredSite): BrowserTab {
   return {
-    tabId: site.rendererTabId,
+    tabId: site.browserTabId,
     openerTabId: -1,
-    webContentsId: site.rendererWebContentsId,
-    rendererWebContentsId: site.rendererWebContentsId,
     browserTabId: site.browserTabId,
     browserOpenerTabId: -1,
     browserWindowId: 1,
@@ -106,7 +100,6 @@ test('restored X and Reddit claims retain their favicon through the complete tra
       // The chat request can retain the pre-restart browser identity while the
       // renderer claim snapshot has already reconciled to the new native id.
       browserTabId: String(Number(snapshot.browserTabId) - 1),
-      rendererWebContentsId: snapshot.identity.rendererWebContentsId ?? undefined,
       title: snapshot.title,
       url: snapshot.url,
       favicon: snapshot.favicon,
@@ -118,7 +111,7 @@ test('restored X and Reddit claims retain their favicon through the complete tra
     assert.ok(snapshot)
 
     const webContents = new FakeWebContents(
-      site.rendererWebContentsId,
+      site.browserTabId,
       site.url,
       site.title,
     ) as FakeWebContents & { browserTabId?: number }
@@ -127,9 +120,6 @@ test('restored X and Reddit claims retain their favicon through the complete tra
     const resolved = await resolveOwnedPageWebContents(snapshot, {
       browserTabTarget: (browserTabId) => (
         browserTabId === site.browserTabId ? webContents.asWebContents() : null
-      ),
-      rendererTarget: (rendererWebContentsId) => (
-        rendererWebContentsId === site.rendererWebContentsId ? webContents.asWebContents() : null
       ),
       candidates: () => [webContents.asWebContents()],
       sleep: async () => undefined,
@@ -140,7 +130,7 @@ test('restored X and Reddit claims retain their favicon through the complete tra
     const claimed = {
       tabId: snapshot.identity.tabId,
       browserTabId: snapshot.identity.browserTabId,
-      webContentsId: snapshot.identity.rendererWebContentsId,
+      webContentsId: Number(snapshot.identity.browserTabId),
       title: snapshot.title,
       url: snapshot.url,
       favicon: snapshot.favicon,
@@ -154,7 +144,7 @@ test('restored X and Reddit claims retain their favicon through the complete tra
     }
 
     assert.equal(target.browserTabId, String(site.browserTabId))
-    assert.equal(target.webContentsId, site.rendererWebContentsId)
+    assert.equal(target.webContentsId, site.browserTabId)
     assert.equal(target.favicon, site.favicon)
     assert.equal(claimed.favicon, site.favicon)
 
@@ -186,7 +176,7 @@ test('restored X and Reddit claims retain their favicon through the complete tra
     )
 
     assert.equal(transcriptTarget?.browserTabId, String(site.browserTabId))
-    assert.equal(transcriptTarget?.webContentsId, site.rendererWebContentsId)
+    assert.equal(transcriptTarget?.webContentsId, site.browserTabId)
     assert.equal(transcriptTarget?.favicon, site.favicon)
 
     // A stale New Tab favicon on the event never wins over the live site

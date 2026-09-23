@@ -4,7 +4,6 @@ import { isRadiusChromeFavicon } from '@renderer/features/tabs/lib/chat-page-fav
 export type BrowserActivityFaviconTab = {
   tabId: string | number
   browserTabId?: string | number
-  rendererWebContentsId?: number | null
   url: string
   favicon?: string
 }
@@ -85,19 +84,14 @@ function idSet(values: Array<string | number | null | undefined>): Set<string> {
 /**
  * Resolve the live tab-strip favicon for a browser tool target.
  *
- * Identity numbers reach this function from three different namespaces — the
- * native fork browser-tab id, the main-process WebContents id (`id` /
- * `webContentsId` on the event), and the renderer contentview handle id
- * (`tabId` / `rendererWebContentsId` on the strip, which also fills
- * `browserTabId` when the native id is unavailable). They are all small
- * sequential integers, so raw equality across them is meaningless: a Reddit
- * page whose main WebContents id is 7 must not light up the chat tab whose
- * renderer handle id is 7.
- *
- * Current events carry the renderer tab id as `target.tabId`; that is a
- * same-namespace lookup against the strip and never falls through to other
- * ids. Everything else is compatibility for events that predate renderer tab
- * identity, and every id match there has to agree with the target's origin.
+ * On the fork a tab has one id: the renderer handle id (`tabId` on the strip),
+ * the main-process WebContents id (`id` / `webContentsId` on the event) and
+ * the chrome.tabs id (`browserTabId`) are the same number. Current events
+ * carry it as `target.tabId`, which is matched directly against the strip.
+ * The remaining paths serve events that predate `target.tabId`; they match
+ * the tab's browser tab id against whichever id the event carried, and every
+ * such match still has to agree with the target's origin so a stale id can
+ * never light up an unrelated tab.
  */
 export function faviconForBrowserActivityTarget(
   target: BrowserToolTargetInfo,
@@ -119,13 +113,10 @@ export function faviconForBrowserActivityTarget(
   const candidate = (tab: BrowserActivityFaviconTab | undefined): string | undefined =>
     usableFavicon(tab?.favicon, target.url)
 
-  const nativeBrowserTabIds = idSet([target.browserTabId])
-  const webContentsIds = idSet([target.id, target.webContentsId])
   const anyTargetIds = idSet([target.browserTabId, target.id, target.webContentsId])
 
   const identityMatch = sameOriginTabs.find((tab) => (
-    (tab.browserTabId != null && nativeBrowserTabIds.has(bareTabId(tab.browserTabId))) ||
-    (tab.rendererWebContentsId != null && webContentsIds.has(bareTabId(tab.rendererWebContentsId)))
+    tab.browserTabId != null && anyTargetIds.has(bareTabId(tab.browserTabId))
   ))
   const identityFavicon = candidate(identityMatch)
   if (identityFavicon) return identityFavicon

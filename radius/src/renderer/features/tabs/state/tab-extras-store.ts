@@ -109,6 +109,7 @@ export function browserShellMetadataWithTabExtras(
   extras: BrowserShellTabExtras | undefined,
   pinned: boolean,
   persistentGroupId?: string,
+  groupMembershipPending = false,
 ): Record<string, unknown> {
   const root = { ...(recordValue(metadata) ?? {}) }
   const radius = { ...(recordValue(root['radius']) ?? {}) }
@@ -130,7 +131,13 @@ export function browserShellMetadataWithTabExtras(
       kind: 'group',
       groupId: stringValue(existingMarker?.['groupId']) ?? persistentGroupId,
     }
-  } else if (existingMarker?.['kind'] === 'project' || existingMarker?.['kind'] === 'group') {
+  } else if (
+    !groupMembershipPending &&
+    (existingMarker?.['kind'] === 'project' || existingMarker?.['kind'] === 'group')
+  ) {
+    // A natively grouped tab whose group has not been projected yet keeps its
+    // marker: demoting it makes the fork erase the persistent entry and mint a
+    // fresh id once the group resolves.
     const { groupId: _persistentGroupId, ...markerWithoutGroup } = existingMarker
     root['electronPersistentTab'] = {
       ...markerWithoutGroup,
