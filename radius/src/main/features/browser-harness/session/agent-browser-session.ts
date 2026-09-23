@@ -33,7 +33,7 @@ function sleep(ms: number): Promise<void> {
 function contextNamesTab(context: RadiusAgentHostBrowserHarnessContext | undefined): boolean {
   const current = context?.currentBrowserTab
   return Boolean(
-    (current && (current.browserTabId !== undefined || current.rendererWebContentsId !== undefined || current.tabId)) ||
+    (current && (current.browserTabId !== undefined || current.tabId)) ||
     (context?.visibleBrowserTabs ?? []).length > 0,
   )
 }
