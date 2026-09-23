@@ -9,6 +9,7 @@ import {
   evaluateFindElementsInWebContents,
   evaluateSearchPageInWebContents,
 } from '../../operations/page-query.ts'
+import { isRegExpLike } from '../locators/descriptors.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 
 /**
@@ -21,7 +22,9 @@ import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
  */
 export function normalizeQueryInput(input: unknown, extra?: unknown): unknown {
   const options = extra && typeof extra === 'object' ? (extra as Record<string, unknown>) : {}
-  if (input instanceof RegExp) {
+  // `instanceof RegExp` is false for a RegExp created inside the sandbox
+  // realm, so use the tag check the locator code already relies on.
+  if (isRegExpLike(input)) {
     return {
       ...options,
       pattern: input.source,

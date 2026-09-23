@@ -42,6 +42,30 @@ export type LocatorVerbList<T> = T[] & {
   nth(index: number): T | undefined
 }
 
+/**
+ * The same verbs on the *pending* result, so `await findLinks(...).all()` and
+ * `await findLinks(...).count()` work without awaiting first — the exact shape
+ * production traces used (`findLinks(...).all is not a function`).
+ */
+export type LazyLocatorVerbList<T> = Promise<LocatorVerbList<T>> & {
+  count(): Promise<number>
+  all(): Promise<T[]>
+  first(): Promise<T | undefined>
+  last(): Promise<T | undefined>
+  nth(index: number): Promise<T | undefined>
+}
+
+export function withLocatorVerbsLazy<T>(pending: Promise<T[]>): LazyLocatorVerbList<T> {
+  const resolved = pending.then((items) => withLocatorVerbs(items))
+  return Object.assign(resolved, {
+    count: async () => (await resolved).length,
+    all: async () => [...(await resolved)],
+    first: async () => (await resolved)[0],
+    last: async () => { const items = await resolved; return items[items.length - 1] },
+    nth: async (index: number) => (await resolved)[index],
+  })
+}
+
 export function withLocatorVerbs<T>(items: T[]): LocatorVerbList<T> {
   return Object.assign(items, {
     count: async () => items.length,
@@ -222,11 +246,11 @@ export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Re
       observeOptions.compact ? getBrowserPageSession(wc).compactObserve() : options.getObservation()
     ),
     dismissConsent,
-    findLinks: async (query: { text?: string; href?: string } = {}, limit?: number) => (
-      withLocatorVerbs(await getBrowserPageSession(wc).findLinks(query, limit))
+    findLinks: (query: { text?: string; href?: string } = {}, limit?: number) => (
+      withLocatorVerbsLazy(getBrowserPageSession(wc).findLinks(query, limit))
     ),
-    search: async (query: string, limit?: number) => (
-      withLocatorVerbs(await getBrowserPageSession(wc).searchText(query, limit))
+    search: (query: string, limit?: number) => (
+      withLocatorVerbsLazy(getBrowserPageSession(wc).searchText(query, limit))
     ),
     parseHtml: (html: string) => getBrowserPageSession(wc).parseHtml(html),
     snapshot: async (snapshotOptions: { maxChars?: number } = {}) => options.getVisibleDom(snapshotOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),

@@ -1,6 +1,7 @@
 import type { BrowserHarnessCursorPoint } from '@shared/browser-harness/cursor-contracts'
 import { resolveInternalPageAlias } from '../../../../shared/internal-pages/urls.ts'
 
+import { normalizeKeyName } from '../operations/key-names.ts'
 import {
   BROWSER_RUN_NAVIGATE_TIMEOUT_MS,
 } from './constants.ts'
@@ -181,26 +182,9 @@ function normalizeBrowserRunKeyModifier(value: unknown): 'alt' | 'control' | 'me
 }
 
 function normalizeSingleBrowserRunKey(raw: string): string {
-  const special: Record<string, string> = {
-    enter: 'Enter',
-    tab: 'Tab',
-    escape: 'Escape',
-    esc: 'Escape',
-    backspace: 'Backspace',
-    delete: 'Delete',
-    arrowup: 'ArrowUp',
-    arrowdown: 'ArrowDown',
-    arrowleft: 'ArrowLeft',
-    arrowright: 'ArrowRight',
-    home: 'Home',
-    end: 'End',
-    pageup: 'PageUp',
-    pagedown: 'PageDown',
-  }
-  const mapped = special[raw.toLowerCase()]
+  const mapped = normalizeKeyName(raw)
   if (mapped) return mapped
-  if (raw.length === 1 && raw >= ' ' && raw <= '~') return raw
-  throw new Error(`keypress does not support key ${raw}. Use special keys or one printable shortcut key.`)
+  throw new Error(`keypress does not support key ${raw}. Use special keys (Enter, Tab, Escape, Backspace, Delete, arrows, Home/End, PageUp/PageDown), Playwright key names (Space, Period, Comma, Digit1, KeyA, ...), or one printable character.`)
 }
 
 /**

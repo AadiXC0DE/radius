@@ -228,6 +228,10 @@ test('browser_claim_tab may start from a chat context while claiming a browser t
 
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
   assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
+  // The renderer can commit the chat page itself when a renderer handle collides
+  // with the chat tab's native id; the claim path must refuse it before binding.
+  assert.match(claimTab, /isChatSurfaceUrl\(live\.tab\.url\)/)
+  assert.match(claimTab, /cannot claim the chat page target/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
   assert.match(claimTab, /statePart\('browser_claim_tab observation', observe\(webContents, context\)\)/)
   // Claiming never asserts on the STARTING context (the chat page is a legal

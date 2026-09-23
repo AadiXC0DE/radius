@@ -175,18 +175,118 @@ export async function dispatchWheel(
   return { x, y, deltaX: input.deltaX, deltaY: input.deltaY }
 }
 
+// Special keys with their DOM `code` and Windows virtual key code. Without a
+// virtual key code Chromium does not run default actions for the key (Enter
+// does not submit a form, Tab does not move focus); without `text` a printable
+// key never inserts its character. Production traces show both: agents press
+// Space/Enter and nothing happens on the page.
+const SPECIAL_KEY_DEFINITIONS: Record<string, { code: string; keyCode: number; text?: string }> = {
+  Enter: { code: 'Enter', keyCode: 13, text: '\r' },
+  Tab: { code: 'Tab', keyCode: 9 },
+  Escape: { code: 'Escape', keyCode: 27 },
+  Backspace: { code: 'Backspace', keyCode: 8 },
+  Delete: { code: 'Delete', keyCode: 46 },
+  Insert: { code: 'Insert', keyCode: 45 },
+  ArrowUp: { code: 'ArrowUp', keyCode: 38 },
+  ArrowDown: { code: 'ArrowDown', keyCode: 40 },
+  ArrowLeft: { code: 'ArrowLeft', keyCode: 37 },
+  ArrowRight: { code: 'ArrowRight', keyCode: 39 },
+  Home: { code: 'Home', keyCode: 36 },
+  End: { code: 'End', keyCode: 35 },
+  PageUp: { code: 'PageUp', keyCode: 33 },
+  PageDown: { code: 'PageDown', keyCode: 34 },
+  CapsLock: { code: 'CapsLock', keyCode: 20 },
+  Shift: { code: 'ShiftLeft', keyCode: 16 },
+  Control: { code: 'ControlLeft', keyCode: 17 },
+  Alt: { code: 'AltLeft', keyCode: 18 },
+  Meta: { code: 'MetaLeft', keyCode: 91 },
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`F${index + 1}`, { code: `F${index + 1}`, keyCode: 112 + index }])),
+}
+
+// Printable characters that live on a shifted key of the US layout, mapped to
+// the unshifted key's `code` and virtual key code.
+const SHIFTED_PRINTABLE: Record<string, string> = {
+  '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0',
+  '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`',
+}
+const PUNCTUATION_CODES: Record<string, { code: string; keyCode: number }> = {
+  ' ': { code: 'Space', keyCode: 32 },
+  '-': { code: 'Minus', keyCode: 189 },
+  '=': { code: 'Equal', keyCode: 187 },
+  '[': { code: 'BracketLeft', keyCode: 219 },
+  ']': { code: 'BracketRight', keyCode: 221 },
+  '\\': { code: 'Backslash', keyCode: 220 },
+  ';': { code: 'Semicolon', keyCode: 186 },
+  "'": { code: 'Quote', keyCode: 222 },
+  ',': { code: 'Comma', keyCode: 188 },
+  '.': { code: 'Period', keyCode: 190 },
+  '/': { code: 'Slash', keyCode: 191 },
+  '`': { code: 'Backquote', keyCode: 192 },
+}
+
+export type KeyDefinition = { key: string; code: string; keyCode: number; text?: string }
+
+/** Resolve a normalized key name to the CDP key event fields Chromium needs. */
+export function keyDefinition(key: string): KeyDefinition {
+  const special = SPECIAL_KEY_DEFINITIONS[key]
+  if (special) return { key, ...special }
+  if (key.length === 1) {
+    const base = SHIFTED_PRINTABLE[key] ?? key
+    if (/^[a-z]$/i.test(base)) return { key, code: `Key${base.toUpperCase()}`, keyCode: base.toUpperCase().charCodeAt(0), text: key }
+    if (/^[0-9]$/.test(base)) return { key, code: `Digit${base}`, keyCode: base.charCodeAt(0), text: key }
+    const punctuation = PUNCTUATION_CODES[base]
+    if (punctuation) return { key, ...punctuation, text: key }
+    return { key, code: '', keyCode: 0, text: key }
+  }
+  return { key, code: key, keyCode: 0 }
+}
+
+// Editing shortcuts are resolved by the platform key-equivalent layer, which a
+// CDP key event bypasses: Meta+A dispatched through Input.dispatchKeyEvent
+// reaches the page as a key event but never selects all (live: fill() appended
+// "hello" instead of replacing). Chromium exposes the editor commands directly
+// on the event (`commands`), which is how Playwright makes Mac shortcuts work.
+const EDITING_COMMANDS: Record<string, string[]> = {
+  a: ['selectAll'],
+  c: ['copy'],
+  v: ['paste'],
+  x: ['cut'],
+  z: ['undo'],
+  'shift+z': ['redo'],
+}
+
+export function editingCommandsFor(key: string, modifiers: number, platform: NodeJS.Platform = process.platform): string[] {
+  const primary = platform === 'darwin' ? (modifiers & 4) !== 0 : (modifiers & 2) !== 0
+  if (!primary || (modifiers & 1) !== 0) return []
+  const lower = key.toLowerCase()
+  if ((modifiers & 8) !== 0) return EDITING_COMMANDS[`shift+${lower}`] ?? []
+  return EDITING_COMMANDS[lower] ?? []
+}
+
 export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKeypressInput): Promise<void> {
   const modifiers = modifierMask(input.modifiers)
+  const definition = keyDefinition(input.key)
+  // With Control/Meta held the key is a shortcut, not text input (Meta+A must
+  // select all, not type "a") — Playwright omits `text` the same way.
+  const shortcut = (modifiers & 2) !== 0 || (modifiers & 4) !== 0
+  const text = shortcut ? undefined : definition.text
+  const commands = editingCommandsFor(definition.key, modifiers)
   await sendJson('Input.dispatchKeyEvent', {
-    type: 'keyDown',
-    key: input.key,
-    code: input.key,
+    type: text ? 'keyDown' : 'rawKeyDown',
+    key: definition.key,
+    code: definition.code,
+    windowsVirtualKeyCode: definition.keyCode,
+    nativeVirtualKeyCode: definition.keyCode,
     modifiers,
+    ...(text ? { text, unmodifiedText: text } : {}),
+    ...(commands.length > 0 ? { commands } : {}),
   })
   await sendJson('Input.dispatchKeyEvent', {
     type: 'keyUp',
-    key: input.key,
-    code: input.key,
+    key: definition.key,
+    code: definition.code,
+    windowsVirtualKeyCode: definition.keyCode,
+    nativeVirtualKeyCode: definition.keyCode,
     modifiers,
   })
 }

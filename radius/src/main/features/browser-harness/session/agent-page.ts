@@ -162,6 +162,7 @@ export class AgentPage {
   private readonly presenter: AgentPagePresenter | null
   private readonly destroyedListeners = new Set<() => void>()
   private emulationApplied = false
+  private inputEmulationApplied = false
 
   constructor(options: AgentPageOptions) {
     this.wc = options.wc
@@ -277,12 +278,21 @@ export class AgentPage {
    * navigation replaces the placeholder document, so wait for the document
    * URL and DOM readiness before the session accepts the claim.
    */
+  /**
+   * True after prepareForControl gave up waiting for a restored document that
+   * is still loading (slow origin, pending deferred navigation). The claim is
+   * still bound — the tab exists and will finish on its own — but callers
+   * surface the pending state instead of pretending the page is ready.
+   */
+  restoredDocumentPending = false
+
   async prepareForControl(options: {
     emulateBackground?: boolean
     expectedUrl?: string
     timeoutMs?: number
     pollIntervalMs?: number
   } = {}): Promise<void> {
+    this.restoredDocumentPending = false
     if (this.state === 'destroyed') {
       throw new Error('browser_claim_tab target page was destroyed while materializing.')
     }
@@ -337,8 +347,15 @@ export class AgentPage {
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remainingMs)))
     }
 
-    throw new Error(
-      `browser_claim_tab materialized the tab but its restored document was not ready after ${timeoutMs}ms.`,
+    // Production traces: a restored tab whose origin answers slowly (or whose
+    // deferred navigation is still queued) hit this deadline and the whole claim
+    // failed, leaving the agent with no target even though the tab exists and
+    // will finish loading. Keep the claim, flag the pending document, and let
+    // the caller tell the agent to wait/re-observe. A destroyed page still
+    // throws above.
+    this.restoredDocumentPending = true
+    console.info(
+      `[browser-harness:page] browser_claim_tab materialized the tab but its restored document was not ready after ${timeoutMs}ms; binding it as still loading.`,
     )
   }
 
@@ -347,14 +364,52 @@ export class AgentPage {
    * tab, so the user sees real layout instead of a 1440x900 override.
    */
   async clearBackgroundEmulation(): Promise<void> {
-    if (this.state === 'destroyed' || !this.emulationApplied) return
+    if (this.state === 'destroyed') return
+    if (!this.emulationApplied && !this.inputEmulationApplied) return
     try {
-      await this.cdp.sendJson('Emulation.clearDeviceMetricsOverride', {})
+      if (this.emulationApplied) await this.cdp.sendJson('Emulation.clearDeviceMetricsOverride', {})
       await this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false })
+      if (this.inputEmulationApplied && !this.emulationApplied) {
+        try { this.wc.setBackgroundThrottling(true) } catch { /* enhancement only */ }
+      }
       this.emulationApplied = false
+      this.inputEmulationApplied = false
     } catch {
       // Best-effort, mirrors apply.
     }
+  }
+
+  /**
+   * Keep a claimed, non-visible (background) tab answering input. A hidden
+   * ContentView stops producing frames and CDP input waits on the renderer's
+   * acknowledgement, so clicks/fills on such tabs hit the input timeout while
+   * the same calls succeed on the active tab (Outlook trace, Sep 14 2026:
+   * every timed-out input targeted a tab opened with `--background`). Owned
+   * pages already get this through applyBackgroundEmulation; borrowed claims
+   * did not. No device-metrics override here — that can race a freshly
+   * materialized native ContentView — just throttling + focus emulation.
+   */
+  async applyBackgroundInputEmulation(): Promise<void> {
+    if (this.state === 'destroyed' || this.emulationApplied || this.inputEmulationApplied) return
+    try {
+      this.wc.setBackgroundThrottling(false)
+    } catch {
+      // Throttling control is an enhancement, not a precondition.
+    }
+    try {
+      await withTimeout(
+        this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS,
+        'browser_claim_tab background input emulation',
+      )
+      this.inputEmulationApplied = true
+    } catch {
+      // Enhancement only.
+    }
+  }
+
+  hasBackgroundInputEmulation(): boolean {
+    return this.inputEmulationApplied
   }
 
   hasBackgroundEmulation(): boolean {
