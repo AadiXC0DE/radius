@@ -219,6 +219,37 @@ test('pinned group membership projects a stable native persistent group marker',
   )
 })
 
+test('a natively grouped tab keeps its persistent marker until its group is projected', () => {
+  const grouped = {
+    electronPersistentTab: {
+      id: 'native-tab-id',
+      kind: 'group',
+      groupId: 'persistent-group-id',
+    },
+  }
+
+  assert.deepEqual(
+    browserShellMetadataWithTabExtras(grouped, { profileId: 'default' }, false, undefined, true)
+      .electronPersistentTab,
+    grouped.electronPersistentTab,
+  )
+  assert.deepEqual(
+    browserShellMetadataWithTabExtras(
+      { electronPersistentTab: { id: 'native-tab-id', kind: 'project' } },
+      {},
+      false,
+      undefined,
+      true,
+    ).electronPersistentTab,
+    { id: 'native-tab-id', kind: 'project' },
+  )
+  assert.deepEqual(
+    browserShellMetadataWithTabExtras(grouped, { profileId: 'default' }, false, undefined, false)
+      .electronPersistentTab,
+    { id: 'native-tab-id', kind: 'none' },
+  )
+})
+
 test('local project changes win over stale metadata while native projection changes hydrate the store', () => {
   const profileOnly = { profileId: 'default' }
   const project = {
