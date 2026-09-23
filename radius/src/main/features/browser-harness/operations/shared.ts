@@ -38,17 +38,18 @@ export function normalizeAgentTabSnapshot(tab: AgentTabSnapshot) {
     tabId: tab.tabId,
     browserTabId: tab.browserTabId,
     browserWindowId: tab.browserWindowId ?? null,
-    rendererWebContentsId: tab.webContentsId,
     targetId: tab.targetId,
     targetWebContentsId: tab.targetWebContentsId ?? null,
   }
+  // One id per tab: the tab's WebContents id is its browser tab id.
+  const webContentsId = Number(identity.browserTabId)
   const readyControl = tab.control?.status === 'ready' ? tab.control : null
   return {
     tabId: identity.tabId,
     browserTabId: identity.browserTabId,
     targetId: readyControl?.targetId ?? identity.targetId ?? tab.targetId,
     targetWebContentsId: readyControl?.targetWebContentsId ?? identity.targetWebContentsId ?? tab.targetWebContentsId ?? null,
-    webContentsId: identity.rendererWebContentsId ?? tab.webContentsId,
+    webContentsId: Number.isSafeInteger(webContentsId) && webContentsId > 0 ? webContentsId : 0,
     title: tab.title,
     url: tab.url,
     ...(tab.favicon ? { favicon: tab.favicon } : {}),

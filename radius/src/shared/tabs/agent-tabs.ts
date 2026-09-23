@@ -13,7 +13,6 @@ export type AgentTabIdentity = {
   tabId: string
   browserTabId: string
   browserWindowId: string | null
-  rendererWebContentsId: number | null
   targetId: string | null
   targetWebContentsId: number | null
 }
@@ -39,7 +38,6 @@ export type AgentTabSnapshot = {
    * operations, but it is not necessarily the same id as the main-process
    * WebContents target controlled by the browser harness.
    */
-  webContentsId: number
   targetId: string | null
   targetWebContentsId?: number | null
   title: string

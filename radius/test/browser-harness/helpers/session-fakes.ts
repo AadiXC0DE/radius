@@ -104,7 +104,7 @@ export function makeHarnessContext(overrides: {
   sessionId?: string
   profileId?: string | null
   browserTabId?: number
-  currentBrowserTab?: { tabId: string; title: string; url: string; browserTabId?: string; rendererWebContentsId?: number }
+  currentBrowserTab?: { tabId: string; title: string; url: string; browserTabId?: string }
   turnId?: string
 } = {}): RadiusAgentHostBrowserHarnessContext {
   return {

@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { readHandleTabIdentity } from '@renderer/features/tabs/runtime/tab-identity'
 import { flushSync, unstable_batchedUpdates } from 'react-dom'
 import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
@@ -301,6 +302,14 @@ const NATIVE_RENDERED_STATE_COALESCE_MS = 24
 const COMPACT_NATIVE_MUTATION_PROJECTION_QUIET_MS = 4
 const COMPACT_NATIVE_MUTATION_PROJECTION_MAX_WAIT_MS = 32
 const TAB_SESSION_SAVE_DEBOUNCE_MS = 350
+
+function persistentTabMarkerId(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== 'object') return null
+  const marker = (metadata as { electronPersistentTab?: unknown }).electronPersistentTab
+  if (!marker || typeof marker !== 'object') return null
+  const id = (marker as { id?: unknown }).id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
 const IMPORTED_TABS_RESTORE_PROBE_MS = 10000
 const IMPORTED_TABS_RESTORE_LOG_PREFIX = '[browser-shell:imported-tabs]'
 const DEFAULT_BROWSER_STATUS_CACHE_MS = 30_000
@@ -654,24 +663,9 @@ async function waitForPrintPreviewUrl(handle: WebContentsHandle): Promise<boolea
 
 function browserTabIdForHandle(handle: WebContentsHandle | null | undefined): number | null {
   if (!handle) return null
-  const typed = handle as BrowserWebContentsHandle
-  if (
-    typeof typed.browserTabId === 'number' &&
-    Number.isFinite(typed.browserTabId) &&
-    typed.browserTabId > 0
-  ) {
-    return typed.browserTabId
-  }
-  try {
-    const identity = typed.getBrowserIdentity?.()
-    return typeof identity?.browserTabId === 'number' &&
-      Number.isFinite(identity.browserTabId) &&
-      identity.browserTabId > 0
-      ? identity.browserTabId
-      : null
-  } catch {
-    return null
-  }
+  // The handle's browserTabId is a plain field seeded by the fork, not a sync
+  // native read, so it is safe to consult for inactive tabs too.
+  return readHandleTabIdentity(handle as BrowserWebContentsHandle).browserTabId
 }
 
 function nativeGroupIdForHandle(handle: WebContentsHandle | null | undefined): number {
@@ -1359,9 +1353,12 @@ function readNativeBoolean(
 export type BrowserTab = {
   tabId: number
   openerTabId: number
-  webContentsId: number
-  /** Actual Electron WebContents id when the renderer can resolve it. */
-  rendererWebContentsId?: number | null
+  /**
+   * The fork's browser tab id. The same number as `tabId`: one id per tab
+   * across the renderer handle, main-process WebContents and chrome.tabs.
+   * Kept as a separate field only so that a divergence can be observed (see
+   * runtime/tab-identity.ts), never as a second namespace.
+   */
   browserTabId: number
   browserOpenerTabId: number
   browserWindowId: number
@@ -1459,8 +1456,6 @@ function browserTabsEqual(left: readonly BrowserTab[], right: readonly BrowserTa
       const other = right[index]
       return tab.tabId === other.tabId &&
         tab.openerTabId === other.openerTabId &&
-        tab.webContentsId === other.webContentsId &&
-        tab.rendererWebContentsId === other.rendererWebContentsId &&
         tab.browserTabId === other.browserTabId &&
         tab.browserOpenerTabId === other.browserOpenerTabId &&
         tab.browserWindowId === other.browserWindowId &&
@@ -2240,9 +2235,7 @@ function tabFromWebContents(
   const browserTabId =
     typeof observedState?.browserTabId === 'number'
       ? observedState.browserTabId
-      : allowNativeRead
-        ? browserTabIdForHandle(webContents) ?? webContents.id
-        : webContents.id
+      : readHandleTabIdentity(typed).browserTabId
   const browserWindowId =
     typeof observedState?.browserWindowId === 'number'
       ? observedState.browserWindowId
@@ -2330,8 +2323,6 @@ function tabFromWebContents(
   return {
     tabId: webContents.id,
     openerTabId,
-    webContentsId: webContents.id,
-    rendererWebContentsId: webContents.id,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -2382,6 +2373,9 @@ function tabFromNativeSnapshotState(
 ): BrowserTab {
   const tabId = observedState.id
   const active = tabId === activeTabId
+  // Observed state is seeded from the handle at adoption (readInitialObservedState),
+  // so browserTabId is always present here; the fallback only guards a state
+  // record built without a handle and is the same number on the unified fork.
   const browserTabId =
     typeof observedState.browserTabId === 'number' ? observedState.browserTabId : tabId
   const openerTabId =
@@ -2436,8 +2430,6 @@ function tabFromNativeSnapshotState(
   return {
     tabId,
     openerTabId,
-    webContentsId: tabId,
-    rendererWebContentsId: null,
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
@@ -5646,7 +5638,7 @@ export function useContentViewRuntime(options: {
     if (pending.group) {
       const pendingGroup = pending.group
       const pendingGroupWebContentsIds = pendingGroup.tabs
-        .map((tab) => tab.webContentsId)
+        .map((tab) => tab.tabId)
         .filter((tabId) => Number.isFinite(tabId))
       if (pendingGroupWebContentsIds.length === 0) {
         console.error('[browser-shell] failed to adopt pending torn-out group: no live tabs', {
@@ -5798,12 +5790,12 @@ export function useContentViewRuntime(options: {
       ? pending.tabs
       : [pending.tab]
     const pendingWebContentsIds = pendingTabs
-      .map((tab) => tab.webContentsId)
+      .map((tab) => tab.tabId)
       .filter((webContentsId) => Number.isFinite(webContentsId))
     if (pendingWebContentsIds.length === 0) {
       console.error('[browser-shell] failed to adopt pending torn-out tab', {
         previewSessionId: pending.previewSessionId,
-        webContentsId: pending.tab.webContentsId,
+        webContentsId: pending.tab.tabId,
       })
       return
     }
@@ -5825,7 +5817,7 @@ export function useContentViewRuntime(options: {
     if (!adoptedTab || adoptedTab.isDestroyed) {
       console.error('[browser-shell] failed to adopt pending torn-out tab', {
         previewSessionId: pending.previewSessionId,
-        webContentsId: pending.tab.webContentsId,
+        webContentsId: pending.tab.tabId,
       })
       return
     }
@@ -6890,9 +6882,21 @@ export function useContentViewRuntime(options: {
     }, TAB_SESSION_SAVE_DEBOUNCE_MS)
   }, [offTheRecord, saveCurrentTabSessionSnapshot])
 
+  // The fork attaches a persistent-tab marker (`electronPersistentTab`) to a
+  // grouped or pinned tab's native metadata after the tab exists, so a session
+  // written on the workspace revision alone can miss it. A session without the
+  // marker restores that tab with a freshly minted persistent id every launch
+  // and the persistent store accumulates one entry per restore. Re-persist
+  // whenever the set of markers changes.
+  const persistentMarkerSignature = React.useMemo(
+    () => browser.tabs
+      .map((tab) => `${tab.tabId}:${persistentTabMarkerId(tab.metadata) ?? ''}`)
+      .join('|'),
+    [browser.tabs],
+  )
   React.useEffect(() => {
     scheduleTabSessionSnapshotSave()
-  }, [agentTabOwnershipVersion, scheduleTabSessionSnapshotSave, workspaceSnapshot.workspaceRevision])
+  }, [agentTabOwnershipVersion, persistentMarkerSignature, scheduleTabSessionSnapshotSave, workspaceSnapshot.workspaceRevision])
 
   React.useEffect(() => {
     if (offTheRecord || typeof window === 'undefined') return
@@ -11415,7 +11419,7 @@ export function useContentViewRuntime(options: {
         tabId: tab.tabId,
         title: getBrowserTabChromeTitle(tab),
         url: tab.url,
-        webContentsId: tab.webContentsId,
+        webContentsId: tab.tabId,
       }
       const frame = document.querySelector<HTMLElement>('.window-frame')
       const frameStyles = frame ? window.getComputedStyle(frame) : null
@@ -11506,7 +11510,7 @@ export function useContentViewRuntime(options: {
         tabId: tab.tabId,
         title: getBrowserTabChromeTitle(tab),
         url: tab.url,
-        webContentsId: tab.webContentsId,
+        webContentsId: tab.tabId,
       }
     },
     [browser.tabs, tabSlots],

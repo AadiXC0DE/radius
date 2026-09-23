@@ -209,7 +209,7 @@ export function useProjectGitDiffTabStatsBridge(
       const shouldDetach =
         !diffTab ||
         diffTab.urlKey !== attachment.urlKey ||
-        diffTab.tab.webContentsId !== attachment.webContentsId
+        diffTab.tab.tabId !== attachment.webContentsId
       if (!shouldDetach) continue
       attachment.cleanup()
       attachmentsRef.current.delete(tabId)

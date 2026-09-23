@@ -104,9 +104,10 @@ test('side chat seeds the hosting tab as a borrowed active page', async () => {
   const harness = makeHarness()
   const host = new FakeWebContents(7, 'https://example.com/')
   harness.addTracked(host)
+  harness.mapBrowserTab(7, host)
 
   const context = makeHarnessContext({
-    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
+    currentBrowserTab: { tabId: '7', browserTabId: '7', title: 'Example', url: 'https://example.com/' },
   })
   const { page, created } = await harness.session.ensureActivePageWithInfo(context)
 
@@ -121,9 +122,10 @@ test('group titles do not move existing context tabs into agent groups', async (
   const harness = makeHarness()
   const host = new FakeWebContents(7, 'https://example.com/')
   harness.addTracked(host)
+  harness.mapBrowserTab(7, host)
 
   const context = makeHarnessContext({
-    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
+    currentBrowserTab: { tabId: '7', browserTabId: '7', title: 'Example', url: 'https://example.com/' },
   })
   const { page, created } = await harness.session.ensureActivePageWithInfo(context, {
     groupTitle: 'Research task',
@@ -460,12 +462,14 @@ test('a disposed session refuses further browsing without bumping lastUsedAt', a
 
 test('seeding refuses a context tab whose live URL disagrees with the context', async () => {
   const harness = makeHarness()
-  // Stale context: tab id 2 claims to be tumblr, but WebContents 2 is
+  // Stale context: browser tab 2 claims to be tumblr, but the live tab 2 is
   // actually the newtab page (the incident the old URL-match guard caught).
-  harness.addTracked(new FakeWebContents(2, 'radius://chat/'))
+  const stale = new FakeWebContents(2, 'radius://chat/')
+  harness.addTracked(stale)
+  harness.mapBrowserTab(2, stale)
 
   const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
-    currentBrowserTab: { tabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
+    currentBrowserTab: { tabId: '2', browserTabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
   }))
 
   // The mismatched tab is never bound; the session creates an owned page.
@@ -474,19 +478,19 @@ test('seeding refuses a context tab whose live URL disagrees with the context', 
   assert.notEqual(page.wc.id, 2)
 })
 
-test('seeding resolves context tab ids as fork-native browser tab ids first', async () => {
+test('seeding resolves the explicit browserTabId through the browser-tab lookup only', async () => {
   const harness = makeHarness()
-  // The live incident: context tab ids are browser tab ids, not WebContents
-  // ids. Browser tab 7 is hosted by WebContents 50; WebContents 7 is some
-  // unrelated page. A WebContents-id-only lookup finds the wrong page, fails
-  // URL corroboration, and wrongly falls through to an owned page.
+  // Browser tab 7 is hosted by WebContents 50 while some unrelated page has
+  // WebContents id 7. The browser tab id must only ever be resolved through
+  // the browser-tab lookup; a WebContents-id lookup with the same number would
+  // find the wrong page.
   const host = new FakeWebContents(50, 'https://example.com/?sidechat=seed')
   harness.addTracked(host)
   harness.mapBrowserTab(7, host)
   harness.addTracked(new FakeWebContents(7, 'https://unrelated.example/'))
 
   const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
-    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/?sidechat=seed' },
+    currentBrowserTab: { tabId: '7', browserTabId: '7', title: 'Example', url: 'https://example.com/?sidechat=seed' },
   }))
 
   assert.equal(created, false)
@@ -538,20 +542,6 @@ test('seeding borrows the native id from visibleBrowserTabs when the current tab
   assert.equal(page.wc.id, 80)
 })
 
-test('seeding falls back to the explicit rendererWebContentsId', async () => {
-  const harness = makeHarness()
-  const site = new FakeWebContents(70, 'https://example.com/')
-  harness.addTracked(site)
-
-  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
-    browserTabId: 2,
-    currentBrowserTab: { tabId: '2', rendererWebContentsId: 70, title: 'Example', url: 'https://example.com/' },
-  }), { allowCreate: false })
-
-  assert.equal(created, false)
-  assert.equal(page.wc.id, 70)
-})
-
 test('the no-target error lists claimable tabs when the wiring can describe them', async () => {
   const harness = makeHarness()
   harness.session = new AgentBrowserSession('scope-1::conv-2', {
@@ -570,10 +560,12 @@ test('the no-target error lists claimable tabs when the wiring can describe them
 
 test('seeding tolerates hash-only differences between context and live URL', async () => {
   const harness = makeHarness()
-  harness.addTracked(new FakeWebContents(7, 'https://example.com/path?x=1'))
+  const host = new FakeWebContents(7, 'https://example.com/path?x=1')
+  harness.addTracked(host)
+  harness.mapBrowserTab(7, host)
 
   const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
-    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/path?x=1#section' },
+    currentBrowserTab: { tabId: '7', browserTabId: '7', title: 'Example', url: 'https://example.com/path?x=1#section' },
   }))
 
   assert.equal(created, false)
@@ -585,9 +577,10 @@ test('every session entry point notes the renderer shell for later disposal', as
   const harness = makeHarness()
   const userTab = new FakeWebContents(31, 'https://docs.example/')
   harness.addTracked(userTab)
+  harness.mapBrowserTab(31, userTab)
 
   const context = makeHarnessContext({
-    currentBrowserTab: { tabId: '31', title: 'Docs', url: 'https://docs.example/' },
+    currentBrowserTab: { tabId: '31', browserTabId: '31', title: 'Docs', url: 'https://docs.example/' },
   })
   await harness.session.ensureActivePage(context)
   harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true, context })
@@ -612,4 +605,28 @@ test('a page that finishes creating after disposal is discarded, not adopted', a
   assert.equal(harness.session.activePage, null)
   // The orphaned owned page's renderer tab is closed rather than leaked.
   assert.deepEqual(harness.releases, [{ wcId: 100, closeOwned: true }])
+})
+
+test('seeding never guesses from the renderer handle or the chat host identity', async () => {
+  const harness = makeHarness()
+  // A context with only `tabId` (renderer handle) and `identity.browserTabId`
+  // (the chat host's own tab). Both numbers resolve to live pages that even
+  // corroborate the URL, and neither may be bound: only an explicit
+  // browserTabId is a seeding candidate.
+  const byHandle = new FakeWebContents(7, 'https://example.com/')
+  harness.addTracked(byHandle)
+  harness.mapBrowserTab(7, byHandle)
+  const byIdentity = new FakeWebContents(1, 'https://example.com/')
+  harness.addTracked(byIdentity)
+  harness.mapBrowserTab(1, byIdentity)
+
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    browserTabId: 1,
+    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
+  }))
+
+  assert.equal(created, true)
+  assert.equal(page.kind, 'owned')
+  assert.notEqual(page.wc.id, 7)
+  assert.notEqual(page.wc.id, 1)
 })

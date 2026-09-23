@@ -8,6 +8,7 @@ import {
   type CdpResult,
 } from './cdp-utils.ts'
 import { HelperWorld, type EvaluatePageFunctionOptions } from './helper-world.ts'
+import { announceSyntheticKeyInput } from './synthetic-input-announcer.ts'
 import {
   dispatchDoubleClick,
   dispatchDrag,
@@ -47,8 +48,10 @@ import type {
 export class BrowserPageSession {
   private readonly transport: CdpTransport
   private readonly helper: HelperWorld
+  private readonly wc: WebContents
 
   constructor(wc: WebContents) {
+    this.wc = wc
     // The transport's hooks fire *after* the helper is constructed, so the
     // closures below safely capture `this.helper` even though TS cannot know
     // it yet (assigned on the next line).
@@ -328,6 +331,9 @@ export class BrowserPageSession {
   }
 
   dispatchKeypress(input: BrowserPageKeypressInput): Promise<void> {
+    // Ordered ahead of the CDP dispatch so the host renderer knows this key is
+    // the agent's before the page can forward it as a website keybinding.
+    announceSyntheticKeyInput(this.wc)
     return dispatchKeypress(this.sendJsonForInput, input)
   }
 

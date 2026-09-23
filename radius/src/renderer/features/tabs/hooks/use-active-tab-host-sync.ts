@@ -24,7 +24,6 @@ export function browserHostTabFromBrowserTab(tab: BrowserTab): BrowserShellHostB
   return {
     tabId: tab.tabId,
     browserTabId: tab.browserTabId,
-    rendererWebContentsId: tab.rendererWebContentsId,
     title: getBrowserTabChromeTitle(tab),
     url: tab.url,
     // Chat pages run in their own renderer and cannot resolve a remote favicon

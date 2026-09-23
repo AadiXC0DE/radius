@@ -10,8 +10,8 @@ import {
 import { CHAT_PAGE_STREAMING_FAVICON_DATA_URI } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 const tabs = [
-  { tabId: 12, browserTabId: 42, rendererWebContentsId: 112, url: 'https://x.com/home', favicon: 'https://abs.twimg.com/favicons/twitter.3.ico' },
-  { tabId: 20, browserTabId: 50, rendererWebContentsId: 120, url: 'https://example.com/', favicon: 'data:image/png;base64,example' },
+  { tabId: 12, browserTabId: 42, url: 'https://x.com/home', favicon: 'https://abs.twimg.com/favicons/twitter.3.ico' },
+  { tabId: 20, browserTabId: 50, url: 'https://example.com/', favicon: 'data:image/png;base64,example' },
 ]
 const eventXDataUri = 'data:image/png;base64,event-x-favicon'
 const repoRoot = join(import.meta.dirname, '../../..')
@@ -49,11 +49,10 @@ test('browser activity favicon never trusts an id match across origins', () => {
   const chatTab = {
     tabId: 7,
     browserTabId: 7,
-    rendererWebContentsId: 7,
     url: 'radius://chat/',
     favicon: 'data:image/svg+xml;charset=utf-8,chat-streaming-dots',
   }
-  const xTab = { tabId: 4, browserTabId: 4, rendererWebContentsId: 4, url: 'https://x.com/', favicon: 'x-icon' }
+  const xTab = { tabId: 4, browserTabId: 4, url: 'https://x.com/', favicon: 'x-icon' }
   const reddit = { id: 7, webContentsId: 7, targetId: 'wc:7', browserTabId: '10', url: 'https://www.reddit.com/' }
   assert.equal(faviconForBrowserActivityTarget(reddit, [chatTab, xTab]), undefined)
   assert.equal(faviconForBrowserActivityTarget({ ...reddit, browserTabId: '4' }, [chatTab, xTab]), undefined)
@@ -104,8 +103,8 @@ test('browser activity favicon does not confuse native browser ids with renderer
     webContentsId: 105,
     url: 'https://x.com/',
   }, [
-    { tabId: 2, browserTabId: 5, rendererWebContentsId: 105, url: 'https://x.com/', favicon: 'x-icon' },
-    { tabId: 5, browserTabId: 8, rendererWebContentsId: 108, url: 'https://github.com/', favicon: 'github-icon' },
+    { tabId: 2, browserTabId: 5, url: 'https://x.com/', favicon: 'x-icon' },
+    { tabId: 5, browserTabId: 8, url: 'https://github.com/', favicon: 'github-icon' },
   ]), 'x-icon')
 })
 
@@ -131,8 +130,8 @@ test('browser activity favicon keeps same-origin tabs isolated by native identit
     webContentsId: 501,
     url: 'https://x.com/i/flow/login',
   }, [
-    { tabId: 21, browserTabId: 71, rendererWebContentsId: 121, url: 'https://x.com/home', favicon: 'x-home-icon' },
-    { tabId: 22, browserTabId: 72, rendererWebContentsId: 122, url: 'https://x.com/explore', favicon: 'x-explore-icon' },
+    { tabId: 21, browserTabId: 71, url: 'https://x.com/home', favicon: 'x-home-icon' },
+    { tabId: 22, browserTabId: 72, url: 'https://x.com/explore', favicon: 'x-explore-icon' },
   ]), 'x-home-icon')
 })
 

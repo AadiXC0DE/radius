@@ -25,9 +25,8 @@ import type { BrowserHarnessRendererTabIdentity } from './renderer-tab-identity.
 
 export type OwnedPageResolveProviders = {
   /** Fork-native lookup: BrowserWindow.getBrowserTab(browserTabId).webContents. */
-  browserTabTarget(browserTabId: number, browserWindowId: number | null): WebContents | null
+  browserTabTarget(browserTabId: number): WebContents | null
   /** Direct Electron lookup for a renderer-reported WebContents id. */
-  rendererTarget(rendererWebContentsId: number): WebContents | null
   /** All live tracked WebContents (session/web-contents-tracker). */
   candidates(): WebContents[]
   sleep(ms: number): Promise<void>
@@ -114,13 +113,6 @@ function corroboratesSnapshot(
   return !expectedUrl || urlsMatch(safeUrl(candidate), expectedUrl)
 }
 
-function corroboratesExactRendererIdentity(
-  candidate: WebContents,
-  browserTabId: number | null,
-): boolean {
-  const candidateTabId = candidateBrowserTabId(candidate)
-  return browserTabId === null || candidateTabId === null || candidateTabId === browserTabId
-}
 
 function resolveOnce(
   snapshot: AgentTabSnapshot,
@@ -128,11 +120,10 @@ function resolveOnce(
 ): WebContents | null {
   const identity = snapshot.identity
   const browserTabId = parsePositiveInteger(identity?.browserTabId) ?? parsePositiveInteger(snapshot.browserTabId)
-  const browserWindowId = parsePositiveInteger(identity?.browserWindowId)
   const expectedUrl = snapshot.url?.trim() ?? ''
 
   if (browserTabId !== null) {
-    const native = live(providers.browserTabTarget(browserTabId, browserWindowId))
+    const native = live(providers.browserTabTarget(browserTabId))
     if (native) {
       // A corroborated native identity remains authoritative across redirects.
       // Some restored windows can return a numerically colliding WebContents
@@ -149,27 +140,6 @@ function resolveOnce(
       corroboratesSnapshot(candidate, browserTabId, expectedUrl)
     ))
     if (matches.length === 1) return matches[0]
-  }
-
-  const exactRendererId = parsePositiveInteger(identity?.rendererWebContentsId)
-  const rendererId = exactRendererId ?? parsePositiveInteger(snapshot.webContentsId)
-  if (rendererId !== null) {
-    // Cold background tabs can be materialized in the renderer before they
-    // appear in BrowserWindow.getBrowserTab() or webContents.getAllWebContents().
-    // webContents.fromId() can still resolve that exact renderer-provided id.
-    // An explicit rendererWebContentsId is process-global and remains stable
-    // across redirects, so only a contradictory browser-tab identity rejects
-    // it. Legacy flat webContentsId values still need URL corroboration because
-    // older snapshots can carry a native tab id in that field.
-    const corroboratesRenderer = (candidate: WebContents) => exactRendererId !== null
-      ? corroboratesExactRendererIdentity(candidate, browserTabId)
-      : corroboratesSnapshot(candidate, browserTabId, expectedUrl)
-    const direct = live(providers.rendererTarget(rendererId))
-    if (direct && corroboratesRenderer(direct)) return direct
-
-    const byId = providers.candidates().find((candidate) => candidate.id === rendererId)
-    const liveById = live(byId)
-    if (liveById && corroboratesRenderer(liveById)) return liveById
   }
 
   return null
