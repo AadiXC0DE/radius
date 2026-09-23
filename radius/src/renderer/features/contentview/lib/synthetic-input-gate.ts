@@ -42,3 +42,10 @@ export function clearSyntheticInputFor(webContentsId: number): void {
 export function resetSyntheticInputGateForTest(): void {
   for (let id = 0; gate.size() > 0 && id < 1_000_000; id += 1) gate.clear(id)
 }
+
+// Main announces a synthetic key once, before dispatching it, and IPC does not
+// replay events to late subscribers. Subscribe when the host loads this module
+// (the preload API exists before renderer code runs) so the very first agent
+// key already has its mark; the lazy call in isSyntheticInputActiveFor only
+// covers hosts that load without the preload API.
+ensureSyntheticInputSubscription()
