@@ -1736,7 +1736,9 @@ export function TabsContextProvider({
   React.useEffect(() => {
     const liveTabIds = new Set<number>()
     const persistentGroupIdByTabId = new Map<number, string>()
+    const projectedGroupTabIds = new Set<number>()
     for (const group of runtime.tabGroups) {
+      for (const tabId of group.tabIds) projectedGroupTabIds.add(tabId)
       if (group.pinned !== true) continue
       for (const tabId of group.tabIds) {
         persistentGroupIdByTabId.set(tabId, group.id)
@@ -1780,6 +1782,7 @@ export function TabsContextProvider({
         resolution.effectiveExtras,
         tab.pinned,
         persistentGroupIdByTabId.get(tab.tabId),
+        tab.groupId > 0 && !projectedGroupTabIds.has(tab.tabId),
       )
       if (JSON.stringify(nextMetadata) !== JSON.stringify(currentMetadata ?? {})) {
         const metadataCommit = typeof handle.setMetadataAsync === 'function'
