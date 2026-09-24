@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron'
-import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isChatSurfaceUrl } from '../session/chat-surface-url.ts'
@@ -132,6 +132,9 @@ export async function captureFailureSnapshot(
     ...(meta.actionTrace ? { actionTrace: meta.actionTrace } : {}),
   }
 
+  // Once the race is lost the capture keeps running; it must not leave an
+  // unindexed MHTML file behind, so writes are skipped (or undone) after that.
+  let timedOut = false
   const capture = (async (): Promise<FailureSnapshotRecord> => {
     const record = { ...base }
     try {
@@ -145,10 +148,15 @@ export async function captureFailureSnapshot(
       const data = typeof result?.data === 'string' ? result.data : ''
       const bytes = Buffer.byteLength(data, 'utf8')
       record.bytes = bytes
+      if (timedOut) return record
       if (bytes > 0 && bytes <= maxBytes) {
         await mkdir(dir, { recursive: true })
         const path = join(dir, `${fileStamp(now())}-${safeName(meta.method)}.mhtml`)
         await writeFile(path, data, 'utf8')
+        if (timedOut) {
+          await rm(path, { force: true }).catch(() => undefined)
+          return record
+        }
         record.mhtml = path
       } else if (bytes > maxBytes) {
         record.truncated = true
@@ -162,7 +170,10 @@ export async function captureFailureSnapshot(
 
   const record = await Promise.race([
     capture,
-    sleep(timeoutMs).then(() => ({ ...base, captureError: `snapshot timed out after ${timeoutMs}ms` }) as FailureSnapshotRecord),
+    sleep(timeoutMs).then(() => {
+      timedOut = true
+      return { ...base, captureError: `snapshot timed out after ${timeoutMs}ms` } as FailureSnapshotRecord
+    }),
   ])
   try {
     await mkdir(dir, { recursive: true })

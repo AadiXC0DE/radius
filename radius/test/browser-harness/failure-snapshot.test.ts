@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -123,6 +123,18 @@ test('a page that will not answer is bounded by the snapshot timeout', async () 
     // The metadata-only record is still indexed so the failure is on record.
     const index = (await readFile(join(dir, 'index.jsonl'), 'utf8')).trim().split('\n')
     assert.equal(index.length, 1)
+  })
+})
+
+test('a capture that answers after the timeout leaves no unindexed MHTML behind', async () => {
+  await withDir(async (dir) => {
+    const { send } = fakeSend({ delayMs: 150 })
+    const record = await captureFailureSnapshot(fakeWc('https://slow.example/'), { method: 'browser_run', reason: 'cell-timeout', error: 'x' }, dir, { send, timeoutMs: 50 })
+    assert.equal(record?.mhtml, null)
+    // Let the slow CDP answer arrive after the race was lost.
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const files = (await readdir(dir)).filter((name) => name.endsWith('.mhtml'))
+    assert.deepEqual(files, [], 'the late capture must not write an MHTML file the index does not know about')
   })
 })
 
