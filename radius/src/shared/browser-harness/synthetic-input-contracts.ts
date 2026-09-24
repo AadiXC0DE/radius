@@ -51,8 +51,9 @@ export interface SyntheticInputGate {
   /** Record that `targetWebContentsId` is receiving synthetic input until `now + holdMs`. */
   mark(targetWebContentsId: number, holdMs: number, now?: number): void
   /**
-   * The dispatch finished: keep the target muted for `graceMs` more, but no
-   * longer than that (a live burst re-marks and extends again).
+   * One announced dispatch finished. When it was the last one still in flight
+   * for the target, keep the mute for `graceMs` more but no longer; while
+   * another dispatch is still in flight the window is left alone.
    */
   settle(targetWebContentsId: number, graceMs: number, now?: number): void
   /** True while a mark for this target is still within its hold window. */
@@ -84,10 +85,14 @@ export function isBrowserHarnessSyntheticInputEvent(value: unknown): value is Br
  * of tabs the agent touched recently.
  */
 export function createSyntheticInputGate(): SyntheticInputGate {
-  const untilByTarget = new Map<number, number>()
+  // `inFlight` counts announced dispatches that have not settled yet, so the
+  // end of an older dispatch (one that outlived its own timeout) cannot
+  // shorten the mute a newer, still-running dispatch relies on: only the last
+  // in-flight dispatch's settle trims the window. An expired window resets it.
+  const holds = new Map<number, { until: number; inFlight: number }>()
   const prune = (now: number) => {
-    for (const [id, until] of untilByTarget) {
-      if (until <= now) untilByTarget.delete(id)
+    for (const [id, hold] of holds) {
+      if (hold.until <= now) holds.delete(id)
     }
   }
   return {
@@ -96,30 +101,40 @@ export function createSyntheticInputGate(): SyntheticInputGate {
       if (!Number.isFinite(holdMs) || holdMs <= 0) return
       prune(now)
       const until = now + holdMs
-      const existing = untilByTarget.get(targetWebContentsId) ?? 0
-      untilByTarget.set(targetWebContentsId, Math.max(existing, until))
+      const existing = holds.get(targetWebContentsId)
+      if (existing) {
+        existing.until = Math.max(existing.until, until)
+        existing.inFlight += 1
+      } else {
+        holds.set(targetWebContentsId, { until, inFlight: 1 })
+      }
     },
     settle(targetWebContentsId, graceMs, now = Date.now()) {
       if (!Number.isInteger(targetWebContentsId) || targetWebContentsId <= 0) return
       if (!Number.isFinite(graceMs) || graceMs <= 0) return
-      const existing = untilByTarget.get(targetWebContentsId)
-      if (existing === undefined) return
-      untilByTarget.set(targetWebContentsId, Math.min(existing, now + graceMs))
+      const hold = holds.get(targetWebContentsId)
+      if (!hold) return
+      if (hold.until <= now) {
+        holds.delete(targetWebContentsId)
+        return
+      }
+      hold.inFlight = Math.max(0, hold.inFlight - 1)
+      if (hold.inFlight === 0) hold.until = Math.min(hold.until, now + graceMs)
     },
     isActive(targetWebContentsId, now = Date.now()) {
-      const until = untilByTarget.get(targetWebContentsId)
-      if (until === undefined) return false
-      if (until <= now) {
-        untilByTarget.delete(targetWebContentsId)
+      const hold = holds.get(targetWebContentsId)
+      if (hold === undefined) return false
+      if (hold.until <= now) {
+        holds.delete(targetWebContentsId)
         return false
       }
       return true
     },
     clear(targetWebContentsId) {
-      untilByTarget.delete(targetWebContentsId)
+      holds.delete(targetWebContentsId)
     },
     size() {
-      return untilByTarget.size
+      return holds.size
     },
   }
 }

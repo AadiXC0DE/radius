@@ -117,3 +117,24 @@ test('announcer sends an end-phase event with the grace hold', () => {
   assert.deepEqual(event, { targetWebContentsId: 9, kind: 'key', phase: 'end', holdMs: BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS })
   assert.deepEqual(sent, [event])
 })
+
+test('an older dispatch that finishes late cannot shorten a newer dispatch\'s mute', () => {
+  const gate = createSyntheticInputGate()
+  // Dispatch A starts at t=0 and hangs past its own timeout; the agent fires
+  // dispatch B on the same tab at t=2000 (its own 10 s cap).
+  gate.mark(5, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS, 0)
+  gate.mark(5, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS, 2_000)
+  // A finally acknowledges at t=2500: B is still in flight, so nothing shortens.
+  gate.settle(5, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS, 2_500)
+  assert.equal(gate.isActive(5, 5_000), true, 'B (in flight) keeps the tab muted well past A\'s end + grace')
+  // B acknowledges at t=6000: the last in-flight dispatch settles to the grace.
+  gate.settle(5, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS, 6_000)
+  assert.equal(gate.isActive(5, 6_900), true)
+  assert.equal(gate.isActive(5, 7_100), false)
+  // A stray extra settle (no dispatch in flight) does not reopen or extend anything.
+  gate.mark(6, 1_000, 0)
+  gate.settle(6, 5_000, 100)
+  gate.settle(6, 5_000, 200)
+  assert.equal(gate.isActive(6, 950), true, 'the original window is untouched')
+  assert.equal(gate.isActive(6, 1_050), false, 'settle never extends past the original window')
+})
