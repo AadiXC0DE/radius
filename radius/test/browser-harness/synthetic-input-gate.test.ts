@@ -8,6 +8,7 @@ import {
   createSyntheticInputGate,
   isBrowserHarnessSyntheticInputEvent,
 } from '../../src/shared/browser-harness/synthetic-input-contracts.ts'
+import { BROWSER_RUN_INPUT_TIMEOUT_MS } from '../../src/main/features/browser-harness/user-runtime/constants.ts'
 import { announceSyntheticKeyInput } from '../../src/main/features/browser-harness/page-session/synthetic-input-announcer.ts'
 
 test('gate mutes only the announced target and only inside its hold window', () => {
@@ -137,4 +138,9 @@ test('an older dispatch that finishes late cannot shorten a newer dispatch\'s mu
   gate.settle(6, 5_000, 200)
   assert.equal(gate.isActive(6, 950), true, 'the original window is untouched')
   assert.equal(gate.isActive(6, 1_050), false, 'settle never extends past the original window')
+})
+
+test('the in-flight cap outlasts the user-runtime input timeout, so a slow-but-successful key is still muted when it lands', () => {
+  assert.ok(BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS > BROWSER_RUN_INPUT_TIMEOUT_MS + BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS,
+    `cap ${BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS} must exceed input timeout ${BROWSER_RUN_INPUT_TIMEOUT_MS} + grace ${BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS}`)
 })

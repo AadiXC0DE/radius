@@ -28,9 +28,12 @@ export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS = 1_000
  * window and let the agent's Escape reach Radius shortcuts. A dispatch that is
  * never acknowledged is settled by the dispatcher at this cap, so the in-flight
  * count cannot stay raised and genuine user shortcuts on the tab are muted for
- * at most this long.
+ * at most this long. It must exceed the user-runtime input timeout
+ * (BROWSER_RUN_INPUT_TIMEOUT_MS, 8 s): a key the runtime is still waiting on
+ * must still be muted when it finally lands, otherwise a 5–8 s dispatch would
+ * escape suppression.
  */
-export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS = 5_000
+export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS = 10_000
 
 export type BrowserHarnessSyntheticInputKind = 'key'
 
