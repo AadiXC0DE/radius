@@ -10,6 +10,7 @@ import type {
   AgentEvent,
   AgentErrorEvent,
   AgentLogEvent,
+  AgentContextEvent,
   AgentResultEvent,
   AgentThinkingEvent,
   AgentToolCallEvent,
@@ -576,9 +577,24 @@ export class CodexAgentAdapter extends BaseAgentAdapter {
       return toolEvent
     }
 
-    // thread/tokenUsage/updated -> ignore (metadata only, not displayed)
+    // thread/tokenUsage/updated -> context event (window usage + last call's counts)
     if (method === 'thread/tokenUsage/updated') {
-      return null
+      const usage = (params as { tokenUsage?: { modelContextWindow?: number | null; last?: Record<string, unknown>; total?: Record<string, unknown> } }).tokenUsage
+      if (!usage) return null
+      const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+      const contextEvent: AgentContextEvent = {
+        type: 'context',
+        subtype: 'updated',
+        runId,
+        usedTokens: num(usage.total?.totalTokens),
+        maxTokens: num(usage.modelContextWindow),
+        inputTokens: num(usage.last?.inputTokens),
+        outputTokens: num(usage.last?.outputTokens),
+        cachedTokens: num(usage.last?.cachedInputTokens),
+        contextSource: 'provider',
+        raw: evt,
+      }
+      return contextEvent
     }
 
     // turn/completed -> result event

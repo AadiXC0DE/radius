@@ -147,6 +147,33 @@ describe('CodexAgentAdapter', () => {
     expect(event.result?.success).not.toHaveProperty('afterFullFileContent')
   })
 
+  it('normalizes thread token usage into a context event', () => {
+    const event = codexAdapter.normalizeEvent({
+      __adapter: 'codex',
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 't1',
+        tokenUsage: {
+          modelContextWindow: 272000,
+          last: { inputTokens: 1200, cachedInputTokens: 1000, outputTokens: 80, reasoningOutputTokens: 30, totalTokens: 1280 },
+          total: { inputTokens: 9000, cachedInputTokens: 7000, outputTokens: 400, reasoningOutputTokens: 200, totalTokens: 9400 },
+        },
+      },
+      inspector_run_id: 'run-1',
+    })
+    expect(event).toMatchObject({
+      type: 'context',
+      subtype: 'updated',
+      runId: 'run-1',
+      usedTokens: 9400,
+      maxTokens: 272000,
+      inputTokens: 1200,
+      outputTokens: 80,
+      cachedTokens: 1000,
+    })
+    expect(codexAdapter.normalizeEvent({ __adapter: 'codex', method: 'thread/tokenUsage/updated', params: { threadId: 't1' }, inspector_run_id: 'run-1' })).toBeNull()
+  })
+
   it('normalizes reasoning item/started to thinking started event', () => {
     const event = codexAdapter.normalizeEvent({
       __adapter: 'codex',

@@ -227,7 +227,6 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/settings/updated',
   'thread/started',
   'thread/status/changed',
-  'thread/tokenUsage/updated',
   'thread/unarchived',
   'thread/updated',
   'thread/reverted',
@@ -241,6 +240,10 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
 
 function stringField(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 function recordField(value: unknown): Record<string, unknown> | undefined {
@@ -1008,6 +1011,29 @@ export class CodexCanonicalEventNormalizer {
       const error = recordField(turn?.error)
       const messageText = stringField(error?.message)
       return messageText ? [this.turnError(raw, messageText)] : []
+    }
+
+    // thread/tokenUsage/updated -> context.updated. `last` is the most recent
+    // provider call, `total` the thread so far; the eval harness sums the
+    // per-call counts into tokens-per-task and the UI reads the window usage.
+    if (method === 'thread/tokenUsage/updated') {
+      const usage = recordField(params.tokenUsage)
+      if (!usage) return []
+      const last = recordField(usage.last)
+      const total = recordField(usage.total)
+      return [{
+        kind: 'context.updated',
+        status: 'completed',
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        payload: {
+          ...(finiteNumber(total?.totalTokens) !== undefined ? { usedTokens: finiteNumber(total?.totalTokens) } : {}),
+          ...(finiteNumber(usage.modelContextWindow) !== undefined ? { maxTokens: finiteNumber(usage.modelContextWindow) } : {}),
+          ...(finiteNumber(last?.inputTokens) !== undefined ? { inputTokens: finiteNumber(last?.inputTokens) } : {}),
+          ...(finiteNumber(last?.outputTokens) !== undefined ? { outputTokens: finiteNumber(last?.outputTokens) } : {}),
+          ...(finiteNumber(last?.cachedInputTokens) !== undefined ? { cachedTokens: finiteNumber(last?.cachedInputTokens) } : {}),
+        },
+        raw,
+      }]
     }
 
     if (method === 'turn/completed' || method === 'turn/failed') {
