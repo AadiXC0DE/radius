@@ -99,6 +99,7 @@ export async function figmaCopySvg(
     announceSyntheticKeyInput(page.wc)
     await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
     await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
+    announceSyntheticKeyInput(page.wc, { phase: 'end' })
   }
 
   const centerSelector = async (selector: string): Promise<MenuHit | null> =>

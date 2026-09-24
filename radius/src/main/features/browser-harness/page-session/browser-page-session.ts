@@ -9,6 +9,7 @@ import {
 } from './cdp-utils.ts'
 import { HelperWorld, type EvaluatePageFunctionOptions } from './helper-world.ts'
 import { announceSyntheticKeyInput } from './synthetic-input-announcer.ts'
+import { BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS } from '@shared/browser-harness/synthetic-input-contracts'
 import {
   dispatchDoubleClick,
   dispatchDrag,
@@ -332,9 +333,21 @@ export class BrowserPageSession {
 
   dispatchKeypress(input: BrowserPageKeypressInput): Promise<void> {
     // Ordered ahead of the CDP dispatch so the host renderer knows this key is
-    // the agent's before the page can forward it as a website keybinding.
+    // the agent's before the page can forward it as a website keybinding. The
+    // mute is settled to a short grace once the renderer has acknowledged the
+    // key, so a slow renderer cannot outlive a fixed window — and settled at
+    // the cap regardless, so a dispatch that never acknowledges cannot leave
+    // the tab's in-flight count raised.
     announceSyntheticKeyInput(this.wc)
-    return dispatchKeypress(this.sendJsonForInput, input)
+    let settled = false
+    const settle = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(capTimer)
+      announceSyntheticKeyInput(this.wc, { phase: 'end' })
+    }
+    const capTimer = setTimeout(settle, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS)
+    return dispatchKeypress(this.sendJsonForInput, input).finally(settle)
   }
 
   insertText(text: string): Promise<void> {

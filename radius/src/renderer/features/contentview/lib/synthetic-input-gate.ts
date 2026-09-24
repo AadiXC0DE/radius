@@ -26,7 +26,8 @@ export function ensureSyntheticInputSubscription(): void {
 
 export function recordSyntheticInputEvent(event: BrowserHarnessSyntheticInputEvent, now = Date.now()): void {
   if (!isBrowserHarnessSyntheticInputEvent(event)) return
-  gate.mark(event.targetWebContentsId, event.holdMs, now)
+  if (event.phase === 'end') gate.settle(event.targetWebContentsId, event.holdMs, now)
+  else gate.mark(event.targetWebContentsId, event.holdMs, now)
 }
 
 /** True while the harness has recently injected keys into `webContentsId`. */
