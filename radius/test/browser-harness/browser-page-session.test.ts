@@ -699,3 +699,49 @@ test('BrowserPageSession reads the viewport via Page.getLayoutMetrics when cssVi
     0,
   )
 })
+
+test('isolated-world evaluation retries after a navigation the harness did not start destroys the context', async () => {
+  const { fakeDebugger, session } = makeSession()
+  // Warm the isolated world so the next call uses the cached context.
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  const worldsBefore = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+
+  // Page JS navigates (location.href = …): the cached context dies under the
+  // next helper call. Fail the first two attempts, then let the third succeed
+  // once DOMContentLoaded has fired for the new document.
+  let evaluateFailures = 0
+  const originalSend = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Runtime.evaluate' && String(params.expression || '').includes('helper["performLocatorAction"]') && evaluateFailures < 2) {
+      evaluateFailures += 1
+      throw new Error('Execution context was destroyed.')
+    }
+    return originalSend(method, params, sessionId)
+  }
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' })
+  const pending = session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  // The retry waits for the new document before rebinding; deliver it.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded' })
+  const result = await pending
+  assert.equal((result as { ok?: boolean }).ok, true)
+  assert.equal(evaluateFailures, 2, 'two stale contexts were tolerated, not one')
+  const worldsAfter = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+  assert.ok(worldsAfter >= worldsBefore + 1, 'the isolated world was rebuilt for the new document')
+})
+
+test('a non-context error during isolated-world evaluation is not retried', async () => {
+  const { fakeDebugger, session } = makeSession()
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  let calls = 0
+  const originalSend = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Runtime.evaluate' && String(params.expression || '').includes('helper["performLocatorAction"]')) {
+      calls += 1
+      throw new Error('Some unrelated CDP failure')
+    }
+    return originalSend(method, params, sessionId)
+  }
+  await assert.rejects(() => session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click'), /unrelated CDP failure/)
+  assert.equal(calls, 1)
+})
