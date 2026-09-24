@@ -324,3 +324,61 @@ test('obstructionHint routes an iframe overlay to frameLocator instead of dismis
   assert.match(String(hint), /from https:\/\/app\.goentri\.com\//)
   assert.doesNotMatch(String(hint), /force: true/)
 })
+
+type HitTargetApi = {
+  describeHitTarget: (target: Element) => { recovery: { kind: string; cssPath?: string; frameSrc?: string } }
+  clickableElementFor: (element: Element) => Element | null
+}
+
+function withHitTargets(html: string, run: (api: HitTargetApi, doc: Document) => void) {
+  const quiet = new VirtualConsole()
+  quiet.on('jsdomError', () => {})
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { virtualConsole: quiet })
+  // jsdom has no layout: give every element a box so visibility checks pass.
+  dom.window.Element.prototype.getBoundingClientRect = function () {
+    return { x: 0, y: 0, width: 100, height: 40, top: 0, left: 0, right: 100, bottom: 40, toJSON() { return {} } } as DOMRect
+  }
+  const g = globalThis as Record<string, unknown>
+  const names = ['window', 'document', 'CSS', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'HTMLIFrameElement', 'getComputedStyle'] as const
+  const prev: Record<string, unknown> = {}
+  for (const name of names) { prev[name] = g[name]; g[name] = (dom.window as unknown as Record<string, unknown>)[name] }
+  try {
+    const helper = browserPageHelperFactory() as unknown as { _hitTargetInternals: HitTargetApi }
+    run(helper._hitTargetInternals, dom.window.document)
+  } finally {
+    for (const name of names) g[name] = prev[name]
+  }
+}
+
+test('describeHitTarget classifies an intercepting iframe as frame recovery with its src', () => {
+  withHitTargets('<button id="under">Continue</button><iframe id="entriApp" src="https://app.goentri.com/"></iframe>', (api, doc) => {
+    const described = api.describeHitTarget(doc.getElementById('entriApp')!)
+    assert.equal(described.recovery.kind, 'frame')
+    assert.equal(described.recovery.cssPath, '#entriApp')
+    assert.equal(described.recovery.frameSrc, 'https://app.goentri.com/')
+  })
+})
+
+test('a dismissable dialog wins over an iframe inside it', () => {
+  withHitTargets('<div role="dialog"><button aria-label="Close">×</button><iframe id="widget" src="https://widget.example/"></iframe></div>', (api, doc) => {
+    const described = api.describeHitTarget(doc.getElementById('widget')!)
+    assert.equal(described.recovery.kind, 'dismiss')
+    assert.match(String(described.recovery.cssPath), /button/)
+  })
+})
+
+test('a Storyline visual layer over an aria-hidden proxy is click-through, not force', () => {
+  withHitTargets('<div class="slide-object slide-object-vectorshape shown" data-acc-text="Giant Yellow Button" aria-hidden="true"><svg><image id="art"></image></svg></div>', (api, doc) => {
+    const image = doc.getElementById('art')!
+    const clickable = api.clickableElementFor(image)
+    assert.ok(clickable && clickable.classList.contains('slide-object'), 'the slide object, not the <image>, is the click-through target')
+    assert.equal(api.describeHitTarget(image).recovery.kind, 'clickThrough')
+  })
+})
+
+test('an inherited pointer cursor climbs to the outermost pointer ancestor', () => {
+  withHitTargets('<div id="card" style="cursor: pointer"><div id="inner" style="cursor: pointer"><span id="label">Open</span></div></div>', (api, doc) => {
+    const clickable = api.clickableElementFor(doc.getElementById('label')!)
+    assert.equal(clickable?.id, 'card')
+  })
+})
