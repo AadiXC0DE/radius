@@ -2,7 +2,17 @@ import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime
 
 import { READ_ONLY_BROWSER_HARNESS_METHODS } from '../operations/browser-harness-constants.ts'
 import { browserHarnessOperations } from '../operations/index.ts'
+import { resolveBrowserRunActionTraceMode, resolveFailureSnapshotDirForMode } from '../operations/run.ts'
+import { browserSessions } from '../session/index.ts'
+import { getBrowserPageSession } from '../page-session/index.ts'
+import { captureFailureSnapshot } from '../user-runtime/failure-snapshot.ts'
 import { assertBrowserHarnessControlLeaseActive } from './browser-harness-control-lease.ts'
+
+// Tool calls that resolve or inspect a target outside `browser_run`'s own
+// cell-level snapshot path; a failure here is captured against the session's
+// currently bound page (when it has one) so claim/observe/navigate failures
+// are replayable too.
+const SNAPSHOT_ON_RPC_ERROR_METHODS = new Set(['browser_claim_tab', 'browser_observe', 'browser_navigate'])
 
 export type BrowserHarnessRpcPayload = {
   method?: string
@@ -22,6 +32,49 @@ class BrowserHarnessService {
     if (!READ_ONLY_BROWSER_HARNESS_METHODS.has(method)) {
       assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
     }
+    try {
+      return await this.dispatch(payload, context, input)
+    } catch (error) {
+      await this.snapshotRpcFailure(method, context, error)
+      throw error
+    }
+  }
+
+  // `full` action-trace mode only: record the bound page at the moment a
+  // target-level tool call failed. Best-effort and bounded; the original error
+  // is always rethrown unchanged.
+  private async snapshotRpcFailure(
+    method: string,
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    error: unknown,
+  ): Promise<void> {
+    if (!SNAPSHOT_ON_RPC_ERROR_METHODS.has(method)) return
+    const mode = resolveBrowserRunActionTraceMode()
+    const dir = resolveFailureSnapshotDirForMode(mode)
+    if (!dir) return
+    try {
+      const page = browserSessions.for(context).activePage
+      if (!page || !page.isLive()) return
+      const wc = page.wc
+      await captureFailureSnapshot(wc, {
+        method,
+        reason: 'rpc-error',
+        error: error instanceof Error ? error.message : String(error),
+        conversationId: context?.identity?.conversationId ?? null,
+        turnId: context?.controlLease?.turnId ?? null,
+      }, dir, {
+        send: (cdpMethod, params) => getBrowserPageSession(wc).send(cdpMethod, params ?? {}),
+      })
+    } catch {
+      // Snapshotting must never change the tool's failure.
+    }
+  }
+
+  private async dispatch(
+    payload: BrowserHarnessRpcPayload,
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    input: unknown,
+  ): Promise<unknown> {
     switch (payload.method) {
       case 'browser_active_target':
         return this.operations.activeTarget(context)

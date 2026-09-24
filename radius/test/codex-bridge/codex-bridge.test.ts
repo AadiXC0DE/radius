@@ -874,6 +874,52 @@ test('codex dynamic tools convert definitions and tool results to app-server con
   }])
 })
 
+test('codex dynamic tool results carry the verification ledger and action trace to the transcript, not the model', async () => {
+  const capturedResults: Array<{ details?: unknown }> = []
+  const ledger = [{
+    claim: 'Cart shows one item',
+    ok: true,
+    decisive: true,
+    url: 'https://shop.example/cart',
+    assertions: [{ matcher: 'toHaveText', target: 'role "status"', expected: '1 item', actual: '1 item', ok: true }],
+    image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  }]
+  const definition: ToolDefinition = {
+    name: 'browser_run',
+    label: 'Browser run',
+    description: 'Run code',
+    parameters: { type: 'object', properties: {} },
+    prepareArguments: () => ({}),
+    execute: async () => ({
+      content: [{ type: 'text', text: '{"ok":true,"result":"done","verificationLedger":"[redacted for model]"}' }],
+      details: {
+        ok: true,
+        result: 'done',
+        tab: { id: 3, url: 'https://shop.example/cart', title: 'Cart' },
+        observation: { url: 'https://shop.example/cart', title: 'Cart', text: 'FULL PAGE TEXT', visibleDom: { nodes: [1, 2, 3] } },
+        actionTrace: [{ action: 'CLICK', source: 'tab.radiuswright.locator.click', ok: true, url: 'https://shop.example/cart' }],
+        verificationLedger: ledger,
+      },
+    }),
+  }
+
+  const response = await handleCodexDynamicToolCall({
+    params: { tool: 'browser_run', callId: 'call-2', arguments: { code: 'return 1' } },
+    definitions: [definition],
+    planMode: false,
+    onResult: (metadata) => capturedResults.push(metadata),
+  })
+  // The model sees only the tool's own text rendering.
+  assert.deepEqual(response.contentItems, [{ type: 'inputText', text: '{"ok":true,"result":"done","verificationLedger":"[redacted for model]"}' }])
+  const details = capturedResults[0]?.details as Record<string, unknown>
+  assert.deepEqual(details.tab, { id: 3, url: 'https://shop.example/cart', title: 'Cart' })
+  assert.deepEqual(details.verificationLedger, ledger)
+  assert.equal((details.actionTrace as unknown[]).length, 1)
+  // Identity-only observation; the DOM never rides the transcript.
+  assert.deepEqual(details.observation, { url: 'https://shop.example/cart', title: 'Cart' })
+  assert.doesNotMatch(JSON.stringify(details), /FULL PAGE TEXT|nodes/)
+})
+
 test('codex dynamic tools report unsupported and plan-mode calls as failed tool output', async () => {
   const definition: ToolDefinition = {
     name: 'browser_tabs',
