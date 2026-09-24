@@ -313,3 +313,14 @@ test('candidateHint is null without candidates', () => {
   assert.equal(candidateHint(undefined), null)
   assert.equal(candidateHint([]), null)
 })
+
+test('obstructionHint routes an iframe overlay to frameLocator instead of dismissing or forcing', () => {
+  const hint = obstructionHint({
+    cssPath: '#entriApp',
+    role: 'generic',
+    recovery: { kind: 'frame', cssPath: '#entriApp', elementHtml: '<iframe id="entriApp" src="https://app.goentri.com/">', frameSrc: 'https://app.goentri.com/' },
+  })
+  assert.match(String(hint), /frameLocator\("#entriApp"\)/)
+  assert.match(String(hint), /from https:\/\/app\.goentri\.com\//)
+  assert.doesNotMatch(String(hint), /force: true/)
+})

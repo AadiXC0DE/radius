@@ -1156,11 +1156,17 @@ const browserPageHelperFactory = () => {
   }
   // Nearest clickable element at/above the intercepting node — for the cover-
   // element case where the thing on top IS interactive (e.g. a radio's styled
-  // inner span, a nav link's text span), so clicking it directly works.
+  // inner span, a nav link's text span), so clicking it directly works. Also
+  // treats an element that is visibly clickable without being semantic — a
+  // pointer cursor, an onclick handler, or an e-learning player's visual layer
+  // (Articulate Storyline draws slide objects above aria-hidden a11y proxies)
+  // — as click-through-able.
   const clickableElementFor = (element: Element): Element | null => {
     let current: Element | null = element
     for (let depth = 0; depth < 5 && current; depth += 1) {
       if (typeof current.matches === 'function' && current.matches(CLICKABLE_SELECTOR)) return current
+      const style = computedStyleOf(current)
+      if ((style && style.cursor === 'pointer') || current.hasAttribute('onclick') || /(^|\s)(cursor-hover|slide-object)(\s|$)/.test(typeof current.className === 'string' ? current.className : '')) return current
       current = current.parentElement
     }
     return null
@@ -1190,11 +1196,17 @@ const browserPageHelperFactory = () => {
   //  - 'clickThrough' the intercepting element is itself interactive (covers
   //                   the target as a visual layer) → click it directly
   //  - 'force'       overlay/cover with no actionable handle → retry { force }
+  //  - 'frame'       the intercepting element is an iframe laid over the page
+  //                  → act inside it with frameLocator (or close the widget)
   const describeHitTarget = (target: Element) => {
     const overlay = overlayContainerFor(target)
     const dismiss = isDismissableOverlay(overlay) ? dismissControlWithin(overlay) : null
-    let recovery: { kind: string; cssPath?: string; elementHtml?: string }
-    if (dismiss) {
+    let recovery: { kind: string; cssPath?: string; elementHtml?: string; frameSrc?: string }
+    if (target.tagName === 'IFRAME') {
+      // A third-party widget iframe laid over the page (DNS-connect flows,
+      // chat/support widgets, checkout hosts): the controls live inside it.
+      recovery = { kind: 'frame', cssPath: cssPathFor(target), elementHtml: elementStartTagFor(target), frameSrc: target.getAttribute('src') || '' }
+    } else if (dismiss) {
       recovery = { kind: 'dismiss', cssPath: cssPathFor(dismiss), elementHtml: elementStartTagFor(dismiss) }
     } else {
       const clickable = clickableElementFor(target)
