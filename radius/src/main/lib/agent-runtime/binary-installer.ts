@@ -366,10 +366,87 @@ async function verifyDarwinSignature(install: ResolvedAgentRuntimeInstall, execu
   }
 }
 
+// A full validation SHA-512-hashes every pinned file (the Codex runtime is
+// ~280 MB) and runs `codesign --verify --strict` on the executable. Radius asks
+// "is this runtime valid?" on every turn from both the main process and the
+// harness worker, so a launch that runs N turns paid for N+ full validations
+// (~0.8 s each on an M3 Ultra, far more in a cold-cache VM). Remember successful
+// validations per process, keyed by the install directory, and trust them while
+// the marker and every pinned file keep the same inode, size, mtime and ctime.
+// ctime cannot be set from user space, so a same-size rewrite that restores
+// mtime still invalidates the entry; any lstat failure or change falls through
+// to a full validation, and entries expire regardless after an hour.
+const VALIDATION_CACHE_TTL_MS = 60 * 60 * 1000
+interface InstallFingerprint {
+  files: string
+  validatedAtMs: number
+}
+const validatedInstalls = new Map<string, InstallFingerprint>()
+// Startup provisions every runtime while the first turn (or the model-catalog
+// refresh) asks about the same install: share one in-flight validation per
+// install directory instead of hashing the same 280 MB twice concurrently.
+const inflightValidations = new Map<string, Promise<boolean>>()
+const validationStats = { fullValidations: 0, cacheHits: 0 }
+
+/** Test-only visibility into how often the expensive validation actually ran. */
+export function getAgentRuntimeValidationStats(): { fullValidations: number; cacheHits: number } {
+  return { ...validationStats }
+}
+
+/** Test-only: forget every cached validation. */
+export function resetAgentRuntimeValidationCache(): void {
+  validatedInstalls.clear()
+  validationStats.fullValidations = 0
+  validationStats.cacheHits = 0
+}
+
+async function installFingerprint(install: ResolvedAgentRuntimeInstall): Promise<string> {
+  const paths = [
+    install.markerPath,
+    install.executablePath,
+    ...Object.keys(install.download.fileIntegrities).map((relativePath) => (
+      path.join(install.installDirectory, ...relativePath.split('/'))
+    )),
+  ]
+  const stats = await Promise.all(paths.map((filePath) => lstat(filePath)))
+  return stats.map((entry, index) => (
+    `${paths[index]}|${entry.isSymbolicLink() ? 'L' : entry.isFile() ? 'F' : 'X'}|${entry.ino}|${entry.size}|${entry.mtimeMs}|${entry.ctimeMs}`
+  )).join('\n')
+}
+
 async function installedRuntimeIsValid(install: ResolvedAgentRuntimeInstall): Promise<boolean> {
+  const inflight = inflightValidations.get(install.installDirectory)
+  if (inflight) return await inflight
+  const promise = validateInstalledRuntime(install)
+  inflightValidations.set(install.installDirectory, promise)
+  try {
+    return await promise
+  } finally {
+    if (inflightValidations.get(install.installDirectory) === promise) inflightValidations.delete(install.installDirectory)
+  }
+}
+
+async function validateInstalledRuntime(install: ResolvedAgentRuntimeInstall): Promise<boolean> {
   const startedAt = Date.now()
+  const cached = validatedInstalls.get(install.installDirectory)
+  if (cached) {
+    try {
+      if (Date.now() - cached.validatedAtMs < VALIDATION_CACHE_TTL_MS && await installFingerprint(install) === cached.files) {
+        validationStats.cacheHits += 1
+        logFirstTurnTiming('agent-runtime', 'installed-runtime-validation-cached', {
+          agentId: install.agentId,
+          totalMs: Date.now() - startedAt,
+        })
+        return true
+      }
+    } catch {
+      // Fall through to a full validation, which reports the failure itself.
+    }
+    validatedInstalls.delete(install.installDirectory)
+  }
   const timing: Record<string, number | boolean> = {}
   let valid = false
+  validationStats.fullValidations += 1
   try {
     if (!await markerMatches(install)) return false
     timing.markerMs = Date.now() - startedAt
@@ -377,6 +454,12 @@ async function installedRuntimeIsValid(install: ResolvedAgentRuntimeInstall): Pr
     timing.pinnedHashMs = Date.now() - startedAt - Number(timing.markerMs)
     await verifyDarwinSignature(install, install.executablePath)
     timing.codesignMs = Date.now() - startedAt - Number(timing.markerMs) - Number(timing.pinnedHashMs)
+    // Fingerprint after the checks so a file rewritten mid-validation is not
+    // remembered as valid.
+    validatedInstalls.set(install.installDirectory, {
+      files: await installFingerprint(install),
+      validatedAtMs: Date.now(),
+    })
     valid = true
     return true
   } catch {
@@ -519,6 +602,16 @@ async function downloadRuntime(install: ResolvedAgentRuntimeInstall, fetchImpl: 
     await rm(install.installDirectory, { recursive: true, force: true })
     await mkdir(path.dirname(install.installDirectory), { recursive: true })
     await rename(extractDirectory, install.installDirectory)
+    // Every pinned file and the signature were just verified in the extract
+    // directory and moved atomically: trust this install without re-hashing.
+    try {
+      validatedInstalls.set(install.installDirectory, {
+        files: await installFingerprint(install),
+        validatedAtMs: Date.now(),
+      })
+    } catch {
+      // The next validation simply runs in full.
+    }
     console.info('[agent-runtime] installed', {
       agentId: install.agentId,
       version: install.version,
