@@ -19,9 +19,13 @@ export function obstructionHint(value: unknown): string | null {
     role?: unknown
     recovery?: { kind?: unknown; cssPath?: unknown; elementHtml?: unknown } | null
   }
-  const recovery = hitTarget.recovery
+  const recovery = hitTarget.recovery as { kind?: unknown; cssPath?: unknown; elementHtml?: unknown; frameSrc?: unknown } | null | undefined
   const recoveryPath = recovery && typeof recovery.cssPath === 'string' ? recovery.cssPath : ''
   const recoveryHtml = recovery && typeof recovery.elementHtml === 'string' ? ` (${recovery.elementHtml})` : ''
+  if (recovery?.kind === 'frame' && recoveryPath) {
+    const src = typeof recovery.frameSrc === 'string' && recovery.frameSrc ? ` from ${recovery.frameSrc}` : ''
+    return `An iframe${src} is laid over the target${recoveryHtml}. Its controls live inside it: act through tab.playwright.frameLocator(${JSON.stringify(recoveryPath)}) (e.g. .getByRole('button', { name }) then .click()), or close the widget with its own Close control. Clicking the page underneath will keep failing.`
+  }
   if (recovery?.kind === 'dismiss' && recoveryPath) {
     return `An overlay is covering the target. Clear it first: locator(${JSON.stringify(recoveryPath)}).click()${recoveryHtml}, then retry the original action. Do not reissue the same target with a different action.`
   }

@@ -1156,11 +1156,35 @@ const browserPageHelperFactory = () => {
   }
   // Nearest clickable element at/above the intercepting node — for the cover-
   // element case where the thing on top IS interactive (e.g. a radio's styled
-  // inner span, a nav link's text span), so clicking it directly works.
+  // inner span, a nav link's text span), so clicking it directly works. Also
+  // treats an element that is visibly clickable without being semantic — a
+  // pointer cursor, an onclick handler, or an e-learning player's visual layer
+  // (Articulate Storyline draws slide objects above aria-hidden a11y proxies)
+  // — as click-through-able.
+  const hasPointerCursor = (node: Element): boolean => {
+    const style = computedStyleOf(node)
+    return Boolean(style && style.cursor === 'pointer')
+  }
+  const isVisualClickLayer = (node: Element): boolean => (
+    node.hasAttribute('onclick') || /(^|\s)(cursor-hover|slide-object)(\s|$)/.test(typeof node.className === 'string' ? node.className : '')
+  )
   const clickableElementFor = (element: Element): Element | null => {
     let current: Element | null = element
     for (let depth = 0; depth < 5 && current; depth += 1) {
       if (typeof current.matches === 'function' && current.matches(CLICKABLE_SELECTOR)) return current
+      if (isVisualClickLayer(current)) return current
+      if (hasPointerCursor(current)) {
+        // `cursor: pointer` is inherited: climb to the outermost contiguous
+        // pointer element, which is the control, not a decorative child — but
+        // never past a real control (a <button> inside a pointer-styled card
+        // is the target, not the card).
+        let root: Element = current
+        for (let up = 0; up < 5 && root.parentElement && hasPointerCursor(root.parentElement); up += 1) {
+          if (typeof root.matches === 'function' && root.matches(CLICKABLE_SELECTOR)) break
+          root = root.parentElement
+        }
+        return root
+      }
       current = current.parentElement
     }
     return null
@@ -1190,12 +1214,20 @@ const browserPageHelperFactory = () => {
   //  - 'clickThrough' the intercepting element is itself interactive (covers
   //                   the target as a visual layer) → click it directly
   //  - 'force'       overlay/cover with no actionable handle → retry { force }
+  //  - 'frame'       the intercepting element is an iframe laid over the page
+  //                  → act inside it with frameLocator (or close the widget)
   const describeHitTarget = (target: Element) => {
     const overlay = overlayContainerFor(target)
     const dismiss = isDismissableOverlay(overlay) ? dismissControlWithin(overlay) : null
-    let recovery: { kind: string; cssPath?: string; elementHtml?: string }
+    let recovery: { kind: string; cssPath?: string; elementHtml?: string; frameSrc?: string }
     if (dismiss) {
+      // A dismissable dialog with a close control wins even when the hit lands
+      // on an iframe inside it: closing the dialog is the way out.
       recovery = { kind: 'dismiss', cssPath: cssPathFor(dismiss), elementHtml: elementStartTagFor(dismiss) }
+    } else if (target.tagName === 'IFRAME') {
+      // A third-party widget iframe laid over the page (DNS-connect flows,
+      // chat/support widgets, checkout hosts): the controls live inside it.
+      recovery = { kind: 'frame', cssPath: cssPathFor(target), elementHtml: elementStartTagFor(target), frameSrc: target.getAttribute('src') || '' }
     } else {
       const clickable = clickableElementFor(target)
       recovery = clickable
@@ -2493,6 +2525,7 @@ const browserPageHelperFactory = () => {
     _settleInternals: { isFatalPrepError, runSettleLoop },
     // Exposed for the jsdom semantics tests (see playwright-semantics.test.ts);
     // not part of the runtime callHelper surface.
+    _hitTargetInternals: { describeHitTarget, clickableElementFor },
     _semanticsInternals: { isVisible, isDisabled, isReadonly, checkedState, elementState, roleFor, accessibleNameFor, accessibleDescriptionFor, selectedState, pressedState, expandedState, levelFor },
     // Exposed for the obstruction-hint test (see locator-actions.test.ts); the
     // hit-test itself needs a layout engine, but the dismiss-control detection
