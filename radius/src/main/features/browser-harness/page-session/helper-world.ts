@@ -297,7 +297,9 @@ export class HelperWorld {
         lastError = error
         this.transport.invalidateMainFrameId()
         this.mainWorldContextId = null
-        await this.transport.waitForLifecycleOrDelay('domcontentloaded', STALE_CONTEXT_SETTLE_MS)
+        if (attempt + 1 < STALE_CONTEXT_RETRIES) {
+          await this.transport.waitForLifecycleOrDelay('domcontentloaded', STALE_CONTEXT_SETTLE_MS)
+        }
       }
     }
     throw lastError

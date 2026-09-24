@@ -76,6 +76,9 @@ export class CdpTransport {
   private readonly wc: WebContents
   private readonly hooks: CdpTransportHooks
   private mainFrameId: string | null = null
+  // The main frame id survives navigations; `mainFrameId` is cleared while a
+  // fresh lookup is pending, so lifecycle filtering uses this remembered value.
+  private rememberedMainFrameId: string | null = null
 
   private readonly onDebuggerMessage = (
     _event: unknown,
@@ -147,6 +150,7 @@ export class CdpTransport {
     const frameId = typeof frame.id === 'string' ? frame.id : null
     if (!frameId) throw new Error('BrowserPageSession could not resolve the main frame id.')
     this.mainFrameId = frameId
+    this.rememberedMainFrameId = frameId
     return frameId
   }
 
@@ -267,6 +271,12 @@ export class CdpTransport {
       return
     }
 
+    // Lifecycle state describes the main document. Events from out-of-process
+    // iframes arrive on child sessions, and same-process iframes tag
+    // Page.lifecycleEvent with their own frameId; neither may release a waiter
+    // that is holding for the new main document.
+    if (sessionId !== undefined) return
+
     if (method === 'Page.domContentEventFired') {
       this.markLifecycleEvent('domcontentloaded')
       return
@@ -278,6 +288,9 @@ export class CdpTransport {
     }
 
     if (method === 'Page.lifecycleEvent') {
+      const frameId = typeof params.frameId === 'string' ? params.frameId : null
+      const mainFrameId = this.mainFrameId ?? this.rememberedMainFrameId
+      if (frameId && mainFrameId !== null && frameId !== mainFrameId) return
       const name = String(params.name || '').toLowerCase()
       if (name === 'domcontentloaded') this.markLifecycleEvent('domcontentloaded')
       if (name === 'load') this.markLifecycleEvent('load')
