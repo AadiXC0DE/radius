@@ -332,9 +332,13 @@ export class BrowserPageSession {
 
   dispatchKeypress(input: BrowserPageKeypressInput): Promise<void> {
     // Ordered ahead of the CDP dispatch so the host renderer knows this key is
-    // the agent's before the page can forward it as a website keybinding.
+    // the agent's before the page can forward it as a website keybinding. The
+    // mute is settled to a short grace once the renderer has acknowledged the
+    // key, so a slow renderer cannot outlive a fixed window.
     announceSyntheticKeyInput(this.wc)
-    return dispatchKeypress(this.sendJsonForInput, input)
+    return dispatchKeypress(this.sendJsonForInput, input).finally(() => {
+      announceSyntheticKeyInput(this.wc, { phase: 'end' })
+    })
   }
 
   insertText(text: string): Promise<void> {

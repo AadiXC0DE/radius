@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT,
+  BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS,
   BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS,
   createSyntheticInputGate,
   isBrowserHarnessSyntheticInputEvent,
@@ -44,6 +45,8 @@ test('event validator accepts the announcer payload and rejects junk', () => {
   assert.equal(isBrowserHarnessSyntheticInputEvent({ targetWebContentsId: '12', kind: 'key', holdMs: 1_000 }), false)
   assert.equal(isBrowserHarnessSyntheticInputEvent({ targetWebContentsId: 12, kind: 'mouse', holdMs: 1_000 }), false)
   assert.equal(isBrowserHarnessSyntheticInputEvent({ targetWebContentsId: 12, kind: 'key', holdMs: 0 }), false)
+  assert.equal(isBrowserHarnessSyntheticInputEvent({ targetWebContentsId: 12, kind: 'key', phase: 'end', holdMs: 1_000 }), true)
+  assert.equal(isBrowserHarnessSyntheticInputEvent({ targetWebContentsId: 12, kind: 'key', phase: 'later', holdMs: 1_000 }), false)
   assert.equal(isBrowserHarnessSyntheticInputEvent(null), false)
 })
 
@@ -58,7 +61,7 @@ test('announcer broadcasts the exact dispatch target to every live host window',
     { id: 42, isDestroyed: () => false },
     { targets: () => targets },
   )
-  assert.deepEqual(event, { targetWebContentsId: 42, kind: 'key', holdMs: BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS })
+  assert.deepEqual(event, { targetWebContentsId: 42, kind: 'key', phase: 'start', holdMs: BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS })
   assert.equal(sent.length, 2, 'destroyed hosts are skipped')
   for (const entry of sent) {
     assert.equal(entry.channel, BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT)
@@ -82,4 +85,35 @@ test('announcer survives a host whose send throws mid-teardown', () => {
     { targets: () => [{ isDestroyed: () => false, send: () => { throw new Error('Render frame was disposed') } }] },
   )
   assert.ok(event)
+})
+
+test('a slow dispatch keeps the target muted until the renderer acknowledges it, then only for the grace', () => {
+  const gate = createSyntheticInputGate()
+  // Start: muted up to the cap while the CDP key is in flight.
+  gate.mark(5, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS, 0)
+  assert.equal(gate.isActive(5, 3_000), true, 'a renderer that takes 3 s to ack the key is still covered (the old fixed 1 s hold was not)')
+  // End: acknowledged at t=3000 → grace, not the whole cap.
+  gate.settle(5, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS, 3_000)
+  assert.equal(gate.isActive(5, 3_900), true, 'grace covers the forwarded keybinding still in flight')
+  assert.equal(gate.isActive(5, 4_100), false, 'the mute ends at ack + grace, not at the cap')
+  // Settle never extends: a shorter live window stays as it was.
+  gate.mark(6, 500, 0)
+  gate.settle(6, 1_000, 100)
+  assert.equal(gate.isActive(6, 600), false)
+  // Settle on an unknown target is a no-op (expired 5 and 6 were pruned by isActive); malformed grace is ignored.
+  gate.settle(7, 1_000, 0)
+  assert.equal(gate.size(), 0)
+  gate.mark(8, 1_000, 0)
+  gate.settle(8, 0, 500)
+  assert.equal(gate.isActive(8, 900), true)
+})
+
+test('announcer sends an end-phase event with the grace hold', () => {
+  const sent: unknown[] = []
+  const event = announceSyntheticKeyInput(
+    { id: 9, isDestroyed: () => false },
+    { phase: 'end', targets: () => [{ isDestroyed: () => false, send: (_channel: string, payload: unknown) => { sent.push(payload) } }] },
+  )
+  assert.deepEqual(event, { targetWebContentsId: 9, kind: 'key', phase: 'end', holdMs: BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS })
+  assert.deepEqual(sent, [event])
 })

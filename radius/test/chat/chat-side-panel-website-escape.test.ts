@@ -78,6 +78,9 @@ test('content viewport drops page-forwarded shortcuts while the harness is injec
 test('every CDP key dispatch path announces its target first', () => {
   const pageSession = readFileSync(join(root, 'src/main/features/browser-harness/page-session/browser-page-session.ts'), 'utf8')
   assert.match(pageSession, /announceSyntheticKeyInput\(this\.wc\)\s*\n\s*return dispatchKeypress\(/)
+  // …and settles the mute once the renderer has acknowledged the key.
+  assert.match(pageSession, /return dispatchKeypress\([^\n]*\)\.finally\(\(\) => \{\s*\n\s*announceSyntheticKeyInput\(this\.wc, \{ phase: 'end' \}\)/)
   const figma = readFileSync(join(root, 'src/main/features/browser-harness/operations/figma-copy-svg.ts'), 'utf8')
   assert.match(figma, /announceSyntheticKeyInput\(page\.wc\)\s*\n\s*await page\.cdp\.sendJson\('Input\.dispatchKeyEvent'/)
+  assert.match(figma, /type: 'keyUp'[^\n]*\n\s*announceSyntheticKeyInput\(page\.wc, \{ phase: 'end' \}\)/)
 })

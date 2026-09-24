@@ -15,15 +15,34 @@
  */
 export const BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT = 'browser-shell:browser-harness-synthetic-input'
 
-/** How long a single announced key dispatch keeps website-keybinding forwarding muted for its target. */
+/**
+ * Grace kept after a key dispatch has round-tripped through the renderer: the
+ * page's forwarded keybinding event may still be in flight to the host.
+ */
 export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS = 1_000
 
+/**
+ * Cap on the mute while a dispatch is still in flight. The hold is announced
+ * before the CDP dispatch and settled to the grace once the dispatch has been
+ * acknowledged, so a slow renderer (busy VM, heavy page) cannot outlive a fixed
+ * window and let the agent's Escape reach Radius shortcuts. The cap bounds the
+ * mute if the settle never arrives (target destroyed mid-dispatch).
+ */
+export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS = 10_000
+
 export type BrowserHarnessSyntheticInputKind = 'key'
+
+export type BrowserHarnessSyntheticInputPhase = 'start' | 'end'
 
 export interface BrowserHarnessSyntheticInputEvent {
   /** Main-process WebContents id of the page receiving the injected input (same namespace as renderer handle ids). */
   targetWebContentsId: number
   kind: BrowserHarnessSyntheticInputKind
+  /**
+   * `start` (default): the dispatch is about to happen — mute for `holdMs`.
+   * `end`: the dispatch was acknowledged — shorten the mute to `holdMs` of grace.
+   */
+  phase?: BrowserHarnessSyntheticInputPhase
   /** Suppression window, in ms, measured from receipt. */
   holdMs: number
 }
@@ -31,6 +50,11 @@ export interface BrowserHarnessSyntheticInputEvent {
 export interface SyntheticInputGate {
   /** Record that `targetWebContentsId` is receiving synthetic input until `now + holdMs`. */
   mark(targetWebContentsId: number, holdMs: number, now?: number): void
+  /**
+   * The dispatch finished: keep the target muted for `graceMs` more, but no
+   * longer than that (a live burst re-marks and extends again).
+   */
+  settle(targetWebContentsId: number, graceMs: number, now?: number): void
   /** True while a mark for this target is still within its hold window. */
   isActive(targetWebContentsId: number, now?: number): boolean
   /** Drop a target's mark (tab destroyed). */
@@ -46,6 +70,7 @@ export function isBrowserHarnessSyntheticInputEvent(value: unknown): value is Br
     Number.isInteger(event.targetWebContentsId) &&
     event.targetWebContentsId > 0 &&
     event.kind === 'key' &&
+    (event.phase === undefined || event.phase === 'start' || event.phase === 'end') &&
     typeof event.holdMs === 'number' &&
     Number.isFinite(event.holdMs) &&
     event.holdMs > 0
@@ -73,6 +98,13 @@ export function createSyntheticInputGate(): SyntheticInputGate {
       const until = now + holdMs
       const existing = untilByTarget.get(targetWebContentsId) ?? 0
       untilByTarget.set(targetWebContentsId, Math.max(existing, until))
+    },
+    settle(targetWebContentsId, graceMs, now = Date.now()) {
+      if (!Number.isInteger(targetWebContentsId) || targetWebContentsId <= 0) return
+      if (!Number.isFinite(graceMs) || graceMs <= 0) return
+      const existing = untilByTarget.get(targetWebContentsId)
+      if (existing === undefined) return
+      untilByTarget.set(targetWebContentsId, Math.min(existing, now + graceMs))
     },
     isActive(targetWebContentsId, now = Date.now()) {
       const until = untilByTarget.get(targetWebContentsId)
