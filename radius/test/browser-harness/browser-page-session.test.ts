@@ -777,7 +777,8 @@ test('a locator wait after page JS navigates binds to the new document, not the 
   fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'child-frame' })
   await new Promise((resolve) => setTimeout(resolve, 60))
   assert.ok(contextIds.filter((id) => id === 44).length === 0, 'no retry ran before the main document was ready')
-  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'main-frame' })
+  // Electron delivers top-level messages with an empty-string session id.
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'main-frame' }, '')
   const result = await pending
   assert.equal((result as { ok?: boolean }).ok, true)
   assert.equal(contextIds.at(-1), 44, 'the successful call ran in the real new document, not the transient one')

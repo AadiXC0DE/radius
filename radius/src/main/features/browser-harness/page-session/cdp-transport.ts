@@ -274,8 +274,9 @@ export class CdpTransport {
     // Lifecycle state describes the main document. Events from out-of-process
     // iframes arrive on child sessions, and same-process iframes tag
     // Page.lifecycleEvent with their own frameId; neither may release a waiter
-    // that is holding for the new main document.
-    if (sessionId !== undefined) return
+    // that is holding for the new main document. Electron reports the
+    // top-level session as an empty string, not undefined, so test truthiness.
+    if (sessionId) return
 
     if (method === 'Page.domContentEventFired') {
       this.markLifecycleEvent('domcontentloaded')
