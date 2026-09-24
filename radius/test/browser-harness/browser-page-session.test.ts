@@ -789,14 +789,21 @@ test('a locator wait after page JS navigates binds to the new document, not the 
   assert.ok(staleForTransient >= 1)
 })
 
-test('a same-process iframe starting to load does not clear main-document readiness', async () => {
+test('a same-process iframe starting to load does not clear main-document readiness, even while the main frame id is being re-resolved', async () => {
   const { fakeDebugger, session } = makeSession()
   await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
   fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'load', frameId: 'main-frame' }, '')
+  // Mid-navigation the current main frame id is null and only the remembered
+  // one is known; an iframe's frameStartedLoading arriving then must still be
+  // recognised as foreign.
+  const transport = (session as unknown as { transport: { invalidateMainFrameId: () => void } }).transport
+  transport.invalidateMainFrameId()
   const worldsBefore = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
   fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'child-frame' }, '')
+  assert.equal((session as unknown as { transport: { hasLifecycleState: (s: string) => boolean } }).transport.hasLifecycleState('load'), true, 'readiness survived the iframe load')
   await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
   assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length, worldsBefore, 'the isolated world survived the iframe load')
-  const waited = session.waitForLoadState('load', 200, 50)
-  await waited
+  // The main frame itself starting to load, by contrast, does reset readiness.
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' }, '')
+  assert.equal((session as unknown as { transport: { hasLifecycleState: (s: string) => boolean } }).transport.hasLifecycleState('load'), false)
 })
