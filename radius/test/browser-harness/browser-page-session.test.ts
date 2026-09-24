@@ -767,14 +767,18 @@ test('a locator wait after page JS navigates binds to the new document, not the 
   await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
   assert.deepEqual(contextIds, [42], 'the warm-up ran in the first document')
   await session.evaluatePageFunction(() => { (globalThis as { location?: { href: string } }).location!.href = '/nav2' }, [], { world: 'main', readonly: false })
-  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' })
+  // Electron delivers top-level messages with an empty-string session id.
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' }, '')
+  fakeDebugger.emit('message', {}, 'Runtime.executionContextsCleared', {}, '')
 
   const pending = session.performLocatorAction({ kind: 'css', value: '#target' }, 'click')
   await new Promise((resolve) => setTimeout(resolve, 20))
   // An OOPIF's DOMContentLoaded (child session) and a same-process iframe's
   // lifecycle event must not release the wait for the main document.
   fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded' }, 'child-session')
-  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'child-frame' })
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'child-frame' }, '')
+  // A same-process iframe starting to load mid-navigation must not reset the main document's state.
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'child-frame' }, '')
   await new Promise((resolve) => setTimeout(resolve, 60))
   assert.ok(contextIds.filter((id) => id === 44).length === 0, 'no retry ran before the main document was ready')
   // Electron delivers top-level messages with an empty-string session id.
@@ -783,4 +787,16 @@ test('a locator wait after page JS navigates binds to the new document, not the 
   assert.equal((result as { ok?: boolean }).ok, true)
   assert.equal(contextIds.at(-1), 44, 'the successful call ran in the real new document, not the transient one')
   assert.ok(staleForTransient >= 1)
+})
+
+test('a same-process iframe starting to load does not clear main-document readiness', async () => {
+  const { fakeDebugger, session } = makeSession()
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'load', frameId: 'main-frame' }, '')
+  const worldsBefore = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'child-frame' }, '')
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length, worldsBefore, 'the isolated world survived the iframe load')
+  const waited = session.waitForLoadState('load', 200, 50)
+  await waited
 })

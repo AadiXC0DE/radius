@@ -257,11 +257,15 @@ export class CdpTransport {
         : typeof frame.id === 'string'
           ? frame.id
           : null
-      // Electron reports the top-level session as an empty string.
+      // Electron reports the top-level session as an empty string. While the
+      // main frame id is being re-resolved mid-navigation, fall back to the
+      // remembered one so a same-process iframe's frameStartedLoading is not
+      // mistaken for a main-frame navigation (which would clear readiness).
+      const knownMainFrameId = this.mainFrameId ?? this.rememberedMainFrameId
       const isMainFrame = !sessionId && (
         method === 'Page.frameStartedLoading'
-          ? (this.mainFrameId === null || frameId === this.mainFrameId)
-          : (!frame.parentId || (this.mainFrameId !== null && frameId === this.mainFrameId))
+          ? (knownMainFrameId === null || frameId === knownMainFrameId)
+          : (!frame.parentId || (knownMainFrameId !== null && frameId === knownMainFrameId))
       )
       if (isMainFrame) this.resetPageContext()
       return
