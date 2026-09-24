@@ -227,7 +227,6 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/settings/updated',
   'thread/started',
   'thread/status/changed',
-  'thread/tokenUsage/updated',
   'thread/unarchived',
   'thread/updated',
   'thread/reverted',
@@ -241,6 +240,10 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
 
 function stringField(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 function recordField(value: unknown): Record<string, unknown> | undefined {
@@ -1008,6 +1011,33 @@ export class CodexCanonicalEventNormalizer {
       const error = recordField(turn?.error)
       const messageText = stringField(error?.message)
       return messageText ? [this.turnError(raw, messageText)] : []
+    }
+
+    // thread/tokenUsage/updated -> context.updated. `last` is the most recent
+    // provider call: its total (prompt incl. cached + output) is what currently
+    // occupies the context window, so it is `usedTokens`; `total` is the thread's
+    // cumulative usage and is deliberately not reported as occupancy. Cached
+    // tokens cover both cache reads and cache writes, per the shared contract.
+    if (method === 'thread/tokenUsage/updated') {
+      const usage = recordField(params.tokenUsage)
+      if (!usage) return []
+      const last = recordField(usage.last)
+      const cacheRead = finiteNumber(last?.cachedInputTokens)
+      const cacheWrite = finiteNumber(last?.cacheWriteInputTokens)
+      const cached = cacheRead === undefined && cacheWrite === undefined ? undefined : (cacheRead ?? 0) + (cacheWrite ?? 0)
+      return [{
+        kind: 'context.updated',
+        status: 'completed',
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        payload: {
+          ...(finiteNumber(last?.totalTokens) !== undefined ? { usedTokens: finiteNumber(last?.totalTokens) } : {}),
+          ...(finiteNumber(usage.modelContextWindow) !== undefined ? { maxTokens: finiteNumber(usage.modelContextWindow) } : {}),
+          ...(finiteNumber(last?.inputTokens) !== undefined ? { inputTokens: finiteNumber(last?.inputTokens) } : {}),
+          ...(finiteNumber(last?.outputTokens) !== undefined ? { outputTokens: finiteNumber(last?.outputTokens) } : {}),
+          ...(cached !== undefined ? { cachedTokens: cached } : {}),
+        },
+        raw,
+      }]
     }
 
     if (method === 'turn/completed' || method === 'turn/failed') {
