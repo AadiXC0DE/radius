@@ -55,6 +55,13 @@ function serializeEvaluationArgs(args: unknown[], context: string): string {
  * and recovering from stale execution contexts. It piggybacks on a
  * `CdpTransport` for raw protocol access.
  */
+// A navigation the harness did not start destroys the cached isolated world.
+// Retry a bounded number of times, each after the new document has (or has
+// had a chance to) reach DOMContentLoaded, so the retry binds to the real
+// document rather than the transient initial one.
+const STALE_CONTEXT_RETRIES = 4
+const STALE_CONTEXT_SETTLE_MS = 1500
+
 export class HelperWorld {
   private helperRegistered = false
   private mainWorldContextId: number | null = null
@@ -269,14 +276,33 @@ export class HelperWorld {
         ? `(${sourceText})(...${serializedArgs})`
         : sourceText
     if (world !== 'isolated') return this.evaluate(expression, { world })
-    try {
-      return await this.evaluate(expression, { world: 'isolated' })
-    } catch (error) {
-      if (!isStaleContextError(error)) throw error
-      this.transport.invalidateMainFrameId()
-      this.mainWorldContextId = null
-      return this.evaluate(expression, { world: 'isolated' })
+    return this.evaluateIsolatedAcrossNavigation(expression)
+  }
+
+  /**
+   * Isolated-world evaluation that survives a navigation the harness did not
+   * initiate (page JS setting `location`, meta refresh, a form submit). A
+   * destroyed context is not an error to surface: the document moved on. Wait
+   * for the new document to reach DOMContentLoaded (bounded) so the retry does
+   * not bind to the transient initial document, rebuild the isolated world,
+   * and try again — a few times, not once.
+   */
+  private async evaluateIsolatedAcrossNavigation(expression: string): Promise<unknown> {
+    let lastError: unknown
+    for (let attempt = 0; attempt < STALE_CONTEXT_RETRIES; attempt += 1) {
+      try {
+        return await this.evaluate(expression, { world: 'isolated' })
+      } catch (error) {
+        if (!isStaleContextError(error)) throw error
+        lastError = error
+        this.transport.invalidateMainFrameId()
+        this.mainWorldContextId = null
+        if (attempt + 1 < STALE_CONTEXT_RETRIES) {
+          await this.transport.waitForLifecycleOrDelay('domcontentloaded', STALE_CONTEXT_SETTLE_MS)
+        }
+      }
     }
+    throw lastError
   }
 
   /**
@@ -293,14 +319,7 @@ export class HelperWorld {
         return await helper[${JSON.stringify(method)}](...${serializedArgs});
       })()
     `
-    try {
-      return await this.evaluate(expression, { world: 'isolated' })
-    } catch (error) {
-      if (!isStaleContextError(error)) throw error
-      this.transport.invalidateMainFrameId()
-      this.mainWorldContextId = null
-      return this.evaluate(expression, { world: 'isolated' })
-    }
+    return this.evaluateIsolatedAcrossNavigation(expression)
   }
 }
 

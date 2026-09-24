@@ -699,3 +699,111 @@ test('BrowserPageSession reads the viewport via Page.getLayoutMetrics when cssVi
     0,
   )
 })
+
+test('isolated-world evaluation retries after a navigation the harness did not start destroys the context', async () => {
+  const { fakeDebugger, session } = makeSession()
+  // Warm the isolated world so the next call uses the cached context.
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  const worldsBefore = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+
+  // Page JS navigates (location.href = …): the cached context dies under the
+  // next helper call. Fail the first two attempts, then let the third succeed
+  // once DOMContentLoaded has fired for the new document.
+  let evaluateFailures = 0
+  const originalSend = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Runtime.evaluate' && String(params.expression || '').includes('helper["performLocatorAction"]') && evaluateFailures < 2) {
+      evaluateFailures += 1
+      throw new Error('Execution context was destroyed.')
+    }
+    return originalSend(method, params, sessionId)
+  }
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' })
+  const pending = session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  // The retry waits for the new document before rebinding; deliver it.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded' })
+  const result = await pending
+  assert.equal((result as { ok?: boolean }).ok, true)
+  assert.equal(evaluateFailures, 2, 'two stale contexts were tolerated, not one')
+  const worldsAfter = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+  assert.ok(worldsAfter >= worldsBefore + 1, 'the isolated world was rebuilt for the new document')
+})
+
+test('a non-context error during isolated-world evaluation is not retried', async () => {
+  const { fakeDebugger, session } = makeSession()
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  let calls = 0
+  const originalSend = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Runtime.evaluate' && String(params.expression || '').includes('helper["performLocatorAction"]')) {
+      calls += 1
+      throw new Error('Some unrelated CDP failure')
+    }
+    return originalSend(method, params, sessionId)
+  }
+  await assert.rejects(() => session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click'), /unrelated CDP failure/)
+  assert.equal(calls, 1)
+})
+
+test('a locator wait after page JS navigates binds to the new document, not the transient one, and ignores iframe lifecycle', async () => {
+  const { fakeDebugger, session } = makeSession()
+  // Distinct isolated-world ids per document: 42 (old), 43 (transient initial
+  // document of the new navigation), 44 (the real new document).
+  let worlds = 0
+  let staleForTransient = 0
+  const contextIds: number[] = []
+  const originalSend = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Page.createIsolatedWorld') { worlds += 1; return { executionContextId: 41 + worlds } }
+    if (method === 'Runtime.evaluate' && String(params.expression || '').includes('helper["performLocatorAction"]')) {
+      contextIds.push(Number(params.contextId))
+      if (params.contextId === 43) { staleForTransient += 1; throw new Error('Cannot find context with specified id') }
+    }
+    return originalSend(method, params, sessionId)
+  }
+  // Warm world 42, then page JS sets location.href (main-world evaluate, no
+  // navigation bookkeeping by the harness), and the frame starts loading.
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  assert.deepEqual(contextIds, [42], 'the warm-up ran in the first document')
+  await session.evaluatePageFunction(() => { (globalThis as { location?: { href: string } }).location!.href = '/nav2' }, [], { world: 'main', readonly: false })
+  // Electron delivers top-level messages with an empty-string session id.
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' }, '')
+  fakeDebugger.emit('message', {}, 'Runtime.executionContextsCleared', {}, '')
+
+  const pending = session.performLocatorAction({ kind: 'css', value: '#target' }, 'click')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  // An OOPIF's DOMContentLoaded (child session) and a same-process iframe's
+  // lifecycle event must not release the wait for the main document.
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded' }, 'child-session')
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'child-frame' }, '')
+  // A same-process iframe starting to load mid-navigation must not reset the main document's state.
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'child-frame' }, '')
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.ok(contextIds.filter((id) => id === 44).length === 0, 'no retry ran before the main document was ready')
+  // Electron delivers top-level messages with an empty-string session id.
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'DOMContentLoaded', frameId: 'main-frame' }, '')
+  const result = await pending
+  assert.equal((result as { ok?: boolean }).ok, true)
+  assert.equal(contextIds.at(-1), 44, 'the successful call ran in the real new document, not the transient one')
+  assert.ok(staleForTransient >= 1)
+})
+
+test('a same-process iframe starting to load does not clear main-document readiness, even while the main frame id is being re-resolved', async () => {
+  const { fakeDebugger, session } = makeSession()
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'load', frameId: 'main-frame' }, '')
+  // Mid-navigation the current main frame id is null and only the remembered
+  // one is known; an iframe's frameStartedLoading arriving then must still be
+  // recognised as foreign.
+  const transport = (session as unknown as { transport: { invalidateMainFrameId: () => void } }).transport
+  transport.invalidateMainFrameId()
+  const worldsBefore = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'child-frame' }, '')
+  assert.equal((session as unknown as { transport: { hasLifecycleState: (s: string) => boolean } }).transport.hasLifecycleState('load'), true, 'readiness survived the iframe load')
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length, worldsBefore, 'the isolated world survived the iframe load')
+  // The main frame itself starting to load, by contrast, does reset readiness.
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' }, '')
+  assert.equal((session as unknown as { transport: { hasLifecycleState: (s: string) => boolean } }).transport.hasLifecycleState('load'), false)
+})
