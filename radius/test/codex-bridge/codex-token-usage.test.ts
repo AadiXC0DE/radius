@@ -12,7 +12,7 @@ test('thread/tokenUsage/updated becomes a context.updated event with per-call an
       turnId: 'u1',
       tokenUsage: {
         modelContextWindow: 272_000,
-        last: { inputTokens: 12_345, cachedInputTokens: 10_000, outputTokens: 678, reasoningOutputTokens: 400, totalTokens: 13_023 },
+        last: { inputTokens: 12_345, cachedInputTokens: 10_000, cacheWriteInputTokens: 500, outputTokens: 678, reasoningOutputTokens: 400, totalTokens: 13_023 },
         total: { inputTokens: 90_000, cachedInputTokens: 70_000, outputTokens: 4_000, reasoningOutputTokens: 2_000, totalTokens: 94_000 },
       },
     },
@@ -20,12 +20,14 @@ test('thread/tokenUsage/updated becomes a context.updated event with per-call an
   assert.equal(events.length, 1)
   assert.equal(events[0].kind, 'context.updated')
   assert.equal(events[0].status, 'completed')
+  // usedTokens is the last call's total (current window occupancy), never the
+  // thread's cumulative total; cachedTokens counts cache reads and writes.
   assert.deepEqual(events[0].payload, {
-    usedTokens: 94_000,
+    usedTokens: 13_023,
     maxTokens: 272_000,
     inputTokens: 12_345,
     outputTokens: 678,
-    cachedTokens: 10_000,
+    cachedTokens: 10_500,
   })
 })
 
@@ -34,7 +36,7 @@ test('a token usage notification without a usage body or with a null window is t
   assert.deepEqual(normalizer.normalize({ method: 'thread/tokenUsage/updated', params: { threadId: 't1' } }), [])
   const events = normalizer.normalize({
     method: 'thread/tokenUsage/updated',
-    params: { tokenUsage: { modelContextWindow: null, last: { inputTokens: 5, outputTokens: 1 }, total: { totalTokens: 6 } } },
+    params: { tokenUsage: { modelContextWindow: null, last: { inputTokens: 5, outputTokens: 1, totalTokens: 6 }, total: { totalTokens: 600 } } },
   })
   assert.deepEqual(events[0].payload, { usedTokens: 6, inputTokens: 5, outputTokens: 1 })
 })

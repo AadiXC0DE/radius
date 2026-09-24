@@ -582,15 +582,19 @@ export class CodexAgentAdapter extends BaseAgentAdapter {
       const usage = (params as { tokenUsage?: { modelContextWindow?: number | null; last?: Record<string, unknown>; total?: Record<string, unknown> } }).tokenUsage
       if (!usage) return null
       const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+      // The last call's total is the current window occupancy; the thread total
+      // is cumulative and must not be reported as usedTokens. Cached = reads + writes.
+      const cacheRead = num(usage.last?.cachedInputTokens)
+      const cacheWrite = num(usage.last?.cacheWriteInputTokens)
       const contextEvent: AgentContextEvent = {
         type: 'context',
         subtype: 'updated',
         runId,
-        usedTokens: num(usage.total?.totalTokens),
+        usedTokens: num(usage.last?.totalTokens),
         maxTokens: num(usage.modelContextWindow),
         inputTokens: num(usage.last?.inputTokens),
         outputTokens: num(usage.last?.outputTokens),
-        cachedTokens: num(usage.last?.cachedInputTokens),
+        cachedTokens: cacheRead === undefined && cacheWrite === undefined ? undefined : (cacheRead ?? 0) + (cacheWrite ?? 0),
         contextSource: 'provider',
         raw: evt,
       }

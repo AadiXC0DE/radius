@@ -155,7 +155,7 @@ describe('CodexAgentAdapter', () => {
         threadId: 't1',
         tokenUsage: {
           modelContextWindow: 272000,
-          last: { inputTokens: 1200, cachedInputTokens: 1000, outputTokens: 80, reasoningOutputTokens: 30, totalTokens: 1280 },
+          last: { inputTokens: 1200, cachedInputTokens: 1000, cacheWriteInputTokens: 100, outputTokens: 80, reasoningOutputTokens: 30, totalTokens: 1280 },
           total: { inputTokens: 9000, cachedInputTokens: 7000, outputTokens: 400, reasoningOutputTokens: 200, totalTokens: 9400 },
         },
       },
@@ -165,11 +165,11 @@ describe('CodexAgentAdapter', () => {
       type: 'context',
       subtype: 'updated',
       runId: 'run-1',
-      usedTokens: 9400,
+      usedTokens: 1280,
       maxTokens: 272000,
       inputTokens: 1200,
       outputTokens: 80,
-      cachedTokens: 1000,
+      cachedTokens: 1100,
     })
     expect(codexAdapter.normalizeEvent({ __adapter: 'codex', method: 'thread/tokenUsage/updated', params: { threadId: 't1' }, inspector_run_id: 'run-1' })).toBeNull()
   })
