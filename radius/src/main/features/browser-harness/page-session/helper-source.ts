@@ -1175,9 +1175,14 @@ const browserPageHelperFactory = () => {
       if (isVisualClickLayer(current)) return current
       if (hasPointerCursor(current)) {
         // `cursor: pointer` is inherited: climb to the outermost contiguous
-        // pointer element, which is the control, not a decorative child.
+        // pointer element, which is the control, not a decorative child — but
+        // never past a real control (a <button> inside a pointer-styled card
+        // is the target, not the card).
         let root: Element = current
-        for (let up = 0; up < 5 && root.parentElement && hasPointerCursor(root.parentElement); up += 1) root = root.parentElement
+        for (let up = 0; up < 5 && root.parentElement && hasPointerCursor(root.parentElement); up += 1) {
+          if (typeof root.matches === 'function' && root.matches(CLICKABLE_SELECTOR)) break
+          root = root.parentElement
+        }
         return root
       }
       current = current.parentElement

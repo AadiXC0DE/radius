@@ -382,3 +382,9 @@ test('an inherited pointer cursor climbs to the outermost pointer ancestor', () 
     assert.equal(clickable?.id, 'card')
   })
 })
+
+test('the pointer climb stops at a real control inside a pointer-styled card', () => {
+  withHitTargets('<div id="card" style="cursor: pointer"><button id="cta" style="cursor: pointer"><span id="glyph" style="cursor: pointer">→</span></button></div>', (api, doc) => {
+    assert.equal(api.clickableElementFor(doc.getElementById('glyph')!)?.id, 'cta')
+  })
+})
