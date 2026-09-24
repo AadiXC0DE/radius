@@ -19,6 +19,8 @@ import {
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+
+import { logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { execFile } from 'node:child_process'
@@ -365,13 +367,28 @@ async function verifyDarwinSignature(install: ResolvedAgentRuntimeInstall, execu
 }
 
 async function installedRuntimeIsValid(install: ResolvedAgentRuntimeInstall): Promise<boolean> {
+  const startedAt = Date.now()
+  const timing: Record<string, number | boolean> = {}
+  let valid = false
   try {
     if (!await markerMatches(install)) return false
+    timing.markerMs = Date.now() - startedAt
     await validatePinnedRuntimeFiles(install, install.installDirectory)
+    timing.pinnedHashMs = Date.now() - startedAt - Number(timing.markerMs)
     await verifyDarwinSignature(install, install.executablePath)
+    timing.codesignMs = Date.now() - startedAt - Number(timing.markerMs) - Number(timing.pinnedHashMs)
+    valid = true
     return true
   } catch {
     return false
+  } finally {
+    logFirstTurnTiming('agent-runtime', 'installed-runtime-validated', {
+      agentId: install.agentId,
+      valid,
+      totalMs: Date.now() - startedAt,
+      pinnedFiles: Object.keys(install.download.fileIntegrities).length,
+      ...timing,
+    })
   }
 }
 

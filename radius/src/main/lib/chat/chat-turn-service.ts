@@ -108,6 +108,7 @@ import {
   getRuntimeManagedAgentExtensionForProvider,
   getRuntimeManagedAgentSecretValuesForTurn,
 } from '@main/lib/agent-runtime/extensions/service.ts'
+import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { ensureAgentRuntimeReadyForProvider } from '@main/lib/agent-runtime/runtime-provisioner.ts'
 import type { AgentHarnessTranscriptCapabilities } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
@@ -1601,14 +1602,21 @@ export class ChatTurnService {
       modelId: active.modelId,
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
+    const mark = firstTurnPhaseTimer('chat-turn-service', {
+      requestId: active.requestId,
+      provider: extension.provider,
+    })
     await ensureAgentRuntimeReadyForProvider(extension.provider)
+    mark('runtime-ready')
     const secretValues = await getRuntimeManagedAgentSecretValuesForTurn(
       extension.provider,
       request.context.runtime.credentialSource,
     )
+    mark('secrets-resolved')
     // External-process harnesses (codex, cursor) execute browser tools over the RPC
     // server; the in-process browser-harness service is unreachable from the worker.
     const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
+    mark('rpc-started')
     let radiusProductSkills: RadiusProductSkillRuntimeContext | undefined
     if (extension.rawAdapter === 'codex' || extension.rawAdapter === 'claude-code') {
       try {
@@ -1621,6 +1629,7 @@ export class ChatTurnService {
         })
       }
     }
+    mark('dispatching-turn-start', { skillPaths: radiusProductSkills?.skillPaths.length ?? 0 })
     await extension.turn.start({
       requestId: request.requestId,
       chatId: request.sessionId,

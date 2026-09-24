@@ -1,3 +1,4 @@
+import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -365,6 +366,7 @@ export class ExternalAgentHarnessProcessManager {
     if (now < this.restartAfter) {
       await new Promise((resolve) => setTimeout(resolve, this.restartAfter - now))
     }
+    const mark = firstTurnPhaseTimer('external-harness', { extensionId: this.descriptor.manifest.id })
     const platform = platformActivation(this.descriptor)
     const rawCommand = platform.command ?? activation.command
     let runtime: NodeRuntimeCommand | undefined
@@ -386,6 +388,7 @@ export class ExternalAgentHarnessProcessManager {
       }
     }
     const command = resolveExternalProcessCommand(this.descriptor, activation, runtime, hostEnv)
+    mark('command-resolved')
     debugHarnessRuntime('external-harness:spawn', {
       extensionId: this.descriptor.manifest.id,
       provider: this.descriptor.manifest.runtime.provider,
@@ -403,6 +406,7 @@ export class ExternalAgentHarnessProcessManager {
     })
     this.child = child
     this.stdoutBuffer = ''
+    mark('spawned', { childPid: child.pid ?? null })
 
     child.stdout.on('data', (chunk) => {
       this.handleStdout(chunk.toString('utf8'))
@@ -443,6 +447,7 @@ export class ExternalAgentHarnessProcessManager {
           version: '1',
         },
       })
+      mark('initialized')
     } finally {
       clearTimeout(timeout)
     }
