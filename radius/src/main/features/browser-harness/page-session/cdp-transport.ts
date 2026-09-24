@@ -257,7 +257,8 @@ export class CdpTransport {
         : typeof frame.id === 'string'
           ? frame.id
           : null
-      const isMainFrame = sessionId === undefined && (
+      // Electron reports the top-level session as an empty string.
+      const isMainFrame = !sessionId && (
         method === 'Page.frameStartedLoading'
           ? (this.mainFrameId === null || frameId === this.mainFrameId)
           : (!frame.parentId || (this.mainFrameId !== null && frameId === this.mainFrameId))
@@ -267,7 +268,7 @@ export class CdpTransport {
     }
 
     if (method === 'Runtime.executionContextDestroyed' || method === 'Runtime.executionContextsCleared') {
-      if (sessionId === undefined) this.hooks.onMainExecutionContextDestroyed?.()
+      if (!sessionId) this.hooks.onMainExecutionContextDestroyed?.()
       return
     }
 
