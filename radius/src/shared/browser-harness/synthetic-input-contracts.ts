@@ -25,10 +25,12 @@ export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MS = 1_000
  * Cap on the mute while a dispatch is still in flight. The hold is announced
  * before the CDP dispatch and settled to the grace once the dispatch has been
  * acknowledged, so a slow renderer (busy VM, heavy page) cannot outlive a fixed
- * window and let the agent's Escape reach Radius shortcuts. The cap bounds the
- * mute if the settle never arrives (target destroyed mid-dispatch).
+ * window and let the agent's Escape reach Radius shortcuts. A dispatch that is
+ * never acknowledged is settled by the dispatcher at this cap, so the in-flight
+ * count cannot stay raised and genuine user shortcuts on the tab are muted for
+ * at most this long.
  */
-export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS = 10_000
+export const BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS = 5_000
 
 export type BrowserHarnessSyntheticInputKind = 'key'
 
