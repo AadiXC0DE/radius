@@ -2543,6 +2543,14 @@ function applyClientHintHeaderExperimentIfRequested(): void {
     if (profile.partition) sessions.set(profile.partition, session.fromPartition(profile.partition))
   }
   for (const browserSession of sessions.values()) {
+    // Chrome expands the UI locale into "en-US,en;q=0.9" for Accept-Language and
+    // navigator.languages; Electron sends the bare locale ("en-US"), a
+    // single-entry language list being another Electron tell.
+    if (process.env.RADIUS_EXPERIMENT_ACCEPT_LANGUAGE !== '0') {
+      const locale = app.getLocale() || 'en-US'
+      const base = locale.split('-')[0]
+      browserSession.setUserAgent(browserSession.getUserAgent(), base && base !== locale ? `${locale},${base};q=0.9` : locale)
+    }
     browserSession.webRequest.onBeforeSendHeaders((details, callback) => {
       const headers = { ...details.requestHeaders }
       const has = (name: string) => Object.keys(headers).some((key) => key.toLowerCase() === name)
