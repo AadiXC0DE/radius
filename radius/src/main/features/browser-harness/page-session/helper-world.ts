@@ -229,17 +229,12 @@ export class HelperWorld {
     args: unknown[],
   ): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
-    const expression = `
-      (async () => {
-        const root = globalThis;
-        const helper = root.${RADIUS_HELPER_KEY} || (root.${RADIUS_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})());
-        return await helper[${JSON.stringify(method)}](...${serializedArgs});
-      })()
-    `
     const key = `${sessionId}:${frameId}`
     try {
       const contextId = await this.ensureFrameContext(sessionId, frameId)
-      return await this.evaluateInContext(expression, contextId, sessionId)
+      const result = await this.evaluateInContext(helperCallExpression(method, serializedArgs, false), contextId, sessionId)
+      if (!isHelperMissingSentinel(result)) return result
+      return await this.evaluateInContext(helperCallExpression(method, serializedArgs, true), contextId, sessionId)
     } catch (error) {
       if (!isStaleContextError(error)) throw error
       this.frameContexts.delete(key)
@@ -312,15 +307,41 @@ export class HelperWorld {
    */
   async callHelper(method: string, args: unknown[]): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
-    const expression = `
+    const result = await this.evaluateIsolatedAcrossNavigation(helperCallExpression(method, serializedArgs, false))
+    if (!isHelperMissingSentinel(result)) return result
+    return this.evaluateIsolatedAcrossNavigation(helperCallExpression(method, serializedArgs, true))
+  }
+}
+
+const HELPER_MISSING_SENTINEL_KEY = '__radiusHelperMissing__'
+
+/**
+ * The helper is installed once per document (addScriptToEvaluateOnNewDocument
+ * plus the isolated-world install hook) and then lives on the world's global.
+ * Every call used to embed the whole ~106 KB factory source "just in case",
+ * which crossed CDP and was parsed by V8 on each of the dozens of helper calls
+ * a single locator action makes. Call the installed helper first with a short
+ * expression; only when the world reports it missing (a document the install
+ * hook did not reach) send the factory and install it.
+ */
+function helperCallExpression(method: string, serializedArgs: string, install: boolean): string {
+  const resolveHelper = install
+    ? `root.${RADIUS_HELPER_KEY} || (root.${RADIUS_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})())`
+    : `root.${RADIUS_HELPER_KEY}`
+  return `
       (async () => {
         const root = globalThis;
-        const helper = root.${RADIUS_HELPER_KEY} || (root.${RADIUS_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})());
+        const helper = ${resolveHelper};
+        if (!helper) return { ${HELPER_MISSING_SENTINEL_KEY}: true };
         return await helper[${JSON.stringify(method)}](...${serializedArgs});
       })()
     `
-    return this.evaluateIsolatedAcrossNavigation(expression)
-  }
+}
+
+function isHelperMissingSentinel(value: unknown): boolean {
+  return typeof value === 'object'
+    && value !== null
+    && (value as Record<string, unknown>)[HELPER_MISSING_SENTINEL_KEY] === true
 }
 
 export type { LifecycleState } from './cdp-transport.ts'
