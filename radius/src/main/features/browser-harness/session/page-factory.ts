@@ -52,6 +52,11 @@ function parsePositiveInteger(value: unknown): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
+/** The browser tab id a WebContents carries on the fork (property or getBrowserIdentity()), else null. */
+export function browserTabIdentityOf(candidate: WebContents): number | null {
+  return candidateBrowserTabId(candidate)
+}
+
 function candidateBrowserTabId(candidate: WebContents): number | null {
   const typed = candidate as ForkIdentityCarrier
   if (typeof typed.browserTabId === 'number' && Number.isSafeInteger(typed.browserTabId) && typed.browserTabId > 0) {
@@ -104,16 +109,53 @@ function urlsMatch(left: string, right: string): boolean {
   return left === right || normalizeUrlForMatch(left) === normalizeUrlForMatch(right)
 }
 
+// eTLD+1 without a public-suffix list: the last two labels, or three when the
+// second-level label is a generic registry label under a two-letter ccTLD
+// (example.co.uk). Good enough for "same site" corroboration; the fork
+// identity check above is what actually prevents binding a wrong tab.
+const SECOND_LEVEL_REGISTRY_LABELS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'or', 'ne', 'go'])
+
+export function registrableSite(rawUrl: string): string {
+  let hostname = ''
+  try {
+    hostname = new URL(rawUrl).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+  if (!hostname || /^[\d.]+$/.test(hostname) || hostname.includes(':')) return hostname
+  const labels = hostname.split('.').filter(Boolean)
+  if (labels.length <= 2) return labels.join('.')
+  const [tld, second] = [labels[labels.length - 1], labels[labels.length - 2]]
+  const keep = tld.length === 2 && SECOND_LEVEL_REGISTRY_LABELS.has(second) ? 3 : 2
+  return labels.slice(-keep).join('.')
+}
+
+/**
+ * Does the live page corroborate the URL the chat context named for the tab?
+ * Exact/normalized match, the initial empty document of a tab that has not
+ * committed yet, or any page on the same registrable site (redirects).
+ */
+export function urlCorroborates(liveUrl: string, expectedUrl: string): boolean {
+  if (urlsMatch(liveUrl, expectedUrl)) return true
+  if (!liveUrl || liveUrl === 'about:blank') return true
+  const liveSite = registrableSite(liveUrl)
+  const expectedSite = registrableSite(expectedUrl)
+  return Boolean(liveSite) && liveSite === expectedSite
+}
+
 function corroboratesSnapshot(
   candidate: WebContents,
   browserTabId: number | null,
   expectedUrl: string,
 ): boolean {
   const candidateTabId = candidateBrowserTabId(candidate)
-  if (browserTabId !== null && candidateTabId !== null && candidateTabId !== browserTabId) {
-    return false
+  if (browserTabId !== null && candidateTabId !== null) {
+    // The fork identity is authoritative: it names this exact tab whether or
+    // not the page has navigated since the snapshot (redirects, in-site
+    // navigation while the claim was in flight).
+    return candidateTabId === browserTabId
   }
-  return !expectedUrl || urlsMatch(safeUrl(candidate), expectedUrl)
+  return !expectedUrl || urlCorroborates(safeUrl(candidate), expectedUrl)
 }
 
 

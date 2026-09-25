@@ -151,6 +151,8 @@ function createSessionDeps(): AgentBrowserSessionDeps {
 
     findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id),
 
+    candidates: getAllTrackedWebContents,
+
     async describeClaimableTabs(context) {
       const live = await agentTabsController.list(context)
       if (!live.ok || !Array.isArray(live.tabs)) return null
