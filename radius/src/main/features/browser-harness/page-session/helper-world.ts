@@ -230,16 +230,18 @@ export class HelperWorld {
   ): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
     const key = `${sessionId}:${frameId}`
-    try {
+    const callInFrame = async (): Promise<unknown> => {
       const contextId = await this.ensureFrameContext(sessionId, frameId)
       const result = await this.evaluateInContext(helperCallExpression(method, serializedArgs, false), contextId, sessionId)
       if (!isHelperMissingSentinel(result)) return result
       return await this.evaluateInContext(helperCallExpression(method, serializedArgs, true), contextId, sessionId)
+    }
+    try {
+      return await callInFrame()
     } catch (error) {
       if (!isStaleContextError(error)) throw error
       this.frameContexts.delete(key)
-      const contextId = await this.ensureFrameContext(sessionId, frameId)
-      return await this.evaluateInContext(expression, contextId, sessionId)
+      return await callInFrame()
     }
   }
 
