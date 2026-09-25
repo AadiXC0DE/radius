@@ -2527,6 +2527,36 @@ function applyHarnessContentBlockingIfRequested(): void {
   console.info('[agent-harness] content blocking enabled for this profile (ads + trackers)')
 }
 
+// EXPERIMENT (Sep 25 2026): Chrome sends the low-entropy UA client hints on every
+// request; Electron does not (ElectronBrowserContext::GetClientHintsControllerDelegate
+// returns nullptr), which leaves a "Chrome UA without Sec-CH-UA" fingerprint that
+// AWS WAF / Cloudflare challenged on fresh profiles. Inject headers consistent with
+// navigator.userAgentData so the effect can be measured before the fork fix lands.
+function applyClientHintHeaderExperimentIfRequested(): void {
+  if (process.env.RADIUS_EXPERIMENT_UA_CH_HEADERS !== '1') return
+  const major = (process.versions.chrome ?? '').split('.')[0] || '152'
+  const brands = `"Chromium";v="${major}", "Not?A_Brand";v="24", "Google Chrome";v="${major}"`
+  const platform = process.platform === 'darwin' ? '"macOS"' : process.platform === 'win32' ? '"Windows"' : '"Linux"'
+  const sessions = new Map<string, Electron.Session>()
+  sessions.set('default', session.defaultSession)
+  for (const profile of profileRegistry.listProfiles()) {
+    if (profile.partition) sessions.set(profile.partition, session.fromPartition(profile.partition))
+  }
+  for (const browserSession of sessions.values()) {
+    browserSession.webRequest.onBeforeSendHeaders((details, callback) => {
+      const headers = { ...details.requestHeaders }
+      const has = (name: string) => Object.keys(headers).some((key) => key.toLowerCase() === name)
+      if (/^https?:/.test(details.url)) {
+        if (!has('sec-ch-ua')) headers['sec-ch-ua'] = brands
+        if (!has('sec-ch-ua-mobile')) headers['sec-ch-ua-mobile'] = '?0'
+        if (!has('sec-ch-ua-platform')) headers['sec-ch-ua-platform'] = platform
+      }
+      callback({ requestHeaders: headers })
+    })
+  }
+  console.info('[experiment] UA client-hint headers injected on', sessions.size, 'sessions')
+}
+
 type NativeNuxStampImagePaths = Pick<
   NonNullable<NativeNuxWindowData['assets']>,
   | 'stampId'
@@ -6076,6 +6106,7 @@ app.whenReady().then(async () => {
   }
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   applyHarnessContentBlockingIfRequested()
+  applyClientHintHeaderExperimentIfRequested()
   startupDebug('main:profiles-and-internal-pages-prep', {
     hasStoredProfilesBeforeBootstrap,
     profileCount: profileRegistry.listProfiles().length,
