@@ -2517,6 +2517,16 @@ function applyNativeNuxContentBlockingChoice(enabled: boolean): void {
   reloadActiveTabsForNativeNuxContentBlockingChoice()
 }
 
+// Eval workers run fresh profiles that never went through onboarding, so the
+// fork's ad/tracker blocker is off and every ad request competes with the
+// agent for the page and the machine. The harness runner opts each worker in;
+// the flag is only honoured in harness mode so a normal session is unaffected.
+function applyHarnessContentBlockingIfRequested(): void {
+  if (process.env.INSPECTOR_AGENT_HARNESS !== '1' || process.env.INSPECTOR_HARNESS_CONTENT_BLOCKING !== '1') return
+  applyNativeNuxContentBlockingChoice(true)
+  console.info('[agent-harness] content blocking enabled for this profile (ads + trackers)')
+}
+
 type NativeNuxStampImagePaths = Pick<
   NonNullable<NativeNuxWindowData['assets']>,
   | 'stampId'
@@ -6065,6 +6075,7 @@ app.whenReady().then(async () => {
     return
   }
   enableChromeInternalPagesForAllProfiles(profileRegistry)
+  applyHarnessContentBlockingIfRequested()
   startupDebug('main:profiles-and-internal-pages-prep', {
     hasStoredProfilesBeforeBootstrap,
     profileCount: profileRegistry.listProfiles().length,
