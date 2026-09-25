@@ -55,13 +55,14 @@ export function parseHarnessDiagnosticLine(line: string): HarnessDiagnostic | nu
  * Messages come from codex_core / codex_api (see the binary's tracing strings);
  * matching is by substring so a version bump that reorders fields still hits.
  */
-const CODEX_STREAM_HEALTH_PATTERNS: Array<{ category: string; level: HarnessDiagnosticLevel; test: RegExp }> = [
+// Matched against the message tail (after the tracing span chain), so the
+// ids and numbers inside span fields never trigger a category.
+const CODEX_STREAM_HEALTH_PATTERNS: Array<{ category: string; level: HarnessDiagnosticLevel; test: RegExp; targets?: RegExp }> = [
   { category: 'stream.idle-timeout', level: 'warning', test: /idle timeout waiting for SSE/i },
   { category: 'stream.disconnected', level: 'warning', test: /stream disconnected|response stream dropped|stream closed before response\.completed|sse stream (ended|terminated)|empty sse stream/i },
   { category: 'stream.retry', level: 'warning', test: /retrying sampling request|retrying request|reconnecting/i },
-  { category: 'provider.error', level: 'error', test: /\b(429|500|502|503|504)\b|rate limit|Too Many Requests|unauthorized|Missing environment variable/i },
-  { category: 'stream.request-started', level: 'debug', test: /codex_core::client: new$/ },
-  { category: 'stream.response-completed', level: 'debug', test: /response\.completed|responses\.stream_request.*close/i },
+  { category: 'provider.error', level: 'error', test: /status (429|5\d\d)|HTTP (429|5\d\d)|rate.?limit|Too Many Requests|Missing environment variable/i, targets: /codex_core::client|codex_api|codex_core::session/ },
+  { category: 'stream.request-started', level: 'debug', test: /^codex_core::client: new$/ },
 ]
 
 /** Tracing span lifecycle noise (`enter`/`exit`/`new`/`close time.busy=…`). */
@@ -69,13 +70,40 @@ export function isCodexTracingSpanNoise(line: string): boolean {
   return /: (enter|exit|new)\s*$/.test(line) || /close time\.busy=/.test(line) || /app_server\.request\{/.test(line) || /remote_control/.test(line)
 }
 
+/** `<ts> LEVEL span{..}:span{..}: target: message` → { level, tail: 'target: message' }. */
+export function splitCodexLogLine(line: string): { level: string | null; tail: string } {
+  const levelMatch = /^\S*\s*(TRACE|DEBUG|INFO|WARN|ERROR)\s+(.*)$/s.exec(line.trim())
+  if (!levelMatch) return { level: null, tail: line.trim() }
+  let tail = levelMatch[2]
+  // Drop the span chain: everything up to the last "}: " that closes a span.
+  const lastSpanEnd = tail.lastIndexOf('}: ')
+  if (lastSpanEnd !== -1 && tail.slice(0, lastSpanEnd).includes('{')) tail = tail.slice(lastSpanEnd + 3)
+  return { level: levelMatch[1], tail }
+}
+
+/** `SSE event: {"type":"response.output_text.delta",…}` → the event type. */
+export function codexSseEventType(tail: string): string | null {
+  const match = /^codex_api::sse::responses: SSE event: \{"type":"([a-z_.]+)"/.exec(tail)
+  return match ? match[1] : null
+}
+
 export function classifyCodexAppServerLogLine(line: string): Omit<HarnessDiagnostic, 'source'> | null {
+  const { level, tail } = splitCodexLogLine(line)
+  const sseType = codexSseEventType(tail)
+  if (sseType) {
+    // One compact breadcrumb per stream event: the type only. The full JSON
+    // still reaches the process log through the stderr forwarder.
+    return { category: `sse.${sseType}`, level: 'debug', message: `SSE ${sseType}` }
+  }
+  if (isCodexTracingSpanNoise(line) && !/: new$/.test(tail)) return null
   for (const pattern of CODEX_STREAM_HEALTH_PATTERNS) {
-    if (pattern.test.test(line)) {
-      return { category: pattern.category, level: pattern.level, message: line.slice(0, 600) }
+    if (pattern.targets && !pattern.targets.test(tail)) continue
+    if (pattern.test.test(tail)) {
+      return { category: pattern.category, level: pattern.level, message: tail.slice(0, 600) }
     }
   }
-  const level = /\sERROR\s/.test(line) ? 'error' : /\sWARN\s/.test(line) ? 'warning' : null
-  if (level && !isCodexTracingSpanNoise(line)) return { category: `log.${level}`, level, message: line.slice(0, 600) }
+  if ((level === 'ERROR' || level === 'WARN') && !/^codex_core_plugins::/.test(tail)) {
+    return { category: `log.${level.toLowerCase()}`, level: level === 'ERROR' ? 'error' : 'warning', message: tail.slice(0, 600) }
+  }
   return null
 }

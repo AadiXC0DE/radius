@@ -58,9 +58,18 @@ test('a turn that ends while stalled reports ended-stalled with the end kind', (
 test('codex app-server stream-health lines classify into diagnostics and span noise is dropped', () => {
   assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31.386Z  WARN codex_core::client: idle timeout waiting for SSE')?.category, 'stream.idle-timeout')
   assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  INFO codex_core::client: stream disconnected - retrying sampling request (1/5)')?.category, 'stream.disconnected')
-  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  INFO session_loop{…}: codex_core::client: new')?.category, 'stream.request-started')
+  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  INFO session_loop{thread_id=01a0}:turn{turn.id=500 model=gpt-5.6-sol}: codex_core::client: new')?.category, 'stream.request-started')
   assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  INFO codex_core::tasks: enter'), null)
-  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  WARN codex_core_plugins::manifest: ignoring interface.defaultPrompt[0]')?.category, 'log.warning')
+  // Numbers inside span fields (turn ids, "500" tokens) must not read as provider errors.
+  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  INFO session_loop{thread_id=01a0}:turn{turn.id=01a0-500 model=gpt}: codex_core::stream_events_utils: ToolCall: exec 429'), null)
+  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  WARN codex_core::client: request failed with status 429 Too Many Requests')?.category, 'provider.error')
+  // The plugin-marketplace 401 warning is unrelated to the model provider.
+  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  WARN codex_core_plugins::manager: failed to warm featured plugin ids cache error=… failed with status 401 Unauthorized'), null)
+  assert.equal(classifyCodexAppServerLogLine('2026-09-25T00:52:31Z  WARN codex_core::session: startup auth prewarm failed: Missing environment variable: `AZURE_OPENAI_API_KEY`.')?.category, 'provider.error')
+  const sse = classifyCodexAppServerLogLine('2026-09-25T01:26:45.902018Z TRACE codex_api::sse::responses: SSE event: {"type":"response.output_text.delta","delta":"OK"}')
+  assert.equal(sse?.category, 'sse.response.output_text.delta')
+  assert.equal(sse?.level, 'debug')
+  assert.equal(sse?.message, 'SSE response.output_text.delta')
   assert.equal(isCodexTracingSpanNoise('2026-09-25T00:52:31Z  INFO codex_core::tasks: exit'), true)
   assert.equal(isCodexTracingSpanNoise('2026-09-25T00:52:31Z  INFO codex_core::handlers: close time.busy=2.52ms time.idle=301s'), true)
   assert.equal(isCodexTracingSpanNoise('2026-09-25T00:52:31Z  INFO codex_core::stream_events_utils: ToolCall: exec …'), false)

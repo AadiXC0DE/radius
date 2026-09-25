@@ -819,7 +819,10 @@ function codexAppServerEnvWithDiagnostics(env: NodeJS.ProcessEnv): NodeJS.Proces
   // codex_api at debug exposes the SSE event spans (codex.sse_event) so a
   // silent turn can be told apart from a stalled stream; codex_core::client
   // at debug logs request start/retry decisions.
-  return { ...env, RUST_LOG: process.env.RADIUS_CODEX_APP_SERVER_RUST_LOG ?? 'codex_core=info,codex_core::client=debug,codex_app_server=info,codex_api=debug' }
+  // codex_api::sse at trace logs every provider SSE event with its JSON
+  // (`SSE event: {"type":…}`): the only place the raw model output and the
+  // exact moment a stream went quiet are visible.
+  return { ...env, RUST_LOG: process.env.RADIUS_CODEX_APP_SERVER_RUST_LOG ?? 'codex_core=info,codex_core::client=debug,codex_app_server=info,codex_api::sse=trace' }
 }
 
 export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
@@ -905,7 +908,11 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       if (diagnostic) emitHarnessDiagnostic({ source: 'codex-app-server', requestId, ...diagnostic })
       // Tracing span lifecycle lines (enter/exit/new/close) are ~90% of the
       // volume and carry nothing; keep the messages.
-      if (!isCodexTracingSpanNoise(line)) logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, 600) })
+      if (!isCodexTracingSpanNoise(line)) {
+        // SSE event JSON carries the model's raw output items; keep more of it.
+        const limit = line.includes('SSE event: ') ? 6000 : 600
+        logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, limit) })
+      }
     })
     client.on('notification', (message) => {
       const method = message.method ?? ''

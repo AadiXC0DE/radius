@@ -422,7 +422,8 @@ export class ExternalAgentHarnessProcessManager {
       for (const line of text.split('\n')) {
         const diagnostic = parseHarnessDiagnosticLine(line)
         if (!diagnostic) { plain.push(line); continue }
-        console.info(`[agent-harness:${this.descriptor.manifest.id}] diagnostic`, diagnostic.category, redactHarnessLogText(diagnostic.message))
+        // Debug-level diagnostics (one per SSE event) are breadcrumbs only.
+        if (diagnostic.level !== 'debug') console.info(`[agent-harness:${this.descriptor.manifest.id}] diagnostic`, diagnostic.category, redactHarnessLogText(diagnostic.message))
         // Dynamic import: the Sentry runtime pulls in electron, which the
         // node-side tests of this manager do not provide (same pattern as the
         // process-health adapter below).
