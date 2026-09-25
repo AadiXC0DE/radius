@@ -132,8 +132,12 @@ export class BrowserPageSession {
     }
   }
 
-  async observe(maxTextChars = 4_000, axMaxChars = 16_000): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars]))
+  async observe(
+    maxTextChars = 4_000,
+    axMaxChars = 16_000,
+    options: { preserveAxBaseline?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars, options]))
   }
 
   /** Accessibility-tree snapshot with `[ref=eN]` handles; `root` scopes to one ref. */

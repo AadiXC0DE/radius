@@ -2061,7 +2061,10 @@ const browserPageHelperFactory = () => {
     for (const i of addedIdx) pushWithContext(current, i, '+')
     return { text: out.join('\n'), added: addedIdx.length, removed: removedIdx.length }
   }
-  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' } = {}) => {
+  // `updateBaseline: false` renders the tree without making it the reference
+  // for the next diff: observations taken on behalf of someone other than the
+  // agent (eval evidence captures) must not move the agent's baseline.
+  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; updateBaseline?: boolean } = {}) => {
     const maxChars = Math.max(500, Math.min(Number(options.maxChars) || 16_000, 60_000))
     const mode = options.mode === 'diff' || options.mode === 'auto' ? options.mode : 'full'
     const rootNode = options.root !== undefined && options.root !== null && options.root !== '' ? axNodeForRef(options.root) : null
@@ -2196,7 +2199,7 @@ const browserPageHelperFactory = () => {
     }
     if (start) visit(start, 0)
     const previous = axLastLines.get(diffKey)
-    axLastLines.set(diffKey, lines)
+    if (options.updateBaseline !== false) axLastLines.set(diffKey, lines)
     if (mode !== 'full' && previous) {
       const diff = axDiff(previous, lines)
       if (diff && diff.added === 0 && diff.removed === 0) {
@@ -2240,7 +2243,7 @@ const browserPageHelperFactory = () => {
     }
     return { text, truncated, nodeCount, refCount: refs.size, lineCount: lines.length, maxChars, mode: 'full' as const, changed: null }
   }
-  const observe = (maxTextChars = 4_000, axMaxChars = 16_000) => {
+  const observe = (maxTextChars = 4_000, axMaxChars = 16_000, observeOptions: { preserveAxBaseline?: boolean } = {}) => {
     const textLimit = Math.max(0, Math.min(Number(maxTextChars) || 4_000, 20_000))
     const controls = collectVisible(INTERACTIVE_SELECTOR, 160, controlFromNode)
     const links = controls.filter((control) => control.role === 'link' || control.tag === 'a').slice(0, 80).map((control) => ({
@@ -2323,7 +2326,7 @@ const browserPageHelperFactory = () => {
       title: document.title,
       viewport: viewport(),
       text: clean(document.body?.innerText || '', textLimit),
-      ax: axSnapshot({ maxChars: axMaxChars }),
+      ax: axSnapshot({ maxChars: axMaxChars, updateBaseline: observeOptions && observeOptions.preserveAxBaseline ? false : true }),
       activeElement: active,
       focusedElement: active,
       headings,

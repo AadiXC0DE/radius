@@ -22,6 +22,8 @@ export type BrowserHarnessScreenshotInput = {
 export type BrowserHarnessObserveInput = {
   screenshot: boolean
   visibleDom: boolean
+  /** `axBaseline: 'preserve'` — this observation is not the agent's; leave its diff baseline alone. */
+  preserveAxBaseline: boolean
   maxChars: number
   screenshotInput: Partial<BrowserHarnessScreenshotInput>
 }
@@ -253,9 +255,11 @@ export function parseBrowserObserveInput(input: unknown): BrowserHarnessObserveI
     ? false
     : true
   const visibleDom = candidate.visibleDom === true || candidate.includeVisibleDom === true
+  const preserveAxBaseline = candidate.axBaseline === 'preserve' || candidate.preserveAxBaseline === true
   return {
     screenshot,
     visibleDom,
+    preserveAxBaseline,
     maxChars: maxChars === null
       ? BROWSER_VISIBLE_DOM_TEXT_LIMIT
       : Math.max(0, Math.min(maxChars, 20_000)),
