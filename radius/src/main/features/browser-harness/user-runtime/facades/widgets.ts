@@ -66,7 +66,10 @@ function normalize(value: unknown): string {
 
 function matchesText(haystack: string, needle: string | RegExp, exact = false): boolean {
   const hay = normalize(haystack)
-  if (needle instanceof RegExp) return needle.test(hay)
+  // `instanceof RegExp` is false for a RegExp created in the browser_run vm
+  // realm (`choose: /Las Vegas/`), which used to fall through to the string path
+  // and compare against "/las vegas/": no option ever matched.
+  if (isRegExpLike(needle)) return needle.test(hay)
   const want = normalize(needle)
   if (!want) return false
   return exact ? hay.toLowerCase() === want.toLowerCase() : hay.toLowerCase().includes(want.toLowerCase())

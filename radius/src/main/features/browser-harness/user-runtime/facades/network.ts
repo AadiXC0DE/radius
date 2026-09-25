@@ -7,6 +7,7 @@ import {
   disableAndClearNetworkCapture,
   installAndConfigureNetworkCapture,
 } from './network-page-hook.ts'
+import { isRegExpLike } from '../locators/descriptors.ts'
 
 export type NetworkFacadeOptions = {
   wc: WebContents
@@ -25,7 +26,7 @@ function normalizePatterns(urlPattern: unknown): string[] {
   if (urlPattern == null) return []
   const list = Array.isArray(urlPattern) ? urlPattern : [urlPattern]
   return list
-    .map((value) => (value instanceof RegExp ? value.source : String(value)))
+    .map((value) => (isRegExpLike(value) ? value.source : String(value)))
     .filter((value) => value.length > 0)
 }
 

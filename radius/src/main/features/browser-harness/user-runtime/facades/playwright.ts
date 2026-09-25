@@ -33,6 +33,7 @@ import {
 } from '../locators/descriptors.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
+import { isRegExpLike } from '../locators/descriptors.ts'
 
 export type PlaywrightFacadeOptions = {
   wc: WebContents
@@ -274,7 +275,7 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
       await withTimeout((async () => {
         while (true) {
           const url = wc.getURL()
-          if (pattern instanceof RegExp ? pattern.test(url) : urlMatchesPattern(url, String(pattern))) return
+          if (isRegExpLike(pattern) ? pattern.test(url) : urlMatchesPattern(url, String(pattern))) return
           await sleep(100)
         }
       })(), timeoutMs, 'tab.playwright.waitForURL')

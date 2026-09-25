@@ -325,3 +325,19 @@ test('widget setters reject unusable targets with a message that lists the accep
   const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
   await assert.rejects(() => setDate(42, '2026-03-15'), /expects a locator, a CSS selector string, a RegExp or name .* \{ role, name \}/)
 })
+
+test('setCombobox matches the chosen option with a RegExp created in another realm (browser_run vm)', async () => {
+  const vm = await import('node:vm')
+  const foreignRegExp = vm.runInNewContext('/Las Vegas/') as RegExp
+  assert.equal(foreignRegExp instanceof RegExp, false, 'precondition: cross-realm RegExp fails instanceof')
+  const field = makeInput('')
+  const chosen: string[] = []
+  const options = [makeOption('Las Vegas (LAS)', () => { chosen.push('Las Vegas (LAS)'); field.state.value = 'Las Vegas (LAS)' }), makeOption('Los Angeles (LAX)', () => { chosen.push('LAX') })]
+  const optionsLocator = { all: async () => options, first: () => options[0] }
+  const { facade } = facadeWith({ locator: () => field, getByRole: (role: string) => (role === 'option' ? optionsLocator : field), getByText: () => field })
+  const setCombobox = facade.setCombobox as (target: unknown, text: string, options?: Record<string, unknown>) => Promise<Record<string, unknown>>
+  const result = await setCombobox(field, 'Las', { choose: foreignRegExp })
+  assert.deepEqual(chosen, ['Las Vegas (LAS)'])
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, 'Las Vegas (LAS)')
+})
