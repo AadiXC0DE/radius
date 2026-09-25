@@ -1,4 +1,5 @@
 import { firstTurnPhaseTimer, logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
+import { classifyCodexAppServerLogLine, emitHarnessDiagnostic, isCodexTracingSpanNoise } from '@main/lib/agent-runtime/harness-diagnostics.ts'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, resolve } from 'node:path'
 
@@ -815,7 +816,10 @@ async function ensureCodexThread(args: {
 function codexAppServerEnvWithDiagnostics(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const wanted = process.env.INSPECTOR_AGENT_HARNESS === '1' || process.env.RADIUS_CODEX_APP_SERVER_LOG === '1'
   if (!wanted || env.RUST_LOG) return env
-  return { ...env, RUST_LOG: 'codex_core=info,codex_app_server=info,codex_api=info' }
+  // codex_api at debug exposes the SSE event spans (codex.sse_event) so a
+  // silent turn can be told apart from a stalled stream; codex_core::client
+  // at debug logs request start/retry decisions.
+  return { ...env, RUST_LOG: process.env.RADIUS_CODEX_APP_SERVER_RUST_LOG ?? 'codex_core=info,codex_core::client=debug,codex_app_server=info,codex_api=debug' }
 }
 
 export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
@@ -897,7 +901,11 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
   const done = new Promise<void>((resolve) => {
     client.on('stderr', (line) => {
-      logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, 600) })
+      const diagnostic = classifyCodexAppServerLogLine(line)
+      if (diagnostic) emitHarnessDiagnostic({ source: 'codex-app-server', requestId, ...diagnostic })
+      // Tracing span lifecycle lines (enter/exit/new/close) are ~90% of the
+      // volume and carry nothing; keep the messages.
+      if (!isCodexTracingSpanNoise(line)) logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, 600) })
     })
     client.on('notification', (message) => {
       const method = message.method ?? ''

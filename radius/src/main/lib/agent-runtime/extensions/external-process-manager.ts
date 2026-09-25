@@ -1,4 +1,5 @@
 import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
+import { parseHarnessDiagnosticLine } from '@main/lib/agent-runtime/harness-diagnostics.ts'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -413,7 +414,32 @@ export class ExternalAgentHarnessProcessManager {
     })
     child.stderr.on('data', (chunk) => {
       const text = chunk.toString('utf8').trim()
-      if (text) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(text))
+      if (!text) return
+      // Structured diagnostics (provider stream health, bridge phases) become
+      // Sentry breadcrumbs so a stalled-turn event carries them; everything
+      // else is logged as before.
+      const plain: string[] = []
+      for (const line of text.split('\n')) {
+        const diagnostic = parseHarnessDiagnosticLine(line)
+        if (!diagnostic) { plain.push(line); continue }
+        console.info(`[agent-harness:${this.descriptor.manifest.id}] diagnostic`, diagnostic.category, redactHarnessLogText(diagnostic.message))
+        // Dynamic import: the Sentry runtime pulls in electron, which the
+        // node-side tests of this manager do not provide (same pattern as the
+        // process-health adapter below).
+        void import('@main/lib/observability/sentry-runtime')
+          .then(({ withSentryMain }) => {
+            withSentryMain((Sentry) => {
+              Sentry.addBreadcrumb({
+                category: `agent-harness.${diagnostic.source}`,
+                level: diagnostic.level,
+                message: `${diagnostic.category}: ${redactHarnessLogText(diagnostic.message).slice(0, 300)}`,
+                data: { extensionId: this.descriptor.manifest.id, requestId: diagnostic.requestId, at: diagnostic.at, ...diagnostic.data },
+              })
+            })
+          })
+          .catch(() => {})
+      }
+      if (plain.length > 0) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(plain.join('\n')))
     })
     child.once('error', (error) => {
       this.handleTerminated(error instanceof Error ? error : new Error(String(error)))

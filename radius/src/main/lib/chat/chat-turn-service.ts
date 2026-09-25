@@ -119,6 +119,14 @@ import type {
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
+import {
+  checkTurnStall,
+  createTurnStallState,
+  noteTurnActivity,
+  type TurnStallContext,
+  type TurnStallState,
+} from '@main/lib/observability/agent-turn-stall-monitor'
+import { reportTurnStallToSentry } from '@main/lib/observability/agent-turn-stall-sentry'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -387,6 +395,8 @@ interface ActiveTurn {
   pendingPermissions: Map<string, PendingPermission>
   worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
+  /** Silence tracking: reports a turn with no events for the stall threshold to Sentry. */
+  stall: TurnStallState
 }
 
 interface PendingPermission {
@@ -394,6 +404,17 @@ interface PendingPermission {
   toolName?: string
   tool?: unknown
   request?: unknown
+}
+
+function turnStallContext(active: ActiveTurn): TurnStallContext {
+  return {
+    requestId: active.requestId,
+    turnId: active.turnId,
+    runId: active.runId,
+    conversationId: active.conversationId,
+    provider: active.source,
+    model: active.modelId,
+  }
 }
 
 function trackPendingPermissionEvent(active: ActiveTurn, event: CanonicalRadiusAgentEvent): void {
@@ -689,7 +710,9 @@ export class ChatTurnService {
       }),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
+        checkTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry)
       }, HEARTBEAT_INTERVAL_MS),
+      stall: createTurnStallState(),
     }
     active.heartbeat.unref()
 
@@ -804,7 +827,9 @@ export class ChatTurnService {
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
+        checkTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry)
       }, HEARTBEAT_INTERVAL_MS),
+      stall: createTurnStallState(),
     }
     active.heartbeat.unref()
 
@@ -2683,6 +2708,9 @@ export class ChatTurnService {
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
+    for (const event of events) {
+      noteTurnActivity(active.stall, event as { kind: string; seq?: number; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
+    }
     // File-back large inline image bytes ONCE here, at the single fan-out point,
     // so BOTH the journal and the live renderer stream carry small refs instead
     // of inline base64. Previously extraction ran only inside the journal insert
