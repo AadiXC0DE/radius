@@ -257,3 +257,71 @@ test('setCombobox refuses to click when options cannot be attributed to the fiel
   assert.notEqual(field.state.value, 'WRONG SIBLING', 'no sibling option should have been clicked')
   assert.match(String(result.error), /cannot be attributed|Multiple suggestion panels/)
 })
+
+// --- target forms (Mind2Web traces passed all of these; only locators/strings used to resolve) ---
+
+function recordingRoots(field: ReturnType<typeof makeInput>) {
+  const calls: Array<[string, unknown, unknown]> = []
+  const roots = {
+    locator: (selector: string) => { calls.push(['locator', selector, undefined]); return field },
+    getByRole: (role: string, options?: unknown) => { calls.push(['getByRole', role, options]); return field },
+    getByText: (text: unknown, options?: unknown) => { calls.push(['getByText', text, options]); return field },
+    getByLabel: (text: unknown, options?: unknown) => { calls.push(['getByLabel', text, options]); return field },
+    getByPlaceholder: (text: unknown, options?: unknown) => { calls.push(['getByPlaceholder', text, options]); return field },
+  }
+  return { roots, calls }
+}
+
+test('setDate accepts a { role, name } descriptor and resolves it through getByRole', async () => {
+  const field = makeInput('')
+  const { roots, calls } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  const result = await setDate({ role: 'textbox', name: 'Start date', exact: true }, '2026-03-15')
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls[0], ['getByRole', 'textbox', { name: 'Start date', exact: true }])
+})
+
+test('setDate accepts a RegExp naming the control and tries combobox, textbox, searchbox, label, placeholder roots', async () => {
+  const field = makeInput('')
+  const { roots, calls } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  const result = await setDate(/start date/i, '2026-03-15')
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls.map((c) => c[0]), ['getByRole', 'getByRole', 'getByRole', 'getByLabel', 'getByPlaceholder'])
+  assert.equal(String(calls[0][2] && (calls[0][2] as { name: RegExp }).name), String(/start date/i))
+})
+
+test('setDate accepts { label } and { placeholder } descriptors', async () => {
+  const field = makeInput('')
+  const { roots, calls } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  await setDate({ label: 'Check-in' }, '2026-03-15')
+  await setDate({ placeholder: 'MM/DD/YYYY' }, '2026-03-15')
+  assert.deepEqual(calls.map((c) => [c[0], c[1]]), [['getByLabel', 'Check-in'], ['getByPlaceholder', 'MM/DD/YYYY']])
+})
+
+test('setDate accepts a promise of a locator and a locator without evaluate()', async () => {
+  const field = makeInput('')
+  const { roots } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  const awaited = await setDate(Promise.resolve(field), '2026-03-15')
+  assert.equal(awaited.ok, true)
+  const { evaluate: _omit, ...withoutEvaluate } = field
+  void _omit
+  const thin = await setDate(withoutEvaluate, '2026-03-15')
+  // Without evaluate() the committed value cannot be re-read; the setter must
+  // still accept the locator instead of rejecting it as "not a locator".
+  assert.equal(typeof thin.ok, 'boolean')
+})
+
+test('widget setters reject unusable targets with a message that lists the accepted forms', async () => {
+  const field = makeInput('')
+  const { roots } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  await assert.rejects(() => setDate(42, '2026-03-15'), /expects a locator, a CSS selector string, a RegExp or name .* \{ role, name \}/)
+})

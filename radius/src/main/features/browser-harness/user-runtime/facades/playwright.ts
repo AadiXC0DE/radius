@@ -15,6 +15,7 @@ import {
 } from '../inputs.ts'
 import {
   sendClickToWebContents,
+  sendDoubleClickToWebContents,
   sendScrollToWebContents,
   showBrowserRunCursor,
   type BrowserRunCursorMove,
@@ -115,11 +116,59 @@ async function waitForEvaluableDocument(wc: WebContents): Promise<void> {
   }
 }
 
+type MouseButtonName = 'left' | 'right' | 'middle'
+
+function parseMouseButtonOption(input: unknown): MouseButtonName {
+  const button = input && typeof input === 'object' ? (input as { button?: unknown }).button : input
+  return button === 'right' || button === 'middle' ? button : 'left'
+}
+
 function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<string, unknown> {
   const { wc } = options
+  // Playwright's mouse is stateful: down/up act at the last moved-to point.
+  const pointer = { x: 0, y: 0 }
+  const pressOrRelease = async (type: 'mousePressed' | 'mouseReleased', input: unknown) => {
+    const button = parseMouseButtonOption(input)
+    const label = type === 'mousePressed' ? 'tab.playwright.mouse.down' : 'tab.playwright.mouse.up'
+    await withInputTimeout(
+      getBrowserPageSession(wc).dispatchMouseButton({ type, x: pointer.x, y: pointer.y, button, clickCount: 1 }),
+      BROWSER_RUN_INPUT_TIMEOUT_MS,
+      label,
+    )
+    await options.recordAction?.({
+      action: type === 'mousePressed' ? 'MOUSE_DOWN' : 'MOUSE_UP',
+      source: label,
+      ok: true,
+      target: `viewport (${Math.round(pointer.x)}, ${Math.round(pointer.y)})`,
+      x: pointer.x,
+      y: pointer.y,
+      button,
+    })
+    return { ok: true, action: type === 'mousePressed' ? 'down' : 'up', x: pointer.x, y: pointer.y, button }
+  }
   return {
+    down: (input?: unknown) => pressOrRelease('mousePressed', input),
+    up: (input?: unknown) => pressOrRelease('mouseReleased', input),
+    dblclick: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunClickInput(input, ...rest)
+      pointer.x = parsed.x
+      pointer.y = parsed.y
+      await withInputTimeout(sendDoubleClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.dblclick')
+      await options.recordAction?.({
+        action: 'DOUBLE_CLICK',
+        source: 'tab.playwright.mouse.dblclick',
+        ok: true,
+        target: `viewport (${Math.round(parsed.x)}, ${Math.round(parsed.y)})`,
+        x: parsed.x,
+        y: parsed.y,
+        button: parsed.button,
+      })
+      return { ok: true, action: 'dblclick', x: parsed.x, y: parsed.y, button: parsed.button }
+    },
     move: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunMoveInput(input, ...rest)
+      pointer.x = parsed.x
+      pointer.y = parsed.y
       await withInputTimeout((async () => {
         await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
         await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y })
@@ -136,6 +185,8 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
     },
     click: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunClickInput(input, ...rest)
+      pointer.x = parsed.x
+      pointer.y = parsed.y
       await withInputTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.click')
       await options.recordAction?.({
         action: 'CLICK',

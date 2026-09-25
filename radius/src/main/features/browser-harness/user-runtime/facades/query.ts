@@ -36,6 +36,25 @@ export function normalizeQueryInput(input: unknown, extra?: unknown): unknown {
   return input
 }
 
+/**
+ * `tab.query.findElements()` used to return `{ elements, total, text, … }` and
+ * models indexed it as the element array (`matches.slice(0, 20)`, `.filter`),
+ * which threw "x.slice is not a function" in both Mind2Web arms. Return the
+ * elements as a real array and carry the metadata (`total`, `showing`,
+ * `selector`, `text`, and `elements` for old code) as non-enumerable
+ * properties, so both `result.slice(...)` and `result.elements` work and the
+ * returned JSON is the element list.
+ */
+export function elementsResult(result: Record<string, unknown>): unknown[] {
+  const elements = Array.isArray(result.elements) ? [...result.elements] : []
+  for (const [key, value] of Object.entries(result)) {
+    if (key === 'elements') continue
+    Object.defineProperty(elements, key, { value, enumerable: false, writable: false, configurable: true })
+  }
+  Object.defineProperty(elements, 'elements', { value: elements, enumerable: false, writable: false, configurable: true })
+  return elements
+}
+
 export type BrowserRunQueryFacadeOptions = {
   wc: WebContents
   recordAction?: BrowserRunActionTraceRecorder
@@ -68,7 +87,7 @@ export function createBrowserRunQueryFacade(options: BrowserRunQueryFacadeOption
       const parsed = parseBrowserFindElementsInput(input)
       const result = await evaluateFindElementsInWebContents(options.wc, parsed)
       await recordQuery('findElements', parsed.selector)
-      return result
+      return elementsResult(result as unknown as Record<string, unknown>)
     },
   }
 }

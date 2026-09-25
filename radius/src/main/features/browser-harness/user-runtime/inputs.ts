@@ -265,14 +265,18 @@ export function parseBrowserRunScrollInput(input: unknown, ...rest: unknown[]): 
 }
 
 export function parseBrowserRunDomNodeInput(input: unknown, method: string): BrowserRunDomNodeInput {
+  // `tab.dom_cua.click("css:#save")` — a bare node id string — is what models
+  // write; accept it alongside { node_id } / { nodeId }.
   const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const nodeId = typeof candidate.node_id === 'string'
-    ? candidate.node_id
-    : typeof candidate.nodeId === 'string'
-      ? candidate.nodeId
-      : ''
+  const nodeId = typeof input === 'string'
+    ? input
+    : typeof candidate.node_id === 'string'
+      ? candidate.node_id
+      : typeof candidate.nodeId === 'string'
+        ? candidate.nodeId
+        : ''
   if (!nodeId.trim()) {
-    throw new Error(`${method} expects a node_id from tab.dom_cua.get_visible_dom().`)
+    throw new Error(`${method} expects a node_id from tab.dom_cua.get_visible_dom() (a string such as "css:#save", or { node_id }).`)
   }
   return { nodeId: nodeId.trim() }
 }

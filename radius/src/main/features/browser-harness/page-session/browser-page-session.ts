@@ -15,7 +15,9 @@ import {
   dispatchDrag,
   dispatchKeypress,
   dispatchMouseClick,
+  dispatchMouseButton,
   dispatchMouseMove,
+  type MouseButtonEventInput,
   dispatchWheel,
   insertText,
 } from './input-dispatch.ts'
@@ -325,6 +327,10 @@ export class BrowserPageSession {
 
   dispatchMouseMove(point: BrowserPagePoint, modifiers?: BrowserPageInputModifiers): Promise<void> {
     return dispatchMouseMove(this.sendJsonForInput, point, modifiers)
+  }
+
+  dispatchMouseButton(input: MouseButtonEventInput): Promise<void> {
+    return dispatchMouseButton(this.sendJsonForInput, input)
   }
 
   dispatchDrag(input: BrowserPageDragInput): Promise<void> {

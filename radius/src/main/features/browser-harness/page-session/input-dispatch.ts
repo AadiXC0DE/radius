@@ -101,6 +101,25 @@ export async function dispatchDoubleClick(sendJson: SendJson, input: BrowserPage
   })
 }
 
+export type MouseButtonEventInput = BrowserPagePoint & {
+  type: 'mousePressed' | 'mouseReleased'
+  button?: BrowserPageMouseButton
+  clickCount?: number
+  modifiers?: BrowserPageInputModifiers
+}
+
+/** One half of a click, for drags the agent drives itself (mouse.down / mouse.up). */
+export async function dispatchMouseButton(sendJson: SendJson, input: MouseButtonEventInput): Promise<void> {
+  await sendJson('Input.dispatchMouseEvent', {
+    type: input.type,
+    x: input.x,
+    y: input.y,
+    button: mouseButtonForCdp(input.button),
+    clickCount: Math.max(1, Number(input.clickCount) || 1),
+    modifiers: modifierMask(input.modifiers),
+  })
+}
+
 export async function dispatchMouseMove(
   sendJson: SendJson,
   point: BrowserPagePoint,
