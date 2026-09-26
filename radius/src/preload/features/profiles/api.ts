@@ -63,8 +63,8 @@ export const profilesApi: BrowserShellProfilesApi = {
   setProfileColor(input) {
     return ipcRenderer.invoke(PROFILE_SET_COLOR_CHANNEL, input)
   },
-  showProfileSwitcherMenu(screenX, screenY) {
-    return ipcRenderer.invoke(PROFILE_SHOW_SWITCHER_MENU_CHANNEL, { screenX, screenY })
+  showProfileSwitcherMenu(request) {
+    return ipcRenderer.invoke(PROFILE_SHOW_SWITCHER_MENU_CHANNEL, request)
   },
   onProfilesUpdated(callback) {
     const handler = () => {

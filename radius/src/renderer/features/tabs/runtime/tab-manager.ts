@@ -34,43 +34,28 @@ import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
 } from '../lib/benchmark-diagnostics.ts'
+import {
+  BROWSER_PASSWORD_SAVE_REQUEST_EVENT,
+  type BrowserPasswordSavePromptRequest,
+  type PasswordSaveDecision,
+} from '../../passwords/password-save-prompt-request'
+import { radiusContentWebPreferences } from './content-web-preferences'
+
+export {
+  RADIUS_CONTENT_PANE_BACKGROUND_DARK,
+  RADIUS_CONTENT_PANE_BACKGROUND_LIGHT,
+  RADIUS_CONTENT_WEB_PREFERENCES,
+  radiusContentPaneBackgroundColor,
+  radiusContentWebPreferences,
+} from './content-web-preferences'
+
+export {
+  BROWSER_PASSWORD_SAVE_REQUEST_EVENT,
+  type BrowserPasswordSavePromptRequest,
+  type PasswordSaveDecision,
+} from '../../passwords/password-save-prompt-request'
 
 export type WebContentsHandle = ElectronWebContents
-
-export const RADIUS_CONTENT_WEB_PREFERENCES = 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes'
-
-// Pre-paint background for every content tab: the fork plumbs
-// `backgroundColor` from the webPreferences feature string into each new
-// render frame, so the instant between contentview bind and the page's first
-// paint shows the pane background instead of Chromium's default white.
-// Values mirror `--pane-bg-solid` in browser-shell.css.
-export const RADIUS_CONTENT_PANE_BACKGROUND_LIGHT = '#FCFCFB'
-export const RADIUS_CONTENT_PANE_BACKGROUND_DARK = '#0F0F0F'
-
-function isCssHexColor(value: string): boolean {
-  return /^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(value)
-}
-
-export function radiusContentPaneBackgroundColor(): string {
-  try {
-    const root = document.documentElement
-    const paneBg = window.getComputedStyle(root).getPropertyValue('--pane-bg-solid').trim()
-    if (isCssHexColor(paneBg)) return paneBg
-    const dark = root.dataset.theme === 'dark' || root.classList.contains('dark')
-    return dark ? RADIUS_CONTENT_PANE_BACKGROUND_DARK : RADIUS_CONTENT_PANE_BACKGROUND_LIGHT
-  } catch {
-    return RADIUS_CONTENT_PANE_BACKGROUND_LIGHT
-  }
-}
-
-/**
- * The content webPreferences feature string with the theme-correct pane
- * background resolved at create time. Use this (not the raw constant) for
- * every native tab create/restore so new frames pre-paint in the pane color.
- */
-export function radiusContentWebPreferences(): string {
-  return `${RADIUS_CONTENT_WEB_PREFERENCES},backgroundColor=${radiusContentPaneBackgroundColor()}`
-}
 
 export function shouldBypassBeforeUnloadForRadiusOwnedTabClose(wc: WebContentsHandle): boolean {
   const url = toUserFacingInternalPageUrl(wc.url).trim()
@@ -80,32 +65,6 @@ export function shouldBypassBeforeUnloadForRadiusOwnedTabClose(wc: WebContentsHa
     url === 'about:srcdoc' ||
     url.startsWith('radius://')
   )
-}
-
-function metadataRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
-
-function demotedPersistentTabMetadata(metadata: unknown): Record<string, unknown> | null {
-  const root = metadataRecord(metadata)
-  const marker = metadataRecord(root?.electronPersistentTab)
-  const kind = marker?.kind
-  if (
-    typeof marker?.id !== 'string' ||
-    marker.id.length === 0 ||
-    (kind !== 'pinned' && kind !== 'project' && kind !== 'group')
-  ) {
-    return null
-  }
-  return {
-    ...root,
-    electronPersistentTab: {
-      ...marker,
-      kind: 'none',
-    },
-  }
 }
 
 export interface WebContentsObservedState extends ElectronWebContentsObservedState {
@@ -157,7 +116,10 @@ export interface TabManagerCreateActiveTabResult {
 }
 
 export interface TabManagerCloseActiveTabOptions
-  extends Pick<BrowserShellElectronWebContentsCloseActiveTabOptions, 'cause' | 'expectedRevision'> {
+  extends Pick<
+    BrowserShellElectronWebContentsCloseActiveTabOptions,
+    'cause' | 'expectedLayoutRevision' | 'expectedRevision'
+  > {
   readonly activeTabId?: number | null
   /** Tab to highlight after the close; committed natively with the close. */
   readonly nextActiveTabId?: number | null
@@ -178,8 +140,6 @@ type PasswordPromptCapableWebContents = WebContentsHandle & {
   }
 }
 
-export type PasswordSaveDecision = 'save' | 'decline' | 'never'
-
 export interface PasswordSaveRequestEvent {
   origin: string
   username: string
@@ -188,18 +148,6 @@ export interface PasswordSaveRequestEvent {
   preventDefault?: () => void
   resolve?: (decision: boolean | PasswordSaveDecision) => void
 }
-
-export interface BrowserPasswordSavePromptRequest {
-  id: string
-  webContents: WebContentsHandle
-  origin: string
-  username: string
-  isUpdate: boolean
-  existingId?: string
-  resolve: (decision: PasswordSaveDecision) => void
-}
-
-export const BROWSER_PASSWORD_SAVE_REQUEST_EVENT = 'browser-shell:password-save-request'
 
 type InstalledWebAppRecord = {
   appId: string
@@ -1136,66 +1084,18 @@ export class TabManager {
     this.defaultUrl = resolveInternalPageAlias(defaultUrl)
   }
 
+  setNativeTransactionAcceptedHandler(
+    handler: TabManagerOptions['onNativeTransactionAccepted'],
+  ): void {
+    this.onNativeTransactionAccepted = handler
+  }
+
+  setChangeHandler(handler: TabManagerOptions['onChange']): void {
+    this.onChangeOpt = handler
+  }
+
   private resolveLoadTarget(url: string): string {
     return resolveNewtabLoadTarget(url, this.defaultUrl)
-  }
-
-  private demotePersistentMetadataForClose(
-    handles: readonly WebContentsHandle[],
-  ): Map<WebContentsHandle, unknown> {
-    const originals = new Map<WebContentsHandle, unknown>()
-    let observedStateChanged = false
-    for (const handle of handles) {
-      const typed = handle as WebContentsHandle & {
-        readonly metadata?: unknown
-        setMetadata?: (metadata: unknown) => boolean
-      }
-      const observedMetadata = this.observedStates.get(handle)?.metadata
-      let currentMetadata = observedMetadata
-      if (currentMetadata === undefined) {
-        try {
-          currentMetadata = typed.metadata
-        } catch {
-          currentMetadata = undefined
-        }
-      }
-      const nextMetadata = demotedPersistentTabMetadata(currentMetadata)
-      if (!nextMetadata || typeof typed.setMetadata !== 'function') continue
-      try {
-        if (typed.setMetadata(nextMetadata) === false) continue
-      } catch {
-        continue
-      }
-      originals.set(handle, currentMetadata)
-      observedStateChanged = this.updateObservedStateInternal(handle, {
-        metadata: nextMetadata,
-      }) || observedStateChanged
-    }
-    if (observedStateChanged) this.emitSoon()
-    return originals
-  }
-
-  private restorePersistentMetadataAfterBlockedClose(
-    originals: ReadonlyMap<WebContentsHandle, unknown>,
-    closedTabIds: ReadonlySet<number> = new Set(),
-  ): void {
-    let observedStateChanged = false
-    for (const [handle, metadata] of originals) {
-      if (closedTabIds.has(handle.id) || handle.isDestroyed) continue
-      const typed = handle as WebContentsHandle & {
-        setMetadata?: (metadata: unknown) => boolean
-      }
-      if (typeof typed.setMetadata !== 'function') continue
-      try {
-        if (typed.setMetadata(metadata) === false) continue
-      } catch {
-        continue
-      }
-      observedStateChanged = this.updateObservedStateInternal(handle, {
-        metadata,
-      }) || observedStateChanged
-    }
-    if (observedStateChanged) this.emitSoon()
   }
 
   private applyNativeTabTransaction(
@@ -1553,6 +1453,15 @@ export class TabManager {
     return handle
   }
 
+  deleteTabGroup(nativeGroupId: number): boolean {
+    try {
+      return getWebContentsNamespace().deleteTabGroup(nativeGroupId)
+    } catch (error) {
+      console.warn('[browser-shell] failed to delete native tab group', error)
+      return false
+    }
+  }
+
   close(wc: WebContentsHandle): void {
     if (!this.detach(wc)) return
     if (!wc.isDestroyed) {
@@ -1606,7 +1515,7 @@ export class TabManager {
     tabs: readonly WebContentsHandle[],
     options: Pick<
       BrowserShellElectronWebContentsCloseTabsOptions,
-      'cause' | 'expectedRevision' | 'waitForBeforeUnload' | 'chromePhase' | 'snapshotMode' | 'deferredSnapshotDelayMs' | 'nextActiveTab'
+      'cause' | 'expectedLayoutRevision' | 'expectedRevision' | 'waitForBeforeUnload' | 'chromePhase' | 'snapshotMode' | 'deferredSnapshotDelayMs' | 'nextActiveTab'
     > = {},
   ): Promise<BrowserShellElectronWebContentsCloseTabsResult> {
     const liveTabs: WebContentsHandle[] = []
@@ -1636,43 +1545,37 @@ export class TabManager {
 
     const waitForBeforeUnload =
       options.waitForBeforeUnload ?? !liveTabs.every(shouldBypassBeforeUnloadForRadiusOwnedTabClose)
-    const originalPersistentMetadata = this.demotePersistentMetadataForClose(liveTabs)
     let result: BrowserShellElectronWebContentsCloseTabsResult
-    try {
-      const nativeResult = await getWebContentsNamespace().closeTabs(liveTabs, {
-        waitForBeforeUnload,
-        chromePhase: options.chromePhase ?? (
-          waitForBeforeUnload ? undefined : 'fast-if-no-beforeunload'
-        ),
-        snapshotMode: options.snapshotMode,
-        deferredSnapshotDelayMs: options.deferredSnapshotDelayMs,
-        nextActiveTab: options.nextActiveTab,
-        expectedRevision: options.expectedRevision,
-        cause: options.cause ?? { source: 'radius', label: 'tab-manager.request-close-tabs' },
-      })
-      if (
-        nativeResult.closedTabIds.length > 0 &&
-        !nativeResult.ids &&
-        !nativeResult.snapshot
-      ) {
-        const closedTabIds = new Set(nativeResult.closedTabIds)
-        result = {
-          ...nativeResult,
-          ids: this.tabs
-            .map((handle) => handle.id)
-            .filter((tabId) => !closedTabIds.has(tabId)),
-        }
-      } else {
-        result = nativeResult
+    // Persistence retirement belongs to the accepted native close. A renderer
+    // metadata write here advances the model revision before its close fence
+    // is checked and can resurrect a cancelled tab with stale metadata.
+    const nativeResult = await getWebContentsNamespace().closeTabs(liveTabs, {
+      waitForBeforeUnload,
+      chromePhase: options.chromePhase ?? (
+        waitForBeforeUnload ? undefined : 'fast-if-no-beforeunload'
+      ),
+      snapshotMode: options.snapshotMode,
+      deferredSnapshotDelayMs: options.deferredSnapshotDelayMs,
+      nextActiveTab: options.nextActiveTab,
+      expectedLayoutRevision: options.expectedLayoutRevision,
+      expectedRevision: options.expectedRevision,
+      cause: options.cause ?? { source: 'radius', label: 'tab-manager.request-close-tabs' },
+    })
+    if (
+      nativeResult.closedTabIds.length > 0 &&
+      !nativeResult.ids &&
+      !nativeResult.snapshot
+    ) {
+      const closedTabIds = new Set(nativeResult.closedTabIds)
+      result = {
+        ...nativeResult,
+        ids: this.tabs
+          .map((handle) => handle.id)
+          .filter((tabId) => !closedTabIds.has(tabId)),
       }
-    } catch (error) {
-      this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
-      throw error
+    } else {
+      result = nativeResult
     }
-    this.restorePersistentMetadataAfterBlockedClose(
-      originalPersistentMetadata,
-      new Set(result.closedTabIds),
-    )
     if (
       result.closedTabIds.length > 0 &&
       !result.ids &&
@@ -1711,20 +1614,23 @@ export class TabManager {
     const localHandlesStartedAtMs = instrumentationNowMs()
     const orderedHandles = this.tabs.filter((handle) => !handle.isDestroyed)
     const requestedActiveTabId = typeof options.activeTabId === 'number' ? options.activeTabId : null
-    const activeWebContents = requestedActiveTabId === null
+    // Preserve an explicit command target across the queue. If it disappeared,
+    // do not turn the same keypress into a close of a highlighted neighbor.
+    // Calls without a target resolve only the singular native active identity.
+    const targetTabId = requestedActiveTabId
+      ?? namespace.getCurrentWindowSnapshot().activeTabId
+      ?? null
+    const activeWebContents = targetTabId === null
       ? null
-      : orderedHandles.find((handle) => handle.id === requestedActiveTabId) ?? null
-    const fallbackActiveWebContents = activeWebContents ??
-      orderedHandles.find((handle) => handle.highlighted === true) ??
-      null
+      : orderedHandles.find((handle) => handle.id === targetTabId) ?? null
     recordBenchmarkDuration('tabManager.closeActiveTab.localHandles', localHandlesStartedAtMs, {
       idsCount: orderedHandles.length,
       requestedActiveTabId,
-      usedHighlightedHandle: fallbackActiveWebContents?.highlighted === true,
+      targetTabId,
       ...(traceId ? { traceId } : {}),
     })
 
-    if (!fallbackActiveWebContents || fallbackActiveWebContents.isDestroyed) {
+    if (!activeWebContents || activeWebContents.isDestroyed) {
       const snapshot = namespace.getCurrentWindowSnapshot()
       return {
         activeWebContents: null,
@@ -1739,25 +1645,22 @@ export class TabManager {
       }
     }
 
-    const closePreparation = options.beforeClose?.(fallbackActiveWebContents, {
+    const closePreparation = options.beforeClose?.(activeWebContents, {
       orderedTabIds: orderedHandles.map((handle) => handle.id),
-      tabIndex: orderedHandles.findIndex((handle) => handle.id === fallbackActiveWebContents.id),
+      tabIndex: orderedHandles.findIndex((handle) => handle.id === activeWebContents.id),
       phase: 'initial',
     })
 
     const cause = options.cause ?? { source: 'radius', label: 'tab-manager.request-close-active-tab' }
     const fastCloseStartedAtMs = instrumentationNowMs()
-    const originalPersistentMetadata = this.demotePersistentMetadataForClose([
-      fallbackActiveWebContents,
-    ])
-    this.compactNativeCloseTabIds.add(fallbackActiveWebContents.id)
+    this.compactNativeCloseTabIds.add(activeWebContents.id)
     let closeResult: BrowserShellElectronWebContentsCloseTabsResult
     try {
       const closeThroughBrowserWindow = window.browserShell.closeNativeActiveTabFast
       if (typeof closeThroughBrowserWindow === 'function' && options.expectedRevision === undefined) {
         const nativeRequestStartedAtMs = instrumentationNowMs()
         const nativeResult = await closeThroughBrowserWindow({
-          tabId: fallbackActiveWebContents.id,
+          tabId: activeWebContents.id,
           ...(typeof options.nextActiveTabId === 'number'
             ? { activateTabId: options.nextActiveTabId }
             : {}),
@@ -1776,17 +1679,17 @@ export class TabManager {
           : null
         const locallyProjectedIds = orderedHandles
           .map((handle) => handle.id)
-          .filter((id) => !closed || id !== fallbackActiveWebContents.id)
+          .filter((id) => !closed || id !== activeWebContents.id)
         closeResult = {
           acceptedRevision: Number(nativeResult.revision) || 0,
           acceptedLayoutRevision: Number(nativeResult.layoutRevision) || 0,
           snapshotDeferred: closed,
           activeTabId,
           ...(closed ? { ids: locallyProjectedIds } : {}),
-          closedTabIds: closed ? [fallbackActiveWebContents.id] : [],
-          blockedTabIds: closed ? [] : [fallbackActiveWebContents.id],
+          closedTabIds: closed ? [activeWebContents.id] : [],
+          blockedTabIds: closed ? [] : [activeWebContents.id],
           results: {
-            [fallbackActiveWebContents.id]: {
+            [activeWebContents.id]: {
               closed,
               ...(reason ? { reason } : {}),
             },
@@ -1802,26 +1705,23 @@ export class TabManager {
         }
       } else {
         closeResult = await namespace.closeActiveTab({
-          activeTab: fallbackActiveWebContents,
+          activeTab: activeWebContents,
           nextActiveTab: options.nextActiveTabId ?? undefined,
           chromePhase: 'fast-if-no-beforeunload',
           snapshotMode: 'deferred',
           deferredSnapshotDelayMs: 80,
           restoreToken: closePreparation?.restoreToken,
           cause,
+          ...(options.expectedLayoutRevision !== undefined
+            ? { expectedLayoutRevision: options.expectedLayoutRevision }
+            : {}),
           ...(options.expectedRevision !== undefined
             ? { expectedRevision: options.expectedRevision }
             : {}),
         })
       }
-    } catch (error) {
-      this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
-      throw error
     } finally {
-      this.compactNativeCloseTabIds.delete(fallbackActiveWebContents.id)
-    }
-    if (closeResult.closedTabIds.length === 0) {
-      this.restorePersistentMetadataAfterBlockedClose(originalPersistentMetadata)
+      this.compactNativeCloseTabIds.delete(activeWebContents.id)
     }
     recordBenchmarkDuration('tabManager.closeActiveTab.nativeFastRequest', fastCloseStartedAtMs, {
       blockedTabIds: closeResult.blockedTabIds,
@@ -1886,7 +1786,7 @@ export class TabManager {
       .find((reason): reason is string => typeof reason === 'string')
     if (
       closeResult.closedTabIds.length === 0 &&
-      closeResult.blockedTabIds.includes(fallbackActiveWebContents.id) &&
+      closeResult.blockedTabIds.includes(activeWebContents.id) &&
       blockedReason === 'beforeunload-required'
     ) {
       const fallbackStartedAtMs = instrumentationNowMs()
@@ -1894,12 +1794,12 @@ export class TabManager {
       // detects beforeunload. Re-run the preparation immediately before the
       // dialog-bearing close so a confirmed close remains restorable while a
       // cancelled close still clears the token in the holder.
-      options.beforeClose?.(fallbackActiveWebContents, {
+      options.beforeClose?.(activeWebContents, {
         orderedTabIds: orderedHandles.map((handle) => handle.id),
-        tabIndex: orderedHandles.findIndex((handle) => handle.id === fallbackActiveWebContents.id),
+        tabIndex: orderedHandles.findIndex((handle) => handle.id === activeWebContents.id),
         phase: 'beforeunload-retry',
       })
-      closeResult = await this.requestCloseTabs([fallbackActiveWebContents], {
+      closeResult = await this.requestCloseTabs([activeWebContents], {
         nextActiveTab: options.nextActiveTabId ?? undefined,
         cause,
         ...(options.expectedRevision !== undefined
@@ -1913,7 +1813,7 @@ export class TabManager {
         traceId: operationIdFromCause(cause),
       })
     }
-    return { activeWebContents: fallbackActiveWebContents, closeResult }
+    return { activeWebContents, closeResult }
   }
 
   private async requestCreateActiveTabNow(
@@ -3016,4 +2916,51 @@ export class TabManager {
       this.emit()
     })
   }
+}
+
+type RendererTabManagerRecord = {
+  allowChromeHistory: boolean
+  allowChromeSettings: boolean
+  allowChromeWebUI: boolean
+  browserLogo?: string
+  browserName?: string
+  manager: TabManager
+  partition?: string
+}
+
+let rendererTabManagerRecord: RendererTabManagerRecord | null = null
+
+/**
+ * One manager for this renderer window and profile partition. Configuration
+ * changes intentionally replace the manager, matching the previous hook-local
+ * behavior; ordinary React remounts retain the browser service identity.
+ */
+export function getRendererTabManager(options: TabManagerOptions = {}): TabManager {
+  const config = {
+    allowChromeHistory: options.allowChromeHistory !== false,
+    allowChromeSettings: options.allowChromeSettings !== false,
+    allowChromeWebUI: options.allowChromeWebUI !== false,
+    browserLogo: options.browserLogo,
+    browserName: options.browserName,
+    partition: options.partition,
+  }
+  const current = rendererTabManagerRecord
+  if (
+    !current ||
+    current.partition !== config.partition ||
+    current.allowChromeHistory !== config.allowChromeHistory ||
+    current.allowChromeSettings !== config.allowChromeSettings ||
+    current.allowChromeWebUI !== config.allowChromeWebUI ||
+    current.browserLogo !== config.browserLogo ||
+    current.browserName !== config.browserName
+  ) {
+    const manager = new TabManager(options)
+    rendererTabManagerRecord = { ...config, manager }
+    return manager
+  }
+
+  if (options.defaultUrl !== undefined) current.manager.setDefaultUrl(options.defaultUrl)
+  current.manager.setChangeHandler(options.onChange)
+  current.manager.setNativeTransactionAcceptedHandler(options.onNativeTransactionAccepted)
+  return current.manager
 }

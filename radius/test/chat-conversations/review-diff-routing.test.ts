@@ -22,7 +22,7 @@ const LIVE_TURN_PUBLISHER_SOURCE = readFileSync(
   'utf8',
 )
 const LIVE_TURN_RELAY_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/tabs/hooks/use-project-git-diff-live-turn-publisher.ts'),
+  join(process.cwd(), 'src/renderer/features/tabs/runtime/renderer-project-git-diff-live-turn-service.ts'),
   'utf8',
 )
 const CHAT_TURN_SERVICE_SOURCE = readFileSync(
@@ -61,7 +61,10 @@ test('open last-turn diff follows host-owned completed file-change turns', () =>
   assert.doesNotMatch(INTERNAL_CHAT_SOURCE, /publishProjectGitDiffLiveTurnUpdate/)
   assert.match(LIVE_TURN_PUBLISHER_SOURCE, /browserShellRadiusTurnStore\.subscribeTurnCompleted/)
   assert.match(LIVE_TURN_PUBLISHER_SOURCE, /event\.kind === 'file\.patch\.updated'/)
-  assert.match(LIVE_TURN_RELAY_SOURCE, /fanOutInternalPageMessage\(webContents, PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL, update\)/)
+  assert.match(
+    LIVE_TURN_RELAY_SOURCE,
+    /fanOutInternalPageMessage\([\s\S]*?webContents,[\s\S]*?PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL,[\s\S]*?update,[\s\S]*?\)/,
+  )
   assert.match(INTERNAL_DIFFS_SOURCE, /publishProjectGitDiffLiveTurnUpdate\(window\.localStorage, update\)/)
   assert.match(INTERNAL_DIFFS_SOURCE, /window\.addEventListener\('storage', handleStorage\)/)
   assert.match(INTERNAL_DIFFS_SOURCE, /applyProjectGitDiffLiveTurnUpdate\(payload, update\)/)

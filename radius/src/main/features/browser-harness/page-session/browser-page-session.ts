@@ -476,22 +476,30 @@ export class BrowserPageSession {
   }
 }
 
-const browserPageSessions = new Map<number, BrowserPageSession>()
+const browserPageSessions = new Map<number, {
+  session: BrowserPageSession
+  onDestroyed: () => void
+}>()
 
 export function getBrowserPageSession(wc: WebContents): BrowserPageSession {
-  const existing = browserPageSessions.get(wc.id)
-  if (existing && !wc.isDestroyed()) return existing
+  if (wc.isDestroyed()) throw new Error('BrowserPageSession target is destroyed.')
+  const id = wc.id
+  const existing = browserPageSessions.get(id)
+  if (existing) return existing.session
   const session = new BrowserPageSession(wc)
-  browserPageSessions.set(wc.id, session)
-  wc.once('destroyed', () => {
-    browserPageSessions.delete(wc.id)
+  const onDestroyed = () => {
+    browserPageSessions.delete(id)
     void session.detach().catch(() => undefined)
-  })
+  }
+  browserPageSessions.set(id, { session, onDestroyed })
+  wc.once('destroyed', onDestroyed)
   return session
 }
 
 export async function releaseBrowserPageSession(wc: WebContents): Promise<void> {
-  const session = browserPageSessions.get(wc.id)
+  const entry = browserPageSessions.get(wc.id)
+  if (!entry) return
   browserPageSessions.delete(wc.id)
-  await session?.detach()
+  wc.removeListener('destroyed', entry.onDestroyed)
+  await entry.session.detach()
 }

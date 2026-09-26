@@ -75,9 +75,21 @@ const contentViewportPath = join(
   import.meta.dirname,
   '../../src/renderer/features/contentview/components/content-viewport.tsx',
 )
+const contentViewHostServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/contentview/runtime/renderer-contentview-host-service.ts',
+)
 const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+)
+const terminalShortcutServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-terminal-shortcut-service.ts',
+)
+const tabSplitServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-tab-split-service.ts',
 )
 const newtabCommandHandlersPath = join(
   import.meta.dirname,
@@ -109,7 +121,7 @@ const terminalTabDisplayTitlePath = join(
 )
 const chatTabDisplayMetadataHookPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/tabs/hooks/use-chat-tab-display-metadata.ts',
+  '../../src/renderer/features/tabs/runtime/renderer-tab-display-metadata-service.ts',
 )
 const tabsSidebarPrimitivesPath = join(
   import.meta.dirname,
@@ -156,8 +168,9 @@ const viewRetentionPath = join(
   '../../src/renderer/features/terminal/terminal-view-retention.ts',
 )
 const electronBrowserClientPath = join(
-  import.meta.dirname,
-  '../../../electron-dev/src/electron/shell/browser/electron_browser_client.cc',
+  process.env.INSPECTOR_ELECTRON_SRC_ROOT
+    ?? join(import.meta.dirname, '../../../electron-dev/src'),
+  'electron/shell/browser/electron_browser_client.cc',
 )
 
 test('project terminal dock remains a fullscreen chat bottom dock', async () => {
@@ -363,13 +376,13 @@ test('project terminal follows the resolved dark appearance', async () => {
   assert.match(headerSource, /dark:bg-neutral-950/)
   assert.match(tabItemSource, /dark:bg-neutral-800 dark:text-neutral-100/)
   assert.match(extensionPageSource, /dark:bg-neutral-950/)
-  assert.match(
+  assert.doesNotMatch(
     extensionPageSource,
-    /<TerminalTabsHeader[\s\S]*onNewTerminal=\{handleNewTerminal\}/,
-    'fullscreen terminal page should keep terminal tabs and the new-terminal button',
+    /TerminalTabsHeader|useTerminalTabReorder/,
+    'browser terminal pages should use the browser tab chrome, not an inner tab strip',
   )
-  assert.match(extensionPageSource, /showFullscreenButton=\{false\}/)
-  assert.match(extensionPageSource, /showSplitButton=\{false\}/)
+  assert.match(dockSource, /<TerminalTabsHeader/,
+    'embedded project docks retain their own terminal tabs')
   assert.match(extensionPageSource, /<TerminalViewport[\s\S]*tabs=\{tabs\}/)
   assert.match(
     extensionPageSource,
@@ -394,9 +407,11 @@ test('project terminal follows the resolved dark appearance', async () => {
 
 test('fullscreen terminal shortcuts route through the active terminal tab', async () => {
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const terminalShortcutServiceSource = await readFile(terminalShortcutServicePath, 'utf8')
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const browserCellContentSource = await readFile(browserCellContentPath, 'utf8')
   const contentViewportSource = await readFile(contentViewportPath, 'utf8')
+  const contentViewHostServiceSource = await readFile(contentViewHostServicePath, 'utf8')
   const terminalFocusSource = await readFile(terminalContentViewFocusPath, 'utf8')
   const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
   const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
@@ -433,8 +448,8 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     'runtime should close the owning browser tab from the terminal page request without capturing a stale closeTab callback',
   )
   assert.match(
-    runtimeSource,
-    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(wc\.url\) !== null[\s\S]*terminalShortcutFocusTabIdRef\.current !== wc\.id && !activeIsTerminalPage/,
+    terminalShortcutServiceSource,
+    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(webContents\.url\) !== null[\s\S]*this\.focusedTabId !== webContents\.id && !activeIsTerminalPage/,
     'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
   )
   assert.match(
@@ -458,10 +473,11 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     'terminal contentviews should focus from the deterministic post-bind readiness callback',
   )
   assert.match(
-    contentViewportSource,
-    /onBoundReady\?: \(element: BoundContentViewElement, webContents: WebContentsLike\) => void[\s\S]*const notifyBoundReady[\s\S]*onBoundReadyRef\.current\?\.\(view, webContents\)[\s\S]*bindWebContents\.diagnosticAck[\s\S]*notifyBoundReady\(view\)/,
-    'ContentViewport should expose a post-bind callback after native bind acknowledgement',
+    contentViewHostServiceSource,
+    /contentViewport\.bindWebContents\.diagnosticAck[\s\S]*binding\.onBoundReady\?\.\(element, webContents\)/,
+    'the window host service should publish readiness only after native bind acknowledgement',
   )
+  assert.match(contentViewportSource, /onBoundReadyRef\.current\?\.\(view, boundWebContents\)/)
   assert.doesNotMatch(
     browserCellContentSource,
     /TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS|scheduleTerminalContentViewFocus|window\.addEventListener\('focus', handleWindowFocus\)|document\.addEventListener\('visibilitychange', handleVisibilityChange\)/,
@@ -474,7 +490,7 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
   )
   assert.match(
     runtimeSource,
-    /focusTerminalContentView\([\s\S]*focusedContentView \?\? targetHandle[\s\S]*targetHandle\?\.url \?\? null[\s\S]*expectedWebContentsId: targetTabId[\s\S]*\) \|\| focusContentViewGuest\(focusedContentView\)[\s\S]*focusSplitCell\.focusGuest/,
+    /focusTerminalContentView\([\s\S]*asTerminalFocusTarget\(browserHandle\)[\s\S]*expectedWebContentsId: tabId[\s\S]*\) \|\| focusNativeContentView\(browserHandle\) \|\| focusTerminalContentView\([\s\S]*asTerminalFocusTarget\(focusedContentView\)[\s\S]*focusContentViewGuest\(focusedContentView\)/,
     'split terminal cells should receive the same host-to-page focus handoff',
   )
 })
@@ -548,15 +564,16 @@ test('project terminal split transfers the whole dock into the split tab', async
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const terminalSessionKeysSource = await readFile(terminalSessionKeysPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const splitServiceSource = await readFile(tabSplitServicePath, 'utf8')
 
   assert.match(
-    runtimeSource,
+    splitServiceSource,
     /if \(!terminalPayload \|\| terminalPayload\.transferTerminalTabs\) return rawValue[\s\S]*terminalInstanceId: createTerminalInstanceId\(\)/,
     'terminal handoff split URLs should preserve their instance id while ordinary terminal splits still get a fresh PTY',
   )
   assert.match(
-    runtimeSource,
-    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*workspaceModel\.splitWithNewTab\(anchor\.id, splitUrl[\s\S]*workspaceModel\.createActiveTab\(splitUrl/,
+    splitServiceSource,
+    /const url = splitTabUrl\(rawValue\)[\s\S]*binding\.workspaceModel\.splitWithNewTab\(anchor\.id, url[\s\S]*binding\.workspaceModel\.createActiveTab\(url/,
     'all split-url entry points should pass through the fresh-terminal URL normalizer',
   )
   assert.match(
@@ -595,8 +612,8 @@ test('project terminal split transfers the whole dock into the split tab', async
     'the terminal page should hydrate the transferred tab list and register the new split tab as the session owner',
   )
   assert.match(
-    runtimeSource,
-    /terminalTransferUrlWithOwner\(splitUrl, tabId\)[\s\S]*wc\.loadURL\(resolveInternalPageAlias\(transferUrl\)\)/,
+    splitServiceSource,
+    /terminalTransferUrlWithOwner\(url, tabId\)[\s\S]*handle\.loadURL\(resolveInternalPageAlias\(transferUrl\)\)/,
     'the tab runtime should add the created split tab id to terminal handoff URLs before the terminal page claims ownership',
   )
   assert.doesNotMatch(
@@ -735,6 +752,7 @@ test('running terminal command controls live in the browser tab chrome', async (
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
   const internalChatPageSource = await readFile(internalChatPagePath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const terminalShortcutServiceSource = await readFile(terminalShortcutServicePath, 'utf8')
   const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
   const contractSource = await readFile(chatContractPath, 'utf8')
   const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
@@ -883,8 +901,8 @@ test('running terminal command controls live in the browser tab chrome', async (
     /onTerminalCommandRunningChanged: \(\{ browserTabId, running \}\) => \{[\s\S]*setTerminalTabCommandRunning\(browserTabId, running\)/,
   )
   assert.match(
-    runtimeSource,
-    /TERMINAL_INTERRUPT_COMMAND_EVENT[\s\S]*sendToInternalPage\?\.\('terminal:interrupt-command'[\s\S]*internalPages\?\.postMessage\?\.\('terminal:interrupt-command'[\s\S]*internalPages\?\.send\?\.\('terminal:interrupt-command'/,
+    terminalShortcutServiceSource,
+    /TERMINAL_INTERRUPT_COMMAND_EVENT[\s\S]*sendToTerminalPage\(webContents, 'terminal:interrupt-command'\)/,
     'tab chrome stop clicks should be forwarded to internal chat/newtab/terminal pages',
   )
   assert.match(contractSource, /'terminal:command-running-changed': channel<\{ running: boolean \}>\(\)/)

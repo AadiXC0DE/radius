@@ -119,3 +119,24 @@ test('chat page state saves patches into localStorage by chat id', () => {
     harness.restore()
   }
 })
+
+test('chat page state isolates one conversation across tab and sidechat surfaces', () => {
+  const harness = installLocalStorage()
+  try {
+    saveChatPageState('chat:one', { composer: { draft: 'tab draft' } }, 'chat-page:41')
+    saveChatPageState('chat:one', { composer: { draft: 'side draft' } }, 'sidechat:view-7')
+
+    assert.equal(
+      loadChatPageState('chat:one', 'chat-page:41')?.composer.draft,
+      'tab draft',
+    )
+    assert.equal(
+      loadChatPageState('chat:one', 'sidechat:view-7')?.composer.draft,
+      'side draft',
+    )
+    assert.equal(loadChatPageState('chat:one')?.composer.draft, '')
+    assert.equal(harness.storage.size, 2)
+  } finally {
+    harness.restore()
+  }
+})

@@ -81,11 +81,29 @@ test('chat page consumes focus as durable editor readiness state without timers'
   const focusChatInput = chatPageSource.slice(start, end)
   assert.match(focusChatInput, /pendingChatInputFocusRef\.current = true/)
   assert.match(focusChatInput, /if \(!editor && !editorDom\) return/)
+  assert.match(focusChatInput, /pendingChatInputFocusRef\.current = !focusPageEditor\(/)
   assert.doesNotMatch(focusChatInput, /requestAnimationFrame|setTimeout/)
   assert.match(
     chatPageSource,
     /didAutoFocusComposerRef\.current && !pendingChatInputFocusRef\.current/,
   )
+})
+
+test('chat and newtab handoffs do not enqueue stale Tiptap focus or blur commands', () => {
+  const newtabSource = source('src/renderer/internal-pages/newtab/NewTab.tsx')
+  for (const page of [chatPageSource, newtabSource]) {
+    assert.match(page, /focusPageEditor\(/)
+    assert.match(page, /blurPageEditor\(/)
+    assert.doesNotMatch(page, /commands\??\.\s*(?:focus|blur)\??\.?(?:\(|\s*\()/)
+  }
+  const chatHandoff = chatPageSource.slice(chatPageSource.indexOf('const focusChatInput = React.useCallback'),
+    chatPageSource.indexOf('const closeMenuRef'))
+  const newtabHandoff = newtabSource.slice(newtabSource.indexOf('const focusInput = React.useCallback'),
+    newtabSource.indexOf('const restorePageInputFocus'))
+  for (const handoff of [chatHandoff, newtabHandoff]) {
+    assert.match(handoff, /focusPageEditor\(/)
+    assert.doesNotMatch(handoff, /commands\??\.focus|requestAnimationFrame|setTimeout/)
+  }
 })
 
 test('tab chrome clicks force the already-active chat surface through the activation focus path', () => {

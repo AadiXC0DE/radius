@@ -27,6 +27,25 @@ import {
 
 type BrowserRunDragAndDropStrategy = 'auto' | 'native' | 'synthetic'
 
+export type LocatorVerbList<T> = T[] & {
+  count(): Promise<number>
+  all(): Promise<T[]>
+  first(): T | undefined
+  last(): T | undefined
+  nth(index: number): T | undefined
+}
+
+/** Keep descriptor arrays as arrays while supporting common list-access verbs. */
+export function withLocatorVerbs<T>(items: T[]): LocatorVerbList<T> {
+  return Object.assign(items, {
+    count: async () => items.length,
+    all: async () => items,
+    first: () => items[0],
+    last: () => items[items.length - 1],
+    nth: (index: number) => items[index],
+  })
+}
+
 export type RadiuswrightFacadeOptions = {
   wc: WebContents
   cursor?: { move: BrowserRunCursorMove }
@@ -197,8 +216,12 @@ export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Re
       observeOptions.compact ? getBrowserPageSession(wc).compactObserve() : options.getObservation()
     ),
     dismissConsent,
-    findLinks: (query: { text?: string; href?: string } = {}, limit?: number) => getBrowserPageSession(wc).findLinks(query, limit),
-    search: (query: string, limit?: number) => getBrowserPageSession(wc).searchText(query, limit),
+    findLinks: async (query: { text?: string; href?: string } = {}, limit?: number) => (
+      withLocatorVerbs(await getBrowserPageSession(wc).findLinks(query, limit))
+    ),
+    search: async (query: string, limit?: number) => (
+      withLocatorVerbs(await getBrowserPageSession(wc).searchText(query, limit))
+    ),
     parseHtml: (html: string) => getBrowserPageSession(wc).parseHtml(html),
     snapshot: async (snapshotOptions: { maxChars?: number } = {}) => options.getVisibleDom(snapshotOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     visibleDom: (visibleOptions: { maxChars?: number } = {}) => options.getVisibleDom(visibleOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),

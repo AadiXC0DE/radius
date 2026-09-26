@@ -1,51 +1,57 @@
-import { clipboard, nativeImage } from 'electron'
+import { electronClipboard, type ClipboardCompatEntry, type ClipboardCompatItem } from '@main/lib/electron-clipboard'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-function writeBrowserRunClipboardItems(items: unknown): { itemCount: number; entryCount: number } {
+async function writeBrowserRunClipboardItems(items: unknown): Promise<{ itemCount: number; entryCount: number }> {
   const list = Array.isArray(items) ? items : []
-  const data: Parameters<typeof clipboard.write>[0] = {}
   let entryCount = 0
+  const normalizedItems: ClipboardCompatItem[] = []
 
   for (const item of list) {
     const entries = isRecord(item) && Array.isArray(item.entries) ? item.entries : []
+    const normalizedEntries: ClipboardCompatEntry[] = []
     for (const entry of entries) {
       if (!isRecord(entry)) continue
       entryCount += 1
       const mimeType = String(entry.mimeType ?? entry.mime_type ?? '')
-      if (mimeType === 'text/plain') data.text = String(entry.text ?? '')
-      else if (mimeType === 'text/html') data.html = String(entry.text ?? '')
-      else if (mimeType === 'text/rtf' || mimeType === 'application/rtf') data.rtf = String(entry.text ?? '')
-      else if (mimeType === 'image/png' && typeof entry.base64 === 'string') {
-        data.image = nativeImage.createFromBuffer(Buffer.from(entry.base64, 'base64'))
+      if (mimeType === 'text/plain' || mimeType === 'text/html' || mimeType === 'text/rtf' || mimeType === 'application/rtf') {
+        normalizedEntries.push({ mimeType, text: String(entry.text ?? '') })
+      } else if (mimeType === 'image/png' && typeof entry.base64 === 'string') {
+        normalizedEntries.push({ mimeType, base64: entry.base64 })
       } else {
         throw new Error(`tab.clipboard.write does not support MIME type ${mimeType}.`)
       }
     }
+    normalizedItems.push({ entries: normalizedEntries })
   }
 
-  clipboard.write(data)
+  await electronClipboard.write(normalizedItems)
   return { itemCount: list.length, entryCount }
 }
 
 export function createBrowserRunClipboardFacade(): Record<string, unknown> {
   return {
-    readText: () => clipboard.readText(),
-    writeText: (text: string) => {
-      clipboard.writeText(text)
+    readText: () => electronClipboard.readText(),
+    writeText: async (text: string) => {
+      await electronClipboard.writeText(text)
       return { ok: true, charCount: text.length }
     },
-    read: () => ({
-      text: clipboard.readText(),
-      html: clipboard.readHTML(),
-      rtf: clipboard.readRTF(),
-      hasImage: !clipboard.readImage().isEmpty(),
-    }),
-    write: (items: unknown) => ({
+    read: async () => {
+      const items = await electronClipboard.read()
+      const entries = items.flatMap((item) => item.entries)
+      const findText = (mimeType: string) => entries.find((entry) => entry.mimeType === mimeType)?.text ?? ''
+      return {
+        text: findText('text/plain'),
+        html: findText('text/html'),
+        rtf: findText('text/rtf'),
+        hasImage: entries.some((entry) => entry.mimeType === 'image/png' && Boolean(entry.base64)),
+      }
+    },
+    write: async (items: unknown) => ({
       ok: true,
-      ...writeBrowserRunClipboardItems(items),
+      ...(await writeBrowserRunClipboardItems(items)),
     }),
   }
 }

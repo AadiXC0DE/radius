@@ -7,6 +7,8 @@ final class RadiusFrameSpring {
   private weak var view: NSView?
   private let animation: SpringAnimation<CGRect>
 
+  func owns(_ view: NSView) -> Bool { self.view === view }
+
   init(view: NSView, configuration: RadiusNativeMotionConfiguration) {
     self.view = view
     animation = SpringAnimation(initialValue: view.frame, environment: view)
@@ -31,7 +33,7 @@ final class RadiusFrameSpring {
       dampingRatio: configuration.springDampingRatio
     )
     if configuration.reducedMotion || view.window == nil {
-      animation.stop()
+      if animation.enabled { animation.stop() }
       animation.updateValue(to: frame)
       view.frame = frame
       return
@@ -45,7 +47,7 @@ final class RadiusFrameSpring {
   }
 
   func stop(at frame: CGRect? = nil) {
-    animation.stop()
+    if animation.enabled { animation.stop() }
     if let frame {
       animation.updateValue(to: frame)
       view?.frame = frame
@@ -54,8 +56,180 @@ final class RadiusFrameSpring {
 }
 
 @MainActor
+final class RadiusFrameEase {
+  private weak var view: NSView?
+  private let animation: BasicAnimation<Double>
+  private var fromFrame: CGRect
+  private var toFrame: CGRect
+  private var completion: (() -> Void)?
+  private let clock: RadiusRowAnimationClock
+  private let tracksVerticalPointer: Bool
+
+  func owns(_ view: NSView) -> Bool { self.view === view }
+
+  func isAnimating(to frame: CGRect) -> Bool {
+    clock.contains(self) && toFrame.equalTo(motionFrame(frame))
+  }
+
+  init(view: NSView, clock: RadiusRowAnimationClock? = nil, tracksVerticalPointer: Bool = false) {
+    self.view = view
+    self.clock = clock ?? RadiusRowAnimationClock()
+    self.tracksVerticalPointer = tracksVerticalPointer
+    fromFrame = view.frame
+    toFrame = view.frame
+    animation = BasicAnimation(
+      easingFunction: EasingFunction(
+        bezier: Bezier<Double>(x1: 0.22, y1: 1, x2: 0.36, y2: 1)
+      ),
+      environment: view
+    )
+    animation.resolvingEpsilon = 0.000000001
+    animation.onValueChanged(disableActions: true) { [weak self] progress in
+      guard let self, let view = self.view else { return }
+      let fraction = CGFloat(progress)
+      view.frame = CGRect(
+        x: self.fromFrame.origin.x + (self.toFrame.origin.x - self.fromFrame.origin.x) * fraction,
+        y: self.tracksVerticalPointer ? view.frame.minY
+          : self.fromFrame.origin.y + (self.toFrame.origin.y - self.fromFrame.origin.y) * fraction,
+        width: self.fromFrame.width + (self.toFrame.width - self.fromFrame.width) * fraction,
+        height: self.fromFrame.height + (self.toFrame.height - self.fromFrame.height) * fraction
+      )
+    }
+    animation.completion = { [weak self] in self?.finish() }
+  }
+
+  private func motionFrame(_ frame: CGRect) -> CGRect {
+    var frame = frame
+    if tracksVerticalPointer { frame.origin.y = 0 }
+    return frame
+  }
+
+  private func applyFrame(_ frame: CGRect) {
+    guard let view else { return }
+    var frame = frame
+    if tracksVerticalPointer { frame.origin.y = view.frame.minY }
+    view.frame = frame
+  }
+
+  func retarget(
+    to frame: CGRect,
+    durationMilliseconds: Double,
+    reducedMotion: Bool,
+    completion: (() -> Void)? = nil
+  ) {
+    guard let view else { return }
+    let frame = motionFrame(frame)
+    self.completion = completion
+    if reducedMotion || view.window == nil {
+      clock.stop(self)
+      fromFrame = frame
+      toFrame = frame
+      animation.updateValue(to: 1)
+      applyFrame(frame)
+      finish()
+      return
+    }
+    if toFrame.equalTo(frame), clock.contains(self) {
+      return
+    }
+    if toFrame.equalTo(frame), motionFrame(view.frame).equalTo(frame) {
+      finish()
+      return
+    }
+    let currentFrame = motionFrame(view.frame)
+    clock.stop(self)
+    fromFrame = currentFrame
+    toFrame = frame
+    animation.fromValue = 0
+    animation.updateValue(to: 0)
+    animation.toValue = 1
+    animation.duration = max(0, durationMilliseconds / 1_000)
+    animation.reset()
+    guard clock.start(self, view: view, tick: { [weak self] elapsed in
+      self?.animation.tick(frame: AnimationFrame(elapsed))
+    }) else { finish(); return }
+  }
+
+  private func finish() {
+    clock.stop(self)
+    // BasicAnimation can resolve inside its epsilon. End on the exact geometry
+    // before publishing completion, with no implicit Core Animation tail.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    applyFrame(toFrame)
+    CATransaction.commit()
+    let callback = completion
+    completion = nil
+    callback?()
+  }
+
+  func stop(at frame: CGRect? = nil) {
+    completion = nil
+    clock.stop(self)
+    if let frame {
+      fromFrame = motionFrame(frame)
+      toFrame = motionFrame(frame)
+      applyFrame(frame)
+    }
+  }
+}
+
+/// Bounded tab-row fade on the same clock/curve as its frame transition. Unlike
+/// a spring this cannot overshoot negative opacity or outlive the 75 ms move.
+@MainActor
+final class RadiusRowOpacityEase {
+  private weak var view: NSView?
+  private let clock: RadiusRowAnimationClock
+  private let animation: BasicAnimation<Double>
+  private var start: CGFloat = 1
+  private var target: CGFloat = 1
+  private var completion: (() -> Void)?
+  func owns(_ view: NSView) -> Bool { self.view === view }
+
+  init(view: NSView, clock: RadiusRowAnimationClock) {
+    self.view = view; self.clock = clock
+    animation = BasicAnimation(easingFunction: EasingFunction(
+      bezier: Bezier<Double>(x1: 0.22, y1: 1, x2: 0.36, y2: 1)), environment: view)
+    animation.resolvingEpsilon = 0.000000001
+    animation.onValueChanged(disableActions: true) { [weak self] progress in
+      guard let self else { return }
+      self.view?.alphaValue = min(1, max(0, self.start + (self.target - self.start) * CGFloat(progress)))
+    }
+    animation.completion = { [weak self] in self?.finish() }
+  }
+  func isAnimating(to opacity: CGFloat) -> Bool {
+    target == opacity && clock.contains(self)
+  }
+
+  func retarget(to target: CGFloat, durationMilliseconds: Double, animated: Bool,
+                completion: (() -> Void)?) {
+    guard let view else { return }
+    self.completion = completion
+    if animated, self.target == target, clock.contains(self) { return }
+    clock.stop(self)
+    self.start = min(1, max(0, view.alphaValue)); self.target = target
+    guard animated, view.window != nil, self.start != target else { finish(); return }
+    animation.fromValue = 0; animation.toValue = 1
+    animation.duration = max(0, durationMilliseconds / 1_000); animation.reset()
+    guard clock.start(self, view: view, tick: { [weak self] elapsed in
+      self?.animation.tick(frame: AnimationFrame(elapsed))
+    }) else { finish(); return }
+  }
+  private func finish() {
+    clock.stop(self)
+    view?.alphaValue = target
+    let callback = completion; completion = nil; callback?()
+  }
+  func stop() { clock.stop(self); completion = nil }
+}
+
+@MainActor
 final class RadiusScalarSpring {
   private let animation: SpringAnimation<CGFloat>
+  private weak var viewEnvironment: NSView?
+  private var completion: (() -> Void)?
+
+  func owns(_ view: NSView) -> Bool { viewEnvironment === view }
 
   init(
     initialValue: CGFloat,
@@ -63,6 +237,7 @@ final class RadiusScalarSpring {
     configuration: RadiusNativeMotionConfiguration,
     onValueChanged: @escaping (CGFloat) -> Void
   ) {
+    viewEnvironment = environment as? NSView
     animation = SpringAnimation(initialValue: initialValue, environment: environment)
     animation.configure(
       response: configuration.springResponse,
@@ -70,40 +245,83 @@ final class RadiusScalarSpring {
     )
     animation.resolvingEpsilon = 0.001
     animation.onValueChanged(disableActions: true, onValueChanged)
+    animation.completion = { [weak self] in self?.finish() }
   }
 
   func retarget(
     currentValue: CGFloat,
     to value: CGFloat,
     velocity: CGFloat = 0,
-    configuration: RadiusNativeMotionConfiguration
+    configuration: RadiusNativeMotionConfiguration,
+    completion: (() -> Void)? = nil
   ) {
+    self.completion = completion
     animation.configure(
       response: configuration.springResponse,
       dampingRatio: configuration.springDampingRatio
     )
-    if configuration.reducedMotion {
-      animation.stop()
+    if configuration.reducedMotion || viewEnvironment?.window == nil {
+      if animation.enabled { animation.stop() }
       animation.updateValue(to: value, postValueChanged: true)
+      finish()
       return
     }
+    if animation.enabled && animation.toValue == value { return }
     if !animation.enabled {
       animation.updateValue(to: currentValue)
       animation.velocity = velocity
     }
     animation.toValue = value
+    if animation.hasResolved() {
+      if animation.enabled { animation.stop() }
+      animation.updateValue(to: value, postValueChanged: true)
+      finish()
+      return
+    }
     animation.start()
   }
 
+  private func finish() {
+    let callback = completion
+    completion = nil
+    callback?()
+  }
+
   func stop() {
-    animation.stop()
+    completion = nil
+    if animation.enabled { animation.stop() }
   }
 }
 
 @MainActor
 final class RadiusTabMotionCoordinator {
+  private let rowClock: RadiusRowAnimationClock
   private var frameSprings: [String: RadiusFrameSpring] = [:]
+  private var frameEasings: [String: RadiusFrameEase] = [:]
   private var opacitySprings: [String: RadiusScalarSpring] = [:]
+  private var rowOpacityEasings: [String: RadiusRowOpacityEase] = [:]
+
+  init(rowClock: RadiusRowAnimationClock? = nil) {
+    self.rowClock = rowClock ?? RadiusRowAnimationClock()
+  }
+
+  func setOpacityEased(_ opacity: CGFloat, for view: NSView, key: String,
+                       animated: Bool, durationMilliseconds: Double,
+                       configuration: RadiusNativeMotionConfiguration,
+                       preserveActiveAnimation: Bool = false,
+                       completion: (() -> Void)? = nil) {
+    view.wantsLayer = true
+    opacitySprings.removeValue(forKey: key)?.stop()
+    if rowOpacityEasings[key]?.owns(view) == false {
+      rowOpacityEasings.removeValue(forKey: key)?.stop()
+    }
+    if preserveActiveAnimation && !configuration.reducedMotion && view.window != nil,
+      rowOpacityEasings[key]?.isAnimating(to: opacity) == true { return }
+    let easing = rowOpacityEasings[key] ?? RadiusRowOpacityEase(view: view, clock: rowClock)
+    rowOpacityEasings[key] = easing
+    easing.retarget(to: opacity, durationMilliseconds: durationMilliseconds,
+      animated: animated && !configuration.reducedMotion, completion: completion)
+  }
 
   func setFrame(
     _ frame: CGRect,
@@ -114,6 +332,10 @@ final class RadiusTabMotionCoordinator {
     initialFrame: CGRect? = nil,
     velocity: CGRect = .zero
   ) {
+    frameEasings.removeValue(forKey: key)?.stop()
+    if frameSprings[key]?.owns(view) == false {
+      frameSprings.removeValue(forKey: key)?.stop()
+    }
     if let initialFrame, frameSprings[key] == nil {
       view.frame = initialFrame
     }
@@ -127,17 +349,67 @@ final class RadiusTabMotionCoordinator {
     spring.retarget(to: frame, velocity: velocity, configuration: configuration)
   }
 
+  func setFrameEased(
+    _ frame: CGRect,
+    for view: NSView,
+    key: String,
+    animated: Bool,
+    durationMilliseconds: Double,
+    configuration: RadiusNativeMotionConfiguration,
+    initialFrame: CGRect? = nil,
+    preserveActiveAnimation: Bool = false,
+    tracksVerticalPointer: Bool = false,
+    completion: (() -> Void)? = nil
+  ) {
+    if frameEasings[key]?.owns(view) == false {
+      frameEasings.removeValue(forKey: key)?.stop()
+    }
+    // A layout "hold" is not a request to finish the animation. Metadata and
+    // unanimated chrome updates can arrive between any two display-link ticks.
+    if preserveActiveAnimation && !configuration.reducedMotion && view.window != nil,
+      frameEasings[key]?.isAnimating(to: frame) == true { return }
+    frameSprings.removeValue(forKey: key)?.stop()
+    if let initialFrame, frameEasings[key] == nil {
+      view.frame = initialFrame
+    }
+    guard animated && !configuration.reducedMotion && view.window != nil else {
+      frameEasings[key]?.stop(at: frame)
+      view.frame = frame
+      completion?()
+      return
+    }
+    let easing = frameEasings[key] ?? RadiusFrameEase(view: view, clock: rowClock,
+      tracksVerticalPointer: tracksVerticalPointer)
+    frameEasings[key] = easing
+    easing.retarget(
+      to: frame,
+      durationMilliseconds: durationMilliseconds,
+      reducedMotion: configuration.reducedMotion,
+      completion: completion
+    )
+  }
+
+  func hasFrameAnimation(key: String) -> Bool {
+    frameEasings[key].map { rowClock.contains($0) } ?? false
+  }
+
   func setOpacity(
     _ opacity: CGFloat,
     for view: NSView,
     key: String,
     animated: Bool,
-    configuration: RadiusNativeMotionConfiguration
+    configuration: RadiusNativeMotionConfiguration,
+    completion: (() -> Void)? = nil
   ) {
     view.wantsLayer = true
+    rowOpacityEasings.removeValue(forKey: key)?.stop()
+    if opacitySprings[key]?.owns(view) == false {
+      opacitySprings.removeValue(forKey: key)?.stop()
+    }
     guard animated && !configuration.reducedMotion && view.window != nil else {
       opacitySprings[key]?.stop()
       view.alphaValue = opacity
+      completion?()
       return
     }
     let spring = opacitySprings[key] ?? RadiusScalarSpring(
@@ -151,23 +423,61 @@ final class RadiusTabMotionCoordinator {
     spring.retarget(
       currentValue: view.alphaValue,
       to: opacity,
-      configuration: configuration
+      configuration: configuration,
+      completion: completion
     )
   }
 
   func remove(key: String) {
+    rowOpacityEasings.removeValue(forKey: key)?.stop()
     frameSprings.removeValue(forKey: key)?.stop()
+    frameEasings.removeValue(forKey: key)?.stop()
     opacitySprings.removeValue(forKey: key)?.stop()
   }
 
   func stopFrame(key: String, at frame: CGRect? = nil) {
     frameSprings[key]?.stop(at: frame)
+    frameEasings[key]?.stop(at: frame)
   }
 
   func removeAll() {
+    for easing in rowOpacityEasings.values { easing.stop() }
+    rowOpacityEasings.removeAll()
     for spring in frameSprings.values { spring.stop() }
+    for easing in frameEasings.values { easing.stop() }
     for spring in opacitySprings.values { spring.stop() }
     frameSprings.removeAll()
+    frameEasings.removeAll()
     opacitySprings.removeAll()
+  }
+}
+
+extension RadiusTabMotionCoordinator: RadiusTabRowMotionDriving {
+  func canAnimateRow(_ view: NSView) -> Bool { view.window != nil }
+
+  func positionRow(_ view: NSView, id: String, frame: CGRect, initialFrame: CGRect?,
+                   animated: Bool, durationMilliseconds: Double,
+                   configuration: RadiusNativeMotionConfiguration,
+                   preserveActiveAnimation: Bool, completion: (() -> Void)?) {
+    setFrameEased(frame, for: view, key: id, animated: animated,
+      durationMilliseconds: durationMilliseconds, configuration: configuration,
+      initialFrame: initialFrame, preserveActiveAnimation: preserveActiveAnimation,
+      completion: completion)
+  }
+
+  func fadeRow(_ view: NSView, id: String, opacity: CGFloat, animated: Bool,
+               configuration: RadiusNativeMotionConfiguration, durationMilliseconds: Double?, completion: (() -> Void)?) {
+    if let durationMilliseconds {
+      let key = "opacity:\(id)"
+      opacitySprings.removeValue(forKey: key)?.stop()
+      if rowOpacityEasings[key]?.owns(view) == false { rowOpacityEasings.removeValue(forKey: key)?.stop() }
+      let easing = rowOpacityEasings[key] ?? RadiusRowOpacityEase(view: view, clock: rowClock)
+      rowOpacityEasings[key] = easing
+      easing.retarget(to: opacity, durationMilliseconds: durationMilliseconds,
+        animated: animated && !configuration.reducedMotion, completion: completion)
+      return
+    }
+    setOpacity(opacity, for: view, key: "opacity:\(id)", animated: animated,
+      configuration: configuration, completion: completion)
   }
 }

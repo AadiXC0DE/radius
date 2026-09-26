@@ -22,7 +22,7 @@ import type {
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import {
-  SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT,
+  subscribeAcceptedSidebarTabClose,
   type SidebarAcceptedTabCloseDetail,
 } from '@renderer/features/tabs/lib/sidebar-close-presentation'
 
@@ -145,8 +145,7 @@ export function useSidebarTabDragController({
   }, [tabElementRefs])
 
   useEffect(() => {
-    const presentAcceptedClose = (event: Event) => {
-      const detail = (event as CustomEvent<SidebarAcceptedTabCloseDetail>).detail
+    const presentAcceptedClose = (detail: SidebarAcceptedTabCloseDetail) => {
       const closedTabIds = new Set(detail.closedTabIds)
       const affectedRows = new Set<HTMLElement>()
       for (const tabId of closedTabIds) {
@@ -181,8 +180,7 @@ export function useSidebarTabDragController({
       }
       if (detail.activeTabId !== null) presentTabSelection(detail.activeTabId)
     }
-    window.addEventListener(SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT, presentAcceptedClose)
-    return () => window.removeEventListener(SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT, presentAcceptedClose)
+    return subscribeAcceptedSidebarTabClose(presentAcceptedClose)
   }, [presentTabSelection, tabElementRefs])
 
   const selectTabSynchronously = useCallback(

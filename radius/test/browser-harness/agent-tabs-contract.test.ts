@@ -156,7 +156,7 @@ test('browser_claim_tab may start from a chat context while claiming a browser t
 })
 
 test('renderer agent tabs service resolves before marking borrowed tabs claimed', async () => {
-  const bridge = await source('radius/src/renderer/features/tabs/agent-tabs/use-agent-tabs-bridge.ts')
+  const bridge = await source('radius/src/renderer/features/tabs/agent-tabs/renderer-agent-tabs-bridge-service.ts')
   const service = await source('radius/src/renderer/features/tabs/agent-tabs/agent-tabs-renderer-service.ts')
   const snapshots = await source('radius/src/renderer/features/tabs/agent-tabs/agent-tabs-snapshots.ts')
   const store = await source('radius/src/renderer/features/tabs/agent-tabs/agent-tabs-ownership-store.ts')
@@ -173,9 +173,9 @@ test('renderer agent tabs service resolves before marking borrowed tabs claimed'
 
   assert.match(bridge, /AgentTabsRendererService/)
   assert.match(bridge, /agentTabsOwnershipStore/)
-  assert.match(bridge, /const subscribePopupOpened = runtime\.subscribePopupOpened/)
-  assert.match(bridge, /\}, \[subscribePopupOpened\]\)/)
-  assert.doesNotMatch(bridge, /\}, \[runtime\]\)/)
+  assert.match(bridge, /this\.commands\.subscribe/)
+  assert.match(bridge, /runtime\.subscribePopupOpened/)
+  assert.doesNotMatch(bridge, /React\./)
   assert.match(service, /case 'resolve'/)
   assert.match(service, /case 'claim'/)
   assert.match(service, /case 'commitClaim'/)

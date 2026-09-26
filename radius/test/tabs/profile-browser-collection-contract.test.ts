@@ -11569,9 +11569,12 @@ test('Electron keeps Chrome SearchTabHelper split from required native omnibox e
   const addressBar = readWorkspaceFile(
     'radius/src/renderer/features/navigation/components/address-bar.tsx',
   )
-  assertIncludes(addressBar, 'webContents?.ensureEventClientBinding()')
-  assertNotIncludes(addressBar, 'ensureEventClientBinding?.()')
-  assertIncludes(addressBar, 'nativeOmnibarResultUnsubscribeRef.current = onResultChanged((event) => {')
+  assertIncludes(addressBar, 'rendererOmniboxChromiumSessionService.start({')
+  const omniboxSessionService = readWorkspaceFile(
+    'radius/src/renderer/features/navigation/services/renderer-omnibox-chromium-session-service.ts',
+  )
+  assertIncludes(omniboxSessionService, 'options.target?.ensureEventClientBinding()')
+  assertNotIncludes(omniboxSessionService, 'ensureEventClientBinding?.()')
 })
 test('Electron keeps Chrome framebust block helper split from contentview popup owners', () => {
   const framebustHelperHeader = readWorkspaceFile(
@@ -27618,19 +27621,28 @@ test('Electron routes Chrome switch-to-tab helper through canonical tab list', (
   const addressBar = readWorkspaceFile(
     'radius/src/renderer/features/navigation/components/address-bar.tsx',
   )
+  const resultMapper = readWorkspaceFile(
+    'radius/src/renderer/features/navigation/services/renderer-omnibox-result-mapper.ts',
+  )
+  const localScopeService = readWorkspaceFile(
+    'radius/src/renderer/features/navigation/services/renderer-omnibox-local-scope-service.ts',
+  )
+  const actionService = readWorkspaceFile(
+    'radius/src/renderer/features/navigation/services/renderer-omnibox-action-service.ts',
+  )
   const openTabDetection = sliceBetween(
-    addressBar,
-    'function isOpenTabSuggestion(',
-    'function isExtensionKeywordSuggestion(',
+    resultMapper,
+    'export function isOpenTabSuggestion(',
+    'export function isExtensionKeywordSuggestion(',
   )
   assertIncludes(openTabDetection, "type === 'open-tab' || type === 'tab-switch'")
   assertIncludes(openTabDetection, 'Boolean(suggestion.hasTabMatch)')
   assertIncludes(openTabDetection, "hint.trim().toLowerCase() === 'switch to this tab'")
 
   const openTabTargetResolver = sliceBetween(
-    addressBar,
+    localScopeService,
     'function findOpenTabSuggestionTarget(',
-    'function keywordModePrefixForValue(',
+    'function localKeywordModeLabel(',
   )
   assertIncludes(openTabTargetResolver, 'isOpenTabSuggestion(suggestion)')
   assertIncludes(openTabTargetResolver, 'typeof suggestion.tabId === \'number\'')
@@ -27639,21 +27651,22 @@ test('Electron routes Chrome switch-to-tab helper through canonical tab list', (
   assertIncludes(openTabTargetResolver, 'tab.tabId === activeTabId || tab.browserTabId === activeTabId')
 
   const nativeActionCommandHandler = sliceBetween(
-    addressBar,
-    'const handleNativeOmniboxActionCommand = useCallback(async (command: string): Promise<boolean> => {',
-    'const openPageSearch = useCallback((query: string): boolean => {',
+    actionService,
+    'async executeCommand(command: string, ports: {',
+    '\n  }\n}\n\nexport const rendererOmniboxActionService',
   )
   assertNotIncludes(nativeActionCommandHandler, 'switch-to-tab')
 
   const selectionSubmitOwner = sliceBetween(
     addressBar,
-    "const localTabFallback = localSubmissionScope?.kind === 'tabs'",
+    'const localSubmission = rendererOmniboxLocalScopeService.resolveSubmission({',
     'if (trimmed === url) {',
   )
-  assertIncludes(selectionSubmitOwner, 'findOpenTabSuggestionTarget(')
+  assertIncludes(selectionSubmitOwner, 'const openTabTargetId = localSubmission.openTabId')
   assertIncludes(selectionSubmitOwner, 'response.selectedSuggestion?.tabSwitchConfirmed === true')
-  assertIncludes(selectionSubmitOwner, "const disposition = openTabTarget ? 'switch-to-tab' : 'current-tab'")
-  assertIncludes(selectionSubmitOwner, 'await onSwitchToTab?.(openTabTarget.tabId)')
+  assertIncludes(selectionSubmitOwner, "const disposition = openTabTargetId !== null ? 'switch-to-tab' : 'current-tab'")
+  assertIncludes(selectionSubmitOwner, 'rendererOmniboxActionService.executeSelectionAction({')
+  assertIncludes(selectionSubmitOwner, 'await onSwitchToTab?.(openTabTargetId)')
   assertIncludes(selectionSubmitOwner, 'omnibox.openSelection(selectionPayload)')
 })
 
@@ -31134,6 +31147,9 @@ test('Radius TabStripModel migration lanes keep Chromium as the sole live mutati
   const radiusRuntime = readWorkspaceFile(
     'radius/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
   )
+  const restoreService = readWorkspaceFile(
+    'radius/src/renderer/features/tabs/runtime/renderer-tab-session-restore-service.ts',
+  )
 
   const restore = sliceBetween(
     holder,
@@ -31159,8 +31175,12 @@ test('Radius TabStripModel migration lanes keep Chromium as the sole live mutati
     radiusRuntime.indexOf('const promoteTabToFullscreenSlot = React.useCallback'),
   )
   assertIncludes(startupRestore, 'getCurrentWindowWebContentsHandles()')
-  assertIncludes(startupRestore, 'manager.adopt(handle,')
+  assertIncludes(startupRestore, 'rendererTabContentRuntimeService.adoptStartupTabSession(')
+  assertNotIncludes(startupRestore, 'manager.adopt(handle,')
   assertIncludes(startupRestore, 'native startup restore invariant failed')
   assertNotIncludes(startupRestore, 'restoreWindowSession(')
   assertNotIncludes(startupRestore, 'loadPersistedTabGroupsSnapshot')
+  assertIncludes(restoreService, 'binding.tabManager.adopt(handle,')
+  assertIncludes(restoreService, 'binding.workspaceModel.restoreCommittedSnapshot(nativeSnapshot,')
+  assertIncludes(restoreService, "label: 'renderer.startup.restore-reconcile'")
 })

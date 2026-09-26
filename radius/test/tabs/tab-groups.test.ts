@@ -30,6 +30,7 @@ import {
   reorderPinnedTabGroupOrder,
   resolveSidebarSlotDropTarget,
   restorePinnedTabIdsFromSnapshot,
+  restoreTabLayoutFromSnapshot,
   restoreTabGroupsFromSnapshot,
   serializeTabGroupsSnapshot,
   setTabGroupPinned,
@@ -3425,6 +3426,69 @@ test('snapshot restore remaps persisted tab ids to live tab ids', () => {
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
     { ...groups[0], tabIds: [102, 103] },
   ])
+})
+
+test('snapshot restore remaps persisted split layout to live tab ids', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+      { tabId: 30, url: 'https://c.test' },
+    ],
+    [],
+    20,
+    {
+      layout: {
+        slots: [
+          {
+            id: 'split-slot',
+            root: {
+              kind: 'split',
+              id: 'split-root',
+              axis: 'horizontal',
+              sizes: [0.4, 0.6],
+              children: [
+                { kind: 'leaf', id: 'cell-a', tabId: 10 },
+                { kind: 'leaf', id: 'cell-b', tabId: 20 },
+              ],
+            },
+          },
+          {
+            id: 'single-slot',
+            root: { kind: 'leaf', id: 'cell-c', tabId: 30 },
+          },
+        ],
+        activeSlotId: 'split-slot',
+        focusedCellId: 'cell-b',
+      },
+    },
+  )
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabLayoutFromSnapshot(parsed, [101, 102, 103]), {
+    slots: [
+      {
+        id: 'split-slot',
+        root: {
+          kind: 'split',
+          id: 'split-root',
+          axis: 'horizontal',
+          sizes: [0.4, 0.6],
+          children: [
+            { kind: 'leaf', id: 'cell-a', tabId: 101 },
+            { kind: 'leaf', id: 'cell-b', tabId: 102 },
+          ],
+        },
+      },
+      {
+        id: 'single-slot',
+        root: { kind: 'leaf', id: 'cell-c', tabId: 103 },
+      },
+    ],
+    activeSlotId: 'split-slot',
+    focusedCellId: 'cell-b',
+  })
 })
 
 test('snapshot restore keeps empty project folders', () => {

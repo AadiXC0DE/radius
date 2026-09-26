@@ -15,14 +15,34 @@ import {
   type TabSearchHoverPreviewEvent,
 } from '@shared/tab-search/contracts'
 import { getNativeTabSearchPopoverBridge } from '@main/features/tabs/native-tab-search-popover-bridge'
+import {
+  SplitWithTabPromptRegistry,
+  type SplitWithTabPromptRecord,
+} from '@main/features/tabs/split-with-tab-prompt-registry'
 
 const DISMISSED_RESPONSE: SplitWithTabMenuShowResponse = {
   action: 'dismiss',
   tabId: null,
 }
 
+function isSupportedResponse(
+  intent: SplitWithTabMenuShowResponse,
+): intent is SplitWithTabMenuShowResponse {
+  return intent.action === 'select' ||
+    intent.action === 'new-tab' ||
+    intent.action === 'move-tab-left' ||
+    intent.action === 'move-tab-right' ||
+    intent.action === 'add-left-split' ||
+    intent.action === 'add-right-split' ||
+    intent.action === 'add-down-split' ||
+    intent.action === 'separate-tab-from-split' ||
+    intent.action === 'cancel' ||
+    intent.action === 'dismiss'
+}
+
 export function registerSplitWithTabHandlers(): void {
-  const bridge = getNativeTabSearchPopoverBridge()
+  const legacyBridge = getNativeTabSearchPopoverBridge()
+  const prompts = new SplitWithTabPromptRegistry()
 
   ipcMain.handle(
     SPLIT_WITH_TAB_SHOW_MENU_CHANNEL,
@@ -31,71 +51,73 @@ export function registerSplitWithTabHandlers(): void {
       request: SplitWithTabMenuShowRequest,
     ): Promise<SplitWithTabMenuShowResponse> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) {
+      if (!sourceWindow || sourceWindow.isDestroyed()) {
         return DISMISSED_RESPONSE
       }
 
       try {
-        const promptId = String(request?.promptId ?? '')
+        const promptId = String(request?.promptId ?? '').slice(0, 256)
+        if (!promptId) return DISMISSED_RESPONSE
         const sender = event.sender
         const onPreview = (tabId: number | null) => {
           if (sender.isDestroyed()) return
           const payload: TabSearchHoverPreviewEvent = { promptId, tabId }
           sender.send(TAB_SEARCH_HOVER_PREVIEW_EVENT, payload)
         }
-        const intent = await bridge.showTabSearchPopover(
+        const payload = {
           promptId,
-          sourceWindow.getNativeWindowHandle(),
-          {
-            anchorRect: {
-              x: Number(request?.anchorRect?.x) || 0,
-              y: Number(request?.anchorRect?.y) || 0,
-              width: Math.max(0, Number(request?.anchorRect?.width) || 0),
-              height: Math.max(0, Number(request?.anchorRect?.height) || 0),
-            },
-            coordinateSpace: request?.coordinateSpace === 'screen' ? 'screen' : 'view',
-            tabs: Array.isArray(request?.tabs)
-              ? request.tabs.map((tab) => ({
-                  tabId: Number(tab?.tabId) || 0,
-                  title: String(tab?.title ?? ''),
-                  url: String(tab?.url ?? ''),
-                  faviconDataUri:
-                    typeof tab?.faviconDataUri === 'string'
-                      ? tab.faviconDataUri
-                      : null,
-                  active: Boolean(tab?.active),
-                }))
-              : [],
-            placement: request?.placement === 'left' ? 'left' : 'below',
-            menuKind: 'split-with-tab',
-            sectionTitle: 'SPLIT WITH TAB',
-            includeNewTabItem: !Array.isArray(request?.commands) || request.commands.length === 0,
-            commands: Array.isArray(request?.commands)
-              ? request.commands.map((command) => ({
-                  action: String(command?.action ?? ''),
-                  label: String(command?.label ?? ''),
-                  enabled: command?.enabled !== false,
-                  separatorBefore: Boolean(command?.separatorBefore),
-                }))
-              : [],
-            appearance: getNativeAppearanceForWindow(sourceWindow),
+          anchorRect: {
+            x: Number(request?.anchorRect?.x) || 0,
+            y: Number(request?.anchorRect?.y) || 0,
+            width: Math.max(0, Number(request?.anchorRect?.width) || 0),
+            height: Math.max(0, Number(request?.anchorRect?.height) || 0),
           },
-          onPreview,
-        )
-        if (
-          intent.action === 'select' ||
-          intent.action === 'new-tab' ||
-          intent.action === 'move-tab-left' ||
-          intent.action === 'move-tab-right' ||
-          intent.action === 'add-left-split' ||
-          intent.action === 'add-right-split' ||
-          intent.action === 'separate-tab-from-split' ||
-          intent.action === 'cancel' ||
-          intent.action === 'dismiss'
-        ) {
-          return intent
+          coordinateSpace: request?.coordinateSpace === 'screen' ? 'screen' as const : 'view' as const,
+          tabs: Array.isArray(request?.tabs)
+            ? request.tabs.map((tab) => ({
+                tabId: Number(tab?.tabId) || 0,
+                title: String(tab?.title ?? '').slice(0, 1_000),
+                url: String(tab?.url ?? '').slice(0, 4_000),
+                faviconDataUri:
+                  typeof tab?.faviconDataUri === 'string'
+                    ? tab.faviconDataUri.slice(0, 1_500_000)
+                    : null,
+                active: Boolean(tab?.active),
+              }))
+            : [],
+          placement: request?.placement === 'left' ? 'left' as const : 'below' as const,
+          menuKind: 'split-with-tab' as const,
+          sectionTitle: 'SPLIT WITH TAB',
+          includeNewTabItem: !Array.isArray(request?.commands) || request.commands.length === 0,
+          commands: Array.isArray(request?.commands)
+            ? request.commands.map((command) => ({
+                action: command.action,
+                label: String(command?.label ?? '').slice(0, 160),
+                enabled: command?.enabled !== false,
+                separatorBefore: Boolean(command?.separatorBefore),
+              }))
+            : [],
+          appearance: getNativeAppearanceForWindow(sourceWindow),
         }
-        return DISMISSED_RESPONSE
+
+        if (!legacyBridge.isAvailable()) return DISMISSED_RESPONSE
+        const record: SplitWithTabPromptRecord = {
+          promptId,
+          senderId: sender.id,
+          hide: () => legacyBridge.hideTabSearchPopover(promptId),
+        }
+        prompts.replace(record)
+        try {
+          const intent = await legacyBridge.showTabSearchPopover(
+            promptId,
+            sourceWindow.getNativeWindowHandle(),
+            payload,
+            onPreview,
+          )
+          return intent && isSupportedResponse(intent) ? intent : DISMISSED_RESPONSE
+        } finally {
+          prompts.release(record)
+        }
       } catch (error) {
         console.error('[browser-shell] split-with-tab menu bridge error', error)
         return DISMISSED_RESPONSE
@@ -105,9 +127,10 @@ export function registerSplitWithTabHandlers(): void {
 
   ipcMain.handle(
     SPLIT_WITH_TAB_HIDE_MENU_CHANNEL,
-    (_event, request: SplitWithTabMenuHideRequest): boolean => {
-      if (!bridge.isAvailable()) return false
-      return bridge.hideTabSearchPopover(String(request?.promptId ?? ''))
+    (event, request: SplitWithTabMenuHideRequest): boolean => {
+      const promptId = String(request?.promptId ?? '').slice(0, 256)
+      if (!promptId) return false
+      return prompts.dismiss(event.sender.id, promptId)
     },
   )
 }

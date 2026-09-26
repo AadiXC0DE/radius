@@ -6,7 +6,7 @@ import {
   isModelForProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
-import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import type { useBrowserShellChatHost } from '../browser-shell-chat-host'

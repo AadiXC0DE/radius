@@ -21,7 +21,7 @@ export type NativeChooserDialogBridge = {
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: BrowserShellChooserDialogRequest,
-  ) => Promise<BrowserShellChooserDialogResponse | 'show-failed'>
+  ) => Promise<BrowserShellChooserDialogResponse> | 'show-failed'
   updateChooserDialog: (
     promptId: string,
     payload: BrowserShellChooserDialogRequest,
@@ -63,7 +63,7 @@ export function getNativeChooserDialogBridge(): NativeChooserDialogBridge {
 
   return {
     isAvailable: () => Boolean(module),
-    showChooserDialog: async (promptId, sourceWindowHandle, payload) => {
+    showChooserDialog: (promptId, sourceWindowHandle, payload) => {
       if (!module) return 'show-failed'
       traceNativeChooserBridge('showChooserDialog called', {
         promptId,
@@ -73,7 +73,7 @@ export function getNativeChooserDialogBridge(): NativeChooserDialogBridge {
         certificateCount: payload.certificates?.length ?? 0,
       })
 
-      return await new Promise<BrowserShellChooserDialogResponse | 'show-failed'>((resolve) => {
+      return new Promise<BrowserShellChooserDialogResponse>((resolve) => {
         let settled = false
         const settle = (response: BrowserShellChooserDialogResponse | 'show-failed') => {
           if (settled) return

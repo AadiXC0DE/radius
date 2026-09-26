@@ -3,7 +3,7 @@ import * as React from 'react'
 import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { isBookmarkableUrl } from '@renderer/features/bookmarks/lib/url'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
-import type { TabHoverCardActionEvent } from '@renderer/features/tabs/hooks/use-tab-hover-card'
+import type { TabHoverCardActionEvent } from '@renderer/features/tabs/runtime/tab-hover-card-controller'
 import {
   applySplitWithTabMenuResponse,
   buildSplitWithTabMenuEntries,

@@ -5,7 +5,7 @@ import {
   BROWSER_PASSWORD_SAVE_REQUEST_EVENT,
   type BrowserPasswordSavePromptRequest,
   type PasswordSaveDecision,
-} from '@renderer/features/tabs/runtime/tab-manager.ts'
+} from '@renderer/features/passwords/password-save-prompt-request'
 import type {
   PasswordSavePromptDecision,
   PasswordSavePromptRect,

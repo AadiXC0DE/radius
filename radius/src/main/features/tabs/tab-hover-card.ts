@@ -1,13 +1,14 @@
 // Browser-shell main-process glue for the native tab hover card.
 //
-// Wires the show / hide / update IPC channels through to the macOS
-// borderless-NSPanel bridge in `native-tab-hover-card-bridge.ts`. The
-// card is anchored to the tab's rect supplied by the renderer; button
-// clicks flow back as one-way events so the renderer can wire actions
-// without a native rebuild.
+// Wires the show / hide / update IPC channels to the integrated Swift shell for
+// native-sidebar prompts and to the standalone Objective-C++ presenter for
+// legacy/horizontal callers or fallback. The renderer supplies the tab anchor
+// and receives semantic button/hover events; neither presenter owns tab state.
 
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import {
   TAB_HOVER_CARD_BUTTON_EVENT,
   TAB_HOVER_CARD_HIDE_CHANNEL,
@@ -24,15 +25,102 @@ import {
 import { getNativeTabHoverCardBridge } from '@main/features/tabs/native-tab-hover-card-bridge'
 import { normalizeTabHoverCardPreviewItemsForMain } from '@main/features/tabs/tab-hover-card-preview-items'
 
+type TabHoverCardPresenter =
+  | {
+      kind: 'swift'
+      sender: WebContents
+      senderId: number
+      shellId: string
+      onSenderDestroyed: () => void
+    }
+  | {
+      kind: 'objective-c'
+      sender: WebContents
+      senderId: number
+      onSenderDestroyed: () => void
+    }
+
+type TabHoverCardPresenterRoute =
+  | { kind: 'swift'; shellId: string }
+  | { kind: 'objective-c' }
+
+function swiftTabHoverCardEnabled(): boolean {
+  return process.env.RADIUS_SWIFT_TAB_HOVER_CARD !== '0'
+}
+
 export function registerTabHoverCardHandlers(): void {
-  const bridge = getNativeTabHoverCardBridge()
+  const legacyBridge = getNativeTabHoverCardBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
+  const activePresenters = new Map<string, TabHoverCardPresenter>()
+
+  const hidePresenter = (promptId: string, presenter: TabHoverCardPresenter): boolean => {
+    try {
+      return presenter.kind === 'swift'
+        ? nativeShellBridge.hideTabHoverCard(presenter.shellId, promptId)
+        : legacyBridge.hideTabHoverCard(promptId)
+    } catch (error) {
+      console.error('[browser-shell] tab hover card hide failed', error)
+      return false
+    }
+  }
+
+  const releasePresenter = (
+    promptId: string,
+    presenter: TabHoverCardPresenter,
+    hide: boolean,
+  ): boolean => {
+    if (activePresenters.get(promptId) !== presenter) return false
+    activePresenters.delete(promptId)
+    presenter.sender.removeListener('destroyed', presenter.onSenderDestroyed)
+    return hide ? hidePresenter(promptId, presenter) : true
+  }
+
+  const routeMatches = (
+    presenter: TabHoverCardPresenter,
+    sender: WebContents,
+    route: TabHoverCardPresenterRoute,
+  ): boolean => (
+    presenter.senderId === sender.id &&
+    presenter.kind === route.kind &&
+    (presenter.kind !== 'swift' || (route.kind === 'swift' && presenter.shellId === route.shellId))
+  )
+
+  const trackPresenter = (
+    promptId: string,
+    sender: WebContents,
+    route: TabHoverCardPresenterRoute,
+  ): void => {
+    const existing = activePresenters.get(promptId)
+    if (existing && routeMatches(existing, sender, route)) return
+    if (existing) releasePresenter(promptId, existing, true)
+
+    let presenter: TabHoverCardPresenter
+    const onSenderDestroyed = () => {
+      releasePresenter(promptId, presenter, true)
+    }
+    presenter = route.kind === 'swift'
+      ? {
+          kind: 'swift',
+          sender,
+          senderId: sender.id,
+          shellId: route.shellId,
+          onSenderDestroyed,
+        }
+      : {
+          kind: 'objective-c',
+          sender,
+          senderId: sender.id,
+          onSenderDestroyed,
+        }
+    sender.once('destroyed', onSenderDestroyed)
+    activePresenters.set(promptId, presenter)
+  }
 
   ipcMain.handle(
     TAB_HOVER_CARD_SHOW_CHANNEL,
     (event, request: TabHoverCardShowRequest): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return false
-      if (!bridge.isAvailable()) return false
 
       const promptId = String(request?.promptId ?? '')
       if (!promptId) return false
@@ -58,34 +146,76 @@ export function registerTabHoverCardHandlers(): void {
         sender.send(TAB_HOVER_CARD_HOVER_EVENT, payload)
       }
 
+      const payload: TabHoverCardShowRequest = {
+        promptId,
+        anchorRect: {
+          x: Number(request?.anchorRect?.x) || 0,
+          y: Number(request?.anchorRect?.y) || 0,
+          width: Math.max(0, Number(request?.anchorRect?.width) || 0),
+          height: Math.max(0, Number(request?.anchorRect?.height) || 0),
+        },
+        coordinateSpace: request?.coordinateSpace === 'screen' ? 'screen' : 'view',
+        title: String(request?.title ?? '').slice(0, 1_000),
+        url: String(request?.url ?? '').slice(0, 4_000),
+        host: String(request?.host ?? '').slice(0, 1_000),
+        faviconDataUri:
+          typeof request?.faviconDataUri === 'string'
+            ? request.faviconDataUri.slice(0, 1_500_000)
+            : null,
+        items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
+        pinned: request?.pinned === true,
+        showChatAction: request?.showChatAction !== false,
+        showBookmarkAction: request?.showBookmarkAction !== false,
+        bookmarkFilled: request?.bookmarkFilled === true,
+        placement: request?.placement === 'right' ? 'right' : 'below',
+        presentationTarget: request?.presentationTarget === 'native-shell-sidebar'
+          ? 'native-shell-sidebar'
+          : undefined,
+      }
+      const nativeShellId = payload.presentationTarget === 'native-shell-sidebar'
+        ? getNativeBrowserShellIdForWebContents(sender)
+        : null
+      const useSwift = Boolean(
+        swiftTabHoverCardEnabled() &&
+        nativeShellId &&
+        nativeShellBridge.isTabHoverCardAvailable()
+      )
+      const desiredRoute: TabHoverCardPresenterRoute = useSwift && nativeShellId
+        ? { kind: 'swift', shellId: nativeShellId }
+        : { kind: 'objective-c' }
+      const existing = activePresenters.get(promptId)
+      if (existing && !routeMatches(existing, sender, desiredRoute)) {
+        releasePresenter(promptId, existing, true)
+      }
+
       try {
-        return bridge.showTabHoverCard(
+        if (useSwift && nativeShellId) {
+          const shown = nativeShellBridge.showTabHoverCard(
+            nativeShellId,
+            payload,
+            { onButtonAction, onHoverChange },
+          )
+          if (shown) {
+            trackPresenter(promptId, sender, { kind: 'swift', shellId: nativeShellId })
+            return true
+          }
+          const current = activePresenters.get(promptId)
+          if (current?.kind === 'swift') releasePresenter(promptId, current, true)
+        }
+        if (!legacyBridge.isAvailable()) return false
+        const shown = legacyBridge.showTabHoverCard(
           promptId,
           sourceWindow.getNativeWindowHandle(),
-          {
-            anchorRect: {
-              x: Number(request?.anchorRect?.x) || 0,
-              y: Number(request?.anchorRect?.y) || 0,
-              width: Math.max(0, Number(request?.anchorRect?.width) || 0),
-              height: Math.max(0, Number(request?.anchorRect?.height) || 0),
-            },
-            coordinateSpace: request?.coordinateSpace === 'screen' ? 'screen' : 'view',
-            title: String(request?.title ?? ''),
-            url: String(request?.url ?? ''),
-            host: String(request?.host ?? ''),
-            faviconDataUri:
-              typeof request?.faviconDataUri === 'string'
-                ? request.faviconDataUri
-                : null,
-            items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
-            pinned: request?.pinned === true,
-            showChatAction: request?.showChatAction !== false,
-            showBookmarkAction: request?.showBookmarkAction !== false,
-            bookmarkFilled: request?.bookmarkFilled === true,
-            placement: request?.placement === 'right' ? 'right' : 'below',
-          },
+          payload,
           { onButtonAction, onHoverChange },
         )
+        if (shown) {
+          trackPresenter(promptId, sender, { kind: 'objective-c' })
+        } else {
+          const current = activePresenters.get(promptId)
+          if (current?.kind === 'objective-c') releasePresenter(promptId, current, true)
+        }
+        return shown
       } catch (error) {
         console.error('[browser-shell] tab hover card show failed', error)
         return false
@@ -95,18 +225,20 @@ export function registerTabHoverCardHandlers(): void {
 
   ipcMain.handle(
     TAB_HOVER_CARD_UPDATE_CHANNEL,
-    (_event, request: TabHoverCardUpdateRequest): boolean => {
-      if (!bridge.isAvailable()) return false
+    (event, request: TabHoverCardUpdateRequest): boolean => {
       const promptId = String(request?.promptId ?? '')
       if (!promptId) return false
+      const presenter = activePresenters.get(promptId)
+      if (!presenter || presenter.senderId !== event.sender.id) return false
       try {
-        const payload = {
-          title: String(request?.title ?? ''),
-          url: String(request?.url ?? ''),
-          host: String(request?.host ?? ''),
+        const payload: TabHoverCardUpdateRequest = {
+          promptId,
+          title: String(request?.title ?? '').slice(0, 1_000),
+          url: String(request?.url ?? '').slice(0, 4_000),
+          host: String(request?.host ?? '').slice(0, 1_000),
           faviconDataUri:
             typeof request?.faviconDataUri === 'string'
-              ? request.faviconDataUri
+              ? request.faviconDataUri.slice(0, 1_500_000)
               : null,
           items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
           ...(typeof request?.pinned === 'boolean'
@@ -116,7 +248,9 @@ export function registerTabHoverCardHandlers(): void {
             ? { bookmarkFilled: request.bookmarkFilled }
             : {}),
         }
-        return bridge.updateTabHoverCard(promptId, payload)
+        return presenter.kind === 'swift'
+          ? nativeShellBridge.updateTabHoverCard(presenter.shellId, payload)
+          : legacyBridge.updateTabHoverCard(promptId, payload)
       } catch (error) {
         console.error('[browser-shell] tab hover card update failed', error)
         return false
@@ -126,9 +260,11 @@ export function registerTabHoverCardHandlers(): void {
 
   ipcMain.handle(
     TAB_HOVER_CARD_HIDE_CHANNEL,
-    (_event, request: TabHoverCardHideRequest): boolean => {
-      if (!bridge.isAvailable()) return false
-      return bridge.hideTabHoverCard(String(request?.promptId ?? ''))
+    (event, request: TabHoverCardHideRequest): boolean => {
+      const promptId = String(request?.promptId ?? '')
+      const presenter = activePresenters.get(promptId)
+      if (!presenter || presenter.senderId !== event.sender.id) return false
+      return releasePresenter(promptId, presenter, true)
     },
   )
 }

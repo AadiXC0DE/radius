@@ -12,7 +12,7 @@ import type { BrowserTabSelectionOptions } from '@renderer/features/tabs/hooks/u
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { useTabFinderTargetStateGetter } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
-import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
+import type { TabHoverCardPayload } from '@renderer/features/tabs/runtime/tab-hover-card-controller'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   buildTabHoverCardPreviewItems,
@@ -188,7 +188,7 @@ export function useSidebarRowActions({
 
   const handleGroupNameCommit = useCallback(
     (group: TabGroup, value: string) => {
-      renameTabGroup(group.id, value || group.name)
+      void renameTabGroup(group.id, value || group.name)
       setEditingTabGroupId(null)
     },
     [renameTabGroup, setEditingTabGroupId],

@@ -16,8 +16,10 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 
 import { app } from 'electron'
+import type { NativeBrowserShellRect } from '@shared/native-shell/contracts'
 
 type NativeWindowDragModule = {
+  beginPageWindowDrag: (sourceWindowHandle: Buffer, x: number, y: number, width: number, height: number) => boolean
   beginWindowDrag: (
     sourceWindowHandle: Buffer,
     screenX: number,
@@ -26,6 +28,7 @@ type NativeWindowDragModule = {
 }
 
 export type NativeWindowDragBridge = {
+  beginPageWindowDrag: (sourceWindowHandle: Buffer, screenRect: NativeBrowserShellRect) => boolean
   isAvailable: () => boolean
   beginWindowDrag: (
     sourceWindowHandle: Buffer,
@@ -86,6 +89,15 @@ export function getNativeWindowDragBridge(): NativeWindowDragBridge {
   const moduleRef = loadBridgeModule()
   return {
     isAvailable: () => Boolean(moduleRef),
+    beginPageWindowDrag: (handle, rect) => {
+      if (!moduleRef) return false
+      try {
+        return moduleRef.beginPageWindowDrag(handle, rect.x, rect.y, rect.width, rect.height)
+      } catch (error) {
+        console.error('[browser-shell] page window drag begin failed', error)
+        return false
+      }
+    },
     beginWindowDrag: (sourceWindowHandle, screenX, screenY) => {
       if (!moduleRef) return false
       try {

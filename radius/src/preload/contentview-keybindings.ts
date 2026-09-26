@@ -1,6 +1,11 @@
+import { installPageWindowDrag } from './page-window-drag'
+import { PAGE_WINDOW_DRAG_CHANNEL } from '../shared/window/contracts'
+
 declare const hostBridge: {
   send: (channel: string, payload?: unknown) => void
 }
+
+installPageWindowDrag(window, point => hostBridge.send(PAGE_WINDOW_DRAG_CHANNEL, point))
 
 function normalizeKey(key: string): string | null {
   if (!key || key === 'Dead' || key === 'Unidentified') return null

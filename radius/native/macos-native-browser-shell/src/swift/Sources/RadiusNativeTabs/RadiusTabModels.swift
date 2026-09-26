@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
 
+public enum RadiusNativeTabFaviconStatus: String, Codable, Sendable {
+  case streaming, done
+}
+
 public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
   public var id: Int { tabId }
 
@@ -10,9 +14,12 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
   public let active: Bool
   public let pinned: Bool
   public let loading: Bool
+  public let canGoBack: Bool
+  public let canGoForward: Bool
   public let audible: Bool
   public let muted: Bool
   public let favicons: [String]
+  public let faviconStatus: RadiusNativeTabFaviconStatus?
 
   public init(
     tabId: Int,
@@ -21,9 +28,12 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     active: Bool = false,
     pinned: Bool = false,
     loading: Bool = false,
+    canGoBack: Bool = false,
+    canGoForward: Bool = false,
     audible: Bool = false,
     muted: Bool = false,
-    favicons: [String] = []
+    favicons: [String] = [],
+    faviconStatus: RadiusNativeTabFaviconStatus? = nil
   ) {
     self.tabId = tabId
     self.title = title
@@ -31,9 +41,12 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     self.active = active
     self.pinned = pinned
     self.loading = loading
+    self.canGoBack = canGoBack
+    self.canGoForward = canGoForward
     self.audible = audible
     self.muted = muted
     self.favicons = favicons
+    self.faviconStatus = faviconStatus
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -43,9 +56,12 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     case active
     case pinned
     case loading
+    case canGoBack
+    case canGoForward
     case audible
     case muted
     case favicons
+    case faviconStatus
   }
 
   public init(from decoder: Decoder) throws {
@@ -56,9 +72,12 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     active = try values.decodeIfPresent(Bool.self, forKey: .active) ?? false
     pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     loading = try values.decodeIfPresent(Bool.self, forKey: .loading) ?? false
+    canGoBack = try values.decodeIfPresent(Bool.self, forKey: .canGoBack) ?? false
+    canGoForward = try values.decodeIfPresent(Bool.self, forKey: .canGoForward) ?? false
     audible = try values.decodeIfPresent(Bool.self, forKey: .audible) ?? false
     muted = try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false
     favicons = try values.decodeIfPresent([String].self, forKey: .favicons) ?? []
+    faviconStatus = try values.decodeIfPresent(RadiusNativeTabFaviconStatus.self, forKey: .faviconStatus)
   }
 }
 
@@ -71,6 +90,9 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
   public let pinned: Bool
   public let kind: String?
   public let managed: Bool
+  public let projectId: String?
+  public let workspaceKind: String?
+  public let emptyGroupOrderIndex: Int?
 
   public init(
     id: String,
@@ -80,7 +102,10 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
     color: String? = nil,
     pinned: Bool = false,
     kind: String? = nil,
-    managed: Bool = false
+    managed: Bool = false,
+    projectId: String? = nil,
+    workspaceKind: String? = nil,
+    emptyGroupOrderIndex: Int? = nil
   ) {
     self.id = id
     self.name = name
@@ -90,6 +115,9 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
     self.pinned = pinned
     self.kind = kind
     self.managed = managed
+    self.projectId = projectId
+    self.workspaceKind = workspaceKind
+    self.emptyGroupOrderIndex = emptyGroupOrderIndex
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -101,6 +129,9 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
     case pinned
     case kind
     case managed
+    case projectId
+    case workspaceKind
+    case emptyGroupOrderIndex
   }
 
   public init(from decoder: Decoder) throws {
@@ -113,6 +144,31 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
     pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     kind = try values.decodeIfPresent(String.self, forKey: .kind)
     managed = try values.decodeIfPresent(Bool.self, forKey: .managed) ?? false
+    projectId = try values.decodeIfPresent(String.self, forKey: .projectId)
+    workspaceKind = try values.decodeIfPresent(String.self, forKey: .workspaceKind)
+    emptyGroupOrderIndex = try values.decodeIfPresent(Int.self, forKey: .emptyGroupOrderIndex)
+  }
+}
+
+public struct RadiusNativeTabSection: Codable, Equatable, Identifiable, Sendable {
+  public let id: String
+  public let title: String
+  public let groupIds: [String]
+  public let rootPath: String
+  public let collapsed: Bool
+
+  public init(
+    id: String,
+    title: String,
+    groupIds: [String],
+    rootPath: String = "",
+    collapsed: Bool = false
+  ) {
+    self.id = id
+    self.title = title
+    self.groupIds = groupIds
+    self.rootPath = rootPath
+    self.collapsed = collapsed
   }
 }
 
@@ -227,318 +283,434 @@ public struct RadiusNativeTabLayout: Codable, Equatable, Sendable {
   }
 }
 
-public struct RadiusNativeTabMetrics: Codable, Equatable, Sendable {
-  public var sidebarWidth: Double
-  public var sidebarMinimumWidth: Double
-  public var sidebarMaximumWidth: Double
-  public var toolbarHeight: Double
-  public var sidebarHeaderHeight: Double
-  public var listTopInset: Double
-  public var listBottomInset: Double
-  public var normalLeftInset: Double
-  public var normalRightInset: Double
-  public var groupedLeftInset: Double
-  public var groupedRightInset: Double
-  public var groupHeaderRightInset: Double
-  public var rowHeight: Double
-  public var rowSpacing: Double
-  public var rowCornerRadius: Double
-  public var groupHeaderHeight: Double
-  public var pinnedTileHeight: Double
-  public var pinnedTileMinimumWidth: Double
-  public var pinnedTileSpacing: Double
-  public var pinnedTileCornerRadius: Double
-  public var pinnedSectionBottomInset: Double
-
-  public static let radiusDefaults = RadiusNativeTabMetrics(
-    sidebarWidth: 220,
-    sidebarMinimumWidth: 180,
-    sidebarMaximumWidth: 360,
-    toolbarHeight: 52,
-    sidebarHeaderHeight: 52,
-    listTopInset: 8,
-    listBottomInset: 4,
-    normalLeftInset: 8,
-    normalRightInset: 2,
-    groupedLeftInset: 32,
-    groupedRightInset: 6,
-    groupHeaderRightInset: 8,
-    rowHeight: 34,
-    rowSpacing: 4,
-    rowCornerRadius: 12,
-    groupHeaderHeight: 34,
-    pinnedTileHeight: 40,
-    pinnedTileMinimumWidth: 50,
-    pinnedTileSpacing: 6,
-    pinnedTileCornerRadius: 11,
-    pinnedSectionBottomInset: 6
-  )
-
-  private enum CodingKeys: String, CodingKey {
-    case sidebarWidth
-    case sidebarMinimumWidth
-    case sidebarMaximumWidth
-    case toolbarHeight
-    case sidebarHeaderHeight
-    case listTopInset
-    case listBottomInset
-    case normalLeftInset
-    case normalRightInset
-    case groupedLeftInset
-    case groupedRightInset
-    case groupHeaderRightInset
-    case rowHeight
-    case rowSpacing
-    case rowCornerRadius
-    case groupHeaderHeight
-    case pinnedTileHeight
-    case pinnedTileMinimumWidth
-    case pinnedTileSpacing
-    case pinnedTileCornerRadius
-    case pinnedSectionBottomInset
-  }
+public struct RadiusNativeAddressBarPresentation: Codable, Equatable, Sendable {
+  public let tabId: Int?
+  public let url: String
+  public let displayTitle: String?
+  public let displaySubtitle: String?
+  public let displayPathLabel: String?
+  public let displayPathLabelTrailingSlash: Bool
+  public let loading: Bool
+  public let loadProgress: Double
+  public let zoomPercent: Int?
+  public let zoomSequence: Int?
+  public let zoomCommand: RadiusNativePageZoomCommand?
+  public let zoomOccurredAtMs: Double?
 
   public init(
-    sidebarWidth: Double,
-    sidebarMinimumWidth: Double,
-    sidebarMaximumWidth: Double,
-    toolbarHeight: Double,
-    sidebarHeaderHeight: Double,
-    listTopInset: Double,
-    listBottomInset: Double,
-    normalLeftInset: Double,
-    normalRightInset: Double,
-    groupedLeftInset: Double,
-    groupedRightInset: Double,
-    groupHeaderRightInset: Double,
-    rowHeight: Double,
-    rowSpacing: Double,
-    rowCornerRadius: Double,
-    groupHeaderHeight: Double,
-    pinnedTileHeight: Double,
-    pinnedTileMinimumWidth: Double,
-    pinnedTileSpacing: Double,
-    pinnedTileCornerRadius: Double,
-    pinnedSectionBottomInset: Double
+    tabId: Int? = nil,
+    url: String = "",
+    displayTitle: String? = nil,
+    displaySubtitle: String? = nil,
+    displayPathLabel: String? = nil,
+    displayPathLabelTrailingSlash: Bool = false,
+    loading: Bool = false,
+    loadProgress: Double = 1,
+    zoomPercent: Int? = nil,
+    zoomSequence: Int? = nil,
+    zoomCommand: RadiusNativePageZoomCommand? = nil,
+    zoomOccurredAtMs: Double? = nil
   ) {
-    self.sidebarWidth = sidebarWidth
-    self.sidebarMinimumWidth = sidebarMinimumWidth
-    self.sidebarMaximumWidth = sidebarMaximumWidth
-    self.toolbarHeight = toolbarHeight
-    self.sidebarHeaderHeight = sidebarHeaderHeight
-    self.listTopInset = listTopInset
-    self.listBottomInset = listBottomInset
-    self.normalLeftInset = normalLeftInset
-    self.normalRightInset = normalRightInset
-    self.groupedLeftInset = groupedLeftInset
-    self.groupedRightInset = groupedRightInset
-    self.groupHeaderRightInset = groupHeaderRightInset
-    self.rowHeight = rowHeight
-    self.rowSpacing = rowSpacing
-    self.rowCornerRadius = rowCornerRadius
-    self.groupHeaderHeight = groupHeaderHeight
-    self.pinnedTileHeight = pinnedTileHeight
-    self.pinnedTileMinimumWidth = pinnedTileMinimumWidth
-    self.pinnedTileSpacing = pinnedTileSpacing
-    self.pinnedTileCornerRadius = pinnedTileCornerRadius
-    self.pinnedSectionBottomInset = pinnedSectionBottomInset
+    self.tabId = tabId
+    self.url = url
+    self.displayTitle = displayTitle
+    self.displaySubtitle = displaySubtitle
+    self.displayPathLabel = displayPathLabel
+    self.displayPathLabelTrailingSlash = displayPathLabelTrailingSlash
+    self.loading = loading
+    self.loadProgress = loadProgress
+    self.zoomPercent = zoomPercent
+    self.zoomSequence = zoomSequence
+    self.zoomCommand = zoomCommand
+    self.zoomOccurredAtMs = zoomOccurredAtMs
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case tabId
+    case url
+    case displayTitle
+    case displaySubtitle
+    case displayPathLabel
+    case displayPathLabelTrailingSlash
+    case loading
+    case loadProgress
+    case zoomPercent
+    case zoomSequence
+    case zoomCommand
+    case zoomOccurredAtMs
   }
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = Self.radiusDefaults
-    sidebarWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? defaults.sidebarWidth
-    sidebarMinimumWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarMinimumWidth) ?? defaults.sidebarMinimumWidth
-    sidebarMaximumWidth = try values.decodeIfPresent(Double.self, forKey: .sidebarMaximumWidth) ?? defaults.sidebarMaximumWidth
-    toolbarHeight = try values.decodeIfPresent(Double.self, forKey: .toolbarHeight) ?? defaults.toolbarHeight
-    sidebarHeaderHeight = try values.decodeIfPresent(Double.self, forKey: .sidebarHeaderHeight) ?? defaults.sidebarHeaderHeight
-    listTopInset = try values.decodeIfPresent(Double.self, forKey: .listTopInset) ?? defaults.listTopInset
-    listBottomInset = try values.decodeIfPresent(Double.self, forKey: .listBottomInset) ?? defaults.listBottomInset
-    normalLeftInset = try values.decodeIfPresent(Double.self, forKey: .normalLeftInset) ?? defaults.normalLeftInset
-    normalRightInset = try values.decodeIfPresent(Double.self, forKey: .normalRightInset) ?? defaults.normalRightInset
-    groupedLeftInset = try values.decodeIfPresent(Double.self, forKey: .groupedLeftInset) ?? defaults.groupedLeftInset
-    groupedRightInset = try values.decodeIfPresent(Double.self, forKey: .groupedRightInset) ?? defaults.groupedRightInset
-    groupHeaderRightInset = try values.decodeIfPresent(Double.self, forKey: .groupHeaderRightInset) ?? defaults.groupHeaderRightInset
-    rowHeight = try values.decodeIfPresent(Double.self, forKey: .rowHeight) ?? defaults.rowHeight
-    rowSpacing = try values.decodeIfPresent(Double.self, forKey: .rowSpacing) ?? defaults.rowSpacing
-    rowCornerRadius = try values.decodeIfPresent(Double.self, forKey: .rowCornerRadius) ?? defaults.rowCornerRadius
-    groupHeaderHeight = try values.decodeIfPresent(Double.self, forKey: .groupHeaderHeight) ?? defaults.groupHeaderHeight
-    pinnedTileHeight = try values.decodeIfPresent(Double.self, forKey: .pinnedTileHeight) ?? defaults.pinnedTileHeight
-    pinnedTileMinimumWidth = try values.decodeIfPresent(Double.self, forKey: .pinnedTileMinimumWidth) ?? defaults.pinnedTileMinimumWidth
-    pinnedTileSpacing = try values.decodeIfPresent(Double.self, forKey: .pinnedTileSpacing) ?? defaults.pinnedTileSpacing
-    pinnedTileCornerRadius = try values.decodeIfPresent(Double.self, forKey: .pinnedTileCornerRadius) ?? defaults.pinnedTileCornerRadius
-    pinnedSectionBottomInset = try values.decodeIfPresent(Double.self, forKey: .pinnedSectionBottomInset) ?? defaults.pinnedSectionBottomInset
+    tabId = try values.decodeIfPresent(Int.self, forKey: .tabId)
+    url = try values.decodeIfPresent(String.self, forKey: .url) ?? ""
+    displayTitle = try values.decodeIfPresent(String.self, forKey: .displayTitle)
+    displaySubtitle = try values.decodeIfPresent(String.self, forKey: .displaySubtitle)
+    displayPathLabel = try values.decodeIfPresent(String.self, forKey: .displayPathLabel)
+    displayPathLabelTrailingSlash =
+      try values.decodeIfPresent(Bool.self, forKey: .displayPathLabelTrailingSlash) ?? false
+    loading = try values.decodeIfPresent(Bool.self, forKey: .loading) ?? false
+    loadProgress = try values.decodeIfPresent(Double.self, forKey: .loadProgress) ?? 1
+    let decodedZoomPercent = try values.decodeIfPresent(Int.self, forKey: .zoomPercent)
+    let decodedZoomSequence = try values.decodeIfPresent(Int.self, forKey: .zoomSequence)
+    let decodedZoomCommand = try values.decodeIfPresent(
+      RadiusNativePageZoomCommand.self,
+      forKey: .zoomCommand
+    )
+    let decodedZoomOccurredAtMs = try values.decodeIfPresent(
+      Double.self,
+      forKey: .zoomOccurredAtMs
+    )
+    let hasCompleteZoomEvent = decodedZoomPercent != nil && decodedZoomSequence != nil
+      && decodedZoomCommand != nil && decodedZoomOccurredAtMs != nil
+    zoomPercent = hasCompleteZoomEvent ? decodedZoomPercent : nil
+    zoomSequence = hasCompleteZoomEvent ? decodedZoomSequence : nil
+    zoomCommand = hasCompleteZoomEvent ? decodedZoomCommand : nil
+    zoomOccurredAtMs = hasCompleteZoomEvent ? decodedZoomOccurredAtMs : nil
   }
 }
 
-public struct RadiusNativeMotionConfiguration: Codable, Equatable, Sendable {
-  public var rowDurationMilliseconds: Double
-  public var fastDurationMilliseconds: Double
-  public var collapseDurationMilliseconds: Double
-  public var springResponse: Double
-  public var springDampingRatio: Double
-  public var dragLiftScale: Double
-  public var dragLiftShadowOpacity: Double
-  public var reducedMotion: Bool
-
-  public static let radiusDefaults = RadiusNativeMotionConfiguration(
-    rowDurationMilliseconds: 200,
-    fastDurationMilliseconds: 120,
-    collapseDurationMilliseconds: 220,
-    springResponse: 0.30,
-    springDampingRatio: 0.82,
-    dragLiftScale: 1.015,
-    dragLiftShadowOpacity: 0.18,
-    reducedMotion: false
-  )
-
-  private enum CodingKeys: String, CodingKey {
-    case rowDurationMilliseconds
-    case fastDurationMilliseconds
-    case collapseDurationMilliseconds
-    case springResponse
-    case springDampingRatio
-    case dragLiftScale
-    case dragLiftShadowOpacity
-    case reducedMotion
-  }
+public struct RadiusNativeDownloadsPresentation: Codable, Equatable, Sendable {
+  public let visible: Bool
+  public let showProgress: Bool
+  public let progress: Double
+  public let progressCompletionMs: Double
+  public let shimmering: Bool
 
   public init(
-    rowDurationMilliseconds: Double,
-    fastDurationMilliseconds: Double,
-    collapseDurationMilliseconds: Double,
-    springResponse: Double,
-    springDampingRatio: Double,
-    dragLiftScale: Double,
-    dragLiftShadowOpacity: Double,
-    reducedMotion: Bool
+    visible: Bool = false,
+    showProgress: Bool = false,
+    progress: Double = 0,
+    progressCompletionMs: Double = 0,
+    shimmering: Bool = false
   ) {
-    self.rowDurationMilliseconds = rowDurationMilliseconds
-    self.fastDurationMilliseconds = fastDurationMilliseconds
-    self.collapseDurationMilliseconds = collapseDurationMilliseconds
-    self.springResponse = springResponse
-    self.springDampingRatio = springDampingRatio
-    self.dragLiftScale = dragLiftScale
-    self.dragLiftShadowOpacity = dragLiftShadowOpacity
-    self.reducedMotion = reducedMotion
+    self.visible = visible
+    self.showProgress = showProgress
+    self.progress = min(1, max(0, progress))
+    self.progressCompletionMs = min(60_000, max(0, progressCompletionMs))
+    self.shimmering = shimmering
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case visible
+    case showProgress
+    case progress
+    case progressCompletionMs
+    case shimmering
   }
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = Self.radiusDefaults
-    rowDurationMilliseconds = try values.decodeIfPresent(Double.self, forKey: .rowDurationMilliseconds) ?? defaults.rowDurationMilliseconds
-    fastDurationMilliseconds = try values.decodeIfPresent(Double.self, forKey: .fastDurationMilliseconds) ?? defaults.fastDurationMilliseconds
-    collapseDurationMilliseconds = try values.decodeIfPresent(Double.self, forKey: .collapseDurationMilliseconds) ?? defaults.collapseDurationMilliseconds
-    springResponse = try values.decodeIfPresent(Double.self, forKey: .springResponse) ?? defaults.springResponse
-    springDampingRatio = try values.decodeIfPresent(Double.self, forKey: .springDampingRatio) ?? defaults.springDampingRatio
-    dragLiftScale = try values.decodeIfPresent(Double.self, forKey: .dragLiftScale) ?? defaults.dragLiftScale
-    dragLiftShadowOpacity = try values.decodeIfPresent(Double.self, forKey: .dragLiftShadowOpacity) ?? defaults.dragLiftShadowOpacity
-    reducedMotion = try values.decodeIfPresent(Bool.self, forKey: .reducedMotion) ?? defaults.reducedMotion
+    self.init(
+      visible: try values.decodeIfPresent(Bool.self, forKey: .visible) ?? false,
+      showProgress: try values.decodeIfPresent(Bool.self, forKey: .showProgress) ?? false,
+      progress: try values.decodeIfPresent(Double.self, forKey: .progress) ?? 0,
+      progressCompletionMs:
+        try values.decodeIfPresent(Double.self, forKey: .progressCompletionMs) ?? 0,
+      shimmering: try values.decodeIfPresent(Bool.self, forKey: .shimmering) ?? false
+    )
+  }
+}
+
+public enum RadiusNativeBookmarkBarItemType: String, Codable, Sendable {
+  case bookmark
+  case folder
+}
+
+public struct RadiusNativeBookmarkBarItem: Codable, Equatable, Identifiable, Sendable {
+  public let type: RadiusNativeBookmarkBarItemType
+  public let id: String
+  public let title: String
+  public let url: String?
+  public let faviconUrl: String?
+  public let children: [RadiusNativeBookmarkBarItem]
+
+  public init(
+    type: RadiusNativeBookmarkBarItemType,
+    id: String,
+    title: String,
+    url: String? = nil,
+    faviconUrl: String? = nil,
+    children: [RadiusNativeBookmarkBarItem] = []
+  ) {
+    self.type = type
+    self.id = id
+    self.title = title
+    self.url = url
+    self.faviconUrl = faviconUrl
+    self.children = children
+  }
+}
+
+public enum RadiusNativeBookmarkBarVisibility: String, Codable, Sendable {
+  case always
+  case newtab
+  case never
+}
+
+public struct RadiusNativeBookmarkBarPresentation: Codable, Equatable, Sendable {
+  public let revision: Int
+  public let visibility: RadiusNativeBookmarkBarVisibility
+  public let items: [RadiusNativeBookmarkBarItem]
+
+  public init(
+    revision: Int = 0,
+    visibility: RadiusNativeBookmarkBarVisibility = .newtab,
+    items: [RadiusNativeBookmarkBarItem] = []
+  ) {
+    self.revision = revision
+    self.visibility = visibility
+    self.items = items
   }
 }
 
 public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
+  public let protocolVersion: Int
+  public let revision: Int
+  public let nativeRevision: Int
+  public let nativeLayoutRevision: Int
   public let shellId: String
   public let profileName: String
   public let accentColor: String
   public let dark: Bool
   public let sidebarCollapsed: Bool
   public let activeTabId: Int?
-  public let activeUrl: String
-  public let activeAddressDisplayValue: String
-  public let activeAddressEditValue: String
-  public let canGoBack: Bool
-  public let canGoForward: Bool
-  public let loading: Bool
+  public let sidebarWidth: Double
+  public let sidebarMinimumWidth: Double
+  public let contentFullscreen: Bool
+  public let contentFullscreenWebContentsId: Int?
+  public let browserContentHidden: Bool
+  public let chatPanel: RadiusNativeChatPanelPresentation
+  public let singlePaneLayout: RadiusNativeSinglePaneLayout
+  public let splitPaneToolbars: [RadiusNativeSplitPaneToolbar]
+  public var focusedSplitPaneToolbar: RadiusNativeSplitPaneToolbar? {
+    splitPaneToolbars.first(where: {
+      $0.cellId == splitLayout.focusedCellId && $0.tabId == activeTabId
+    })
+  }
+  public let addressBarPresentation: RadiusNativeAddressBarPresentation
+  public let nativeSplitControlEnabled: Bool
+  public let projectsCollapsed: Bool
+  public let downloadsPresentation: RadiusNativeDownloadsPresentation
+  public let bookmarkBar: RadiusNativeBookmarkBarPresentation
   public let tabs: [RadiusNativeTab]
   public let tabGroups: [RadiusNativeTabGroup]
+  public let tabSections: [RadiusNativeTabSection]
   public let splitLayout: RadiusNativeTabLayout
-  public let metrics: RadiusNativeTabMetrics
-  public let motion: RadiusNativeMotionConfiguration
 
   private enum CodingKeys: String, CodingKey {
+    case protocolVersion
+    case revision
+    case nativeRevision
+    case nativeLayoutRevision
     case shellId
     case profileName
     case accentColor
     case dark
     case sidebarCollapsed
     case activeTabId
-    case activeUrl
-    case activeAddressDisplayValue
-    case activeAddressEditValue
-    case canGoBack
-    case canGoForward
-    case loading
+    case sidebarWidth
+    case sidebarMinimumWidth
+    case contentFullscreen
+    case contentFullscreenWebContentsId
+    case browserContentHidden
+    case chatPanel
+    case singlePaneLayout
+    case splitPaneToolbars
+    case addressBarPresentation
+    case nativeSplitControlEnabled
+    case projectsCollapsed
+    case downloadsPresentation
+    case bookmarkBar
     case tabs
     case tabGroups
+    case tabSections
     case splitLayout
-    case metrics
-    case motion
   }
 
   public init(
+    protocolVersion: Int = RadiusNativeShellProtocol.version,
+    revision: Int = 0,
+    nativeRevision: Int = 0,
+    nativeLayoutRevision: Int = 0,
     shellId: String,
     profileName: String = "Profile",
     accentColor: String = "#7c5cff",
     dark: Bool = false,
     sidebarCollapsed: Bool = false,
     activeTabId: Int? = nil,
-    activeUrl: String = "",
-    activeAddressDisplayValue: String = "",
-    activeAddressEditValue: String = "",
-    canGoBack: Bool = false,
-    canGoForward: Bool = false,
-    loading: Bool = false,
+    sidebarWidth: Double = RadiusNativeShellProtocol.sidebarWidth,
+    sidebarMinimumWidth: Double = RadiusNativeShellProtocol.sidebarMinimumWidth,
+    contentFullscreen: Bool = false,
+    contentFullscreenWebContentsId: Int? = nil,
+    browserContentHidden: Bool = false,
+    chatPanel: RadiusNativeChatPanelPresentation = .init(),
+    singlePaneLayout: RadiusNativeSinglePaneLayout = .init(),
+    splitPaneToolbars: [RadiusNativeSplitPaneToolbar] = [],
+    focusedSplitPaneToolbar: RadiusNativeSplitPaneToolbar? = nil,
+    addressBarPresentation: RadiusNativeAddressBarPresentation = .init(),
+    nativeSplitControlEnabled: Bool = false,
+    projectsCollapsed: Bool = false,
+    downloadsPresentation: RadiusNativeDownloadsPresentation = .init(),
+    bookmarkBar: RadiusNativeBookmarkBarPresentation = .init(),
     tabs: [RadiusNativeTab] = [],
     tabGroups: [RadiusNativeTabGroup] = [],
-    splitLayout: RadiusNativeTabLayout = .init(),
-    metrics: RadiusNativeTabMetrics = .radiusDefaults,
-    motion: RadiusNativeMotionConfiguration = .radiusDefaults
+    tabSections: [RadiusNativeTabSection] = [],
+    splitLayout: RadiusNativeTabLayout = .init()
   ) {
+    self.protocolVersion = protocolVersion
+    self.revision = revision
+    self.nativeRevision = nativeRevision
+    self.nativeLayoutRevision = nativeLayoutRevision
     self.shellId = shellId
     self.profileName = profileName
     self.accentColor = accentColor
     self.dark = dark
     self.sidebarCollapsed = sidebarCollapsed
     self.activeTabId = activeTabId
-    self.activeUrl = activeUrl
-    self.activeAddressDisplayValue = activeAddressDisplayValue
-    self.activeAddressEditValue = activeAddressEditValue
-    self.canGoBack = canGoBack
-    self.canGoForward = canGoForward
-    self.loading = loading
+    self.sidebarWidth = sidebarWidth
+    self.sidebarMinimumWidth = sidebarMinimumWidth
+    self.contentFullscreenWebContentsId = contentFullscreenWebContentsId
+    self.contentFullscreen = contentFullscreenWebContentsId != nil || contentFullscreen
+    self.browserContentHidden = browserContentHidden
+    self.chatPanel = chatPanel
+    self.singlePaneLayout = singlePaneLayout
+    self.splitPaneToolbars = splitPaneToolbars.isEmpty
+      ? [focusedSplitPaneToolbar].compactMap { $0 }
+      : splitPaneToolbars
+    self.addressBarPresentation = addressBarPresentation
+    self.nativeSplitControlEnabled = nativeSplitControlEnabled
+    self.projectsCollapsed = projectsCollapsed
+    self.downloadsPresentation = downloadsPresentation
+    self.bookmarkBar = bookmarkBar
     self.tabs = tabs
     self.tabGroups = tabGroups
+    self.tabSections = tabSections
     self.splitLayout = splitLayout
-    self.metrics = metrics
-    self.motion = motion
   }
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
+    protocolVersion =
+      try values.decodeIfPresent(Int.self, forKey: .protocolVersion)
+      ?? RadiusNativeShellProtocol.version
+    guard protocolVersion == RadiusNativeShellProtocol.version else {
+      throw DecodingError.dataCorruptedError(
+        forKey: .protocolVersion,
+        in: values,
+        debugDescription:
+          "Unsupported native shell protocol version \(protocolVersion); expected \(RadiusNativeShellProtocol.version)"
+      )
+    }
+    revision = try values.decodeIfPresent(Int.self, forKey: .revision) ?? 0
+    nativeRevision = try values.decodeIfPresent(Int.self, forKey: .nativeRevision) ?? 0
+    nativeLayoutRevision =
+      try values.decodeIfPresent(Int.self, forKey: .nativeLayoutRevision) ?? 0
     shellId = try values.decodeIfPresent(String.self, forKey: .shellId) ?? ""
     profileName = try values.decodeIfPresent(String.self, forKey: .profileName) ?? "Profile"
     accentColor = try values.decodeIfPresent(String.self, forKey: .accentColor) ?? "#7c5cff"
     dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
     sidebarCollapsed = try values.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false
     activeTabId = try values.decodeIfPresent(Int.self, forKey: .activeTabId)
-    activeUrl = try values.decodeIfPresent(String.self, forKey: .activeUrl) ?? ""
-    activeAddressDisplayValue = try values.decodeIfPresent(
-      String.self,
-      forKey: .activeAddressDisplayValue
-    ) ?? activeUrl
-    activeAddressEditValue = try values.decodeIfPresent(
-      String.self,
-      forKey: .activeAddressEditValue
-    ) ?? activeUrl
-    canGoBack = try values.decodeIfPresent(Bool.self, forKey: .canGoBack) ?? false
-    canGoForward = try values.decodeIfPresent(Bool.self, forKey: .canGoForward) ?? false
-    loading = try values.decodeIfPresent(Bool.self, forKey: .loading) ?? false
+    sidebarWidth =
+      try values.decodeIfPresent(Double.self, forKey: .sidebarWidth)
+      ?? RadiusNativeShellProtocol.sidebarWidth
+    sidebarMinimumWidth =
+      try values.decodeIfPresent(Double.self, forKey: .sidebarMinimumWidth)
+      ?? RadiusNativeShellProtocol.sidebarMinimumWidth
+    let decodedContentFullscreen = try values.decodeIfPresent(
+      Bool.self,
+      forKey: .contentFullscreen
+    ) ?? false
+    contentFullscreenWebContentsId = try values.decodeIfPresent(
+      Int.self,
+      forKey: .contentFullscreenWebContentsId
+    )
+    contentFullscreen = contentFullscreenWebContentsId != nil || decodedContentFullscreen
+    browserContentHidden = try values.decodeIfPresent(
+      Bool.self,
+      forKey: .browserContentHidden
+    ) ?? false
+    chatPanel = try values.decodeIfPresent(
+      RadiusNativeChatPanelPresentation.self,
+      forKey: .chatPanel
+    ) ?? .init()
+    singlePaneLayout =
+      try values.decodeIfPresent(
+        RadiusNativeSinglePaneLayout.self,
+        forKey: .singlePaneLayout
+      ) ?? .init()
+    splitPaneToolbars = try values.decodeIfPresent(
+      [RadiusNativeSplitPaneToolbar].self,
+      forKey: .splitPaneToolbars
+    ) ?? []
+    addressBarPresentation =
+      try values.decodeIfPresent(
+        RadiusNativeAddressBarPresentation.self,
+        forKey: .addressBarPresentation
+      ) ?? .init()
+    nativeSplitControlEnabled =
+      try values.decodeIfPresent(
+        Bool.self,
+        forKey: .nativeSplitControlEnabled
+      ) ?? false
+    projectsCollapsed = try values.decodeIfPresent(Bool.self, forKey: .projectsCollapsed) ?? false
+    downloadsPresentation = try values.decodeIfPresent(
+      RadiusNativeDownloadsPresentation.self,
+      forKey: .downloadsPresentation
+    ) ?? .init()
+    bookmarkBar = try values.decodeIfPresent(
+      RadiusNativeBookmarkBarPresentation.self,
+      forKey: .bookmarkBar
+    ) ?? .init()
     tabs = try values.decodeIfPresent([RadiusNativeTab].self, forKey: .tabs) ?? []
     tabGroups = try values.decodeIfPresent([RadiusNativeTabGroup].self, forKey: .tabGroups) ?? []
-    splitLayout = try values.decodeIfPresent(RadiusNativeTabLayout.self, forKey: .splitLayout) ?? .init()
-    metrics = try values.decodeIfPresent(RadiusNativeTabMetrics.self, forKey: .metrics) ?? .radiusDefaults
-    motion = try values.decodeIfPresent(RadiusNativeMotionConfiguration.self, forKey: .motion) ?? .radiusDefaults
+    tabSections =
+      try values.decodeIfPresent([RadiusNativeTabSection].self, forKey: .tabSections) ?? []
+    splitLayout =
+      try values.decodeIfPresent(RadiusNativeTabLayout.self, forKey: .splitLayout) ?? .init()
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var values = encoder.container(keyedBy: CodingKeys.self)
+    try values.encode(protocolVersion, forKey: .protocolVersion)
+    try values.encode(revision, forKey: .revision)
+    try values.encode(nativeRevision, forKey: .nativeRevision)
+    try values.encode(nativeLayoutRevision, forKey: .nativeLayoutRevision)
+    try values.encode(shellId, forKey: .shellId)
+    try values.encode(profileName, forKey: .profileName)
+    try values.encode(accentColor, forKey: .accentColor)
+    try values.encode(dark, forKey: .dark)
+    try values.encode(sidebarCollapsed, forKey: .sidebarCollapsed)
+    if let activeTabId {
+      try values.encode(activeTabId, forKey: .activeTabId)
+    } else {
+      try values.encodeNil(forKey: .activeTabId)
+    }
+    try values.encode(sidebarWidth, forKey: .sidebarWidth)
+    try values.encode(sidebarMinimumWidth, forKey: .sidebarMinimumWidth)
+    try values.encode(contentFullscreen, forKey: .contentFullscreen)
+    if let contentFullscreenWebContentsId {
+      try values.encode(
+        contentFullscreenWebContentsId,
+        forKey: .contentFullscreenWebContentsId
+      )
+    } else {
+      try values.encodeNil(forKey: .contentFullscreenWebContentsId)
+    }
+    try values.encode(browserContentHidden, forKey: .browserContentHidden)
+    try values.encode(chatPanel, forKey: .chatPanel)
+    try values.encode(singlePaneLayout, forKey: .singlePaneLayout)
+    try values.encode(splitPaneToolbars, forKey: .splitPaneToolbars)
+    try values.encode(addressBarPresentation, forKey: .addressBarPresentation)
+    try values.encode(nativeSplitControlEnabled, forKey: .nativeSplitControlEnabled)
+    try values.encode(projectsCollapsed, forKey: .projectsCollapsed)
+    try values.encode(downloadsPresentation, forKey: .downloadsPresentation)
+    try values.encode(bookmarkBar, forKey: .bookmarkBar)
+    try values.encode(tabs, forKey: .tabs)
+    try values.encode(tabGroups, forKey: .tabGroups)
+    try values.encode(tabSections, forKey: .tabSections)
+    try values.encode(splitLayout, forKey: .splitLayout)
   }
 }
 

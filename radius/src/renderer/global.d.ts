@@ -174,12 +174,16 @@ import type {
   SidebarOverlayShowRequest,
 } from '@shared/sidebar-overlay/contracts'
 import type {
+  NativeBrowserShellCommandResult,
   NativeBrowserShellIntent,
   NativeBrowserShellState,
+  NativeBrowserShellViewportDiagnostics,
+  NativeBrowserShellViewportsReady,
 } from '@shared/native-shell/contracts'
 import type {
   OmnibarOverlayHideRequest,
   OmnibarOverlayInputEvent,
+  NativeOmnibarDiagnostics,
   OmnibarOverlayShowRequest,
   OmnibarOverlayShowResponse,
   OmnibarOverlayUpdateRequest,
@@ -550,6 +554,7 @@ declare global {
     readonly VITE_RADIUS_TAB_CLOSE_GROUP_DEBUG_URL?: string
     readonly VITE_RADIUS_TAB_FLICKER_DEBUG?: string
     readonly VITE_RADIUS_TAB_FLICKER_DEBUG_URL?: string
+    readonly VITE_RADIUS_NATIVE_SHELL?: string
     readonly VITE_RADIUS_SHORTCUT_DEBUG?: string
     readonly VITE_RADIUS_SHORTCUT_DEBUG_URL?: string
     readonly VITE_RADIUS_WORKSPACE_MODEL_PARITY?: string
@@ -846,6 +851,25 @@ declare global {
 
   interface BrowserShellBenchmarkBridge {
     snapshot: () => BrowserShellBenchmarkTabSnapshot[]
+    extensionActionToolbarSnapshot: (tabId: number) => {
+      actions: readonly BrowserShellExtensionActionMetadata[]
+      browserTabId: number | null
+      executingExtensionId: string | null
+      openPopupExtensionId: string | null
+      pinnedActions: readonly BrowserShellExtensionActionMetadata[]
+      revision: number
+      tabId: number | null
+      visibleActions: readonly BrowserShellExtensionActionMetadata[]
+    }
+    pwaToolbarSnapshot: (tabId: number) => {
+      appName: string
+      checking: boolean
+      enabled: boolean
+      installing: boolean
+      revision: number
+      tabId: number | null
+      visible: boolean
+    }
     attachProjectToNewtab: (request: {
       browserTabId: number
       projectPath: string
@@ -865,6 +889,28 @@ declare global {
       focusedCellId?: string | null
       settleMs?: number
     }) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    nativeWindowDiagnosticsForTest: () => Promise<{
+      windowId: number | null
+      screenX: number
+      screenY: number
+      outerWidth: number
+      outerHeight: number
+      nativeRevision: number
+      nativeLayoutRevision: number
+      geometry: NativeBrowserShellGeometry | null
+    }>
+    openBrowserWindowForTest: () => Promise<BrowserShellOpenPagePopupWindowResponse>
+    beginTabTearOutForTest: (tabId: number) => Promise<{
+      previewSessionId: string
+      sourcePoint: ScreenPoint
+      tabRect: ScreenRect
+    } | null>
+    updateTabTearOutForTest: (
+      previewSessionId: string,
+      pointer: ScreenPoint,
+    ) => Promise<void>
+    commitTabTearOutForTest: (previewSessionId: string, tabId: number) => Promise<void>
+    cancelTabTearOutForTest: (previewSessionId: string) => Promise<void>
     tabGroups: () => BrowserShellBenchmarkTabGroupSnapshot[]
     createGroupWithTab: (tabId: number, options?: {
       name?: string
@@ -893,6 +939,13 @@ declare global {
       tabIds: readonly number[],
       targetOrderIndex: number,
       targetGroup: { groupId: string; tabIndex?: number } | null,
+      options?: {
+        operationId?: string
+        anchorTabId?: number | null
+        anchorPosition?: 'before' | 'after'
+        targetPinned?: boolean
+        targetPinnedIndex?: number | null
+      },
     ) => Promise<{ acceptedRevision: number } | null>
     ungroupTab: (tabId: number) => Promise<void>
     reorderTabGroup: (groupId: string, newIndex: number) => Promise<void>
@@ -978,6 +1031,7 @@ declare global {
   }
 
   interface BrowserShellElectronWebContentsCloseTabsOptions extends ElectronWebContentsCloseOptions {
+    expectedLayoutRevision?: number
     expectedRevision?: number
     cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
     chromePhase?: 'wait-for-close' | 'fast-if-no-beforeunload'
@@ -1097,6 +1151,8 @@ declare global {
     moveToIndex?(index: number): boolean
     setPinned?(pinned: boolean): boolean
     setHighlighted?(highlighted: boolean): boolean
+    /** Focus the holder-backed Chromium guest without a live DOM element call. */
+    focusContentViewGuest?(): boolean
     setFrozen?(frozen: boolean): boolean
     discard?(): boolean
     setNeedsAttention?(needsAttention: boolean): boolean
@@ -1347,12 +1403,20 @@ declare global {
          */
         groupIntent?: BrowserShellElectronWebContentsPlacementGroupIntent
       }
-    | {
+    | ({
         type: 'setPinned'
-        tab: BrowserShellElectronWebContentsTabTransactionRef
         pinned: boolean
         options?: BrowserShellElectronWebContentsSetTabPinnedOptions
-      }
+      } & (
+        | {
+            tab: BrowserShellElectronWebContentsTabTransactionRef
+            tabs?: never
+          }
+        | {
+            tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef>
+            tab?: never
+          }
+      ))
     | {
         type: 'activateTab'
         tab: BrowserShellElectronWebContentsTabTransactionRef
@@ -1506,6 +1570,28 @@ declare global {
     acceptedLayoutRevision: number
   }
 
+  interface BrowserShellElectronWebContentsTransferTabsIntoCurrentWindowOptions {
+    index?: number
+    expectedRevision?: number
+    expectedSourceRevision?: number
+    replaceCurrentTabs?: boolean
+    activeTab?: BrowserShellElectronWebContentsRef
+    group?: {
+      groupId?: number
+      collapsed?: boolean
+      color?: string
+      title?: string
+      metadata?: unknown
+    }
+    layout?: BrowserShellElectronWebContentsTabLayoutState
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+  }
+
+  interface BrowserShellElectronWebContentsTransferTabsIntoCurrentWindowResult
+    extends BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowResult {
+    sourceRevision: number
+  }
+
   interface BrowserShellElectronWebContentsMoveTabGroupToCurrentWindowOptions {
     anchor?: BrowserShellElectronWebContentsRef
     index?: number
@@ -1639,6 +1725,10 @@ declare global {
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
       options?: BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowOptions,
     ): BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowResult
+    transferTabsIntoCurrentWindow(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options?: BrowserShellElectronWebContentsTransferTabsIntoCurrentWindowOptions,
+    ): BrowserShellElectronWebContentsTransferTabsIntoCurrentWindowResult
     moveTabsToWindow(
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
       options?: BrowserShellElectronWebContentsAdoptTabsIntoCurrentWindowOptions,
@@ -1876,11 +1966,15 @@ declare global {
     bindWebContents(webContents: ElectronWebContents): Promise<void>
     unbindWebContents(): Promise<void>
     /**
-     * Flushes the native viewport bounds from the element's current DOM
-     * rectangle. Use after moving an already-bound contentview without a
-     * resize, such as split-pane reordering.
+     * Flushes the native viewport bounds from the effective rectangle.
      */
     syncViewportRect?(): boolean
+    setViewportRectOverride?(rect: {
+      x: number
+      y: number
+      width: number
+      height: number
+    } | null): boolean
     setFirstMouseBehavior?(mode: ContentViewFirstMouseBehavior): ContentViewFirstMouseBehavior
     getFirstMouseBehavior?(): ContentViewFirstMouseBehavior
     send?(channel: string, payload?: unknown): void
@@ -1987,6 +2081,7 @@ declare global {
       openPagePopupWindow: (
         request: BrowserShellOpenPagePopupWindowRequest,
       ) => Promise<BrowserShellOpenPagePopupWindowResponse>
+      openBrowserWindowForTest: () => Promise<BrowserShellOpenPagePopupWindowResponse>
       onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
@@ -2353,8 +2448,22 @@ declare global {
       ) => () => void
       showNativeBrowserShell: (state: NativeBrowserShellState) => Promise<boolean>
       updateNativeBrowserShell: (state: NativeBrowserShellState) => Promise<boolean>
+      attachNativeBrowserShellContentSurface: (
+        request: import('@shared/native-shell/contracts').NativeBrowserShellContentSurfaceRequest,
+      ) => Promise<boolean>
+      detachNativeBrowserShellContentSurface: (
+        request: import('@shared/native-shell/contracts').NativeBrowserShellContentSurfaceRequest,
+      ) => Promise<boolean>
+      acknowledgeNativeBrowserShellCommand: (
+        result: NativeBrowserShellCommandResult,
+      ) => Promise<boolean>
       hideNativeBrowserShell: (shellId: string) => Promise<boolean>
-      focusNativeBrowserShellAddress: (shellId: string) => Promise<boolean>
+      getNativeBrowserShellViewportDiagnosticsForTest: (
+        webContentsId: number,
+      ) => Promise<NativeBrowserShellViewportDiagnostics | null>
+      onNativeBrowserShellViewportsReady: (
+        callback: (receipt: NativeBrowserShellViewportsReady) => void,
+      ) => () => void
       onNativeBrowserShellIntent: (
         callback: (intent: NativeBrowserShellIntent) => void,
       ) => () => void
@@ -2364,6 +2473,13 @@ declare global {
       isOmnibarOverlayAvailable: () => boolean | Promise<boolean>
       updateOmnibarOverlay: (request: OmnibarOverlayUpdateRequest) => Promise<boolean>
       hideOmnibarOverlay: (request: OmnibarOverlayHideRequest) => Promise<boolean>
+      getNativeOmnibarDiagnosticsForTest: (
+        promptId: string,
+      ) => Promise<NativeOmnibarDiagnostics | null>
+      replaceNativeOmnibarTextForTest: (
+        promptId: string,
+        value: string,
+      ) => Promise<boolean>
       onOmnibarOverlayInput: (
         callback: (event: OmnibarOverlayInputEvent) => void,
       ) => () => void

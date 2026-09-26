@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+
 @testable import RadiusNativeTabs
 
 final class RadiusTabLayoutTests: XCTestCase {
@@ -30,7 +31,7 @@ final class RadiusTabLayoutTests: XCTestCase {
           name: "Research",
           tabIds: [1, 2],
           collapsed: true
-        ),
+        )
       ]
     )
     let items = RadiusTabLayoutEngine.presentationItems(state: state, contentWidth: 220)
@@ -39,7 +40,7 @@ final class RadiusTabLayoutTests: XCTestCase {
     XCTAssertTrue(items[0].active)
     XCTAssertTrue(items[0].collapsed)
     XCTAssertEqual(items[0].frame.origin.x, 8)
-    XCTAssertEqual(items[0].frame.width, 204)
+    XCTAssertEqual(items[0].frame.width, 210)
   }
 
   func testPinnedTabsUseRadiusAutoFitGridBeforeNormalRows() {
@@ -65,7 +66,7 @@ final class RadiusTabLayoutTests: XCTestCase {
     XCTAssertEqual(items[0].frame, CGRect(x: 8, y: 8, width: 66, height: 40))
     XCTAssertEqual(items[1].frame, CGRect(x: 80, y: 8, width: 66, height: 40))
     XCTAssertEqual(items[2].frame, CGRect(x: 152, y: 8, width: 66, height: 40))
-    XCTAssertEqual(items[3].frame.origin.y, 54)
+    XCTAssertEqual(items[3].frame.origin.y, 56)
   }
 
   func testPinnedGroupsAreProjectedBeforeNormalTabs() {
@@ -81,12 +82,15 @@ final class RadiusTabLayoutTests: XCTestCase {
           name: "Pinned Project",
           tabIds: [2],
           pinned: true
-        ),
+        )
       ]
     )
     let items = RadiusTabLayoutEngine.presentationItems(state: state, contentWidth: 220)
 
-    XCTAssertEqual(items.map(\.id), ["group:pinned-group", "slot:2", "slot:1"])
+    XCTAssertEqual(
+      items.map(\.id),
+      ["group:pinned-group", "slot:tab:2", "group-spacer:pinned-group", "slot:tab:1"]
+    )
   }
 
   func testSplitSlotIsOnePresentationNode() {
@@ -94,8 +98,8 @@ final class RadiusTabLayoutTests: XCTestCase {
       shellId: "test",
       activeTabId: 2,
       tabs: [
-        RadiusNativeTab(tabId: 1, title: "One"),
-        RadiusNativeTab(tabId: 2, title: "Two", active: true),
+        RadiusNativeTab(tabId: 1, title: "One", faviconStatus: .streaming),
+        RadiusNativeTab(tabId: 2, title: "Two", active: true, faviconStatus: .done),
       ],
       splitLayout: RadiusNativeTabLayout(
         slots: [
@@ -110,7 +114,7 @@ final class RadiusTabLayoutTests: XCTestCase {
               ],
               sizes: [0.5, 0.5]
             )
-          ),
+          )
         ],
         activeSlotId: "slot-a",
         focusedCellId: "cell-b"
@@ -122,6 +126,11 @@ final class RadiusTabLayoutTests: XCTestCase {
     XCTAssertEqual(items[0].tabIds, [1, 2])
     XCTAssertEqual(items[0].title, "One  ·  Two")
     XCTAssertTrue(items[0].active)
+    XCTAssertEqual(items[0].segments.map(\.id), ["cell-a", "cell-b"])
+    XCTAssertEqual(items[0].segments.map(\.tabId), [1, 2])
+    XCTAssertEqual(items[0].segments.map(\.title), ["One", "Two"])
+    XCTAssertEqual(items[0].segments.map(\.active), [false, true])
+    XCTAssertEqual(items[0].segments.map(\.faviconStatus), [.streaming, .done])
   }
 
   func testMotionPlanPreservesStableIdentityAcrossReorder() {
@@ -144,35 +153,171 @@ final class RadiusTabLayoutTests: XCTestCase {
     let plan = RadiusTabLayoutEngine.motionPlan(previous: before, next: after)
 
     XCTAssertEqual(plan.count, 2)
-    XCTAssertTrue(plan.allSatisfy {
-      if case .move = $0 { return true }
-      return false
-    })
+    XCTAssertTrue(
+      plan.allSatisfy {
+        if case .move = $0 { return true }
+        return false
+      })
   }
 
-  func testDecoderBackfillsNewMotionAndGeometryFields() throws {
-    let data = Data("""
-    {
-      "shellId":"test",
-      "metrics":{"sidebarWidth":240},
-      "motion":{"reducedMotion":true}
-    }
-    """.utf8)
+  func testSplitSlotIdentitySurvivesClosingOneLeaf() {
+    let split = RadiusNativeBrowserShellState(
+      shellId: "test",
+      tabs: [
+        RadiusNativeTab(tabId: 1, title: "One"),
+        RadiusNativeTab(tabId: 2, title: "Two"),
+      ],
+      splitLayout: RadiusNativeTabLayout(
+        slots: [
+          RadiusNativeTabSlot(
+            id: "stable-slot",
+            root: .split(
+              id: "split-a",
+              axis: .horizontal,
+              children: [
+                .leaf(id: "cell-a", tabId: 1),
+                .leaf(id: "cell-b", tabId: 2),
+              ],
+              sizes: [0.5, 0.5]
+            )
+          )
+        ]
+      )
+    )
+    let survivor = RadiusNativeBrowserShellState(
+      shellId: "test",
+      tabs: [RadiusNativeTab(tabId: 2, title: "Two")],
+      splitLayout: RadiusNativeTabLayout(
+        slots: [
+          RadiusNativeTabSlot(
+            id: "stable-slot",
+            root: .leaf(id: "cell-b", tabId: 2)
+          )
+        ]
+      )
+    )
+
+    let before = RadiusTabSceneBuilder.build(state: split)
+    let after = RadiusTabSceneBuilder.build(state: survivor)
+
+    XCTAssertEqual(before.rows.first?.id, "slot:stable-slot")
+    XCTAssertEqual(after.rows.first?.id, "slot:stable-slot")
+    XCTAssertEqual(before.primitives.first(where: { $0.zIndex > 0 })?.motionID, "slot:stable-slot")
+    XCTAssertEqual(after.primitives.first(where: { $0.zIndex > 0 })?.motionID, "slot:stable-slot")
+  }
+
+  func testSceneSeparatesGroupSurfaceFromInteractiveRows() {
+    let state = RadiusNativeBrowserShellState(
+      shellId: "test",
+      activeTabId: 2,
+      tabs: [
+        RadiusNativeTab(tabId: 1, title: "One"),
+        RadiusNativeTab(tabId: 2, title: "Two", active: true),
+      ],
+      tabGroups: [
+        RadiusNativeTabGroup(id: "group-a", name: "Group", tabIds: [1, 2])
+      ]
+    )
+
+    let scene = RadiusTabSceneBuilder.build(state: state)
+
+    XCTAssertEqual(scene.groupSurfaces.count, 1)
+    XCTAssertTrue(scene.groupSurfaces[0].active)
+    XCTAssertEqual(scene.primitives.filter { $0.kind == .groupSurface }.count, 1)
+    XCTAssertEqual(scene.primitives.filter { $0.zIndex > 0 }.count, 3)
+    XCTAssertEqual(scene.primitive(at: CGPoint(x: 20, y: 20))?.kind, .groupHeader)
+  }
+
+  func testDragInteractionDoesNotOscillateForStationaryOrTinyReverseMotion() {
+    let items = [
+      RadiusTabPresentationItem(
+        id: "slot:one",
+        kind: .tab,
+        tabIds: [1],
+        groupId: nil,
+        title: "One",
+        active: false,
+        pinned: false,
+        collapsed: false,
+        frame: CGRect(x: 8, y: 8, width: 210, height: 34)
+      ),
+      RadiusTabPresentationItem(
+        id: "slot:two",
+        kind: .tab,
+        tabIds: [2],
+        groupId: nil,
+        title: "Two",
+        active: false,
+        pinned: false,
+        collapsed: false,
+        frame: CGRect(x: 8, y: 46, width: 210, height: 34)
+      ),
+    ]
+    var machine = RadiusTabInteractionMachine()
+    machine.begin(item: items[0], point: CGPoint(x: 20, y: 25))
+
+    XCTAssertEqual(machine.update(point: CGPoint(x: 20, y: 55), items: items)?.itemID, "slot:two")
+    XCTAssertEqual(machine.update(point: CGPoint(x: 20, y: 55), items: items)?.itemID, "slot:two")
+    XCTAssertEqual(machine.update(point: CGPoint(x: 20, y: 54), items: items)?.itemID, "slot:two")
+    XCTAssertEqual(machine.end()?.itemID, "slot:two")
+  }
+
+  func testDragProjectionMovesNeighborsWithoutMutatingCommittedOrder() {
+    let items = [
+      RadiusTabPresentationItem(
+        id: "slot:one",
+        kind: .tab,
+        tabIds: [1],
+        groupId: nil,
+        title: "One",
+        active: false,
+        pinned: false,
+        collapsed: false,
+        frame: CGRect(x: 8, y: 8, width: 210, height: 34)
+      ),
+      RadiusTabPresentationItem(
+        id: "slot:two",
+        kind: .tab,
+        tabIds: [2],
+        groupId: nil,
+        title: "Two",
+        active: false,
+        pinned: false,
+        collapsed: false,
+        frame: CGRect(x: 8, y: 46, width: 210, height: 34)
+      ),
+    ]
+    var machine = RadiusTabInteractionMachine()
+    machine.begin(item: items[0], point: CGPoint(x: 20, y: 25))
+    _ = machine.update(point: CGPoint(x: 20, y: 63), items: items)
+
+    let frames = machine.projectedFrames(items: items)
+    XCTAssertEqual(frames["slot:one"], items[1].frame)
+    XCTAssertEqual(frames["slot:two"], items[0].frame)
+    XCTAssertEqual(items.map(\.id), ["slot:one", "slot:two"])
+  }
+
+  func testStateCarriesOnlyCrossBoundaryPresentationInputs() throws {
+    let data = Data(
+      """
+      {
+        "shellId":"test",
+        "sidebarWidth":240
+      }
+      """.utf8)
     let state = try JSONDecoder().decode(RadiusNativeBrowserShellState.self, from: data)
 
-    XCTAssertEqual(state.metrics.sidebarWidth, 240)
-    XCTAssertEqual(state.metrics.rowHeight, 34)
-    XCTAssertEqual(state.metrics.pinnedTileHeight, 40)
-    XCTAssertEqual(state.motion.springResponse, 0.30)
-    XCTAssertTrue(state.motion.reducedMotion)
+    XCTAssertEqual(state.sidebarWidth, 240)
+    XCTAssertEqual(RadiusNativeTabStyle.radius.metrics.rowHeight, 34)
+    XCTAssertEqual(RadiusNativeTabStyle.radius.motion.springResponse, 0.30)
   }
 
   @MainActor
   func testReducedMotionAppliesFrameAndOpacityImmediately() {
     let view = NSView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
     let coordinator = RadiusTabMotionCoordinator()
-    var configuration = RadiusNativeMotionConfiguration.radiusDefaults
-    configuration.reducedMotion = true
+    let configuration = RadiusNativeMotionConfiguration.radiusDefaults
+      .respectingReducedMotion(true)
 
     coordinator.setFrame(
       CGRect(x: 8, y: 12, width: 120, height: 34),

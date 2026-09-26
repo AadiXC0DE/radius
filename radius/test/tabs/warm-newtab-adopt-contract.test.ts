@@ -318,11 +318,11 @@ test('runtime activation is delta-projected once and left to the canonical obser
   )
   // The accepted revision is the only echo fence; no interaction timer owns
   // presentation or delays the canonical snapshot.
-  assert.match(present, /acceptedNativeTabRevisionRef\.current = Math\.max\(/)
+  assert.match(present, /noteAcceptedNativeTabRevision\(result\.acceptedRevision\)/)
   assert.doesNotMatch(present, /activeCreateSyncQuietUntilMsRef/)
   assert.doesNotMatch(present, /ACTIVE_CREATE_SYNC_QUIET_MS/)
   // The promote's strip order becomes the snapshot baseline.
-  assert.match(present, /nativeSnapshotIdsRef\.current = \[\.\.\.result\.ids\]/)
+  assert.match(present, /acceptNativePromotedOrder\(result\.ids \?\? \[\], result\.acceptedRevision, handle\.id\)/)
   // One accepted projection: no timer-based activation or native-highlight retries.
   assert.match(present, /projectCreatedTabs\(prev\.tabs/)
   assert.doesNotMatch(present, /activationReasserted/)

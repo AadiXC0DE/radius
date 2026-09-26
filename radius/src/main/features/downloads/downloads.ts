@@ -264,7 +264,13 @@ export function registerDownloadsHandlers(options: DownloadsHandlersOptions): vo
       if (!Number.isFinite(anchorX) || !Number.isFinite(anchorY)) {
         return Promise.resolve({ success: false, browserSurface })
       }
-      return nativeDownloadsPopoverRouter.show(anchorX, anchorY, scopeForSender(event.sender), browserSurface)
+      return nativeDownloadsPopoverRouter.show(
+        event.sender,
+        anchorX,
+        anchorY,
+        scopeForSender(event.sender),
+        browserSurface,
+      )
     },
   )
 

@@ -134,19 +134,20 @@ NSAppearance* AppearanceForPayload(NSDictionary* payload) {
   return nil;
 }
 
-// Renderer-supplied placement hint. `below` (default) anchors the menu
-// underneath the chevron with right edges aligned; `left` flips the
-// anchor so the menu sits to the LEFT of the chevron, vertically
-// top-aligned. The sidebar layout passes `left` because the chevron
-// lives in the top-left of the window and `below` would push the menu
-// straight into the content area.
+// `below` is right-aligned below a top-bar button; `left` is left-aligned
+// below a header button; `above` is left-aligned above a sidebar footer.
 typedef NS_ENUM(NSInteger, BSTabSearchPlacement) {
   BSTabSearchPlacementBelow = 0,
   BSTabSearchPlacementLeft = 1,
+  BSTabSearchPlacementAbove = 2,
 };
 
 BSTabSearchPlacement PlacementFromPayload(NSDictionary* payload) {
   id raw = payload[@"placement"];
+  if ([raw isKindOfClass:[NSString class]] &&
+      [(NSString*)raw isEqualToString:@"above"]) {
+    return BSTabSearchPlacementAbove;
+  }
   if ([raw isKindOfClass:[NSString class]] &&
       [(NSString*)raw isEqualToString:@"left"]) {
     return BSTabSearchPlacementLeft;
@@ -1455,7 +1456,7 @@ NSMenuItem* BuildRecentlyClosedSubmenuItem(
 
 NSPoint AnchorPointInView(NSView* sourceView, NSRect anchorRect,
                           BOOL usesScreenCoordinates,
-                          CGFloat menuWidth, BSTabSearchPlacement placement) {
+                          NSSize menuSize, BSTabSearchPlacement placement) {
   // Convert the DOM-coords anchor (top-left origin in source-view-local
   // space) into natural Cocoa coords (bottom-left origin), then return
   // the menu's top-LEFT corner — which is what
@@ -1474,28 +1475,15 @@ NSPoint AnchorPointInView(NSView* sourceView, NSRect anchorRect,
                           anchorRect.origin.y - anchorRect.size.height;
   }
 
-  if (placement == BSTabSearchPlacementLeft) {
-    // Sidebar layout: chevron lives in the top-left of the window. We
-    // anchor the menu BELOW the chevron with LEFT edges aligned —
-    // mirrors the top-of-window placement (right-edge aligned) so the
-    // menu opens away from its closest window edge in either layout.
-    //   x = NSMinX(anchor)               (menu left edge under chevron
-    //                                      left edge — opposite of the
-    //                                      `below` placement which
-    //                                      aligns right edges)
-    //   y = NSMinY(anchor) - 4           (small gap below chevron
-    //                                      baseline — same as `below`)
-    return NSMakePoint(NSMinX(localCocoa),
-                       NSMinY(localCocoa) - 4.0);
+  const CGFloat x = placement == BSTabSearchPlacementBelow
+      ? NSMaxX(localCocoa) - menuSize.width : NSMinX(localCocoa);
+  if (placement == BSTabSearchPlacementAbove) {
+    return NSMakePoint(x, sourceView.isFlipped
+        ? NSMinY(localCocoa) - 4.0 - menuSize.height
+        : NSMaxY(localCocoa) + 4.0 + menuSize.height);
   }
-
-  // Default `below` placement (top-of-window tab bar): chevron is
-  // right-pinned in the tabs bar, so we want the menu's RIGHT edge
-  // aligned to the chevron's right edge:
-  //   x = NSMaxX(anchor) - menuWidth   (right edge under chevron right edge)
-  //   y = NSMinY(anchor) - 4           (small gap below chevron baseline)
-  return NSMakePoint(NSMaxX(localCocoa) - menuWidth,
-                     NSMinY(localCocoa) - 4.0);
+  return NSMakePoint(x, sourceView.isFlipped
+      ? NSMaxY(localCocoa) + 4.0 : NSMinY(localCocoa) - 4.0);
 }
 
 bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
@@ -1813,10 +1801,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   // is final. The search field gets focused via -menuWillOpen: on the
   // helper (NSMenuDelegate), which schedules makeFirstResponder on the
   // NSEventTrackingRunLoopMode runloop tick.
+  [menu update];
   NSPoint anchor =
       AnchorPointInView(sourceView, anchorRect,
                         AnchorRectUsesScreenCoordinates(payload),
-                        kMenuMinWidth, placement);
+                        menu.size, placement);
   [menu popUpMenuPositioningItem:nil atLocation:anchor inView:sourceView];
 
   if (keyMonitor) {

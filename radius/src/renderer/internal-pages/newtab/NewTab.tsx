@@ -70,6 +70,8 @@ import {
   type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
+import { usePageInputFocus } from '../shared/use-page-input-focus'
+import { blurPageEditor, focusPageEditor } from '../shared/page-editor-focus'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -151,6 +153,7 @@ type NewtabAttachedFile = {
 }
 
 type NewtabEditorHandle = {
+  view?: { dom?: HTMLElement; focus?: () => void }
   commands: {
     focus: () => unknown
     blur?: () => unknown
@@ -339,15 +342,16 @@ export default function NewTab() {
       pendingInputFocusRef.current = true
       return
     }
-    pendingInputFocusRef.current = false
-    window.requestAnimationFrame(() => {
-      if (omnibarFocusLeaseRef.current.isActive()) {
-        pendingInputFocusRef.current = true
-        return
-      }
-      inputRef.current?.commands.focus()
-    })
+    pendingInputFocusRef.current = !focusPageEditor(inputRef.current)
   }, [cancelTerminalFocus])
+  const restorePageInputFocus = usePageInputFocus({
+    focusDefault: focusInput,
+    isBlocked: () => omnibarFocusLeaseRef.current.isActive(),
+    cancelPendingFocus: () => {
+      pendingInputFocusRef.current = false
+      cancelTerminalFocus()
+    },
+  })
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
@@ -355,14 +359,15 @@ export default function NewTab() {
     'profiles:updated': ({ colorHex, offTheRecord }) => {
       handleNewtabAccentUpdate({ colorHex, offTheRecord })
     },
-    'newtab:focus-input': () => {
-      focusInput()
+    'newtab:focus-input': (payload) => {
+      if (payload?.restore === true) restorePageInputFocus()
+      else focusInput()
     },
     'newtab:omnibar-focus-changed': (payload) => {
       const wasActive = omnibarFocusLeaseRef.current.isActive()
       const active = omnibarFocusLeaseRef.current.update(payload)
       if (active) {
-        inputRef.current?.commands.blur?.()
+        blurPageEditor(inputRef.current)
       } else if (wasActive && pendingInputFocusRef.current) {
         focusInput()
       }

@@ -2,9 +2,8 @@ import * as React from 'react'
 
 import {
   useBrowserShellChatHost,
-  useChatHostActions,
-  useChatHostPanelState,
 } from '../host/browser-shell-chat-host'
+import { rendererChatShellService } from '../host/renderer-chat-shell-service'
 
 // Layout modes for the host-level chat surface. The chat surface lives in
 // the renderer (App.tsx tree) so it can survive contentview navigation and
@@ -38,15 +37,26 @@ export function useChatPanel() {
 }
 
 export function useChatPanelSurfaceState() {
-  const panelState = useChatHostPanelState()
-  const { close } = useChatHostActions()
+  const panelState = React.useSyncExternalStore(
+    rendererChatShellService.subscribe,
+    rendererChatShellService.getSnapshot,
+    rendererChatShellService.getSnapshot,
+  )
+  const close = rendererChatShellService.close
   return React.useMemo(
     () => ({
       activeBrowserTabId: panelState.activeBrowserTabId,
       activeBrowserViewId: panelState.activeBrowserViewId,
+      activeConversationId: panelState.activeConversationId,
       mode: panelState.mode,
       close,
     }),
-    [close, panelState.activeBrowserTabId, panelState.activeBrowserViewId, panelState.mode],
+    [
+      close,
+      panelState.activeBrowserTabId,
+      panelState.activeBrowserViewId,
+      panelState.activeConversationId,
+      panelState.mode,
+    ],
   )
 }

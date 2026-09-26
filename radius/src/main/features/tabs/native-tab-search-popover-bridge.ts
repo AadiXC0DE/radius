@@ -19,6 +19,9 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 
 import { app } from 'electron'
+import type { TabSearchPopoverPlacement } from '@shared/tab-search/contracts'
+
+export type { TabSearchPopoverPlacement } from '@shared/tab-search/contracts'
 
 export type TabSearchPopoverEntry = {
   tabId: number
@@ -38,14 +41,6 @@ export type TabSearchRecentlyClosedEntry = {
   faviconDataUri?: string | null
   tabCount?: number
 }
-
-/**
- * `below` (default) → popover hangs down from the anchor, right edge
- * aligned. `left` → popover sits to the left of the anchor, vertically
- * top-aligned. The native side reads this from the JSON payload and
- * positions the menu accordingly.
- */
-export type TabSearchPopoverPlacement = 'below' | 'left'
 
 export type TabSearchPopoverPayload = {
   /**

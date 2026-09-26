@@ -265,22 +265,33 @@ import {
   type SidebarOverlayShowRequest,
 } from '@shared/sidebar-overlay/contracts'
 import {
+  NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
   NATIVE_BROWSER_SHELL_HIDE_CHANNEL,
-  NATIVE_BROWSER_SHELL_FOCUS_ADDRESS_CHANNEL,
+  NATIVE_BROWSER_SHELL_CONTENT_SURFACE_ATTACH_CHANNEL,
+  NATIVE_BROWSER_SHELL_CONTENT_SURFACE_DETACH_CHANNEL,
   NATIVE_BROWSER_SHELL_INTENT_EVENT,
   NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
   NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,
+  NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
+  NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT,
+  type NativeBrowserShellCommandResult,
+  type NativeBrowserShellContentSurfaceRequest,
   type NativeBrowserShellIntent,
   type NativeBrowserShellState,
+  type NativeBrowserShellViewportDiagnostics,
+  type NativeBrowserShellViewportsReady,
 } from '@shared/native-shell/contracts'
 import {
   OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL,
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
+  OMNIBAR_OVERLAY_NATIVE_DIAGNOSTICS_FOR_TEST_CHANNEL,
+  OMNIBAR_OVERLAY_NATIVE_REPLACE_TEXT_FOR_TEST_CHANNEL,
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
   OMNIBAR_OVERLAY_UPDATE_CHANNEL,
   type OmnibarOverlayInputEvent,
   type OmnibarOverlayHideRequest,
+  type NativeOmnibarDiagnostics,
   type OmnibarOverlayShowRequest,
   type OmnibarOverlayShowResponse,
   type OmnibarOverlayUpdateRequest,
@@ -321,6 +332,7 @@ import {
 } from '@shared/tabs/open-url-in-tab'
 import {
   PAGE_POPUP_COMPLETED_EVENT,
+  PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
   PAGE_POPUP_OPEN_WINDOW_CHANNEL,
   type BrowserShellOpenPagePopupWindowRequest,
   type BrowserShellOpenPagePopupWindowResponse,
@@ -1528,6 +1540,11 @@ export const browserShell = {
   openPagePopupWindow: (request: BrowserShellOpenPagePopupWindowRequest) => {
     return ipcRenderer.invoke(PAGE_POPUP_OPEN_WINDOW_CHANNEL, request) as Promise<BrowserShellOpenPagePopupWindowResponse>
   },
+  openBrowserWindowForTest: () => {
+    return ipcRenderer.invoke(
+      PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
+    ) as Promise<BrowserShellOpenPagePopupWindowResponse>
+  },
   onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserShellPagePopupCompletedEvent) => {
       callback(payload)
@@ -2561,11 +2578,38 @@ export const browserShell = {
   updateNativeBrowserShell: (state: NativeBrowserShellState) => {
     return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_UPDATE_CHANNEL, state) as Promise<boolean>
   },
+  acknowledgeNativeBrowserShellCommand: (result: NativeBrowserShellCommandResult) => {
+    return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL, result) as Promise<boolean>
+  },
   hideNativeBrowserShell: (shellId: string) => {
     return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_HIDE_CHANNEL, shellId) as Promise<boolean>
   },
-  focusNativeBrowserShellAddress: (shellId: string) => {
-    return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_FOCUS_ADDRESS_CHANNEL, shellId) as Promise<boolean>
+  attachNativeBrowserShellContentSurface: (request: NativeBrowserShellContentSurfaceRequest) => {
+    return ipcRenderer.invoke(
+      NATIVE_BROWSER_SHELL_CONTENT_SURFACE_ATTACH_CHANNEL,
+      request,
+    ) as Promise<boolean>
+  },
+  detachNativeBrowserShellContentSurface: (request: NativeBrowserShellContentSurfaceRequest) => {
+    return ipcRenderer.invoke(
+      NATIVE_BROWSER_SHELL_CONTENT_SURFACE_DETACH_CHANNEL,
+      request,
+    ) as Promise<boolean>
+  },
+  getNativeBrowserShellViewportDiagnosticsForTest: (webContentsId: number) => {
+    return ipcRenderer.invoke(
+      NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
+      webContentsId,
+    ) as Promise<NativeBrowserShellViewportDiagnostics | null>
+  },
+  onNativeBrowserShellViewportsReady: (callback: (receipt: NativeBrowserShellViewportsReady) => void) => {
+    const handler = (_event: IpcRendererEvent, receipt: NativeBrowserShellViewportsReady) => {
+      callback(receipt)
+    }
+    ipcRenderer.on(NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT, handler)
+    }
   },
   onNativeBrowserShellIntent: (callback: (intent: NativeBrowserShellIntent) => void) => {
     const handler = (_event: IpcRendererEvent, intent: NativeBrowserShellIntent) => {
@@ -2590,6 +2634,19 @@ export const browserShell = {
   },
   hideOmnibarOverlay: (request: OmnibarOverlayHideRequest) => {
     return ipcRenderer.invoke(OMNIBAR_OVERLAY_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+  getNativeOmnibarDiagnosticsForTest: (promptId: string) => {
+    return ipcRenderer.invoke(
+      OMNIBAR_OVERLAY_NATIVE_DIAGNOSTICS_FOR_TEST_CHANNEL,
+      promptId,
+    ) as Promise<NativeOmnibarDiagnostics | null>
+  },
+  replaceNativeOmnibarTextForTest: (promptId: string, value: string) => {
+    return ipcRenderer.invoke(
+      OMNIBAR_OVERLAY_NATIVE_REPLACE_TEXT_FOR_TEST_CHANNEL,
+      promptId,
+      value,
+    ) as Promise<boolean>
   },
   onOmnibarOverlayInput: (callback: (event: OmnibarOverlayInputEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: OmnibarOverlayInputEvent) => {

@@ -7,278 +7,101 @@ import React, {
   useRef,
 } from 'react'
 
-import type {
-  BrowserShortcutId,
-  BrowserShortcutTriggerEvent,
-} from '@shared/shortcuts/contracts'
+import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 import {
-  ensureKeybindingsSubscription,
-  findWebsiteShortcutEntry,
-  WEBSITE_KEYBINDING_EVENT,
-  type WebsiteKeybindingEventDetail,
-} from '@renderer/lib/shortcuts/keybindings-state'
-import {
-  logShortcutDebug,
-  shouldLogShortcutAcceleratorDebug,
-  shouldLogShortcutDebug,
-} from '@renderer/lib/shortcuts/shortcut-debug'
+  rendererBrowserShortcutRegistry,
+  type BrowserShortcutHandler,
+  type RendererBrowserShortcutRegistry,
+} from './renderer-browser-shortcut-registry'
+import { ensureWindowRendererBrowserShortcutTransport } from './renderer-browser-shortcut-transport'
 
-// One-shop registry for renderer-side shortcut handlers.
-//
-// Why a single listener instead of N hooks?
-//   The previous `useBrowserShortcut` attached its own `ipcRenderer.on`
-//   per call site. Every shortcut press fanned out to every listener
-//   (each filtering by id), so dispatch was O(N) in the number of
-//   registered shortcuts and the IPC listener was re-attached every
-//   time the dependency changed. With ~20 shortcuts this scales fine
-//   in absolute terms but it's not the architecture you want long-
-//   term, and it makes "where is this shortcut handled?" harder to
-//   answer.
-//
-//   The provider owns ONE IPC listener for the lifetime of the React
-//   tree and dispatches via an O(1) map lookup into a mutable refs
-//   container. Features still co-locate their handlers via
-//   `useBrowserShortcut(id, fn)` — the hook just wires into the ref.
+export {
+  BROWSER_SHORTCUT_UNHANDLED_EVENT,
+  type BrowserShortcutUnhandledEventDetail,
+} from './renderer-browser-shortcut-transport'
 
-type Handler = () => void
-type HandlersMap = Partial<Record<BrowserShortcutId, Handler>>
+type HandlersMap = Partial<Record<BrowserShortcutId, BrowserShortcutHandler>>
 
-export const BROWSER_SHORTCUT_UNHANDLED_EVENT = 'browser-shell:shortcut:unhandled'
-export type BrowserShortcutUnhandledEventDetail = BrowserShortcutTriggerEvent
-
-interface ShortcutRegistry {
-  /** Latest declarative handlers passed to the provider as `handlers`. */
-  declarative: React.MutableRefObject<HandlersMap>
-  /** Imperatively-registered handlers from `useBrowserShortcut`. */
-  imperative: React.MutableRefObject<HandlersMap>
-}
-
-const ShortcutRegistryContext = createContext<ShortcutRegistry | null>(null)
-const RADIUS_FIRST_WEBSITE_FALLBACK_DELAY_MS = 50
-const RECENT_MAIN_SHORTCUT_DEDUP_MS = 250
+const ShortcutRegistryContext = createContext<RendererBrowserShortcutRegistry | null>(null)
 
 interface BrowserShortcutsProviderProps {
-  /**
-   * Map of shortcut id → handler. Re-rendered freely; the provider
-   * keeps a ref to the latest map so the IPC listener never has to
-   * re-attach.
-   */
+  /** App-level fallbacks. Feature and native application services take precedence. */
   handlers?: HandlersMap
   children: React.ReactNode
 }
 
+/**
+ * Temporary React registration adapter.
+ *
+ * The window-lifetime IPC and website-keybinding transport is owned by
+ * RendererBrowserShortcutTransport and starts before the host React root.
+ * This provider only contributes handlers that still live in React.
+ */
 export function BrowserShortcutsProvider({
   handlers,
   children,
 }: BrowserShortcutsProviderProps) {
-  const declarativeRef = useRef<HandlersMap>(handlers ?? {})
-  declarativeRef.current = handlers ?? {}
-  const imperativeRef = useRef<HandlersMap>({})
-  const recentMainShortcutAtRef = useRef<Partial<Record<BrowserShortcutId, number>>>({})
-
-  const registry = useMemo<ShortcutRegistry>(
-    () => ({ declarative: declarativeRef, imperative: imperativeRef }),
-    [],
-  )
+  const declarativeOwner = useMemo(() => ({}), [])
 
   useEffect(() => {
-    ensureKeybindingsSubscription()
+    // Internal Chromium-backed pages also use this adapter but do not run the
+    // host native-shell bootstrap. Starting the singleton is idempotent and
+    // does not make React its lifecycle owner.
+    ensureWindowRendererBrowserShortcutTransport()
   }, [])
 
   useEffect(() => {
-    const unsubscribe = window.browserShell.onBrowserShortcut((event) => {
-      // Imperative handlers (from `useBrowserShortcut`) win because
-      // features that explicitly register a handler in-component are
-      // typically more specific than the app-level declarative map
-      // (e.g. tabs context owns `tabs.new`; if App.tsx ever passed a
-      // top-level fallback, it should still defer to the feature).
-      const handler =
-        imperativeRef.current[event.id] ?? declarativeRef.current[event.id]
-      if (shouldLogShortcutDebug(event.id)) {
-        logShortcutDebug('provider.shortcut.received', {
-          id: event.id,
-          hasImperative: Boolean(imperativeRef.current[event.id]),
-          hasDeclarative: Boolean(declarativeRef.current[event.id]),
-          hasHandler: Boolean(handler),
-        })
-      }
-      if (!handler) {
-        window.dispatchEvent(new CustomEvent<BrowserShortcutUnhandledEventDetail>(
-          BROWSER_SHORTCUT_UNHANDLED_EVENT,
-          { detail: event },
-        ))
-        return
-      }
-      try {
-        if (shouldLogShortcutDebug(event.id)) {
-          logShortcutDebug('provider.shortcut.invoke', { id: event.id })
-        }
-        recentMainShortcutAtRef.current[event.id] = window.performance.now()
-        handler()
-        if (shouldLogShortcutDebug(event.id)) {
-          logShortcutDebug('provider.shortcut.done', { id: event.id })
-        }
-      } catch (error) {
-        if (shouldLogShortcutDebug(event.id)) {
-          logShortcutDebug('provider.shortcut.error', {
-            id: event.id,
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }
-        console.error(
-          `[browser-shortcuts] handler for "${event.id}" threw`,
-          error,
-        )
-      }
-    })
-    return unsubscribe
-  }, [])
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<WebsiteKeybindingEventDetail>).detail
-      if (!detail?.accelerator) return
-      const entry = findWebsiteShortcutEntry(detail.accelerator)
-      if (shouldLogShortcutDebug(entry?.id) || shouldLogShortcutAcceleratorDebug(detail.accelerator)) {
-        logShortcutDebug('provider.website-keybinding', {
-          accelerator: detail.accelerator,
-          defaultPrevented: detail.defaultPrevented,
-          entryId: entry?.id ?? null,
-          conflictPolicy: entry?.conflictPolicy ?? null,
-        })
-      }
-      if (!entry) return
-      const action =
-        imperativeRef.current[entry.id] ?? declarativeRef.current[entry.id]
-      if (!action) return
-
-      const invokeWebsiteAction = (stage: string) => {
-        try {
-          if (shouldLogShortcutDebug(entry.id)) {
-            logShortcutDebug(stage, { id: entry.id, accelerator: detail.accelerator })
-          }
-          action()
-        } catch (error) {
-          if (shouldLogShortcutDebug(entry.id)) {
-            logShortcutDebug('provider.website-keybinding.error', {
-              id: entry.id,
-              accelerator: detail.accelerator,
-              error: error instanceof Error ? error.message : String(error),
-            })
-          }
-          console.error(
-            `[browser-shortcuts] website keybinding handler for "${entry.id}" threw`,
-            error,
-          )
-        }
-      }
-
-      if (entry.conflictPolicy === 'radius-first') {
-        window.setTimeout(() => {
-          const recentAt = recentMainShortcutAtRef.current[entry.id] ?? -Infinity
-          const elapsedMs = window.performance.now() - recentAt
-          if (elapsedMs >= 0 && elapsedMs < RECENT_MAIN_SHORTCUT_DEDUP_MS) {
-            if (shouldLogShortcutDebug(entry.id)) {
-              logShortcutDebug('provider.website-keybinding.skip-recent-main', {
-                id: entry.id,
-                accelerator: detail.accelerator,
-                elapsedMs: Math.round(elapsedMs),
-              })
-            }
-            return
-          }
-          invokeWebsiteAction('provider.website-keybinding.radius-first-fallback')
-        }, RADIUS_FIRST_WEBSITE_FALLBACK_DELAY_MS)
-        return
-      }
-
-      if (detail.defaultPrevented && entry.conflictPolicy === 'website-first') {
-        return
-      }
-
-      if (detail.defaultPrevented && entry.conflictPolicy === 'prompt-after-website') {
-        const shouldUseRadius = window.confirm(
-          `This website used ${entry.display ?? 'this shortcut'} before Radius could run ${entry.label}.\n\nOK: Use Radius First from now on.\nCancel: Use Website First from now on.`,
-        )
-        void window.browserShell.setKeybindingConflictPolicy(
-          entry.id,
-          shouldUseRadius ? 'radius-first' : 'website-first',
-        )
-        if (!shouldUseRadius) return
-      }
-
-      invokeWebsiteAction('provider.website-keybinding.invoke')
+    const releases: Array<() => void> = []
+    for (const id of Object.keys(handlers ?? {}) as BrowserShortcutId[]) {
+      const handler = handlers?.[id]
+      if (!handler) continue
+      releases.push(rendererBrowserShortcutRegistry.register(
+        id,
+        declarativeOwner,
+        handler,
+        'declarative',
+      ))
     }
-    window.addEventListener(WEBSITE_KEYBINDING_EVENT, handler)
     return () => {
-      window.removeEventListener(WEBSITE_KEYBINDING_EVENT, handler)
+      for (const release of releases) release()
     }
-  }, [])
+  }, [declarativeOwner, handlers])
 
   return (
-    <ShortcutRegistryContext.Provider value={registry}>
+    <ShortcutRegistryContext.Provider value={rendererBrowserShortcutRegistry}>
       {children}
     </ShortcutRegistryContext.Provider>
   )
 }
 
-export function useShortcutRegistry(): ShortcutRegistry {
-  const registry = useContext(ShortcutRegistryContext)
-  if (!registry) {
-    throw new Error(
-      'useShortcutRegistry must be used inside <BrowserShortcutsProvider>',
-    )
-  }
-  return registry
+export function useShortcutRegistry(): RendererBrowserShortcutRegistry {
+  return useContext(ShortcutRegistryContext) ?? rendererBrowserShortcutRegistry
 }
 
 /**
- * Subscribe a handler to a typed browser-action shortcut from the
- * feature that owns the action. Wires into the nearest provider's
- * imperative ref — no IPC listener is attached per call site.
- *
- * Re-renders update the latest handler ref so the closure can read
- * fresh props/state without re-mounting the subscription.
+ * Register a React-owned compatibility handler with the window registry.
+ * Native application services have higher priority and can supersede it
+ * without depending on React mount order.
  */
 export function useBrowserShortcut(
   id: BrowserShortcutId,
-  handler: Handler,
+  handler: BrowserShortcutHandler,
 ): void {
-  const registry = useShortcutRegistry()
+  const compatibilityRegistry = useContext(ShortcutRegistryContext)
   const handlerRef = useRef(handler)
   handlerRef.current = handler
-
-  // Stable wrapper so the slot in the imperative map is the same
-  // function reference for the lifetime of the subscription. This
-  // matters when two components register the same id by accident:
-  // unmounting one shouldn't blow away the other.
+  const owner = useMemo(() => ({}), [])
   const wrapped = useCallback(() => handlerRef.current(), [])
 
   useEffect(() => {
-    const map = registry.imperative.current
-    const existing = map[id]
-    if (existing && existing !== wrapped) {
-      console.warn(
-        `[browser-shortcuts] "${id}" already has a handler — overwriting. ` +
-          'Two components are racing to own the same shortcut.',
-      )
-    }
-    map[id] = wrapped
-    return () => {
-      // Only clear if the slot is still the one we installed. Avoids
-      // a teardown clobbering a successor that registered between
-      // re-renders.
-      if (map[id] === wrapped) delete map[id]
-    }
-  }, [id, registry, wrapped])
+    if (!compatibilityRegistry) return
+    return compatibilityRegistry.register(id, owner, wrapped, 'feature')
+  }, [compatibilityRegistry, id, owner, wrapped])
 }
 
 export function useRunBrowserShortcut(): (id: BrowserShortcutId) => void {
   const registry = useShortcutRegistry()
-
   return useCallback((id: BrowserShortcutId) => {
-    const handler =
-      registry.imperative.current[id] ?? registry.declarative.current[id]
-    handler?.()
+    registry.get(id)?.()
   }, [registry])
 }

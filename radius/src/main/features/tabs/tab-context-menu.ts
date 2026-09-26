@@ -11,8 +11,18 @@ import {
 } from 'electron'
 
 import {
+  getNativeBrowserShellBridge,
+  type NativeBrowserShellContextMenuRequest,
+} from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
+import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
+import {
+  buildTabContextMenuModel,
+  tabContextMenuResponseForItem,
+} from '@main/features/tabs/tab-context-menu-model'
+import {
   TAB_CONTEXT_MENU_SHOW_CHANNEL,
-  type TabContextMenuAction,
+  type TabContextMenuItem,
   type TabContextMenuShowRequest,
   type TabContextMenuShowResponse,
 } from '@shared/tabs/tab-context-menu'
@@ -41,23 +51,6 @@ function openFinderPath(targetPath: string): void {
   })
 }
 
-function pushSeparatorIfNeeded(items: MenuItemConstructorOptions[]): void {
-  if (items.length === 0) return
-  if (items[items.length - 1]?.type === 'separator') return
-  items.push({ type: 'separator' })
-}
-
-function shortcutItem(
-  item: MenuItemConstructorOptions,
-  accelerator: string,
-): MenuItemConstructorOptions {
-  return {
-    ...item,
-    accelerator,
-    registerAccelerator: false,
-  }
-}
-
 const GROUP_COLOR_HEX: Record<string, string> = {
   blue: '#3478f6',
   cyan: '#32ade6',
@@ -77,7 +70,59 @@ function groupMenuIcon(color: string | undefined) {
   return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`)
 }
 
+function electronMenuItems(
+  items: TabContextMenuItem[],
+  resolve: (response: TabContextMenuShowResponse) => void,
+): MenuItemConstructorOptions[] {
+  return items.map((item): MenuItemConstructorOptions => {
+    if (item.kind === 'separator') return { type: 'separator' }
+    if (item.kind === 'submenu') {
+      return {
+        label: item.label,
+        enabled: item.enabled,
+        submenu: electronMenuItems(item.items, resolve),
+      }
+    }
+    return {
+      label: item.label,
+      enabled: item.enabled,
+      ...(item.accelerator
+        ? { accelerator: item.accelerator, registerAccelerator: false }
+        : {}),
+      ...(item.color ? { icon: groupMenuIcon(item.color) } : {}),
+      click: () => resolve(tabContextMenuResponseForItem(item)),
+    }
+  })
+}
+
+function applyMainOwnedAction(
+  sourceWindow: BrowserWindow,
+  request: TabContextMenuShowRequest,
+  finderTargetPath: string | null,
+  response: TabContextMenuShowResponse,
+): TabContextMenuShowResponse {
+  if (response.handledInNative) return response
+  if (response.action === 'open-in-finder') {
+    if (!finderTargetPath) return { action: null }
+    openFinderPath(finderTargetPath)
+    return { ...response, handledInMain: true }
+  }
+  if (response.action === 'mute-tab' || response.action === 'unmute-tab') {
+    const mutableWindow = sourceWindow as BrowserWindowWithTabMute
+    const muted = response.action === 'mute-tab'
+    if (
+      request.tabId !== undefined
+      && typeof mutableWindow.setBrowserTabMuted === 'function'
+      && mutableWindow.setBrowserTabMuted(request.tabId, muted)
+    ) {
+      return { ...response, handledInMain: true }
+    }
+  }
+  return response
+}
+
 export function registerTabContextMenuHandlers(): void {
+  const nativeShellBridge = getNativeBrowserShellBridge()
   ipcMain.handle(
     TAB_CONTEXT_MENU_SHOW_CHANNEL,
     async (event, request: TabContextMenuShowRequest): Promise<TabContextMenuShowResponse> => {
@@ -89,237 +134,85 @@ export function registerTabContextMenuHandlers(): void {
       const finderTargetPath = request.canOpenInFinder
         ? validateFinderTargetPath(request.finderTargetPath)
         : null
-      const availableGroups = (request.groups ?? []).filter((group) => {
-        return group.id && group.id !== request.groupId
-      })
+      const nativeAnchorPoint = request.nativeAnchorPoint
+        && Number.isFinite(request.nativeAnchorPoint.x)
+        && Number.isFinite(request.nativeAnchorPoint.y)
+        ? {
+            x: Math.round(request.nativeAnchorPoint.x),
+            y: Math.round(request.nativeAnchorPoint.y),
+          }
+        : undefined
+      const sourceWindowBounds = sourceWindow.getBounds()
+      const usesNativeShellAnchor =
+        request.presentationTarget === 'native-shell-tab'
+        || request.presentationTarget === 'native-shell-group'
+        || request.presentationTarget === 'native-shell-section'
+      const sanitizedRequest: TabContextMenuShowRequest = {
+        ...request,
+        canOpenInFinder: finderTargetPath !== null,
+        finderTargetPath,
+        nativeAnchorPoint,
+        screenX: usesNativeShellAnchor && nativeAnchorPoint
+          ? sourceWindowBounds.x + nativeAnchorPoint.x
+          : Number(request.screenX) || 0,
+        screenY: usesNativeShellAnchor && nativeAnchorPoint
+          ? sourceWindowBounds.y + nativeAnchorPoint.y
+          : Number(request.screenY) || 0,
+      }
+      const model = buildTabContextMenuModel(sanitizedRequest)
+      const shellId = getNativeBrowserShellIdForWebContents(event.sender)
+      const useSwift =
+        (process.env.RADIUS_SWIFT_TAB_CONTEXT_MENU !== '0'
+          || sanitizedRequest.presentationTarget === 'native-shell-section')
+        && (
+          sanitizedRequest.presentationTarget === 'native-shell-tab'
+          || sanitizedRequest.presentationTarget === 'native-shell-group'
+          || sanitizedRequest.presentationTarget === 'native-shell-section'
+        )
+        && shellId !== null
+        && nativeShellBridge.isContextMenuAvailable()
+      if (useSwift && shellId) {
+        const nativeRequest: NativeBrowserShellContextMenuRequest = {
+          appearance: getNativeAppearanceForWindow(sourceWindow),
+          groupId: sanitizedRequest.groupId,
+          sectionId: sanitizedRequest.sectionId,
+          items: model.items,
+          nativeAnchorPoint: sanitizedRequest.nativeAnchorPoint,
+          presentationTarget: sanitizedRequest.presentationTarget,
+          tabId: sanitizedRequest.tabId,
+        }
+        const response = nativeShellBridge.showContextMenu(shellId, nativeRequest)
+        if (response !== null) {
+          return applyMainOwnedAction(
+            sourceWindow,
+            sanitizedRequest,
+            finderTargetPath,
+            response,
+          )
+        }
+      }
+      // Section collapse is native presentation state. Do not fall back to a
+      // menu whose actions bypass the native section's lifetime/revision fence.
+      if (sanitizedRequest.presentationTarget === 'native-shell-section') {
+        throw new Error('The native project settings menu could not be opened.')
+      }
       const response = await new Promise<TabContextMenuShowResponse>((resolve) => {
-        const items: MenuItemConstructorOptions[] = []
-        const resolveAction = (action: TabContextMenuAction) => resolve({ action })
-        const resolveMuteAction = (muted: boolean) => {
-          const action = muted ? 'mute-tab' : 'unmute-tab'
-          const mutableWindow = sourceWindow as BrowserWindowWithTabMute
-          if (
-            request.tabId !== undefined &&
-            typeof mutableWindow.setBrowserTabMuted === 'function' &&
-            mutableWindow.setBrowserTabMuted(request.tabId, muted)
-          ) {
-            resolve({ action, handledInMain: true })
-            return
-          }
-          resolveAction(action)
-        }
-        if (request.sectionId) {
-          items.push({
-            label: 'New Worktree',
-            enabled: request.canCreateWorktree !== false,
-            click: () => resolveAction('create-worktree'),
-          })
-          items.push({
-            label: 'Settings',
-            click: () => resolveAction('open-project-settings'),
-          })
-          items.push({
-            label: request.sectionCollapsed ? 'Expand Section' : 'Collapse Section',
-            click: () => resolveAction('toggle-section-collapsed'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Close Project',
-            enabled: request.canCloseProjectSection !== false,
-            click: () => resolveAction('close-project-section'),
-          })
-        } else if (request.context === 'sidebar-background') {
-          items.push(shortcutItem({
-            label: 'New tab',
-            click: () => resolveAction('new-tab'),
-          }, 'CommandOrControl+T'))
-          items.push(shortcutItem({
-            label: 'Reopen closed tab',
-            enabled: request.canReopenClosedEntry === true,
-            click: () => resolveAction('reopen-closed-tab'),
-          }, 'CommandOrControl+Shift+T'))
-          items.push({
-            label: 'New group',
-            click: () => resolveAction('new-group'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push(shortcutItem({
-            label: 'Enter focus mode',
-            click: () => resolveAction('enter-focus-mode'),
-          }, 'CommandOrControl+S'))
-        } else if (request.tabId !== undefined) {
-          items.push({
-            label: request.tabPinned ? 'Unpin' : 'Pin',
-            enabled: request.canPinTab !== false,
-            click: () => resolveAction(request.tabPinned ? 'unpin-tab' : 'pin-tab'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Chat With This Tab',
-            click: () => resolveAction('chat-with-tab'),
-          })
-          items.push({
-            label: 'Open as Split',
-            click: () => resolveAction('open-as-split'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'New Group with Tab',
-            click: () => resolveAction('new-group-with-tab'),
-          })
-          if (availableGroups.length > 0) {
-            items.push({
-              label: 'Move to Group',
-              submenu: availableGroups.map((group) => ({
-                icon: groupMenuIcon(group.color),
-                label: group.name?.trim() || 'Untitled Group',
-                click: () => resolve({
-                  action: 'add-tab-to-group',
-                  targetGroupId: group.id,
-                }),
-              })),
-            })
-          }
-          items.push({
-            label: 'Move to Window',
-            submenu: [{
-              label: 'New Window',
-              click: () => resolveAction('move-tab-to-new-window'),
-            }],
-          })
-          pushSeparatorIfNeeded(items)
-          items.push(shortcutItem({
-            label: 'Add to Bookmarks...',
-            enabled: request.tabBookmarkable === true,
-            click: () => resolveAction('bookmark-tab'),
-          }, 'CommandOrControl+D'))
-          const bookmarkFolders = request.bookmarkFolders ?? []
-          items.push({
-            label: 'Add Bookmark to Folder',
-            enabled: request.tabBookmarkable === true && bookmarkFolders.length > 0,
-            submenu: bookmarkFolders.map((folder) => ({
-              label: folder.name?.trim() || 'Untitled Folder',
-              click: () => resolve({
-                action: 'bookmark-tab-in-folder',
-                targetBookmarkFolderId: folder.id,
-              }),
-            })),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push(shortcutItem({
-            label: 'Copy Link',
-            click: () => resolveAction('copy-tab-url'),
-          }, 'CommandOrControl+Shift+C'))
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Rename...',
-            enabled: request.canRenameTab !== false,
-            click: () => resolveAction('rename-tab'),
-          })
-          items.push({
-            label: request.tabMuted ? 'Unmute' : 'Mute',
-            click: () => resolveMuteAction(request.tabMuted !== true),
-          })
-        }
-
-        if (request.groupId && request.tabId === undefined) {
-          items.push(shortcutItem({
-            label: 'New Tab in Group',
-            click: () => resolveAction('new-tab-in-group'),
-          }, 'CommandOrControl+N'))
-
-          pushSeparatorIfNeeded(items)
-          if (request.canRenameGroup) {
-            items.push({
-              label: 'Rename Group',
-              click: () => resolveAction('rename-group'),
-            })
-          }
-          if (request.canPinGroup) {
-            items.push({
-              label: request.groupPinned ? 'Unpin Group' : 'Pin Group',
-              click: () => resolveAction(request.groupPinned ? 'unpin-group' : 'pin-group'),
-            })
-          }
-          if (request.groupTabIds?.length) {
-            items.push({
-              label: 'Ungroup',
-              click: () => resolveAction('ungroup-group'),
-            })
-          }
-
-          if (finderTargetPath || request.canCreateWorktree || request.canDeleteWorktree) {
-            pushSeparatorIfNeeded(items)
-          }
-          if (finderTargetPath) {
-            items.push({
-              label: 'Open in Finder',
-              click: () => {
-                openFinderPath(finderTargetPath)
-                resolve({ action: 'open-in-finder', handledInMain: true })
-              },
-            })
-          }
-          if (request.canCreateWorktree) {
-            items.push({
-              label: 'Create Worktree',
-              click: () => resolveAction('create-worktree'),
-            })
-          }
-          if (request.canDeleteWorktree) {
-            items.push({
-              label: 'Delete Worktree...',
-              click: () => resolveAction('delete-worktree'),
-            })
-          }
-
-          if (request.groupMediaCapture === true) {
-            pushSeparatorIfNeeded(items)
-            items.push({
-              label: 'Stop Sharing',
-              click: () => resolveAction('stop-media-capture'),
-            })
-          }
-          if (request.canDeleteGroup) {
-            pushSeparatorIfNeeded(items)
-            items.push({
-              label: 'Close Group',
-              click: () => resolveAction('close-group'),
-            })
-          }
-        }
-
-        if (request.tabId !== undefined) {
-          pushSeparatorIfNeeded(items)
-          items.push(shortcutItem({
-            label: 'Close',
-            click: () => resolveAction('close-tab'),
-          }, 'CommandOrControl+W'))
-          items.push({
-            label: 'Close Other Tabs',
-            click: () => resolveAction('close-other-tabs'),
-          })
-          items.push({
-            label: 'Close Tabs Below',
-            click: () => resolveAction('close-tabs-to-right'),
-          })
-        }
-
-        while (items[items.length - 1]?.type === 'separator') {
-          items.pop()
-        }
-
-        const menu = Menu.buildFromTemplate(items)
+        const menu = Menu.buildFromTemplate(electronMenuItems(model.items, resolve))
 
         menu.popup({
           window: sourceWindow,
-          x: Math.round(request.screenX - sourceWindow.getBounds().x),
-          y: Math.round(request.screenY - sourceWindow.getBounds().y),
+          x: Math.round(sanitizedRequest.screenX - sourceWindow.getBounds().x),
+          y: Math.round(sanitizedRequest.screenY - sourceWindow.getBounds().y),
           callback: () => resolve({ action: null }),
         })
       })
 
-      return response
+      return applyMainOwnedAction(
+        sourceWindow,
+        sanitizedRequest,
+        finderTargetPath,
+        response,
+      )
     },
   )
 }

@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import { rendererAgentAuthStatusStore } from '../renderer-agent-auth-status-store'
 
 /**
  * Subscribe to the host's agent-auth status feed.
@@ -21,24 +22,22 @@ export function useAgentAuthStatuses(options?: {
   statuses: BrowserShellAgentAuthStatuses | null
   refresh: () => void
 } {
-  const [statuses, setStatuses] = React.useState<BrowserShellAgentAuthStatuses | null>(null)
   const onChangeRef = useLatestRef(options?.onChange)
-
-  const refresh = React.useCallback(() => {
-    void window.browserShell.getAgentAuthStatuses()
-      .then(setStatuses)
-      .catch(() => {
-        setStatuses(null)
-      })
-  }, [])
+  const snapshot = React.useSyncExternalStore(
+    rendererAgentAuthStatusStore.subscribe,
+    rendererAgentAuthStatusStore.getSnapshot,
+    rendererAgentAuthStatusStore.getSnapshot,
+  )
 
   React.useEffect(() => {
-    refresh()
-    return window.browserShell.onAgentAuthChanged((nextStatuses) => {
-      setStatuses(nextStatuses)
-      onChangeRef.current?.(nextStatuses)
+    rendererAgentAuthStatusStore.start()
+    return rendererAgentAuthStatusStore.subscribeChanged((statuses) => {
+      onChangeRef.current?.(statuses)
     })
-  }, [onChangeRef, refresh])
+  }, [onChangeRef])
 
-  return { statuses, refresh }
+  return {
+    statuses: snapshot.statuses,
+    refresh: rendererAgentAuthStatusStore.refresh,
+  }
 }

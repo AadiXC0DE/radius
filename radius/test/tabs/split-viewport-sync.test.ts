@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import test from 'node:test'
 
 import {
@@ -7,56 +8,72 @@ import {
 } from '../../src/renderer/features/tabs/lib/split-viewport-sync.ts'
 import type { TabSlotsState } from '../../src/renderer/features/tabs/lib/tab-slots.ts'
 
-const electronContentViewElementSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
-  'utf8',
+const radiusRoot = resolve(import.meta.dirname, '../..')
+const workspaceRoot = resolve(radiusRoot, '..')
+const electronSrcRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT?.trim() || null
+
+function readRadiusSource(relativePath: string): string {
+  return readFileSync(resolve(radiusRoot, relativePath), 'utf8')
+}
+
+function readWorkspaceSource(relativePath: string): string {
+  const electronPrefix = 'electron-dev/src/'
+  if (electronSrcRoot && relativePath.startsWith(electronPrefix)) {
+    return readFileSync(
+      resolve(electronSrcRoot, relativePath.slice(electronPrefix.length)),
+      'utf8',
+    )
+  }
+  return readFileSync(resolve(workspaceRoot, relativePath), 'utf8')
+}
+
+const electronContentViewElementSource = readWorkspaceSource(
+  'electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts',
 )
-const electronContentViewTypesSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/npm/contentview-element.d.ts', import.meta.url),
-  'utf8',
+const electronContentViewTypesSource = readWorkspaceSource(
+  'electron-dev/src/electron/npm/contentview-element.d.ts',
 )
-const radiusContentViewRuntimeSource = readFileSync(
-  new URL('../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts', import.meta.url),
-  'utf8',
+const radiusContentViewRuntimeSource = readRadiusSource(
+  'src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
 )
-const electronWebContentsNativeSource = readFileSync(
-  new URL(
-    '../../../electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
-    import.meta.url,
-  ),
-  'utf8',
+const radiusBrowserCellContentSource = readRadiusSource(
+  'src/renderer/features/shell/components/browser-cell-content.tsx',
 )
-const electronWebContentsHolderHeaderSource = readFileSync(
-  new URL(
-    '../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
-    import.meta.url,
-  ),
-  'utf8',
+const radiusBrowserShellFrameSource = readRadiusSource(
+  'src/renderer/features/shell/components/browser-shell-frame-shell.tsx',
 )
-const electronWebContentsHolderSource = readFileSync(
-  new URL(
-    '../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
-    import.meta.url,
-  ),
-  'utf8',
+const radiusBrowserFrameSource = readRadiusSource(
+  'src/renderer/features/shell/components/browser-frame.tsx',
 )
-const electronWebContentsHolderMacSource = readFileSync(
-  new URL(
-    '../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder_mac.mm',
-    import.meta.url,
-  ),
-  'utf8',
+const radiusNativeBrowserHostAppSource = readRadiusSource(
+  'src/renderer/app/native-browser-host-app.tsx',
 )
-const electronViewportSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_viewport.cc', import.meta.url),
-  'utf8',
+const radiusBrowserSplitCellSource = readRadiusSource(
+  'src/renderer/features/shell/components/browser-split-cell.tsx',
 )
-const electronRenderWidgetHostViewMacSource = readFileSync(
-  new URL(
-    '../../../electron-dev/src/content/browser/renderer_host/render_widget_host_view_mac.mm',
-    import.meta.url,
-  ),
-  'utf8',
+const radiusViewportGeometryControllerSource = readRadiusSource(
+  'src/shared/native-shell/viewport-geometry-controller.ts',
+)
+const electronBrowserWindowSource = readWorkspaceSource(
+  'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
+)
+const electronWebContentsNativeSource = readWorkspaceSource(
+  'electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
+)
+const electronWebContentsHolderHeaderSource = readWorkspaceSource(
+  'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
+)
+const electronWebContentsHolderSource = readWorkspaceSource(
+  'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+)
+const electronWebContentsHolderMacSource = readWorkspaceSource(
+  'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder_mac.mm',
+)
+const electronViewportSource = readWorkspaceSource(
+  'electron-dev/src/electron/shell/browser/api/electron_api_viewport.cc',
+)
+const electronRenderWidgetHostViewMacSource = readWorkspaceSource(
+  'electron-dev/src/content/browser/renderer_host/render_widget_host_view_mac.mm',
 )
 
 function sourceSection(source: string, startMarker: string, endMarker: string): string {
@@ -247,22 +264,45 @@ test('Electron viewport binding is idempotent across repeated split-move rect sy
   assert.ok(clientReset < clientBind)
 })
 
-test('split move synchronizes viewport geometry immediately and after layout', () => {
-  const moveSplitTab = sourceSection(
+test('legacy DOM-hosted split commits retain immediate and post-layout viewport sync', () => {
+  const onCommitted = sourceSection(
     radiusContentViewRuntimeSource,
-    'const moveSplitTab = React.useCallback',
-    'const focusSplitCell = React.useCallback',
+    'onCommitted: (commit) => {',
+    'onFocusCommitted: ({ cellId, outcome, tabId, targetHandle }) => {',
   )
 
+  assert.match(onCommitted, /if \(commit\.syncViewport\)/)
   assert.match(
-    moveSplitTab,
-    /syncSplitViewportRectsForLayout\(\s*nextLayout,\s*activeContentViewRegistry\.getCell,\s*\)/,
+    onCommitted,
+    /syncSplitViewportRectsForLayout\(\s*commit\.snapshot\.splits,\s*activeContentViewRegistry\.getCell,\s*\)/,
   )
   assert.match(
-    moveSplitTab,
+    onCommitted,
     /window\.requestAnimationFrame\(\(\) => \{\s*syncSplitViewportRectsForLayout\(\s*tabSlotsRef\.current,\s*activeContentViewRegistry\.getCell,\s*\)\s*\}\)/,
   )
-  assert.doesNotMatch(moveSplitTab, /logSplitMoveViewportDebug/)
+  assert.doesNotMatch(onCommitted, /logSplitMoveViewportDebug/)
+})
+
+test('native AppKit panes bypass DOM contentview mounts and use one BrowserWindow viewport batch', () => {
+  assert.match(radiusNativeBrowserHostAppSource, /data-native-browser-content-host=""/)
+  assert.doesNotMatch(radiusNativeBrowserHostAppSource, /BrowserFrame|BrowserSplitLayout/)
+  assert.doesNotMatch(radiusBrowserFrameSource, /NativeBrowserFrameHost|nativeViewportHosting/)
+  assert.doesNotMatch(radiusBrowserShellFrameSource, /nativeViewportHosting/)
+  assert.doesNotMatch(radiusBrowserSplitCellSource, /nativeViewportHosting/)
+  assert.doesNotMatch(radiusBrowserSplitCellSource, /NativeHostedWebContentsBridge/)
+  assert.doesNotMatch(radiusBrowserSplitCellSource, /renderNativeCompatibilitySurface/)
+  assert.doesNotMatch(radiusBrowserSplitCellSource, /data-native-renderer-surface=/)
+  assert.doesNotMatch(radiusBrowserSplitCellSource, /data-native-viewport-host=/)
+  assert.doesNotMatch(radiusBrowserCellContentSource, /nativeViewportHosting/)
+  assert.match(
+    radiusViewportGeometryControllerSource,
+    /target\.setBrowserTabViewports\(viewports\)/,
+  )
+  assert.match(
+    electronBrowserWindowSource,
+    /SetBrowserTabViewports\(v8::Isolate\* isolate,/,
+  )
+  assert.match(electronBrowserWindowSource, /browser_tab_viewports_/)
 })
 
 test('renderer viewport logs forced split-move sync and native bind diagnostics', () => {

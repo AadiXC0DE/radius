@@ -1,0 +1,1083 @@
+{
+  "name": "RadiusNativeBrowserShell",
+  "protocolVersion": 46,
+  "channels": {
+    "show": "native-browser-shell:show",
+    "update": "native-browser-shell:update",
+    "hide": "native-browser-shell:hide",
+    "intent": "native-browser-shell:intent",
+    "commandResult": "native-browser-shell:command-result",
+    "viewportDiagnostics": "native-browser-shell:viewport-diagnostics-for-test"
+  },
+  "defaults": {
+    "sidebarWidth": 220,
+    "sidebarMinimumWidth": 180,
+    "navigationControlsWidth": 130,
+    "navigationControlsHeight": 28
+  },
+  "commands": {
+    "tab": [
+      "new-tab-right",
+      "duplicate",
+      "rename-tab",
+      "pin",
+      "unpin",
+      "mute",
+      "unmute",
+      "new-group",
+      "split",
+      "separate-split",
+      "move-left",
+      "move-right",
+      "close-others",
+      "close-to-right",
+      "close"
+    ],
+    "group": [
+      "toggle-collapsed",
+      "new-tab-in-group",
+      "rename-group",
+      "pin-group",
+      "unpin-group",
+      "ungroup",
+      "close-group"
+    ],
+    "bookmarkBar": [
+      "rename",
+      "edit-address",
+      "move-to-other-bookmarks",
+      "new-folder",
+      "delete",
+      "manage-bookmarks",
+      "set-visibility-always",
+      "set-visibility-newtab",
+      "set-visibility-never"
+    ],
+    "pageZoom": [
+      "in",
+      "out",
+      "reset"
+    ],
+    "chatPanel": [
+      "new-chat",
+      "expand",
+      "close"
+    ],
+    "dropPosition": [
+      "before",
+      "after"
+    ],
+    "commandStatus": [
+      "accepted",
+      "rejected",
+      "failed"
+    ]
+  },
+  "models": {
+    "state": [
+      "protocolVersion",
+      "revision",
+      "nativeRevision",
+      "nativeLayoutRevision",
+      "shellId",
+      "profileName",
+      "accentColor",
+      "dark",
+      "sidebarCollapsed",
+      "activeTabId",
+      "sidebarWidth",
+      "sidebarMinimumWidth",
+      "contentFullscreen",
+      "contentFullscreenWebContentsId",
+      "browserContentHidden",
+      "chatPanel",
+      "singlePaneLayout",
+      "splitPaneToolbars",
+      "addressBarPresentation",
+      "nativeSplitControlEnabled",
+      "projectsCollapsed",
+      "downloadsPresentation",
+      "bookmarkBar",
+      "tabs",
+      "tabGroups",
+      "tabSections",
+      "splitLayout"
+    ],
+    "tab": [
+      "tabId",
+      "title",
+      "url",
+      "active",
+      "pinned",
+      "loading",
+      "canGoBack",
+      "canGoForward",
+      "audible",
+      "muted",
+      "favicons"
+    ],
+    "tabGroup": [
+      "id",
+      "name",
+      "tabIds",
+      "collapsed",
+      "color",
+      "pinned",
+      "kind",
+      "managed",
+      "projectId",
+      "workspaceKind",
+      "emptyGroupOrderIndex"
+    ],
+    "tabSection": [
+      "id",
+      "title",
+      "groupIds",
+      "rootPath",
+      "collapsed"
+    ],
+    "downloadsPresentation": [
+      "visible",
+      "showProgress",
+      "progress",
+      "progressCompletionMs",
+      "shimmering"
+    ],
+    "bookmarkBar": [
+      "revision",
+      "visibility",
+      "items"
+    ],
+    "bookmarkBarItem": [
+      "type",
+      "id",
+      "title",
+      "url",
+      "faviconUrl",
+      "children"
+    ],
+    "tabLayout": [
+      "slots",
+      "activeSlotId",
+      "focusedCellId"
+    ],
+    "tabSlot": [
+      "id",
+      "root"
+    ],
+    "tabSlotLeaf": [
+      "kind",
+      "id",
+      "tabId"
+    ],
+    "tabSlotSplit": [
+      "kind",
+      "id",
+      "axis",
+      "children",
+      "sizes"
+    ],
+    "anchorRect": [
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "point": [
+      "x",
+      "y"
+    ],
+    "chatPanel": [
+      "mode",
+      "surfaceId",
+      "browserViewId",
+      "conversationId"
+    ],
+    "singlePaneLayout": [
+      "layoutRevision",
+      "enabled",
+      "targetWebContentsId",
+      "bookmarksVisible",
+      "extensionToolbarVisible",
+      "extensionActions",
+      "terminalActionVisible",
+      "terminalActionEnabled",
+      "diffActionVisible",
+      "diffActionEnabled",
+      "pwaInstallActionVisible",
+      "pwaInstallActionEnabled",
+      "pwaInstallAppName",
+      "chatActionVisible",
+      "bookmarkActionVisible",
+      "bookmarkActionEnabled",
+      "bookmarkActionBookmarked",
+      "permissionPromptHost",
+      "permissionPromptId",
+      "permissionPromptKind",
+      "siteMenuVisible",
+      "siteActionEnabled",
+      "siteActionMenuOpen",
+      "siteActionPrivateBrowsing"
+    ],
+    "splitPaneToolbar": [
+      "presentationRevision",
+      "cellId",
+      "tabId",
+      "bookmarksVisible",
+      "viewportHostingEligible",
+      "addressBarPresentation",
+      "extensionToolbarVisible",
+      "extensionActions",
+      "terminalActionVisible",
+      "terminalActionEnabled",
+      "diffActionVisible",
+      "diffActionEnabled",
+      "pwaInstallActionVisible",
+      "pwaInstallActionEnabled",
+      "pwaInstallAppName",
+      "chatActionVisible",
+      "chatActionEnabled",
+      "bookmarkActionVisible",
+      "bookmarkActionEnabled",
+      "bookmarkActionBookmarked",
+      "permissionPromptHost",
+      "permissionPromptId",
+      "permissionPromptKind",
+      "siteMenuVisible",
+      "siteActionEnabled",
+      "siteActionMenuOpen",
+      "siteActionPrivateBrowsing",
+      "splitActionVisible",
+      "splitActionEnabled",
+      "closeSplitVisible",
+      "closeSplitEnabled",
+      "trailingExtensionActionCount",
+      "trailingTerminalActionVisible",
+      "trailingDiffActionVisible",
+      "trailingChatActionOccupied",
+      "trailingCloseSplitVisible"
+    ],
+    "extensionAction": [
+      "extensionId",
+      "extensionName",
+      "title",
+      "enabled",
+      "toolbarOrder",
+      "badgeText",
+      "badgeBackgroundColor",
+      "badgeTextColor",
+      "hasPopup",
+      "popupOpen",
+      "iconUrl"
+    ],
+    "addressBarPresentation": [
+      "tabId",
+      "url",
+      "displayTitle",
+      "displaySubtitle",
+      "displayPathLabel",
+      "displayPathLabelTrailingSlash",
+      "loading",
+      "loadProgress",
+      "zoomPercent",
+      "zoomSequence",
+      "zoomCommand",
+      "zoomOccurredAtMs"
+    ],
+    "geometry": [
+      "protocolVersion",
+      "shellId",
+      "layoutRevision",
+      "nativeLayoutRevision",
+      "sequence",
+      "enabled",
+      "targetWebContentsId",
+      "windowContentBounds",
+      "mainRendererFrame",
+      "sidebarFrame",
+      "browserCardFrame",
+      "chatPanelFrame",
+      "chatResizeHandleFrame",
+      "toolbarFrame",
+      "addressBarFrame",
+      "omniboxActivationFrame",
+      "splitControlFrame",
+      "tearOutTargetLayout",
+      "bookmarksFrame",
+      "viewportRect",
+      "splitViewports",
+      "viewportVisibilityAuthoritative",
+      "managedViewportTargetWebContentsIds",
+      "visibleViewportTargetWebContentsIds"
+    ],
+    "commandResult": [
+      "protocolVersion",
+      "shellId",
+      "commandId",
+      "sourceRevision",
+      "sourceNativeRevision",
+      "sourceNativeLayoutRevision",
+      "status",
+      "acceptedRevision",
+      "acceptedLayoutRevision",
+      "message"
+    ]
+  },
+  "stateFixture": {
+    "protocolVersion": 46,
+    "revision": 17,
+    "nativeRevision": 13,
+    "nativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "profileName": "Contract Profile",
+    "accentColor": "#7c5cff",
+    "dark": true,
+    "sidebarCollapsed": false,
+    "activeTabId": 11,
+    "sidebarWidth": 248,
+    "sidebarMinimumWidth": 212,
+    "contentFullscreen": false,
+    "contentFullscreenWebContentsId": null,
+    "browserContentHidden": false,
+    "chatPanel": {
+      "mode": "docked",
+      "surfaceId": "sidechat:browser-view-contract",
+      "browserViewId": "browser-view-contract",
+      "conversationId": "conversation-contract"
+    },
+    "singlePaneLayout": {
+      "layoutRevision": 4,
+      "enabled": false,
+      "targetWebContentsId": null,
+      "bookmarksVisible": false,
+      "extensionToolbarVisible": true,
+      "extensionActions": [
+        {
+          "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "extensionName": "Contract Extension",
+          "title": "Contract action",
+          "enabled": true,
+          "toolbarOrder": 0,
+          "badgeText": "2",
+          "badgeBackgroundColor": [220, 38, 38, 255],
+          "badgeTextColor": [255, 255, 255, 255],
+          "hasPopup": true,
+          "popupOpen": false,
+          "iconUrl": "data:image/png;base64,AA=="
+        },
+        {
+          "extensionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "extensionName": "Second Extension",
+          "title": "Second action",
+          "enabled": false,
+          "toolbarOrder": 1,
+          "badgeText": "",
+          "badgeBackgroundColor": [0, 0, 0, 0],
+          "badgeTextColor": [255, 255, 255, 255],
+          "hasPopup": false,
+          "popupOpen": false,
+          "iconUrl": ""
+        }
+      ],
+      "terminalActionVisible": true,
+      "terminalActionEnabled": true,
+      "diffActionVisible": true,
+      "diffActionEnabled": true,
+      "pwaInstallActionVisible": true,
+      "pwaInstallActionEnabled": true,
+      "pwaInstallAppName": "Radius Test App",
+      "chatActionVisible": true,
+      "bookmarkActionVisible": true,
+      "bookmarkActionEnabled": true,
+      "bookmarkActionBookmarked": true,
+      "permissionPromptHost": "example.com",
+      "permissionPromptId": "permission-contract",
+      "permissionPromptKind": "geolocation",
+      "siteMenuVisible": true,
+      "siteActionEnabled": true,
+      "siteActionMenuOpen": false,
+      "siteActionPrivateBrowsing": true
+    },
+    "splitPaneToolbars": [
+      {
+        "presentationRevision": 2,
+        "cellId": "cell-primary",
+        "tabId": 11,
+        "bookmarksVisible": false,
+        "viewportHostingEligible": true,
+        "addressBarPresentation": {
+          "tabId": 11,
+          "url": "https://www.example.com/primary/path?q=radius",
+          "displayTitle": "Primary",
+          "displaySubtitle": "Workspace",
+          "displayPathLabel": "Primary",
+          "displayPathLabelTrailingSlash": false,
+          "loading": false,
+          "loadProgress": 1,
+          "zoomPercent": 125,
+          "zoomSequence": 7,
+          "zoomCommand": "in",
+          "zoomOccurredAtMs": 1788552000000
+        },
+        "extensionToolbarVisible": true,
+        "extensionActions": [
+          {
+            "extensionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "extensionName": "Secondary Extension",
+            "title": "Secondary action",
+            "enabled": true,
+            "toolbarOrder": 0,
+            "badgeText": "",
+            "badgeBackgroundColor": [0, 0, 0, 0],
+            "badgeTextColor": [255, 255, 255, 255],
+            "hasPopup": false,
+            "popupOpen": false,
+            "iconUrl": ""
+          }
+        ],
+        "terminalActionVisible": true,
+        "terminalActionEnabled": true,
+        "diffActionVisible": true,
+        "diffActionEnabled": true,
+        "pwaInstallActionVisible": false,
+        "pwaInstallActionEnabled": false,
+        "pwaInstallAppName": "Focused App",
+        "chatActionVisible": true,
+        "chatActionEnabled": true,
+        "bookmarkActionVisible": true,
+        "bookmarkActionEnabled": true,
+        "bookmarkActionBookmarked": false,
+        "permissionPromptHost": "focused.example.com",
+        "permissionPromptId": "focused-permission-contract",
+        "permissionPromptKind": "notifications",
+        "siteMenuVisible": false,
+        "siteActionEnabled": false,
+        "siteActionMenuOpen": false,
+        "siteActionPrivateBrowsing": false,
+        "splitActionVisible": true,
+        "splitActionEnabled": true,
+        "closeSplitVisible": true,
+        "closeSplitEnabled": true,
+        "trailingExtensionActionCount": 1,
+        "trailingTerminalActionVisible": true,
+        "trailingDiffActionVisible": false,
+        "trailingChatActionOccupied": true,
+        "trailingCloseSplitVisible": true
+      },
+      {
+        "presentationRevision": 2,
+        "cellId": "cell-secondary",
+        "tabId": 12,
+        "bookmarksVisible": true,
+        "viewportHostingEligible": true,
+        "addressBarPresentation": {
+          "tabId": 12,
+          "url": "https://example.com/secondary",
+          "displayTitle": "Secondary",
+          "displaySubtitle": null,
+          "displayPathLabel": "example.com",
+          "displayPathLabelTrailingSlash": false,
+          "loading": true,
+          "loadProgress": 0.5,
+          "zoomPercent": null,
+          "zoomSequence": null,
+          "zoomCommand": null,
+          "zoomOccurredAtMs": null
+        },
+        "extensionToolbarVisible": true,
+        "extensionActions": [
+          {
+            "extensionId": "cccccccccccccccccccccccccccccccc",
+            "extensionName": "Inactive Extension",
+            "title": "Inactive action",
+            "enabled": true,
+            "toolbarOrder": 0,
+            "badgeText": "",
+            "badgeBackgroundColor": [0, 0, 0, 0],
+            "badgeTextColor": [255, 255, 255, 255],
+            "hasPopup": true,
+            "popupOpen": false,
+            "iconUrl": ""
+          }
+        ],
+        "terminalActionVisible": true,
+        "terminalActionEnabled": true,
+        "diffActionVisible": true,
+        "diffActionEnabled": true,
+        "pwaInstallActionVisible": false,
+        "pwaInstallActionEnabled": false,
+        "pwaInstallAppName": null,
+        "chatActionVisible": false,
+        "chatActionEnabled": false,
+        "bookmarkActionVisible": true,
+        "bookmarkActionEnabled": true,
+        "bookmarkActionBookmarked": false,
+        "permissionPromptHost": null,
+        "permissionPromptId": null,
+        "permissionPromptKind": null,
+        "siteMenuVisible": false,
+        "siteActionEnabled": false,
+        "siteActionMenuOpen": false,
+        "siteActionPrivateBrowsing": false,
+        "splitActionVisible": true,
+        "splitActionEnabled": true,
+        "closeSplitVisible": true,
+        "closeSplitEnabled": true,
+        "trailingExtensionActionCount": 2,
+        "trailingTerminalActionVisible": true,
+        "trailingDiffActionVisible": false,
+        "trailingChatActionOccupied": false,
+        "trailingCloseSplitVisible": true
+      }
+    ],
+    "addressBarPresentation": {
+      "tabId": 11,
+      "url": "https://www.example.com/primary/path?q=radius",
+      "displayTitle": "Primary",
+      "displaySubtitle": "Workspace",
+      "displayPathLabel": "Primary",
+      "displayPathLabelTrailingSlash": false,
+      "loading": false,
+      "loadProgress": 1,
+      "zoomPercent": 125,
+      "zoomSequence": 7,
+      "zoomCommand": "in",
+      "zoomOccurredAtMs": 1788552000000
+    },
+    "nativeSplitControlEnabled": true,
+    "projectsCollapsed": false,
+    "downloadsPresentation": {
+      "visible": true,
+      "showProgress": true,
+      "progress": 0.42,
+      "progressCompletionMs": 0,
+      "shimmering": false
+    },
+    "bookmarkBar": {
+      "revision": 3,
+      "visibility": "always",
+      "items": [
+        {
+          "type": "bookmark",
+          "id": "bookmark-contract",
+          "title": "Radius",
+          "url": "https://radius.example/",
+          "faviconUrl": "data:image/png;base64,AA==",
+          "children": []
+        },
+        {
+          "type": "folder",
+          "id": "folder-contract",
+          "title": "Reference",
+          "url": null,
+          "faviconUrl": null,
+          "children": [
+            {
+              "type": "bookmark",
+              "id": "nested-bookmark-contract",
+              "title": "Nested",
+              "url": "https://nested.example/",
+              "faviconUrl": null,
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    "tabs": [
+      {
+        "tabId": 11,
+        "title": "Primary",
+        "url": "https://example.com/primary",
+        "active": true,
+        "pinned": true,
+        "loading": false,
+        "canGoBack": true,
+        "canGoForward": false,
+        "audible": true,
+        "muted": false,
+        "favicons": [
+          "data:image/png;base64,AA=="
+        ]
+      },
+      {
+        "tabId": 12,
+        "title": "Secondary",
+        "url": "https://example.com/secondary",
+        "active": false,
+        "pinned": false,
+        "loading": true,
+        "canGoBack": false,
+        "canGoForward": true,
+        "audible": false,
+        "muted": true,
+        "favicons": []
+      }
+    ],
+    "tabGroups": [
+      {
+        "id": "group-contract",
+        "name": "Contract Group",
+        "tabIds": [
+          11,
+          12
+        ],
+        "collapsed": false,
+        "color": "blue",
+        "pinned": true,
+        "kind": "project-chat",
+        "managed": true,
+        "projectId": "project-contract",
+        "workspaceKind": "project",
+        "emptyGroupOrderIndex": 3
+      }
+    ],
+    "tabSections": [
+      {
+        "id": "section-contract",
+        "title": "Contract Section",
+        "groupIds": [
+          "group-contract"
+        ],
+        "rootPath": "/tmp/radius-contract",
+        "collapsed": false
+      }
+    ],
+    "splitLayout": {
+      "slots": [
+        {
+          "id": "slot-contract",
+          "root": {
+            "kind": "split",
+            "id": "split-contract",
+            "axis": "horizontal",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "cell-primary",
+                "tabId": 11
+              },
+              {
+                "kind": "leaf",
+                "id": "cell-secondary",
+                "tabId": 12
+              }
+            ],
+            "sizes": [
+              0.55,
+              0.45
+            ]
+          }
+        }
+      ],
+      "activeSlotId": "slot-contract",
+      "focusedCellId": "cell-primary"
+    }
+  },
+  "intentEnvelopeFields": [
+    "protocolVersion",
+    "commandId",
+    "sourceRevision",
+    "sourceNativeRevision",
+    "sourceNativeLayoutRevision",
+    "shellId",
+    "action"
+  ],
+  "intents": [
+    {
+      "action": "activate-tab",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "close-tab",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "focus-split-cell",
+      "fields": ["tabId", "cellId"],
+      "example": { "tabId": 11, "cellId": "cell-primary" }
+    },
+    {
+      "action": "close-split-cell",
+      "fields": ["tabId", "cellId"],
+      "example": { "tabId": 11, "cellId": "cell-primary" }
+    },
+    {
+      "action": "hover-tab",
+      "fields": ["tabId", "anchorRect"],
+      "example": {
+        "tabId": 11,
+        "anchorRect": { "x": 8, "y": 90, "width": 210, "height": 34 }
+      }
+    },
+    {
+      "action": "leave-tab",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "open-tab-context-menu",
+      "fields": ["tabId", "groupId", "anchorRect", "point"],
+      "example": {
+        "tabId": 11,
+        "groupId": "group-contract",
+        "anchorRect": { "x": 8, "y": 90, "width": 210, "height": 34 },
+        "point": { "x": 28, "y": 102 }
+      }
+    },
+    {
+      "action": "open-group-context-menu",
+      "fields": ["groupId", "anchorRect", "point"],
+      "example": {
+        "groupId": "group-contract",
+        "anchorRect": { "x": 8, "y": 90, "width": 210, "height": 34 },
+        "point": { "x": 28, "y": 102 }
+      }
+    },
+    {
+      "action": "open-section-context-menu",
+      "fields": ["sectionId", "collapsed", "anchorRect", "point"],
+      "example": {
+        "sectionId": "section-contract",
+        "collapsed": false,
+        "anchorRect": { "x": 160, "y": 90, "width": 20, "height": 20 },
+        "point": { "x": 160, "y": 110 }
+      }
+    },
+    {
+      "action": "new-tab",
+      "fields": [],
+      "example": {}
+    },
+    {
+      "action": "set-sidebar-collapsed",
+      "fields": ["collapsed"],
+      "example": { "collapsed": true }
+    },
+    {
+      "action": "navigate-back",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "navigate-forward",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "reload-active-tab",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "focus-address",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "open-extensions",
+      "fields": ["tabId"],
+      "example": { "tabId": 11 }
+    },
+    {
+      "action": "open-chat-panel",
+      "fields": ["tabId", "cellId"],
+      "nullableFields": ["cellId"],
+      "example": { "tabId": 11, "cellId": "cell-primary" }
+    },
+    {
+      "action": "chat-panel-command",
+      "fields": ["command", "surfaceId", "browserViewId", "conversationId"],
+      "example": {
+        "command": "expand",
+        "surfaceId": "sidechat:browser-view-contract",
+        "browserViewId": "browser-view-contract",
+        "conversationId": "conversation-contract"
+      }
+    },
+    {
+      "action": "toggle-terminal",
+      "fields": ["tabId", "cellId", "focusIfOpen"],
+      "nullableFields": ["cellId"],
+      "optionalFields": ["focusIfOpen"],
+      "example": { "tabId": 11, "cellId": "cell-primary", "focusIfOpen": false }
+    },
+    {
+      "action": "open-project-git-diff",
+      "fields": ["tabId", "cellId"],
+      "nullableFields": ["cellId"],
+      "example": { "tabId": 11, "cellId": "cell-primary" }
+    },
+    {
+      "action": "install-pwa",
+      "fields": ["tabId", "cellId"],
+      "nullableFields": ["cellId"],
+      "example": { "tabId": 11, "cellId": "cell-primary" }
+    },
+    {
+      "action": "open-bookmark-editor",
+      "fields": [
+        "tabId",
+        "cellId",
+        "anchorRect"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "anchorRect": {
+          "x": 920,
+          "y": 12,
+          "width": 24,
+          "height": 24
+        }
+      }
+    },
+    {
+      "action": "open-bookmark-bar-item",
+      "fields": ["tabId", "cellId", "bookmarkId"],
+      "nullableFields": ["cellId"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "bookmarkId": "bookmark-contract"
+      }
+    },
+    {
+      "action": "bookmark-bar-command",
+      "fields": ["tabId", "cellId", "bookmarkId", "command", "value"],
+      "nullableFields": ["cellId", "bookmarkId"],
+      "optionalFields": ["value"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "bookmarkId": "bookmark-contract",
+        "command": "rename",
+        "value": "Renamed bookmark"
+      }
+    },
+    {
+      "action": "open-permission-prompt",
+      "fields": [
+        "tabId",
+        "cellId",
+        "promptId",
+        "anchorRect"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "promptId": "permission-contract",
+        "anchorRect": {
+          "x": 976,
+          "y": 12,
+          "width": 24,
+          "height": 24
+        }
+      }
+    },
+    {
+      "action": "open-site-menu",
+      "fields": [
+        "tabId",
+        "cellId",
+        "anchorRect"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "anchorRect": {
+          "x": 976,
+          "y": 12,
+          "width": 24,
+          "height": 24
+        }
+      }
+    },
+    {
+      "action": "execute-extension-action",
+      "fields": [
+        "tabId",
+        "cellId",
+        "extensionId",
+        "anchorRect"
+      ],
+      "nullableFields": ["cellId"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "anchorRect": {
+          "x": 1004,
+          "y": 10.5,
+          "width": 28,
+          "height": 28
+        }
+      }
+    },
+    {
+      "action": "open-extension-action-context-menu",
+      "fields": [
+        "tabId",
+        "cellId",
+        "extensionId",
+        "anchorRect",
+        "point"
+      ],
+      "nullableFields": ["cellId"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "anchorRect": {
+          "x": 1004,
+          "y": 10.5,
+          "width": 28,
+          "height": 28
+        },
+        "point": {
+          "x": 1018,
+          "y": 24.5
+        }
+      }
+    },
+    {
+      "action": "open-split-menu",
+      "fields": ["tabId", "cellId", "anchorRect"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "anchorRect": { "x": 948, "y": 12, "width": 24, "height": 24 }
+      }
+    },
+    {
+      "action": "split-menu-command",
+      "fields": ["tabId", "cellId", "command", "targetTabId"],
+      "nullableFields": ["cellId", "targetTabId"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "command": "select",
+        "targetTabId": 12
+      }
+    },
+    {
+      "action": "add-project",
+      "fields": [],
+      "example": {}
+    },
+    {
+      "action": "clear-tabs",
+      "fields": [],
+      "example": {}
+    },
+    {
+      "action": "open-profile-menu",
+      "fields": ["anchorRect"],
+      "example": {
+        "anchorRect": { "x": 8, "y": 8, "width": 28, "height": 28 }
+      }
+    },
+    {
+      "action": "open-tab-search",
+      "fields": ["anchorRect"],
+      "example": {
+        "anchorRect": { "x": 184, "y": 8, "width": 28, "height": 28 }
+      }
+    },
+    {
+      "action": "open-downloads",
+      "fields": ["anchorRect"],
+      "example": {
+        "anchorRect": { "x": 142, "y": 8, "width": 42, "height": 32 }
+      }
+    },
+    {
+      "action": "new-worktree-in-section",
+      "fields": ["sectionId"],
+      "example": { "sectionId": "section-contract" }
+    },
+    {
+      "action": "resize-sidebar",
+      "fields": ["width"],
+      "example": { "width": 248 }
+    },
+    {
+      "action": "resize-split",
+      "fields": ["sessionId", "sequence", "phase", "splitId", "beforeIndex", "sizes"],
+      "example": {
+        "sessionId": "native-split-resize-contract",
+        "sequence": 2,
+        "phase": "update",
+        "splitId": "split-contract",
+        "beforeIndex": 0,
+        "sizes": [0.6, 0.4]
+      }
+    },
+    {
+      "action": "tab-command",
+      "fields": ["tabId", "command", "value"],
+      "optionalFields": ["value"],
+      "example": { "tabId": 11, "command": "rename-tab", "value": "Renamed Tab" }
+    },
+    {
+      "action": "group-command",
+      "fields": ["groupId", "command", "value"],
+      "optionalFields": ["value"],
+      "example": {
+        "groupId": "group-contract",
+        "command": "rename-group",
+        "value": "Renamed Group"
+      }
+    },
+    {
+      "action": "tab-tear-out",
+      "fields": ["operationId", "tabId", "sequence", "phase", "pointer", "tabRect"],
+      "example": {
+        "operationId": "native-tab-tear-out-contract",
+        "tabId": 11,
+        "sequence": 0,
+        "phase": "begin",
+        "pointer": { "x": 420, "y": 180 },
+        "tabRect": { "x": 20, "y": 96, "width": 210, "height": 34 }
+      }
+    },
+    {
+      "action": "reorder-tab",
+      "fields": [
+        "tabId",
+        "tabIds",
+        "targetTabId",
+        "targetGroupId",
+        "targetGroupTabIndex",
+        "targetPinned",
+        "targetPinnedIndex",
+        "targetPosition",
+        "index"
+      ],
+      "nullableFields": ["targetGroupId", "targetGroupTabIndex", "targetPinnedIndex"],
+      "example": {
+        "tabId": 11,
+        "tabIds": [11, 12],
+        "targetTabId": 13,
+        "targetGroupId": null,
+        "targetGroupTabIndex": null,
+        "targetPinned": false,
+        "targetPinnedIndex": null,
+        "targetPosition": "after",
+        "index": 2
+      }
+    },
+    {
+      "action": "reorder-group",
+      "fields": ["groupId", "index", "targetPinned", "targetSectionIndex"],
+      "example": {
+        "groupId": "group-contract",
+        "index": 1,
+        "targetPinned": false,
+        "targetSectionIndex": 0
+      }
+    }
+  ]
+}

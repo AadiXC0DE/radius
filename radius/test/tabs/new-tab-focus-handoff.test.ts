@@ -36,6 +36,9 @@ test('accepted foreground native creates publish a target-specific focus request
   const main = source('src/main/index.ts')
   const preload = source('src/preload/lib/browser-shell.ts')
   const runtime = source('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const focusService = source(
+    'src/renderer/features/tabs/runtime/renderer-newtab-focus-service.ts',
+  )
 
   assert.equal(
     NEW_TAB_ADDRESS_BAR_FOCUS_REQUEST_CHANNEL,
@@ -45,7 +48,8 @@ test('accepted foreground native creates publish a target-specific focus request
   assert.match(main, /requestNewTabAddressBarFocus\(window, created\.targetTabId, created\.cause\)/)
   assert.match(preload, /onNewTabAddressBarFocusRequested/)
   assert.match(runtime, /scheduleAcceptedNewTabAddressBarFocus/)
-  assert.match(runtime, /'main-native-tab-create'/)
+  assert.match(focusService, /onNewTabAddressBarFocusRequested/)
+  assert.match(focusService, /'main-native-tab-create'/)
   assert.match(runtime, /'native-tab-create-ack'/)
 })
 

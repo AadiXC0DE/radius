@@ -235,6 +235,24 @@ export const browserShellTabExtrasStore = {
     return next
   },
 
+  updateMany(
+    updates: readonly { tabId: number; patch: Partial<BrowserShellTabExtras> }[],
+  ): BrowserShellTabExtrasState {
+    let committed = base.getSnapshot()
+    base.setState((prev) => {
+      let next = prev
+      for (const update of updates) {
+        const extras = { ...next[update.tabId], ...update.patch }
+        if (shallowExtrasEqual(next[update.tabId], extras)) continue
+        if (next === prev) next = { ...prev }
+        next[update.tabId] = extras
+      }
+      committed = next
+      return next
+    })
+    return committed
+  },
+
   replacePersistedExtras(tabId: number, extras: BrowserShellTabExtras): BrowserShellTabExtras {
     let next: BrowserShellTabExtras = {}
     base.setState((prev) => {

@@ -16,10 +16,11 @@ export type TearOutPreviewSize = {
   width: number
 }
 
-const PREVIEW_POINTER_INSET_PX = 28
-const PREVIEW_POINTER_MAX_Y_PX = 48
-const PREVIEW_POINTER_MAX_X_PX = 48
-const PREVIEW_SCALE = 0.15
+// Independently reconstructed from the pinned Dia 1.46 preview-size path.
+// See docs/native-dia-tearout-preview-reconstruction.md for evidence and limits.
+const PREVIEW_WIDTH = 210
+const PREVIEW_SOURCE_CHROME_HEIGHT = 80
+const PREVIEW_FALLBACK_HEIGHT = 138.6
 
 /**
  * Default flare expansion applied around the docked tab snapshot. Mirrors
@@ -31,10 +32,6 @@ const PREVIEW_SCALE = 0.15
  */
 const DOCKED_REPLICA_FLARE_X_PX = 19
 const DOCKED_REPLICA_FLARE_BOTTOM_PX = 4
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value))
-}
 
 export function getTargetWindowBoundsForSourceBounds(
   sourceBounds: Rectangle,
@@ -53,34 +50,28 @@ export function getTargetWindowBoundsForSourceBounds(
 }
 
 export function getPreviewSizeForSourceBounds(sourceBounds: Rectangle): TearOutPreviewSize {
-  const scaledWidth = Math.round(sourceBounds.width * PREVIEW_SCALE)
-  const scaledHeight = Math.round(sourceBounds.height * PREVIEW_SCALE)
-
+  const validSource = Number.isFinite(sourceBounds.width) && sourceBounds.width > 0 &&
+    Number.isFinite(sourceBounds.height) && sourceBounds.height > PREVIEW_SOURCE_CHROME_HEIGHT
+  const height = validSource
+    ? (sourceBounds.height - PREVIEW_SOURCE_CHROME_HEIGHT) * (PREVIEW_WIDTH / sourceBounds.width)
+    : PREVIEW_FALLBACK_HEIGHT
   return {
-    width: Math.max(1, scaledWidth),
-    height: Math.max(1, scaledHeight),
+    width: PREVIEW_WIDTH,
+    height: Number.isFinite(height) ? Math.max(1, Math.round(height)) : Math.round(PREVIEW_FALLBACK_HEIGHT),
   }
 }
 
 export function getPreviewOffset(
-  pointer: TearOutScreenPoint,
-  tabRect: TearOutScreenRect,
+  _pointer: TearOutScreenPoint,
+  _tabRect: TearOutScreenRect,
   previewSize: TearOutPreviewSize,
-  orientation: TabsOrientation = 'horizontal',
+  _orientation: TabsOrientation = 'horizontal',
 ): TearOutScreenPoint {
-  if (orientation === 'vertical') {
-    // Vertical sidebar: tab strip is tall, so the pointer can travel
-    // freely along Y within the slot but X is clamped to a small band
-    // (the strip itself is narrow). This keeps the lifted preview card
-    // hugging the cursor naturally as the user drags out laterally.
-    return {
-      x: Math.round(clamp(pointer.x - tabRect.x, PREVIEW_POINTER_INSET_PX, PREVIEW_POINTER_MAX_X_PX)),
-      y: Math.round(clamp(pointer.y - tabRect.y, PREVIEW_POINTER_INSET_PX, previewSize.height - PREVIEW_POINTER_INSET_PX)),
-    }
-  }
+  // Only the detached preview is centered. In-strip row dragging retains its
+  // original grab point via getDockedReplicaPointerOffset below.
   return {
-    x: Math.round(clamp(pointer.x - tabRect.x, PREVIEW_POINTER_INSET_PX, previewSize.width - PREVIEW_POINTER_INSET_PX)),
-    y: Math.round(clamp(pointer.y - tabRect.y, PREVIEW_POINTER_INSET_PX, PREVIEW_POINTER_MAX_Y_PX)),
+    x: previewSize.width / 2,
+    y: previewSize.height / 2,
   }
 }
 

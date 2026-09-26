@@ -18,6 +18,11 @@ const displayStore = createExternalStore<ReadonlyMap<number, TerminalTabDisplayS
   initial: new Map<number, TerminalTabDisplayState>(),
 })
 
+export const terminalTabDisplayStore = {
+  getSnapshot: displayStore.getSnapshot,
+  subscribe: displayStore.subscribe,
+}
+
 function normalizeBrowserTabId(browserTabId: number | null | undefined): number | null {
   return typeof browserTabId === 'number' && Number.isFinite(browserTabId)
     ? browserTabId

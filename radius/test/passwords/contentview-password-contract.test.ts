@@ -9,6 +9,11 @@ function resolveBrowserShellSource(path: string): string {
   const primary = resolve(repoRoot, path)
   if (existsSync(primary)) return primary
   if (path.startsWith('../src/')) {
+    const configuredElectronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT?.trim()
+    if (configuredElectronSourceRoot) {
+      const configured = resolve(configuredElectronSourceRoot, path.slice('../src/'.length))
+      if (existsSync(configured)) return configured
+    }
     const electronDev = resolve(repoRoot, '../electron-dev/src', path.slice('../src/'.length))
     if (existsSync(electronDev)) return electronDev
   }
@@ -31,7 +36,8 @@ test('tab runtime keeps webContents tabs in the managed profile partition', () =
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
   assert.match(tabsContextSource, /partition: currentProfile\?\.partition/)
-  assert.match(runtimeSource, /new TabManager\(\{\s*defaultUrl: initialLoadUrl,\s*\.\.\.managerConfig,/)
+  assert.match(runtimeSource, /getRendererTabManager\(\{\s*defaultUrl: initialLoadUrl,\s*\.\.\.managerConfig,/)
+  assert.match(managerSource, /export function getRendererTabManager/)
   assert.match(managerSource, /partition: this\.partition/)
 })
 
@@ -69,6 +75,10 @@ test('browser-shell routes password save prompts through the native Radius overl
   const preloadSource = readBrowserShellSource('src/preload/lib/browser-shell.ts')
   const nativeBridgeSource = readBrowserShellSource('src/main/features/passwords/native-password-save-prompt-bridge.ts')
   const nativeAddonSource = readBrowserShellSource('native/macos-password-save-prompt/src/password_save_prompt_bridge.mm')
+  const nativeShellBridgeSource = readBrowserShellSource('src/main/features/native-shell/native-browser-shell-bridge.ts')
+  const nativeShellAddonSource = readBrowserShellSource('native/macos-native-browser-shell/src/native_browser_shell_bridge.mm')
+  const nativeSwiftSource = readBrowserShellSource('native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativePasswordSavePrompt.swift')
+  const rendererServiceSource = readBrowserShellSource('src/renderer/features/passwords/renderer-password-save-prompt-service.ts')
   const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
 
   assert.match(managerSource, /BROWSER_PASSWORD_SAVE_REQUEST_EVENT/)
@@ -87,6 +97,17 @@ test('browser-shell routes password save prompts through the native Radius overl
   assert.match(mainSource, /PASSWORD_SAVE_PROMPT_SHOW_CHANNEL/)
   assert.match(preloadSource, /passwordSavePrompt:/)
   assert.match(nativeBridgeSource, /macos-password-save-prompt/)
+  assert.match(mainSource, /RADIUS_SWIFT_PASSWORD_SAVE_PROMPT/)
+  assert.match(mainSource, /getNativeBrowserShellIdForWebContents/)
+  assert.match(nativeShellBridgeSource, /showNativeBrowserShellPasswordSavePrompt/)
+  assert.match(nativeShellAddonSource, /ShowNativeBrowserShellPasswordSavePrompt/)
+  assert.match(nativeSwiftSource, /RadiusNativePasswordSavePromptSession/)
+  assert.match(nativeSwiftSource, /rootView\.addSubview\(overlay, positioned: \.above/)
+  assert.match(nativeSwiftSource, /radius\.password-save-prompt\.swift/)
+  assert.match(rendererServiceSource, /class RendererPasswordSavePromptService/)
+  assert.doesNotMatch(rendererServiceSource, /from 'react'/)
+  assert.match(shellSource, /<PasswordSavePromptOverlay \/>/)
+  assert.doesNotMatch(shellSource, /nativeViewportHosting/)
   assert.match(nativeAddonSource, /showPasswordSavePrompt/)
   assert.match(nativeAddonSource, /NSWindowStyleMaskNonactivatingPanel/)
   assert.match(nativeAddonSource, /const CGFloat cardWidth = 455\.0;/)
@@ -136,7 +157,7 @@ test('handle-backed webContents attach favicon driver for password-manager icons
   assert.match(source, /favicon::ContentFaviconDriver::CreateForWebContents\(web_contents_,\s*favicon_service\)/)
 })
 
-test('handle-backed webContents attach favicon helpers before initial navigation', {
+test('handle-backed webContents defer startup navigation until browser tab services attach', {
   skip: skipWhenSourceMissing('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc'),
 }, () => {
   const source = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
@@ -146,16 +167,20 @@ test('handle-backed webContents attach favicon helpers before initial navigation
   const destructorStart = source.indexOf('WebContentsHolder::~WebContentsHolder()')
   const constructorSection = source.slice(constructorStart, serviceStart)
   const serviceSection = source.slice(serviceStart, destructorStart)
-  const serviceCallIndex = constructorSection.indexOf('EnsureBrowserTabServicesInitialized();')
-  const loadIndex = constructorSection.indexOf('web_contents_->GetController().LoadURLWithParams(load_params)')
+  const faviconIndex = serviceSection.indexOf('favicon::ContentFaviconDriver::CreateForWebContents(web_contents_,')
+  const servicesReadyIndex = serviceSection.indexOf('browser_tab_services_initialized_ = true;')
+  const loadIndex = serviceSection.indexOf('web_contents_->GetController().LoadURLWithParams(load_params)')
 
   assert.notEqual(constructorStart, -1)
   assert.notEqual(serviceStart, -1)
   assert.notEqual(destructorStart, -1)
-  assert.notEqual(serviceCallIndex, -1)
+  assert.match(constructorSection, /deferred_create_params_ = std::move\(params\);/)
+  assert.doesNotMatch(constructorSection, /web_contents_->GetController\(\)\.LoadURLWithParams\(load_params\)/)
+  assert.notEqual(faviconIndex, -1)
+  assert.notEqual(servicesReadyIndex, -1)
   assert.notEqual(loadIndex, -1)
-  assert.match(serviceSection, /favicon::ContentFaviconDriver::CreateForWebContents\(web_contents_,/)
-  assert.ok(serviceCallIndex < loadIndex)
+  assert.ok(faviconIndex < loadIndex)
+  assert.ok(servicesReadyIndex < loadIndex)
 })
 
 test('handle-backed save prompt uses the current page favicon', {

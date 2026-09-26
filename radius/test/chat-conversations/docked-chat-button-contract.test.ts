@@ -38,14 +38,16 @@ test('chrome Chat button opens the docked panel instead of a split chat tab', ()
 test('selected internal-chat text asks in a separate sidechat surface', () => {
   const internalChatSource = readBrowserShellSource('src/renderer/internal-pages/chat/main.tsx')
   const commandBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
-  const bridgeHookSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const bridgeBootstrapSource = readBrowserShellSource('src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime.ts')
+  const bridgeRuntimeSource = readBrowserShellSource('src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime-service.ts')
 
   assert.match(internalChatSource, /type: 'ask-in-side-chat'/)
   assert.match(commandBridgeSource, /handleAskInSideChat/)
   assert.match(commandBridgeSource, /getDeps\(\)\.openDocked\(undefined, activeTab\.tabId/)
   assert.match(commandBridgeSource, /enqueueChatSurfaceQuoteAttachment/)
-  assert.match(bridgeHookSource, /openDocked: host\.openDocked/)
-  assert.match(bridgeHookSource, /activeBrowserViewContext: host\.activeBrowserViewContext/)
+  assert.match(bridgeBootstrapSource, /openDocked: rendererChatConversationService\.openDocked/)
+  assert.match(bridgeRuntimeSource, /activeBrowserViewContext: chatState\.activeBrowserViewContext/)
+  assert.doesNotMatch(bridgeBootstrapSource, /useBrowserShellChatHost/)
   const askHandlerSource = commandBridgeSource.match(
     /const handleAskInSideChat = [\s\S]*?(?=\n {2}const ensureCommandSession)/,
   )?.[0]
@@ -56,11 +58,14 @@ test('selected internal-chat text asks in a separate sidechat surface', () => {
   assert.doesNotMatch(commandBridgeSource, /setActiveConversation[\s\S]*handleAskInSideChat/)
 })
 
-test('chrome Chat button renders for the visible right pane on every page', () => {
+test('the final split-pane Chat action stays AppKit-owned while its pane is inactive', () => {
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
   const sessionSource = readBrowserShellSource('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')
+  const splitToolbarStoreSource = readBrowserShellSource('src/renderer/features/native-shell/native-split-pane-toolbar-store.ts')
   const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
-  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/legacy-chat-side-panel.tsx')
+  const nativeControllerSource = readBrowserShellSource('native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift')
+  const nativeChromeSource = readBrowserShellSource('native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift')
 
   assert.match(splitCellSource, /isNewtabUrl, NEWTAB_URL/)
   assert.match(splitCellSource, /const chatId = parseChatPageUrl\(cellUrl\)/)
@@ -74,12 +79,20 @@ test('chrome Chat button renders for the visible right pane on every page', () =
   assert.match(splitCellSource, /toggleChatPanel\(\)/)
   assert.match(sessionSource, /startChatButtonOpening\(\)/)
   assert.match(sessionSource, /reserveChatButtonSlot: chromeVariant !== 'page-popup' && !chatPanelOpen && chatButtonOpening/)
+  assert.match(splitToolbarStoreSource, /function passiveToolbar\([\s\S]*chatActionVisible: boolean/)
+  assert.match(splitToolbarStoreSource, /chatActionVisible,\s*chatActionEnabled: chatActionVisible/)
+  assert.match(
+    splitToolbarStoreSource,
+    /input\.presentation\.chatActionVisible[\s\S]*leaf\.id === lastVisibleCellId/,
+  )
+  assert.doesNotMatch(topBarSource, /nativeChatToolbar|data-native-chat-action-spacer/)
+  assert.match(topBarSource, /onToggleChatPanel \? \(\s*<Tooltip title="Open chat">/)
   assert.match(topBarSource, /reserveChatButtonSlot/)
   assert.match(topBarSource, /w-\[68px\]/)
-  assert.match(
-    topBarSource,
-    /onToggleChatPanel \? \([\s\S]*<Tooltip title="Open chat">[\s\S]*\) : reserveChatButtonSlot \? \([\s\S]*w-\[68px\]/,
-  )
+  assert.match(nativeControllerSource, /splitPaneChatControlViews/)
+  assert.match(nativeControllerSource, /updateSplitPaneChatControlViews/)
+  assert.match(nativeControllerSource, /\.openChatPanel\(tabId: tabId, cellId: cellId\)/)
+  assert.match(nativeChromeSource, /accessibilityScope\.map \{ "radius\.toolbar\.open-chat\./)
   assert.doesNotMatch(splitCellSource, /onToggleChatPanel=\{leaf\.id === lastVisibleCellId \? onToggleChatPanel : undefined\}/)
   assert.doesNotMatch(topBarSource, /aria-pressed=\{chatPanelOpen\}/)
   assert.doesNotMatch(topBarSource, /Close chat/)
@@ -133,7 +146,7 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)
   assert.match(newtabSource, /const closeTerminalAndFocusInput = React\.useCallback/)
   assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
-  assert.match(newtabSource, /commands\.focus\(\)/)
+  assert.match(newtabSource, /focusPageEditor\(inputRef\.current\)/)
   assert.doesNotMatch(newtabSource, /<SquareTerminal/)
   assert.doesNotMatch(
     chatSurfaceSource,
@@ -168,7 +181,7 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.match(chatChromeStateSource, /conversationHasMessageActivity\(chatHostState, surfaceConversationId\)/)
   assert.doesNotMatch(chatChromeStateSource, /tabExtrasById\[browserTabId\]\?\.activeConversationId/)
   assert.match(chatHostSource, /markConversationMessageActivity: \(scopeId: string, conversationId: string, timestamp\?: number\) => void/)
-  assert.match(chatHostSource, /const markConversationMessageActivity = React\.useCallback/)
+  assert.match(chatHostSource, /const markConversationMessageActivity = rendererChatConversationService\.markConversationMessageActivity/)
   assert.match(chatContextSource, /markConversationMessageActivity: host\.markConversationMessageActivity/)
   assert.match(chatSelectorsSource, /export function conversationHasMessageActivity/)
   assert.match(chatSelectorsSource, /return typeof found\?\.conversation\.lastMessageAt === 'number'/)
@@ -203,8 +216,11 @@ test('project diff button lives in the Radius browser top bar', () => {
   const diffDockStateSource = readBrowserShellSource('src/renderer/features/project-git/diff/lib/project-git-diff-dock-state.ts')
   const drawerSource = readBrowserShellSource('src/renderer/features/project-git/diff/components/project-git-diff-drawer.tsx')
   const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
-  const chatSidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const chatSidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel-content.tsx')
   const runtimeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const splitServiceSource = readBrowserShellSource(
+    'src/renderer/features/tabs/runtime/renderer-tab-split-service.ts',
+  )
   const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const appSource = readBrowserShellSource('src/renderer/app/App.tsx')
 
@@ -217,7 +233,8 @@ test('project diff button lives in the Radius browser top bar', () => {
   assert.match(topBarSource, /<DiffViewerIcon className="size-\[17px\]" \/>/)
   assert.match(splitCellSource, /ProjectGitDiffDockProvider/)
   assert.match(splitCellSource, /ProjectGitDiffDockLayout/)
-  assert.match(splitCellSource, /const tabExtras = tabExtrasById\[leaf\.tabId\]/)
+  assert.match(splitCellSource, /browserShellTabExtrasStore\.subscribe/)
+  assert.match(splitCellSource, /browserShellTabExtrasStore\.getExtras\(leaf\.tabId\)/)
   assert.match(splitCellSource, /enabled=\{diffDockEnabled\}/)
   assert.match(splitCellSource, /projectPath=\{attachedProjectPath\}/)
   assert.match(cellTopBarSource, /useOptionalProjectGitDiffDock/)
@@ -237,9 +254,9 @@ test('project diff button lives in the Radius browser top bar', () => {
   assert.match(cellContentSource, /getCachedPreviewForWebContents\(webContents\.id, webContents\.url \|\| cellUrl\)/)
   assert.doesNotMatch(cellContentSource, /parseRadiusCoreExtensionSurfaceUrl/)
   assert.match(frameContextSource, /openUrlInSplit: \(url: string\) => Promise<number \| null>/)
-  assert.match(runtimeSource, /const splitTabWithUrl = React\.useCallback/)
-  assert.match(runtimeSource, /const splitUrl = buildSplitTabUrl\(rawValue\)/)
-  assert.match(runtimeSource, /manager\.splitWithNewTab\(anchor, splitUrl, \{ active: true, direction \}\)/)
+  assert.match(runtimeSource, /const splitTabWithUrl = rendererTabContentRuntimeService\.splitTabWithUrl/)
+  assert.match(splitServiceSource, /function splitTabUrl\(rawValue: string\)/)
+  assert.match(splitServiceSource, /workspaceModel\.splitWithNewTab\(anchor\.id, url, \{[\s\S]*direction,[\s\S]*activeTab: 'created'/)
   assert.doesNotMatch(runtimeSource, /data-contentview-layout-transition/)
   assert.doesNotMatch(runtimeSource, /flushSync\(\(\) => setTabSlots\(layout\)\)/)
   assert.doesNotMatch(
@@ -289,6 +306,9 @@ test('project diff button lives in the Radius browser top bar', () => {
 test('chat URL cells promote route ids into the active conversation surface', () => {
   const splitSurfaceSource = readBrowserShellSource('src/renderer/features/shell/components/chat-split-surface.tsx')
   const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const conversationServiceSource = readBrowserShellSource(
+    'src/renderer/features/chat/host/renderer-chat-conversation-service.ts',
+  )
   const setActiveConversationBody =
     chatHostSource.match(/const setActiveConversation = React\.useCallback\([\s\S]*?\n\s{2}const removeConversation =/)?.[0] ?? ''
 
@@ -299,7 +319,7 @@ test('chat URL cells promote route ids into the active conversation surface', ()
   assert.match(splitSurfaceSource, /surfaceId=\{`chat-page:\$\{browserTabId\}`\}/)
   assert.match(splitSurfaceSource, /Chat not found/)
   assert.doesNotMatch(splitSurfaceSource, /createConversationWithId\(request\)/)
-  assert.match(chatHostSource, /function chatPageSurfaceBinding/)
+  assert.match(conversationServiceSource, /export function chatPageSurfaceBinding/)
   assert.match(chatHostSource, /browserShellTabExtrasStore\.updateExtras\([\s\S]*activeConversationId/)
   assert.doesNotMatch(setActiveConversationBody, /activeConversationIdByBrowserViewId/)
 })
@@ -327,20 +347,25 @@ test('tab switches restore saved chat panel state without replaying open animati
 
   assert.match(appSource, /openStateKey=\{chatPanel\.activeBrowserViewId\}/)
   assert.doesNotMatch(appSource, /diffPanel/)
-  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const chatHostStateSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host-state.ts')
   const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
-  const routingSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
-
-  assert.match(chatHostSource, /activeBrowserViewContext: BrowserShellBrowserViewContext \| null/)
-  assert.match(chatHostSource, /activeConversationIdByBrowserViewId: Record<string, string>/)
-  assert.match(chatHostSource, /modeByBrowserViewId: Record<string, ChatPanelMode>/)
-  assert.match(tabsContextSource, /function createBrowserViewContext/)
-  assert.match(tabsContextSource, /useChatTabRouting\(runtime, activeTab, activeBrowserViewContext\)/)
-  assert.match(
-    tabsContextSource,
-    /useActiveTabHostSync\(runtime\.browser\.tabs, activeTab, activeBrowserViewContext\)/,
+  const routingSource = readBrowserShellSource(
+    'src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service.ts',
   )
-  assert.match(routingSource, /openDocked\(options\.seedPrompt, activeTab\.tabId, activeBrowserViewContext\)/)
+  const browserStateServiceSource = readBrowserShellSource(
+    'src/renderer/features/tabs/runtime/renderer-chat-browser-state-service.ts',
+  )
+
+  assert.match(chatHostStateSource, /activeBrowserViewContext: BrowserShellBrowserViewContext \| null/)
+  assert.match(chatHostStateSource, /activeConversationIdByBrowserViewId: Record<string, string>/)
+  assert.match(chatHostStateSource, /modeByBrowserViewId: Record<string, ChatPanelMode>/)
+  assert.match(browserStateServiceSource, /function browserViewContextFromTabSlots/)
+  assert.match(browserStateServiceSource, /this\.conversations\.syncBrowserTabs/)
+  assert.match(browserStateServiceSource, /this\.conversations\.setActiveBrowserViewContext/)
+  assert.match(tabsContextSource, /rendererChatTabRoutingService\.openChatPanelForActiveTab/)
+  assert.doesNotMatch(tabsContextSource, /useChatTabRouting/)
+  assert.doesNotMatch(tabsContextSource, /useActiveTabHostSync/)
+  assert.match(routingSource, /this\.conversations\.openDocked\(options\.seedPrompt, activeTabId, browserViewContext\)/)
   assert.match(layoutSource, /openStateKey\?: React\.Key \| null/)
   assert.match(layoutSource, /const previousOpenStateKeyRef = React\.useRef<React\.Key \| null>\(openStateKey\)/)
   assert.match(layoutSource, /const openStateKeyChanged = openStateKey !== previousOpenStateKeyRef\.current/)
@@ -352,33 +377,46 @@ test('tab switches restore saved chat panel state without replaying open animati
 
 test('sidechat opened from a chat page creates a separate browser-view conversation', () => {
   const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
-  const sidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const conversationServiceSource = readBrowserShellSource(
+    'src/renderer/features/chat/host/renderer-chat-conversation-service.ts',
+  )
+  const contextServiceSource = readBrowserShellSource(
+    'src/renderer/features/chat/host/renderer-chat-context-service.ts',
+  )
+  const sidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel-content.tsx')
+  const legacySidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/legacy-chat-side-panel.tsx')
   const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
   const pageAttachmentSource = readBrowserShellSource('src/renderer/features/chat/input/browser-shell-page-attachment.tsx')
-  const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const browserStateServiceSource = readBrowserShellSource(
+    'src/renderer/features/tabs/runtime/renderer-chat-browser-state-service.ts',
+  )
 
-  assert.match(chatHostSource, /function isChatPageContextUrl/)
-  assert.match(chatHostSource, /export interface ChatSurfaceBinding/)
-  assert.match(chatHostSource, /function chatPageSurfaceBinding/)
-  assert.match(chatHostSource, /function sideChatSurfaceBinding/)
-  assert.match(chatHostSource, /const openConversationForSurfaceBinding = React\.useCallback/)
-  assert.match(chatHostSource, /createConversationWithIdForBinding\([\s\S]*\{ bindToTab: false \}/)
-  assert.match(chatHostSource, /const existingViewConversationId = currentState\.activeConversationIdByBrowserViewId\[targetViewContext\.id\]/)
-  assert.match(chatHostSource, /const triggeringChatConversationId = chatPageConversationIdFromUrl\(triggeringTabUrl\)/)
-  assert.match(chatHostSource, /const binding = sideChatSurfaceBinding\(targetViewContext, ownerTabId, identity\.conversation\.id\)/)
-  assert.match(chatHostSource, /\[targetViewContext\.id\]: binding\.conversationId/)
+  assert.match(conversationServiceSource, /function isChatPageContextUrl/)
+  assert.match(conversationServiceSource, /export interface ChatSurfaceBinding/)
+  assert.match(conversationServiceSource, /export function chatPageSurfaceBinding/)
+  assert.match(conversationServiceSource, /export function sideChatSurfaceBinding/)
+  assert.match(conversationServiceSource, /readonly openConversationForSurfaceBinding =/)
+  assert.match(conversationServiceSource, /createConversationWithIdForBinding\([\s\S]*\{ bindToTab: false \}/)
+  assert.match(conversationServiceSource, /const existingViewConversationId =/)
+  assert.match(conversationServiceSource, /const triggeringChatConversationId = chatPageConversationIdFromUrl\(triggeringTabUrl\)/)
+  assert.match(conversationServiceSource, /const binding = sideChatSurfaceBinding\(/)
+  assert.match(conversationServiceSource, /\[targetViewContext\.id\]: binding\.conversationId/)
+  assert.match(chatHostSource, /rendererChatConversationService\.openConversationForSurfaceBinding/)
+  assert.match(chatHostSource, /rendererChatConversationService\.createConversationForBrowserView/)
   assert.doesNotMatch(chatHostSource, /cloneTabExtras|restoreBrowserTabExtrasStore|restoreBrowserViewOwnerTabState/)
   assert.doesNotMatch(chatHostSource, /triggeredFromChatPage[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface\(request\)/)
-  assert.match(chatHostSource, /preferredSideChatOwnerTabId\(currentState, targetTabId, targetViewContext\)/)
-  assert.match(chatHostSource, /if \(browserViewContext && !visibleTabIdSet\.has\(tabId\)\) return undefined/)
+  assert.match(conversationServiceSource, /preferredSideChatOwnerTabId\(/)
+  assert.doesNotMatch(conversationServiceSource, /from 'react'/)
+  assert.match(contextServiceSource, /if \(browserViewContext && !visibleTabIdSet\.has\(tabId\)\) return undefined/)
   assert.match(sidePanelSource, /showBranchControls=\{false\}/)
   assert.match(sidePanelSource, /surfaceId=\{sideChatSurfaceId\}/)
-  assert.match(sidePanelSource, /const \{ activeBrowserViewContext, openChatSplit \} = useTabsFrame\(\)/)
-  assert.match(sidePanelSource, /const freshBrowserViewContext = activeBrowserViewContext \?\? activeConversation\?\.browserViewContext \?\? null/)
-  assert.match(sidePanelSource, /createConversationForBrowserView\([\s\S]*freshBrowserViewContext[\s\S]*'docked'\)/)
-  assert.match(sidePanelSource, /openChatSplit\(\{[\s\S]*browserTabId: activeConversation\.browserTabId[\s\S]*chatId: activeConversation\.conversation\.id[\s\S]*direction: 'right'/)
-  assert.match(sidePanelSource, /if \(chatTabId !== null\) close\(\)/)
-  assert.doesNotMatch(sidePanelSource, /expandToFullscreen/)
+  assert.match(legacySidePanelSource, /const activeBrowserViewContext = useActiveBrowserViewContext\(\)/)
+  assert.match(legacySidePanelSource, /const \{ openChatSplit \} = useTabsFrameActions\(\)/)
+  assert.match(legacySidePanelSource, /const freshBrowserViewContext = activeBrowserViewContext[\s\S]*\?\? activeConversation\?\.browserViewContext[\s\S]*\?\? null/)
+  assert.match(legacySidePanelSource, /createConversationForBrowserView\([\s\S]*freshBrowserViewContext[\s\S]*'docked'\)/)
+  assert.match(legacySidePanelSource, /openChatSplit\(\{[\s\S]*browserTabId: activeConversation\.browserTabId[\s\S]*chatId: activeConversation\.conversation\.id[\s\S]*direction: 'right'/)
+  assert.match(legacySidePanelSource, /if \(chatTabId !== null\) close\(\)/)
+  assert.doesNotMatch(legacySidePanelSource, /expandToFullscreen/)
   assert.match(chatSurfaceSource, /browserViewContext\?\.visibleBrowserTabIds \?\? \[activeConversation\.browserTabId\]/)
   assert.match(chatSurfaceSource, /const resolvedSurfaceId = surfaceId \?\? \(/)
   assert.match(chatSurfaceSource, /surfaceId=\{resolvedSurfaceId\}/)
@@ -389,9 +427,37 @@ test('sidechat opened from a chat page creates a separate browser-view conversat
   assert.match(pageAttachmentSource, /return Boolean\(url\)/)
   assert.doesNotMatch(pageAttachmentSource, /\^radius:\\\/\\\//)
   assert.match(pageAttachmentSource, /pageAttachmentIdForConversation\(conversationId, displayedSource\.tabId\)/)
-  assert.match(tabsContextSource, /const focusedSlot = focusedCellId/)
-  assert.match(tabsContextSource, /const activeSlot = focusedSlot \?\?/)
-  assert.match(tabsContextSource, /const focusedBrowserTabId = focusedLeaf\?\.tabId \?\? \(/)
+  assert.match(browserStateServiceSource, /const focusedSlot = focusedCellId/)
+  assert.match(browserStateServiceSource, /const activeSlot = focusedSlot/)
+  assert.match(browserStateServiceSource, /focusedBrowserTabId: focusedLeaf\?\.tabId \?\? \(/)
+})
+
+test('native shell chat projection cannot mutate tab-page or sidechat bindings', () => {
+  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const chatShellServiceSource = readBrowserShellSource(
+    'src/renderer/features/chat/host/renderer-chat-shell-service.ts',
+  )
+  const conversationServiceSource = readBrowserShellSource(
+    'src/renderer/features/chat/host/renderer-chat-conversation-service.ts',
+  )
+  const nativeApplicationControllerSource = readBrowserShellSource(
+    'src/renderer/features/native-shell/native-browser-shell-application-controller.ts',
+  )
+
+  assert.doesNotMatch(chatHostSource, /rendererChatShellService\.(?:bindCommands|releaseCommands)/)
+  assert.doesNotMatch(chatHostSource, /getFinderTargetState: actions\.getFinderTargetState/)
+  assert.match(chatShellServiceSource, /rendererChatHostStore/)
+  assert.match(chatShellServiceSource, /rendererChatConversationService/)
+  assert.match(chatShellServiceSource, /activeConversationIdByBrowserViewId/)
+  assert.match(chatShellServiceSource, /activeConversationIdByBrowserTabId/)
+  assert.doesNotMatch(chatShellServiceSource, /setActiveConversation|openConversationForSurface/)
+  assert.match(conversationServiceSource, /class RendererChatConversationService/)
+  assert.match(conversationServiceSource, /readonly openDocked/)
+  assert.doesNotMatch(conversationServiceSource, /from 'react'/)
+  assert.doesNotMatch(
+    nativeApplicationControllerSource,
+    /useChatHost|useTabFinderTargetStateGetter/,
+  )
 })
 
 test('docked chat rollback removes snapshot and crossfade machinery', () => {
@@ -456,7 +522,7 @@ test('docked chat panel inherits desktop side-pane inset spacing', () => {
 })
 
 test('docked chat panel closes on unmodified Escape', () => {
-  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/legacy-chat-side-panel.tsx')
   const mainShortcutsSource = readBrowserShellSource('src/main/lib/browser-shortcuts.ts')
   const preloadSource = readBrowserShellSource('src/preload/lib/browser-shell.ts')
 
@@ -481,7 +547,7 @@ test('docked chat panel closes on unmodified Escape', () => {
 })
 
 test('docked chat panel header controls match desktop side-chat top row', () => {
-  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/legacy-chat-side-panel.tsx')
   const actionButtonSource = readBrowserShellSource('src/renderer/features/chat/components/header-action-button.tsx')
 
   assert.match(panelSource, /handleExpandChatClick/)
@@ -505,14 +571,31 @@ test('docked chat panel header controls match desktop side-chat top row', () => 
   assert.doesNotMatch(actionButtonSource, /rounded-\[9px\]/)
 })
 
-test('docked new chat fade keeps the chat background mounted while content fades', () => {
+test('legacy Chat keeps its renderer fade while native Chat delegates transition ownership to AppKit', () => {
   const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const legacyPanelSource = readBrowserShellSource('src/renderer/features/chat/components/legacy-chat-side-panel.tsx')
+  const panelContentSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel-content.tsx')
   const panelHelperSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.helpers.ts')
   const surfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
   const layoutSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface-layout.tsx')
   const sessionHookSource = readBrowserShellSource('src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts')
+  const sessionControlSource = readBrowserShellSource(
+    'src/renderer/features/chat/host/browser-shell-chat-session-control.ts',
+  )
+  const nativeChatSource = readBrowserShellSource(
+    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeChatPanel.swift',
+  )
+  const nativeControllerSource = readBrowserShellSource(
+    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
+  )
 
-  assert.match(panelSource, /resolveChatSidePanelTargetContext/)
+  assert.match(panelSource, /if \(nativeChrome\) return <ChatSidePanelContent fadeOutContent=\{false\} \/>/)
+  assert.match(panelSource, /React\.lazy\(async \(\) =>/)
+  assert.match(panelSource, /import\('\.\/legacy-chat-side-panel'\)/)
+  assert.doesNotMatch(panelSource, /useBrowserShortcut|newChatTimerRef|HeaderActionButton/)
+  assert.match(legacyPanelSource, /export function LegacyChatSidePanel\(\)/)
+  assert.match(legacyPanelSource, /resolveChatSidePanelTargetContext/)
+  assert.match(panelContentSource, /<ChatSurface/)
   assert.match(panelHelperSource, /project\?\.rootPath \?\? workspaceProject\?\.cwdPath \?\? targetTabExtras\?\.projectPath/)
   assert.match(panelHelperSource, /diffProjectPath: projectPath \?\? null/)
   assert.match(surfaceSource, /fadeOutContent\?: boolean/)
@@ -521,11 +604,16 @@ test('docked new chat fade keeps the chat background mounted while content fades
   assert.match(layoutSource, /CHAT_SURFACE_CONTENT_FADE_DURATION_MS/)
   assert.match(layoutSource, /opacity:\s*fadeOutContent \? 0 : 1/)
   assert.match(layoutSource, /pointerEvents:\s*fadeOutContent \? 'none' : undefined/)
-  assert.match(sessionHookSource, /export function stopBrowserShellChatSession/)
-  assert.match(sessionHookSource, /showStoppedNotice\?: boolean/)
-  assert.match(sessionHookSource, /options\.showStoppedNotice !== false/)
-  assert.match(sessionHookSource, /browserShellRadiusTurnStore\.markActiveTurnStopped/)
-  assert.match(sessionHookSource, /BrowserShellStreamingSessionService\.stop/)
+  assert.match(sessionHookSource, /export \{ stopBrowserShellChatSession \} from '\.\.\/browser-shell-chat-session-control'/)
+  assert.match(sessionControlSource, /export function stopBrowserShellChatSession/)
+  assert.match(sessionControlSource, /showStoppedNotice\?: boolean/)
+  assert.match(sessionControlSource, /options\.showStoppedNotice !== false/)
+  assert.match(sessionControlSource, /browserShellRadiusTurnStore\.markActiveTurnStopped/)
+  assert.match(sessionControlSource, /BrowserShellStreamingSessionService\.stop/)
+  assert.match(nativeChatSource, /newConversationTransitionDuration: TimeInterval = 0\.52/)
+  assert.match(nativeChatSource, /final class RadiusNativeChatPanelTransitionView/)
+  assert.match(nativeControllerSource, /chatPanelTransitionView\.obscure/)
+  assert.match(nativeControllerSource, /chatPanelTransition\.shouldReveal/)
 })
 
 test('browser-shell empty chat uses the shared desktop empty state', () => {

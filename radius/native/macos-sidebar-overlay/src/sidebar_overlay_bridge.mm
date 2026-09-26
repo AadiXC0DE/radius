@@ -1090,6 +1090,7 @@ void DragParentWindowWithEvent(NSWindow* window, NSEvent* event) {
 @property(nonatomic, assign) BOOL dragSourceRowCollapsed;
 @property(nonatomic, assign) CGFloat panelContentWidth;
 @property(nonatomic, assign) CGFloat panelContentHeight;
+@property(nonatomic, assign) BOOL nativeTargetSuppressed;
 
 + (instancetype)sharedInstance;
 - (BOOL)showWithPromptId:(NSString*)promptId
@@ -1098,6 +1099,7 @@ void DragParentWindowWithEvent(NSWindow* window, NSEvent* event) {
               intentTsfn:(napi_threadsafe_function)intentTsfn;
 - (BOOL)hideForPromptId:(NSString*)promptId;
 - (BOOL)hideForPromptId:(NSString*)promptId notifyDismiss:(BOOL)notifyDismiss;
+- (BOOL)applyNativeTargetSuppression:(BOOL)suppressed;
 @end
 
 @implementation BSSidebarOverlay
@@ -1940,7 +1942,11 @@ static const CGFloat kSidebarOverlayTabTearOutDistance = 12.0;
   startCardShadowFrame.size.width = 1;
   cardShadow.frame = startCardShadowFrame;
   [sourceView.window addChildWindow:panel ordered:NSWindowAbove];
-  [panel orderFront:nil];
+  if (self.nativeTargetSuppressed) {
+    [panel orderOut:nil];
+  } else {
+    [panel orderFront:nil];
+  }
   [self configureOverlayTrafficLightsForPanel:panel
                                        origin:NSMakePoint(kSidebarOverlayTrafficLightX,
                                                           kSidebarOverlayTrafficLightY)];
@@ -2122,6 +2128,21 @@ static const CGFloat kSidebarOverlayTabTearOutDistance = 12.0;
   return YES;
 }
 
+- (BOOL)applyNativeTargetSuppression:(BOOL)suppressed {
+  self.nativeTargetSuppressed = suppressed;
+  NSPanel* panel = self.panel;
+  if (!panel) return YES;
+  if (suppressed) {
+    [panel orderOut:nil];
+    return YES;
+  }
+  if (self.parentWindow && panel.parentWindow != self.parentWindow) {
+    [self.parentWindow addChildWindow:panel ordered:NSWindowAbove];
+  }
+  [panel orderFront:nil];
+  return YES;
+}
+
 @end
 
 namespace {
@@ -2198,12 +2219,35 @@ napi_value HideSidebarOverlay(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value SetSidebarOverlaySuppressedForNativeTarget(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 1) return CreateBoolean(env, false);
+  bool suppressed = false;
+  if (napi_get_value_bool(env, args[0], &suppressed) != napi_ok) {
+    return CreateBoolean(env, false);
+  }
+  __block BOOL result = NO;
+  if ([NSThread isMainThread]) {
+    result = [[BSSidebarOverlay sharedInstance]
+        applyNativeTargetSuppression:suppressed ? YES : NO];
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      result = [[BSSidebarOverlay sharedInstance]
+          applyNativeTargetSuppression:suppressed ? YES : NO];
+    });
+  }
+  return CreateBoolean(env, result);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
       {"showSidebarOverlay", nullptr, ShowSidebarOverlay, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hideSidebarOverlay", nullptr, HideSidebarOverlay, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"setSidebarOverlaySuppressedForNativeTarget", nullptr, SetSidebarOverlaySuppressedForNativeTarget, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
-  napi_define_properties(env, exports, 2, descriptors);
+  napi_define_properties(env, exports, 3, descriptors);
   return exports;
 }
 

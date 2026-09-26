@@ -1,0 +1,391 @@
+{
+  "protocolVersion": 46,
+  "revision": 17,
+  "nativeRevision": 13,
+  "nativeLayoutRevision": 5,
+  "shellId": "shell-contract-fixture",
+  "profileName": "Contract Profile",
+  "accentColor": "#7c5cff",
+  "dark": true,
+  "sidebarCollapsed": false,
+  "activeTabId": 11,
+  "sidebarWidth": 248,
+  "sidebarMinimumWidth": 212,
+  "contentFullscreen": false,
+  "contentFullscreenWebContentsId": null,
+  "browserContentHidden": false,
+  "chatPanel": {
+    "mode": "docked",
+    "surfaceId": "sidechat:browser-view-contract",
+    "browserViewId": "browser-view-contract",
+    "conversationId": "conversation-contract"
+  },
+  "singlePaneLayout": {
+    "layoutRevision": 4,
+    "enabled": false,
+    "targetWebContentsId": null,
+    "bookmarksVisible": false,
+    "extensionToolbarVisible": true,
+    "extensionActions": [
+      {
+        "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "extensionName": "Contract Extension",
+        "title": "Contract action",
+        "enabled": true,
+        "toolbarOrder": 0,
+        "badgeText": "2",
+        "badgeBackgroundColor": [
+          220,
+          38,
+          38,
+          255
+        ],
+        "badgeTextColor": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "hasPopup": true,
+        "popupOpen": false,
+        "iconUrl": "data:image/png;base64,AA=="
+      },
+      {
+        "extensionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "extensionName": "Second Extension",
+        "title": "Second action",
+        "enabled": false,
+        "toolbarOrder": 1,
+        "badgeText": "",
+        "badgeBackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "badgeTextColor": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "hasPopup": false,
+        "popupOpen": false,
+        "iconUrl": ""
+      }
+    ],
+    "terminalActionVisible": true,
+    "terminalActionEnabled": true,
+    "diffActionVisible": true,
+    "diffActionEnabled": true,
+    "pwaInstallActionVisible": true,
+    "pwaInstallActionEnabled": true,
+    "pwaInstallAppName": "Radius Test App",
+    "chatActionVisible": true,
+    "bookmarkActionVisible": true,
+    "bookmarkActionEnabled": true,
+    "bookmarkActionBookmarked": true,
+    "permissionPromptHost": "example.com",
+    "permissionPromptId": "permission-contract",
+    "permissionPromptKind": "geolocation",
+    "siteMenuVisible": true,
+    "siteActionEnabled": true,
+    "siteActionMenuOpen": false,
+    "siteActionPrivateBrowsing": true
+  },
+  "splitPaneToolbars": [
+    {
+      "presentationRevision": 2,
+      "cellId": "cell-primary",
+      "tabId": 11,
+      "bookmarksVisible": false,
+      "viewportHostingEligible": true,
+      "addressBarPresentation": {
+        "tabId": 11,
+        "url": "https://www.example.com/primary/path?q=radius",
+        "displayTitle": "Primary",
+        "displaySubtitle": "Workspace",
+        "displayPathLabel": "Primary",
+        "displayPathLabelTrailingSlash": false,
+        "loading": false,
+        "loadProgress": 1,
+        "zoomPercent": 125,
+        "zoomSequence": 7,
+        "zoomCommand": "in",
+        "zoomOccurredAtMs": 1788552000000
+      },
+      "extensionToolbarVisible": true,
+      "extensionActions": [
+        {
+          "extensionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "extensionName": "Secondary Extension",
+          "title": "Secondary action",
+          "enabled": true,
+          "toolbarOrder": 0,
+          "badgeText": "",
+          "badgeBackgroundColor": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "badgeTextColor": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "hasPopup": false,
+          "popupOpen": false,
+          "iconUrl": ""
+        }
+      ],
+      "terminalActionVisible": true,
+      "terminalActionEnabled": true,
+      "diffActionVisible": true,
+      "diffActionEnabled": true,
+      "pwaInstallActionVisible": false,
+      "pwaInstallActionEnabled": false,
+      "pwaInstallAppName": "Focused App",
+      "chatActionVisible": true,
+      "chatActionEnabled": true,
+      "bookmarkActionVisible": true,
+      "bookmarkActionEnabled": true,
+      "bookmarkActionBookmarked": false,
+      "permissionPromptHost": "focused.example.com",
+      "permissionPromptId": "focused-permission-contract",
+      "permissionPromptKind": "notifications",
+      "siteMenuVisible": false,
+      "siteActionEnabled": false,
+      "siteActionMenuOpen": false,
+      "siteActionPrivateBrowsing": false,
+      "splitActionVisible": true,
+      "splitActionEnabled": true,
+      "closeSplitVisible": true,
+      "closeSplitEnabled": true,
+      "trailingExtensionActionCount": 1,
+      "trailingTerminalActionVisible": true,
+      "trailingDiffActionVisible": false,
+      "trailingChatActionOccupied": true,
+      "trailingCloseSplitVisible": true
+    },
+    {
+      "presentationRevision": 2,
+      "cellId": "cell-secondary",
+      "tabId": 12,
+      "bookmarksVisible": true,
+      "viewportHostingEligible": true,
+      "addressBarPresentation": {
+        "tabId": 12,
+        "url": "https://example.com/secondary",
+        "displayTitle": "Secondary",
+        "displaySubtitle": null,
+        "displayPathLabel": "example.com",
+        "displayPathLabelTrailingSlash": false,
+        "loading": true,
+        "loadProgress": 0.5,
+        "zoomPercent": null,
+        "zoomSequence": null,
+        "zoomCommand": null,
+        "zoomOccurredAtMs": null
+      },
+      "extensionToolbarVisible": true,
+      "extensionActions": [
+        {
+          "extensionId": "cccccccccccccccccccccccccccccccc",
+          "extensionName": "Inactive Extension",
+          "title": "Inactive action",
+          "enabled": true,
+          "toolbarOrder": 0,
+          "badgeText": "",
+          "badgeBackgroundColor": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "badgeTextColor": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "hasPopup": true,
+          "popupOpen": false,
+          "iconUrl": ""
+        }
+      ],
+      "terminalActionVisible": true,
+      "terminalActionEnabled": true,
+      "diffActionVisible": true,
+      "diffActionEnabled": true,
+      "pwaInstallActionVisible": false,
+      "pwaInstallActionEnabled": false,
+      "pwaInstallAppName": null,
+      "chatActionVisible": false,
+      "chatActionEnabled": false,
+      "bookmarkActionVisible": true,
+      "bookmarkActionEnabled": true,
+      "bookmarkActionBookmarked": false,
+      "permissionPromptHost": null,
+      "permissionPromptId": null,
+      "permissionPromptKind": null,
+      "siteMenuVisible": false,
+      "siteActionEnabled": false,
+      "siteActionMenuOpen": false,
+      "siteActionPrivateBrowsing": false,
+      "splitActionVisible": true,
+      "splitActionEnabled": true,
+      "closeSplitVisible": true,
+      "closeSplitEnabled": true,
+      "trailingExtensionActionCount": 2,
+      "trailingTerminalActionVisible": true,
+      "trailingDiffActionVisible": false,
+      "trailingChatActionOccupied": false,
+      "trailingCloseSplitVisible": true
+    }
+  ],
+  "addressBarPresentation": {
+    "tabId": 11,
+    "url": "https://www.example.com/primary/path?q=radius",
+    "displayTitle": "Primary",
+    "displaySubtitle": "Workspace",
+    "displayPathLabel": "Primary",
+    "displayPathLabelTrailingSlash": false,
+    "loading": false,
+    "loadProgress": 1,
+    "zoomPercent": 125,
+    "zoomSequence": 7,
+    "zoomCommand": "in",
+    "zoomOccurredAtMs": 1788552000000
+  },
+  "nativeSplitControlEnabled": true,
+  "projectsCollapsed": false,
+  "downloadsPresentation": {
+    "visible": true,
+    "showProgress": true,
+    "progress": 0.42,
+    "progressCompletionMs": 0,
+    "shimmering": false
+  },
+  "bookmarkBar": {
+    "revision": 3,
+    "visibility": "always",
+    "items": [
+      {
+        "type": "bookmark",
+        "id": "bookmark-contract",
+        "title": "Radius",
+        "url": "https://radius.example/",
+        "faviconUrl": "data:image/png;base64,AA==",
+        "children": []
+      },
+      {
+        "type": "folder",
+        "id": "folder-contract",
+        "title": "Reference",
+        "url": null,
+        "faviconUrl": null,
+        "children": [
+          {
+            "type": "bookmark",
+            "id": "nested-bookmark-contract",
+            "title": "Nested",
+            "url": "https://nested.example/",
+            "faviconUrl": null,
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "tabs": [
+    {
+      "tabId": 11,
+      "title": "Primary",
+      "url": "https://example.com/primary",
+      "active": true,
+      "pinned": true,
+      "loading": false,
+      "canGoBack": true,
+      "canGoForward": false,
+      "audible": true,
+      "muted": false,
+      "favicons": [
+        "data:image/png;base64,AA=="
+      ]
+    },
+    {
+      "tabId": 12,
+      "title": "Secondary",
+      "url": "https://example.com/secondary",
+      "active": false,
+      "pinned": false,
+      "loading": true,
+      "canGoBack": false,
+      "canGoForward": true,
+      "audible": false,
+      "muted": true,
+      "favicons": []
+    }
+  ],
+  "tabGroups": [
+    {
+      "id": "group-contract",
+      "name": "Contract Group",
+      "tabIds": [
+        11,
+        12
+      ],
+      "collapsed": false,
+      "color": "blue",
+      "pinned": true,
+      "kind": "project-chat",
+      "managed": true,
+      "projectId": "project-contract",
+      "workspaceKind": "project",
+      "emptyGroupOrderIndex": 3
+    }
+  ],
+  "tabSections": [
+    {
+      "id": "section-contract",
+      "title": "Contract Section",
+      "groupIds": [
+        "group-contract"
+      ],
+      "rootPath": "/tmp/radius-contract",
+      "collapsed": false
+    }
+  ],
+  "splitLayout": {
+    "slots": [
+      {
+        "id": "slot-contract",
+        "root": {
+          "kind": "split",
+          "id": "split-contract",
+          "axis": "horizontal",
+          "children": [
+            {
+              "kind": "leaf",
+              "id": "cell-primary",
+              "tabId": 11
+            },
+            {
+              "kind": "leaf",
+              "id": "cell-secondary",
+              "tabId": 12
+            }
+          ],
+          "sizes": [
+            0.55,
+            0.45
+          ]
+        }
+      }
+    ],
+    "activeSlotId": "slot-contract",
+    "focusedCellId": "cell-primary"
+  }
+}

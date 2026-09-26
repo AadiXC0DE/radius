@@ -247,7 +247,7 @@ test('terminal page metadata can override the internal-page favicon with the ter
   )
   assert.match(
     decodeURIComponent(TERMINAL_PAGE_FAVICON_DATA_URI.split(',')[1] ?? ''),
-    /<path d="m7 11 2-2-2-2"\/><path d="M11 13h4"\/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/,
+    /<rect x="10" y="10" width="40" height="40" rx="8"\/><path d="M20 25 25 30 20 35M32\.5 35H40"/,
   )
 })
 

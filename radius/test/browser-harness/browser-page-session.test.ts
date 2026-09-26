@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 
-import { BrowserPageSession } from '../../src/main/features/browser-harness/page-session/index.ts'
+import { BrowserPageSession, getBrowserPageSession, releaseBrowserPageSession } from '../../src/main/features/browser-harness/page-session/index.ts'
 import { createPlaywrightFacade } from '../../src/main/features/browser-harness/user-runtime/facades/playwright.ts'
 import { createBrowserRunStorageFacade } from '../../src/main/features/browser-harness/user-runtime/facades/storage.ts'
 
@@ -210,6 +210,59 @@ function makeSession() {
     session: new BrowserPageSession(wc),
   }
 }
+
+test('releasing and reacquiring a page session does not accumulate destroyed listeners', async () => {
+  const wc = Object.assign(new EventEmitter(), {
+    id: 901,
+    debugger: new FakeDebugger(),
+    isDestroyed: () => false,
+  })
+  const target = wc as unknown as WebContents
+  for (let i = 0; i < 1_000; i++) {
+    const session = getBrowserPageSession(target)
+    assert.equal(getBrowserPageSession(target), session)
+    assert.equal(wc.listenerCount('destroyed'), 1)
+    await session.attach()
+    await releaseBrowserPageSession(target)
+    assert.equal(wc.listenerCount('destroyed'), 0)
+    assert.equal(wc.debugger.listenerCount('message'), 0)
+    assert.equal(wc.debugger.listenerCount('detach'), 0)
+  }
+  await releaseBrowserPageSession(target)
+})
+
+test('page session destruction cleans up even after Chromium has detached the debugger', async () => {
+  let destroyed = false
+  const wc = Object.assign(new EventEmitter(), {
+    id: 902,
+    debugger: new FakeDebugger(),
+    isDestroyed: () => destroyed,
+  })
+  const target = wc as unknown as WebContents
+  await getBrowserPageSession(target).attach()
+  wc.debugger.attached = false
+  wc.debugger.emit('detach', {}, 'target_closed')
+  destroyed = true
+  wc.emit('destroyed')
+  assert.equal(wc.listenerCount('destroyed'), 0)
+  assert.equal(wc.debugger.listenerCount('message'), 0)
+  assert.equal(wc.debugger.listenerCount('detach'), 0)
+  assert.throws(() => getBrowserPageSession(target), /target is destroyed/)
+  await releaseBrowserPageSession(target)
+})
+
+test('explicit detach removes JS listeners when the native debugger is already detached', async () => {
+  const { fakeDebugger, session } = makeSession()
+  for (let i = 0; i < 20; i++) {
+    await session.attach()
+    fakeDebugger.attached = false
+    fakeDebugger.emit('detach', {}, 'target_closed')
+    await session.detach()
+    assert.equal(fakeDebugger.listenerCount('message'), 0)
+    assert.equal(fakeDebugger.listenerCount('detach'), 0)
+  }
+  assert.equal(fakeDebugger.detachCount, 0)
+})
 
 test('BrowserPageSession attaches once, enables CDP domains, and preserves cdp.send escape hatch', async () => {
   const { fakeDebugger, session } = makeSession()

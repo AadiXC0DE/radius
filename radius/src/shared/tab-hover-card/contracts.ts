@@ -85,6 +85,8 @@ export interface TabHoverCardShowRequest {
   bookmarkFilled?: boolean
   /** Optional placement hint. Defaults to `below` when omitted. */
   placement?: TabHoverCardPlacement
+  /** Routes native-sidebar cards through the owning Swift shell when available. */
+  presentationTarget?: 'native-shell-sidebar'
 }
 
 export interface TabHoverCardHideRequest {

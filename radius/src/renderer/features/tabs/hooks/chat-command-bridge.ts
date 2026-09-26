@@ -12,7 +12,7 @@ import type {
   ChatPageConversationSnapshot,
   ChatPageGitSnapshot,
   ChatPageProjectSnapshot,
-  type ChatPageReviewDiffFile,
+  ChatPageReviewDiffFile,
   ChatPageSeedSnapshot,
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
@@ -50,7 +50,7 @@ import {
 import {
   capabilitiesForRuntimeProvider,
   defaultModelForProvider,
-} from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+} from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 import type {
   BrowserShellHostBrowserTab,
   useBrowserShellChatHost,
@@ -84,7 +84,7 @@ import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
   type ProfileStateWebContents,
-} from '@renderer/features/tabs/hooks/use-profile-color-bridge'
+} from '@renderer/features/profiles/renderer-internal-page-profile-service'
 import {
   CONTENT_VIEW_INTERNAL_PAGE_CHANNEL,
   toInternalPageMessageEnvelope,
@@ -103,7 +103,7 @@ import {
   settingsPreferencesRuntimeSignature,
   settingsPreferencesStore,
 } from '@renderer/features/settings/state/settings-preferences-store'
-import type { BrowserTab } from './use-contentview-runtime'
+import type { BrowserTab } from '../runtime/browser-tab-model'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 
@@ -748,6 +748,7 @@ export interface ChatCommandBridgeDeps {
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   selectConversationForTab: ChatHost['selectConversationForTab']
+  openConversationForSurfaceBinding: ChatHost['openConversationForSurfaceBinding']
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
   setRuntimeSelection: ChatHost['setRuntimeSelection']
@@ -772,6 +773,18 @@ export interface ChatCommandBridgeDeps {
   browserTabs: readonly BrowserShellHostBrowserTab[]
 }
 
+export interface ChatCommandBridgeSurfaceBinding {
+  surfaceId: string
+  surfaceKind: 'chat-page' | 'sidechat'
+  conversationId: string | null
+  browserTabId: number
+  browserViewContext?: BrowserShellBrowserViewContext | null
+}
+
+export interface ChatCommandBridgeOptions {
+  getSurfaceBinding?: () => ChatCommandBridgeSurfaceBinding | null
+}
+
 /**
  * Install the surface↔host chat bridge for a single webContents. Mirrors
  * `installRadiusCoreSurfaceHostApiBridge`: imperative, keyed on the webContents
@@ -792,6 +805,7 @@ export function installChatCommandBridge(
   wc: ChatBridgeWebContents,
   getTab: () => BrowserTab | null,
   getDeps: () => ChatCommandBridgeDeps,
+  options: ChatCommandBridgeOptions = {},
 ): () => void {
   let disposed = false
   let unsubscribeSession: (() => void) | null = null
@@ -815,6 +829,28 @@ export function installChatCommandBridge(
   // send whose rendered content is byte-identical to the last one delivered.
   // handleReady clears the entry so a (re)mounted page is always re-delivered.
   const lastSnapshotSignatureByConversationId = new Map<string, string>()
+
+  const getSurfaceBinding = (): ChatCommandBridgeSurfaceBinding | null => (
+    options.getSurfaceBinding?.() ?? null
+  )
+
+  const selectConversationForSurface = (
+    activeTab: BrowserTab,
+    conversationId: string,
+  ): SelectedConversation => {
+    const request = { ...getRequest(activeTab), conversationId }
+    const surface = getSurfaceBinding()
+    if (surface?.surfaceKind !== 'sidechat') {
+      return getDeps().selectConversationForTab(request)
+    }
+    const selected = getDeps().openConversationForSurfaceBinding(request)
+    return {
+      ...selected,
+      ...(surface.browserViewContext
+        ? { browserViewContext: surface.browserViewContext }
+        : {}),
+    }
+  }
 
   const syncConversationFaviconStatus = (
     chatId: string | null,
@@ -875,12 +911,25 @@ export function installChatCommandBridge(
       setConversationHoverPreviewText(chatId, git.currentBranch)
     }
     const pendingActiveTurnIndex = resolvePendingReplacementIndex(sessionState?.lifecycle)
+    const surfaceBinding = getSurfaceBinding()
     const payload: ChatPageSnapshot = {
       route: {
         chatId,
         exists,
         label,
       },
+      ...(surfaceBinding
+        ? {
+            presentation: {
+              surfaceId: surfaceBinding.surfaceId,
+              surfaceKind: surfaceBinding.surfaceKind,
+              browserTabId: surfaceBinding.browserTabId,
+              ...(surfaceBinding.browserViewContext?.id
+                ? { browserViewId: surfaceBinding.browserViewContext.id }
+                : {}),
+            },
+          }
+        : {}),
       ...(selected ? { conversation: toConversationSnapshot(selected) } : {}),
       ...(context ? { context } : {}),
       ...(context?.runtime ? { runtime: context.runtime } : {}),
@@ -1368,8 +1417,10 @@ export function installChatCommandBridge(
   const handleReady = (chatId: string | null) => {
     const activeTab = getTab()
     if (!activeTab) return
-    const { getBrowserTabExtras, appearanceSnapshot, profilePayload, selectConversationForTab } = getDeps()
-    const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
+    const { getBrowserTabExtras, appearanceSnapshot, profilePayload } = getDeps()
+    const effectiveChatId = getSurfaceBinding()?.conversationId
+      ?? chatId
+      ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
     // A page (re)ready means a possibly-fresh chat surface is asking for current
     // state — always deliver it, even if the content matches a snapshot sent to a
     // prior page instance. Clear the dedup entry so the snapshot below is not
@@ -1396,7 +1447,7 @@ export function installChatCommandBridge(
       sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return
     }
-    const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: effectiveChatId })
+    const selected = selectConversationForSurface(activeTab, effectiveChatId)
     const context = resolveSelectedChatContext(selected)
     const seed = getPendingSeedForBrowserTab(activeTab.tabId)
     logChatSendDebug('chat-bridge:ready-chat-selected', {
@@ -1416,8 +1467,8 @@ export function installChatCommandBridge(
   const handleOpenSidePanel = (chatId: string) => {
     const activeTab = getTab()
     if (!activeTab) return
-    const { selectConversationForTab, openChatSplit } = getDeps()
-    const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
+    const { openChatSplit } = getDeps()
+    const selected = selectConversationForSurface(activeTab, chatId)
     if (!selected) {
       sendChatSnapshot(chatId, false)
       return
@@ -1428,7 +1479,7 @@ export function installChatCommandBridge(
   const handleAskInSideChat = (chatId: string, text: string): CommandOutcome => {
     const activeTab = getTab()
     if (!activeTab) return { handled: false, reason: 'ask-in-side-chat: no active tab' }
-    const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
+    const selected = selectConversationForSurface(activeTab, chatId)
     if (!selected) return { handled: false, reason: 'ask-in-side-chat: no selected conversation' }
     const browserViewContext = getDeps().activeBrowserViewContext
     if (!browserViewContext) {
@@ -1446,7 +1497,7 @@ export function installChatCommandBridge(
   ) => {
     const activeTab = getTab()
     if (!activeTab) return null
-    const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
+    const selected = selectConversationForSurface(activeTab, chatId)
     const resolvedContext = selected ? resolveSelectedChatContext(selected) : null
     const context = resolvedContext
       ? contextWithCommandRuntime(
@@ -2488,6 +2539,11 @@ export function installChatCommandBridge(
     if (disposed) return
     const activeTab = getTab()
     if (!activeTab) return
+    const surface = getSurfaceBinding()
+    if (surface?.surfaceKind === 'sidechat') {
+      handleReady(surface.conversationId)
+      return
+    }
     const resolvedUrl = url ?? activeTab.url
     if (!isChatPageUrl(resolvedUrl)) return
     const urlChatId = parseChatPageUrl(resolvedUrl)

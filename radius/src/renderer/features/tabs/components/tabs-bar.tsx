@@ -2516,7 +2516,7 @@ export const TabsBar = memo(function TabsBar() {
 
   const handleGroupNameCommit = useCallback(
     (group: TabGroup, value: string) => {
-      renameTabGroup(group.id, value || group.name)
+        void renameTabGroup(group.id, value || group.name)
       setEditingTabGroupId(null)
     },
     [renameTabGroup, setEditingTabGroupId],

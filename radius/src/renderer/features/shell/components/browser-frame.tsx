@@ -4,7 +4,6 @@ import { BrowserShellFrameShell } from '@renderer/features/shell/components/brow
 import { BrowserShellFrameProvider } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import type { BrowserShellChromeVariant } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import { useBrowserShellFrameSession } from '@renderer/features/shell/hooks/use-browser-shell-frame-session'
-import { installBrowserHarnessCursorBridge } from '@renderer/features/browser-harness/browser-harness-cursor-registry'
 
 interface BrowserFrameProps {
   chromeVisible?: boolean
@@ -15,13 +14,8 @@ interface BrowserFrameProps {
   onToggleSidebar?: () => void
 }
 
-/**
- * Top-level browser frame. The session hook builds the runtime model
- * (frame context + surface), and this component just mounts the
- * provider/shell. All interaction logic lives in the session hook +
- * per-cell context; all visual composition lives in the shell.
- */
-const BrowserFrame = React.memo(function BrowserFrame({
+/** Explicit React fallback/page-popup frame. */
+function BrowserFrameCompatibilityHost({
   chromeVisible = true,
   chromeVariant = 'browser',
   closeWindowOnLastTab = false,
@@ -38,15 +32,16 @@ const BrowserFrame = React.memo(function BrowserFrame({
     onToggleSidebar,
   })
 
-  React.useEffect(() => {
-    installBrowserHarnessCursorBridge()
-  }, [])
-
   return (
     <BrowserShellFrameProvider value={frameContext}>
       <BrowserShellFrameShell surface={surface} />
     </BrowserShellFrameProvider>
   )
+}
+
+/** Explicit React fallback/page-popup frame. Native browser windows never load this module. */
+const BrowserFrame = React.memo(function BrowserFrame(props: BrowserFrameProps) {
+  return <BrowserFrameCompatibilityHost {...props} />
 })
 
 export default BrowserFrame

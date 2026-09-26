@@ -1,6 +1,15 @@
 import { randomUUID } from 'crypto'
 import { BrowserWindow, ipcMain, screen } from 'electron'
+import {
+  getNativeBrowserShellTearOutTargetLayout,
+  nativeBrowserShellTearOutSource,
+  updateNativeBrowserShellTearOutTarget,
+} from '@main/features/native-shell/native-browser-shell'
+import { getNativeSidebarOverlayBridge } from '@main/features/sidebar/native-sidebar-overlay-bridge'
 import { createNativeTabTearOutPreviewBridge } from '@main/features/tabs/native-tab-tearout-preview-bridge'
+import { hitTestTearOutTargetLayout } from '@main/features/tabs/tab-tearout-target'
+import { captureTearOutContentSnapshot } from '@main/features/tabs/tab-tearout-snapshot'
+import { returnNativeTabTearOutPreview, updateNativeTabDragPreview } from '@main/features/tabs/native-tab-tearout-handoff'
 import { getNativeAppearanceForWindow, type NativeAppearance } from '@main/lib/native-appearance'
 import {
   getTabTearOutDebugConfig,
@@ -24,6 +33,7 @@ import type {
   CancelTearOutPreviewRequest,
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
+  NativeTearOutTargetPresentationEvent,
   PendingTearOutAdoption,
   ReturnTearOutToDockedReplicaRequest,
   ScreenPoint,
@@ -68,6 +78,7 @@ import type {
   TabTearOutDebugConfig,
   TabTearOutDebugExportFormat,
 } from '@shared/tabs/tab-tearout-debug'
+import type { BrowserShellTabSessionSnapshot } from '@shared/tabs/tab-session'
 import {
   TEAROUT_DEBUG_GET_CONFIG_CHANNEL,
   TEAROUT_DEBUG_GET_EXPORT_CHANNEL,
@@ -79,6 +90,37 @@ import {
 const tearOutPreviewBridge = createNativeTabTearOutPreviewBridge()
 const PREVIEW_READY_WAIT_TIMEOUT_MS = 250
 const PRIME_TTL_MS = 8000
+
+type CreateTearOutWindow = (options?: {
+  bounds?: Electron.Rectangle
+  browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+  profileId?: string
+  show?: boolean
+}) => BrowserWindow
+
+function createTearOutTargetWindow(
+  createWindow: CreateTearOutWindow,
+  bounds: Electron.Rectangle,
+  profileId: string | null,
+): BrowserWindow {
+  const placeholderId = `tearout-prewarm:${randomUUID()}`
+  return createWindow({
+    bounds,
+    browserTabSessionWindow: {
+      version: 3,
+      tabs: [{
+        id: placeholderId,
+        url: 'about:blank',
+        title: '',
+        restoreDisposition: 'immediate',
+      }],
+      groups: [],
+      activeTabId: placeholderId,
+    },
+    profileId: profileId ?? undefined,
+    show: false,
+  })
+}
 
 async function waitForNativePreviewReady(previewSessionId: string): Promise<void> {
   const startedAt = Date.now()
@@ -103,6 +145,8 @@ type CrossWindowHoverState = {
   targetWindowId: number
   /** Insertion index inside the target's renderer-side tab order. */
   insertionIndex: number
+  /** Native tab-strip insertion index resolved from the visual entry slots. */
+  tabInsertionIndex: number
   /**
    * Slot size in CSS px that the target should reserve for the phantom.
    * Width when the target's strip is horizontal, height when vertical.
@@ -114,6 +158,9 @@ type CrossWindowHoverState = {
 }
 
 type TearOutPreviewSession = {
+  nativeDragOperationId?: string
+  nativePreviewClaimed?: boolean
+  nativeDocked?: boolean
   closeSourceWindow: boolean
   debugRunId: string
   /**
@@ -209,6 +256,51 @@ const TEAROUT_ADOPT_ACK_TIMEOUT_MS = 5_000
 /** Tracks which window currently holds an active cross-window hover for a
  *  given session. Defensive: at most one target per session at a time. */
 const sessionToHoveredTargetWindowId = new Map<string, number>()
+const nativeTargetOverlaySessions = new Set<string>()
+
+function setNativeTargetOverlaySession(previewSessionId: string, active: boolean): void {
+  if (active) {
+    nativeTargetOverlaySessions.add(previewSessionId)
+  } else {
+    nativeTargetOverlaySessions.delete(previewSessionId)
+  }
+  getNativeSidebarOverlayBridge().setSuppressedForNativeTarget(
+    nativeTargetOverlaySessions.size > 0,
+  )
+}
+
+/**
+ * AppKit exclusively owns target presentation when a native shell is attached.
+ * Renderer events remain only for horizontal/non-native windows; a failed
+ * native update must not wake the hidden vertical React phantom as a fallback.
+ */
+function publishTearOutTargetPresentation(
+  targetWindow: BrowserWindow,
+  event: NativeTearOutTargetPresentationEvent,
+): boolean {
+  const nativeLayout = getNativeBrowserShellTearOutTargetLayout(targetWindow.id)
+  if (nativeLayout !== undefined) {
+    const handled = updateNativeBrowserShellTearOutTarget(targetWindow.id, event)
+    if (event.action === 'enter' && handled) {
+      // The legacy focus-mode panel is a separate child NSPanel and can sit
+      // above the integrated Swift shell. Suspend it without destroying its
+      // session while AppKit owns the tear-out target presentation.
+      setNativeTargetOverlaySession(event.previewSessionId, true)
+    } else if (event.action === 'leave' || event.action === 'commit') {
+      setNativeTargetOverlaySession(event.previewSessionId, false)
+    }
+    return handled
+  }
+  const channel = event.action === 'enter'
+    ? TEAROUT_TARGET_HOVER_ENTER_EVENT
+    : event.action === 'update'
+      ? TEAROUT_TARGET_HOVER_UPDATE_EVENT
+      : event.action === 'leave'
+        ? TEAROUT_TARGET_HOVER_LEAVE_EVENT
+        : TEAROUT_TARGET_COMMIT_EVENT
+  targetWindow.webContents.send(channel, event)
+  return true
+}
 
 export function queuePendingTabAdoption(
   targetWindow: BrowserWindow,
@@ -254,13 +346,25 @@ function discardPrimeForSourceWindow(sourceWindowId: number): void {
   }
 }
 
-function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number, mode: 'cancel' | 'commit' | 'discard' = 'discard'): void {
+function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number, mode: 'cancel' | 'commit' | 'discard' = 'discard'): Promise<void> | void {
   const session = tearOutPreviewSessions.get(previewSessionId)
   if (!session) {
     return
   }
 
   tearOutPreviewSessions.delete(previewSessionId)
+  const nativeOperationId = session.nativeDragOperationId
+  const nativeReturn = mode === 'cancel' && nativeOperationId
+    ? returnNativeTabTearOutPreview(previewSessionId, tearOutPreviewBridge,
+      action => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId, session.tab.tabId, action),
+      session.nativePreviewClaimed === true)
+      .catch(error => console.warn('[tab-tearout] native return failed', error))
+    : undefined
+  if (session.nativeDragOperationId && !nativeReturn) {
+    nativeBrowserShellTearOutSource(session.sourceWindowId, session.nativeDragOperationId,
+      session.tab.tabId, 'release')
+  }
+  setNativeTargetOverlaySession(previewSessionId, false)
   if (session.adoptAckTimeoutId !== undefined) {
     clearTimeout(session.adoptAckTimeoutId)
     session.adoptAckTimeoutId = undefined
@@ -276,13 +380,18 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
     const previousTargetWindow = BrowserWindow.fromId(hoveredTargetId)
     if (previousTargetWindow && !previousTargetWindow.isDestroyed()) {
       const payload: TearOutTargetHoverLeaveEvent = { previewSessionId }
-      previousTargetWindow.webContents.send(TEAROUT_TARGET_HOVER_LEAVE_EVENT, payload)
+      publishTearOutTargetPresentation(previousTargetWindow, {
+        action: 'leave',
+        ...payload,
+      })
     }
   }
-  if (mode === 'cancel') {
-    tearOutPreviewBridge.cancelPreview(previewSessionId)
-  } else {
-    tearOutPreviewBridge.endPreview(previewSessionId)
+  if (!nativeReturn) {
+    if (mode === 'cancel') {
+      tearOutPreviewBridge.cancelPreview(previewSessionId)
+    } else {
+      tearOutPreviewBridge.endPreview(previewSessionId)
+    }
   }
 
   // In `commit` mode the target window is the brand-new home for the torn
@@ -293,6 +402,7 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   if (mode !== 'commit' && reasonWindowId !== session.targetWindow.id && !session.targetWindow.isDestroyed()) {
     session.targetWindow.close()
   }
+  return nativeReturn
 }
 
 export function cleanupTabTearOutState(windowId: number): void {
@@ -338,7 +448,7 @@ export function cleanupTabTearOutState(windowId: number): void {
 }
 
 export function registerTabTearOutHandlers(
-  createWindow: (options?: { bounds?: Electron.Rectangle; profileId?: string; show?: boolean }) => BrowserWindow,
+  createWindow: CreateTearOutWindow,
   getWindowProfileId: (windowId: number) => string | null,
   /**
    * Enumerator for all live windows belonging to a given profile. Drives
@@ -359,7 +469,13 @@ export function registerTabTearOutHandlers(
     sourceWindowId: number,
     sourceProfileId: string | null,
     pointer: ScreenPoint,
-  ): { windowId: number; insertionIndex: number; slotSizePx: number; orientation: TabsOrientation } | null {
+  ): {
+    windowId: number
+    insertionIndex: number
+    tabInsertionIndex: number
+    slotSizePx: number
+    orientation: TabsOrientation
+  } | null {
     if (!sourceProfileId) return null
     const candidates = getWindowsForProfile(sourceProfileId)
     const nowMs = Date.now()
@@ -371,76 +487,25 @@ export function registerTabTearOutHandlers(
       // gesture: the prewarmed hidden new-window has not been shown yet
       // and is not a valid drop destination.
       if (prewarmedTargetWindowIds.has(candidate.id)) continue
-      const cached = tabBarLayoutCache.get(candidate.id)
-      if (!cached) continue
-      if (nowMs - cached.updatedAtMs > TAB_BAR_LAYOUT_STALE_MS) continue
-      const rect = cached.layout.tabBarRect
-      if (
-        pointer.x < rect.x ||
-        pointer.x > rect.x + rect.width ||
-        pointer.y < rect.y ||
-        pointer.y > rect.y + rect.height
-      ) {
-        continue
+      const nativeLayout = getNativeBrowserShellTearOutTargetLayout(candidate.id)
+      const layout = nativeLayout === undefined
+        ? (() => {
+            const cached = tabBarLayoutCache.get(candidate.id)
+            if (!cached || nowMs - cached.updatedAtMs > TAB_BAR_LAYOUT_STALE_MS) return null
+            return cached.layout
+          })()
+        : nativeLayout
+      // `null` means AppKit owns this window but has no eligible target bar.
+      // Never fall back to renderer geometry for a native-shell window.
+      if (!layout) continue
+      const hit = hitTestTearOutTargetLayout(layout, pointer)
+      if (!hit) continue
+      return {
+        windowId: candidate.id,
+        ...hit,
       }
-      // Insertion index: count how many slots have their midpoint
-      // before the cursor along the strip's main axis (X for
-      // horizontal, Y for vertical). Mirrors
-      // `computeReorderTargetIndex` in the renderer (TabsBar /
-      // TabsSidebar) so cross-window insertion math matches local
-      // in-strip reordering UX.
-      const orientation: TabsOrientation = cached.layout.orientation ?? 'horizontal'
-      let insertionIndex = 0
-      let sizeAccumulator = 0
-      let sizeCount = 0
-      for (let i = 0; i < cached.layout.slots.length; i++) {
-        const slot = cached.layout.slots[i]
-        if (orientation === 'vertical') {
-          sizeAccumulator += slot.rect.height
-          sizeCount += 1
-          const midpoint = slot.rect.y + slot.rect.height / 2
-          if (pointer.y > midpoint) {
-            insertionIndex = i + 1
-          }
-        } else {
-          sizeAccumulator += slot.rect.width
-          sizeCount += 1
-          const midpoint = slot.rect.x + slot.rect.width / 2
-          if (pointer.x > midpoint) {
-            insertionIndex = i + 1
-          }
-        }
-      }
-      const slotSizePx = sizeCount > 0
-        ? Math.round(sizeAccumulator / sizeCount)
-        : Math.max(
-            1,
-            Math.round(orientation === 'vertical' ? rect.width * 2 : rect.height * 2),
-          )
-      return { windowId: candidate.id, insertionIndex, slotSizePx, orientation }
     }
     return null
-  }
-
-  /**
-   * Convert an entry-aligned insertion index (index into the published
-   * slots, where a split row is one slot) into a tab-strip insertion index
-   * by summing the tab counts of the entries before it. Renderer adoption
-   * (`adoptTabsIntoCurrentWindow`) addresses tab-strip indexes.
-   */
-  function tabAlignedInsertionIndex(windowId: number, entryInsertionIndex: number): number {
-    const cached = tabBarLayoutCache.get(windowId)
-    if (!cached) return entryInsertionIndex
-    const slots = cached.layout.slots
-    const clamped = Math.max(0, Math.min(slots.length, entryInsertionIndex))
-    let tabIndex = 0
-    for (let i = 0; i < clamped; i++) {
-      tabIndex += Math.max(1, slots[i].tabIds?.length ?? 1)
-    }
-    if (entryInsertionIndex > slots.length) {
-      tabIndex += entryInsertionIndex - slots.length
-    }
-    return tabIndex
   }
 
   /**
@@ -533,7 +598,10 @@ export function registerTabTearOutHandlers(
     const previousWindow = BrowserWindow.fromId(previousTargetId)
     if (previousWindow && !previousWindow.isDestroyed()) {
       const payload: TearOutTargetHoverLeaveEvent = { previewSessionId }
-      previousWindow.webContents.send(TEAROUT_TARGET_HOVER_LEAVE_EVENT, payload)
+      publishTearOutTargetPresentation(previousWindow, {
+        action: 'leave',
+        ...payload,
+      })
     }
     // Source loses its "hovering target" state too — pointerEnd should
     // fall back to the standard band-check after this.
@@ -555,7 +623,13 @@ export function registerTabTearOutHandlers(
     previewSessionId: string,
     session: TearOutPreviewSession,
     pointer: ScreenPoint,
-    hit: { windowId: number; insertionIndex: number; slotSizePx: number; orientation: TabsOrientation } | null,
+    hit: {
+      windowId: number
+      insertionIndex: number
+      tabInsertionIndex: number
+      slotSizePx: number
+      orientation: TabsOrientation
+    } | null,
   ): 'enter' | 'leave' | 'sliding' | 'idle' {
     const previousHover = session.crossWindowHover
     if (!hit) {
@@ -585,6 +659,7 @@ export function registerTabTearOutHandlers(
       session.crossWindowHover = {
         targetWindowId: hit.windowId,
         insertionIndex: hit.insertionIndex,
+        tabInsertionIndex: hit.tabInsertionIndex,
         slotSizePx,
         orientation: hit.orientation,
       }
@@ -599,7 +674,10 @@ export function registerTabTearOutHandlers(
         orientation: hit.orientation,
         tab: buildHoverTabSnapshot(session),
       }
-      targetWindow.webContents.send(TEAROUT_TARGET_HOVER_ENTER_EVENT, enterPayload)
+      publishTearOutTargetPresentation(targetWindow, {
+        action: 'enter',
+        ...enterPayload,
+      })
       // Tell the SOURCE the cursor is now over a target's bar so its
       // pointerEnd handler treats releases as commit, regardless of
       // whether the cursor lands inside the source's own Y band (a
@@ -616,11 +694,13 @@ export function registerTabTearOutHandlers(
     // cost is just one IPC + one style write.
     if (
       previousHover.insertionIndex !== hit.insertionIndex ||
+      previousHover.tabInsertionIndex !== hit.tabInsertionIndex ||
       previousHover.slotSizePx !== slotSizePx
     ) {
       session.crossWindowHover = {
         ...previousHover,
         insertionIndex: hit.insertionIndex,
+        tabInsertionIndex: hit.tabInsertionIndex,
         slotSizePx,
       }
     }
@@ -632,7 +712,10 @@ export function registerTabTearOutHandlers(
       cursorScreenY: pointer.y,
       orientation: hit.orientation,
     }
-    targetWindow.webContents.send(TEAROUT_TARGET_HOVER_UPDATE_EVENT, updatePayload)
+    publishTearOutTargetPresentation(targetWindow, {
+      action: 'update',
+      ...updatePayload,
+    })
     return 'sliding'
   }
 
@@ -693,11 +776,11 @@ export function registerTabTearOutHandlers(
     discardPrimeForSourceWindow(sourceWindow.id)
 
     const sourceBounds = sourceWindow.getBounds()
-    const targetWindow = createWindow({
-      bounds: { ...sourceBounds },
-      profileId: getWindowProfileId(sourceWindow.id) ?? undefined,
-      show: false,
-    })
+    const targetWindow = createTearOutTargetWindow(
+      createWindow,
+      { ...sourceBounds },
+      getWindowProfileId(sourceWindow.id),
+    )
     const windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceWindow)
     prewarmedTargetWindowIds.add(targetWindow.id)
     const staleTimeoutId = setTimeout(() => {
@@ -728,6 +811,13 @@ export function registerTabTearOutHandlers(
         throw new Error('Could not resolve source BrowserWindow for tear-out preview')
       }
 
+      const nativeSource = request.nativeDragOperationId
+        ? nativeBrowserShellTearOutSource(sourceWindow.id, request.nativeDragOperationId, request.tab.tabId, 'capture')
+        : null
+      if (request.nativeDragOperationId && !nativeSource?.tabSnapshotDataUrl) {
+        throw new Error('The native tab drag ended before its preview was prepared')
+      }
+
       const previewSessionId = randomUUID()
       const debugRunId = request.debugRunId ?? previewSessionId
       const sourceBounds = sourceWindow.getBounds()
@@ -746,15 +836,15 @@ export function registerTabTearOutHandlers(
           getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect),
         )
       } else {
-        targetWindow = createWindow({
-          bounds: getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect),
-          profileId: getWindowProfileId(sourceWindow.id) ?? undefined,
-          show: false,
-        })
+        targetWindow = createTearOutTargetWindow(
+          createWindow,
+          getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect),
+          getWindowProfileId(sourceWindow.id),
+        )
       }
       prewarmedTargetWindowIds.add(targetWindow.id)
 
-      if (!windowSnapshotDataUrl) {
+      if (!windowSnapshotDataUrl && request.orientation !== 'vertical' && !request.tabSnapshotDataUrl) {
         windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceWindow)
       }
 
@@ -770,9 +860,9 @@ export function registerTabTearOutHandlers(
         isActive,
         sourceOrientation,
       )
-      const initialReorderPointer = request.initialPhase === 'reordering'
+      const initialReorderPointer = nativeSource?.pointer ?? (request.initialPhase === 'reordering'
         ? screen.getCursorScreenPoint()
-        : request.pointer
+        : request.pointer)
       const initialPanelBounds = request.initialPhase === 'reordering'
         ? getDockedReplicaBoundsForReorder(
             initialReorderPointer,
@@ -784,6 +874,7 @@ export function registerTabTearOutHandlers(
         : undefined
 
       tearOutPreviewSessions.set(previewSessionId, {
+        nativeDragOperationId: request.nativeDragOperationId,
         closeSourceWindow: false,
         debugRunId,
         dockedReplicaPointerOffset,
@@ -807,14 +898,14 @@ export function registerTabTearOutHandlers(
         committedCrossWindow: null,
       })
 
-      tearOutPreviewBridge.startPreview(previewSessionId, sourceWindow.getNativeWindowHandle(), {
+      const started = tearOutPreviewBridge.startPreview(previewSessionId, sourceWindow.getNativeWindowHandle(), {
         accentColor: request.accentColor,
         appearance: getNativeAppearanceForWindow(sourceWindow),
-        alphaOverride: request.alphaOverride,
+        alphaOverride: nativeSource ? 0 : request.alphaOverride,
         bounds: previewBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId,
-        initialPanelBounds,
+        initialPanelBounds: nativeSource?.tabRect ?? initialPanelBounds,
         pointer: request.pointer,
         orientation: sourceOrientation,
         tab: {
@@ -824,11 +915,59 @@ export function registerTabTearOutHandlers(
           url: request.tab.url,
         },
         windowSnapshotDataUrl,
-        tabSnapshotDataUrl: request.tabSnapshotDataUrl,
+        tabSnapshotDataUrl: nativeSource?.tabSnapshotDataUrl ?? request.tabSnapshotDataUrl,
         tabRect: request.tabRect,
+      })
+      if (!started) {
+        cleanupPreviewSession(previewSessionId)
+        throw new Error('The native tear-out preview could not be started')
+      }
+
+      // Start the native preview immediately. Capturing a page can wait for a
+      // compositor frame; it must not stall the drag or change which tab owns it.
+      void captureTearOutContentSnapshot(sourceWindow, request.tab).then((contentSnapshotDataUrl) => {
+        const session = tearOutPreviewSessions.get(previewSessionId)
+        if (!contentSnapshotDataUrl || !session || sourceWindow.isDestroyed() || session.sourceWindowId !== sourceWindow.id) return
+        tearOutPreviewBridge.updatePreview(previewSessionId, {
+          contentSnapshotDataUrl,
+          appearance: getSessionAppearance(session),
+        })
+      }).catch((error: unknown) => {
+        console.warn('[browser-shell] tear-out preview capture delivery failed', { previewSessionId, error })
       })
 
       await waitForNativePreviewReady(previewSessionId)
+
+      if (request.nativeDragOperationId) {
+        const nativeDragOperationId = request.nativeDragOperationId
+        // Preparing split targets does not transfer the row. Re-read AppKit's
+        // live placement: allocation can finish before or after detach.
+        const session = tearOutPreviewSessions.get(previewSessionId)
+        if (!session) {
+          cleanupPreviewSession(previewSessionId)
+          throw new Error('The native tear-out preview ended before handoff')
+        }
+        try {
+          const current = nativeBrowserShellTearOutSource(sourceWindow.id,
+            nativeDragOperationId, request.tab.tabId, 'position')
+          if (!current) throw new Error('The native tab drag ended before preview handoff')
+          updateNativeTabDragPreview(previewSessionId, session, tearOutPreviewBridge, current,
+            (action) => nativeBrowserShellTearOutSource(sourceWindow.id,
+              nativeDragOperationId, request.tab.tabId, action))
+          session.lastPointer = current.pointer
+          session.lastPreviewBounds = current.docked ? current.tabRect
+            : getPreviewBounds(current.pointer, session.previewOffset, session.previewSize)
+        } catch (error) {
+          cleanupPreviewSession(previewSessionId)
+          throw error
+        }
+      }
+
+      // Native-sidebar drags use AppKit's live placement above. Other drag
+      // callers can still request an immediate lift through their initial phase.
+      if (!request.nativeDragOperationId && request.initialPhase === 'lifting' && tearOutPreviewSessions.has(previewSessionId)) {
+        tearOutPreviewBridge.beginLift(previewSessionId)
+      }
 
       return {
         previewSessionId,
@@ -850,6 +989,27 @@ export function registerTabTearOutHandlers(
     }
 
     const phase = request.phase ?? 'lifting'
+    // Transport may deliver an older pointer after native has already claimed
+    // a newer row position. Keep AppKit's current drag authoritative, and stop
+    // accepting old geometry after native re-entry/cancellation.
+    const nativeOperationId = session.nativeDragOperationId
+    const liveSource = nativeOperationId
+      ? nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId,
+        session.tab.tabId, 'position')
+      : null
+    if (nativeOperationId && !liveSource) return
+    const pointer = liveSource?.pointer ?? request.pointer
+    if (liveSource?.docked) {
+      if (session.crossWindowHover) clearCrossWindowHover(request.previewSessionId, session)
+      session.tabRect = liveSource.tabRect
+      session.lastPointer = pointer
+      session.lastPreviewBounds = liveSource.tabRect
+    }
+    if (liveSource && nativeOperationId && updateNativeTabDragPreview(request.previewSessionId, session, tearOutPreviewBridge, liveSource,
+      action => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId,
+        session.tab.tabId, action))) {
+      return
+    }
     if (phase === 'reordering') {
       // In-strip drag: keep the panel at docked size + tab strip Y, slide
       // X with the pointer. Don't move the hidden target window — its
@@ -871,13 +1031,13 @@ export function registerTabTearOutHandlers(
         session.tabRect = request.tabRect
       }
       const nextPanelBounds = getDockedReplicaBoundsForReorder(
-        request.pointer,
+        pointer,
         session.tabRect,
         session.dockedReplicaPointerOffset,
         session.isActive,
         session.orientation,
       )
-      session.lastPointer = request.pointer
+      session.lastPointer = pointer
       session.lastPreviewBounds = nextPanelBounds
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
         alphaOverride: request.alphaOverride,
@@ -885,7 +1045,7 @@ export function registerTabTearOutHandlers(
         bounds: nextPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
-        pointer: request.pointer,
+        pointer: pointer,
         tabSnapshotDataUrl: request.tabSnapshotDataUrl,
         tabRect: request.tabRect ?? session.tabRect,
       })
@@ -893,7 +1053,7 @@ export function registerTabTearOutHandlers(
     }
 
     const bounds = targetWindow.getBounds()
-    const liftedPanelBounds = getPreviewBounds(request.pointer, session.previewOffset, session.previewSize)
+    const liftedPanelBounds = getPreviewBounds(pointer, session.previewOffset, session.previewSize)
 
     // Cross-window hit-test: is the cursor over another same-profile
     // window's tab bar? Returns a directive that tells us whether to
@@ -903,12 +1063,12 @@ export function registerTabTearOutHandlers(
     const hit = hitTestTargetWindow(
       session.sourceWindowId,
       session.sourceProfileId,
-      request.pointer,
+      pointer,
     )
     const directive = applyCrossWindowHover(
       request.previewSessionId,
       session,
-      request.pointer,
+      pointer,
       hit,
     )
 
@@ -933,11 +1093,11 @@ export function registerTabTearOutHandlers(
       // hover and the cursor likely traveled meaningfully in between.
       targetWindow.setBounds({
         ...bounds,
-        x: Math.round(request.pointer.x - session.targetWindowOffset.x),
-        y: Math.round(request.pointer.y - session.targetWindowOffset.y),
+        x: Math.round(pointer.x - session.targetWindowOffset.x),
+        y: Math.round(pointer.y - session.targetWindowOffset.y),
       })
     }
-    session.lastPointer = request.pointer
+    session.lastPointer = pointer
     session.lastPreviewBounds = nextPanelBounds
 
     if (directive === 'enter') {
@@ -950,7 +1110,7 @@ export function registerTabTearOutHandlers(
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
-        pointer: request.pointer,
+        pointer: pointer,
         alphaOverride: 0,
       })
     } else if (directive === 'leave') {
@@ -963,7 +1123,7 @@ export function registerTabTearOutHandlers(
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
-        pointer: request.pointer,
+        pointer: pointer,
         alphaOverride: 1,
       })
     } else if (directive === 'sliding') {
@@ -978,7 +1138,7 @@ export function registerTabTearOutHandlers(
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
-        pointer: request.pointer,
+        pointer: pointer,
       })
     }
   })
@@ -1038,7 +1198,7 @@ export function registerTabTearOutHandlers(
       // the source so the user does not see two stale insertion gaps.
       clearCrossWindowHover(request.previewSessionId, session)
     }
-    cleanupPreviewSession(
+    return cleanupPreviewSession(
       request.previewSessionId,
       undefined,
       cancelMode === 'discard' ? 'discard' : 'cancel',
@@ -1075,16 +1235,15 @@ export function registerTabTearOutHandlers(
         pendingAdoptions.set(adoptingWindow.id, {
           chatTransfer: request.chatTransfer,
           group: request.group ?? session.group,
+          layout: request.layout,
           previewSessionId: request.previewSessionId,
+          sourceRevision: request.sourceRevision,
           tab: request.tab ?? session.tab,
           tabs: request.tabs,
           transferToken: request.transferToken,
           // The hover hit-test yields an entry-aligned index (split rows
           // publish one slot); adoption addresses tab-strip indexes.
-          insertionIndex: tabAlignedInsertionIndex(
-            adoptingWindow.id,
-            crossWindowHover.insertionIndex,
-          ),
+          insertionIndex: crossWindowHover.tabInsertionIndex,
         })
         armAdoptAckFallback(request.previewSessionId, session, adoptingWindow.id)
         adoptingWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
@@ -1095,7 +1254,10 @@ export function registerTabTearOutHandlers(
           previewSessionId: request.previewSessionId,
           insertionIndex: crossWindowHover.insertionIndex,
         }
-        adoptingWindow.webContents.send(TEAROUT_TARGET_COMMIT_EVENT, commitPayload)
+        publishTearOutTargetPresentation(adoptingWindow, {
+          action: 'commit',
+          ...commitPayload,
+        })
 
         // Decommission the prewarmed window — we are not committing into
         // it. The cleanup happens up front because we no longer need it
@@ -1127,7 +1289,9 @@ export function registerTabTearOutHandlers(
     pendingAdoptions.set(targetWindow.id, {
       chatTransfer: request.chatTransfer,
       group: request.group ?? session.group,
+      layout: request.layout,
       previewSessionId: request.previewSessionId,
+      sourceRevision: request.sourceRevision,
       tab: request.tab ?? session.tab,
       tabs: request.tabs,
       transferToken: request.transferToken,
@@ -1139,16 +1303,29 @@ export function registerTabTearOutHandlers(
   })
 
   ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (event, request: TargetTearOutAdoptedRequest) => {
+    const adoptingWindow = BrowserWindow.fromWebContents(event.sender)
+    if (!adoptingWindow || adoptingWindow.isDestroyed()) return
+    const pending = pendingAdoptions.get(adoptingWindow.id) ?? null
+    if (
+      !pending ||
+      pending.previewSessionId !== request.previewSessionId ||
+      pending.transferToken !== request.transferToken
+    ) return
+
     const session = tearOutPreviewSessions.get(request.previewSessionId)
     if (!session) {
+      pendingAdoptions.delete(adoptingWindow.id)
       if (request.previewSessionId.startsWith('external:')) {
-        const targetWindow = BrowserWindow.fromWebContents(event.sender)
-        if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.isVisible()) {
-          targetWindow.show()
+        if (!adoptingWindow.isVisible()) {
+          adoptingWindow.show()
         }
       }
       return
     }
+    const expectedAdoptingWindowId = session.committedCrossWindow?.adoptingWindowId
+      ?? session.targetWindow.id
+    if (adoptingWindow.id !== expectedAdoptingWindowId) return
+    pendingAdoptions.delete(adoptingWindow.id)
     if (session.adoptAckTimeoutId !== undefined) {
       clearTimeout(session.adoptAckTimeoutId)
       session.adoptAckTimeoutId = undefined
@@ -1186,11 +1363,11 @@ export function registerTabTearOutHandlers(
     }
 
     prewarmedTargetWindowIds.delete(window.id)
-    const pending = pendingAdoptions.get(window.id) ?? null
-    if (pending) {
-      pendingAdoptions.delete(window.id)
-    }
-    return pending
+    // Peeking is intentional: renderer adoption can fail after reading the
+    // payload. Keep it available until the target sends the owner-checked
+    // adopted acknowledgement, so the timeout can still return the exact
+    // transfer to the source window instead of losing it on first read.
+    return pendingAdoptions.get(window.id) ?? null
   })
 
   ipcMain.on(TEAROUT_HAS_PENDING_CHANNEL, (event) => {

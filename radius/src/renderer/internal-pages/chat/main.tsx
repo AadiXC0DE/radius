@@ -110,6 +110,8 @@ import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortc
 import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
+import { usePageInputFocus } from '../shared/use-page-input-focus'
+import { blurPageEditor, focusPageEditor } from '../shared/page-editor-focus'
 import {
   ChatComposerCore,
   ChatSurfaceCore,
@@ -772,7 +774,13 @@ function joinEditorHtmlFragments(...fragments: string[]): string {
   return fragments.map((fragment) => fragment.trim()).filter(Boolean).join('')
 }
 
-function ChatInternalPage({ chatId }: { chatId: string | null }) {
+function ChatInternalPage({
+  chatId,
+  surfaceId,
+}: {
+  chatId: string | null
+  surfaceId: string | null
+}) {
   const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
   const [draft, setDraft] = React.useState('')
   const draftHtmlRef = React.useRef<string | undefined>(undefined)
@@ -895,20 +903,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       null
     if (!editor && !editorDom) return
 
-    editor?.commands?.focus?.('end')
-    editor?.view?.focus?.()
-    editorDom?.focus()
-    const activeElement = document.activeElement
-    if (
-      editorDom &&
-      (activeElement === editorDom || (activeElement instanceof Node && editorDom.contains(activeElement)))
-    ) {
-      pendingChatInputFocusRef.current = false
-    }
+    pendingChatInputFocusRef.current = !focusPageEditor(
+      editor ?? { view: { dom: editorDom ?? undefined } },
+      'end',
+    )
   }, [cancelTerminalFocus])
 
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
+  const restorePageInputFocus = usePageInputFocus({
+    focusDefault: focusChatInput,
+    isBlocked: () => omnibarFocusLeaseRef.current.isActive(),
+    cancelPendingFocus: () => {
+      pendingChatInputFocusRef.current = false
+      cancelTerminalFocus()
+    },
+  })
 
   const focusComposerFromShortcut = React.useCallback(() => {
     closeMenuRef.current()
@@ -959,8 +969,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (isTerminalOpenRef.current) {
       if (options.focusIfOpen === true && !terminalFocusedRef.current) {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
-        editor?.commands?.blur?.()
-        window.getSelection()?.removeAllRanges()
+        blurPageEditor(editor)
         requestTerminalFocus()
         return
       }
@@ -973,8 +982,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
 
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
-    editor?.commands?.blur?.()
-    window.getSelection()?.removeAllRanges()
+    blurPageEditor(editor)
     isTerminalOpenRef.current = true
     setIsTerminalOpen(true)
     requestTerminalFocus()
@@ -1004,16 +1012,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
     },
-    'newtab:focus-input': () => {
-      focusComposerFromShortcutRef.current()
+    'newtab:focus-input': (payload) => {
+      if (payload?.restore === true) restorePageInputFocus()
+      else focusComposerFromShortcutRef.current()
     },
     'newtab:omnibar-focus-changed': (payload) => {
       const wasActive = omnibarFocusLeaseRef.current.isActive()
       const active = omnibarFocusLeaseRef.current.update(payload)
       if (active) {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
-        editor?.commands?.blur?.()
-        window.getSelection()?.removeAllRanges()
+        blurPageEditor(editor)
       } else if (wasActive && pendingChatInputFocusRef.current) {
         focusChatInputRef.current()
       }
@@ -1207,7 +1215,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return
     }
 
-    const stored = loadChatPageState(nextChatId)
+    const stored = loadChatPageState(nextChatId, surfaceId)
     const storedDraft = stored?.composer.draft ?? ''
     setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
     setDraft(storedDraft)
@@ -1225,7 +1233,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (storedDraft) {
       postChatCommand({ type: 'set-draft', chatId: nextChatId, value: storedDraft })
     }
-  }, [attachments, clearQuoteAttachments, postChatCommand])
+  }, [attachments, clearQuoteAttachments, postChatCommand, surfaceId])
 
   // --- Warm newtab adoption (Cmd+T primary path) ---------------------------
   // The hidden warm surface is a fully hydrated bare start page. On
@@ -1548,7 +1556,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         terminalHeightPx,
         dismissedErrorMessage,
       },
-    })
+    }, surfaceId)
   }, [
     dismissedErrorMessage,
     draft,
@@ -1557,6 +1565,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     quoteAttachments,
     queuedMessages,
     resolvedChatId,
+    surfaceId,
     terminalHeightPx,
   ])
 
@@ -2904,15 +2913,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (caretInsideSingleParagraph) {
           // Plain single-paragraph text maps 1:1 into ProseMirror (+1 for the
           // paragraph open token). Multi-paragraph carets fall back to 'end'.
-          editor?.commands?.focus?.(selectionStart + 1)
+          if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, selectionStart + 1)
         } else {
-          editor?.commands?.focus?.('end')
+          if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
         }
       } else {
         // Take focus synchronously before the shell (and its focused
-        // textarea) unmounts so there is no keystroke gap until the
-        // auto-focus rAF below runs.
-        editor?.commands?.focus?.('end')
+        // textarea) unmounts. A background page finishing hydration must
+        // never queue focus that can steal input back from the selected tab.
+        if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
       }
       if (snapshot?.submitRequested && bufferedText.trim()) {
         // Enter was pressed pre-hydration; replay the send once the host
@@ -3086,7 +3095,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     window.requestAnimationFrame(() => {
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-      editor?.commands?.focus?.('end')
+      if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
     })
   }, [attachments, draft, updateDraft])
 
@@ -3273,7 +3282,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           window.requestAnimationFrame(() => {
             const editor = editorRef.current as BrowserShellRichEditorHandle | null
             editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-            editor?.commands?.focus?.('end')
+            if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
           })
         },
         onSteer: (id: string) => {
@@ -3326,7 +3335,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         window.requestAnimationFrame(() => {
           const editor = editorRef.current as BrowserShellRichEditorHandle | null
           editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-          editor?.commands?.focus?.('end')
+          if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
         })
       },
       onSteer: (id: string) => {
@@ -3938,6 +3947,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
 function ChatPageRoot() {
   const [chatId, setChatId] = React.useState(() => parseChatPageUrl(window.location.href))
+  const [surfaceId, setSurfaceId] = React.useState(() => {
+    try {
+      return new URL(window.location.href).searchParams.get('surfaceId')?.trim() || null
+    } catch {
+      return null
+    }
+  })
   const [isBenchmarkMode, setIsBenchmarkMode] = React.useState(() => isChatRenderBenchmarkMode())
 
   React.useEffect(() => {
@@ -3947,6 +3963,11 @@ function ChatPageRoot() {
       setIsBenchmarkMode(isChatRenderBenchmarkMode(rawUrl))
       const nextChatId = detail?.chatId?.trim() || parseChatPageUrl(rawUrl)
       setChatId(nextChatId)
+      try {
+        setSurfaceId(new URL(rawUrl).searchParams.get('surfaceId')?.trim() || null)
+      } catch {
+        setSurfaceId(null)
+      }
     }
 
     window.addEventListener(CHAT_ROUTE_REPLACED_EVENT, handleRouteReplaced)
@@ -3959,7 +3980,9 @@ function ChatPageRoot() {
 
   React.useLayoutEffect(() => {
     document.documentElement.dataset.page = 'chat'
-  }, [])
+    if (surfaceId) document.documentElement.dataset.chatSurfaceId = surfaceId
+    else delete document.documentElement.dataset.chatSurfaceId
+  }, [surfaceId])
 
   if (isBenchmarkMode) {
     return (
@@ -3969,7 +3992,7 @@ function ChatPageRoot() {
     )
   }
 
-  return <ChatInternalPage chatId={chatId} />
+  return <ChatInternalPage chatId={chatId} surfaceId={surfaceId} />
 }
 
 const appElement = document.getElementById('app')

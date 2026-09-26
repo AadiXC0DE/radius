@@ -66,8 +66,8 @@
   --tabs-sidebar-profile-control-margin-left: 6px;
   --tabs-sidebar-row-left-inset: 8px;
   --tabs-sidebar-row-right-inset: 2px;
-  --tabs-sidebar-group-header-right-inset: 8px;
-  --tabs-sidebar-group-tab-right-inset: 6px;
+  --tabs-sidebar-group-header-right-inset: 2px;
+  --tabs-sidebar-group-tab-right-inset: 8px;
   --tabs-sidebar-pinned-tile-height: 40px;
   --tabs-sidebar-pinned-tile-min-width: 50px;
   --tabs-sidebar-pinned-grid-gap: 6px;
@@ -1267,8 +1267,15 @@ html, body, #app {
   transition: padding-left 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.window-frame[data-tab-layout='sidebar'][data-sidebar-collapsed='true'] .window-content--sidebar {
-  padding-left: 6px;
+/* BrowserWindow positions this renderer over AppKit's Chat content frame.
+ * The native root contains no browser shell, split tree, or layout spacer. */
+.native-browser-content-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* The whole top bar is a window-drag region. Interactive descendants
@@ -1780,23 +1787,24 @@ html, body, #app {
 /* Split tab browser cells                                                     */
 /* =========================================================================== */
 
+/* A docked chat must not reintroduce a common ground behind split cards. */
+.two-pane-container:has(.browser-frame[data-split-active='true']),
+.two-pane-left-inset:has(> .browser-frame[data-split-active='true']) {
+  box-shadow: none;
+}
+
+.two-pane-container:has(.browser-frame[data-split-active='true']) > .two-pane-background {
+  background: transparent;
+}
+
 .browser-frame[data-split-active='true'] {
   --browser-pane-corner-radius: var(--browser-pane-radius-normal);
   box-sizing: border-box;
   padding: var(--two-pane-gap, 6px);
   border-radius: 6px;
-  background: var(--two-pane-bg, #ffffff);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.07),
-    0 5px 16px rgba(0, 0, 0, 0.08);
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
-}
-
-:root.dark .browser-frame[data-split-active='true'] {
-  background: var(--two-pane-bg, #1a1a1a);
-  box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.28),
-    0 5px 16px rgba(0, 0, 0, 0.24);
 }
 
 .browser-split-node {
@@ -1821,7 +1829,13 @@ html, body, #app {
   min-width: 0;
   min-height: 0;
   overflow: visible;
-  padding: 3px;
+}
+
+/* Match native pane geometry: branches partition space without adding an
+ * inset at every nesting level. Leaf margins also keep flex weights based on
+ * the whole allocated slot, equally for a leaf and a nested split branch. */
+.browser-split-child > .browser-split-cell {
+  margin: 3px;
 }
 
 .browser-split-cell {
@@ -1851,19 +1865,22 @@ html, body, #app {
     0 2px 6px rgba(0, 0, 0, 0.08);
 }
 
-.browser-split-cell[data-focused='true'][data-split='true'] {
+.browser-split-cell[data-focused='true'][data-split='true'],
+:root.dark .browser-split-cell[data-focused='true'][data-split='true'] {
   border-color: transparent;
-  outline: none;
-  box-shadow:
-    0 0 0 3px var(--two-pane-bg, #ffffff),
-    0 0 0 6px color-mix(in srgb, var(--profile-loader-color, var(--profile-color, var(--theme-accent))) 54%, transparent);
-  border-radius: 2px;
+  /* Keep the focus ring flush with the pane's rounded edge. */
+  outline: 3px solid color-mix(in srgb, var(--profile-loader-color, var(--profile-color, var(--theme-accent))) 54%, transparent);
+  outline-offset: 0;
+  box-shadow: none;
 }
 
-:root.dark .browser-split-cell[data-focused='true'][data-split='true'] {
-  box-shadow:
-    0 0 0 3px var(--two-pane-bg, #1a1a1a),
-    0 0 0 6px color-mix(in srgb, var(--profile-loader-color, var(--profile-color, var(--theme-accent))) 54%, transparent);
+/* The attached AppKit shell now paints the focused split-pane rings from the
+ * authoritative split tree. Keep the DOM cell's base surface, but do not stack
+ * a second CSS focus ring under the native presentation. */
+.window-frame[data-native-sidebar-mode='native']
+  .browser-split-cell[data-focused='true'][data-split='true'] {
+  outline: none;
+  box-shadow: none;
 }
 
 .browser-split-content {
@@ -1963,6 +1980,7 @@ html, body, #app {
 }
 
 :root[data-contentview-html-fullscreen='true'] .browser-split-cell[data-html-fullscreen='true'] {
+  margin: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
@@ -5199,7 +5217,7 @@ html, body, #app {
 .tabs-sidebar__title {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;

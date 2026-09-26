@@ -51,14 +51,6 @@ const bundledMainDeps = [
   '@sandbox-technologies/radius-cli/protocol',
   'yaml',
 ]
-const bundledPreloadDeps = [
-  '@sandbox-technologies/release-kit',
-  '@inspector/chat-core',
-  '@inspector/contracts',
-  '@inspector/logger',
-  '@sandbox-technologies/radius-cli/protocol',
-  '@sentry/electron',
-]
 const renderProbeAliases: RadiusViteAlias[] = RENDER_PROBE_ENABLED
   ? [
       // React 19's profiling entry exports the client APIs and imports
@@ -160,9 +152,26 @@ const config: UserConfig = {
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin({ exclude: bundledPreloadDeps })],
+    plugins: [{
+      name: 'radius:non-tty-preload-build-output',
+      config() {
+        // electron-vite 5's isolated-entry progress logger calls TTY methods
+        // even for piped/CI output. Preserve real terminals; omit cursor
+        // movement when stdout is a pipe. Remove when its logger is TTY-safe.
+        if (!process.stdout.isTTY) {
+          process.stdout.moveCursor ??= () => false
+          process.stdout.clearLine ??= () => false
+          process.stdout.cursorTo ??= () => false
+        }
+      },
+    }],
     resolve: { alias, extensions: [...RADIUS_VITE_RESOLVE_EXTENSIONS] },
     build: {
+      // Sandboxed preloads cannot require sibling chunks or npm packages.
+      // The host and ContentView entries share contracts, so each must inline
+      // those dependencies instead of Rollup extracting a common chunk.
+      isolatedEntries: true,
+      externalizeDeps: false,
       sourcemap: enableSourceMaps,
       rollupOptions: {
         input: {

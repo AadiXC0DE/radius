@@ -1,5 +1,4 @@
-// Backwards-compatible re-export. The hook is now backed by the
-// `<BrowserShortcutsProvider>` (one IPC listener for the whole app +
-// O(1) map lookup). Existing call sites that import from this path
-// keep working unchanged.
+// Backwards-compatible re-export. The hook registers temporary React-owned
+// handlers into the window-lifetime shortcut registry; transport lives outside
+// React and starts before the host root mounts.
 export { useBrowserShortcut } from '@renderer/lib/shortcuts/browser-shortcuts-provider'

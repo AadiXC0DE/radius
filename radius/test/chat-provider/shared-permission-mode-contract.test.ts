@@ -26,7 +26,7 @@ test('settings does not expose the shared permission default on agent rows', asy
 test('new tab keeps one permission override while switching providers', async () => {
   const [source, hostBridgeSource, pageSnapshotSource] = await Promise.all([
     readSource('src/renderer/internal-pages/newtab/NewTab.tsx'),
-    readSource('src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts'),
+    readSource('src/renderer/features/tabs/runtime/renderer-newtab-snapshot-service.ts'),
     readSource('src/renderer/internal-pages/newtab/use-newtab-snapshot.ts'),
   ])
 
@@ -37,7 +37,7 @@ test('new tab keeps one permission override while switching providers', async ()
   assert.doesNotMatch(source, /permissionPickByProvider/)
   assert.match(
     hostBridgeSource,
-    /permissions: settingsPreferences\.declaredChatDefaults\.permissions/,
+    /permissions: settings\.declaredChatDefaults\.permissions/,
   )
   assert.match(
     pageSnapshotSource,
@@ -191,7 +191,7 @@ test('start-surface permission choices update defaults while conversation choice
     readSource('src/renderer/features/chat/components/chat-surface.tsx'),
     readSource('src/renderer/internal-pages/chat/main.tsx'),
     readSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
-    readSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts'),
+    readSource('src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service.ts'),
     readSource('src/renderer/features/chat/host/hooks/use-chat-send.ts'),
   ])
 
@@ -206,7 +206,7 @@ test('start-surface permission choices update defaults while conversation choice
   )
   assert.match(hostSurfaceSource, /beginConversationTurn: hostActions\.beginConversationTurn/)
   assert.match(commandBridgeSource, /beginConversationTurn\([\s\S]*session\.context\.runtime/)
-  assert.match(routingSource, /beginConversationTurn\([\s\S]*enqueuePageChatMessage\(context, initialMessage\)/)
+  assert.match(routingSource, /this\.runtime\.beginConversationTurn\([\s\S]*await this\.effects\.enqueueMessage\(context, initialMessage\)/)
   assert.match(sendHookSource, /beginConversationTurn\([\s\S]*await sendMessage/)
   for (const source of [hostSurfaceSource, commandBridgeSource, routingSource, sendHookSource]) {
     assert.doesNotMatch(source, /scopeConversationRuntime/)

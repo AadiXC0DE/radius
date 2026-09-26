@@ -12,6 +12,7 @@ const LEGACY_PINNED_GROUP_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:pinned-group-d
 let sidebarDragDebugSeq = 0
 
 type SidebarDragDebugHypothesisId = 'H0' | 'H1' | 'H2' | 'H3' | 'H4' | 'H5'
+type SidebarDragDebugData = Record<string, unknown> | (() => Record<string, unknown>)
 
 type SidebarVisualDebugRow = Record<string, unknown> & {
   elementKey: string
@@ -91,9 +92,9 @@ export function isSidebarDragDebugEnabled(): boolean {
   }
 }
 
-export function logSidebarDragDebug(event: string, data: Record<string, unknown> = {}): void {
+export function logSidebarDragDebug(event: string, data: SidebarDragDebugData = {}): void {
   if (!isSidebarDragDebugEnabled()) return
-  writeSidebarDragDebug(event, data)
+  writeSidebarDragDebug(event, typeof data === 'function' ? data() : data)
 }
 
 export function isSidebarDragDebugAlwaysEnabled(): boolean {
@@ -105,9 +106,9 @@ export function isSidebarDragDebugAlwaysEnabled(): boolean {
   )
 }
 
-export function logSidebarDragDebugAlways(event: string, data: Record<string, unknown> = {}): void {
+export function logSidebarDragDebugAlways(event: string, data: SidebarDragDebugData = {}): void {
   if (!isSidebarDragDebugAlwaysEnabled()) return
-  writeSidebarDragDebug(event, data)
+  writeSidebarDragDebug(event, typeof data === 'function' ? data() : data)
 }
 
 function sidebarVisualDebugElements(): HTMLElement[] {
@@ -126,6 +127,8 @@ function sidebarVisualDebugElements(): HTMLElement[] {
 
 export function captureSidebarVisualDebugState(): SidebarVisualDebugRow[] {
   if (typeof document === 'undefined') return []
+  // Capture can be an eager log argument; gate before querying or measuring.
+  if (!isSidebarDragDebugEnabled() && !isSidebarDragDebugAlwaysEnabled()) return []
   return sidebarVisualDebugElements().slice(0, 120).map((visualElement, index) => {
     const rect = visualElement.getBoundingClientRect()
     const style = window.getComputedStyle(visualElement)

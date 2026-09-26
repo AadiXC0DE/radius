@@ -135,7 +135,7 @@ import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-sett
 import {
   resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
-import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import type { ProjectTerminalSplitOptions } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'

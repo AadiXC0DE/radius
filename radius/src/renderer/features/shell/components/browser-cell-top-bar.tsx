@@ -149,8 +149,14 @@ function useBrowserCellTopBarRenderCauseDiagnostics(
 export function BrowserCellTopBar() {
   const cell = useBrowserCell()
   return isChatPageUrl(cell.cellUrl)
-    ? <BrowserCellTopBarWithChat />
-    : <BrowserCellTopBarBody chatChromeState={EMPTY_CHAT_CHROME_STATE} />
+    ? (
+        <BrowserCellTopBarWithChat />
+      )
+    : (
+        <BrowserCellTopBarBody
+          chatChromeState={EMPTY_CHAT_CHROME_STATE}
+        />
+      )
 }
 
 function BrowserCellTopBarWithChat() {
@@ -160,7 +166,11 @@ function BrowserCellTopBarWithChat() {
     cellUrl: cell.cellUrl,
   })
 
-  return <BrowserCellTopBarBody chatChromeState={chatChromeState} />
+  return (
+    <BrowserCellTopBarBody
+      chatChromeState={chatChromeState}
+    />
+  )
 }
 
 function BrowserCellTopBarBody({
@@ -249,7 +259,14 @@ function BrowserCellTopBarBody({
         projectLabel: terminalProjectLabel,
       },
     }))
-  }, [cell.webContents, frame, newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
+  }, [
+    cell.webContents,
+    frame,
+    newtab,
+    tab?.tabId,
+    terminalProjectLabel,
+    terminalProjectPath,
+  ])
   const handleToggleChatPanel = React.useCallback(() => {
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])
@@ -262,6 +279,7 @@ function BrowserCellTopBarBody({
         sequence: detail.sequence,
         command: detail.command,
         zoomPercent: detail.zoomPercent,
+        occurredAtMs: detail.occurredAtMs,
       })
     }
     window.addEventListener(PAGE_ZOOM_INDICATOR_EVENT, handlePageZoomIndicator)
@@ -322,7 +340,6 @@ function BrowserCellTopBarBody({
         canGoForward={tab?.canGoForward ?? fallback.canGoForward}
         onSubmit={cell.actions.submit}
         webContents={cell.webContents}
-        getContentViewElement={frame.getContentViewElement}
         onReload={cell.actions.reload}
         goBack={cell.actions.goBack}
         goForward={cell.actions.goForward}
@@ -345,7 +362,6 @@ function BrowserCellTopBarBody({
         splitMenuExcludedTabIds={frame.visibleTabIds}
         extensionActionTab={tab}
         onPopoverPreviewTab={frame.onPopoverPreviewTab}
-        onSwitchToTab={frame.switchToTab}
         onSplitWithTab={frame.splitWithTab}
         onSplitWithNewTab={frame.splitWithNewTab}
         onMoveSplitLeft={frame.moveSplitLeft}

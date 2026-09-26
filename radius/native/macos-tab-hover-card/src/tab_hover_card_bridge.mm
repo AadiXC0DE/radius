@@ -1552,6 +1552,15 @@ bool UpdatePopoverImpl(NSString* promptId, NSDictionary* payload) {
                        previewItems:previewItems
                               pinned:pinned
                       bookmarkFilled:bookmarkFilled];
+  // `buildSubviews` changes the content view's natural height. Keep the
+  // card's anchored top edge stable while resizing the hosting panel so a
+  // one-row card can become a split/multi-row card without clipping.
+  NSRect panelFrame = session.panel.frame;
+  const CGFloat anchoredTop = NSMaxY(panelFrame);
+  panelFrame.size = session.contentView.frame.size;
+  panelFrame.origin.y = anchoredTop - panelFrame.size.height;
+  [session.panel setFrame:panelFrame display:YES];
+  [session.panel invalidateShadow];
   return true;
 }
 

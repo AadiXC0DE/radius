@@ -17,10 +17,10 @@ import {
   shouldLogShortcutAcceleratorDebug,
 } from '@renderer/lib/shortcuts/shortcut-debug'
 import { resolveRadiusWebUiBranding } from '@renderer/shared/browser-branding'
+import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
-  recordBenchmarkDuration,
-  recordBenchmarkEvent,
-} from '@renderer/features/tabs/lib/benchmark-diagnostics'
+  rendererContentViewHostService,
+} from '@renderer/features/contentview/runtime/renderer-contentview-host-service'
 
 export type WebContentsLike = ElectronWebContents
 export type BoundContentViewElement = ContentViewElement
@@ -109,37 +109,15 @@ function shouldLogContentViewportDebug(): boolean {
 }
 
 function rectForDebug(element: Element | null | undefined) {
-  if (!element) return null
+  // Eager log arguments must not force layout when diagnostics are disabled.
+  // Read the existing gate each time so live debug toggling keeps working.
+  if (!element || !shouldLogContentViewportDebug()) return null
   const rect = element.getBoundingClientRect()
   return {
     x: Math.round(rect.left),
     y: Math.round(rect.top),
     width: Math.round(rect.width),
     height: Math.round(rect.height),
-  }
-}
-
-function rendererViewportForDebug() {
-  const root = document.documentElement
-  return {
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    outerWidth: window.outerWidth,
-    outerHeight: window.outerHeight,
-    devicePixelRatio: window.devicePixelRatio,
-    screenWidth: window.screen.width,
-    screenHeight: window.screen.height,
-    screenAvailWidth: window.screen.availWidth,
-    screenAvailHeight: window.screen.availHeight,
-    rootClientWidth: root.clientWidth,
-    rootClientHeight: root.clientHeight,
-    rootDatasetFullscreen: root.dataset.contentviewHtmlFullscreen ?? null,
-    rootDatasetFullscreenWebContentsId:
-      root.dataset.contentviewHtmlFullscreenWebcontentsId ?? null,
-    documentFullscreenElement:
-      document.fullscreenElement instanceof Element
-        ? document.fullscreenElement.tagName
-        : null,
   }
 }
 
@@ -186,6 +164,65 @@ function logContentViewportDebug(
   }).catch(() => {})
 }
 
+function recordContentViewBindDiagnostics(
+  view: BoundContentViewElement,
+  webContentsId: number,
+): void {
+  const diagnostics = (view as DiagnosticContentViewElement).getGuestDiagnostics?.()
+  const bindResult = diagnostics?.lastBindResult
+  if (!bindResult) return
+  logContentViewportDebug('bind:native-diagnostics', {
+    webContentsId,
+    bindResult,
+  })
+  recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
+    webContentsId,
+    previousWebContentsId: bindResult.previousWebContentsId,
+    retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
+    retainedFramePreviewShown: Boolean(bindResult.retainedFramePreviewShown),
+    holderShouldShow: Boolean(bindResult.holderShouldShow),
+    holderWasDiscarded: Boolean(bindResult.holderWasDiscarded),
+    holderWasAlreadyContentVisible: Boolean(bindResult.holderWasAlreadyContentVisible),
+    elementVisible: Boolean(bindResult.elementVisible),
+    viewportRectAvailable: Boolean(bindResult.viewportRectAvailable),
+    holderRecentTabWarm: Boolean(bindResult.holderRecentTabWarm),
+    holderRecentTabWarmAgeMs: bindResult.holderRecentTabWarmAgeMs,
+    holderRecentTabWarmStartCount: bindResult.holderRecentTabWarmStartCount,
+    holderRecentTabWarmCancelCount: bindResult.holderRecentTabWarmCancelCount,
+    holderRecentTabWarmFinishCount: bindResult.holderRecentTabWarmFinishCount,
+    holderRecentTabWarmBlockedCount: bindResult.holderRecentTabWarmBlockedCount,
+    holderRecentTabWarmEvictedCount: bindResult.holderRecentTabWarmEvictedCount,
+    holderRecentTabWarmPolicyLimit: bindResult.holderRecentTabWarmPolicyLimit,
+    holderRecentTabWarmActiveCount: bindResult.holderRecentTabWarmActiveCount,
+    holderRecentTabWarmHoldDurationMs: bindResult.holderRecentTabWarmHoldDurationMs,
+    nativeViewportRectSyncCountSinceLastBind:
+      bindResult.nativeViewportRectSyncCountSinceLastBind,
+    nativeDuplicateViewportRectSyncCountSinceLastBind:
+      bindResult.nativeDuplicateViewportRectSyncCountSinceLastBind,
+    nativeEmptyViewportRectSyncCountSinceLastBind:
+      bindResult.nativeEmptyViewportRectSyncCountSinceLastBind,
+    nativeViewportVisibilitySyncCountSinceLastBind:
+      bindResult.nativeViewportVisibilitySyncCountSinceLastBind,
+    nativeDuplicateViewportVisibilitySyncCountSinceLastBind:
+      bindResult.nativeDuplicateViewportVisibilitySyncCountSinceLastBind,
+    nativeViewportRectWidth: bindResult.nativeViewportRectWidth,
+    nativeViewportRectHeight: bindResult.nativeViewportRectHeight,
+    nativeViewportRectEmpty: Boolean(bindResult.nativeViewportRectEmpty),
+    nativeVisualPropertiesSyncRequested: Boolean(bindResult.nativeVisualPropertiesSyncRequested),
+    nativeViewportRectAgeMs: bindResult.nativeViewportRectAgeMs,
+    nativeViewportRectChangeAgeMs: bindResult.nativeViewportRectChangeAgeMs,
+    nativeBindMs: bindResult.nativeBindMs,
+    nativeAttachViewMs: bindResult.nativeAttachViewMs,
+    nativeShowHolderMs: bindResult.nativeShowHolderMs,
+    nativeRetainedPreviewMs: bindResult.nativeRetainedPreviewMs,
+    nativeSurfaceIdLookupMs: bindResult.nativeSurfaceIdLookupMs,
+    nativeVisualPropertiesSyncMs: bindResult.nativeVisualPropertiesSyncMs,
+    bindRoundTripMs: bindResult.bindRoundTripMs,
+    frameSinkIdValid: Boolean(bindResult.frameSinkIdValid),
+    localSurfaceIdValid: Boolean(bindResult.localSurfaceIdValid),
+  })
+}
+
 type NativeContentViewProps = Omit<
   React.JSX.IntrinsicElements['contentview'],
   'ref' | 'webContents' | 'inputMode'
@@ -199,6 +236,7 @@ export interface ContentViewportHandle {
 }
 
 export interface ContentViewportProps extends NativeContentViewProps {
+  hostId: string
   webContents: WebContentsLike
   allowchromehistory?: string
   allowchromesettings?: string
@@ -211,47 +249,12 @@ export interface ContentViewportProps extends NativeContentViewProps {
   onBoundReady?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
   onBindError?: (error: unknown) => void
   onGuestFocus?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
-  onHtmlFullscreenChange?: (
-    fullscreen: boolean,
-    element: BoundContentViewElement,
-    webContents: WebContentsLike,
-  ) => void
   bindDelayMs?: number
   onNativeRetainedPreviewHidden?: (
     detail: ContentViewRetainedPreviewHiddenDetail,
     element: BoundContentViewElement,
     webContents: WebContentsLike,
   ) => void
-}
-
-export function findBoundContentViewport(
-  container: ParentNode | null,
-  webContentsId: number,
-): BoundContentViewElement | null {
-  if (!container) return null
-  const views = Array.from(container.querySelectorAll('contentview')) as BoundContentViewElement[]
-  return views.find((view) => view.webContents?.id === webContentsId) ?? null
-}
-
-export function focusBoundContentViewport(
-  container: ParentNode | null,
-  webContentsId: number,
-): boolean {
-  const view = findBoundContentViewport(container, webContentsId)
-  if (!view || typeof view.focusGuest !== 'function') {
-    logContentViewportDebug('focusBoundContentViewport:unavailable', {
-      webContentsId,
-      hasView: Boolean(view),
-    }, 'H1')
-    return false
-  }
-  const focused = view.focusGuest()
-  logContentViewportDebug('focusBoundContentViewport:result', {
-    focused,
-    rect: rectForDebug(view),
-    webContentsId,
-  }, 'H1')
-  return focused
 }
 
 type ContentViewNativeAttributes = NativeContentViewProps & {
@@ -263,11 +266,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
   function ContentViewport(
     {
       webContents,
+      hostId,
       onBound,
       onBoundReady,
       onBindError,
       onGuestFocus,
-      onHtmlFullscreenChange,
       onNativeRetainedPreviewHidden,
       bindDelayMs = 0,
       browserLogo = RADIUS_CONTENTVIEW_BRANDING.browserLogo,
@@ -279,11 +282,13 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     forwardedRef,
   ) {
     const elementRef = useRef<BoundContentViewElement | null>(null)
+    const hostOwnerRef = useRef<object | null>(null)
+    if (!hostOwnerRef.current) hostOwnerRef.current = {}
+    const hostOwner = hostOwnerRef.current
     const onBoundRef = useRef(onBound)
     const onBoundReadyRef = useRef(onBoundReady)
     const onBindErrorRef = useRef(onBindError)
     const onGuestFocusRef = useRef(onGuestFocus)
-    const onHtmlFullscreenChangeRef = useRef(onHtmlFullscreenChange)
     const onNativeRetainedPreviewHiddenRef = useRef(onNativeRetainedPreviewHidden)
     const [element, setElement] = useState<BoundContentViewElement | null>(null)
 
@@ -291,7 +296,6 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     onBoundReadyRef.current = onBoundReady
     onBindErrorRef.current = onBindError
     onGuestFocusRef.current = onGuestFocus
-    onHtmlFullscreenChangeRef.current = onHtmlFullscreenChange
     onNativeRetainedPreviewHiddenRef.current = onNativeRetainedPreviewHidden
 
     const setElementRef = useCallback((value: ContentViewElement | null) => {
@@ -300,345 +304,74 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       setElement(elementRef.current)
     }, [])
 
-    useEffect(() => {
-      if (!element) return
-      element.setFirstMouseBehavior?.('focus-and-forward')
-    }, [element])
-
     useImperativeHandle(forwardedRef, () => ({
       get element() {
-        return elementRef.current
+        return rendererContentViewHostService.getElement(hostId, hostOwner)
       },
       focus: () => {
-        const view = elementRef.current
-        if (!view || typeof view.focusGuest !== 'function') {
+        const focused = rendererContentViewHostService.focus(
+          hostId,
+          hostOwner,
+          webContents.id,
+        )
+        if (!focused) {
           logContentViewportDebug('imperative-focus:unavailable', {
             webContentsId: webContents.id,
-            hasView: Boolean(view),
+            hasView: Boolean(rendererContentViewHostService.getElement(hostId, hostOwner)),
           }, 'H1')
           return false
         }
-        const focused = view.focusGuest()
         logContentViewportDebug('imperative-focus:result', {
           focused,
-          rect: rectForDebug(view),
+          rect: rectForDebug(rendererContentViewHostService.getElement(hostId, hostOwner)),
           webContentsId: webContents.id,
         }, 'H1')
         return focused
       },
-      isBoundTo: (webContentsId: number) =>
-        elementRef.current?.getBoundWebContentsId?.() === webContentsId ||
-        elementRef.current?.webContents?.id === webContentsId,
-      syncViewportRect: () => {
-        const view = elementRef.current
-        if (!view || typeof view.syncViewportRect !== 'function') return false
-        return view.syncViewportRect()
-      },
-    }), [webContents.id])
+      isBoundTo: (webContentsId: number) => rendererContentViewHostService.isBoundTo(
+        hostId,
+        hostOwner,
+        webContentsId,
+      ),
+      syncViewportRect: () => rendererContentViewHostService.syncViewportRect(
+        hostId,
+        hostOwner,
+        webContents.id,
+      ),
+    }), [hostId, hostOwner, webContents.id])
 
-    // The DOM element owns the lifetime of its native Viewport. A tab change
-    // reuses the same element and lets Viewport.Bind replace the holder in one
-    // browser-side operation; only an actual element teardown sends Unbind.
+    // React mounts the compatibility element, while the renderer-window host
+    // service owns its native attachment and exact teardown lifetime.
     useLayoutEffect(() => {
       if (!element) return
-      return () => {
-        const boundWebContentsId = element.getBoundWebContentsId?.() ?? element.webContents?.id ?? null
-        if (!boundWebContentsId) return
-        try {
-          const startedAtMs = window.performance.now()
-          logContentViewportDebug('unbind:element-teardown:start', {
-            boundWebContentsId,
-            rect: rectForDebug(element),
-          })
-          const result = element.unbindWebContents()
-          recordBenchmarkDuration('contentViewport.unbindWebContents', startedAtMs, {
-            reason: 'element-teardown',
-            webContentsId: boundWebContentsId,
-          })
-          if (result && typeof result.then === 'function') {
-            void result.catch((error) => {
-              logContentViewportDebug('unbind:element-teardown:error', {
-                boundWebContentsId,
-                error: error instanceof Error ? error.message : String(error),
-              })
-              onBindErrorRef.current?.(error)
-            })
-          }
-        } catch (error) {
-          logContentViewportDebug('unbind:element-teardown:throw', {
-            boundWebContentsId,
-            error: error instanceof Error ? error.message : String(error),
-          })
-          onBindErrorRef.current?.(error)
-        }
-      }
-    }, [element])
+      return rendererContentViewHostService.mount(hostId, hostOwner, element, {
+        onBindError: (error) => onBindErrorRef.current?.(error),
+      })
+    }, [element, hostId, hostOwner])
 
     useLayoutEffect(() => {
       if (!element || webContents.isDestroyed) return
-
-      let cancelled = false
-      let bindAttempted = false
-      let unbound = false
-      const unbind = (view: BoundContentViewElement) => {
-        if (unbound) return
-        unbound = true
-        try {
-          const startedAtMs = window.performance.now()
-          logContentViewportDebug('unbind:start', {
-            requestedWebContentsId: webContents.id,
-            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
-            rect: rectForDebug(view),
-          })
-          const result = view.unbindWebContents()
-          recordBenchmarkDuration('contentViewport.unbindWebContents', startedAtMs, {
-            webContentsId: webContents.id,
-          })
-          logContentViewportDebug('unbind:returned', {
-            requestedWebContentsId: webContents.id,
-            elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
-            hasPromise: Boolean(result && typeof result.then === 'function'),
-          })
-          if (result && typeof result.then === 'function') {
-            void result.catch((error) => {
-              logContentViewportDebug('unbind:error', {
-                requestedWebContentsId: webContents.id,
-                error: error instanceof Error ? error.message : String(error),
-              })
-              onBindErrorRef.current?.(error)
-            })
-          }
-        } catch (error) {
-          logContentViewportDebug('unbind:throw', {
-            requestedWebContentsId: webContents.id,
-            error: error instanceof Error ? error.message : String(error),
-          })
-          onBindErrorRef.current?.(error)
-        }
-      }
-      const recordBindDiagnostics = (view: BoundContentViewElement) => {
-        const diagnostics = (view as DiagnosticContentViewElement).getGuestDiagnostics?.()
-        const bindResult = diagnostics?.lastBindResult
-        if (!bindResult) return
-        logContentViewportDebug('bind:native-diagnostics', {
+      return rendererContentViewHostService.bind(
+        {
+          hostId,
           webContentsId: webContents.id,
-          bindResult,
-        })
-        recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
-          webContentsId: webContents.id,
-          previousWebContentsId: bindResult.previousWebContentsId,
-          retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
-          retainedFramePreviewShown: Boolean(bindResult.retainedFramePreviewShown),
-          holderShouldShow: Boolean(bindResult.holderShouldShow),
-          holderWasDiscarded: Boolean(bindResult.holderWasDiscarded),
-          holderWasAlreadyContentVisible: Boolean(
-            bindResult.holderWasAlreadyContentVisible,
-          ),
-          elementVisible: Boolean(bindResult.elementVisible),
-          viewportRectAvailable: Boolean(bindResult.viewportRectAvailable),
-          holderRecentTabWarm: Boolean(bindResult.holderRecentTabWarm),
-          holderRecentTabWarmAgeMs: bindResult.holderRecentTabWarmAgeMs,
-          holderRecentTabWarmStartCount: bindResult.holderRecentTabWarmStartCount,
-          holderRecentTabWarmCancelCount: bindResult.holderRecentTabWarmCancelCount,
-          holderRecentTabWarmFinishCount: bindResult.holderRecentTabWarmFinishCount,
-          holderRecentTabWarmBlockedCount: bindResult.holderRecentTabWarmBlockedCount,
-          holderRecentTabWarmEvictedCount: bindResult.holderRecentTabWarmEvictedCount,
-          holderRecentTabWarmPolicyLimit: bindResult.holderRecentTabWarmPolicyLimit,
-          holderRecentTabWarmActiveCount: bindResult.holderRecentTabWarmActiveCount,
-          holderRecentTabWarmHoldDurationMs: bindResult.holderRecentTabWarmHoldDurationMs,
-          nativeViewportRectSyncCountSinceLastBind:
-            bindResult.nativeViewportRectSyncCountSinceLastBind,
-          nativeDuplicateViewportRectSyncCountSinceLastBind:
-            bindResult.nativeDuplicateViewportRectSyncCountSinceLastBind,
-          nativeEmptyViewportRectSyncCountSinceLastBind:
-            bindResult.nativeEmptyViewportRectSyncCountSinceLastBind,
-          nativeViewportVisibilitySyncCountSinceLastBind:
-            bindResult.nativeViewportVisibilitySyncCountSinceLastBind,
-          nativeDuplicateViewportVisibilitySyncCountSinceLastBind:
-            bindResult.nativeDuplicateViewportVisibilitySyncCountSinceLastBind,
-          nativeViewportRectWidth: bindResult.nativeViewportRectWidth,
-          nativeViewportRectHeight: bindResult.nativeViewportRectHeight,
-          nativeViewportRectEmpty: Boolean(bindResult.nativeViewportRectEmpty),
-          nativeVisualPropertiesSyncRequested: Boolean(
-            bindResult.nativeVisualPropertiesSyncRequested,
-          ),
-          nativeViewportRectAgeMs: bindResult.nativeViewportRectAgeMs,
-          nativeViewportRectChangeAgeMs: bindResult.nativeViewportRectChangeAgeMs,
-          nativeBindMs: bindResult.nativeBindMs,
-          nativeAttachViewMs: bindResult.nativeAttachViewMs,
-          nativeShowHolderMs: bindResult.nativeShowHolderMs,
-          nativeRetainedPreviewMs: bindResult.nativeRetainedPreviewMs,
-          nativeSurfaceIdLookupMs: bindResult.nativeSurfaceIdLookupMs,
-          nativeVisualPropertiesSyncMs: bindResult.nativeVisualPropertiesSyncMs,
-          bindRoundTripMs: bindResult.bindRoundTripMs,
-          frameSinkIdValid: Boolean(bindResult.frameSinkIdValid),
-          localSurfaceIdValid: Boolean(bindResult.localSurfaceIdValid),
-        })
-      }
-      const notifyBoundReady = (view: BoundContentViewElement) => {
-        if (cancelled || webContents.isDestroyed) return
-        onBoundReadyRef.current?.(view, webContents)
-      }
-      const bind = () => {
-        if (cancelled || !elementRef.current || webContents.isDestroyed) {
-          logContentViewportDebug('bind:skip', {
-            webContentsId: webContents.id,
-            cancelled,
-            hasElement: Boolean(elementRef.current),
-            isDestroyed: webContents.isDestroyed,
-          })
-          return
-        }
-        try {
-          const view = elementRef.current
-          bindAttempted = true
-          const currentBoundWebContentsId =
-            view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null
-          logContentViewportDebug('bind:start', {
-            webContentsId: webContents.id,
-            webContentsUrl: (webContents as { url?: string }).url ?? null,
-            rect: rectForDebug(view),
-            currentBoundWebContentsId,
-          })
-          recordBenchmarkEvent('contentViewport.bind.start', {
-            currentBoundWebContentsId,
-            rect: rectForDebug(view),
-            webContentsId: webContents.id,
-            webContentsUrl: (webContents as { url?: string }).url ?? null,
-          })
-          if (currentBoundWebContentsId === webContents.id) {
-            // Renderer WebContents wrappers are non-owning and may be
-            // replaced while Chromium keeps the same native tab alive. The
-            // contentview is already attached to that native identity; only
-            // refresh renderer callbacks/registries instead of forcing a
-            // second native detach/attach and compositor synchronization.
-            onBoundRef.current?.(view, webContents)
-            notifyBoundReady(view)
-            recordBenchmarkEvent('contentViewport.bind.sameNativeIdentitySkipped', {
-              webContentsId: webContents.id,
-            })
-            return
-          }
-          const startedAtMs = window.performance.now()
-          const result = view.bindWebContents(webContents)
-          recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
-            webContentsId: webContents.id,
-            webContentsUrl: (webContents as { url?: string }).url ?? null,
-          })
-          logContentViewportDebug('bind:returned', {
-            webContentsId: webContents.id,
-            elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
-            hasPromise: Boolean(result && typeof result.then === 'function'),
-            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
-          })
-          recordBenchmarkEvent('contentViewport.bind.returned', {
-            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
-            elapsedMs: window.performance.now() - startedAtMs,
-            hasPromise: Boolean(result && typeof result.then === 'function'),
-            webContentsId: webContents.id,
-          })
-          if (cancelled || webContents.isDestroyed) {
-            logContentViewportDebug('bind:cancelled-after-return', {
-              webContentsId: webContents.id,
-              cancelled,
-              isDestroyed: webContents.isDestroyed,
-            })
-            recordBenchmarkEvent('contentViewport.bind.cancelledAfterReturn', {
-              cancelled,
-              isDestroyed: webContents.isDestroyed,
-              webContentsId: webContents.id,
-            })
-            unbind(view)
-            return
-          }
-          onBoundRef.current?.(view, webContents)
-          logContentViewportDebug('bind:on-bound-callback', {
-            webContentsId: webContents.id,
-            rect: rectForDebug(view),
-            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
-          })
-          recordBenchmarkEvent('contentViewport.bind.onBoundCallback', {
-            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
-            rect: rectForDebug(view),
-            webContentsId: webContents.id,
-          })
-          if (result && typeof result.then === 'function') {
-            void result.then(
-              () => {
-                logContentViewportDebug('bind:diagnostic-ack', {
-                  webContentsId: webContents.id,
-                  elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
-                })
-                recordBenchmarkEvent('contentViewport.bindWebContents.diagnosticAck', {
-                  webContentsId: webContents.id,
-                  elapsedMs: window.performance.now() - startedAtMs,
-                })
-                recordBindDiagnostics(view)
-                notifyBoundReady(view)
-              },
-              (error) => {
-                logContentViewportDebug('bind:promise-error', {
-                  webContentsId: webContents.id,
-                  cancelled,
-                  error: error instanceof Error ? error.message : String(error),
-                })
-                recordBenchmarkEvent('contentViewport.bind.promiseError', {
-                  cancelled,
-                  error: error instanceof Error ? error.message : String(error),
-                  webContentsId: webContents.id,
-                })
-                if (!cancelled) onBindErrorRef.current?.(error)
-              },
-            )
-          } else {
-            recordBindDiagnostics(view)
-            notifyBoundReady(view)
-          }
-        } catch (error) {
-          logContentViewportDebug('bind:throw', {
-            webContentsId: webContents.id,
-            error: error instanceof Error ? error.message : String(error),
-          })
-          onBindErrorRef.current?.(error)
-        }
-      }
-
-      let bindTimerId: number | null = null
-      const normalizedBindDelayMs = Number.isFinite(bindDelayMs)
-        ? Math.max(0, Math.min(1000, Math.trunc(bindDelayMs)))
-        : 0
-      if (normalizedBindDelayMs > 0) {
-        recordBenchmarkEvent('contentViewport.bind.deferred', {
-          bindDelayMs: normalizedBindDelayMs,
-          webContentsId: webContents.id,
-        })
-        bindTimerId = window.setTimeout(() => {
-          bindTimerId = null
-          bind()
-        }, normalizedBindDelayMs)
-      } else {
-        bind()
-      }
-
-      return () => {
-        cancelled = true
-        if (bindTimerId !== null) {
-          window.clearTimeout(bindTimerId)
-          bindTimerId = null
-          recordBenchmarkEvent('contentViewport.bind.cancelledBeforeStart', {
-            bindDelayMs: normalizedBindDelayMs,
-            webContentsId: webContents.id,
-          })
-        }
-        const boundWebContentsId = element.getBoundWebContentsId?.() ?? element.webContents?.id
-        logContentViewportDebug('bind:cleanup-retain-for-rebind', {
-          webContentsId: webContents.id,
-          bindAttempted,
-          boundWebContentsId: boundWebContentsId ?? null,
-          rect: rectForDebug(element),
-        })
-      }
-    }, [bindDelayMs, element, webContents])
+        },
+        hostOwner,
+        {
+          bindDelayMs,
+          webContents,
+          debug: logContentViewportDebug,
+          onBindError: (error) => onBindErrorRef.current?.(error),
+          onBound: (view, boundWebContents) => {
+            onBoundRef.current?.(view, boundWebContents)
+          },
+          onBoundReady: (view, boundWebContents) => {
+            recordContentViewBindDiagnostics(view, boundWebContents.id)
+            onBoundReadyRef.current?.(view, boundWebContents)
+          },
+        },
+      )
+    }, [bindDelayMs, element, hostId, hostOwner, webContents])
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
@@ -806,43 +539,6 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
-      const notify = (fullscreen: boolean, source: string) => {
-        logContentViewportDebug('[H18][H19] html-fullscreen-changed', {
-          webContentsId: webContents.id,
-          fullscreen,
-          source,
-          rect: rectForDebug(element),
-          rendererViewport: rendererViewportForDebug(),
-        })
-        recordBenchmarkEvent('contentViewport.htmlFullscreen.changed', {
-          webContentsId: webContents.id,
-          fullscreen,
-          source,
-        })
-        onHtmlFullscreenChangeRef.current?.(fullscreen, element, webContents)
-      }
-      const handleFullscreenChanged = (event: Event) => {
-        const ev = event as CustomEvent<{ isFullscreen?: boolean }> & {
-          isFullscreen?: boolean
-        }
-        const fullscreen = ev.isFullscreen ?? ev.detail?.isFullscreen
-        if (typeof fullscreen !== 'boolean') return
-        notify(fullscreen, 'fullscreen-changed')
-      }
-      const handleEnterHtmlFullscreen = () => notify(true, 'enter-html-full-screen')
-      const handleLeaveHtmlFullscreen = () => notify(false, 'leave-html-full-screen')
-      element.addEventListener('fullscreen-changed', handleFullscreenChanged)
-      element.addEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
-      element.addEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
-      return () => {
-        element.removeEventListener('fullscreen-changed', handleFullscreenChanged)
-        element.removeEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
-        element.removeEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
-      }
-    }, [element, webContents])
-
-    useEffect(() => {
-      if (!element || webContents.isDestroyed) return
       const handleGuestFocusChange = (event: Event) => {
         // The native `guest-focus` event surfaces the originating
         // contents id either as a direct property on the event (older
@@ -998,6 +694,8 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     return (
       <contentview
         ref={setElementRef}
+        data-native-content-host-id={hostId}
+        data-native-web-contents-id={webContents.id}
         webcontents-only=""
         firstmousebehavior="focus-and-forward"
         inputMode={inputMode}

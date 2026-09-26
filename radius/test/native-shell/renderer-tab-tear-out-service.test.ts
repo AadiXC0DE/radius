@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
+import {
+  RendererTabTearOutService,
+  type RendererTabTearOutProjection,
+  type RendererTabTearOutRuntimeBinding,
+} from '../../src/renderer/features/tabs/runtime/renderer-tab-tear-out-service.ts'
+import type { BrowserTab } from '../../src/renderer/features/tabs/runtime/browser-tab-model.ts'
+import type { WebContentsHandle } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+import type { WorkspaceSnapshot } from '../../src/renderer/features/tabs/workspace/tab-workspace-model.ts'
+import type { CommitTearOutPreviewRequest } from '../../src/shared/tabs/tab-tearout.ts'
+
+function tab(tabId: number, overrides: Partial<BrowserTab> = {}): BrowserTab {
+  return {
+    tabId,
+    openerTabId: -1,
+    webContentsId: tabId,
+    browserTabId: tabId,
+    browserOpenerTabId: -1,
+    browserWindowId: 1,
+    url: `https://example.com/${tabId}`,
+    title: `Tab ${tabId}`,
+    active: tabId === 1,
+    pinned: false,
+    highlighted: tabId === 1,
+    groupId: -1,
+    frozen: false,
+    discarded: false,
+    needsAttention: false,
+    autoDiscardable: true,
+    audible: false,
+    muted: false,
+    mediaCapture: {
+      capturingAudio: false,
+      capturingVideo: false,
+      capturingTab: false,
+      capturingWindow: false,
+      capturingDisplay: false,
+      beingMirrored: false,
+      beingCaptured: false,
+    },
+    loading: false,
+    loadProgress: 1,
+    canGoBack: false,
+    canGoForward: false,
+    devToolsOpened: false,
+    favicons: [],
+    ...overrides,
+  }
+}
+
+function snapshot(
+  overrides: Partial<NativeBrowserShellTabsSourceSnapshot> = {},
+): NativeBrowserShellTabsSourceSnapshot {
+  const tabs = [tab(1), tab(2, { active: false, highlighted: false })]
+  return {
+    workspaceRevision: 1,
+    nativeRevision: 10,
+    nativeLayoutRevision: 20,
+    tabs,
+    tabGroups: [],
+    tabGroupSections: [],
+    tabSlots: [],
+    splitLayout: {
+      slots: [
+        {
+          id: 'slot-split',
+          metadata: { slot: 'preserved' },
+          root: {
+            kind: 'split',
+            id: 'split-1',
+            axis: 'horizontal',
+            metadata: { split: 'preserved' },
+            children: [
+              { kind: 'leaf', id: 'cell-1', tabId: 1, metadata: { pane: 'left' } },
+              { kind: 'leaf', id: 'cell-2', tabId: 2, metadata: { pane: 'right' } },
+            ],
+            sizes: [0.5, 0.5],
+          },
+        },
+      ],
+      activeSlotId: 'slot-split',
+      focusedCellId: 'cell-1',
+    },
+    activeTabId: 1,
+    ...overrides,
+  } as NativeBrowserShellTabsSourceSnapshot
+}
+
+function handle(id: number): WebContentsHandle {
+  return { id, isDestroyed: false } as unknown as WebContentsHandle
+}
+
+function createBinding(
+  sourceSnapshot: NativeBrowserShellTabsSourceSnapshot,
+  options: {
+    commit?: RendererTabTearOutRuntimeBinding['browserShell']['commitTabTearOut']
+  } = {},
+) {
+  let handles = sourceSnapshot.tabs.map((entry) => handle(entry.tabId))
+  let workspace: WorkspaceSnapshot = {
+    workspaceRevision: sourceSnapshot.workspaceRevision,
+    nativeRevision: sourceSnapshot.nativeRevision,
+    nativeLayoutRevision: sourceSnapshot.nativeLayoutRevision,
+    orderedTabIds: sourceSnapshot.tabs.map((entry) => entry.tabId),
+    displayTabIds: sourceSnapshot.tabs.map((entry) => entry.tabId),
+    statesById: new Map(),
+    activeTabId: sourceSnapshot.activeTabId,
+    groups: [...sourceSnapshot.tabGroups],
+    sections: [],
+    splits: sourceSnapshot.splitLayout,
+    cause: null,
+  }
+  const hostCalls: unknown[][] = []
+  const projections: RendererTabTearOutProjection[] = []
+  const scheduled: Array<() => void> = []
+  const binding: RendererTabTearOutRuntimeBinding = {
+    source: { getSnapshot: () => sourceSnapshot },
+    tabManager: {
+      adopt: (target) => {
+        if (!handles.some((candidate) => candidate.id === target.id)) handles.push(target)
+      },
+      list: () => handles,
+      move: (target, index) => {
+        handles = handles.filter((candidate) => candidate.id !== target.id)
+        handles.splice(Math.max(0, Math.min(handles.length, index)), 0, target)
+      },
+      removeWithoutDestroy: (target) => {
+        if (!handles.some((candidate) => candidate.id === target.id)) return null
+        handles = handles.filter((candidate) => candidate.id !== target.id)
+        return target
+      },
+    },
+    workspaceModel: {
+      foldWorkspaceChange: (containers, cause) => {
+        workspace = {
+          ...workspace,
+          ...containers,
+          workspaceRevision: workspace.workspaceRevision + 1,
+          cause,
+        }
+      },
+      getLatest: () => workspace,
+    },
+    browserShell: {
+      beginTabTearOutLift: async (request) => { hostCalls.push(['lift', request]) },
+      beginTabTearOutPreview: async (request) => {
+        hostCalls.push(['begin', request])
+        return { previewSessionId: 'preview-1', windowId: 1 }
+      },
+      cancelTabTearOutPreview: async (request) => { hostCalls.push(['cancel', request]) },
+      commitTabTearOut: options.commit ?? (async (request) => {
+        hostCalls.push(['commit', request])
+      }),
+      discardTabTearOutPrime: async () => { hostCalls.push(['discard-prime']) },
+      primeTabTearOutPreview: async (request) => { hostCalls.push(['prime', request]) },
+      returnTabTearOutToDockedReplica: async (request) => { hostCalls.push(['return', request]) },
+      updateTabTearOutPreview: async (request) => { hostCalls.push(['update', request]) },
+    },
+    getAccentColor: () => '#123456',
+    presentSourceProjection: (projection) => projections.push(projection),
+    scheduleInFlightClear: (callback) => scheduled.push(callback),
+  }
+  return {
+    binding,
+    handles: () => handles,
+    hostCalls,
+    projections,
+    runScheduled: () => scheduled.splice(0).forEach((callback) => callback()),
+    workspace: () => workspace,
+  }
+}
+
+test('preview snapshots come from the latest source and preserve split-slot activity', async () => {
+  const sourceSnapshot = snapshot({
+    tabs: [tab(1, { active: false, title: 'Visible title' }), tab(2, { active: false })],
+  })
+  const harness = createBinding(sourceSnapshot)
+  const service = new RendererTabTearOutService()
+  service.bind({}, harness.binding)
+
+  assert.deepEqual(await service.beginTabTearOutPreview(
+    1,
+    { x: 12, y: 18 },
+    { x: 1, y: 2, width: 180, height: 32 },
+    { orientation: 'vertical' },
+  ), { previewSessionId: 'preview-1', windowId: 1 })
+
+  assert.deepEqual(harness.hostCalls, [[
+    'begin',
+    {
+      accentColor: '#123456',
+      alphaOverride: undefined,
+      debugRunId: undefined,
+      nativeDragOperationId: undefined,
+      initialPhase: undefined,
+      orientation: 'vertical',
+      pointer: { x: 12, y: 18 },
+      tab: {
+        active: true,
+        favicons: [],
+        tabId: 1,
+        title: 'Visible title',
+        url: 'https://example.com/1',
+        webContentsId: 1,
+      },
+      tabRect: { x: 1, y: 2, width: 180, height: 32 },
+      tabSnapshotDataUrl: undefined,
+    },
+  ]])
+})
+
+test('tab commit detaches a complete split block and guards it from reconciliation', async () => {
+  const harness = createBinding(snapshot())
+  const service = new RendererTabTearOutService()
+  service.bind({}, harness.binding)
+
+  await service.commitTabTearOut('preview-split', 2)
+
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [])
+  assert.deepEqual([...service.getInFlightTabIds()], [1, 2])
+  assert.equal(service.isSourceClosePending(), true)
+  assert.equal(harness.projections.length, 1)
+  assert.equal(harness.projections[0]?.activeTabId, null)
+  assert.deepEqual(harness.workspace().splits.slots, [])
+  const request = harness.hostCalls[0]?.[1] as CommitTearOutPreviewRequest
+  assert.equal(harness.hostCalls[0]?.[0], 'commit')
+  assert.deepEqual(request.tabs?.map((entry) => entry.tabId), [1, 2])
+  assert.equal(request.tab?.tabId, 2)
+  assert.equal(request.sourceRevision, 10)
+  assert.deepEqual(request.layout, {
+    slots: [{
+      id: 'slot-split',
+      metadata: { slot: 'preserved' },
+      root: {
+        kind: 'split',
+        id: 'split-1',
+        axis: 'horizontal',
+        metadata: { split: 'preserved' },
+        children: [
+          { kind: 'leaf', id: 'cell-1', tabId: 1, metadata: { pane: 'left' } },
+          { kind: 'leaf', id: 'cell-2', tabId: 2, metadata: { pane: 'right' } },
+        ],
+        sizes: [0.5, 0.5],
+      },
+    }],
+    activeSlotId: 'slot-split',
+    focusedCellId: 'cell-1',
+  })
+
+  harness.runScheduled()
+  assert.deepEqual([...service.getInFlightTabIds()], [])
+})
+
+test('failed tab commit restores handles, groups, split geometry, and active presentation', async () => {
+  const original = snapshot({
+    tabGroups: [{
+      id: 'group-1',
+      name: 'Group',
+      collapsed: false,
+      pinned: false,
+      tabIds: [1, 2],
+    }],
+  })
+  const harness = createBinding(original, {
+    commit: async () => {
+      throw new Error('commit failed')
+    },
+  })
+  const service = new RendererTabTearOutService()
+  service.bind({}, harness.binding)
+
+  await assert.rejects(service.commitTabTearOut('preview-fail', 1), /commit failed/)
+
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2])
+  assert.deepEqual([...service.getInFlightTabIds()], [])
+  assert.equal(service.isSourceClosePending(), false)
+  assert.equal(harness.projections.at(-1)?.reason, 'tearout-source-rollback')
+  assert.deepEqual(harness.workspace().groups, original.tabGroups)
+  assert.deepEqual(harness.workspace().splits, original.splitLayout)
+  assert.equal(harness.projections.at(-1)?.activeTabId, 1)
+})
+
+test('group commit waits for main acceptance before detaching source handles', async () => {
+  let resolveCommit!: () => void
+  const commitPromise = new Promise<void>((resolve) => {
+    resolveCommit = resolve
+  })
+  const sourceSnapshot = snapshot({
+    activeTabId: 1,
+    splitLayout: {
+      slots: [
+        { id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } },
+        { id: 'slot-2', root: { kind: 'leaf', id: 'cell-2', tabId: 2 } },
+        { id: 'slot-3', root: { kind: 'leaf', id: 'cell-3', tabId: 3 } },
+      ],
+      activeSlotId: 'slot-1',
+      focusedCellId: 'cell-1',
+    },
+    tabs: [tab(1), tab(2, { active: false }), tab(3, { active: false })],
+    tabGroups: [{
+      id: 'group-1',
+      name: 'Group',
+      collapsed: false,
+      pinned: false,
+      tabIds: [1, 2],
+    }],
+  })
+  const harness = createBinding(sourceSnapshot, { commit: async () => commitPromise })
+  const service = new RendererTabTearOutService()
+  service.bind({}, harness.binding)
+
+  const resultPromise = service.commitTabGroupTearOut('preview-group', 'group-1')
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2, 3])
+  resolveCommit()
+  await resultPromise
+
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [3])
+  assert.deepEqual([...service.getInFlightTabIds()], [1, 2])
+  assert.equal(service.isSourceClosePending(), false)
+  assert.deepEqual(harness.workspace().groups, [])
+  assert.deepEqual(
+    harness.workspace().splits.slots.map((entry) => entry.id),
+    ['slot-3'],
+  )
+  assert.equal(harness.projections.at(-1)?.activeTabId, 3)
+})
+
+test('release disables preview commands and clears source reconcile guards', async () => {
+  const harness = createBinding(snapshot())
+  const service = new RendererTabTearOutService()
+  const owner = {}
+  service.bind(owner, harness.binding)
+  await service.commitTabTearOut('preview-release', 1)
+  assert.equal(service.getInFlightTabIds().size, 2)
+
+  assert.equal(service.release(owner), true)
+  assert.equal(service.getInFlightTabIds().size, 0)
+  assert.equal(service.isSourceClosePending(), false)
+  assert.equal(await service.beginTabTearOutPreview(
+    1,
+    { x: 0, y: 0 },
+    { x: 0, y: 0, width: 10, height: 10 },
+  ), null)
+})

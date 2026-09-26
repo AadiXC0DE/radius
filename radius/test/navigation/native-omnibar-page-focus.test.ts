@@ -21,23 +21,53 @@ test('native omnibar page focus lease ignores stale prompt cleanup', () => {
   assert.equal(lease.update({ promptId: 'second', active: false }), false)
 })
 
-test('address bar publishes the focus lease and both chat surfaces honor it', () => {
+test('window services publish the focus lease and both chat surfaces honor it', () => {
   const addressBar = source('src/renderer/features/navigation/components/address-bar.tsx')
-  const browserCellTopBar = source('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
-  const browserTopBar = source('src/renderer/features/shell/components/browser-top-bar.tsx')
+  const controller = source(
+    'src/renderer/features/navigation/services/renderer-omnibox-window-controller.ts',
+  )
+  const applicationController = source(
+    'src/renderer/features/native-shell/native-browser-shell-application-controller.ts',
+  )
+  const lifecycle = source(
+    'src/renderer/features/navigation/services/renderer-omnibox-session-lifecycle.ts',
+  )
+  const contentRuntime = source(
+    'src/renderer/features/tabs/runtime/renderer-tab-content-runtime-service.ts',
+  )
+  const activeContentViewCommands = source(
+    'src/renderer/features/tabs/runtime/renderer-active-contentview-command-service.ts',
+  )
+  const contentRuntimeHook = source(
+    'src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
   const frameContext = source('src/renderer/features/shell/contexts/browser-shell-frame-context.tsx')
   const newtab = source('src/renderer/internal-pages/newtab/NewTab.tsx')
   const chat = source('src/renderer/internal-pages/chat/main.tsx')
   const contract = source('src/shared/internal-pages/contracts/chat.ts')
   const nativeOverlay = source('native/macos-omnibar-overlay/src/omnibar_overlay_bridge.mm')
 
-  assert.match(addressBar, /notifyPageOfNativeOmnibarFocus\(webContents, promptId, true\)/)
-  assert.match(addressBar, /notifyPageOfNativeOmnibarFocus\(releasedOwner\.webContents, promptId, false\)/)
-  assert.match(addressBar, /suspendPageForNativeOmnibar\(\)/)
-  assert.match(addressBar, /element\.blur\(\)/)
-  assert.match(addressBar, /currentElement\.focusGuest\?\.\(\)/)
-  assert.match(browserCellTopBar, /getContentViewElement=\{frame\.getContentViewElement\}/)
-  assert.match(browserTopBar, /getContentViewElement=\{getContentViewElement\}/)
+  assert.doesNotMatch(addressBar, /notifyPageOfNativeOmnibarFocus/)
+  assert.doesNotMatch(addressBar, /getContentViewElement:/)
+  assert.doesNotMatch(addressBar, /nativeOmniboxActivation|native-application-owned/)
+  assert.match(addressBar, /nativeOmniboxWindowController\.update\(nativeOmniboxSurfaceOwner/)
+  assert.match(applicationController, /this\.environment\.omnibox\.update\(this\.omniboxSurfaceOwner/)
+  assert.match(controller, /notifyPageFocusChanged: \(webContents, promptId, active\)/)
+  assert.match(controller, /getOmniboxContentViewElement\(tabId\)/)
+  assert.match(controller, /onPageFocusSuspended:/)
+  assert.match(controller, /onPageFocusRestored:/)
+  assert.match(lifecycle, /suspendedContentView\?\.blur\(\)/)
+  assert.match(lifecycle, /currentElement\.focusGuest\?\.\(\)/)
+  assert.match(contentRuntime, /getOmniboxContentViewElement/)
+  assert.match(contentRuntimeHook, /rendererContentViewRegistryService\.forOwner\(tabContentRuntimeOwner\)/)
+  assert.match(contentRuntimeHook, /activeContentViewCommands: \{\s*buildHandlers: buildNewtabCommands,/)
+  assert.doesNotMatch(contentRuntimeHook, /activeContentViewCommandCleanupRef/)
+  assert.doesNotMatch(contentRuntimeHook, /bindNewtabCommandListeners/)
+  assert.match(activeContentViewCommands, /subscribeActiveChange/)
+  assert.match(activeContentViewCommands, /boundWebContentsId === activeTabId/)
+  assert.match(activeContentViewCommands, /bindActiveContentViewCommandListeners/)
+  assert.match(contentRuntimeHook, /omnibox: \{\s*navigate: loadAddress,/)
+  assert.match(contentRuntime, /this\.contentViews\.getActive\(\)/)
   assert.match(frameContext, /getContentViewElement: \(\) => ContentViewElement \| null/)
   assert.match(newtab, /omnibarFocusLeaseRef\.current\.isActive\(\)/)
   assert.match(newtab, /pendingInputFocusRef\.current = true/)

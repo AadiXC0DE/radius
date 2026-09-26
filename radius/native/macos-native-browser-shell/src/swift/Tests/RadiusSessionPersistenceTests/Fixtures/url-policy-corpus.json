@@ -1,0 +1,3073 @@
+{
+  "scope": "Pure current Radius URL/metadata helper behavior on synthetic strings; no browser runtime/profile IO",
+  "sources": {
+    "radius/src/shared/internal-pages/urls.ts": "b095c2c2425e6a09dc917a39828e4a62a288cc8b142a84f60726c621fad21d29",
+    "radius/src/shared/chat/chat-url.ts": "0d19e5de4fa3ae131f185410330170976ec5f140834cbf31329e734ca214bb3d",
+    "radius/src/shared/radius-core-surfaces/urls.ts": "fc62d61a28106e2f5c828ee729df0dfbae1e4baa1506dbe99be17ed100bb9e93",
+    "radius/src/shared/radius-core-surfaces/surface-metadata.ts": "47e9f3a962ab98d409d3b3fa47a447c156acf3c780cce674c1da6900b98f0fe5",
+    "radius/src/shared/radius-core-surfaces/manifest.ts": "401fe6f8cce258b7188101ea23644d3299c2152e4be553e5be3bdf028a2cde2d",
+    "radius/src/shared/radius-core-surfaces/surfaces.json": "3b384ee6e2965956d4b5019d93bdd20855d4b7a3e43d37368b4fea4f5218a459"
+  },
+  "cases": [
+    {
+      "input": "radius://chat",
+      "portable": "radius://chat/",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://chat?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": true,
+      "conversationID": "conversation",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://chat?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": true,
+      "conversationID": "first",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://chat/",
+      "portable": "radius://chat/",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://chat/?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": true,
+      "conversationID": "conversation",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": true,
+      "conversationID": "first",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://chat/nested",
+      "portable": "radius://chat/nested",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://chat/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/nested?id=conversation&x=one+two#frag",
+      "isChat": true,
+      "conversationID": "conversation",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://chat/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": true,
+      "conversationID": "first",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://chat/index.html",
+      "portable": "radius://chat/index.html",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://chat/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/index.html?id=conversation&x=one+two#frag",
+      "isChat": true,
+      "conversationID": "conversation",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://chat/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": true,
+      "conversationID": "first",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://newtab",
+      "portable": "radius://newtab/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://newtab?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://newtab?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://newtab/",
+      "portable": "radius://newtab/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://newtab/?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://newtab/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://newtab/nested",
+      "portable": "radius://newtab/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "radius://newtab/"
+      }
+    },
+    {
+      "input": "radius://newtab/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "radius://newtab/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://newtab/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "radius://newtab/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://newtab/index.html",
+      "portable": "radius://newtab/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "radius://newtab/"
+      }
+    },
+    {
+      "input": "radius://newtab/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "radius://newtab/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://newtab/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "radius://newtab/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://new-tab-page",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://new-tab-page?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://new-tab-page?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://new-tab-page/",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "radius://new-tab-page/?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://new-tab-page/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://new-tab-page/nested",
+      "portable": "radius://new-tab-page/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://new-tab-page/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://new-tab-page/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://new-tab-page/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://new-tab-page/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://new-tab-page/index.html",
+      "portable": "radius://new-tab-page/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://new-tab-page/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://new-tab-page/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://new-tab-page/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://new-tab-page/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://terminal",
+      "portable": "radius://terminal/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/"
+      }
+    },
+    {
+      "input": "radius://terminal?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://terminal?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://terminal/",
+      "portable": "radius://terminal/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/"
+      }
+    },
+    {
+      "input": "radius://terminal/?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://terminal/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://terminal/nested",
+      "portable": "radius://terminal/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/"
+      }
+    },
+    {
+      "input": "radius://terminal/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://terminal/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://terminal/index.html",
+      "portable": "radius://terminal/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/"
+      }
+    },
+    {
+      "input": "radius://terminal/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://terminal/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "radius://terminal/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://diffs",
+      "portable": "radius://diffs/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/"
+      }
+    },
+    {
+      "input": "radius://diffs?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://diffs?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://diffs/",
+      "portable": "radius://diffs/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/"
+      }
+    },
+    {
+      "input": "radius://diffs/?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://diffs/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://diffs/nested",
+      "portable": "radius://diffs/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/"
+      }
+    },
+    {
+      "input": "radius://diffs/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://diffs/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://diffs/index.html",
+      "portable": "radius://diffs/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/"
+      }
+    },
+    {
+      "input": "radius://diffs/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://diffs/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "radius://diffs/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://files",
+      "portable": "radius://files/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html"
+      }
+    },
+    {
+      "input": "radius://files?id=conversation&x=one+two#frag",
+      "portable": "radius://files/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://files?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://files/",
+      "portable": "radius://files/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html"
+      }
+    },
+    {
+      "input": "radius://files/?id=conversation&x=one+two#frag",
+      "portable": "radius://files/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://files/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://files/nested",
+      "portable": "radius://files/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html"
+      }
+    },
+    {
+      "input": "radius://files/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://files/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://files/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://files/index.html",
+      "portable": "radius://files/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html"
+      }
+    },
+    {
+      "input": "radius://files/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://files/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://files/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://project-settings",
+      "portable": "radius://project-settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html"
+      }
+    },
+    {
+      "input": "radius://project-settings?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://project-settings?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://project-settings/",
+      "portable": "radius://project-settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html"
+      }
+    },
+    {
+      "input": "radius://project-settings/?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://project-settings/nested",
+      "portable": "radius://project-settings/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html"
+      }
+    },
+    {
+      "input": "radius://project-settings/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://project-settings/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://project-settings/index.html",
+      "portable": "radius://project-settings/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html"
+      }
+    },
+    {
+      "input": "radius://project-settings/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "radius://project-settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "radius://downloads",
+      "portable": "chrome://downloads",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads?id=conversation&x=one+two#frag",
+      "portable": "chrome://downloads?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome://downloads?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/",
+      "portable": "chrome://downloads",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/?id=conversation&x=one+two#frag",
+      "portable": "chrome://downloads?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome://downloads?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/nested",
+      "portable": "radius://downloads/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://downloads/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://downloads/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/index.html",
+      "portable": "chrome://downloads",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome://downloads?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://downloads/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome://downloads?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings",
+      "portable": "radius://settings",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings?id=conversation&x=one+two#frag",
+      "portable": "radius://settings?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/",
+      "portable": "radius://settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/?id=conversation&x=one+two#frag",
+      "portable": "radius://settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/nested",
+      "portable": "radius://settings/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://settings/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/index.html",
+      "portable": "radius://settings/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://settings/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat",
+      "portable": "radius://chat",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat?id=conversation&x=one+two#frag",
+      "portable": "radius://chat?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/nested",
+      "portable": "radius://chat/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/index.html",
+      "portable": "radius://chat/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://chat/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://newtab",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "chrome://newtab?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome://newtab?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome://newtab/",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "chrome://newtab/?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome://newtab/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome://newtab/nested",
+      "portable": "radius://newtab/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://newtab/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://newtab/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://newtab/index.html",
+      "portable": "radius://newtab/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://newtab/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://newtab/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://new-tab-page",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "chrome://new-tab-page?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome://new-tab-page?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome://new-tab-page/",
+      "portable": "radius://chat/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/"
+      }
+    },
+    {
+      "input": "chrome://new-tab-page/?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome://new-tab-page/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome://new-tab-page/nested",
+      "portable": "radius://new-tab-page/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://new-tab-page/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://new-tab-page/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://new-tab-page/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://new-tab-page/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://new-tab-page/index.html",
+      "portable": "radius://new-tab-page/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://new-tab-page/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://new-tab-page/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://new-tab-page/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://new-tab-page/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal",
+      "portable": "radius://terminal",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/",
+      "portable": "radius://terminal/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/nested",
+      "portable": "radius://terminal/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/index.html",
+      "portable": "radius://terminal/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://terminal/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs",
+      "portable": "radius://diffs",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/",
+      "portable": "radius://diffs/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/nested",
+      "portable": "radius://diffs/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/index.html",
+      "portable": "radius://diffs/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://diffs/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files",
+      "portable": "radius://files",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files?id=conversation&x=one+two#frag",
+      "portable": "radius://files?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/",
+      "portable": "radius://files/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/?id=conversation&x=one+two#frag",
+      "portable": "radius://files/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/nested",
+      "portable": "radius://files/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://files/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/index.html",
+      "portable": "radius://files/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://files/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://files/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings",
+      "portable": "radius://project-settings",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/",
+      "portable": "radius://project-settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/nested",
+      "portable": "radius://project-settings/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/index.html",
+      "portable": "radius://project-settings/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://project-settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads",
+      "portable": "chrome://downloads",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads?id=conversation&x=one+two#frag",
+      "portable": "chrome://downloads?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome://downloads?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/",
+      "portable": "chrome://downloads",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/?id=conversation&x=one+two#frag",
+      "portable": "chrome://downloads?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome://downloads?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/nested",
+      "portable": "radius://downloads/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://downloads/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://downloads/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/index.html",
+      "portable": "radius://downloads/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://downloads/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://downloads/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://downloads/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings",
+      "portable": "radius://settings",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings?id=conversation&x=one+two#frag",
+      "portable": "radius://settings?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/",
+      "portable": "radius://settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/?id=conversation&x=one+two#frag",
+      "portable": "radius://settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/nested",
+      "portable": "radius://settings/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/nested?id=conversation&x=one+two#frag",
+      "portable": "radius://settings/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/index.html",
+      "portable": "radius://settings/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://settings/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome://settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html",
+      "portable": "radius://chat/",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": true,
+      "conversationID": "conversation",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": true,
+      "conversationID": "first",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/",
+      "portable": "radius://chat/",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/?id=conversation&x=one+two#frag",
+      "portable": "radius://chat/?id=conversation&x=one+two#frag",
+      "isChat": true,
+      "conversationID": "conversation",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://chat/?id=first&id=second&x=%E2%9C%93",
+      "isChat": true,
+      "conversationID": "first",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html",
+      "portable": "radius://newtab/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/",
+      "portable": "radius://newtab/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/?id=conversation&x=one+two#frag",
+      "portable": "radius://newtab/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://newtab/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "newtab",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/new-tab-page/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html",
+      "portable": "radius://terminal/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/",
+      "portable": "radius://terminal/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/?id=conversation&x=one+two#frag",
+      "portable": "radius://terminal/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://terminal/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "terminal",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html",
+      "portable": "radius://diffs/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/",
+      "portable": "radius://diffs/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/?id=conversation&x=one+two#frag",
+      "portable": "radius://diffs/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://diffs/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "diffs",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html",
+      "portable": "radius://files/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://files/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/",
+      "portable": "radius://files/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/?id=conversation&x=one+two#frag",
+      "portable": "radius://files/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://files/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html",
+      "portable": "radius://project-settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/",
+      "portable": "radius://project-settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/?id=conversation&x=one+two#frag",
+      "portable": "radius://project-settings/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/?id=conversation&x=one+two#frag"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "radius://project-settings/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "project-settings",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/?id=first&id=second&x=%E2%9C%93"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/project-settings/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/downloads/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/nested",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/nested",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/nested?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/nested?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/nested?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/index.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/index.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/index.html?id=conversation&x=one+two#frag",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/index.html?id=conversation&x=one+two#frag",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/settings/index.html/index.html?id=first&id=second&x=%E2%9C%93",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "https://example.test/a?x=1#hash",
+      "portable": "https://example.test/a?x=1#hash",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "about:blank",
+      "portable": "about:blank",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "not a URL",
+      "portable": "not a URL",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "  radius://chat/?id=space+name  ",
+      "portable": "radius://chat/?id=space+name",
+      "isChat": true,
+      "conversationID": "space name",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=space+name"
+      }
+    },
+    {
+      "input": "radius://chat/?id=%FF",
+      "portable": "radius://chat/?id=%FF",
+      "isChat": true,
+      "conversationID": "�",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=%EF%BF%BD"
+      }
+    },
+    {
+      "input": "RADIUS://chat/?id=upper",
+      "portable": "radius://chat/?id=upper",
+      "isChat": true,
+      "conversationID": "upper",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=upper"
+      }
+    },
+    {
+      "input": "CHROME://settings/",
+      "portable": "radius://settings/",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "radius://chat/?id=%2Bplus",
+      "portable": "radius://chat/?id=%2Bplus",
+      "isChat": true,
+      "conversationID": "+plus",
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id=%2Bplus"
+      }
+    },
+    {
+      "input": "radius://chat/?id=",
+      "portable": "radius://chat/?id=",
+      "isChat": true,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "chat",
+        "url": "radius://chat/?id="
+      }
+    },
+    {
+      "input": "file:///synthetic/a%20b.swift:12:4",
+      "portable": "file:///synthetic/a%20b.swift:12:4",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Fsynthetic%2Fa+b.swift&line=12&column=4"
+      }
+    },
+    {
+      "input": "file:///synthetic/a%3A12?line=2&column=3",
+      "portable": "file:///synthetic/a%3A12?line=2&column=3",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Fsynthetic%2Fa%3A12&line=2&column=3"
+      }
+    },
+    {
+      "input": "/synthetic/file%20with%20spaces:12",
+      "portable": "/synthetic/file%20with%20spaces:12",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Fsynthetic%2Ffile+with+spaces&line=12"
+      }
+    },
+    {
+      "input": "file:///synthetic/source.swift?line=0x10",
+      "portable": "file:///synthetic/source.swift?line=0x10",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Fsynthetic%2Fsource.swift&line=16"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/synthetic/source.swift:7",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/synthetic/source.swift:7",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": {
+        "schemaVersion": 1,
+        "extensionId": "ipfpagldkkhnhogkiickbhfhealnoimd",
+        "surfaceName": "files",
+        "url": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Fsynthetic%2Fsource.swift&line=7"
+      }
+    },
+    {
+      "input": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/not-a-surface.html",
+      "portable": "chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/not-a-surface.html",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    },
+    {
+      "input": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pages/chat/index.html?id=foreign",
+      "portable": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pages/chat/index.html?id=foreign",
+      "isChat": false,
+      "conversationID": null,
+      "coreSurface": null
+    }
+  ]
+}

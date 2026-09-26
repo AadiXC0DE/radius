@@ -13,7 +13,7 @@ import { browserShellRadiusTurnStore } from '../host/browser-shell-radius-turn-s
 import { scheduleCoalesced } from '../lib/coalesced-schedule'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
-import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
+import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-provider-data'
 import {
   resolveBrowserShellRuntimeSelection,
   runtimeSelectionForProviderExecution,

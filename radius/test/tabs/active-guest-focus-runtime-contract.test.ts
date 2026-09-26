@@ -23,8 +23,12 @@ test('active page navigation and tab switches schedule native guest focus', () =
   assert.match(contentviewRuntimeSource, /currentContentView !== activeContentView/)
   assert.match(contentviewRuntimeSource, /focusNativeContentView\(activeContentView\)/)
   assert.match(contentviewRuntimeSource, /fanOutInternalPageMessage\([\s\S]*?'newtab:focus-input'/)
+  assert.match(contentviewRuntimeSource, /subscribeBrowserFocusIntent\(\(intent, previous\)[\s\S]*publishBrowserFocusIntent\(handle, intent\)/)
   assert.match(contentviewRuntimeSource, /targetLeaf\?\.tabId !== request\.targetTabId/)
-  assert.match(contentviewRuntimeSource, /request\.targetCellId === undefined[\s\S]*tabSlotsRef\.current\.focusedCellId/)
+  assert.match(contentviewRuntimeSource, /request\.targetCellId === undefined\s*\? activeGuestFocusCellId\(tabSlotsRef\.current, request\.targetTabId \?\? activeTabIdNow\)/)
+  assert.match(contentviewRuntimeSource, /reason: 'active-tab-close'/)
+  assert.match(contentviewRuntimeSource, /subscribePageFocusRestore/)
+  assert.match(contentviewRuntimeSource, /if \(observedUrlChanged \|\| loadFinished\)/)
   assert.doesNotMatch(contentviewRuntimeSource, /ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS/)
   assert.doesNotMatch(contentviewRuntimeSource, /activeGuestFocusTimerIdsRef/)
 

@@ -70,17 +70,20 @@ test('one store, one drain loop, for every conversation and surface', async () =
 })
 
 test('backgrounded chat-page tabs keep a live command bridge with own-tab resolution', async () => {
-  const [installerSource, bridgeSource] = await Promise.all([
-    readFile(join(repoRoot, 'radius/src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'), 'utf8'),
+  const [adapterSource, registrySource, bridgeSource] = await Promise.all([
+    readFile(join(repoRoot, 'radius/src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime-service.ts'), 'utf8'),
+    readFile(join(repoRoot, 'radius/src/renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service.ts'), 'utf8'),
     readFile(join(repoRoot, 'radius/src/renderer/features/tabs/hooks/chat-command-bridge.ts'), 'utf8'),
   ])
 
   // Queue commands ride chat:command. The bridge used to exist only for the
   // ACTIVE tab's webContents, so every command a backgrounded chat page posted
   // was silently dropped. Bridges must exist for every chat-hosting tab.
-  assert.match(installerSource, /isChatPageUrl\(wcUrl\) && !isChatPageUrl\(tab\.url\)/)
-  assert.match(installerSource, /installChatCommandBridge\(wc, getTabForBridge/)
-  assert.doesNotMatch(installerSource, /\}, \[webContentsId\]\)/)
+  assert.match(registrySource, /!isChatPageUrl\(webContentsUrl\) && !isChatPageUrl\(tab\.url\)/)
+  assert.match(registrySource, /this\.runtime\.install\(/)
+  assert.match(registrySource, /auxiliarySurface[\s\S]*surfaceBinding: input\.auxiliarySurface\.binding/)
+  assert.match(adapterSource, /this\.dependencies\.bridge\.update/)
+  assert.doesNotMatch(adapterSource, /new Map<number/)
 
   // Each bridge resolves ITS OWN tab, never the window's active tab.
   assert.match(bridgeSource, /getTab: \(\) => BrowserTab \| null/)
@@ -100,7 +103,7 @@ test('host composers enqueue with interactive extras and render chips from the s
 
   // Interactive extras run at enqueue time; the drain itself is store-owned
   // and headless, so the composer must NOT run its own drain loop.
-  assert.match(surfaceSource, /markConversationMessageActivity\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
+  assert.match(surfaceSource, /hostActions\.beginConversationTurn\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
   assert.match(surfaceSource, /quoteAttachments: \[\.\.\.quoteAttachments\]/)
   assert.match(surfaceSource, /onRestoreQuoteAttachments\(queuedMessage\.quoteAttachments\)/)
   assert.doesNotMatch(surfaceSource, /browserShellQueuedMessagesStore\.beginDrain/)

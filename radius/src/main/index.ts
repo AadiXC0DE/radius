@@ -18,7 +18,8 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { electronClipboard } from '@main/lib/electron-clipboard'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
   registerFilePreviewProtocolForProfile,
@@ -671,6 +672,7 @@ import {
 import {
   PAGE_POPUP_COMPLETED_EVENT,
   PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS,
+  PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
   PAGE_POPUP_OPEN_WINDOW_CHANNEL,
   isPagePopupCompletionUrl,
   pagePopupCompletionTargetForUrl,
@@ -1002,7 +1004,13 @@ import { registerSecurityInterstitialHandlers } from '@main/features/security/se
 import { installTextContextMenu } from '@main/lib/text-context-menu'
 import { registerSiteMenuHandlers } from '@main/features/site-menu/site-menu'
 import { registerSidebarOverlayHandlers } from '@main/features/sidebar/sidebar-overlay'
-import { registerNativeBrowserShellHandlers } from '@main/features/native-shell/native-browser-shell'
+import {
+  getNativeBrowserShellIdForWebContents,
+  openNativeBrowserShellTabSearch,
+  registerNativeBrowserShellHandlers,
+  requestNativeBrowserShellSidebarToggle,
+  requestNativeBrowserShellSplitMenu,
+} from '@main/features/native-shell/native-browser-shell'
 import { registerSplitWithTabHandlers } from '@main/features/tabs/split-with-tab'
 import { registerTabHoverCardHandlers } from '@main/features/tabs/tab-hover-card'
 import { registerTabContextMenuHandlers } from '@main/features/tabs/tab-context-menu'
@@ -1038,6 +1046,7 @@ import {
 } from '@main/windows/agent-window-mode'
 import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell-window-open-policy'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
+import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import {
   applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
@@ -1063,6 +1072,7 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
+import { isFocusModeTabsOverlayEnabled } from '@main/features/settings/feature-gates'
 import {
   initializeAppearanceController,
   onAppearanceSnapshotChanged,
@@ -1089,6 +1099,7 @@ import {
 import {
   NATIVE_ACTIVE_TAB_CLOSE_COMMITTED_EVENT,
   NATIVE_ACTIVE_TAB_CLOSE_FAST_CHANNEL,
+  nativeActiveTabForClose,
   type NativeActiveTabCloseCommittedPayload,
   type NativeActiveTabCloseFastRequest,
   type NativeActiveTabCloseFastResult,
@@ -1346,7 +1357,7 @@ function nativeCloseShortcutRecentlyClosedRequest(
 /**
  * Commit the common Cmd+W case entirely in main/native code. Renderer-owned
  * policy cases deliberately return false so the existing compatibility path
- * still handles terminal focus, pinned tabs, groups, last-tab replacement,
+ * still handles terminal focus, pinned tabs, groups, last-tab window policy,
  * and beforeunload UI.
  */
 function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
@@ -1363,14 +1374,15 @@ function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
   if (orderedTabs.length <= 1) return fallback('last-tab', { tabCount: orderedTabs.length })
   // This fork's BrowserWindow snapshot currently exposes the authoritative
   // TabStripModel active row as `focused`; `active` remains the holder
-  // highlight mirror for Chrome-extension compatibility. Prefer native model
+  // highlight mirror for Chrome-extension compatibility. Require native model
   // selection so rapid closes cannot walk a stale highlighted projection.
-  const activeTab = orderedTabs.find((tab) => tab.focused === true)
-    ?? orderedTabs.find((tab) => tab.active === true)
-    ?? orderedTabs.find((tab) => tab.highlighted === true)
-  const activeTabId = nativeTabHandleId(activeTab)
+  const activeTab = nativeActiveTabForClose(orderedTabs)
+  const activeTabId = nativeTabHandleId(activeTab ?? undefined)
   if (!activeTab || !Number.isInteger(activeTabId) || activeTabId <= 0) {
-    return fallback('missing-native-active', {
+    // Consume this keypress: forwarding to renderer policy here could close
+    // its stale cached selection after the native model lost its active tab.
+    console.warn('[browser-shell] refused Cmd+W without a singular native active tab', {
+      windowId: window.id,
       tabs: orderedTabs.map((tab) => ({
         active: tab.active === true,
         focused: tab.focused === true,
@@ -1379,6 +1391,7 @@ function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
         webContentsHandleId: tab.webContentsHandleId ?? null,
       })),
     })
+    return true
   }
   // Pinned tabs use Radius's "select an unpinned neighbor" policy. Grouped and
   // surface-hosted tabs need renderer-owned group/surface bookkeeping.
@@ -3693,6 +3706,10 @@ function getWindowContext(window: BrowserWindow | null): PwaWindowContext {
   return pwaWindowContexts.get(window.id) ?? { mode: 'browser' }
 }
 
+function shouldPersistWindowTabSession(window: BrowserWindow): boolean {
+  return getWindowContext(window).mode !== 'page-popup'
+}
+
 function applyTrafficLightPositionForWindowContext(
   window: BrowserWindow,
   tabLayout: ReturnType<typeof getNativeSettingsPreferences>['tabLayout'],
@@ -4813,10 +4830,16 @@ async function openPrivateBrowsingWindow(
   }
 }
 
-function openPwaAppWindow(request: PwaOpenAppWindowRequest): PwaOpenAppWindowResponse {
+function openPwaAppWindow(
+  request: PwaOpenAppWindowRequest,
+  sourceWindow: BrowserWindow | null = null,
+): PwaOpenAppWindowResponse {
   const url = String(request?.url || '').trim()
   if (!url) return { opened: false }
-  const profileId = resolveProfileId(request.profileId)
+  const sourceProfileId = sourceWindow
+    ? profileWindowManager.getWindowProfileId(sourceWindow.id)
+    : null
+  const profileId = resolveProfileId(request.profileId ?? sourceProfileId ?? undefined)
   const window = createAndRegisterManagedWindow({
     profileId,
     beforeLoad: (createdWindow) => {
@@ -5132,6 +5155,9 @@ async function confirmInstallPwa(
   sourceWindow: BrowserWindow | null,
   request: PwaConfirmInstallRequest,
 ): Promise<PwaConfirmInstallResponse> {
+  if (process.env.BROWSER_SHELL_AUTO_CONFIRM_PWA_INSTALL === '1') {
+    return { install: true, openAfterInstall: false }
+  }
   const appName = String(request?.name || '').trim() || 'this app'
   const serviceWorkerDetail = (() => {
     if (!request?.serviceWorker) return 'Service worker status is unknown.'
@@ -5708,8 +5734,8 @@ function registerPwaHandlers(): void {
   ipcMain.handle(PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL, (event, request: PwaConfirmOpenAppWindowRequest) => {
     return confirmOpenPwaAppWindow(BrowserWindow.fromWebContents(event.sender), request)
   })
-  ipcMain.handle(PWA_OPEN_APP_WINDOW_CHANNEL, (_event, request: PwaOpenAppWindowRequest) => {
-    return openPwaAppWindow(request)
+  ipcMain.handle(PWA_OPEN_APP_WINDOW_CHANNEL, (event, request: PwaOpenAppWindowRequest) => {
+    return openPwaAppWindow(request, BrowserWindow.fromWebContents(event.sender))
   })
 }
 
@@ -5747,6 +5773,23 @@ function registerPagePopupHandlers(): void {
     PAGE_POPUP_OPEN_WINDOW_CHANNEL,
     (event, request: BrowserShellOpenPagePopupWindowRequest): BrowserShellOpenPagePopupWindowResponse => {
       return openPagePopupWindow(BrowserWindow.fromWebContents(event.sender), request)
+    },
+  )
+  ipcMain.handle(
+    PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
+    (event): BrowserShellOpenPagePopupWindowResponse => {
+      if (process.env.BSHELL_TEST_BRIDGE !== '1') {
+        return { opened: false, error: 'test-bridge-disabled' }
+      }
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      const profileId = sourceWindow && !sourceWindow.isDestroyed()
+        ? profileWindowManager.getWindowProfileId(sourceWindow.id)
+        : null
+      const window = createAndRegisterManagedWindow({
+        profileId: profileId ?? undefined,
+        show: true,
+      })
+      return { opened: true, windowId: window.id }
     },
   )
 }
@@ -5975,6 +6018,8 @@ app.whenReady().then(async () => {
   registerWindowControlHandlers()
   registerProfileIpc({
     openProfileWindow,
+    openPrivateWindow: () => openPrivateBrowsingWindow(),
+    openSettings: (options) => openSettingsWindow(options),
     decorateProfile: withProfileNewtabOverride,
     setProfileColor: (profileId, color) => profileRegistry.setProfileColor(profileId, color),
     onProfilesChanged: () => {
@@ -6004,7 +6049,10 @@ app.whenReady().then(async () => {
   registerTabSwitcherHandlers()
   registerTabSessionHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
-    { shouldPersistProfile: profileIdShouldPersistBrowserState },
+    {
+      shouldPersistProfile: profileIdShouldPersistBrowserState,
+      shouldPersistWindow: shouldPersistWindowTabSession,
+    },
   )
   registerRecentlyClosedTabHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
@@ -6081,9 +6129,9 @@ app.whenReady().then(async () => {
   // requiring a manual refresh.
   getReplayController().onStateChanged(() => refreshApplicationMenu())
   await applyReplayEnvAtStartup()
-  ipcMain.handle('browser-shell:clipboard:read-text', () => clipboard.readText())
-  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, (_event, text: string) => {
-    clipboard.writeText(String(text ?? ''))
+  ipcMain.handle('browser-shell:clipboard:read-text', () => electronClipboard.readText())
+  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, async (_event, text: string) => {
+    await electronClipboard.writeText(String(text ?? ''))
     return true
   })
   ipcMain.handle(
@@ -6507,9 +6555,13 @@ app.whenReady().then(async () => {
       'tabs.new': (options) => {
         const window = focusedBrowserShellWindowForShortcut(options)
         if (!window) return
-        // A focused terminal owns Cmd+T for both keyboard and menu sources:
-        // the renderer handler routes the shortcut into the terminal.
-        if (isBrowserTabShortcutTerminalFocused(window.id)) {
+        // AppKit windows open the command palette without creating a tab.
+        // Keep this before both the menu and warm-newtab fast paths; the
+        // renderer also preserves a focused terminal's local Cmd+T behavior.
+        if (
+          getNativeBrowserShellIdForWebContents(window.webContents) ||
+          isBrowserTabShortcutTerminalFocused(window.id)
+        ) {
           dispatchBrowserShortcut('tabs.new', {
             source: options.source,
             targetWindow: window,
@@ -6537,6 +6589,41 @@ app.whenReady().then(async () => {
             targetWindow: window,
           })
         }
+      },
+      'tabs.split': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window) return
+        if (requestNativeBrowserShellSplitMenu(window.webContents)) return
+        dispatchBrowserShortcut('tabs.split', {
+          source: options.source,
+          targetWindow: window,
+        })
+      },
+      'tabs.search': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window) return
+        const sender = window.webContents
+        if (getNativeBrowserShellIdForWebContents(sender)) {
+          openNativeBrowserShellTabSearch(sender, isFocusModeTabsOverlayEnabled())
+          return
+        }
+        dispatchBrowserShortcut('tabs.search', {
+          source: options.source,
+          targetWindow: window,
+        })
+      },
+      'sidebar.toggle': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window) return
+        const sender = window.webContents
+        if (getNativeBrowserShellIdForWebContents(sender)) {
+          requestNativeBrowserShellSidebarToggle(sender)
+          return
+        }
+        dispatchBrowserShortcut('sidebar.toggle', {
+          source: options.source,
+          targetWindow: window,
+        })
       },
       'app.open-settings': () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
@@ -6606,6 +6693,22 @@ app.on('window-all-closed', () => {
 })
 
 async function runAppQuitCleanup(): Promise<void> {
+  // Drain the existing native-session acknowledgement before any teardown can
+  // destroy the renderer or cancel its debounced final tab/layout save.
+  await flushBrowserSessionsBeforeQuit(BrowserWindow.getAllWindows(), {
+    eligible: (window) => {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) return false
+      const profileId = profileWindowManager.getWindowProfileId(window.id)
+      return Boolean(profileId && profileIdShouldPersistBrowserState(profileId))
+    },
+    flush: flushTabSessionForWindow,
+    failed: (window, error) => {
+      console.warn('[browser-shell] final native tab session flush failed', {
+        windowId: window.id,
+        error,
+      })
+    },
+  })
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),

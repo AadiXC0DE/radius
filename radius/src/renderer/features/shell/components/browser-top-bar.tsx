@@ -4,7 +4,6 @@ import AddressBar from '@renderer/features/navigation/components/address-bar'
 import BookmarksBar, { type BookmarkBarItem } from '@renderer/features/bookmarks/components/bookmarks-bar'
 import { ExtensionActionToolbar } from '@renderer/features/browser-extensions/components/extension-action-toolbar'
 import type { PendingPermissionPrompt } from '@renderer/features/permissions/use-permission-prompts'
-import type { PwaInstallAffordance } from '@renderer/features/pwa/use-pwa-install-affordance'
 import type { UseBookmarkStateResult } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import Tooltip from '@renderer/components/native-tooltip'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
@@ -70,14 +69,12 @@ interface BrowserTopBarProps {
   canGoForward: boolean
   onSubmit: (value: string) => void
   webContents?: WebContentsHandle | null
-  getContentViewElement?: () => ContentViewElement | null
   onReload: (options?: { bypassCache?: boolean }) => void
   goBack: () => void
   goForward: () => void
   onToggleDevTools: () => void
   pendingPermission?: PendingPermissionPrompt | null
   registerPermissionAnchor?: (rect: DOMRect | null) => void
-  pwaInstall?: PwaInstallAffordance
   onCopyLink: () => Promise<void> | void
   onShare: () => Promise<void> | void
   onClearCache: () => Promise<void> | void
@@ -95,7 +92,6 @@ interface BrowserTopBarProps {
   splitMenuExcludedTabIds?: readonly number[]
   extensionActionTab?: BrowserTab | null
   onPopoverPreviewTab?: (tabId: number | null) => void
-  onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
   onSplitWithNewTab?: () => Promise<void> | void
   onMoveSplitLeft?: (tabId?: number | null) => Promise<void> | void
@@ -147,14 +143,12 @@ export default function BrowserTopBar({
   canGoForward,
   onSubmit,
   webContents,
-  getContentViewElement,
   onReload,
   goBack,
   goForward,
   onToggleDevTools,
   pendingPermission = null,
   registerPermissionAnchor,
-  pwaInstall,
   onCopyLink,
   onShare,
   onClearCache,
@@ -172,7 +166,6 @@ export default function BrowserTopBar({
   splitMenuExcludedTabIds,
   extensionActionTab,
   onPopoverPreviewTab,
-  onSwitchToTab,
   onSplitWithTab,
   onSplitWithNewTab,
   onMoveSplitLeft,
@@ -307,6 +300,8 @@ export default function BrowserTopBar({
   return (
     <>
       <div
+        data-native-browser-top-bar=""
+        data-native-bookmarks-visible={showBookmarksBar ? 'true' : 'false'}
         className={`browser-top-bar ${
           isPagePopupChrome ? 'browser-top-bar--page-popup' : ''
         } relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
@@ -384,11 +379,8 @@ export default function BrowserTopBar({
               pageZoomIndicator={pageZoomIndicator}
               onSubmit={onSubmit}
               webContents={webContents}
-              getContentViewElement={getContentViewElement}
-              onReload={reloadAddressBar}
               pendingPermission={pendingPermission}
               registerPermissionAnchor={registerPermissionAnchor}
-              pwaInstall={pwaInstall}
               onCopyLink={onCopyLink}
               onShare={onShare}
               onClearCache={onClearCache}
@@ -405,7 +397,6 @@ export default function BrowserTopBar({
               splitMenuSourceTabId={splitMenuSourceTabId}
               splitMenuExcludedTabIds={splitMenuExcludedTabIds}
               onPopoverPreviewTab={onPopoverPreviewTab}
-              onSwitchToTab={onSwitchToTab}
               onSplitWithTab={onSplitWithTab}
               onSplitWithNewTab={onSplitWithNewTab}
               onMoveSplitLeft={onMoveSplitLeft}
@@ -415,7 +406,6 @@ export default function BrowserTopBar({
               onSeparateSplitTab={onSeparateSplitTab}
               chromeVariant={isPagePopupChrome ? 'page-popup' : 'browser'}
               alwaysShowSiteInfo={isPagePopupChrome}
-              showInstallAction={!isPagePopupChrome}
               showBookmarkAction={!isPagePopupChrome}
               showSplitAction={!isPagePopupChrome}
               shortcutsEnabled={shortcutsEnabled}
@@ -428,7 +418,11 @@ export default function BrowserTopBar({
             onContextMenu={showExtensionPinningMenu}
           >
             <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
-              <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
+              <ExtensionActionToolbar
+                key={extensionActionTab?.browserTabId ?? 'none'}
+                tab={extensionActionTab}
+                onOpenUrl={onSubmit}
+              />
             </BrowserFrameBenchmarkProfiler>
             {showTerminalToggleButton ? (
               <Tooltip

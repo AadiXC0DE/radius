@@ -69,11 +69,11 @@ test('normal windows configure the persistent restore partition without an initi
 })
 
 test('Radius projects project identity and tab extras through native WebContents metadata', () => {
-  const tabsContext = readRadiusSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const metadataSync = readRadiusSource('src/renderer/features/tabs/runtime/renderer-tab-metadata-sync-service.ts')
   const tabExtras = readRadiusSource('src/renderer/features/tabs/state/tab-extras-store.ts')
 
-  assert.match(tabsContext, /resolveBrowserShellTabExtrasSync/)
-  assert.match(tabsContext, /handle\.setMetadata\(nextMetadata\)/)
+  assert.match(metadataSync, /resolveBrowserShellTabExtrasSync/)
+  assert.match(metadataSync, /handle\.setMetadata\?\.\(metadata\)/)
   assert.match(tabExtras, /electronPersistentTab/)
   assert.match(tabExtras, /kind: 'project'/)
   assert.match(tabExtras, /kind: 'group'/)

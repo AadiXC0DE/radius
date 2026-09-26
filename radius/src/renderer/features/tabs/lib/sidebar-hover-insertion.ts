@@ -15,15 +15,6 @@ export type SidebarHoverInsertionState = {
   tab: TearOutTargetTabSnapshot
 }
 
-export function resolveSidebarEffectiveHoverInsertionState(input: {
-  hoverInsertionState: SidebarHoverInsertionState | null
-  localHoverInsertionState: SidebarHoverInsertionState | null
-  suppressHoverInsertion?: boolean
-}): SidebarHoverInsertionState | null {
-  if (input.suppressHoverInsertion) return null
-  return input.localHoverInsertionState ?? input.hoverInsertionState
-}
-
 export function getSidebarHoverPhantomSlotHeight(
   hoverInsertionState: SidebarHoverInsertionState | null,
 ): number {

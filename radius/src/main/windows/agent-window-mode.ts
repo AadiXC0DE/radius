@@ -12,6 +12,14 @@ export function windowActivationSuppressed(): boolean {
   return process.env.BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION === '1'
 }
 
+// View-free integration probes must never order a window onto the user's
+// desktop. This is separate from visible virtual-display verification and
+// requires both test flags; it cannot silently alter a normal launch.
+export function testWindowsMustRemainHidden(): boolean {
+  return process.env.BSHELL_TEST_BRIDGE === '1' &&
+    process.env.BROWSER_SHELL_KEEP_WINDOWS_HIDDEN === '1'
+}
+
 let warnedInvalidBounds = false
 
 // Parses BROWSER_SHELL_INITIAL_WINDOW_BOUNDS="x,y,w,h" (global CG
@@ -33,6 +41,7 @@ export function initialWindowBoundsOverride(): BrowserShellPersistedWindowBounds
 
 export function showWindowRespectingActivationMode(window: BrowserWindow): void {
   if (window.isDestroyed()) return
+  if (testWindowsMustRemainHidden()) return
   if (windowActivationSuppressed()) {
     window.showInactive()
   } else {

@@ -63,16 +63,15 @@ export function registerSidebarOverlayHandlers(): void {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return false
       if (!isFocusModeTabsOverlayEnabled()) return false
-      if (!bridge.isAvailable()) return false
 
       const request = sanitizeRequest(rawRequest)
-      const sender = event.sender
+      if (!bridge.isAvailable()) return false
       return bridge.showSidebarOverlay(
         request.promptId,
         sourceWindow.getNativeWindowHandle(),
         request,
         (intent) => {
-          if (sender.isDestroyed()) return
+          if (event.sender.isDestroyed()) return
           const payload: SidebarOverlayIntentEvent = {
             promptId: request.promptId,
             action: intent.action,
@@ -90,14 +89,15 @@ export function registerSidebarOverlayHandlers(): void {
             tabBarRect: intent.tabBarRect,
             slots: intent.slots,
           }
-          sender.send(SIDEBAR_OVERLAY_INTENT_EVENT, payload)
+          event.sender.send(SIDEBAR_OVERLAY_INTENT_EVENT, payload)
         },
       )
     },
   )
 
   ipcMain.handle(SIDEBAR_OVERLAY_HIDE_CHANNEL, (_event, promptId: string): boolean => {
-    if (!bridge.isAvailable()) return false
-    return bridge.hideSidebarOverlay(String(promptId ?? ''))
+    return bridge.isAvailable()
+      ? bridge.hideSidebarOverlay(String(promptId ?? ''))
+      : false
   })
 }

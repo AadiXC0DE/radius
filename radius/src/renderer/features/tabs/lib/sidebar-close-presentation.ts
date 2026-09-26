@@ -1,14 +1,20 @@
-export const SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT = 'browser-shell:sidebar-accepted-tab-close'
-
 export type SidebarAcceptedTabCloseDetail = {
   activeTabId: number | null
   closedTabIds: readonly number[]
   removedGroupIds: readonly string[]
 }
 
+type SidebarAcceptedTabCloseListener = (detail: SidebarAcceptedTabCloseDetail) => void
+
+const listeners = new Set<SidebarAcceptedTabCloseListener>()
+
+export function subscribeAcceptedSidebarTabClose(
+  listener: SidebarAcceptedTabCloseListener,
+): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
 export function presentAcceptedSidebarTabClose(detail: SidebarAcceptedTabCloseDetail): void {
-  window.dispatchEvent(new CustomEvent<SidebarAcceptedTabCloseDetail>(
-    SIDEBAR_ACCEPTED_TAB_CLOSE_EVENT,
-    { detail },
-  ))
+  for (const listener of [...listeners]) listener(detail)
 }

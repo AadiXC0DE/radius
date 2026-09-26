@@ -112,7 +112,46 @@ export interface TearOutGroupSnapshot {
   tabs: TearOutTabSnapshot[]
 }
 
+export type TearOutTabLayoutAxis = 'horizontal' | 'vertical'
+
+export interface TearOutTabLayoutLeaf {
+  kind: 'leaf'
+  id: string
+  tabId: number
+  metadata?: unknown
+}
+
+export interface TearOutTabLayoutSplit {
+  kind: 'split'
+  id: string
+  axis: TearOutTabLayoutAxis
+  children: TearOutTabLayoutNode[]
+  sizes?: number[]
+  metadata?: unknown
+}
+
+export type TearOutTabLayoutNode = TearOutTabLayoutLeaf | TearOutTabLayoutSplit
+
+export interface TearOutTabLayoutSlot {
+  id: string
+  root: TearOutTabLayoutNode
+  metadata?: unknown
+}
+
+/**
+ * Renderer-independent layout payload accepted by the Electron transfer API.
+ * A split-block tear-out carries only the transferred source slot, preserving
+ * its stable slot/cell/split ids, axes, sizes, metadata, and focused cell.
+ */
+export interface TearOutTabLayoutState {
+  slots: TearOutTabLayoutSlot[]
+  activeSlotId: string | null
+  focusedCellId: string | null
+}
+
 export interface BeginTearOutPreviewRequest {
+  /** Identity of the live AppKit drag, for an atomic native preview handoff. */
+  nativeDragOperationId?: string
   /**
    * Optional native panel alpha override for sessions whose side effects
    * should start before native owns the visible drag affordance.
@@ -222,7 +261,11 @@ export interface CommitTearOutPreviewRequest {
   chatTransfer?: TearOutChatTransfer
   closeSourceWindow: boolean
   group?: TearOutGroupSnapshot
+  /** Exact source-slot layout when the transfer contains a split block. */
+  layout?: TearOutTabLayoutState
   previewSessionId: string
+  /** Native tab-model revision observed by the source before detachment. */
+  sourceRevision?: number
   /** Single-tab handoff snapshot. Target resolves `webContentsId` to adopt the live handle. */
   tab?: TearOutTabSnapshot
   /**
@@ -237,12 +280,17 @@ export interface CommitTearOutPreviewRequest {
 
 export interface TargetTearOutAdoptedRequest {
   previewSessionId: string
+  transferToken: string
 }
 
 export interface PendingTearOutAdoption {
   chatTransfer?: TearOutChatTransfer
   group?: TearOutGroupSnapshot
+  /** Exact source-slot layout when the transfer contains a split block. */
+  layout?: TearOutTabLayoutState
   previewSessionId: string
+  /** Native tab-model revision observed by the source before detachment. */
+  sourceRevision?: number
   /** Present for single-tab adoptions; omitted when a group snapshot is replayed. */
   tab?: TearOutTabSnapshot
   /** Whole-block adoption for torn-out split rows (see CommitTearOutPreviewRequest.tabs). */
@@ -367,6 +415,13 @@ export interface TearOutTargetCommitEvent {
   previewSessionId: string
   insertionIndex: number
 }
+
+/** Main → AppKit target-sidebar presentation command. */
+export type NativeTearOutTargetPresentationEvent =
+  | ({ action: 'enter' } & TearOutTargetHoverEnterEvent)
+  | ({ action: 'update' } & TearOutTargetHoverUpdateEvent)
+  | ({ action: 'leave' } & TearOutTargetHoverLeaveEvent)
+  | ({ action: 'commit' } & TearOutTargetCommitEvent)
 
 /**
  * Main → source renderer: the source's drag is (or is no longer) hovering

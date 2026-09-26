@@ -18,6 +18,18 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 }
 
 const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+const runtimeServiceSource = readSource(
+  'src/renderer/features/tabs/runtime/renderer-tab-content-runtime-service.ts',
+)
+const dragServiceSource = readSource(
+  'src/renderer/features/tabs/runtime/renderer-sidebar-tab-drag-service.ts',
+)
+const tearOutServiceSource = readSource(
+  'src/renderer/features/tabs/runtime/renderer-tab-tear-out-service.ts',
+)
+const tearOutAdoptionServiceSource = readSource(
+  'src/renderer/features/tabs/runtime/renderer-tab-tear-out-adoption-service.ts',
+)
 // Stage-B write-through: the drag commit's native phase lives in the model.
 const workspaceMoveSource = readSource('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
 const modelMoveSource = sliceBetween(
@@ -26,9 +38,14 @@ const modelMoveSource = sliceBetween(
   'private async createNativeGroupForRecordAsync(',
 )
 const runtimeMoveSource = sliceBetween(
+  dragServiceSource,
+  '  readonly moveTabToSidebarSlot = async (',
+  '  private nextOperationId(',
+)
+const runtimeDragPresentationSource = sliceBetween(
   runtimeSource,
-  'const moveTabToSidebarSlot = React.useCallback',
-  'const captureActiveTab = React.useCallback',
+  '      sidebarDragLifecycle: {',
+  '      source: nativeBrowserShellTabsSource,',
 )
 const browserShellStyles = readSource('src/renderer/shared/styles/browser-shell.css')
 const dragGeometrySource = readSource('src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
@@ -102,9 +119,11 @@ test('existing-group sidebar inserts commit through a single JOIN moveTabs op', 
   )
   // Radius-authored commits fence their own echoes.
   assert.match(
-    runtimeMoveSource,
-    /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction\(outcome\.committedResult\)/,
+    runtimeDragPresentationSource,
+    /flushSync\(\(\) => \{\s*onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction\(outcome\.committedResult\)/,
   )
+  assert.match(runtimeMoveSource, /currentBinding\.presentCommitted\(/)
+  assert.match(runtimeMoveSource, /transactionSnapshotGate\.complete\(/)
 })
 
 test('the first drop into an empty durable group commits its creation without a redundant JOIN', () => {
@@ -127,7 +146,7 @@ test('sidebar drops never apply local order after native transaction failure', (
   )
   assert.match(
     runtimeMoveSource,
-    /if \(!outcome\) \{\s*releaseFailedTransactionSnapshot\(\)\s*return null\s*\}/,
+    /if \(!outcome\) \{[\s\S]*?transactionSnapshotGate\.fail\(operationId\)[\s\S]*?return null\s*\}/,
   )
 })
 
@@ -135,7 +154,7 @@ test('group reorder derives committed order from native instead of a local predi
   const reorderSource = sliceBetween(
     runtimeSource,
     'const reorderTabGroup = React.useCallback',
-    'const moveTabToSidebarSlot = React.useCallback',
+    'const moveTabToSidebarSlot = rendererTabContentRuntimeService.moveTabToSidebarSlot',
   )
   assert.doesNotMatch(reorderSource, /manager\.reorderLocal\(/)
   assert.doesNotMatch(reorderSource, /manager\.syncLocalOrderFromNative\(\)/)
@@ -145,27 +164,37 @@ test('group reorder derives committed order from native instead of a local predi
   assert.match(reorderSource, /const committed = model\.reorderGroup\(groupId, newIndex, options\)/)
   assert.match(
     reorderSource,
-    /orderTabSlotsByTabIds\(\s*tabSlotsRef\.current,\s*\[\.\.\.committed\.committedOrderedTabIds\],\s*\)/,
+    /const latest = model\.getLatest\(\)[\s\S]*?tabSlotsRef\.current = latest\.splits[\s\S]*?committed\.committedSnapshot \? \{ nativeSnapshot: committed\.committedSnapshot \} : \{\}/,
   )
 })
 
 test('drop commits bump the accepted revision fences like the AndSync variant', () => {
+  const asyncTransactionSource = sliceBetween(
+    runtimeSource,
+    'async function applyNativeTabTransactionAsync(',
+    'function pinnedTabIdsFromNativeSnapshot(',
+  )
   assert.match(
     runtimeSource,
     /const noteAcceptedNativeTabTransaction = React\.useCallback/,
   )
   assert.match(
     runtimeSource,
-    /noteAcceptedNativeTabTransaction[\s\S]*?acceptedNativeTabRevisionRef\.current = Math\.max\(\s*acceptedNativeTabRevisionRef\.current,\s*result\.acceptedRevision,\s*result\.snapshot\.revision,/,
+    /noteAcceptedNativeTabTransaction[\s\S]*?noteAcceptedNativeTabRevision\(\s*result\.acceptedRevision,\s*result\.snapshot\.revision,/,
   )
   assert.match(
     modelMoveSource,
     /commitBaseSnapshot = this\.native\.readNativeSnapshot\(\)/,
     'release must fence from one fresh Chromium snapshot rather than a lagging React revision ref',
   )
-  assert.match(modelMoveSource, /expectedRevision = commitBaseSnapshot\.revision > 0/)
-  assert.match(modelMoveSource, /liveTabIds = commitBaseSnapshot\.ids\.filter\(\(tabId\) => options\.liveHandleIds\.has\(tabId\)\)/)
+  assert.match(modelMoveSource, /expectedRevision = options\.expectedRevision \?\? commitBaseSnapshot\.revision/)
+  assert.match(modelMoveSource, /liveTabIds = \[\.\.\.commitBaseSnapshot\.ids\]/)
   assert.match(modelMoveSource, /commitBaseSnapshot\.states\.map\(\(state\) => \[state\.id, state\.groupId \?\? -1\]\)/)
+  assert.doesNotMatch(
+    asyncTransactionSource,
+    /nativeTransactionWorkspaceFold/,
+    'async model-owned transactions must fold once with their derived containers',
+  )
 })
 
 test('anchor-tab commits re-resolve the drop index against the live order', () => {
@@ -182,45 +211,47 @@ test('anchor-tab commits re-resolve the drop index against the live order', () =
   )
 })
 
-test('split-row tear-out carries the whole block and re-splits on the target', () => {
+test('split-row tear-out carries the whole block and transfers its layout atomically', () => {
   const commitSource = sliceBetween(
-    runtimeSource,
-    'const commitTabTearOut = React.useCallback',
-    'const beginTabGroupTearOutPreview',
+    tearOutServiceSource,
+    '  readonly commitTabTearOut = async (',
+    '  readonly commitTabGroupTearOut = async (',
   )
-  assert.match(commitSource, /findSlotContainingTab\(tabSlots, tabId\)/)
+  assert.match(commitSource, /findSlotContainingTab\(workspace\.splits, tabId\)/)
   assert.match(commitSource, /visibleTabIds\(sourceSlot\.root\)/)
   assert.match(commitSource, /tabs: tabSnapshots/)
   const adoptionSource = sliceBetween(
-    runtimeSource,
-    'if (!pending.tab) {',
-    'await window.browserShell.markTabTearOutTargetAdopted',
+    tearOutAdoptionServiceSource,
+    '  private adoptTabBlock(',
+    '  private foldTargetCommit(',
   )
   assert.match(adoptionSource, /pending\.tabs && pending\.tabs\.length > 1/)
-  assert.match(adoptionSource, /runtime\.adopt-pending-tearout-resplit/)
-  assert.match(adoptionSource, /workspaceModel\.splitTabs\(/)
-  assert.match(adoptionSource, /adoptedHandles\.slice\(1\)\.map\(\(handle\) => handle\.id\)/)
-  // Single-tab adopt clamps the source-published index like the group path.
+  assert.match(adoptionSource, /const targetLayout = mergedTransferLayout\(/)
+  assert.match(adoptionSource, /expectedRevision: targetSnapshot\.revision/)
+  assert.match(adoptionSource, /activeTab: activeTransferredTabId\(pendingTabs, pending\.layout\)/)
+  assert.match(adoptionSource, /\.\.\.\(targetLayout \? \{ layout: targetLayout \} : \{\}\)/)
+  // Single-tab and block adoption clamp the source-published index against
+  // the authoritative target snapshot before transferring.
   assert.match(
     adoptionSource,
-    /pending\.insertionIndex = Math\.max\(0, Math\.min\(manager\.list\(\)\.length, pending\.insertionIndex\)\)/,
+    /clampInsertionIndex\(pending\.insertionIndex, targetSnapshot\.ids\.length\)/,
   )
 })
 
 test('reconciles cannot resurrect tabs with an in-flight tear-out commit', () => {
-  assert.match(runtimeSource, /const tearOutInFlightTabIdsRef = React\.useRef<Set<number>>\(new Set\(\)\)/)
+  assert.match(tearOutServiceSource, /private readonly inFlightTabIds = new Set<number>\(\)/)
   const reconcileSource = sliceBetween(
     runtimeSource,
     'const reconcileNativeWindowHandles = React.useCallback',
     'React.useEffect(() => {',
   )
-  assert.match(reconcileSource, /tearOutInFlightTabIds = tearOutInFlightTabIdsRef\.current/)
+  assert.match(reconcileSource, /rendererTabContentRuntimeService\.getTearOutInFlightTabIds\(\)/)
   assert.match(reconcileSource, /!tearOutInFlightTabIds\.has\(handle\.id\)/)
   assert.match(reconcileSource, /!tearOutInFlightTabIds\.has\(id\)/)
   // Guard entries clear when the tabs land somewhere adoptable again.
   assert.match(
-    runtimeSource,
-    /manager\.adopt\(handle\)[\s\S]{0,400}?tearOutInFlightTabIdsRef\.current\.delete\(handle\.id\)/,
+    tearOutAdoptionServiceSource,
+    /binding\.tabManager\.adopt\(handle\)[\s\S]{0,1800}?binding\.markSourceTabsAdopted\(/,
   )
 })
 
@@ -228,7 +259,7 @@ test('current-window changed events fence stale echoes but leave acceptance to c
   assert.match(runtimeSource, /nativeWindowChanged\.staleAcceptedSkipped/)
   assert.match(
     runtimeSource,
-    /eventRevision <= acceptedNativeTabRevisionRef\.current &&\s*eventLayoutRevision <= acceptedNativeLayoutRevisionRef\.current/,
+    /eventRevision <= acceptedTabRevision &&\s*eventLayoutRevision <= acceptedLayoutRevision/,
   )
   assert.match(runtimeSource, /nativeWindowChanged\.awaitingCompleteSnapshot/)
   assert.doesNotMatch(runtimeSource, /const advanceHighWater = \(\) =>/)
@@ -384,26 +415,25 @@ test('pinned-group release uses the same immediate ghost landing handoff', () =>
 
 test('event-before-reply snapshots are quarantined until atomic presentation handoff', () => {
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
-  const moveSource = sliceBetween(
-    runtimeSource,
-    'const moveTabToSidebarSlot = React.useCallback',
-    'const captureActiveTab = React.useCallback',
-  )
   const snapshotSource = sliceBetween(
     runtimeSource,
-    'const reconcile = (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot)',
-    'const unsubscribe = getWebContentsNamespace().onCurrentWindowSnapshotChanged(reconcile)',
+    'const prepareNativeWindowSnapshotReconcile = (',
+    'const revalidateNativeWindowSnapshot = (',
   )
 
-  assert.match(moveSource, /transactionSnapshotGate\.begin\(operationId\)[\s\S]*?model\.moveTabsToSlot\(/)
-  assert.match(snapshotSource, /sidebarNativeTransactionSnapshotGateRef\.current\.quarantine\(snapshot\)[\s\S]*?return/)
+  assert.match(runtimeMoveSource, /transactionSnapshotGate\.begin\(operationId\)[\s\S]*?binding\.workspaceModel\.moveTabsToSlot\(/)
+  assert.match(snapshotSource, /rendererTabContentRuntimeService\.quarantineSidebarDragSnapshot\(snapshot\)[\s\S]*?return false/)
   assert.match(
-    moveSource,
-    /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction/,
+    runtimeDragPresentationSource,
+    /flushSync\(\(\) => \{\s*onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction/,
   )
   assert.match(
-    moveSource,
-    /\}\)\s*const quarantinedCompletion = transactionSnapshotGate\.complete/,
+    runtimeMoveSource,
+    /presentCommitted\([\s\S]*?transactionSnapshotGate\.complete/,
+  )
+  assert.match(
+    runtimeServiceSource,
+    /moveTabToSidebarSlot: \(\.\.\.args\) => this\.currentBinding\(owner\)[\s\S]*?this\.sidebarDrag\.moveTabToSidebarSlot\(\.\.\.args\)/,
   )
 })
 
@@ -538,11 +568,12 @@ test('pinned release uses the existing atomic handoff without a second landing p
 
 test('pinned-to-normal release delegates unpin and final placement to one native setPinned operation', () => {
   const setPinnedSource = sliceBetween(
-    runtimeSource,
-    'const setTabPinned = React.useCallback',
-    'const setTabMuted = React.useCallback',
+    workspaceMoveSource,
+    '  setTabPinned(',
+    '  /**\n   * Stage-B write-through: pin or unpin a workspace group.',
   )
-  assert.match(setPinnedSource, /const targetNormalPlacement = !pinned && anchorHandle && options\.anchorPosition/)
+  assert.match(setPinnedSource, /const hasLiveAnchor = typeof options\.anchorTabId === 'number'/)
+  assert.match(setPinnedSource, /const targetNormalPlacement: BrowserShellElectronWebContentsPlacement =/)
   assert.match(
     setPinnedSource,
     /type: 'setPinned',[\s\S]*?pinned,[\s\S]*?placement: !options\.preserveOrder && !nativePinnedOrder[\s\S]*?: targetNormalPlacement/,
@@ -592,10 +623,8 @@ test('overlay drag-reorder consumes entry-aligned indexes through reorderTabEntr
   )
   assert.match(entrySource, /visibleTabIds\(slot\.root\)/)
   assert.match(entrySource, /reorderTabBlock\(blockTabIds, newIndex\)/)
-  const appSource = readSource('src/renderer/app/App.tsx')
-  assert.match(appSource, /reorderTabEntryBlock\(event\.tabId, event\.targetIndex\)/)
-  const bridgeSource = readSource('src/renderer/features/sidebar-overlay/hooks/use-sidebar-overlay-drag-bridge.ts')
-  assert.match(bridgeSource, /opts\.reorderTabEntryBlock\(event\.tabId, event\.targetIndex\)/)
+  const legacyEntryPointsSource = readSource('src/renderer/app/legacy-sidebar-entry-points.tsx')
+  assert.match(legacyEntryPointsSource, /reorderTabEntryBlock\(event\.tabId, event\.targetIndex\)/)
 })
 
 test('sidebar publishes entry-aligned slots and republishes on cross-window hover-enter', () => {
@@ -610,12 +639,15 @@ test('sidebar publishes entry-aligned slots and republishes on cross-window hove
   assert.match(sharedSource, /tabIds\?: number\[\]/)
 })
 
-test('main converts entry insertion indexes to tab indexes and arms an adopt-ack fallback', () => {
+test('main carries hit-tested tab insertion indexes into adoption and arms an adopt-ack fallback', () => {
   const mainSource = readSource('src/main/features/tabs/tab-tearout.ts')
-  assert.match(mainSource, /function tabAlignedInsertionIndex\(/)
   assert.match(
     mainSource,
-    /insertionIndex: tabAlignedInsertionIndex\(\s*adoptingWindow\.id,\s*crossWindowHover\.insertionIndex,\s*\)/,
+    /tabInsertionIndex: hit\.tabInsertionIndex/,
+  )
+  assert.match(
+    mainSource,
+    /insertionIndex: crossWindowHover\.tabInsertionIndex/,
   )
   assert.match(mainSource, /function armAdoptAckFallback\(/)
   assert.match(mainSource, /armAdoptAckFallback\(request\.previewSessionId, session, adoptingWindow\.id\)/)
@@ -623,10 +655,13 @@ test('main converts entry insertion indexes to tab indexes and arms an adopt-ack
   assert.match(mainSource, /queuePendingTabAdoption\(sourceWindow, \{/)
   assert.match(mainSource, /TEAROUT_ADOPT_ACK_TIMEOUT_MS/)
   // Ack clears the timeout; cleanup clears it too.
-  assert.match(
+  const ackSource = sliceBetween(
     mainSource,
-    /TEAROUT_TARGET_ADOPTED_CHANNEL[\s\S]{0,1000}?clearTimeout\(session\.adoptAckTimeoutId\)/,
+    'ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL',
+    'ipcMain.handle(TEAROUT_CONSUME_PENDING_CHANNEL',
   )
+  assert.match(ackSource, /pending\.transferToken !== request\.transferToken/)
+  assert.match(ackSource, /clearTimeout\(session\.adoptAckTimeoutId\)/)
 })
 
 test('pointercancel cancels an in-flight sidebar tab drag instead of committing, and Escape cancels', () => {

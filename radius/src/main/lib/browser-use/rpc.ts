@@ -1,6 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 
+import { BROWSER_RUN_TIMEOUT_MS } from '../../features/browser-harness/operations/browser-harness-constants.ts'
 import { browserHarnessToolResult } from './redaction.ts'
 import type { ToolResult } from './types.ts'
 
@@ -38,6 +39,19 @@ interface RpcResponse {
 const DEFAULT_RPC_TIMEOUT_MS = 35_000
 const SLOW_RPC_METHOD_TIMEOUTS: Record<string, number> = {
   figma_copy_svg: 120_000,
+}
+
+// Allow the cell deadline and post-action settlement to report their own outcome.
+const BROWSER_RUN_RPC_SLACK_MS = 15_000
+
+export function browserRunRpcTimeoutMs(input: unknown): number {
+  const requested = input && typeof input === 'object'
+    ? (input as { timeoutMs?: unknown }).timeoutMs
+    : undefined
+  const cellMs = typeof requested === 'number' && Number.isFinite(requested)
+    ? Math.min(Math.max(requested, 1_000), BROWSER_RUN_TIMEOUT_MS)
+    : BROWSER_RUN_TIMEOUT_MS
+  return cellMs + BROWSER_RUN_RPC_SLACK_MS
 }
 
 function callBrowserHarnessRpc(
@@ -120,7 +134,9 @@ export async function browserHarnessRpcRequest(
       method,
       params: { input, context },
     },
-    SLOW_RPC_METHOD_TIMEOUTS[method] ?? DEFAULT_RPC_TIMEOUT_MS,
+    method === 'browser_run'
+      ? browserRunRpcTimeoutMs(input)
+      : SLOW_RPC_METHOD_TIMEOUTS[method] ?? DEFAULT_RPC_TIMEOUT_MS,
   )
 }
 

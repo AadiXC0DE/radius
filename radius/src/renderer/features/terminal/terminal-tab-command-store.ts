@@ -13,6 +13,11 @@ type TerminalCommandInterruptHandler = () => boolean | void
 const commandRunningStore = createExternalStore<ReadonlyMap<number, boolean>>({
   initial: new Map<number, boolean>(),
 })
+
+export const terminalTabCommandRunningStore = {
+  getSnapshot: commandRunningStore.getSnapshot,
+  subscribe: commandRunningStore.subscribe,
+}
 const interruptHandlersByBrowserTabId = new Map<number, Set<TerminalCommandInterruptHandler>>()
 
 function normalizeBrowserTabId(browserTabId: number | null | undefined): number | null {

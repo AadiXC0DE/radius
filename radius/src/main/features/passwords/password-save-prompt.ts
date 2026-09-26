@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 
 import { getNativePasswordSavePromptBridge } from '@main/features/passwords/native-password-save-prompt-bridge'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import {
   PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
   PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
@@ -25,7 +27,9 @@ function normalizeRect(rect: PasswordSavePromptShowRequest['overlayRect'] | unde
 }
 
 export function registerPasswordSavePromptHandlers(): void {
-  const bridge = getNativePasswordSavePromptBridge()
+  const legacyBridge = getNativePasswordSavePromptBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
+  const allowLegacyPresenter = process.env.RADIUS_NATIVE_PASSWORD_SAVE_FALLBACK !== '0'
   const activePrompts = new Map<string, ActivePasswordSavePrompt>()
   const activePromptBySender = new Map<number, string>()
 
@@ -48,7 +52,8 @@ export function registerPasswordSavePromptHandlers(): void {
   app.on('will-quit', dismissAllPrompts)
 
   ipcMain.handle(PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL, (): boolean => {
-    return bridge.isAvailable()
+    return nativeShellBridge.isPasswordSavePromptAvailable()
+      || (allowLegacyPresenter && legacyBridge.isAvailable())
   })
 
   ipcMain.handle(
@@ -71,10 +76,19 @@ export function registerPasswordSavePromptHandlers(): void {
     ): Promise<PasswordSavePromptDecision> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return 'dismiss'
-      if (!bridge.isAvailable()) return 'dismiss'
 
       const sender = event.sender
       const senderId = sender.id
+      const nativeShellId = getNativeBrowserShellIdForWebContents(sender)
+      const useSwiftPresenter = Boolean(
+        process.env.RADIUS_SWIFT_PASSWORD_SAVE_PROMPT !== '0'
+        && nativeShellId
+        && nativeShellBridge.isPasswordSavePromptAvailable(),
+      )
+      if (
+        !useSwiftPresenter
+        && (!allowLegacyPresenter || !legacyBridge.isAvailable())
+      ) return 'dismiss'
       const promptId =
         typeof request?.promptId === 'string' && request.promptId.length > 0
           ? request.promptId
@@ -86,6 +100,7 @@ export function registerPasswordSavePromptHandlers(): void {
         return await new Promise<PasswordSavePromptDecision>((resolve) => {
           let settled = false
           let dismiss: () => void = () => {}
+          let hidePresenter: () => boolean = () => false
 
           const cleanup = (): void => {
             sender.removeListener('destroyed', dismiss)
@@ -106,7 +121,7 @@ export function registerPasswordSavePromptHandlers(): void {
 
           dismiss = (): void => {
             try {
-              bridge.hidePasswordSavePrompt(promptId)
+              hidePresenter()
             } catch (error) {
               console.error('[browser-shell] password save prompt dismiss failed', error)
             }
@@ -120,20 +135,43 @@ export function registerPasswordSavePromptHandlers(): void {
           sourceWindow.once('close', dismiss)
           sourceWindow.once('blur', dismiss)
 
-          void bridge.showPasswordSavePrompt(
+          const payload: PasswordSavePromptShowRequest = {
+            ...request,
             promptId,
-            sourceWindow.getNativeWindowHandle(),
-            {
-              ...request,
+            origin: String(request?.origin ?? ''),
+            host: String(request?.host ?? ''),
+            username: String(request?.username ?? ''),
+            isUpdate: request?.isUpdate === true,
+            overlayRect: normalizeRect(request?.overlayRect),
+            appearance: request?.appearance === 'dark' ? 'dark' : 'light',
+          }
+          let decision: Promise<PasswordSavePromptDecision> | null = null
+          if (useSwiftPresenter && nativeShellId) {
+            decision = nativeShellBridge.showPasswordSavePrompt(
+              nativeShellId,
               promptId,
-              origin: String(request?.origin ?? ''),
-              host: String(request?.host ?? ''),
-              username: String(request?.username ?? ''),
-              isUpdate: request?.isUpdate === true,
-              overlayRect: normalizeRect(request?.overlayRect),
-              appearance: request?.appearance === 'dark' ? 'dark' : 'light',
-            },
-          ).then(settle, (error) => {
+              payload,
+            )
+            if (decision) {
+              hidePresenter = () => nativeShellBridge.hidePasswordSavePrompt(
+                nativeShellId,
+                promptId,
+              )
+            }
+          }
+          if (!decision && allowLegacyPresenter && legacyBridge.isAvailable()) {
+            decision = legacyBridge.showPasswordSavePrompt(
+              promptId,
+              sourceWindow.getNativeWindowHandle(),
+              payload,
+            )
+            hidePresenter = () => legacyBridge.hidePasswordSavePrompt(promptId)
+          }
+          if (!decision) {
+            settle('dismiss')
+            return
+          }
+          void decision.then(settle, (error) => {
             console.error('[browser-shell] password save prompt bridge error', error)
             settle('dismiss')
           })

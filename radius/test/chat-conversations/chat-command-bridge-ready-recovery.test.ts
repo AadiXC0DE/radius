@@ -14,12 +14,12 @@ test('chat bridge ready recovery keeps blank chat pages idle', () => {
 
   assert.match(
     bridgeSource,
-    /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab/,
-    'handleReady should still prefer restored chat metadata when it exists',
+    /const effectiveChatId = getSurfaceBinding\(\)\?\.conversationId[\s\S]*?\?\? chatId[\s\S]*?\?\? resolveReadyChatIdForActiveTab/,
+    'handleReady should prefer an explicit surface binding, then route and restored tab metadata',
   )
   assert.match(
     bridgeSource,
-    /const runChatReadyForUrl = \(url: string \| undefined\) => \{[\s\S]*const urlChatId = parseChatPageUrl\(resolvedUrl\)[\s\S]*handleReady\(urlChatId\)/,
+    /const runChatReadyForUrl = \(url: string \| undefined\) => \{[\s\S]*surface\?\.surfaceKind === 'sidechat'[\s\S]*handleReady\(surface\.conversationId\)[\s\S]*const urlChatId = parseChatPageUrl\(resolvedUrl\)[\s\S]*handleReady\(urlChatId\)/,
     'ready recovery should call handleReady even for a bare radius://chat/ URL',
   )
   assert.match(

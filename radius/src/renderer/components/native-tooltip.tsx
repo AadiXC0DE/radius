@@ -20,7 +20,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
-import { useShortcutDisplay } from '@renderer/lib/shortcuts/keybindings-state'
+import { useShortcutDisplay } from '@renderer/lib/shortcuts/use-shortcut-display'
 
 export interface NativeTooltipProps {
   title: string

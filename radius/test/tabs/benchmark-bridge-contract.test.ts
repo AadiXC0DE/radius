@@ -1,17 +1,48 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
+
+const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
+
+function readElectronSource(relativePath: string): string {
+  const source = electronSourceRoot
+    ? resolve(electronSourceRoot, relativePath)
+    : new URL(`../../../electron-dev/src/${relativePath}`, import.meta.url)
+  return readFileSync(source, 'utf8')
+}
 
 const tabsContextSource = readFileSync(
   new URL('../../src/renderer/features/tabs/context/tabs-context.tsx', import.meta.url),
   'utf8',
 )
+const benchmarkBridgeSource = readFileSync(
+  new URL(
+    '../../src/renderer/features/tabs/hooks/use-browser-shell-benchmark-bridge.ts',
+    import.meta.url,
+  ),
+  'utf8',
+)
 const packageJson = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 )
-const tabsContextRuntimeSource = tabsContextSource
+const tabsContextRuntimeSource = benchmarkBridgeSource
 const globalsSource = readFileSync(
   new URL('../../src/renderer/global.d.ts', import.meta.url),
+  'utf8',
+)
+const nativeTabMutationAckServiceSource = readFileSync(
+  new URL(
+    '../../src/renderer/features/tabs/runtime/renderer-native-tab-mutation-ack-service.ts',
+    import.meta.url,
+  ),
+  'utf8',
+)
+const newtabFocusServiceSource = readFileSync(
+  new URL(
+    '../../src/renderer/features/tabs/runtime/renderer-newtab-focus-service.ts',
+    import.meta.url,
+  ),
   'utf8',
 )
 const appSource = readFileSync(
@@ -54,6 +85,14 @@ const addressBarSource = readFileSync(
   new URL('../../src/renderer/features/navigation/components/address-bar.tsx', import.meta.url),
   'utf8',
 )
+const omniboxLocalScopeServiceSource = readFileSync(
+  new URL('../../src/renderer/features/navigation/services/renderer-omnibox-local-scope-service.ts', import.meta.url),
+  'utf8',
+)
+const omniboxSubmissionServiceSource = readFileSync(
+  new URL('../../src/renderer/features/navigation/services/renderer-omnibox-submission-service.ts', import.meta.url),
+  'utf8',
+)
 const permissionPromptsSource = readFileSync(
   new URL('../../src/renderer/features/permissions/use-permission-prompts.ts', import.meta.url),
   'utf8',
@@ -72,6 +111,10 @@ const bookmarkStateSource = readFileSync(
 )
 const contentViewportSource = readFileSync(
   new URL('../../src/renderer/features/contentview/components/content-viewport.tsx', import.meta.url),
+  'utf8',
+)
+const contentViewHostServiceSource = readFileSync(
+  new URL('../../src/renderer/features/contentview/runtime/renderer-contentview-host-service.ts', import.meta.url),
   'utf8',
 )
 const contentviewRuntimeSource = readFileSync(
@@ -126,61 +169,62 @@ const benchmarkSource = readFileSync(
   new URL('../../scripts/radius-multitab-benchmark.mjs', import.meta.url),
   'utf8',
 )
-const electronContentViewElementSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
-  'utf8',
+const electronContentViewElementSource = readElectronSource(
+  'electron/lib/renderer/content-view/content-view-element.ts',
 )
-const webContentsHolderSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
-  'utf8',
+const webContentsHolderSource = readElectronSource(
+  'electron/shell/browser/api/electron_api_web_contents_holder.cc',
 )
-const viewportSource = readFileSync(
-  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_viewport.cc', import.meta.url),
-  'utf8',
+const viewportSource = readElectronSource(
+  'electron/shell/browser/api/electron_api_viewport.cc',
 )
 
 test('Radius multitab benchmark bridge is gated behind the test bridge flag', () => {
-  assert.match(tabsContextSource, /window\.browserShell\.isTestBridgeEnabled/)
-  assert.match(tabsContextSource, /window\.__browserShellBenchmark = bridge/)
-  assert.match(tabsContextSource, /delete window\.__browserShellBenchmark/)
-  assert.match(tabsContextSource, /openTabSet/)
+  assert.match(benchmarkBridgeSource, /window\.browserShell\.isTestBridgeEnabled/)
+  assert.match(benchmarkBridgeSource, /window\.__browserShellBenchmark = bridge/)
+  assert.match(benchmarkBridgeSource, /delete window\.__browserShellBenchmark/)
+  assert.match(benchmarkBridgeSource, /openTabSet/)
   assert.match(
-    tabsContextSource,
+    benchmarkBridgeSource,
     /reachedExpectedUrl = !expectedUrl \|\| wc\.url === expectedUrl[\s\S]*reachedExpectedUrl && !wc\.loading/,
     'openTabSet must not treat the previous settled page as the requested navigation',
   )
   assert.match(
-    tabsContextSource,
+    benchmarkBridgeSource,
     /waitForBenchmarkTabLoad\(runtime, tabId, timeoutMs, expectedUrl\)/,
     'openTabSet must pass each requested URL into its load readiness check',
   )
-  assert.match(tabsContextSource, /applyBenchmarkPermissionPolicy/)
-  assert.match(tabsContextSource, /permissionPolicyResult/)
-  assert.match(tabsContextSource, /forceNewActive/)
-  assert.match(tabsContextSource, /openBlankTabs/)
-  assert.match(tabsContextSource, /runShortcut/)
-  assert.match(tabsContextSource, /focusTab/)
+  assert.match(benchmarkBridgeSource, /applyBenchmarkPermissionPolicy/)
+  assert.match(benchmarkBridgeSource, /permissionPolicyResult/)
+  assert.match(benchmarkBridgeSource, /forceNewActive/)
+  assert.match(benchmarkBridgeSource, /openBlankTabs/)
+  assert.match(benchmarkBridgeSource, /runShortcut/)
+  assert.match(benchmarkBridgeSource, /focusTab/)
   assert.match(
-    tabsContextSource,
+    benchmarkBridgeSource,
     /runtimeRef\.current\.switchTab\(tabId, \{[\s\S]*forceFocus: options\?\.forceFocus/,
     'benchmark focusTab must exercise the same forced activation used by Ctrl+Tab commits',
   )
-  assert.match(tabsContextSource, /attachProjectToNewtab/)
-  assert.match(tabsContextSource, /attachProjectToBrowserTabAndGroupRef/)
-  assert.match(tabsContextSource, /detachProjectFromBrowserTabAndGroupRef/)
-  assert.match(tabsContextSource, /addTabToGroupRightFromUi/)
-  assert.match(tabsContextSource, /moveTabToSidebarSlot/)
-  assert.match(tabsContextSource, /splitActiveWithTabs/)
-  assert.match(tabsContextSource, /focusSplitCell/)
-  assert.match(tabsContextSource, /closeActiveTabs/)
-  assert.match(tabsContextSource, /before\.length <= 1[\s\S]*after\.some\(\(tab\) => tab\.tabId === closedTabId\)/)
-  assert.match(tabsContextSource, /benchmarkActiveSplitLeaves/)
-  assert.match(tabsContextSource, /flattenLeaves/)
-  assert.match(tabsContextSource, /clearDiagnostics/)
-  assert.match(tabsContextSource, /diagnostics/)
-  assert.match(tabsContextSource, /beginInteractionTrace/)
-  assert.match(tabsContextSource, /endInteractionTrace/)
-  assert.match(tabsContextSource, /setProfilerEnabled/)
+  assert.match(benchmarkBridgeSource, /attachProjectToNewtab/)
+  assert.match(benchmarkBridgeSource, /attachProjectToBrowserTabAndGroupRef/)
+  assert.match(benchmarkBridgeSource, /detachProjectFromBrowserTabAndGroupRef/)
+  assert.match(benchmarkBridgeSource, /addTabToGroupRightFromUi/)
+  assert.match(benchmarkBridgeSource, /moveTabToSidebarSlot/)
+  assert.match(benchmarkBridgeSource, /splitActiveWithTabs/)
+  assert.match(benchmarkBridgeSource, /focusSplitCell/)
+  assert.match(benchmarkBridgeSource, /closeActiveTabs/)
+  assert.match(benchmarkBridgeSource, /before\.length <= 1[\s\S]*after\.some\(\(tab\) => tab\.tabId === closedTabId\)/)
+  assert.match(benchmarkBridgeSource, /benchmarkActiveSplitLeaves/)
+  assert.match(benchmarkBridgeSource, /flattenLeaves/)
+  assert.match(benchmarkBridgeSource, /clearDiagnostics/)
+  assert.match(benchmarkBridgeSource, /diagnostics/)
+  assert.match(benchmarkBridgeSource, /beginInteractionTrace/)
+  assert.match(benchmarkBridgeSource, /endInteractionTrace/)
+  assert.match(benchmarkBridgeSource, /setProfilerEnabled/)
+  assert.match(benchmarkBridgeSource, /nativeBrowserShellTabsSource\.getSnapshot\(\)/)
+  assert.doesNotMatch(benchmarkBridgeSource, /runtime\.browser\.tabs/)
+  assert.match(tabsContextSource, /useBrowserShellBenchmarkBridge\(runtime, \{/)
+  assert.doesNotMatch(tabsContextSource, /window\.__browserShellBenchmark = bridge/)
   assert.match(tabsContextRuntimeSource, /window\.browserShell\.isTestBridgeEnabled/)
   assert.match(tabsContextRuntimeSource, /window\.__browserShellBenchmark = bridge/)
   assert.match(tabsContextRuntimeSource, /delete window\.__browserShellBenchmark/)
@@ -202,6 +246,8 @@ test('Radius multitab benchmark bridge has a typed global contract', () => {
   assert.match(globalsSource, /addTabToGroupRightFromUi/)
   assert.match(globalsSource, /moveTabToSidebarSlot/)
   assert.match(globalsSource, /closeActiveTabs/)
+  assert.match(globalsSource, /pwaToolbarSnapshot/)
+  assert.match(tabsContextRuntimeSource, /rendererPwaToolbarService\.getSnapshotForTab\(tabId\)/)
   assert.match(globalsSource, /BrowserShellBenchmarkDiagnosticEvent/)
   assert.match(globalsSource, /clearDiagnostics/)
   assert.match(globalsSource, /diagnostics/)
@@ -218,6 +264,28 @@ test('Radius multitab benchmark bridge has a typed global contract', () => {
   assert.match(benchmarkPermissionPolicySource, /contentSettings\.setDefault/)
   assert.match(benchmarkPermissionPolicySource, /contentSettings\.getDefault/)
   assert.match(benchmarkPermissionPolicySource, /requires native webContents\.contentSettings/)
+})
+
+test('Radius multitab benchmark records whether native panes still mount DOM contentviews', () => {
+  assert.match(benchmarkSource, /function collectHostDomSnapshot\(hostClient\)/)
+  assert.match(benchmarkSource, /document\.querySelectorAll\('contentview'\)\.length/)
+  assert.match(benchmarkSource, /\[data-native-renderer-surface\]/)
+  assert.match(benchmarkSource, /\.browser-split-node/)
+  assert.match(benchmarkSource, /\.browser-split-child/)
+  assert.match(benchmarkSource, /\.browser-split-content/)
+  assert.match(benchmarkSource, /\[data-native-browser-top-bar\]/)
+  assert.match(benchmarkSource, /\[data-native-address-bar-surface\]/)
+  assert.match(benchmarkSource, /nativeToolbarSpacerCount/)
+  assert.match(benchmarkSource, /hostDomAfterSplit/)
+  assert.match(benchmarkSource, /hostDomAfterTyping/)
+  assert.match(benchmarkSource, /hostDom: run\.hostDom/)
+})
+
+test('split fullscreen accepts BrowserWindow viewport ownership without a DOM pane owner', () => {
+  assert.match(benchmarkSource, /nativeViewportOwnershipReady/)
+  assert.match(benchmarkSource, /browserWindowViewportReady/)
+  assert.match(benchmarkSource, /presentationOwner: browserWindowViewportReady/)
+  assert.match(benchmarkSource, /'browser-window-viewport'/)
 })
 
 test('tab performance diagnostics are automatic in local dev and stream high-value interaction events', () => {
@@ -249,7 +317,8 @@ test('native new-tab shortcut paints from the compact ACK and converges through 
   assert.doesNotMatch(contentviewRuntimeSource, /for \(const id of webContentsIds\)[\s\S]{0,800}namespace\.fromId\(id/)
   assert.match(contentviewRuntimeSource, /isNativeTabMaterializedCause/)
   assert.match(contentviewRuntimeSource, /nativeWindowChanged\.event\.nativeTabMaterialized/)
-  assert.match(contentviewRuntimeSource, /onCurrentWindowTabMutationAck\(\(ack\) => \{/)
+  assert.match(nativeTabMutationAckServiceSource, /onCurrentWindowTabMutationAck\(listener\)/)
+  assert.match(contentviewRuntimeSource, /nativeTabMutationAck: \{[\s\S]*?onAck: adoptNativeTabMutationAck/)
   assert.match(contentviewRuntimeSource, /workspaceModel\.foldNativeCommit\(\{[\s\S]*ids: orderedTabIds/)
   assert.match(contentviewRuntimeSource, /nativeWindowChanged\.awaitingCompleteSnapshot/)
   assert.doesNotMatch(
@@ -257,21 +326,22 @@ test('native new-tab shortcut paints from the compact ACK and converges through 
     /if \(!adoptedNewTabAppend\) \{[\s\S]{0,400}reconcileNativeWindowHandles\(/,
   )
   assert.doesNotMatch(contentviewRuntimeSource, /nativeWindowChanged\.fastNewTabAppend/)
-  assert.match(contentviewRuntimeSource, /scheduleBlankTabAddressBarFocus\(activeTabId, \{ traceId: 'native-tab-create-ack' \}\)/)
-  assert.match(contentviewRuntimeSource, /blankNewtabFocusTabIdRef\.current = activeTabId/)
+  assert.match(
+    contentviewRuntimeSource,
+    /scheduleAcceptedNewTabAddressBarFocus\(\s*activeTabId,\s*ack\.cause\.operationId,\s*'native-tab-create-ack',\s*\)/,
+  )
+  assert.match(newtabFocusServiceSource, /focusedSession\.requestFocus\(targetTabId\)/)
   assert.match(globalsSource, /activeWebContentsId\?: number/)
   assert.match(contentviewRuntimeSource, /nativeWindowSnapshot\.alreadyFoldedSkipped/)
-  assert.match(contentviewRuntimeSource, /foldedNativeSnapshotRevisionRef/)
+  assert.match(contentviewRuntimeSource, /getFoldedNativeSnapshotRevision\(\)/)
   assert.doesNotMatch(contentviewRuntimeSource, /nativeWindowSnapshot\.acceptedIdsEchoSkipped/)
   assert.doesNotMatch(contentviewRuntimeSource, /orderedNumberListsEqual\(snapshot\.ids, acceptedIds\)/)
-  assert.match(contentviewRuntimeSource, /requestAddressBarFocus/)
-  const forkWebContentsSource = readFileSync(
-    new URL('../../../electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts', import.meta.url),
-    'utf8',
+  assert.match(newtabFocusServiceSource, /focusedSession\.requestFocus\(targetTabId\)/)
+  const forkWebContentsSource = readElectronSource(
+    'electron/lib/renderer/web-contents/web-contents.ts',
   )
-  const forkHolderSource = readFileSync(
-    new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
-    'utf8',
+  const forkHolderSource = readElectronSource(
+    'electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
   assert.doesNotMatch(forkWebContentsSource, /shouldSuppressCurrentWindowSnapshotForCause/)
   assert.doesNotMatch(forkWebContentsSource, /currentWindowLastDispatchedIds/)
@@ -409,8 +479,8 @@ test('active tab switching batches renderer-shell state updates', () => {
   assert.match(benchmarkSource, /afterSplitFocus/)
   assert.match(benchmarkSource, /phaseName\.startsWith\('collect\.lifecycleBeforeTyping'\)/)
   assert.match(benchmarkSource, /beforeTyping/)
-  assert.match(tabsContextSource, /getBrowserSurfaceDiagnostics/)
-  assert.match(tabsContextSource, /collectPageDiagnostics/)
+  assert.match(benchmarkBridgeSource, /getBrowserSurfaceDiagnostics/)
+  assert.match(benchmarkBridgeSource, /collectPageDiagnostics/)
   assert.match(globalsSource, /BrowserShellBenchmarkSurfaceDiagnostics/)
   assert.match(globalsSource, /BrowserShellBenchmarkRenderProcessDiagnostics/)
   assert.match(globalsSource, /BrowserShellBenchmarkSurfaceMediaDiagnostics/)
@@ -441,8 +511,8 @@ test('active tab switching batches renderer-shell state updates', () => {
   assert.match(benchmarkSource, /openPermissionDiagnostics/)
   assert.match(benchmarkSource, /permissionDiagnostics\.totalRequested/)
   assert.match(benchmarkSource, /classifyRendererProcesses/)
-  assert.match(tabsContextSource, /lifecycleSnapshot/)
-  assert.match(tabsContextSource, /setBackgroundTabsFrozen/)
+  assert.match(benchmarkBridgeSource, /lifecycleSnapshot/)
+  assert.match(benchmarkBridgeSource, /setBackgroundTabsFrozen/)
   assert.match(benchmarkSource, /collectNativeLifecycleSnapshot/)
   assert.match(benchmarkSource, /--freeze-background-tabs/)
   assert.match(benchmarkSource, /nativeLifecycle/)
@@ -603,8 +673,11 @@ test('instant tab preview hides from native retained-frame events without React 
     /useLayoutEffect\(\(\) => \{\s*if \(!element \|\| webContents\.isDestroyed\) return/,
     'tab WebContents replacement must begin before paint',
   )
-  assert.match(contentViewportSource, /bind:cleanup-retain-for-rebind/)
-  assert.match(contentViewportSource, /unbind:element-teardown:start/)
+  assert.match(contentViewHostServiceSource, /bind:cleanup-retain-for-rebind/)
+  assert.match(contentViewHostServiceSource, /element-teardown/)
+  assert.match(contentViewportSource, /rendererContentViewHostService\.bind/)
+  assert.doesNotMatch(contentViewportSource, /\.bindWebContents\(/)
+  assert.doesNotMatch(contentViewportSource, /\.unbindWebContents\(/)
   assert.match(contentViewportSource, /previousWebContentsId/)
   assert.match(benchmarkSource, /atomicReplacementCount/)
   assert.match(benchmarkSource, /explicitUnbindCount/)
@@ -626,8 +699,8 @@ test('instant tab preview hides from native retained-frame events without React 
   assert.match(contentViewportSource, /holderRecentTabWarmStartCount/)
   assert.match(contentViewportSource, /holderRecentTabWarmEvictedCount/)
   assert.match(contentViewportSource, /holderRecentTabWarmPolicyLimit/)
-  assert.match(contentViewportSource, /contentViewport\.bindWebContents\.diagnosticAck/)
-  assert.doesNotMatch(contentViewportSource, /contentViewport\.bindWebContents\.roundTrip/)
+  assert.match(contentViewHostServiceSource, /contentViewport\.bindWebContents\.diagnosticAck/)
+  assert.doesNotMatch(contentViewHostServiceSource, /contentViewport\.bindWebContents\.roundTrip/)
   assert.match(benchmarkSource, /warmEvictedMax/)
   assert.match(benchmarkSource, /warmPolicyLimitMax/)
   assert.match(benchmarkSource, /nativeDiagAckP95/)
@@ -736,6 +809,7 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.doesNotMatch(browserShellFrameSessionSource, /useChatPanel\(\)/)
   assert.match(appSource, /const handleToggleSidebar = useCallback\(\(\) =>/)
   assert.match(appSource, /onToggleSidebar=\{handleToggleSidebar\}/)
+  assert.doesNotMatch(appSource, /useNativeBrowserShell/)
   assert.match(browserFrameSource, /const BrowserFrame = React\.memo\(function BrowserFrame/)
   assert.match(browserShellFrameShellSource, /export const BrowserShellFrameShell = React\.memo\(function BrowserShellFrameShell/)
   assert.match(browserSplitLayoutSource, /export const BrowserSplitLayout = React\.memo\(function BrowserSplitLayout/)
@@ -770,7 +844,10 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.match(addressBarSource, /getTabs\?: \(\) => readonly BrowserTab\[\]/)
   assert.match(addressBarSource, /const readTabs = useCallback/)
   assert.match(addressBarSource, /const currentTabs = readTabs\(\)/)
-  assert.match(addressBarSource, /findOpenTabSuggestionTarget\(\s*selectedSuggestion \?\? localTabFallback,\s*readTabs\(\),\s*activeTabId,/)
+  assert.match(addressBarSource, /rendererOmniboxSubmissionService\.submit\(\{/)
+  assert.match(omniboxSubmissionServiceSource, /this\.localScope\.resolveSubmission\(\{/)
+  assert.match(omniboxLocalScopeServiceSource, /findOpenTabSuggestionTarget\(/)
+  assert.match(omniboxLocalScopeServiceSource, /params\.selectedSuggestion \?\? localTabFallback/)
   assert.match(addressBarSource, /addressBar\.render\.cause\.\$\{key\}/)
   assert.match(addressBarSource, /export default React\.memo\(AddressBar\)/)
   assert.match(permissionPromptsSource, /const cvRef = React\.useRef/)

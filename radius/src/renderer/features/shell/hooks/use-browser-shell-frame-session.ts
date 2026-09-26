@@ -11,11 +11,6 @@ import {
   type FindCommand,
 } from '@renderer/features/shell/lib/find-in-page-result'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
-import {
-  CONTENTVIEW_HTML_FULLSCREEN_CHANGE_EVENT,
-  parseContentViewHtmlFullscreenChangeDetail,
-} from '@renderer/features/contentview/lib/html-fullscreen-events'
-import { permissionSiteTrace } from '@renderer/shared/permission-site-trace'
 import type {
   BrowserShellChromeVariant,
   BrowserShellFrameContextValue,
@@ -23,28 +18,9 @@ import type {
 } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import type { BrowserShellFrameSurface } from '@renderer/features/shell/lib/browser-shell-frame-surface'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { getWindowRendererContentFullscreenController } from '@renderer/features/contentview/runtime/renderer-content-fullscreen-controller'
 
 const CHAT_BUTTON_OPENING_RESERVE_MS = 800
-
-function htmlFullscreenWindowMetricsForDebug(): Record<string, unknown> {
-  const root = document.documentElement
-  return {
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    outerWidth: window.outerWidth,
-    outerHeight: window.outerHeight,
-    devicePixelRatio: window.devicePixelRatio,
-    screenWidth: window.screen.width,
-    screenHeight: window.screen.height,
-    screenAvailWidth: window.screen.availWidth,
-    screenAvailHeight: window.screen.availHeight,
-    rootClientWidth: root.clientWidth,
-    rootClientHeight: root.clientHeight,
-    rootDatasetFullscreen: root.dataset.contentviewHtmlFullscreen ?? null,
-    rootDatasetFullscreenWebContentsId:
-      root.dataset.contentviewHtmlFullscreenWebcontentsId ?? null,
-  }
-}
 
 type BrowserFrameRenderCauseInputs = Record<string, unknown>
 
@@ -127,7 +103,12 @@ export function useBrowserShellFrameSession({
   const currentProfile = useCurrentProfile()
   const { close: closeChatPanel, mode: chatPanelMode } = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanelMode !== 'closed'
-  const [htmlFullscreenWebContentsId, setHtmlFullscreenWebContentsId] = React.useState<number | null>(null)
+  const contentFullscreenController = getWindowRendererContentFullscreenController()
+  const htmlFullscreenWebContentsId = React.useSyncExternalStore(
+    contentFullscreenController.subscribe,
+    contentFullscreenController.getSnapshot,
+    contentFullscreenController.getSnapshot,
+  )
 
   const activeSlot = (
     activeTabId === null
@@ -157,94 +138,6 @@ export function useBrowserShellFrameSession({
   React.useEffect(() => {
     if (chatPanelOpen) clearChatButtonOpening()
   }, [chatPanelOpen, clearChatButtonOpening])
-
-  React.useEffect(() => {
-    const handleHtmlFullscreenChange = (event: Event) => {
-      const detail = parseContentViewHtmlFullscreenChangeDetail(
-        event instanceof CustomEvent ? event.detail : null,
-      )
-      if (!detail) return
-      setHtmlFullscreenWebContentsId((current) => {
-        const next = detail.fullscreen
-          ? detail.webContentsId
-          : current === detail.webContentsId
-            ? null
-            : current
-        permissionSiteTrace('radius.renderer.fullscreen', '[H18][H19] frame html fullscreen state observed', {
-          ...detail,
-          previousWebContentsId: current,
-          nextWebContentsId: next,
-          metrics: htmlFullscreenWindowMetricsForDebug(),
-        })
-        return next
-      })
-    }
-    window.addEventListener(
-      CONTENTVIEW_HTML_FULLSCREEN_CHANGE_EVENT,
-      handleHtmlFullscreenChange,
-    )
-    return () => {
-      window.removeEventListener(
-        CONTENTVIEW_HTML_FULLSCREEN_CHANGE_EVENT,
-        handleHtmlFullscreenChange,
-      )
-    }
-  }, [])
-
-  React.useEffect(() => {
-    if (htmlFullscreenWebContentsId === null) return
-    const fullscreenOwnerVisible = visibleTabIds.some((tabId) => {
-      const webContents = getWebContentsById(tabId)
-      return webContents?.id === htmlFullscreenWebContentsId
-    })
-    if (fullscreenOwnerVisible) return
-
-    permissionSiteTrace('radius.renderer.fullscreen', '[H19] clear stale html fullscreen owner', {
-      webContentsId: htmlFullscreenWebContentsId,
-      visibleTabIds,
-      metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-    })
-    setHtmlFullscreenWebContentsId(null)
-  }, [getWebContentsById, htmlFullscreenWebContentsId, visibleTabIds])
-
-  React.useEffect(() => {
-    const root = document.documentElement
-    if (htmlFullscreenWebContentsId === null) {
-      permissionSiteTrace('radius.renderer.fullscreen', '[H19] clear root html fullscreen dataset', {
-        metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-      })
-      delete root.dataset.contentviewHtmlFullscreen
-      delete root.dataset.contentviewHtmlFullscreenWebcontentsId
-      return undefined
-    }
-    const id = String(htmlFullscreenWebContentsId)
-    permissionSiteTrace('radius.renderer.fullscreen', '[H19] set root html fullscreen dataset:start', {
-      webContentsId: htmlFullscreenWebContentsId,
-      metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-    })
-    root.dataset.contentviewHtmlFullscreen = 'true'
-    root.dataset.contentviewHtmlFullscreenWebcontentsId = id
-    permissionSiteTrace('radius.renderer.fullscreen', '[H19] set root html fullscreen dataset:applied', {
-      webContentsId: htmlFullscreenWebContentsId,
-      metricsAfter: htmlFullscreenWindowMetricsForDebug(),
-    })
-    const raf = window.requestAnimationFrame(() => {
-      permissionSiteTrace('radius.renderer.fullscreen', '[H19] set root html fullscreen dataset:after-raf', {
-        webContentsId: htmlFullscreenWebContentsId,
-        metricsAfterRaf: htmlFullscreenWindowMetricsForDebug(),
-      })
-    })
-    return () => {
-      window.cancelAnimationFrame(raf)
-      if (root.dataset.contentviewHtmlFullscreenWebcontentsId !== id) return
-      permissionSiteTrace('radius.renderer.fullscreen', '[H19] cleanup root html fullscreen dataset', {
-        webContentsId: htmlFullscreenWebContentsId,
-        metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-      })
-      delete root.dataset.contentviewHtmlFullscreen
-      delete root.dataset.contentviewHtmlFullscreenWebcontentsId
-    }
-  }, [htmlFullscreenWebContentsId])
 
   const focusCell = React.useCallback(
     (cellId: string) => {

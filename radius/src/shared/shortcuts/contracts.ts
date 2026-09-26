@@ -105,6 +105,7 @@ export type BrowserShortcutId =
   | 'sidebar.toggle'
   // Terminal
   | 'terminal.toggle'
+  | 'terminal.split-down'
   // Navigation
   | 'nav.back'
   | 'nav.forward'
@@ -364,6 +365,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Split Tab',
     description: 'Open split-tab options for the active tab.',
     category: 'tabs',
+    target: 'main',
     menu: { menuId: 'view', order: 29 },
   },
   {
@@ -372,6 +374,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Search Tabs',
     description: 'Search and switch between open tabs.',
     category: 'tabs',
+    target: 'main',
     menu: { menuId: 'view', order: 30 },
   },
   {
@@ -380,7 +383,18 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Toggle Sidebar',
     description: 'Show or hide the tab sidebar.',
     category: 'view',
+    target: 'main',
     menu: { menuId: 'view', order: 35 },
+  },
+  {
+    id: 'terminal.split-down',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Command+J' },
+    label: 'Split Terminal Down',
+    description: 'Open and focus a new terminal below the active pane.',
+    category: 'view',
+    target: 'renderer',
+    menu: { menuId: 'view', order: 34 },
   },
   {
     id: 'terminal.toggle',

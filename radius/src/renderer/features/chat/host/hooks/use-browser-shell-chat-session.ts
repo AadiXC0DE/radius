@@ -38,6 +38,8 @@ import {
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellRadiusTurnSnapshot } from './use-browser-shell-radius-turn-snapshot'
+export { stopBrowserShellChatSession } from '../browser-shell-chat-session-control'
+import { stopBrowserShellChatSession } from '../browser-shell-chat-session-control'
 
 // Hydrate only the most-recent N turns up front, comfortably above the
 // foreground render window (30) so the initial view is full and a couple
@@ -111,32 +113,6 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       agentExecutionMode: options?.body?.agentExecutionMode ?? host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
-}
-
-function cancelActiveBrowserShellRadiusTurn(scopeId: string, sessionId: string): void {
-  const {
-    activeTurnId,
-    activeRequestId,
-  } = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
-  if (!activeTurnId && !activeRequestId) return
-
-  window.browserShell.chatTurnCancel({
-    ...(activeTurnId ? { turnId: activeTurnId } : {}),
-    ...(activeRequestId ? { requestId: activeRequestId } : {}),
-  })
-}
-
-export function stopBrowserShellChatSession(
-  scopeId: string,
-  sessionId: string,
-  cwdPath?: string,
-  options: { showStoppedNotice?: boolean } = {},
-): void {
-  cancelActiveBrowserShellRadiusTurn(scopeId, sessionId)
-  if (options.showStoppedNotice !== false) {
-    browserShellRadiusTurnStore.markActiveTurnStopped(scopeId, sessionId)
-  }
-  BrowserShellStreamingSessionService.stop(scopeId, sessionId, cwdPath)
 }
 
 /**

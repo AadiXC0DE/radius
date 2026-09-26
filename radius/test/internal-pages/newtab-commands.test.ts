@@ -33,6 +33,22 @@ const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
 )
+const activeContentViewCommandServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-active-contentview-command-service.ts',
+)
+const internalPageCommandSubscriptionServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-internal-page-command-subscription-service.ts',
+)
+const newtabCommandServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-newtab-command-service.ts',
+)
+const tabSplitServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-tab-split-service.ts',
+)
 const contentViewControlsPath = join(
   import.meta.dirname,
   '../../src/renderer/features/contentview/hooks/use-web-contents-browser-controls.ts',
@@ -51,15 +67,15 @@ const newtabHostBridgePath = join(
 )
 const newtabStartChatSubscriptionPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/tabs/hooks/use-newtab-start-chat-subscription.ts',
+  '../../src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service.ts',
 )
-const newtabAttachFilesSubscriptionPath = join(
+const newtabAttachmentServicePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/tabs/hooks/use-newtab-attach-project-subscription.ts',
+  '../../src/renderer/features/tabs/runtime/renderer-newtab-attachment-service.ts',
 )
 const chatTabRoutingPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/tabs/hooks/use-chat-tab-routing.ts',
+  '../../src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service.ts',
 )
 const chatHostPath = join(
   import.meta.dirname,
@@ -459,7 +475,7 @@ test('newtab file attachments flow from picker and drop into the seeded chat sen
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
   const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
   const subscriptionSource = await readFile(newtabStartChatSubscriptionPath, 'utf8')
-  const attachFilesSubscriptionSource = await readFile(newtabAttachFilesSubscriptionPath, 'utf8')
+  const attachFilesSubscriptionSource = await readFile(newtabAttachmentServicePath, 'utf8')
   const routingSource = await readFile(chatTabRoutingPath, 'utf8')
   const chatHostSource = await readFile(chatHostPath, 'utf8')
   const pendingSeedDispatchSource = await readFile(pendingSeedDispatchPath, 'utf8')
@@ -554,7 +570,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   const pageSource = await readFile(newtabPagePath, 'utf8')
   const internalChatSource = await readFile(internalChatPagePath, 'utf8')
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
-  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const runtimeSource = await readFile(newtabCommandServicePath, 'utf8')
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
 
@@ -612,7 +628,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   )
   assert.match(
     runtimeSource,
-    /const setDefaultBrowserAndRefreshStatus = React\.useCallback\(async \(\) => \{[\s\S]*window\.browserShell\.setDefaultBrowser\(\)[\s\S]*onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus/,
+    /function defaultSetDefaultBrowser\(\): Promise<DefaultBrowserStatus> \{[\s\S]*window\.browserShell\.setDefaultBrowser\(\)[\s\S]*onSetDefaultBrowser: \(\) => this\.setDefaultBrowserAndRefresh/,
     'newtab command handler should call the main-process default-browser API',
   )
   assert.match(
@@ -712,7 +728,7 @@ test('legacy start-chat command URLs are consumed as replace navigations', async
 
 test('start-chat command navigations are intercepted before chrome-error commits', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
-  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const runtimeSource = await readFile(activeContentViewCommandServicePath, 'utf8')
 
   assert.match(
     runtimeSource,
@@ -738,7 +754,7 @@ test('start-chat command navigations are intercepted before chrome-error commits
 
 test('newtab page messages are consumed from the bound contentview element', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
-  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const runtimeSource = await readFile(activeContentViewCommandServicePath, 'utf8')
 
   assert.match(
     commandHandlerSource,
@@ -759,17 +775,30 @@ test('newtab page messages are consumed from the bound contentview element', asy
 
 test('internal-page commands subscribe per tab and split from the emitting tab', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
-  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const runtimeSource = await readFile(internalPageCommandSubscriptionServicePath, 'utf8')
+  const contentRuntimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const newtabCommandServiceSource = await readFile(newtabCommandServicePath, 'utf8')
+  const splitServiceSource = await readFile(tabSplitServicePath, 'utf8')
 
   assert.match(
     runtimeSource,
-    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\{ signal: controller\.signal \}\)[\s\S]*for \(const webContents of manager\.list\(\)\) \{[\s\S]*scheduleSubscribeWebContents\(webContents, 'initial'\)[\s\S]*manager\.onTabAdded\(\(webContents\) => \{[\s\S]*scheduleSubscribeWebContents\(webContents, 'tab-added'\)/,
+    /for \(const webContents of binding\.manager\.list\(\)\) \{[\s\S]*this\.scheduleSubscribe\(owner, generation, webContents, 'initial'\)[\s\S]*binding\.manager\.onTabAdded\(\(webContents\) => \{/,
     'typed internal-page commands should schedule attachment for every tab, including visible inactive split cells',
   )
   assert.match(
     runtimeSource,
-    /const pending = new Map<WebContentsHandle, AbortController>\(\)/,
+    /binding\.buildHandlers\(webContents\)[\s\S]*handlers\.subscribe\(\{ signal: controller\.signal \}\)/,
+    'the window service should attach the typed command bridge through cancellable subscriptions',
+  )
+  assert.match(
+    runtimeSource,
+    /private readonly pending = new Map<WebContentsHandle, AbortController>\(\)/,
     'pending per-tab newtab command subscriptions should be cancellable while they wait for restored bridges',
+  )
+  assert.doesNotMatch(
+    contentRuntimeSource,
+    /ensureNewtabCommandSubscriptionsRef|newtabCommands\.subscribe/,
+    'React should no longer own the per-WebContents command subscription lifecycle',
   )
   assert.match(
     commandHandlerSource,
@@ -803,34 +832,34 @@ test('internal-page commands subscribe per tab and split from the emitting tab',
   )
   assert.match(
     runtimeSource,
-    /retrySubscribeWebContents\(webContents\)/,
+    /this\.retrySubscribe\(owner, generation, webContents\)/,
     'timed-out restored-tab bridge subscriptions should be retried after pending cleanup',
   )
   assert.match(
     runtimeSource,
-    /for \(const retryTimer of retryTimers\) clearTimeout\(retryTimer\)/,
+    /for \(const timer of this\.retryTimers\) clearTimeout\(timer\)/,
     'scheduled restored-tab subscription retries should be cancelled when the runtime unmounts',
   )
   assert.match(
-    runtimeSource,
-    /openUrlInSplitRef\.current\?\.\(url, \{ anchorTabId: activeWebContents\.id \}\)/,
+    newtabCommandServiceSource,
+    /onOpenUrlInSplit\(url, activeWebContents\.id\)/,
     'split open-url commands should anchor to the tab that emitted the command',
   )
   assert.match(
-    runtimeSource,
-    /openUrlInSplitRef\.current = \(url, options\) => splitTabWithUrl\(url, 'right', options\)/,
+    contentRuntimeSource,
+    /onOpenUrlInSplit: \(url, anchorTabId\) => \{\s*void splitTabWithUrl\(url, 'right', \{ anchorTabId \}\)/,
     'split open-url commands should pass the anchor separately from the right-side split direction',
   )
   assert.match(
-    runtimeSource,
-    /const requestedAnchorTabId[\s\S]*const anchorTabId = requestedAnchorTabId[\s\S]*const anchor = anchorTabId === null[\s\S]*workspaceModel\.splitWithNewTab\(anchor\.id, splitUrl, \{[\s\S]*direction,[\s\S]*activeTab: 'created'/,
+    splitServiceSource,
+    /const requestedAnchorTabId[\s\S]*const anchorTabId = requestedAnchorTabId[\s\S]*const anchor = anchorTabId === null[\s\S]*binding\.workspaceModel\.splitWithNewTab\(anchor\.id, url, \{[\s\S]*direction,[\s\S]*activeTab: 'created'/,
     'splitTabWithUrl should pass the requested anchor into the native split creation path',
   )
 })
 
 test('newtab open-url commands resolve Radius Chrome-WebUI aliases before navigation', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
-  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const runtimeSource = await readFile(newtabCommandServicePath, 'utf8')
   const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
   const contentViewControlsSource = await readFile(contentViewControlsPath, 'utf8')
 
@@ -846,7 +875,7 @@ test('newtab open-url commands resolve Radius Chrome-WebUI aliases before naviga
   )
   assert.match(
     runtimeSource,
-    /onOpenUrl: \(url, options\) => openUrlInActiveTab\(activeWebContents, url, options\)/,
+    /onOpenUrl: \(url, options\) => \{\s*this\.currentBinding\(owner, generation\)\?\.onOpenUrl\(activeWebContents, url, options\)/,
     'runtime newtab open-url callback should not load user-facing radius:// chrome-webui aliases directly',
   )
   assert.match(
@@ -903,11 +932,13 @@ test('start-chat hash fallback is consumed with duplicate suppression', async ()
 })
 
 test('newtab start-chat opens the current tab chat route', async () => {
-  const source = await readFile(tabsContextPath, 'utf8')
+  const source = await readFile(newtabStartChatSubscriptionPath, 'utf8')
+  const tabsContextSource = await readFile(tabsContextPath, 'utf8')
 
   assert.match(
     source,
-    /useNewtabStartChatSubscription\(startChatInCurrentTab\)/,
+    /this\.events\.subscribeStartChat\(this\.handleNewtabStartChat\)/,
     'newtab suggestions should route to the current-tab full chat surface',
   )
+  assert.doesNotMatch(tabsContextSource, /useNewtabStartChatSubscription/)
 })

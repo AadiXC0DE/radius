@@ -85,11 +85,9 @@ let unsubscribeKeybindingsChanged: (() => void) | null = null
 const registeredAccelerators = new Map<string, BrowserShortcutId>()
 const registeredExtensionAccelerators = new Set<string>()
 const CHAT_PANEL_ESCAPE_ACCELERATOR = 'Esc'
-const TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command+J'
 const SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR = 'CommandOrControl+A'
 let chatPanelEscapeShortcutActive = false
 let chatPanelEscapeShortcutRegistered = false
-let terminalToggleMacAliasRegistered = false
 let sidebarDragDebugMarkerShortcutRegistered = false
 // Electron throws a synchronous `TypeError` when an accelerator string
 // cannot be converted (e.g. a Chrome `commands` token like `Alt+Period`
@@ -221,7 +219,6 @@ function unregisterAll(): void {
   unsubscribeKeybindingsChanged?.()
   unsubscribeKeybindingsChanged = null
   unregisterChatPanelEscapeShortcut()
-  unregisterTerminalToggleMacAliasShortcut()
   unregisterSidebarDragDebugMarkerShortcut()
   unregisterExtensionCommandShortcuts()
   for (const accelerator of registeredAccelerators.keys()) {
@@ -316,12 +313,6 @@ function updateChatPanelEscapeShortcutRegistration(): void {
   chatPanelEscapeShortcutRegistered = registered
 }
 
-function unregisterTerminalToggleMacAliasShortcut(): void {
-  if (!terminalToggleMacAliasRegistered) return
-  safeUnregister(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR)
-  terminalToggleMacAliasRegistered = false
-}
-
 function unregisterExtensionCommandShortcuts(): void {
   for (const accelerator of registeredExtensionAccelerators) {
     safeUnregister(accelerator)
@@ -354,10 +345,6 @@ function updateRegistration(): void {
       desired.set(accelerator, entry.id)
     }
   }
-  const shouldRegisterTerminalToggleMacAlias =
-    process.platform === 'darwin' &&
-    Boolean(desired.get('Control+`') === 'terminal.toggle') &&
-    !desired.has(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR)
   logShortcutDebug('registration.snapshot', {
     focusedIsBrowserShell,
     focusedWindowId: focusedWindow?.id ?? null,
@@ -382,9 +369,6 @@ function updateRegistration(): void {
       registeredAccelerators.delete(accelerator)
       setShortcutRegistrationStatus(id, { registered: false })
     }
-  }
-  if (!focusedIsBrowserShell || !shouldRegisterTerminalToggleMacAlias) {
-    unregisterTerminalToggleMacAliasShortcut()
   }
 
   unregisterExtensionCommandShortcuts()
@@ -448,12 +432,6 @@ function updateRegistration(): void {
   }
   for (const [id, status] of registrationStatuses.entries()) {
     setShortcutRegistrationStatus(id, status)
-  }
-  if (shouldRegisterTerminalToggleMacAlias && !terminalToggleMacAliasRegistered) {
-    const registered = globalShortcut.register(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR, () => {
-      dispatchShortcut('terminal.toggle')
-    })
-    terminalToggleMacAliasRegistered = registered
   }
   if (!extensionCommandShortcutProvider || !actualFocusedBrowserShellWindow) return
   for (const shortcut of extensionCommandShortcutProvider.list()) {

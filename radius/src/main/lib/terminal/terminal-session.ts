@@ -31,6 +31,7 @@ import {
   TerminalStartupIntegrationOutputFilter,
   TerminalTitleOscTracker,
 } from './terminal-cwd-integration.ts'
+import { TerminalEventSubscribers } from './terminal-event-subscribers.ts'
 
 const DEFAULT_COLS = 120
 const DEFAULT_ROWS = 18
@@ -38,7 +39,7 @@ const MAX_REPLAY_CHARS = 1_000_000
 
 export const DEFAULT_TERMINAL_INSTANCE_ID = 'default'
 
-const terminalEventSubscribers = new Map<string, Set<WebContents>>()
+const terminalEventSubscribers = new TerminalEventSubscribers()
 
 function createTerminalId(): string {
   return `term-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
@@ -75,33 +76,19 @@ function broadcast<T>(channel: string, payload: T): void {
 
   for (const target of targets) {
     if (target.isDestroyed()) {
-      subscribers?.delete(target)
+      terminalEventSubscribers.remove(target)
       continue
     }
     target.send(channel, payload)
   }
-  if (subscribers?.size === 0) terminalEventSubscribers.delete(channel)
 }
 
 export function subscribeTerminalEvent(channel: string, target: WebContents): void {
-  if (target.isDestroyed()) return
-  let subscribers = terminalEventSubscribers.get(channel)
-  if (!subscribers) {
-    subscribers = new Set()
-    terminalEventSubscribers.set(channel, subscribers)
-  }
-  if (subscribers.has(target)) return
-  subscribers.add(target)
-  target.once('destroyed', () => {
-    unsubscribeTerminalEvent(channel, target)
-  })
+  terminalEventSubscribers.subscribe(channel, target)
 }
 
 export function unsubscribeTerminalEvent(channel: string, target: WebContents): void {
-  const subscribers = terminalEventSubscribers.get(channel)
-  if (!subscribers) return
-  subscribers.delete(target)
-  if (subscribers.size === 0) terminalEventSubscribers.delete(channel)
+  terminalEventSubscribers.unsubscribe(channel, target)
 }
 
 function clampCols(value: number | undefined): number {

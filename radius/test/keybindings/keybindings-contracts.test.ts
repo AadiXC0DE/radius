@@ -58,7 +58,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
   )
 })
 
-test('address bar focus shortcut fans out to the active address bar event', async () => {
+test('address bar focus shortcut routes through the renderer-window omnibox service', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const repoRoot = resolve(import.meta.dirname, '../..')
@@ -68,7 +68,8 @@ test('address bar focus shortcut fans out to the active address bar event', asyn
   )
 
   assert.match(tabsContextSource, /useBrowserShortcut\('address-bar\.focus'/)
-  assert.match(tabsContextSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
+  assert.match(tabsContextSource, /rendererOmniboxFocusedSessionService\.requestFocus\(activeTab\.tabId\)/)
+  assert.doesNotMatch(tabsContextSource, /browser-shell:focus-active-address-bar/)
 })
 
 test('focus composer shortcut reaches the chat page from any focus state', async () => {
@@ -174,22 +175,38 @@ test('automatic blank newtab focus replaces an old-tab native omnibar owner', as
     resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
     'utf8',
   )
+  const newtabFocusServiceSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/runtime/renderer-newtab-focus-service.ts'),
+    'utf8',
+  )
   const addressBarSource = readFileSync(
     resolve(repoRoot, 'src/renderer/features/navigation/components/address-bar.tsx'),
     'utf8',
   )
+  const windowControllerSource = readFileSync(
+    resolve(
+      repoRoot,
+      'src/renderer/features/navigation/services/renderer-omnibox-window-controller.ts',
+    ),
+    'utf8',
+  )
 
-  assert.match(runtimeSource, /requestAddressBarFocus\(targetTabId\)/)
+  assert.match(newtabFocusServiceSource, /this\.focusedSession\.requestFocus\(targetTabId\)/)
   assert.match(runtimeSource, /scheduleAcceptedNewTabAddressBarFocus/)
   assert.doesNotMatch(runtimeSource, /BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS/)
-  assert.match(addressBarSource, /subscribeAddressBarFocusIntent/)
-  assert.match(addressBarSource, /peekAddressBarFocusIntent\(\)/)
-  assert.match(addressBarSource, /consumeAddressBarFocusIntent/)
+  assert.match(windowControllerSource, /this\.focusedSessions\.createHost\(\)/)
+  assert.match(windowControllerSource, /entry\.focusedSession\.update\(\{/)
+  assert.doesNotMatch(addressBarSource, /AddressBarFocusIntent/)
   assert.doesNotMatch(runtimeSource, /pendingNewtabInputFocusIdsRef|newtab\.focus-input-requested/)
-  assert.match(addressBarSource, /new NativeOmnibarOwnership<WebContentsHandle>\(\)/)
-  assert.match(addressBarSource, /hideNativeOmnibar\('owner-changed'\)/)
-  assert.match(addressBarSource, /isCurrentPrompt\(promptId\)/)
-  assert.match(addressBarSource, /release\(promptId\)/)
+  assert.doesNotMatch(runtimeSource, /browser-shell:cancel-active-address-bar/)
+  assert.match(newtabFocusServiceSource, /this\.focusedSession\.cancelActive\(reason\)/)
+  assert.match(newtabFocusServiceSource, /this\.focusedSession\.cancelRequest\(activationRequestId\)/)
+  assert.match(windowControllerSource, /lease\.prepareSession\(\)/)
+  assert.match(windowControllerSource, /lease\.beginSession\(\{/)
+  assert.doesNotMatch(addressBarSource, /rendererOmniboxSessionLifecycleService/)
+  assert.match(windowControllerSource, /entry\.focusedSession\.isCurrentPrompt\(promptId\)/)
+  assert.match(windowControllerSource, /entry\.focusedSession\.finish\(candidatePromptId\)/)
+  assert.doesNotMatch(addressBarSource, /nativeOmniboxQueryState/)
 })
 
 test('accelerators normalize consistently for comparison and Electron', () => {
@@ -346,7 +363,7 @@ test('conflict detection distinguishes remappable, native, and reserved owners',
   )
 })
 
-test('terminal toggle keeps command-j as a small macOS alias', async () => {
+test('command-j is a remappable terminal split command, not a terminal toggle alias', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const repoRoot = resolve(import.meta.dirname, '../..')
@@ -355,9 +372,17 @@ test('terminal toggle keeps command-j as a small macOS alias', async () => {
     'utf8',
   )
 
-  assert.match(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command\+J'/)
-  assert.match(shortcutSource, /process\.platform === 'darwin'/)
-  assert.match(shortcutSource, /dispatchShortcut\('terminal\.toggle'\)/)
+  const split = getShortcut('terminal.split-down')
+  assert.ok(split)
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'darwin'), 'Command+J')
+  assert.equal(split.target, 'renderer')
+  assert.equal(isShortcutRemappable(split), true)
+  assert.equal(getDefaultConflictPolicy(split), 'radius-first')
+  assert.equal(split.menu?.menuId, 'view')
+  assert.equal(getDefaultShortcutAccelerator('terminal.toggle', 'darwin'), 'Control+`')
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'win32'), null)
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'linux'), null)
+  assert.doesNotMatch(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR|terminalToggleMacAlias/)
 })
 
 test('website shortcut fallback listens on both ContentView IPC surfaces', async () => {

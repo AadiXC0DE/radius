@@ -3,6 +3,24 @@ export const OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL = 'browser-shell:omnibar-overl
 export const OMNIBAR_OVERLAY_HIDE_CHANNEL = 'browser-shell:omnibar-overlay:hide'
 export const OMNIBAR_OVERLAY_UPDATE_CHANNEL = 'browser-shell:omnibar-overlay:update'
 export const OMNIBAR_OVERLAY_INPUT_EVENT = 'browser-shell:omnibar-overlay:input'
+export const OMNIBAR_OVERLAY_NATIVE_DIAGNOSTICS_FOR_TEST_CHANNEL =
+  'browser-shell:omnibar-overlay:native-diagnostics-for-test'
+export const OMNIBAR_OVERLAY_NATIVE_REPLACE_TEXT_FOR_TEST_CHANNEL =
+  'browser-shell:omnibar-overlay:native-replace-text-for-test'
+
+export interface NativeOmnibarDiagnostics {
+  active: boolean
+  promptId: string | null
+  value: string
+  suggestionCount: number
+  selectedIndex: number | null
+  selectedRange: { location: number; length: number } | null
+  textFieldIsFirstResponder: boolean
+  editorFrame: { x: number; y: number; width: number; height: number }
+  textFieldFrame: { x: number; y: number; width: number; height: number }
+  windowIsKey: boolean
+  applicationIsActive: boolean
+}
 
 export interface OmnibarSuggestionSessionState {
   zeroPrefixEnabled: boolean
@@ -17,7 +35,10 @@ export interface OmnibarSuggestionSessionState {
   lensActionShownInSession: boolean
 }
 
+export type OmnibarDefaultAction = 'new-tab-in-group' | 'new-terminal' | 'new-chat'
+
 export interface OmnibarOverlaySuggestion {
+  paletteAction?: OmnibarDefaultAction
   id: string
   title: string
   subtitle?: string
@@ -73,7 +94,17 @@ export interface OmnibarOverlaySelection {
 
 export interface OmnibarOverlayShowRequest {
   promptId: string
-  anchorRect: {
+  /** Exact native toolbar target captured when this prompt was opened. */
+  targetTabId?: number
+  /** Null for a single pane; otherwise the focused split leaf identity. */
+  targetCellId?: string | null
+  /** Electron layout revision used to reject a stale native launch. */
+  sourceNativeLayoutRevision?: number
+  /**
+   * Compatibility geometry for the Objective-C++ presenter. The integrated
+   * Swift presenter derives its frame from AppKit-owned toolbar geometry.
+   */
+  anchorRect?: {
     x: number
     y: number
     width: number
@@ -87,6 +118,8 @@ export interface OmnibarOverlayShowRequest {
   appearance?: 'light' | 'dark'
   scope?: OmnibarOverlayScope | null
   suggestions?: OmnibarOverlaySuggestion[]
+  /** Empty-input actions retained even when this prompt opens with a selected URL. */
+  defaultActions?: OmnibarOverlaySuggestion[]
 }
 
 export interface OmnibarOverlaySelectedSuggestion {
@@ -102,8 +135,10 @@ export interface OmnibarOverlaySelectedSuggestion {
 }
 
 export interface OmnibarOverlayShowResponse {
+  commandHeld?: boolean
   action: 'submit' | 'chat' | 'dismiss' | 'fallback'
   value: string | null
+  restorePageFocus?: boolean
   selectedSuggestion?: OmnibarOverlaySelectedSuggestion | null
 }
 
@@ -133,6 +168,20 @@ export interface OmnibarOverlayInputEvent {
   value: string
   type?: 'input' | 'delete-suggestion' | 'selection'
   keywordHintActivated?: boolean
+  /**
+   * Present when the native editor is authoritative for keyword-scope state.
+   * Older native bridges omit this field, allowing the renderer compatibility
+   * path to infer scope from the cached Chromium suggestions.
+   */
+  scopeActive?: boolean
+  scope?: OmnibarOverlayScope | null
+  scopeChanged?: boolean
+  keywordModeEntryMethod?:
+    | 'tab'
+    | 'space-at-end'
+    | 'space-in-middle'
+    | 'question-mark'
+    | 'selected-suggestion'
   preventInlineAutocomplete?: boolean
   selectedSuggestion?: OmnibarOverlaySelectedSuggestion | null
 }

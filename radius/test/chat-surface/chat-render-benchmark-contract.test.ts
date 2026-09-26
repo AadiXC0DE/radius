@@ -11,7 +11,7 @@ const chatContractSource = readFileSync(
   'utf8',
 )
 const chatVisibilityBridgeSource = readFileSync(
-  new URL('../../src/renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge.ts', import.meta.url),
+  new URL('../../src/renderer/features/tabs/runtime/renderer-chat-page-visibility-service.ts', import.meta.url),
   'utf8',
 )
 const benchmarkPageSource = readFileSync(
@@ -112,7 +112,7 @@ test('chat render benchmark exposes an automation API and Radius runner', () => 
 test('production chat tabs receive host visibility state for background rendering', () => {
   assert.match(chatContractSource, /interface ChatPageVisibilityStatePayload/)
   assert.match(chatContractSource, /'chat:visibility-state': channel<ChatPageVisibilityStatePayload>/)
-  assert.match(chatVisibilityBridgeSource, /useChatPageVisibilityStateBridge/)
+  assert.match(chatVisibilityBridgeSource, /class RendererChatPageVisibilityService/)
   assert.match(chatVisibilityBridgeSource, /isChatPageUrl/)
   assert.match(chatVisibilityBridgeSource, /pageVisible/)
   assert.match(chatVisibilityBridgeSource, /lifecycleVisibility/)

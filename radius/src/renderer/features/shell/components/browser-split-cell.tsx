@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { recordBrowserGuestFocus } from '@renderer/features/navigation/lib/browser-focus-intent'
 
 import { useBookmarkState } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import { useChooserDialogs } from '@renderer/features/permissions/use-chooser-dialogs'
@@ -27,6 +28,15 @@ import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-ex
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf
+}
+
+function LegacyChooserDialogHost({
+  webContents,
+}: {
+  webContents: Parameters<typeof useChooserDialogs>[0]
+}) {
+  useChooserDialogs(webContents)
+  return null
 }
 
 type BrowserSplitCellRenderCauseInputs = Record<string, unknown>
@@ -143,17 +153,16 @@ function summarizeSplitCellEventTarget(target: Element | null) {
 }
 
 /**
- * Hosts a single split-tree leaf: builds the per-cell context value
- * and renders the top bar + content. The bound `<contentview>`
- * element is owned by `BrowserCellContent` and registered with the
- * active-contentview registry via `bindContentView`; the cell itself
- * holds no element state and no reconciliation effects.
+ * Hosts a single fallback/page-popup split-tree leaf and builds its
+ * compatibility/product-service context. Native sidebar windows never mount
+ * this implementation: AppKit supplies pane geometry and BrowserWindow owns
+ * the attached Chromium viewport.
  *
  * Find-in-page lives at the frame level
  * (`<FindInPageSessionController />`) since there's only one focused
  * cell at a time.
  */
-export const BrowserSplitCell = React.memo(function BrowserSplitCell({
+function BrowserSplitCellImplementation({
   leaf,
 }: BrowserSplitCellProps) {
   const frame = useBrowserShellFrame()
@@ -180,17 +189,13 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     () => browserShellTabExtrasStore.getExtras(leaf.tabId),
     () => browserShellTabExtrasStore.getExtras(leaf.tabId),
   )
-  // Bind the contentview immediately, including for newtab tabs: tabs are at
-  // their real URL from birth (or load it in the same native task chain), and
-  // webPreferences.backgroundColor pre-paints the pane background, so there is
-  // no placeholder/deferred-binding window anymore.
+  // Resolve the exact WebContents immediately. Native mode passes its identity
+  // to BrowserWindow-owned viewport hosting; fallback mode binds the DOM host.
   const webContents = getWebContentsById(leaf.tabId)
   const isHtmlFullscreen = Boolean(
     webContents && htmlFullscreenWebContentsId === webContents.id,
   )
-  const isFocused =
-    activeCellId === leaf.id ||
-    (!activeCellId && activeTabId === leaf.tabId)
+  const isFocused = activeTabId === leaf.tabId
   const isFirstVisible = leaf.id === firstVisibleCellId
   const isLastVisible = leaf.id === lastVisibleCellId
 
@@ -199,7 +204,6 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const pendingPermissionState = usePermissionPrompts(
     webContents as Parameters<typeof usePermissionPrompts>[0],
   )
-  useChooserDialogs(webContents as Parameters<typeof useChooserDialogs>[0])
   const bookmark = useBookmarkState(
     webContents as Parameters<typeof useBookmarkState>[0],
     tab?.url ?? '',
@@ -327,6 +331,8 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   }, [focusLatestCell])
 
   const requestFocus = React.useCallback(() => {
+    const targetTabId = latestLeafTabIdRef.current
+    if (targetTabId !== null) recordBrowserGuestFocus(targetTabId)
     focusLatestCell('guest-focus-request')
   }, [focusLatestCell])
 
@@ -366,9 +372,15 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const permissions = React.useMemo<BrowserCellPermissions>(
     () => ({
       pending: isFocused ? pendingPermissionState.pending : null,
-      registerAnchor: isFocused ? pendingPermissionState.registerAnchor : undefined,
+      registerAnchor: isFocused
+        ? pendingPermissionState.registerAnchor
+        : undefined,
     }),
-    [isFocused, pendingPermissionState.pending, pendingPermissionState.registerAnchor],
+    [
+      isFocused,
+      pendingPermissionState.pending,
+      pendingPermissionState.registerAnchor,
+    ],
   )
 
   const cellValue = React.useMemo<BrowserCellContextValue>(
@@ -433,6 +445,9 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
 
   return (
     <BrowserCellProvider value={cellValue}>
+      <LegacyChooserDialogHost
+        webContents={webContents as Parameters<typeof useChooserDialogs>[0]}
+      />
       <ProjectGitDiffDockProvider
         browserTabId={leaf.tabId}
         enabled={diffDockEnabled}
@@ -442,6 +457,7 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
         <BrowserFrameBenchmarkProfiler id="Cell">
           <div
             className="browser-split-cell"
+            data-native-browser-cell=""
             data-focused={isFocused ? 'true' : 'false'}
             data-html-fullscreen={isHtmlFullscreen ? 'true' : 'false'}
             data-last-visible={isLastVisible ? 'true' : 'false'}
@@ -464,4 +480,10 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
       </ProjectGitDiffDockProvider>
     </BrowserCellProvider>
   )
+}
+
+export const BrowserSplitCell = React.memo(function BrowserSplitCell({
+  leaf,
+}: BrowserSplitCellProps) {
+  return <BrowserSplitCellImplementation leaf={leaf} />
 })

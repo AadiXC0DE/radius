@@ -84,6 +84,13 @@ export interface ChatPageRouteSnapshot {
   label?: string
 }
 
+export interface ChatPagePresentationSnapshot {
+  surfaceId: string
+  surfaceKind: 'chat-page' | 'sidechat'
+  browserTabId: number
+  browserViewId?: string
+}
+
 export interface ChatPageConversationSnapshot {
   id: string
   scopeId: string
@@ -217,6 +224,7 @@ export interface ChatPageVisibilityStatePayload {
 
 export interface ChatPageSnapshot {
   route: ChatPageRouteSnapshot
+  presentation?: ChatPagePresentationSnapshot
   conversation?: ChatPageConversationSnapshot
   context?: BrowserShellChatContextPayload
   runtime?: BrowserShellRuntimeSelection
@@ -403,7 +411,7 @@ export const CHAT_PAGE = defineInternalPage({
       canPrompt: boolean
     }>(),
     'chat:toggle-terminal': channel<TerminalTogglePayload>(),
-    'newtab:focus-input': channel<Record<string, never>>(),
+    'newtab:focus-input': channel<{ restore?: boolean }>(),
     'newtab:omnibar-focus-changed': channel<{
       promptId: string
       active: boolean

@@ -1,10 +1,46 @@
 import CoreGraphics
 import Foundation
 
-public enum RadiusTabPresentationKind: String, Equatable, Sendable {
+public enum RadiusTabPresentationKind: String, Codable, Equatable, Sendable {
+  case groupEmpty
   case groupHeader
+  case groupSpacer
   case pinnedTab
   case tab
+}
+
+public struct RadiusTabSegmentPresentation: Equatable, Identifiable, Sendable {
+  public let id: String
+  public let tabId: Int
+  public let title: String
+  public let active: Bool
+  public let loading: Bool
+  public let audible: Bool
+  public let muted: Bool
+  public let favicons: [String]
+  public let faviconStatus: RadiusNativeTabFaviconStatus?
+
+  public init(
+    id: String,
+    tabId: Int,
+    title: String,
+    active: Bool,
+    loading: Bool,
+    audible: Bool,
+    muted: Bool,
+    favicons: [String],
+    faviconStatus: RadiusNativeTabFaviconStatus? = nil
+  ) {
+    self.id = id
+    self.tabId = tabId
+    self.title = title
+    self.active = active
+    self.loading = loading
+    self.audible = audible
+    self.muted = muted
+    self.favicons = favicons
+    self.faviconStatus = faviconStatus
+  }
 }
 
 public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
@@ -16,7 +52,19 @@ public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
   public let active: Bool
   public let pinned: Bool
   public let collapsed: Bool
+  public let segments: [RadiusTabSegmentPresentation]
+  public let groupFaviconPreview: RadiusNativeGroupFaviconPreview
   public let frame: CGRect
+
+  /// Layout changes are consumed by the motion/layout system, not by text,
+  /// image, hover or accessibility-content reconstruction. Keep model identity
+  /// and every non-geometric presentation field in this comparison.
+  func hasSameContent(as other: Self) -> Bool {
+    id == other.id && kind == other.kind && tabIds == other.tabIds
+      && groupId == other.groupId && title == other.title && active == other.active
+      && pinned == other.pinned && collapsed == other.collapsed
+      && segments == other.segments && groupFaviconPreview == other.groupFaviconPreview
+  }
 
   public init(
     id: String,
@@ -27,6 +75,8 @@ public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
     active: Bool,
     pinned: Bool,
     collapsed: Bool,
+    segments: [RadiusTabSegmentPresentation] = [],
+    groupFaviconPreview: RadiusNativeGroupFaviconPreview = .init(),
     frame: CGRect
   ) {
     self.id = id
@@ -37,7 +87,32 @@ public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
     self.active = active
     self.pinned = pinned
     self.collapsed = collapsed
+    self.segments = segments
+    self.groupFaviconPreview = groupFaviconPreview
     self.frame = frame
+  }
+}
+
+private struct RadiusTabSlotLeafDescriptor {
+  let id: String
+  let tabId: Int
+}
+
+private struct RadiusTabSlotDescriptor {
+  let id: String
+  let leaves: [RadiusTabSlotLeafDescriptor]
+
+  var tabIds: [Int] { leaves.map(\.tabId) }
+}
+
+private extension RadiusNativeTabSlotNode {
+  var leafDescriptors: [RadiusTabSlotLeafDescriptor] {
+    switch self {
+    case .leaf(let id, let tabId):
+      return [RadiusTabSlotLeafDescriptor(id: id, tabId: tabId)]
+    case .split(_, _, let children, _):
+      return children.flatMap(\.leafDescriptors)
+    }
   }
 }
 
@@ -51,63 +126,142 @@ public enum RadiusTabMotionInstruction: Equatable, Sendable {
 public enum RadiusTabLayoutEngine {
   public static func presentationItems(
     state: RadiusNativeBrowserShellState,
-    contentWidth: CGFloat
+    contentWidth: CGFloat,
+    metrics: RadiusNativeTabMetrics = RadiusNativeTabStyle.radius.metrics(sidebarWidth: 220),
+    previewEmptyGroupIds: Set<String> = []
   ) -> [RadiusTabPresentationItem] {
-    let metrics = state.metrics
-    let tabsById = Dictionary(uniqueKeysWithValues: state.tabs.map { ($0.tabId, $0) })
-    let tabOrder = Dictionary(uniqueKeysWithValues: state.tabs.enumerated().map { ($1.tabId, $0) })
+    let tabsById = state.tabs.reduce(into: [Int: RadiusNativeTab]()) { result, tab in
+      if result[tab.tabId] == nil { result[tab.tabId] = tab }
+    }
+    let tabOrder = state.tabs.enumerated().reduce(into: [Int: Int]()) { result, pair in
+      if result[pair.element.tabId] == nil { result[pair.element.tabId] = pair.offset }
+    }
     let groupsByTabId = state.tabGroups.reduce(into: [Int: RadiusNativeTabGroup]()) { result, group in
       for tabId in group.tabIds { result[tabId] = group }
     }
 
-    let slotTabIds: [[Int]]
+    let slotDescriptors: [RadiusTabSlotDescriptor]
     if state.splitLayout.slots.isEmpty {
-      slotTabIds = state.tabs.map { [$0.tabId] }
+      slotDescriptors = state.tabs.map {
+        RadiusTabSlotDescriptor(
+          id: "tab:\($0.tabId)",
+          leaves: [RadiusTabSlotLeafDescriptor(id: "tab:\($0.tabId)", tabId: $0.tabId)]
+        )
+      }
     } else {
       let represented = Set(state.splitLayout.slots.flatMap { $0.root.tabIds })
-      slotTabIds = state.splitLayout.slots.map { $0.root.tabIds } +
-        state.tabs.filter { !represented.contains($0.tabId) }.map { [$0.tabId] }
+      slotDescriptors = state.splitLayout.slots.map {
+        RadiusTabSlotDescriptor(id: $0.id, leaves: $0.root.leafDescriptors)
+      } +
+        state.tabs
+          .filter { !represented.contains($0.tabId) }
+          .map {
+            RadiusTabSlotDescriptor(
+              id: "tab:\($0.tabId)",
+              leaves: [RadiusTabSlotLeafDescriptor(id: "tab:\($0.tabId)", tabId: $0.tabId)]
+            )
+          }
     }
 
-    let sortedSlots = slotTabIds.sorted { left, right in
-      let leftRank = left.compactMap { tabOrder[$0] }.min() ?? Int.max
-      let rightRank = right.compactMap { tabOrder[$0] }.min() ?? Int.max
+    let sortedSlots = slotDescriptors.sorted { left, right in
+      let leftRank = left.tabIds.compactMap { tabOrder[$0] }.min() ?? Int.max
+      let rightRank = right.tabIds.compactMap { tabOrder[$0] }.min() ?? Int.max
       return leftRank < rightRank
     }
 
-    var orderedDescriptors: [(kind: RadiusTabPresentationKind, tabIds: [Int], group: RadiusNativeTabGroup?)] = []
+    var orderedDescriptors: [(
+      kind: RadiusTabPresentationKind,
+      slotID: String,
+      tabIds: [Int],
+      group: RadiusNativeTabGroup?
+    )] = []
     var emittedGroups = Set<String>()
 
-    func appendGroup(_ group: RadiusNativeTabGroup) {
+    func appendGroup(_ group: RadiusNativeTabGroup, at insertionIndex: Int? = nil) {
       guard emittedGroups.insert(group.id).inserted else { return }
-      orderedDescriptors.append((.groupHeader, group.tabIds, group))
-      guard !group.collapsed else { return }
+      var groupDescriptors: [(
+        kind: RadiusTabPresentationKind,
+        slotID: String,
+        tabIds: [Int],
+        group: RadiusNativeTabGroup?
+      )] = [(.groupHeader, "group:\(group.id)", group.tabIds, group)]
+      if group.collapsed {
+        if let insertionIndex {
+          orderedDescriptors.insert(contentsOf: groupDescriptors, at: insertionIndex)
+        } else {
+          orderedDescriptors.append(contentsOf: groupDescriptors)
+        }
+        return
+      }
       let groupIDs = Set(group.tabIds)
-      orderedDescriptors.append(contentsOf: sortedSlots.compactMap { candidate in
-        guard candidate.contains(where: groupIDs.contains) else { return nil }
-        return (.tab, candidate, group)
-      })
+      let groupSlots: [(
+        kind: RadiusTabPresentationKind,
+        slotID: String,
+        tabIds: [Int],
+        group: RadiusNativeTabGroup?
+      )] = sortedSlots.compactMap { candidate in
+        guard candidate.tabIds.contains(where: groupIDs.contains) else { return nil }
+        return (
+          kind: .tab,
+          slotID: candidate.id,
+          tabIds: candidate.tabIds,
+          group: group
+        )
+      }
+      groupDescriptors.append(contentsOf: groupSlots)
+      if groupSlots.isEmpty,
+         group.kind == "project-chat" || previewEmptyGroupIds.contains(group.id) {
+        groupDescriptors.append((.groupEmpty, "group-empty:\(group.id)", [], group))
+      }
+      if !groupSlots.isEmpty || group.kind == "project-chat" || previewEmptyGroupIds.contains(group.id) {
+        groupDescriptors.append((.groupSpacer, "group-spacer:\(group.id)", [], group))
+      }
+      if let insertionIndex {
+        orderedDescriptors.insert(contentsOf: groupDescriptors, at: insertionIndex)
+      } else {
+        orderedDescriptors.append(contentsOf: groupDescriptors)
+      }
     }
 
-    let pinnedSlots = sortedSlots.filter { ids in
-      guard let tab = ids.compactMap({ tabsById[$0] }).first else { return false }
+    let pinnedSlots = sortedSlots.filter { descriptor in
+      guard let tab = descriptor.tabIds.compactMap({ tabsById[$0] }).first else { return false }
       return tab.pinned && groupsByTabId[tab.tabId] == nil
     }
     for group in state.tabGroups where group.pinned {
       appendGroup(group)
     }
-    for ids in sortedSlots {
+    let pinnedGroupDescriptorCount = orderedDescriptors.count
+    for descriptor in sortedSlots {
+      let ids = descriptor.tabIds
       guard let representative = ids.compactMap({ tabsById[$0] }).first else { continue }
       if representative.pinned && groupsByTabId[representative.tabId] == nil { continue }
       let group = ids.compactMap { groupsByTabId[$0] }.first
       if let group {
         if !group.pinned { appendGroup(group) }
       } else {
-        orderedDescriptors.append((.tab, ids, nil))
+        orderedDescriptors.append((.tab, descriptor.id, ids, nil))
       }
     }
-    for group in state.tabGroups where !group.pinned {
-      appendGroup(group)
+    for group in state.tabGroups where !group.pinned && !emittedGroups.contains(group.id) {
+      guard let targetOrderIndex = group.emptyGroupOrderIndex else {
+        appendGroup(group)
+        continue
+      }
+      var insertionIndex = orderedDescriptors.count
+      var orderIndex = 0
+      for descriptorIndex in pinnedGroupDescriptorCount..<orderedDescriptors.count {
+        let descriptor = orderedDescriptors[descriptorIndex]
+        if targetOrderIndex <= orderIndex {
+          insertionIndex = descriptorIndex
+          break
+        }
+        if descriptor.kind == .tab || descriptor.kind == .groupEmpty {
+          orderIndex += 1
+        } else if descriptor.kind == .groupHeader, descriptor.group?.collapsed == true {
+          orderIndex += descriptor.group?.tabIds.count ?? 0
+        }
+      }
+      appendGroup(group, at: insertionIndex)
     }
 
     var items: [RadiusTabPresentationItem] = []
@@ -119,10 +273,18 @@ public enum RadiusTabLayoutEngine {
       let spacing = CGFloat(metrics.pinnedTileSpacing)
       let availableWidth = max(0, contentWidth - leftInset - rightInset)
       let minimumWidth = max(1, CGFloat(metrics.pinnedTileMinimumWidth))
-      let columnCount = max(1, Int(floor((availableWidth + spacing) / (minimumWidth + spacing))))
-      let tileWidth = max(1, (availableWidth - CGFloat(columnCount - 1) * spacing) / CGFloat(columnCount))
+      let maximumColumnCount = max(
+        1,
+        Int(floor((availableWidth + spacing) / (minimumWidth + spacing)))
+      )
+      let columnCount = min(pinnedSlots.count, maximumColumnCount)
+      let tileWidth = max(
+        minimumWidth,
+        ((availableWidth - CGFloat(columnCount - 1) * spacing) / CGFloat(columnCount)).rounded()
+      )
       let tileHeight = CGFloat(metrics.pinnedTileHeight)
-      for (index, ids) in pinnedSlots.enumerated() {
+      for (index, descriptor) in pinnedSlots.enumerated() {
+        let ids = descriptor.tabIds
         guard let tab = ids.compactMap({ tabsById[$0] }).first else { continue }
         let column = index % columnCount
         let row = index / columnCount
@@ -133,7 +295,7 @@ public enum RadiusTabLayoutEngine {
           height: tileHeight
         )
         items.append(RadiusTabPresentationItem(
-          id: "slot:\(ids.map(String.init).joined(separator: ":"))",
+          id: "slot:\(descriptor.id)",
           kind: .pinnedTab,
           tabIds: ids,
           groupId: nil,
@@ -152,16 +314,23 @@ public enum RadiusTabLayoutEngine {
 
     items.append(contentsOf: orderedDescriptors.compactMap { descriptor in
       let isGroupHeader = descriptor.kind == .groupHeader
-      let height = CGFloat(isGroupHeader ? metrics.groupHeaderHeight : metrics.rowHeight)
+      let isGroupSpacer = descriptor.kind == .groupSpacer
+      let height = CGFloat(
+        isGroupSpacer
+          ? metrics.groupSpacerHeight
+          : isGroupHeader ? metrics.groupHeaderHeight : metrics.rowHeight
+      )
       let leftInset = CGFloat(
-        isGroupHeader || descriptor.group == nil
+        isGroupHeader || isGroupSpacer || descriptor.group == nil
           ? metrics.normalLeftInset
           : metrics.groupedLeftInset
       )
       let rightInset = CGFloat(
         isGroupHeader
           ? metrics.groupHeaderRightInset
-          : descriptor.group == nil ? metrics.normalRightInset : metrics.groupedRightInset
+          : isGroupSpacer
+            ? metrics.groupHeaderRightInset
+            : descriptor.group == nil ? metrics.normalRightInset : metrics.groupedRightInset
       )
       let frame = CGRect(
         x: leftInset,
@@ -172,6 +341,14 @@ public enum RadiusTabLayoutEngine {
       y += height + CGFloat(metrics.rowSpacing)
 
       if isGroupHeader, let group = descriptor.group {
+        let memberIDs = Set(group.tabIds)
+        var previewSources: [String] = []
+        var previewCount = 0
+        for slot in sortedSlots where slot.tabIds.contains(where: memberIDs.contains) {
+          guard let tab = slot.tabIds.lazy.compactMap({ tabsById[$0] }).first else { continue }
+          previewCount += 1
+          if previewSources.count < 4 { previewSources.append(tab.favicons.first ?? "") }
+        }
         return RadiusTabPresentationItem(
           id: "group:\(group.id)",
           kind: .groupHeader,
@@ -181,6 +358,35 @@ public enum RadiusTabLayoutEngine {
           active: group.tabIds.contains(state.activeTabId ?? -1),
           pinned: group.pinned,
           collapsed: group.collapsed,
+          groupFaviconPreview: .init(sources: previewSources, totalCount: previewCount),
+          frame: frame
+        )
+      }
+
+      if descriptor.kind == .groupEmpty, let group = descriptor.group {
+        return RadiusTabPresentationItem(
+          id: descriptor.slotID,
+          kind: .groupEmpty,
+          tabIds: [],
+          groupId: group.id,
+          title: "No tabs",
+          active: false,
+          pinned: group.pinned,
+          collapsed: false,
+          frame: frame
+        )
+      }
+
+      if isGroupSpacer, let group = descriptor.group {
+        return RadiusTabPresentationItem(
+          id: descriptor.slotID,
+          kind: .groupSpacer,
+          tabIds: [],
+          groupId: group.id,
+          title: "",
+          active: false,
+          pinned: group.pinned,
+          collapsed: false,
           frame: frame
         )
       }
@@ -194,7 +400,7 @@ public enum RadiusTabLayoutEngine {
         splitTitle = tab.title.isEmpty ? "New Tab" : tab.title
       }
       return RadiusTabPresentationItem(
-        id: "slot:\(descriptor.tabIds.map(String.init).joined(separator: ":"))",
+          id: "slot:\(descriptor.slotID)",
         kind: .tab,
         tabIds: descriptor.tabIds,
         groupId: descriptor.group?.id,
@@ -202,6 +408,26 @@ public enum RadiusTabLayoutEngine {
         active: descriptor.tabIds.contains(state.activeTabId ?? -1),
         pinned: tab.pinned || descriptor.group?.pinned == true,
         collapsed: false,
+        segments: slotDescriptors
+          .first(where: { $0.id == descriptor.slotID })?
+          .leaves
+          .compactMap { leaf in
+            guard let segmentTab = tabsById[leaf.tabId] else { return nil }
+            let isActive = state.activeTabId != nil
+              ? state.activeTabId == leaf.tabId
+              : state.splitLayout.focusedCellId == leaf.id
+            return RadiusTabSegmentPresentation(
+              id: leaf.id,
+              tabId: leaf.tabId,
+              title: segmentTab.title.isEmpty ? "New Tab" : segmentTab.title,
+              active: isActive,
+              loading: segmentTab.loading,
+              audible: segmentTab.audible,
+              muted: segmentTab.muted,
+              favicons: segmentTab.favicons,
+              faviconStatus: segmentTab.faviconStatus
+            )
+          } ?? [],
         frame: frame
       )
     })

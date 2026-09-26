@@ -1,0 +1,602 @@
+import {
+  buildRadiusCoreTerminalPopoutPageUrl,
+  parseTerminalPopoutPageUrl,
+  resolveInternalPageAlias,
+} from '@shared/internal-pages/urls'
+import { createTerminalInstanceId } from '@renderer/features/terminal/terminal-tabs-state'
+import {
+  findLeaf,
+  findSlotContainingCell,
+  findSlotContainingTab,
+  focusedLeaf,
+  visibleTabIds,
+  type SplitDirection,
+  type TabSlotsState,
+} from '../lib/tab-slots'
+import {
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
+} from '../lib/benchmark-diagnostics'
+import type { TabManager, WebContentsHandle } from './tab-manager'
+import type {
+  TabWorkspaceModel,
+  WorkspaceActivationOutcome,
+  WorkspaceSplitOutcome,
+  WorkspaceSnapshot,
+} from '../workspace/tab-workspace-model'
+
+export type RendererSplitRevisionOptions = {
+  expectedLayoutRevision?: number
+  expectedRevision?: number
+}
+
+export type RendererSplitTabWithTabOptions = RendererSplitRevisionOptions & {
+  anchorTabId?: number
+  createNewTabForSameSplitDrop?: boolean
+  createNewTabOnSelfDrop?: boolean
+  targetClientPoint?: { x: number; y: number } | null
+}
+
+export type RendererSplitTabWithNewTabOptions = RendererSplitRevisionOptions & {
+  anchorTabId?: number
+}
+
+export type RendererTabSplitCommitKind =
+  | 'move-split-tab'
+  | 'resize-split'
+  | 'separate-tab-from-split'
+  | 'split-tab-with-blank-anchor'
+  | 'split-tab-with-blank-partner'
+  | 'split-tab-with-new-tab'
+  | 'split-tab-with-tab'
+  | 'split-tab-with-url'
+
+export type RendererTabSplitCommit = {
+  kind: RendererTabSplitCommitKind
+  presentation: 'full' | 'layout-only'
+  snapshot: WorkspaceSnapshot
+  tabId: number | null
+  /** Created destination before the guest publishes its first observed URL. */
+  targetUrl?: string
+  syncViewport: boolean
+}
+
+export type RendererTabSplitFocusPreparation = {
+  focusMode: string
+  focusedGuest: boolean
+  hasContentView: boolean
+  postedComposerFocus: boolean
+}
+
+export type RendererTabSplitFocusCommit = {
+  cellId: string
+  outcome: WorkspaceActivationOutcome
+  preparation: RendererTabSplitFocusPreparation
+  tabId: number
+  targetHandle: WebContentsHandle
+}
+
+export interface RendererTabSplitRuntimeBinding {
+  tabManager: Pick<TabManager, 'list'>
+  workspaceModel: Pick<
+    TabWorkspaceModel,
+    | 'clearAutoLastTabReplacement'
+    | 'createActiveTab'
+    | 'getLatest'
+    | 'activateTab'
+    | 'moveSplitTab'
+    | 'splitTabs'
+    | 'splitWithNewTab'
+    | 'setSplitSizes'
+    | 'unsplitTab'
+  >
+  closeTab: (tabId: number, expectedLayoutRevision: number) => Promise<boolean>
+  readNativeSnapshot: () => BrowserShellElectronWebContentsCurrentWindowSnapshot
+  prepareFocus: (context: {
+    cellId: string
+    tabId: number
+    targetHandle: WebContentsHandle | null
+  }) => RendererTabSplitFocusPreparation
+  getTargetCellIdAtClientPoint: (
+    point: RendererSplitTabWithTabOptions['targetClientPoint'],
+  ) => string | null
+  resolveBlankTabUrl: (
+    purpose: 'drag-partner' | 'new-tab',
+  ) => string | null
+  onCommitted: (commit: RendererTabSplitCommit) => void
+  onFocusCommitted: (commit: RendererTabSplitFocusCommit) => void
+}
+
+function nowMs(): number {
+  return globalThis.performance?.now() ?? Date.now()
+}
+
+function splitTabUrl(rawValue: string): string {
+  const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
+  if (!terminalPayload || terminalPayload.transferTerminalTabs) return rawValue
+  return buildRadiusCoreTerminalPopoutPageUrl({
+    ...terminalPayload,
+    terminalInstanceId: createTerminalInstanceId(),
+  })
+}
+
+function terminalTransferUrlWithOwner(
+  rawValue: string,
+  ownerBrowserTabId: number,
+): string | null {
+  const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
+  if (!terminalPayload?.transferTerminalTabs) return null
+  return buildRadiusCoreTerminalPopoutPageUrl({
+    ...terminalPayload,
+    ownerBrowserTabId,
+  })
+}
+
+function oppositeSplitDirection(direction: SplitDirection): SplitDirection {
+  switch (direction) {
+    case 'left': return 'right'
+    case 'right': return 'left'
+    case 'up': return 'down'
+    case 'down': return 'up'
+  }
+}
+
+function siblingAnchorForSplitDrop(
+  layout: TabSlotsState,
+  tabId: number,
+  direction: SplitDirection,
+): number | null {
+  const slot = findSlotContainingTab(layout, tabId)
+  if (!slot) return null
+  const siblingTabIds = visibleTabIds(slot.root).filter((candidate) => candidate !== tabId)
+  if (siblingTabIds.length === 0) return null
+  return direction === 'right' || direction === 'down'
+    ? siblingTabIds[siblingTabIds.length - 1] ?? null
+    : siblingTabIds[0] ?? null
+}
+
+function tabIdForCellId(layout: TabSlotsState, cellId: string | null): number | null {
+  if (!cellId) return null
+  const slot = findSlotContainingCell(layout, cellId)
+  const leaf = slot ? findLeaf(slot.root, cellId) : null
+  return leaf?.tabId ?? null
+}
+
+function matchesExpectedRevisions(
+  snapshot: WorkspaceSnapshot,
+  options: RendererSplitRevisionOptions,
+): boolean {
+  return (
+    (options.expectedRevision === undefined ||
+      options.expectedRevision === snapshot.nativeRevision) &&
+    (options.expectedLayoutRevision === undefined ||
+      options.expectedLayoutRevision === snapshot.nativeLayoutRevision)
+  )
+}
+
+/**
+ * Window-lifetime semantic owner for split-tab commands.
+ *
+ * The service keeps no tab or layout state. Every decision is made from the
+ * latest TabWorkspaceModel snapshot, every mutation is revision-fenced, and
+ * presentation is notified only after the model has folded Electron's
+ * authoritative commit.
+ */
+export class RendererTabSplitService {
+  private owner: object | null = null
+  private binding: RendererTabSplitRuntimeBinding | null = null
+
+  bind(owner: object, binding: RendererTabSplitRuntimeBinding): () => boolean {
+    this.owner = owner
+    this.binding = binding
+    return () => this.release(owner)
+  }
+
+  release(owner: object): boolean {
+    if (this.owner !== owner) return false
+    this.owner = null
+    this.binding = null
+    return true
+  }
+
+  readonly splitTabWithTab = async (
+    tabId: number,
+    direction: SplitDirection = 'right',
+    options: RendererSplitTabWithTabOptions = {},
+  ): Promise<void> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return
+    if (!binding.tabManager.list().some((handle) => handle.id === tabId)) return
+
+    const before = binding.workspaceModel.getLatest()
+    if (!matchesExpectedRevisions(before, options)) return
+    const initialLayout = before.splits
+    const explicitAnchorTabId = options.anchorTabId
+    if (
+      explicitAnchorTabId !== undefined &&
+      !findSlotContainingTab(initialLayout, explicitAnchorTabId)
+    ) return
+    const targetCellId = explicitAnchorTabId === undefined
+      ? binding.getTargetCellIdAtClientPoint(options.targetClientPoint ?? null)
+      : null
+    const targetAnchorTabId = tabIdForCellId(initialLayout, targetCellId)
+    let anchorTabId = explicitAnchorTabId ?? targetAnchorTabId ??
+      focusedLeaf(initialLayout)?.tabId ?? before.activeTabId
+    const expectedRevision = options.expectedRevision ?? before.nativeRevision
+    const sourceDropSlot = findSlotContainingTab(initialLayout, tabId)
+    const anchorDropSlot = anchorTabId !== null
+      ? findSlotContainingTab(initialLayout, anchorTabId)
+      : null
+    const splitDropAnchorTabId =
+      options.createNewTabForSameSplitDrop === true &&
+      anchorTabId !== null &&
+      sourceDropSlot !== null &&
+      anchorDropSlot !== null &&
+      sourceDropSlot.id === anchorDropSlot.id &&
+      visibleTabIds(sourceDropSlot.root).length > 1
+        ? anchorTabId
+        : options.createNewTabOnSelfDrop === true && anchorTabId === tabId
+          ? tabId
+          : null
+
+    if (splitDropAnchorTabId !== null) {
+      const url = binding.resolveBlankTabUrl('drag-partner')
+      if (!url) return
+      binding.workspaceModel.clearAutoLastTabReplacement()
+      const outcome = binding.workspaceModel.splitWithNewTab(splitDropAnchorTabId, url, {
+        direction,
+        activeTab: 'created',
+        cause: { source: 'radius', label: 'runtime.split-tab-with-tab.blank-partner' },
+        expectedRevision,
+      })
+      if (!outcome) return
+      this.commit(owner, {
+        kind: 'split-tab-with-blank-partner',
+        presentation: 'full',
+        snapshot: outcome.snapshot,
+        tabId: outcome.tabId,
+        syncViewport: false,
+      })
+      return
+    }
+
+    if (anchorTabId === null || anchorTabId === tabId) {
+      const siblingAnchorTabId = anchorTabId === tabId
+        ? siblingAnchorForSplitDrop(initialLayout, tabId, direction)
+        : null
+      if (siblingAnchorTabId !== null) {
+        anchorTabId = siblingAnchorTabId
+      } else {
+        const url = binding.resolveBlankTabUrl('drag-partner')
+        if (!url) return
+        binding.workspaceModel.clearAutoLastTabReplacement()
+        const outcome = binding.workspaceModel.splitWithNewTab(tabId, url, {
+          direction: oppositeSplitDirection(direction),
+          activeTab: 'anchor',
+          cause: { source: 'radius', label: 'runtime.split-tab-with-tab.blank-anchor' },
+          expectedRevision,
+        })
+        if (!outcome) return
+        this.commit(owner, {
+          kind: 'split-tab-with-blank-anchor',
+          presentation: 'full',
+          snapshot: outcome.snapshot,
+          tabId,
+          syncViewport: false,
+        })
+        return
+      }
+    }
+
+    const outcome = binding.workspaceModel.splitTabs(anchorTabId, [tabId], {
+      direction,
+      activeTabId: tabId,
+      cause: { source: 'radius', label: 'runtime.split-tab-with-tab' },
+      expectedRevision,
+    })
+    if (!outcome) return
+    this.commit(owner, {
+      kind: 'split-tab-with-tab',
+      presentation: 'full',
+      snapshot: outcome.snapshot,
+      tabId,
+      syncViewport: false,
+    })
+  }
+
+  readonly splitTabWithNewTab = async (
+    direction: SplitDirection = 'right',
+    options: RendererSplitTabWithNewTabOptions = {},
+  ): Promise<number | null> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return null
+    const before = binding.workspaceModel.getLatest()
+    if (!matchesExpectedRevisions(before, options)) return null
+    const explicitAnchorTabId = options.anchorTabId
+    if (
+      explicitAnchorTabId !== undefined &&
+      !findSlotContainingTab(before.splits, explicitAnchorTabId)
+    ) return null
+    const anchorTabId = explicitAnchorTabId ?? focusedLeaf(before.splits)?.tabId ?? before.activeTabId
+    const expectedRevision = options.expectedRevision ?? before.nativeRevision
+    const url = binding.resolveBlankTabUrl('new-tab')
+    if (!url) return null
+    binding.workspaceModel.clearAutoLastTabReplacement()
+    const anchor = anchorTabId === null
+      ? null
+      : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null
+    const outcome = anchor
+      ? binding.workspaceModel.splitWithNewTab(anchor.id, url, {
+          direction,
+          activeTab: 'created',
+          cause: { source: 'radius', label: 'runtime.split-tab-with-new-tab' },
+          expectedRevision,
+        })
+      : await binding.workspaceModel.createActiveTab(url, {
+          cause: { source: 'radius', label: 'runtime.split-tab-with-new-tab.no-anchor' },
+          expectedRevision,
+        })
+    if (!outcome) return null
+    this.commit(owner, {
+      kind: 'split-tab-with-new-tab',
+      presentation: 'full',
+      snapshot: outcome.snapshot,
+      tabId: outcome.tabId,
+      syncViewport: false,
+    })
+    return outcome.tabId
+  }
+
+  readonly splitTabWithUrl = async (
+    rawValue: string,
+    direction: SplitDirection = 'right',
+    options: { anchorTabId?: number | null } = {},
+  ): Promise<number | null> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return null
+    const before = binding.workspaceModel.getLatest()
+    const explicitAnchorTabId = typeof options.anchorTabId === 'number'
+      ? options.anchorTabId
+      : null
+    const requestedAnchorTabId =
+      explicitAnchorTabId !== null &&
+      findSlotContainingTab(before.splits, explicitAnchorTabId)
+        ? explicitAnchorTabId
+        : null
+    if (explicitAnchorTabId !== null && requestedAnchorTabId === null) return null
+    const anchorTabId = requestedAnchorTabId ?? focusedLeaf(before.splits)?.tabId ?? before.activeTabId
+    const url = splitTabUrl(rawValue)
+    const anchor = anchorTabId === null
+      ? null
+      : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null
+    // A captured pane that disappeared must not fall through to standalone tab creation.
+    if (explicitAnchorTabId !== null && (!anchor || anchor.isDestroyed)) return null
+    binding.workspaceModel.clearAutoLastTabReplacement()
+    const outcome = anchor
+      ? binding.workspaceModel.splitWithNewTab(anchor.id, url, {
+          direction,
+          activeTab: 'created',
+          cause: { source: 'radius', label: 'runtime.split-tab-with-url' },
+          expectedRevision: before.nativeRevision,
+        })
+      : await binding.workspaceModel.createActiveTab(url, {
+          cause: { source: 'radius', label: 'runtime.split-tab-with-url.no-anchor' },
+          expectedRevision: before.nativeRevision,
+        })
+    if (!outcome) return null
+    const tabId = outcome.tabId
+    const handle = binding.tabManager.list().find((candidate) => candidate.id === tabId) ?? null
+    if (!handle) throw new Error('workspace split create did not attach its WebContents handle')
+    const transferUrl = terminalTransferUrlWithOwner(url, tabId)
+    if (transferUrl) {
+      await Promise.resolve(handle.loadURL(resolveInternalPageAlias(transferUrl))).catch((error) => {
+        console.error('[browser-shell] failed to apply terminal split owner url', error)
+      })
+    }
+    this.commit(owner, {
+      kind: 'split-tab-with-url',
+      presentation: 'full',
+      snapshot: outcome.snapshot,
+      tabId,
+      targetUrl: transferUrl ?? url,
+      syncViewport: false,
+    })
+    return tabId
+  }
+
+  readonly separateTabFromSplit = async (
+    tabId: number,
+    options: RendererSplitRevisionOptions = {},
+  ): Promise<void> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return
+    if (!binding.tabManager.list().some((handle) => handle.id === tabId)) return
+    const before = binding.workspaceModel.getLatest()
+    if (!matchesExpectedRevisions(before, options)) return
+    const sourceSlot = findSlotContainingTab(before.splits, tabId)
+    if (!sourceSlot || visibleTabIds(sourceSlot.root).length <= 1) return
+    const outcome = binding.workspaceModel.unsplitTab(tabId, {
+      closeEmptyWindow: false,
+      cause: { source: 'radius', label: 'runtime.separate-tab-from-split' },
+      expectedRevision: options.expectedRevision ?? before.nativeRevision,
+    })
+    if (!outcome) return
+    this.commit(owner, {
+      kind: 'separate-tab-from-split',
+      presentation: 'full',
+      snapshot: outcome.snapshot,
+      tabId,
+      syncViewport: false,
+    })
+  }
+
+  readonly moveSplitTab = async (
+    tabId: number,
+    direction: BrowserShellElectronWebContentsSplitTabMoveDirection,
+    options: RendererSplitRevisionOptions = {},
+  ): Promise<void> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return
+    if (!binding.tabManager.list().some((handle) => handle.id === tabId)) return
+    const before = binding.workspaceModel.getLatest()
+    if (!matchesExpectedRevisions(before, options)) return
+    const sourceSlot = findSlotContainingTab(before.splits, tabId)
+    if (!sourceSlot || visibleTabIds(sourceSlot.root).length <= 1) return
+    const outcome = binding.workspaceModel.moveSplitTab(tabId, direction, {
+      cause: {
+        source: 'radius',
+        label: 'runtime.move-split-tab',
+      },
+      expectedRevision: options.expectedRevision ?? before.nativeRevision,
+    })
+    if (!outcome || outcome.snapshot.nativeLayoutRevision === before.nativeLayoutRevision) return
+    this.commit(owner, {
+      kind: 'move-split-tab',
+      presentation: 'full',
+      snapshot: outcome.snapshot,
+      tabId,
+      syncViewport: true,
+    })
+  }
+
+  readonly closeSplitCell = async (cellId: string): Promise<boolean> => {
+    const binding = this.binding
+    if (!binding) return false
+    const before = binding.workspaceModel.getLatest()
+    const slot = findSlotContainingCell(before.splits, cellId)
+    const tabId = slot ? findLeaf(slot.root, cellId)?.tabId ?? null : null
+    if (tabId === null) return false
+
+    const nativeSnapshot = binding.readNativeSnapshot()
+    const nativeSlot = findSlotContainingCell(nativeSnapshot.layout, cellId)
+    const nativeTabId = nativeSlot
+      ? findLeaf(nativeSlot.root, cellId)?.tabId ?? null
+      : null
+    if (nativeTabId !== tabId || !nativeSnapshot.ids.includes(tabId)) return false
+    return await binding.closeTab(tabId, nativeSnapshot.layoutRevision)
+  }
+
+  readonly focusSplitCell = async (cellId: string): Promise<void> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return
+    const focusStartedAtMs = nowMs()
+    const handles = binding.tabManager.list()
+    const before = binding.workspaceModel.getLatest()
+    const targetSlot = findSlotContainingCell(before.splits, cellId)
+    if (!targetSlot) {
+      recordBenchmarkDuration('focusSplitCell.staleCell', focusStartedAtMs, {
+        cellId,
+        tabCount: handles.length,
+      })
+      return
+    }
+    const tabId = findLeaf(targetSlot.root, cellId)?.tabId ?? null
+    if (tabId === null) {
+      recordBenchmarkDuration('focusSplitCell.missingTargetTab', focusStartedAtMs, {
+        cellId,
+        tabCount: handles.length,
+      })
+      return
+    }
+    const targetHandle = handles.find((handle) => handle.id === tabId) ?? null
+    const preparation = binding.prepareFocus({ cellId, tabId, targetHandle })
+    recordBenchmarkEvent('focusSplitCell.focusGuest', {
+      cellId,
+      focusMode: preparation.focusMode,
+      focusedGuest: preparation.focusedGuest,
+      hasContentView: preparation.hasContentView,
+      postedComposerFocus: preparation.postedComposerFocus,
+      tabCount: handles.length,
+      tabId,
+    })
+    if (before.splits.focusedCellId === cellId && before.activeTabId === tabId) {
+      recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
+        activeTabId: before.activeTabId,
+        cellId,
+        focusedGuest: preparation.focusedGuest,
+        postedComposerFocus: preparation.postedComposerFocus,
+        tabCount: handles.length,
+      })
+      return
+    }
+    if (!targetHandle) {
+      recordBenchmarkDuration('focusSplitCell.missingTargetHandle', focusStartedAtMs, {
+        cellId,
+        tabCount: handles.length,
+        tabId,
+      })
+      return
+    }
+    const activationStartedAtMs = nowMs()
+    const outcome = binding.workspaceModel.activateTab(tabId, {
+      focusedCellId: cellId,
+      cause: { source: 'radius', label: 'runtime.focus-split-cell' },
+      expectedRevision: before.nativeRevision,
+    })
+    const activation = outcome?.nativeResult
+    recordBenchmarkDuration('focusSplitCell.nativeActivation', activationStartedAtMs, {
+      activeTabId: activation?.activeTabId ?? null,
+      acceptedRevision: activation?.acceptedRevision ?? null,
+      cellId,
+      success: activation?.success === true,
+      tabId,
+    })
+    if (!activation?.success || activation.activeTabId !== tabId || !outcome) {
+      recordBenchmarkDuration('focusSplitCell.nativeActivationRejected', focusStartedAtMs, {
+        acknowledgedTabId: activation?.activeTabId ?? null,
+        cellId,
+        success: activation?.success === true,
+        tabId,
+      })
+      return
+    }
+    if (this.owner !== owner || !this.binding) return
+    this.binding.onFocusCommitted({
+      cellId,
+      outcome,
+      preparation,
+      tabId,
+      targetHandle,
+    })
+    recordBenchmarkDuration('focusSplitCell.total', focusStartedAtMs, {
+      cellId,
+      tabCount: handles.length,
+      tabId,
+    })
+  }
+
+  readonly setSplitSizes = (
+    splitId: string,
+    sizes: readonly number[],
+  ): WorkspaceSplitOutcome | null => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return null
+    const before = binding.workspaceModel.getLatest()
+    const anchorTabId = focusedLeaf(before.splits)?.tabId ?? null
+    const outcome = binding.workspaceModel.setSplitSizes(splitId, sizes, {
+      anchorTabId,
+      expectedRevision: before.nativeRevision,
+    })
+    if (!outcome) return null
+    this.commit(owner, {
+      kind: 'resize-split',
+      presentation: 'layout-only',
+      snapshot: outcome.snapshot,
+      tabId: null,
+      syncViewport: false,
+    })
+    return outcome
+  }
+
+  private commit(owner: object, commit: RendererTabSplitCommit): void {
+    if (this.owner !== owner) return
+    this.binding?.onCommitted(commit)
+  }
+}

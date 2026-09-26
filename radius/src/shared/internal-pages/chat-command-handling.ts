@@ -15,7 +15,7 @@ export type CommandOutcome = { handled: true } | { handled: false; reason: strin
  *
  * This `Record<ChatPageCommand['type'], …>` is exhaustive, so adding a new
  * command variant to the contract forces an entry here. Together with the
- * mapped-type handler map in `use-chat-internal-page-bridge.ts`, a capability
+ * mapped-type handler map in `chat-command-bridge.ts`, a capability
  * can no longer be silently dropped the way `steer`/`continue`/`pick-files`
  * were. The bridge-coverage test reads this to report the live gap list.
  */

@@ -324,6 +324,7 @@ test('chat link routing is wired through sidechat, internal chat pages, and the 
   const internalChat = readSource('src/renderer/internal-pages/chat/main.tsx')
   const bridge = readSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const tabsContext = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const routingService = readSource('src/renderer/features/tabs/runtime/renderer-chat-link-navigation-service.ts')
 
   assert.match(chatSurface, /<ChatLinkNavigationBoundary>/)
   assert.match(chatSurface, /onOpenLink: handleOpenLink/)
@@ -332,5 +333,7 @@ test('chat link routing is wired through sidechat, internal chat pages, and the 
   assert.match(internalChat, /type: 'open-link'/)
   assert.match(bridge, /const sourceTabId = getTab\(\)\?\.tabId \?\? null/)
   assert.match(bridge, /resolveChatLinkNavigationTarget\(url\)/)
-  assert.match(tabsContext, /openChatLinkInTabs\(\{ sourceTabId, target \}/)
+  assert.match(tabsContext, /rendererChatLinkNavigationService\.openChatLink/)
+  assert.match(routingService, /openChatLinkInTabs\(request/)
+  assert.match(routingService, /binding\.source\.getSnapshot\(\)\.splitLayout\.slots/)
 })
