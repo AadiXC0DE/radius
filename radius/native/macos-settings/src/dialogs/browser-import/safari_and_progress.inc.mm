@@ -98,12 +98,18 @@
 
 - (void)finishSafariArchiveSelection:(NSString*)path fromWindow:(NSWindow*)panel {
   if (path.length == 0) return;
+  EmitNuxAnalyticsInteraction(@"import_safari_archive_selected", @{
+    @"source" : @"safari",
+  });
   self.safariArchivePath = path;
   [self.safariDropZone setArchivePath:path];
   [self finishWithResponse:kBrowserImportSafariArchiveResponse panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)safariChooseArchive:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_safari_file_picker_opened", @{
+    @"source" : @"safari",
+  });
   NSWindow* panel = [sender window];
   NSOpenPanel* openPanel = [NSOpenPanel openPanel];
   openPanel.canChooseFiles = YES;
@@ -124,6 +130,9 @@
 }
 
 - (void)safariCancel:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_safari_cancelled", @{
+    @"source" : @"safari",
+  });
   NSWindow* panel = [sender window];
   [self finishWithResponse:NSModalResponseCancel panel:panel closePanel:YES importPasswords:NO];
 }
@@ -299,21 +308,25 @@
 
 - (void)next:(id)sender {
   if (self.selectedBrowserIds.count == 0) return;
+  EmitNuxAnalyticsInteraction(@"import_next_selected", nil);
   NSWindow* panel = [sender window];
   [self finishWithResponse:kBrowserImportNextResponse panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)cancel:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_cancelled", nil);
   NSWindow* panel = [sender window];
   [self finishWithResponse:NSModalResponseCancel panel:panel closePanel:YES importPasswords:NO];
 }
 
 - (void)skipPasswordImport:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_passwords_skipped", nil);
   NSWindow* panel = [sender window];
   [self finishWithResponse:NSModalResponseOK panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)confirmPasswordImport:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_passwords_confirmed", nil);
   NSWindow* panel = [sender window];
   if ([sender respondsToSelector:@selector(setEnabled:)]) {
     [sender setEnabled:NO];

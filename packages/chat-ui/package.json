@@ -6,7 +6,9 @@
     "build": "pnpm -C ../../radius exec tsc -p ../packages/chat-ui/tsconfig.json",
     "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/chat-ui/tsconfig.json",
     "build:siblings": "pnpm -C ../../radius exec tsc -p ../packages/chat-ui/tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
-    "check:siblings": "pnpm run build:siblings && node ../../tools/scripts/assert-siblings-synced.mjs src"
+    "check:siblings": "pnpm run build:siblings && node ../../tools/scripts/assert-siblings-synced.mjs src",
+    "test:measurement-depth-regression": "../webview-injections/node_modules/.bin/vitest run --root ../.. packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.measurement-loop.repro.test.tsx --reporter=verbose",
+    "test:last-turn": "pnpm --dir ../../website exec vitest run --root .. packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.actions.test.tsx --testNamePattern \"uses the complete final turn snapshot|rejects absolute turn snapshot|refreshes the last turn card\""
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -40,6 +42,7 @@
     "@inspector/ui": "workspace:*",
     "@lobehub/icons": "^5.10.0",
     "@pierre/diffs": "^1.1.3",
+    "@streamdown/mermaid": "1.0.2",
     "@tiptap/extension-mention": "^3.10.1",
     "@tiptap/extension-placeholder": "^3.10.1",
     "@tiptap/pm": "^3.10.1",

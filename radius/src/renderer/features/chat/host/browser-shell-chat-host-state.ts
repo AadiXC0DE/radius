@@ -29,6 +29,7 @@ import type { ChatHostReducerDeps } from './browser-shell-chat-host-reducer'
 
 export interface BrowserShellHostBrowserTab {
   tabId: number
+  browserTabId?: number
   title: string
   url: string
   favicon?: string

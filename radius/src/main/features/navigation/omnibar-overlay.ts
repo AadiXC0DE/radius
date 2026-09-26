@@ -305,10 +305,12 @@ export function registerOmnibarOverlayHandlers(): void {
           sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
         }
       }
+      let restorePageFocus = true
       enterNativeBrowserSurface(sourceWindowId, {
         kind: 'omnibar',
         token: surfaceToken,
         close: () => {
+          restorePageFocus = false
           const presenter = activePresenters.get(request.promptId)
           if (presenter?.kind === 'swift') {
             nativeShellBridge.hideOmnibox(presenter.shellId, request.promptId)
@@ -346,7 +348,7 @@ export function registerOmnibarOverlayHandlers(): void {
             inputHandler,
           )
         }
-        return response
+        return restorePageFocus ? response : { ...response, restorePageFocus: false }
       } finally {
         presentationController.cancel(request.promptId)
         const presenter = activePresenters.get(request.promptId)

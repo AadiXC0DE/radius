@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { JSDOM } from 'jsdom'
 
 import { createNewtabCommandHandlers } from '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers'
+import { resolveInternalPageAlias } from '../../src/shared/internal-pages/urls'
+import { buildRadiusCoreExtensionSurfaceUrl } from '../../src/shared/radius-core-surfaces'
+import {
+  getRadiusCoreSurfaceAllowedHostChannels,
+  getRadiusCoreSurfaceAllowedPageChannels,
+} from '../../src/shared/radius-core-surfaces/capabilities'
 
 const CONTENT_VIEW_INTERNAL_PAGE_CHANNEL = '__electron_contentview_internal_page__'
 
@@ -13,6 +21,7 @@ function createFakeCommandHost(options: {
 } = {}) {
   const listeners = new Map<string, Set<Listener>>()
   const openedUrls: unknown[] = []
+  const tabUrls: string[] = []
   const started: unknown[] = []
   const splitUrls: string[] = []
   const terminalCommandRunningEvents: unknown[] = []
@@ -21,6 +30,7 @@ function createFakeCommandHost(options: {
   const defaultChatEffortRequests: unknown[] = []
   const defaultChatPermissionRequests: unknown[] = []
   const archivedProjectActions: unknown[] = []
+  const worktreeFailureActions: unknown[] = []
   const activeWebContents = options.activeWebContents ?? {
     id: 42,
     url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
@@ -48,6 +58,9 @@ function createFakeCommandHost(options: {
     onOpenUrl: (url, options) => {
       openedUrls.push({ url, options })
     },
+    onOpenUrlInTab: (url) => {
+      tabUrls.push(url)
+    },
     onOpenUrlInSplit: (url) => {
       splitUrls.push(url)
     },
@@ -64,6 +77,7 @@ function createFakeCommandHost(options: {
     onAttachFiles: () => {},
     onAttachProject: () => {},
     onRemoveProject: () => {},
+    onWorktreeFailureAction: (request) => { worktreeFailureActions.push(request) },
     onArchiveRecentProject: (request) => {
       archivedProjectActions.push({ action: 'archive', ...request })
     },
@@ -92,6 +106,7 @@ function createFakeCommandHost(options: {
     activeWebContents,
     handlers,
     openedUrls,
+    tabUrls,
     splitUrls,
     started,
     terminalCommandRunningEvents,
@@ -100,6 +115,7 @@ function createFakeCommandHost(options: {
     defaultChatEffortRequests,
     defaultChatPermissionRequests,
     archivedProjectActions,
+    worktreeFailureActions,
     dispatchRaw(payload: unknown) {
       for (const listener of listeners.get('ipc-message') ?? []) {
         listener({
@@ -110,6 +126,94 @@ function createFakeCommandHost(options: {
     },
   }
 }
+
+// Exercise the actual page allowlist and bridge, not just an already-delivered
+// IPC envelope: a missing capability silently drops both automatic presentation
+// and the page's View error button before the host handler can run.
+for (const surface of ['chat', 'newtab'] as const) {
+  // Current extension-backed composers use the chat route; radius://newtab
+  // additionally supports the standalone WebUI composer.
+  const transports = surface === 'chat' ? ['webui', 'extension'] : ['webui']
+  for (const transport of transports) {
+    test(`${surface} failure popup requests cross the ${transport} runtime allowlist`, async () => {
+      const url = transport === 'extension'
+        ? buildRadiusCoreExtensionSurfaceUrl(surface)
+        : `radius://${surface}/`
+      assert.ok(url)
+      const dom = new JSDOM('<meta name="electron-contentview-page-config">', {
+        url, runScripts: 'outside-only',
+      })
+      const { handlers, worktreeFailureActions } = createFakeCommandHost({
+        activeWebContents: { id: 42, url, loadURL: () => {} },
+      })
+      const deliveredChannels: string[] = []
+      const receive = (channel: string, args: unknown) => {
+        deliveredChannels.push(channel)
+        handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{ kind: 'message', channel, args }])
+      }
+      try {
+        dom.window.document.querySelector('meta')!.setAttribute('content', JSON.stringify({
+          allowedPageChannels: getRadiusCoreSurfaceAllowedPageChannels(surface),
+          allowedEmbedderChannels: getRadiusCoreSurfaceAllowedHostChannels(surface),
+        }))
+        if (transport === 'webui') {
+          Object.assign(dom.window, { __electronContentViewPagePostMessage: receive })
+        } else {
+          Object.assign(dom.window, {
+            hostBridge: {
+              send: (_channel: string, envelope: { kind: string; channel: string; args: unknown }) => {
+                if (envelope.kind === 'message') receive(envelope.channel, envelope.args)
+              },
+            },
+          })
+          const preload = readFileSync(new URL('../../src/shared/radius-core-surfaces/bridge/contentview-preload.js', import.meta.url), 'utf8')
+          dom.window.eval(preload.replace('__RADIUS_CORE_EXTENSION_ID__', new URL(url).hostname))
+        }
+        dom.window.eval(readFileSync(new URL('../../src/shared/radius-core-surfaces/bridge/contentview-bridge.js', import.meta.url), 'utf8'))
+        dom.window.eval(`window.contentViewPage.postMessage('${surface}:worktree-failure-action', { action: 'show-error', workspaceId: 'failed-worktree' })`)
+        assert.deepEqual(worktreeFailureActions, [
+          { browserTabId: 42, action: 'show-error', workspaceId: 'failed-worktree' },
+        ])
+        dom.window.eval("window.contentViewPage.postMessage('unapproved:action', {})")
+        await new Promise<void>((resolve) => dom.window.setTimeout(resolve, 0))
+        assert.deepEqual(deliveredChannels, [`${surface}:worktree-failure-action`])
+        assert.equal(worktreeFailureActions.length, 1)
+      } finally {
+        // Flush the preload's attribute observer before disposing the document.
+        await Promise.resolve()
+        dom.window.close()
+      }
+    })
+  }
+}
+
+test('worktree failure actions use the sending tab identity and validate payloads', () => {
+  const { handlers, worktreeFailureActions } = createFakeCommandHost()
+  for (const args of [
+    { action: 'retry', workspaceId: 'failed-a', browserTabId: 999 },
+    { action: 'close-group', workspaceId: 'failed-b', browserTabId: 999 },
+    { action: 'show-error', workspaceId: 'failed-c', browserTabId: 999 },
+    { action: 'delete-files', workspaceId: 'failed-a' },
+    { action: 'retry' },
+  ]) {
+    handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message', channel: 'chat:worktree-failure-action', args,
+    }])
+  }
+  assert.deepEqual(worktreeFailureActions, [
+    { action: 'retry', workspaceId: 'failed-a', browserTabId: 42 },
+    { action: 'close-group', workspaceId: 'failed-b', browserTabId: 42 },
+    { action: 'show-error', workspaceId: 'failed-c', browserTabId: 42 },
+  ])
+})
+
+test('worktree failure actions are rejected from ordinary web pages', () => {
+  const { handlers, worktreeFailureActions } = createFakeCommandHost({ activeWebContents: { id: 42, url: 'https://example.com' } })
+  handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message', channel: 'chat:worktree-failure-action', args: { action: 'close-group', workspaceId: 'failed-a' },
+  }])
+  assert.deepEqual(worktreeFailureActions, [])
+})
 
 test('newtab effort changes route one validated shared default through the host', () => {
   const { handlers, defaultChatEffortRequests } = createFakeCommandHost()
@@ -179,19 +283,126 @@ test('newtab default-browser command dedupes bridge replays', () => {
   assert.equal(defaultBrowserSetRequests.length, 1)
 })
 
-test('newtab default-browser hash fallback survives missing typed bridge', () => {
+test('newtab URL commands are inert even when they target the internal surface', () => {
   const { handlers, defaultBrowserSetRequests } = createFakeCommandHost()
   const requestId = 'default-browser-fallback'
   const fallbackUrl = `radius://chat/#set-default-browser-123?requestId=${requestId}`
 
   assert.equal(handlers.observeStateUrl(fallbackUrl), true)
-  assert.equal(defaultBrowserSetRequests.length, 1)
+  assert.equal(defaultBrowserSetRequests.length, 0)
   assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
     kind: 'message',
     channel: 'newtab:set-default-browser',
     args: { requestId },
   }]), true)
   assert.equal(defaultBrowserSetRequests.length, 1)
+})
+
+test('external pages cannot dispatch newtab start-chat commands', () => {
+  const { handlers, started } = createFakeCommandHost({
+    activeWebContents: {
+      id: 42,
+      url: 'https://attacker.example/',
+      loadURL: () => {},
+      internalPages: {
+        refreshInfo: async () => undefined,
+        onMessage: () => () => {},
+      },
+    },
+  })
+  const payload = [{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'run a command',
+      runtime: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.5',
+        permissionMode: 'bypass',
+      },
+    },
+  }]
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, payload), false)
+  assert.deepEqual(started, [])
+})
+
+test('typed internal-page listeners re-check the current page before dispatch', async () => {
+  const typedHandlers = new Map<string, (payload: unknown) => void>()
+  const internalPages = {
+    refreshInfo: async () => undefined,
+    onMessage(channel: string, handler: (payload: unknown) => void) {
+      typedHandlers.set(channel, handler)
+      return () => typedHandlers.delete(channel)
+    },
+  }
+  const activeWebContents = {
+    id: 42,
+    url: 'radius://chat/',
+    loadURL: () => {},
+    internalPages,
+  }
+  const { handlers, started } = createFakeCommandHost({
+    activeWebContents,
+  })
+
+  const unsubscribe = await handlers.subscribe()
+  activeWebContents.url = 'https://attacker.example/'
+  typedHandlers.get('newtab:start-chat')?.({
+    prompt: 'run a command',
+    runtime: {
+      provider: 'codex-bridge',
+      model: 'codex-bridge/gpt-5.5',
+      permissionMode: 'bypass',
+    },
+  })
+
+  assert.deepEqual(started, [])
+  unsubscribe()
+})
+
+test('URL-encoded bypass prompts never start a chat', () => {
+  const { handlers, started } = createFakeCommandHost()
+  const commandUrl = [
+    'radius://chat/#start-chat-123?prompt=run+a+command',
+    'provider=codex-bridge',
+    'model=codex-bridge%2Fgpt-5.5',
+    'permissionMode=bypass',
+    'chatMode=agent',
+  ].join('&')
+
+  assert.equal(handlers.observeStateUrl(commandUrl), true)
+  assert.deepEqual(started, [])
+})
+
+test('trusted newtab bridge messages can retain the user-selected permission mode', () => {
+  const { handlers, started } = createFakeCommandHost()
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'run my task',
+      runtime: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.5',
+        permissionMode: 'bypass',
+      },
+    },
+  }]), true)
+  assert.deepEqual(started, [{
+    prompt: 'run my task',
+    browserTabId: 42,
+    navigationMode: 'replace',
+    runtime: {
+      provider: 'codex-bridge',
+      model: 'codex-bridge/gpt-5.5',
+      permissionMode: 'bypass',
+    },
+    mentionContexts: undefined,
+    htmlContent: undefined,
+    imageAttachments: undefined,
+  }])
 })
 
 test('newtab start-chat accepts Radius Core extension internal-page envelopes', () => {
@@ -285,8 +496,65 @@ test('newtab split-url accepts Radius Core extension internal-page envelopes', (
   ])
 })
 
+test('file viewer lab can dispatch only its three placement messages', () => {
+  const executableLabUrl = buildRadiusCoreExtensionSurfaceUrl('file-viewer-lab')
+  assert.ok(executableLabUrl)
+
+  for (const sourceUrl of ['radius://file-viewer-lab/', executableLabUrl]) {
+    const { handlers, openedUrls, splitUrls, started, tabUrls } = createFakeCommandHost({
+      activeWebContents: {
+        id: 42,
+        url: sourceUrl,
+        loadURL: () => {},
+        internalPages: {
+          refreshInfo: async () => undefined,
+          onMessage: () => () => {},
+        },
+      },
+    })
+    const viewerUrl = 'radius://files/?path=%2Frepo%2FREADME.md&workspacePath=%2Frepo'
+    const normalizedViewerUrl = resolveInternalPageAlias(viewerUrl)
+
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:open-url',
+      args: { url: viewerUrl },
+    }]), true)
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:open-url-in-tab',
+      args: { url: viewerUrl },
+    }]), true)
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:open-url-in-split',
+      args: { url: viewerUrl },
+    }]), true)
+    assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+      kind: 'message',
+      channel: 'newtab:start-chat',
+      args: { prompt: 'must remain blocked' },
+    }]), false)
+
+    assert.deepEqual(openedUrls, [{ url: normalizedViewerUrl, options: { fullscreen: false } }])
+    assert.deepEqual(tabUrls, [normalizedViewerUrl])
+    assert.deepEqual(splitUrls, [normalizedViewerUrl])
+    assert.deepEqual(started, [])
+  }
+})
+
 test('terminal focus accepts Radius Core extension internal-page envelopes', () => {
-  const { handlers, terminalFocusEvents } = createFakeCommandHost()
+  const { handlers, terminalFocusEvents } = createFakeCommandHost({
+    activeWebContents: {
+      id: 42,
+      url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=terminal-1',
+      loadURL: () => {},
+      internalPages: {
+        refreshInfo: async () => undefined,
+        onMessage: () => () => {},
+      },
+    },
+  })
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
     kind: 'message',
@@ -302,7 +570,17 @@ test('terminal focus accepts Radius Core extension internal-page envelopes', () 
 })
 
 test('terminal command running state accepts Radius Core extension internal-page envelopes', () => {
-  const { handlers, terminalCommandRunningEvents } = createFakeCommandHost()
+  const { handlers, terminalCommandRunningEvents } = createFakeCommandHost({
+    activeWebContents: {
+      id: 42,
+      url: 'radius://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=terminal-1',
+      loadURL: () => {},
+      internalPages: {
+        refreshInfo: async () => undefined,
+        onMessage: () => () => {},
+      },
+    },
+  })
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
     kind: 'message',
@@ -378,7 +656,7 @@ test('newtab raw ipc fallback ignores duplicate events after typed bridge attach
   const { handlers, dispatchRaw } = createFakeCommandHost({
     activeWebContents: {
       id: 43,
-      url: 'https://example.com/',
+      url: 'radius://chat/',
       loadURL: () => {},
       internalPages,
     },

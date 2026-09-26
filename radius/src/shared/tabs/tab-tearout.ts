@@ -1,5 +1,3 @@
-export const TEAROUT_PREVIEW_PRIME_CHANNEL = 'browser-shell:tearout:preview-prime'
-export const TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL = 'browser-shell:tearout:preview-discard-prime'
 export const TEAROUT_PREVIEW_BEGIN_CHANNEL = 'browser-shell:tearout:preview-begin'
 export const TEAROUT_PREVIEW_BEGIN_LIFT_CHANNEL = 'browser-shell:tearout:preview-begin-lift'
 export const TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL = 'browser-shell:tearout:preview-return-to-docked'
@@ -48,7 +46,7 @@ export const TEAROUT_TARGET_HOVER_LEAVE_EVENT = 'browser-shell:tearout:target-ho
  * Main → target: tear-out committed into this window. The target consumes
  * the pending adoption (already wired) AND splices the new tab into its
  * renderer-side order at `insertionIndex`. Distinct from
- * `TEAROUT_PENDING_AVAILABLE_EVENT` so the existing prewarmed-window adopt
+ * `TEAROUT_PENDING_AVAILABLE_EVENT` so the existing window-adoption
  * path stays append-only.
  */
 export const TEAROUT_TARGET_COMMIT_EVENT = 'browser-shell:tearout:target-commit'
@@ -183,11 +181,6 @@ export interface BeginTearOutPreviewRequest {
 
 export interface BeginTearOutPreviewResponse {
   previewSessionId: string
-  windowId: number
-}
-
-export interface PrimeTearOutPreviewRequest {
-  debugRunId?: string
 }
 
 export type TearOutUpdatePhase = 'reordering' | 'lifting'

@@ -6,6 +6,7 @@ import type {
   WorkOSAuthUser,
 } from '@inspector/contracts'
 import type {
+  BrowserShellWorkOSAuthPendingEmailVerification,
   BrowserShellWorkOSAuthSession,
   BrowserShellWorkOSAuthUser,
 } from '@shared/workos-auth/contracts'
@@ -16,6 +17,7 @@ export type WorkOSAuthCallbackResult =
       success: false
       error: string
       retryExternalUrl?: string
+      pendingEmailVerification?: BrowserShellWorkOSAuthPendingEmailVerification
     }
 
 export type AccessTokenPayload = {

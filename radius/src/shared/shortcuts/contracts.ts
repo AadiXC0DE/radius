@@ -197,6 +197,7 @@ export interface BrowserKeybindingsSnapshot {
 
 export interface BrowserShortcutTriggerEvent {
   id: BrowserShortcutId
+  dispatchedAtEpochMs?: number
 }
 
 export interface BrowserTabShortcutFocusState {

@@ -49,6 +49,7 @@ export type ChatAttachmentKind =
   | 'log'
   | 'document'
   | 'spreadsheet'
+  | 'model'
   | 'data'
   | 'archive'
   | 'unknown'
@@ -142,6 +143,12 @@ export interface DOMElementContext {
 
 export interface BrowserTabContext {
   tabId: string
+  /**
+   * The tab's browser tab id. On the fork this is the one id a tab has: the
+   * renderer handle id, the main-process `webContents.id` and the chrome.tabs
+   * id are the same number, so no separate WebContents id is carried.
+   */
+  browserTabId?: string
   title: string
   url: string
   favicon?: string
@@ -343,6 +350,9 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   model?: string
   provider?: string
   credentialSource?: string
+  /** Runtime selection overrides for this turn (see SendMessageOptions body). */
+  intelligenceLevel?: string
+  speed?: string
   /**
    * Local transcript turn index for the user message that started this request.
    *

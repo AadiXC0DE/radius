@@ -437,22 +437,35 @@
   } else {
     [selectedIds removeObject:profileId];
   }
+  EmitNuxAnalyticsInteraction(@"import_arc_space_toggled", @{
+    @"source" : @"arc",
+    @"enabled" : @([selectedIds containsObject:profileId]),
+  });
   [self updateArcSpacesSelectionUI];
 }
 
 - (void)arcSpacesImport:(id)sender {
   if ([self.selectedProfileIdsByBrowser[@"arc"] count] == 0) return;
+  EmitNuxAnalyticsInteraction(@"import_arc_spaces_confirmed", @{
+    @"source" : @"arc",
+  });
   NSWindow* panel = [sender window];
   [self finishWithResponse:kBrowserImportArcSpacesResponse panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)arcSpacesBack:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_arc_spaces_back", @{
+    @"source" : @"arc",
+  });
   NSWindow* panel = [sender window];
   [self showImportStepView:self.sourceContent direction:-1.0 animated:YES];
   [self finishWithResponse:kBrowserImportBackResponse panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)arcSpacesSkip:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_arc_spaces_skipped", @{
+    @"source" : @"arc",
+  });
   NSWindow* panel = [sender window];
   [self finishWithResponse:NSModalResponseCancel panel:panel closePanel:YES importPasswords:NO];
 }

@@ -5,6 +5,10 @@ import remarkGfm from 'remark-gfm'
 
 import { cn } from '@inspector/ui'
 import { rehypeStreamingTokens } from './rehypeStreamingTokens'
+import { normalizeCodeFences } from './normalizeCodeFences'
+import { MarkdownImage } from './MarkdownImage'
+
+export { normalizeCodeFences } from './normalizeCodeFences'
 
 const STREAMING_REHYPE_PLUGINS: Array<unknown> = [
   [rehypeStreamingTokens, { enabled: true }],
@@ -12,36 +16,6 @@ const STREAMING_REHYPE_PLUGINS: Array<unknown> = [
 const SETTLED_REHYPE_PLUGINS: Array<unknown> = []
 
 export type MarkdownMessageVariant = 'assistant' | 'thinking' | 'compact'
-
-export function normalizeCodeFences(text: string): string {
-  if (!text) return text
-
-  let normalized = text.replace(/```\n(\d+:\d+:[^\n`]+)\n/g, (_match, ref) => {
-    return '```' + encodeCodeReferenceSpaces(ref) + '\n'
-  })
-
-  normalized = normalized.replace(/```(\d+:\d+:[^\n`]+)/g, (_match, ref) => {
-    return '```' + encodeCodeReferenceSpaces(ref)
-  })
-
-  normalized = normalized.replace(/([^\n])(```(?:\d+:\d+:[^\n`]+|[a-zA-Z]*))/g, '$1\n$2')
-  normalized = normalized.replace(/(\n```)([A-Z])/g, '$1\n$2')
-  normalized = normalized.replace(/(```\n?)([A-Z][a-zA-Z]*\s)/g, (_match, fence, capturedText) => {
-    if (fence.endsWith('\n')) {
-      return fence + '\n' + capturedText
-    }
-    return fence + '\n' + capturedText
-  })
-  normalized = normalized.replace(/(```)\n([-*#]|\d+\.)/g, '$1\n\n$2')
-
-  return normalized
-}
-
-function encodeCodeReferenceSpaces(infoString: string): string {
-  const match = infoString.match(/^(\d+:\d+:)(.+)$/)
-  if (!match) return infoString
-  return match[1] + match[2].replace(/ /g, '%20')
-}
 
 type MarkdownMessageProps = {
   text: string
@@ -70,6 +44,7 @@ function createDefaultComponents(variant: MarkdownMessageVariant): Components {
       : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto'
 
   return {
+    img: MarkdownImage,
     p({ node, children, ...props }: any) {
       const firstChild = node?.children?.[0]
       if (firstChild && firstChild.tagName === 'code') {

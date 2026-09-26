@@ -167,6 +167,23 @@ test('tab session persistence debounces authoritative revisions and excludes age
   assert.deepEqual(flushResults, [['flush-1', true]])
   assert.equal(saved.length, 2)
 
+  sourceSnapshot = {
+    ...sourceSnapshot,
+    tabs: sourceSnapshot.tabs.map((tab) => tab.tabId === 1
+      ? { ...tab, metadata: { electronPersistentTab: { id: 'persistent-1' } } }
+      : tab),
+  }
+  for (const listener of sourceListeners) listener()
+  assert.equal(timers.size, 1, 'late persistent metadata must save without a workspace revision change')
+  const markerSave = [...timers.values()][0]
+  timers.clear()
+  markerSave?.()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(saved.length, 3)
+  for (const listener of sourceListeners) listener()
+  assert.equal(timers.size, 0, 'the same metadata receipt should not schedule another save')
+
   assert.equal(service.release(owner), true)
   assert.equal(sourceListeners.size, 0)
   assert.equal(ownershipListeners.size, 0)

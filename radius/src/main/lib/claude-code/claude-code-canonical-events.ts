@@ -8,10 +8,15 @@ import {
 // imports only link reliably via subpath + CJS default-interop unwrapping
 // under the node:test tsx loader.
 import * as canonicalRadiusEventsModule from '@inspector/chat-core/agent/canonical-radius-events'
+import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harness'
+import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
+import type { ClaudeCodeBrowserToolResultMetadata } from './dynamic-tools.ts'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
+import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
+type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
 
 function unwrapModuleNamespace<T extends object>(module: T): T {
   const defaultExport = Reflect.get(module, 'default')
@@ -20,16 +25,38 @@ function unwrapModuleNamespace<T extends object>(module: T): T {
 
 const { filePatchesFromToolCompletion } =
   unwrapModuleNamespace(canonicalRadiusEventsModule) as CanonicalRadiusEventsModule
+const { getBrowserHarnessTarget } = unwrapModuleNamespace(browserHarnessModule) as BrowserHarnessModule
 
 const CLAUDE_CODE_EVENT_SOURCE = 'claude-code' as const
 /** Prefix the in-process Radius browser MCP server prepends to every tool name. */
 const BROWSER_MCP_PREFIX = 'mcp__radius_browser__'
+/**
+ * Browser tools that act on the session's currently selected target without
+ * naming it in their arguments. Their running rows inherit the last target the
+ * harness reported so the transcript shows the page favicon while the call is
+ * still in flight (mirrors Codex's DYNAMIC_TOOLS_USING_SELECTED_BROWSER_TARGET).
+ */
+const BROWSER_TOOLS_USING_SELECTED_TARGET = new Set([
+  'browser_run',
+  'browser_observe',
+  'browser_screenshot',
+  'browser_visible_dom',
+  'figma_copy_svg',
+])
+
+function stableArgsJson(args: Record<string, unknown> | undefined): string {
+  try {
+    return JSON.stringify(args ?? {}, Object.keys(args ?? {}).sort())
+  } catch {
+    return ''
+  }
+}
 
 type ClaudeContentBlock =
   | { type: 'text'; text?: string }
   | { type: 'thinking'; thinking?: string }
   | { type: 'tool_use'; id?: string; name?: string; input?: Record<string, unknown> }
-  | { type: 'tool_result'; tool_use_id?: string; content?: unknown; is_error?: boolean }
+  | { type: 'tool_result'; tool_use_id?: string; content?: unknown; structuredContent?: unknown; is_error?: boolean }
   | { type: string; [key: string]: unknown }
 
 interface ClaudeAssistantLikeMessage {
@@ -68,6 +95,7 @@ interface ClaudeTaskMessage {
   output_file?: string
   summary?: string
   skip_transcript?: boolean
+  ambient?: boolean
   usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number }
   last_tool_name?: string
   patch?: {
@@ -278,6 +306,11 @@ const COMPACTION_TOOL_METADATA: ToolMetadata = {
   kind: 'compaction',
   protocol: 'native',
   isExploreLike: false,
+}
+
+/** Claude-internal bookkeeping tools that should never become transcript rows. */
+function isHiddenInternalTool(toolName: string): boolean {
+  return toolName === 'ToolSearch'
 }
 
 /** Strip the Radius browser MCP prefix so a tool reads as `browser_click`, not the raw MCP id. */
@@ -579,6 +612,18 @@ function parseToolResultPayload(content: unknown, isError: boolean): { success?:
   return { success: typeof parsed === 'string' ? { text: parsed } : parsed }
 }
 
+function browserPresentationFromClaudeToolResult(
+  blockStructuredContent: unknown,
+  toolUseResult: unknown,
+): Record<string, unknown> | undefined {
+  const toolUseRecord = toolUseResult && typeof toolUseResult === 'object' && !Array.isArray(toolUseResult)
+    ? toolUseResult as Record<string, unknown>
+    : undefined
+  return browserTranscriptDetails(blockStructuredContent)
+    ?? browserTranscriptDetails(toolUseRecord?.structuredContent)
+    ?? browserTranscriptDetails(toolUseRecord)
+}
+
 interface ClaudePlanMutation {
   operation: 'upsert' | 'remove'
   id: string
@@ -675,6 +720,16 @@ function toolEvent(args: {
  */
 export class ClaudeCodeCanonicalEventNormalizer {
   private readonly toolInfoByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
+  /**
+   * Structured browser results reported by the MCP executor, waiting for the
+   * matching `tool_result` block. The SDK stream only reliably carries the
+   * model-visible text of an MCP result (and swaps large outputs for a
+   * persisted-file pointer), so the tab identity behind each row's title and
+   * favicon rides this ledger as the fallback to `structuredContent`. Calls
+   * are matched by tool name plus arguments, oldest first.
+   */
+  private readonly pendingBrowserToolResults: ClaudeCodeBrowserToolResultMetadata[] = []
+  private lastBrowserTarget: BrowserToolTargetInfo | undefined
   /** Background-task state per `task_id`, learned from `task_started`. */
   private readonly taskInfoByTaskId = new Map<string, ClaudeTaskInfo>()
   /**
@@ -1042,6 +1097,48 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * so the interleaved browser UI recognizes it; label/kind/metadata derive from
    * the raw name (they handle the prefix internally).
    */
+  /** Record the structured outcome of a Radius browser tool call (see `pendingBrowserToolResults`). */
+  recordBrowserToolResult(metadata: ClaudeCodeBrowserToolResultMetadata): void {
+    this.pendingBrowserToolResults.push(metadata)
+    // Bound the ledger: a result whose tool_result never arrives (cancelled
+    // turn) must not pin memory or mis-match a much later call.
+    while (this.pendingBrowserToolResults.length > 32) this.pendingBrowserToolResults.shift()
+    const target = getBrowserHarnessTarget(metadata.toolName, metadata.args, { success: { details: metadata.details } })
+    if (target?.url) this.lastBrowserTarget = target
+  }
+
+  private takeBrowserToolResult(
+    toolName: string,
+    args: Record<string, unknown> | undefined,
+  ): ClaudeCodeBrowserToolResultMetadata | undefined {
+    if (!toolName.startsWith(BROWSER_MCP_PREFIX)) return undefined
+    const bareName = displayToolName(toolName)
+    const argsJson = stableArgsJson(args)
+    let index = this.pendingBrowserToolResults.findIndex((entry) => (
+      entry.toolName === bareName && stableArgsJson(entry.args) === argsJson
+    ))
+    if (index < 0) index = this.pendingBrowserToolResults.findIndex((entry) => entry.toolName === bareName)
+    if (index < 0) return undefined
+    const [entry] = this.pendingBrowserToolResults.splice(index, 1)
+    return entry
+  }
+
+  /**
+   * Stamp the last reported browser target onto the args of a browser tool
+   * that acts on the selected target implicitly, so its running row can show
+   * the page favicon before the result arrives. The completed row re-reads the
+   * target from the result, which wins over args in chat-core.
+   */
+  private withInheritedBrowserTarget(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (!toolName.startsWith(BROWSER_MCP_PREFIX) || !this.lastBrowserTarget) return args
+    if (!BROWSER_TOOLS_USING_SELECTED_TARGET.has(displayToolName(toolName))) return args
+    if (args.browserTarget !== undefined || args.target !== undefined) return args
+    return { ...args, browserTarget: this.lastBrowserTarget }
+  }
+
   private buildToolStarted(
     toolName: string,
     toolId: string,
@@ -1074,8 +1171,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
     raw: unknown,
   ): RuntimeAgentCanonicalEventInput[] {
     const existing = this.toolInfoByCallId.get(toolId)
-    const merged = { ...(existing?.args ?? {}), ...args }
+    const merged = this.withInheritedBrowserTarget(toolName, { ...(existing?.args ?? {}), ...args })
     this.toolInfoByCallId.set(toolId, { name: toolName, args: merged })
+    if (isHiddenInternalTool(toolName)) return []
     this.seedSubagentActivity(toolName, toolId)
     if (!this.streamStartedToolIds.has(toolId)) {
       this.streamStartedToolIds.add(toolId)
@@ -1154,6 +1252,11 @@ export class ClaudeCodeCanonicalEventNormalizer {
       const toolName = info?.name ?? 'tool'
       const toolId = toolUseId || `claude-tool-${Date.now()}`
       const isError = block.is_error === true
+      if (isHiddenInternalTool(toolName)) {
+        this.toolInfoByCallId.delete(toolUseId)
+        this.streamStartedToolIds.delete(toolUseId)
+        continue
+      }
       const kind = claudeToolKind(toolName)
       // For file tools, enrich result.success with renderer-shaped metadata built
       // from the captured args so the completed card shows +N -M and a diff panel.
@@ -1179,6 +1282,15 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
       this.toolInfoByCallId.delete(toolUseId)
       const fileMeta = isError ? undefined : fileResultMetadata(toolName, info?.args ?? {}, evt.tool_use_result, this.cwd)
+      // Always consume the executor ledger entry so it stays in step with the
+      // stream, then prefer whatever structured payload the SDK forwarded.
+      const ledgerEntry = this.takeBrowserToolResult(toolName, info?.args)
+      const browserDetails = !isError && kind === 'browser'
+        ? (browserPresentationFromClaudeToolResult(block.structuredContent, evt.tool_use_result)
+          ?? (ledgerEntry?.details && typeof ledgerEntry.details === 'object'
+            ? ledgerEntry.details as Record<string, unknown>
+            : undefined))
+        : undefined
       const result = fileMeta
         ? {
             ...resultPayload,
@@ -1189,6 +1301,16 @@ export class ClaudeCodeCanonicalEventNormalizer {
               ...fileMeta,
             },
           }
+        : browserDetails
+          ? {
+              ...resultPayload,
+              success: {
+                ...(resultPayload.success && typeof resultPayload.success === 'object'
+                  ? (resultPayload.success as Record<string, unknown>)
+                  : {}),
+                details: browserDetails,
+              },
+            }
         : resultPayload
       const completedToolName = displayToolName(toolName)
       const completedLabel = withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args)
@@ -1600,7 +1722,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolId: evt.tool_use_id ?? `claude-task-${taskId}`,
       toolName: spawningTool?.name ?? taskToolNameForTaskType(evt.task_type, evt.subagent_type),
       description: evt.description?.trim() || 'background task',
-      skipTranscript: evt.skip_transcript === true,
+      skipTranscript: evt.skip_transcript === true || evt.ambient === true,
     }
     this.taskInfoByTaskId.set(taskId, info)
     return info

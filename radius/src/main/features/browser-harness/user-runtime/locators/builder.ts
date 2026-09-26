@@ -108,7 +108,8 @@ function traceActionName(action: string): string {
 
 const LOCATOR_API_HINT =
   'click, dblclick, hover, fill, clear, replaceText, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
-  'innerText, textContent, isVisible, isEnabled, focus, boundingBox, count, all, first, last, nth, ' +
+  'innerText, textContent, innerHTML, inputValue, selectedValues, allTextContents, allInnerTexts, isVisible, isHidden, isEnabled, isDisabled, isEditable, isFocused, isInViewport, ' +
+  'setChecked, focus, blur, selectText, pressSequentially, dispatchEvent, ariaSnapshot, ariaRole, computedStyle, boundingBox, count, all, first, last, nth, ' +
   'filter, scrollIntoViewIfNeeded, waitFor, evaluate, evaluateAll, ' +
   'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByAltText/getByTitle/getByTestId'
 
@@ -178,6 +179,7 @@ export function createBrowserRunLocator(
     const settleTimeoutMs = SETTLE_LOOP_ACTIONS.has(action) ? DEFAULT_ACTION_TIMEOUT_MS : 0
     const callPayload = settleTimeoutMs > 0 ? { ...payload, settleTimeoutMs } : payload
     const invoke = () => runLocatorAction(wc, descriptor, action, callPayload)
+    const startedAtMs = Date.now()
     // Main-process backstop: bound total wall-clock to the in-page budget plus
     // slack so a hung page (navigation mid-poll) cannot exceed it. At timeout 0
     // there is no settle window, so call straight through.
@@ -186,11 +188,23 @@ export function createBrowserRunLocator(
       : await invoke()
     const record = result && typeof result === 'object' ? result as Record<string, unknown> : {}
     const ok = locatorActionSucceeded(result)
+    // Build the failure text before recording so the trace carries the exact
+    // message the agent will see (the recorder runs before the throw below).
+    let failureDetail: string | undefined
+    if (!ok) {
+      failureDetail = typeof record.error === 'string' ? record.error : 'could not resolve a matching element.'
+      const hint = obstructionHint(record.hitTarget) ?? candidateHint(record.candidates)
+      if (hint) failureDetail += ` ${hint}`
+      failureDetail = `locator.${action} ${failureDetail}`
+    }
     if (RECORDED_LOCATOR_ACTIONS.has(action)) {
       await trace.recordAction?.({
         action: traceActionName(action),
         source: `${trace.source}.locator.${action}`,
         ok,
+        ...(failureDetail ? { error: failureDetail } : {}),
+        startedAtMs,
+        elapsedMs: Date.now() - startedAtMs,
         target: descriptorTargetSummary(descriptor),
         elementHtml: typeof record.elementHtml === 'string' ? record.elementHtml : undefined,
         node_id: typeof record.nodeId === 'string' ? record.nodeId : undefined,
@@ -203,10 +217,7 @@ export function createBrowserRunLocator(
       })
     }
     if (!ok) {
-      let detail = typeof record.error === 'string' ? record.error : 'could not resolve a matching element.'
-      const hint = obstructionHint(record.hitTarget) ?? candidateHint(record.candidates)
-      if (hint) detail += ` ${hint}`
-      throw new Error(`locator.${action} ${detail}`)
+      throw new Error(failureDetail ?? `locator.${action} could not resolve a matching element.`)
     }
     // Attach a compact page delta to mutating actions so the agent can see the
     // result (url/controls/focus/dialogs) without a separate full observe().
@@ -248,8 +259,25 @@ export function createBrowserRunLocator(
     textContent: () => expectNode('textContent'),
     getAttribute: (name: string) => expectNode('getAttribute', { name }),
     isVisible: () => runLocatorAction(wc, descriptor, 'isVisible'),
+    isHidden: () => runLocatorAction(wc, descriptor, 'isHidden'),
     isEnabled: () => runLocatorAction(wc, descriptor, 'isEnabled'),
+    isDisabled: () => runLocatorAction(wc, descriptor, 'isDisabled'),
+    isEditable: () => runLocatorAction(wc, descriptor, 'isEditable'),
     isChecked: () => runLocatorAction(wc, descriptor, 'isChecked'),
+    inputValue: () => expectNode('inputValue'),
+    innerHTML: () => expectNode('innerHTML'),
+    blur: () => runLocatorAction(wc, descriptor, 'blur'),
+    selectText: () => expectNode('selectText'),
+    pressSequentially: (value: string) => expectNode('type', { value }),
+    dispatchEvent: (type: string, init: Record<string, unknown> = {}) => expectNode('dispatchEvent', { type, init }),
+    isFocused: () => runLocatorAction(wc, descriptor, 'isFocused'),
+    isInViewport: (options: { ratio?: number } = {}) => runLocatorAction(wc, descriptor, 'isInViewport', { ratio: options.ratio }),
+    computedStyle: (name: string) => expectNode('computedStyle', { name }),
+    ariaRole: () => expectNode('ariaRole'),
+    selectedValues: () => expectNode('selectedValues'),
+    ariaSnapshot: (options: { maxChars?: number } = {}) => expectNode('ariaSnapshot', { maxChars: options.maxChars }),
+    allInnerTexts: () => runLocatorAction(wc, descriptor, 'allInnerTexts'),
+    setChecked: (checked: boolean) => expectNode(checked ? 'check' : 'uncheck'),
     focus: () => runLocatorAction(wc, descriptor, 'focus'),
     boundingBox: () => runLocatorAction(wc, descriptor, 'boundingBox'),
     check: () => expectNode('check'),

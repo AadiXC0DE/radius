@@ -422,6 +422,7 @@ async function installProbe(hostClient) {
           pinned: pinned.map((element) => {
             const style = getComputedStyle(element);
             return {
+              animationCount: element.getAnimations().length,
               id: Number(element.dataset.tabId),
               opacity: style.opacity,
               transitionProperty: style.transitionProperty,
@@ -667,7 +668,19 @@ async function runRapidGroupReorderAndExit(hostClient, {
       .find((state) => state.id === ${sourceId})?.groupId === -1`,
     'grouped tab native exit',
   )
-  await sleep(100)
+  // The native commit lands before the ghost finishes its 180ms landing
+  // animation (finishCommittedSidebarGhostLanding unmounts it only after
+  // animation.finished). Poll for settle like the reorder loop does instead
+  // of racing a fixed sleep against the frame cadence.
+  await waitFor(
+    hostClient,
+    `document.querySelectorAll('.tabs-sidebar__drag-ghost').length === 0 &&
+      document.querySelectorAll(
+        '[data-sidebar-runtime-projection-transform="true"], '
+          + '[data-sidebar-pinned-runtime-transform]'
+      ).length === 0`,
+    'grouped tab exit ghost landing',
+  )
 
   const settled = await hostClient.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll(
@@ -761,6 +774,15 @@ function assertVisualHandoff(result, expectedOrder, initialOrder, { expectOrderC
     JSON.stringify(frame.pinnedOrder) !== JSON.stringify(expectedOrder)
   ))
   assert.equal(snapBack, undefined, `renderer must not return to an older DOM order: ${JSON.stringify(snapBack)}`)
+
+  const postCommitLayoutAnimation = result.frames.slice(firstCommittedFrame).flatMap(
+    (frame) => frame.pinned.map((tab) => ({ at: frame.at, ...tab })),
+  ).find((tab) => tab.animationCount > 0)
+  assert.equal(
+    postCommitLayoutAnimation,
+    undefined,
+    `the committed pinned order must not start a second tile animation: ${JSON.stringify(postCommitLayoutAnimation)}`,
+  )
 }
 
 async function runPinnedDrag(hostClient, { sourceId, targetIndex, noOp = false }) {

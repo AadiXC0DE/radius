@@ -143,7 +143,7 @@ export class RendererSavedProjectGroupSyncService {
                   ...freshGroup,
                   savedGroupId: savedGroup.id,
                   nativeGroupId,
-                }),
+                }, latestGroups),
               }],
             })
           } catch (error) {

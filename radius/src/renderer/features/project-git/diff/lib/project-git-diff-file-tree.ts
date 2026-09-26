@@ -37,6 +37,11 @@ export type ProjectGitDiffFileTreeVisibleNode = {
   depth: number
 }
 
+export type ProjectGitDiffFileTreeDirectoryState = {
+  directoryPaths: ReadonlySet<string>
+  selectedAncestorPaths: ReadonlySet<string>
+}
+
 export function normalizeDiffFileTreePath(path: string): string {
   return path.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
 }
@@ -122,6 +127,64 @@ export function flattenProjectGitDiffFileTree(
   }
   walk(root.children, 0)
   return rows
+}
+
+export function collectProjectGitDiffFileTreeDirectoryState(
+  root: ProjectGitDiffFileTreeNode,
+  selectedFileKey: string | null,
+): ProjectGitDiffFileTreeDirectoryState {
+  const directoryPaths = new Set<string>()
+  const selectedAncestorPaths = new Set<string>()
+
+  const visit = (
+    nodes: readonly ProjectGitDiffFileTreeNode[],
+    ancestorDirectoryPaths: readonly string[],
+  ) => {
+    for (const node of nodes) {
+      if (node.kind === 'file') {
+        if (node.fileKey === selectedFileKey) {
+          for (const ancestorPath of ancestorDirectoryPaths) {
+            selectedAncestorPaths.add(ancestorPath)
+          }
+        }
+        continue
+      }
+
+      if (node.path) directoryPaths.add(node.path)
+      visit(
+        node.children,
+        node.path ? [...ancestorDirectoryPaths, node.path] : ancestorDirectoryPaths,
+      )
+    }
+  }
+
+  if (root.kind === 'directory') visit(root.children, [])
+  return { directoryPaths, selectedAncestorPaths }
+}
+
+export function createDefaultProjectGitDiffCollapsedDirectoryPaths(
+  directoryState: ProjectGitDiffFileTreeDirectoryState,
+  collapseDirectoriesByDefault: boolean,
+): ReadonlySet<string> {
+  if (!collapseDirectoriesByDefault) return new Set<string>()
+  const collapsedDirectoryPaths = new Set(directoryState.directoryPaths)
+  for (const ancestorPath of directoryState.selectedAncestorPaths) {
+    collapsedDirectoryPaths.delete(ancestorPath)
+  }
+  return collapsedDirectoryPaths
+}
+
+export function applyProjectGitDiffRetainedExpandedDirectoryPaths(
+  collapsedDirectoryPaths: ReadonlySet<string>,
+  retainedExpandedDirectoryPaths: ReadonlySet<string>,
+): ReadonlySet<string> {
+  let nextCollapsedDirectoryPaths: Set<string> | null = null
+  for (const path of retainedExpandedDirectoryPaths) {
+    if (!collapsedDirectoryPaths.has(path)) continue
+    nextCollapsedDirectoryPaths ??= new Set(collapsedDirectoryPaths)
+    nextCollapsedDirectoryPaths.delete(path)
+  }
+  return nextCollapsedDirectoryPaths ?? collapsedDirectoryPaths
 }
 
 function createDirectoryNode(name: string, path: string): ProjectGitDiffFileTreeDirectoryNode {

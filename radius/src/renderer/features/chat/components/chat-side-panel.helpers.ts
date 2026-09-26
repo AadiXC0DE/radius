@@ -58,3 +58,24 @@ export function resolveChatSidePanelTargetContext({
     diffProjectLabel: projectLabel ?? null,
   }
 }
+
+/**
+ * Whether a shortcut forwarded from a page (`browser-shell:website-keybinding`)
+ * should close the side chat. Only a bare Escape qualifies, the page must not
+ * have consumed it, and the conversation must not be mid-turn: while the agent
+ * is working, an Escape reaching the page is far more likely the agent's own
+ * `tab.cua.keypress('Escape')` (or a stray key in a tab it is driving) than a
+ * user asking to close the panel. The user's own Escape still closes the panel
+ * through the host `keydown` and `globalShortcut` paths, which page-forwarded
+ * events never take.
+ */
+export function shouldCloseChatPanelForWebsiteKeybinding(input: {
+  accelerator: string | undefined
+  defaultPrevented: boolean
+  conversationTurnActive: boolean
+}): boolean {
+  if (input.accelerator !== 'Esc') return false
+  if (input.defaultPrevented) return false
+  if (input.conversationTurnActive) return false
+  return true
+}

@@ -20,14 +20,29 @@ import {
   type ClaudeCodeCredentialSource,
 } from '@shared/claude-code/claude-code-runtime.ts'
 
+import { ensureClaudeCodeExecutable } from './binary.ts'
 import { ClaudeCodeSdkClient, type ClaudeCodeSdkClientOptions } from './sdk-client.ts'
 import { createAgentHarnessModelCatalogFingerprint } from '@main/lib/agent-runtime/model-catalog-fingerprint.ts'
 import { buildClaudeCodeEnv, getUserClaudeCodeSettingsPath } from './user-config.ts'
 
 type ClaudeModelListClient = Pick<ClaudeCodeSdkClient, 'supportedModels' | 'close'>
+type AnthropicCatalogModel = {
+  id: string
+  display_name?: string
+}
+type AnthropicModelListClient = {
+  models: {
+    list(
+      params?: { limit?: number },
+      options?: { timeout?: number; maxRetries?: number },
+    ): AsyncIterable<AnthropicCatalogModel>
+  }
+}
 
 export type ClaudeCodeModelCatalogDependencies = {
   createClient?: (options: ClaudeCodeSdkClientOptions) => ClaudeModelListClient
+  createAnthropicClient?: (options: { apiKey: string; baseURL?: string }) => AnthropicModelListClient
+  ensureExecutable?: () => Promise<string>
   cwd?: string
   env?: NodeJS.ProcessEnv
 }
@@ -121,6 +136,57 @@ function discoveredModelOption(
   }
 }
 
+function definitionForModelIdentity(identity: string): ClaudeCodeModelDefinition | undefined {
+  const normalizedIdentity = normalizedClaudeModelIdentity(identity)
+  if (!normalizedIdentity) return undefined
+  return CLAUDE_CODE_MODELS.find((definition) => (
+    [definition.modelId, definition.sdkModel, definition.canonicalModelId]
+      .map(normalizedClaudeModelIdentity)
+      .includes(normalizedIdentity)
+  ))
+}
+
+async function fetchAnthropicApiKeyModels(
+  apiKey: string,
+  baseURL: string | undefined,
+  fallback: AgentHarnessRuntimeProviderModelCatalog,
+  credentialSource: ClaudeCodeCredentialSource,
+  createClient?: ClaudeCodeModelCatalogDependencies['createAnthropicClient'],
+): Promise<AgentHarnessRuntimeModelOption[]> {
+  const client = createClient?.({ apiKey, ...(baseURL ? { baseURL } : {}) })
+    ?? new (await import('@anthropic-ai/sdk')).default({
+      apiKey,
+      ...(baseURL ? { baseURL } : {}),
+    })
+  const availableByCanonicalId = new Map<string, AnthropicCatalogModel>()
+  for await (const model of client.models.list(
+    { limit: 100 },
+    { timeout: 10_000, maxRetries: 0 },
+  )) {
+    const definition = definitionForModelIdentity(model.id)
+    if (definition && !availableByCanonicalId.has(definition.canonicalModelId)) {
+      availableByCanonicalId.set(definition.canonicalModelId, model)
+    }
+  }
+
+  return fallback.models.flatMap((model) => {
+    const canonicalModelId = model.canonicalModelId
+    const providerModel = canonicalModelId
+      ? availableByCanonicalId.get(canonicalModelId)
+      : undefined
+    if (!providerModel) return []
+    return [{
+      ...model,
+      providerModelId: providerModel.id,
+      resolvedModelId: providerModel.id,
+      alias: providerModel.id !== model.runtimeModelId,
+      credentialSource,
+      available: true,
+      hidden: false,
+    }]
+  })
+}
+
 export async function fetchClaudeCodeModelCatalog(
   input: AgentHarnessModelCatalogListInput = {},
   dependencies: ClaudeCodeModelCatalogDependencies = {},
@@ -135,10 +201,17 @@ export async function fetchClaudeCodeModelCatalog(
     secretValues: input.secretValues,
   })
   const settingsContents = await readFile(getUserClaudeCodeSettingsPath(env), 'utf8').catch(() => '')
+  const credentialFingerprint = credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE
+    ? createAgentHarnessModelCatalogFingerprint({ apiKey: env.ANTHROPIC_API_KEY ?? '' })
+    : undefined
   const cacheFingerprint = createAgentHarnessModelCatalogFingerprint({
     schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
-    runtime: '@anthropic-ai/claude-agent-sdk@0.3.219',
+    runtime: '@anthropic-ai/claude-agent-sdk@0.3.257',
+    catalogPolicy: credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE
+      ? 'anthropic-models-api-intersect-runtime-v1'
+      : 'claude-code-supported-models-v1',
     credentialSource,
+    credentialFingerprint,
     setupLaneId,
     settingsContents,
     providerMode: {
@@ -148,9 +221,34 @@ export async function fetchClaudeCodeModelCatalog(
     },
     endpoint: env.ANTHROPIC_BASE_URL,
   })
+  if (credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE) {
+    const apiKey = env.ANTHROPIC_API_KEY?.trim()
+    if (!apiKey) throw new Error('Anthropic API key is required to list available Claude models.')
+    const models = await fetchAnthropicApiKeyModels(
+      apiKey,
+      env.ANTHROPIC_BASE_URL,
+      fallback,
+      credentialSource,
+      dependencies.createAnthropicClient,
+    )
+    if (models.length === 0) throw new Error('Anthropic returned no models supported by the pinned Claude Code runtime.')
+    const providerDefaultModel = models.find((model) => model.providerDefault)?.id ?? models[0].id
+    return {
+      ...fallback,
+      schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
+      cacheFingerprint,
+      credentialSource,
+      providerDefaultModel,
+      defaultModel: providerDefaultModel,
+      models,
+    }
+  }
+
+  const executablePath = await (dependencies.ensureExecutable?.() ?? ensureClaudeCodeExecutable())
   const clientOptions: ClaudeCodeSdkClientOptions = {
     ...(dependencies.cwd ? { cwd: dependencies.cwd } : {}),
     env,
+    executablePath,
     sdkOptions: { settingSources: ['user', 'project', 'local'] },
   }
   const client = dependencies.createClient?.(clientOptions) ?? new ClaudeCodeSdkClient(clientOptions)

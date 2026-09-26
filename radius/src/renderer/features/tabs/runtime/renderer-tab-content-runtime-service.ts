@@ -814,12 +814,6 @@ export class RendererTabContentRuntimeService {
     ...args: Parameters<RendererTabTearOutService['cancelTabTearOutPreview']>
   ) => this.tabTearOut.cancelTabTearOutPreview(...args)
 
-  readonly primeTabTearOutPreview = (
-    ...args: Parameters<RendererTabTearOutService['primeTabTearOutPreview']>
-  ) => this.tabTearOut.primeTabTearOutPreview(...args)
-
-  readonly discardTabTearOutPrime = () => this.tabTearOut.discardTabTearOutPrime()
-
   readonly commitTabTearOut = (
     ...args: Parameters<RendererTabTearOutService['commitTabTearOut']>
   ) => this.tabTearOut.commitTabTearOut(...args)
@@ -891,11 +885,9 @@ export class RendererTabContentRuntimeService {
       | 'cancelTabTearOutPreview'
       | 'commitTabGroupTearOut'
       | 'commitTabTearOut'
-      | 'discardTabTearOutPrime'
       | 'getInFlightTabIds'
       | 'isSourceClosePending'
       | 'markTabsAdopted'
-      | 'primeTabTearOutPreview'
       | 'release'
       | 'resetSourceWindowState'
       | 'returnTabTearOutToDockedReplica'

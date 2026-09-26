@@ -16,6 +16,7 @@ import * as React from 'react'
 import type { Components } from 'react-markdown'
 
 import type { AgentPermissionDecisionId, AgentPlanProposal } from '@inspector/chat-core'
+import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { AssistantMarkdownFileLink } from '../markdown/assistantMarkdownComponents'
 
 import type { McpApprovalMode } from './Mcp'
@@ -122,12 +123,20 @@ export interface ToolHostContextValue {
   onPreviewImage?: (image: ToolHostImage) => void
   /** Host-specific markdown href normalization, e.g. local file links. */
   normalizeMarkdownHref?: (href: string) => string
+  resolveMarkdownImageSrc?: (src: string) => string | null | Promise<string | null>
   /** Host-specific markdown file-link detection after href normalization. */
   fileLinkFromMarkdownHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
   /** Opens a normalized markdown file link through the host's tab router. */
   openMarkdownFileHref?: (href: string) => boolean
   /** Opens any chat link through the host's origin-aware tab router. */
   openLinkHref?: (href: string) => boolean
+  /** Renders a host-resolved favicon for browser activity. */
+  renderBrowserActivityIcon?: (args: {
+    target: BrowserToolTargetInfo
+    className?: string
+  }) => React.ReactNode
+  /** Warm icon data for collapsed tool rows without mounting their contents. */
+  preloadBrowserActivityIcons?: (targets: readonly BrowserToolTargetInfo[]) => void
   /** Radius-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */

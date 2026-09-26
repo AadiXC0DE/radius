@@ -17,6 +17,7 @@ import {
   rememberPageTopBarTintColor,
 } from '@renderer/features/shell/lib/page-topbar-tint-cache'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+
 import { usesExpandedMacOSTitlebarSpacing } from '@shared/platform/macos-version'
 import { AuthGate } from './AuthGate'
 import { BrowserRendererProviders } from './browser-renderer-providers'
@@ -129,6 +130,7 @@ function ActivePageTintFrameSync({ enabled }: { enabled: boolean }) {
 
   return null
 }
+
 
 function AppShell() {
   useLayoutDebug()

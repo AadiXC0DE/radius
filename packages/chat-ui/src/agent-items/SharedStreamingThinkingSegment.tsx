@@ -3,6 +3,7 @@ import * as React from 'react'
 import { MarkdownMessage } from '../markdown/MarkdownMessage'
 import { thinkingMarkdownComponentsCompact } from '../markdown/thinkingMarkdownComponents'
 import { useStreamingDrain } from '../hooks/useStreamingDrain'
+import { useSettleStreamingTokenFades } from '../hooks/useSettleStreamingTokenFades'
 
 // Pipeline (top → bottom):
 //   text  →  useStreamingDrain (merge + rate-equalize)  →  MarkdownMessage
@@ -24,11 +25,13 @@ export function SharedStreamingThinkingSegment({
   text,
   isStreaming,
 }: SharedStreamingThinkingSegmentProps) {
-  const { displayText } = useStreamingDrain({
+  const { displayText, settledVersion } = useStreamingDrain({
     text,
     isFinal: !isStreaming,
     segmentKey: id,
   })
+  const containerRef = React.useRef<HTMLDivElement | null>(null)
+  useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && isStreaming)
 
   if (!displayText) return null
 
@@ -38,7 +41,7 @@ export function SharedStreamingThinkingSegment({
       data-streaming-style-part="thinking-segment"
       className="text-sm leading-6 text-(--chat-message-text)"
     >
-      <div data-streaming-style-part="thinking-segment-markdown">
+      <div ref={containerRef} data-streaming-style-part="thinking-segment-markdown">
         <MarkdownMessage
           text={displayText}
           variant="thinking"

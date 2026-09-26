@@ -11,6 +11,7 @@ import { parseRadiusCoreSurfaceUrl } from '../radius-core-surfaces'
 import type {
   BrowserShellWorktreeOrigin,
   BrowserShellWorktreeSetupStatus,
+  BrowserShellWorktreeStatus,
   BrowserShellWorkspaceKind,
 } from '../worktrees/contracts'
 
@@ -54,6 +55,7 @@ export type NewtabRecentProject = {
   workspaceId?: string
   sourceProjectPath?: string
   setupStatus?: BrowserShellWorktreeSetupStatus
+  worktreeStatus?: BrowserShellWorktreeStatus
   worktreeOrigin?: BrowserShellWorktreeOrigin
 }
 
@@ -142,12 +144,6 @@ type NewtabSelectRecentProjectPost = (
     sourceProjectPath?: string
   },
 ) => void
-
-type ContentViewPageCommandBridge = {
-  readonly info?: {
-    readonly allowedPageChannels?: readonly string[]
-  }
-}
 
 export function buildStartChatCommandUrl(prompt: string): string {
   const params = new URLSearchParams({ startChat: '1', prompt })
@@ -387,18 +383,47 @@ export function parseNewtabSetDefaultBrowserCommandUrl(
   })
 }
 
+/**
+ * Returns whether a navigable URL carries one of the legacy new-tab command
+ * encodings. These URLs are data, not capabilities: callers may use this to
+ * scrub them, but must never execute their side effects from navigation.
+ * Internal pages send commands through the scoped message bridge instead.
+ */
+export function isNewtabCommandNavigationUrl(rawUrl: string | undefined | null): boolean {
+  if (!rawUrl) return false
+  try {
+    const url = new URL(rawUrl)
+    if (!isNewtabCommandUrl(url)) return false
+    const surfaceName = parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName
+    const isRadiusCoreNewtabCommand = surfaceName === 'newtab' || surfaceName === 'chat'
+    const isLegacyStartChatPath = !isRadiusCoreNewtabCommand && url.pathname === '/start-chat'
+    const isRoutedStartChat =
+      (isRadiusCoreNewtabCommand || url.pathname === '/' || url.pathname === '')
+      && url.searchParams.get('startChat') === '1'
+    if (isLegacyStartChatPath || isRoutedStartChat) return true
+
+    const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
+    return [
+      NEWTAB_ATTACH_PROJECT_HASH_PREFIX,
+      NEWTAB_ATTACH_FILES_HASH_PREFIX,
+      NEWTAB_REMOVE_PROJECT_HASH_PREFIX,
+      NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX,
+      NEWTAB_START_CHAT_HASH_PREFIX,
+      NEWTAB_OPEN_URL_HASH_PREFIX,
+      NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX,
+      NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX,
+    ].some((prefix) => hash.startsWith(`${prefix}-`) || hash === prefix)
+  } catch {
+    return false
+  }
+}
+
 export function sendNewtabOpenUrl(post: NewtabOpenUrlPost, url: string): void {
   post('newtab:open-url', { url, fullscreen: true })
-  emitNewtabHashFallback('newtab:open-url', NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
 }
 
 export function sendNewtabOpenUrlInSplit(post: NewtabOpenUrlInSplitPost, url: string): void {
   post('newtab:open-url-in-split', { url })
-  emitNewtabHashFallback(
-    'newtab:open-url-in-split',
-    NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX,
-    new URLSearchParams({ url }),
-  )
 }
 
 export function sendNewtabStartChat(
@@ -418,22 +443,6 @@ export function sendNewtabStartChat(
     ...(imageAttachments?.length ? { imageAttachments } : {}),
   }
   post('newtab:start-chat', payload)
-  const hashParams = new URLSearchParams({ prompt })
-  if (trimmedHtmlContent) hashParams.set('htmlContent', trimmedHtmlContent)
-  if (runtime) {
-    hashParams.set('provider', runtime.provider)
-    hashParams.set('model', runtime.model)
-    if (runtime.credentialSource) hashParams.set('credentialSource', runtime.credentialSource)
-    if (runtime.intelligenceLevel) hashParams.set('intelligenceLevel', runtime.intelligenceLevel)
-    if (runtime.speed) hashParams.set('speed', runtime.speed)
-    if (runtime.permissionMode) {
-      hashParams.set('permissionMode', runtime.permissionMode)
-    }
-    if (runtime.chatMode) {
-      hashParams.set('chatMode', runtime.chatMode)
-    }
-  }
-  emitNewtabHashSignal(NEWTAB_START_CHAT_HASH_PREFIX, hashParams)
 }
 
 export function sendNewtabSetDefaultChatPermissions(
@@ -452,7 +461,6 @@ export function sendNewtabSetDefaultChatEffort(
 
 export function sendNewtabAttachFiles(post: NewtabAttachFilesPost): void {
   post('newtab:attach-files', {})
-  emitNewtabHashSignal(NEWTAB_ATTACH_FILES_HASH_PREFIX)
 }
 
 export function sendNewtabDefaultBrowserStatusRequest(post: NewtabDefaultBrowserStatusPost): void {
@@ -463,43 +471,16 @@ export function sendNewtabSetDefaultBrowser(post: NewtabSetDefaultBrowserPost): 
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const payload = { requestId }
   post('newtab:set-default-browser', payload)
-  emitNewtabHashSignal(
-    NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX,
-    new URLSearchParams(payload),
-  )
-}
-
-// Hash-only changes are same-document: they update the URL the host
-// observes via observeState, but do NOT cause a navigation/reload of the
-// mounted page (no flash, no blank screen). Use a fresh timestamp so every
-// click is a new URL even after the host clears the hash.
-function emitNewtabHashSignal(prefix: string, params?: URLSearchParams): void {
-  const query = params ? `?${params.toString()}` : ''
-  window.location.hash = `${prefix}-${Date.now()}${query}`
-}
-
-function contentViewPageHasChannel(channel: string): boolean {
-  if (typeof window === 'undefined') return false
-  const bridge = (window as Window & { contentViewPage?: ContentViewPageCommandBridge }).contentViewPage
-  const allowedPageChannels = bridge?.info?.allowedPageChannels
-  return Array.isArray(allowedPageChannels) && allowedPageChannels.includes(channel)
-}
-
-function emitNewtabHashFallback(channel: string, prefix: string, params?: URLSearchParams): void {
-  if (contentViewPageHasChannel(channel)) return
-  emitNewtabHashSignal(prefix, params)
 }
 
 export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const payload = { requestId }
   post('newtab:attach-project', payload)
-  emitNewtabHashSignal(NEWTAB_ATTACH_PROJECT_HASH_PREFIX, new URLSearchParams(payload))
 }
 
 export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {
   post('newtab:remove-project', {})
-  emitNewtabHashSignal(NEWTAB_REMOVE_PROJECT_HASH_PREFIX)
 }
 
 export function sendNewtabArchiveRecentProject(
@@ -534,12 +515,4 @@ export function sendNewtabSelectRecentProject(
   },
 ): void {
   post('newtab:select-recent-project', payload)
-  const hashParams = new URLSearchParams({ path: payload.path, label: payload.label })
-  if (payload.kind) hashParams.set('kind', payload.kind)
-  if (payload.workspaceId) hashParams.set('workspaceId', payload.workspaceId)
-  if (payload.sourceProjectPath) hashParams.set('sourceProjectPath', payload.sourceProjectPath)
-  emitNewtabHashSignal(
-    NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX,
-    hashParams,
-  )
 }

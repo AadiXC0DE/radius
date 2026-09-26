@@ -94,6 +94,20 @@ function normalizeRecentWorkspaceRecord(candidate: unknown): BrowserShellRecentW
     ...(typeof record.sourceProjectPath === 'string' && record.sourceProjectPath.trim()
       ? { sourceProjectPath: record.sourceProjectPath.trim() }
       : {}),
+    ...((record.setupStatus === 'not-configured' ||
+      record.setupStatus === 'pending' ||
+      record.setupStatus === 'running' ||
+      record.setupStatus === 'succeeded' ||
+      record.setupStatus === 'failed' ||
+      record.setupStatus === 'interrupted')
+      ? { setupStatus: record.setupStatus }
+      : {}),
+    ...((record.worktreeStatus === 'ready' ||
+      record.worktreeStatus === 'creating' ||
+      record.worktreeStatus === 'failed' ||
+      record.worktreeStatus === 'deleting')
+      ? { worktreeStatus: record.worktreeStatus }
+      : {}),
     ...((record.worktreeOrigin === 'user' || record.worktreeOrigin === 'session')
       ? { worktreeOrigin: record.worktreeOrigin }
       : {}),
@@ -217,6 +231,7 @@ function toRecentWorkspaceRecord(workspace: BrowserShellWorkspaceRecord): Browse
       : {}),
     ...(workspace.sourceProjectPath ? { sourceProjectPath: workspace.sourceProjectPath } : {}),
     ...(workspace.worktree?.setup ? { setupStatus: workspace.worktree.setup.status } : {}),
+    ...(workspace.worktree?.status ? { worktreeStatus: workspace.worktree.status } : {}),
     ...(workspace.worktree?.origin ? { worktreeOrigin: workspace.worktree.origin } : {}),
   }
 }
@@ -268,6 +283,8 @@ function mergeRecentWorkspaces(
           : {}),
       workspaceId: record.workspaceId ?? existing?.workspaceId,
       sourceProjectPath: record.sourceProjectPath ?? existing?.sourceProjectPath,
+      setupStatus: existing?.setupStatus ?? record.setupStatus,
+      worktreeStatus: existing?.worktreeStatus ?? record.worktreeStatus,
       worktreeOrigin: record.worktreeOrigin ?? existing?.worktreeOrigin,
       lastOpened: Math.max(record.lastOpened, existing?.lastOpened ?? 0),
     })
@@ -396,6 +413,9 @@ export async function removeRecentWorkspace(
 
   const workspace = matchingWorktree(active, worktrees)
 
+  // Stabilize the archive snapshot before reading it. Physical removal below
+  // still goes through the worktree deletion coordinator, which repeats these
+  // stops and also owns agents and Git watchers.
   try {
     const { browserShellTerminalService } = await import('@main/lib/terminal/terminal-service')
     await browserShellTerminalService.stopProject(workspacePath)

@@ -2,12 +2,14 @@ import { BrowserWindow, webContents, type WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 
 import { AgentPage } from './agent-page.ts'
+import { isChatSurfaceUrl } from './chat-surface-url.ts'
 import type { AgentBrowserSessionDeps, CreateOwnedPageOptions } from './agent-browser-session.ts'
 import {
   rendererTabIdentity,
@@ -40,17 +42,19 @@ type BrowserWindowWithBrowserTabs = BrowserWindow & {
   getBrowserTab?: (tabId: number) => { webContents?: WebContents | null } | null
 }
 
-/** Fork-native authoritative lookup: browserTabId → main-process WebContents. */
-function forkBrowserTabTarget(browserTabId: number, browserWindowId: number | null): WebContents | null {
+/**
+ * Authoritative lookup: browserTabId → main-process WebContents.
+ *
+ * A browser tab id is globally unique (Chromium's SessionID), so, as in
+ * Chrome's own tab lookup, the window is not part of the key. `webContents.fromId`
+ * resolves the id directly; the per-window scan remains for a tab whose
+ * Electron wrapper has not been created yet.
+ */
+function forkBrowserTabTarget(browserTabId: number): WebContents | null {
+  const direct = webContents.fromId(browserTabId)
+  if (direct && !direct.isDestroyed()) return direct
   if (typeof BrowserWindow?.getAllWindows !== 'function') return null
-  const windows = BrowserWindow.getAllWindows()
-  const ordered = browserWindowId === null
-    ? windows
-    : [
-        ...windows.filter((window) => window.id === browserWindowId),
-        ...windows.filter((window) => window.id !== browserWindowId),
-      ]
-  for (const window of ordered) {
+  for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue
     const wc = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId)?.webContents
     if (wc && !wc.isDestroyed()) return wc
@@ -60,7 +64,6 @@ function forkBrowserTabTarget(browserTabId: number, browserWindowId: number | nu
 
 const resolveProviders: OwnedPageResolveProviders = {
   browserTabTarget: forkBrowserTabTarget,
-  rendererTarget: (rendererWebContentsId) => webContents.fromId(rendererWebContentsId) ?? null,
   candidates: getAllTrackedWebContents,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }
@@ -125,6 +128,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         rendererManaged: true,
       })
       page.rendererTab = rendererTabIdentity(response.tab)
+      page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
       wireVisibilityEmulation(page)
       await page.applyBackgroundEmulation()
       page.markReady()
@@ -138,13 +142,25 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         presentation: 'projected',
         cdp: getBrowserPageSession(wc),
       })
+      wireVisibilityEmulation(page)
       page.markReady()
       return page
     },
 
     findWebContentsById: findLiveWebContentsById,
 
-    findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id, null),
+    findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id),
+
+    async describeClaimableTabs(context) {
+      const live = await agentTabsController.list(context)
+      if (!live.ok || !Array.isArray(live.tabs)) return null
+      const rows = live.tabs.filter((tab) => tab.url && !isChatSurfaceUrl(tab.url)).slice(0, 6)
+      if (rows.length === 0) return null
+      const lines = rows.map((tab) => (
+        `browserTabId=${tab.browserTabId}${tab.active ? ' (current)' : ''} ${JSON.stringify(tab.title || 'Untitled')} ${tab.url}`
+      ))
+      return `Claimable tabs right now (pass one browserTabId to browser_claim_tab): ${lines.join('; ')}.`
+    },
 
     async releaseRendererPage(page, options, context): Promise<void> {
       noteShell(context)
@@ -153,6 +169,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         tabId: page.rendererTab.tabId,
         browserTabId: page.rendererTab.browserTabId,
         closeOwned: options.closeOwned,
+        ...(page.rendererOwnerId ? { ownerId: page.rendererOwnerId } : {}),
       }
       const turn = getBrowserHarnessTurn(context?.controlLease)
       if (turn) {

@@ -75,6 +75,10 @@ test('terminal-driven file deletions are synthesized before the turn completes',
   assert.match(CHAT_TURN_SERVICE_SOURCE, /await this\.appendWorktreeSnapshotChanges\(active\)/)
   assert.match(CHAT_TURN_SERVICE_SOURCE, /kind: 'tool\.completed',[\s\S]*?toolName: 'TurnWorktreeDiff'/)
   assert.match(CHAT_TURN_SERVICE_SOURCE, /kind: 'file\.patch\.updated'/)
+  assert.match(CHAT_TURN_SERVICE_SOURCE, /snapshotScope: 'turn'/)
+  assert.match(CHAT_TURN_SERVICE_SOURCE, /snapshotComplete: true/)
+  assert.match(CHAT_TURN_SERVICE_SOURCE, /snapshotPaths/)
+  assert.doesNotMatch(CHAT_TURN_SERVICE_SOURCE, /snapshotChanges\.filter\(\(change\) => !existingPaths\.has/)
   const finalizeTurnSource = CHAT_TURN_SERVICE_SOURCE.slice(
     CHAT_TURN_SERVICE_SOURCE.indexOf('private async finalizeTurn'),
   )

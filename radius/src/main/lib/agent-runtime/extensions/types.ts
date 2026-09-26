@@ -159,11 +159,15 @@ export interface RuntimeAgentSettingsExecuteInput {
 export type RuntimeAgentSettingsStatus = RuntimeAgentAuthStatus
 export type RuntimeAgentSettingsSubmitResult = RuntimeAgentAuthSaveResult
 
+export interface RuntimeAgentSettingsExecuteResult extends RuntimeAgentSettingsSubmitResult {
+  openFilePath?: string
+}
+
 export interface RuntimeAgentSettingsController {
   status?(input?: RuntimeAgentSettingsStatusInput): Promise<RuntimeAgentSettingsStatus> | RuntimeAgentSettingsStatus
   submit?(input: RuntimeAgentSettingsSubmitInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
   clear?(input: RuntimeAgentSettingsClearInput): Promise<void> | void
-  execute?(input: RuntimeAgentSettingsExecuteInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
+  execute?(input: RuntimeAgentSettingsExecuteInput): Promise<RuntimeAgentSettingsExecuteResult | void> | RuntimeAgentSettingsExecuteResult | void
 }
 
 /**

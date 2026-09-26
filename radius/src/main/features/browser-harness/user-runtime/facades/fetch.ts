@@ -56,12 +56,42 @@ function maybeAssignInit<T extends keyof RequestInit>(
   }
 }
 
+function isFormDataLike(value: unknown): value is FormData {
+  return Object.prototype.toString.call(value) === '[object FormData]' ||
+    Boolean(value && typeof (value as FormData).entries === 'function' && typeof (value as FormData).append === 'function')
+}
+
+/**
+ * Encode a FormData body as multipart/form-data text. FormData is one of the
+ * advertised workbench globals, and production agents build one for POSTs;
+ * refusing it here made those cells fail. Binary parts are text-decoded (the
+ * request is relayed as a string), which is fine for the JSON/form APIs this
+ * path is used for.
+ */
+async function serializeFormData(body: FormData): Promise<{ body: string; contentType: string }> {
+  const boundary = `----RadiusFormBoundary${Math.random().toString(16).slice(2)}`
+  const parts: string[] = []
+  for (const [name, value] of body.entries()) {
+    if (typeof value === 'string') {
+      parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`)
+      continue
+    }
+    const file = value as File
+    const filename = typeof file.name === 'string' && file.name ? file.name : 'blob'
+    const type = file.type || 'application/octet-stream'
+    parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n${await file.text()}\r\n`)
+  }
+  parts.push(`--${boundary}--\r\n`)
+  return { body: parts.join(''), contentType: `multipart/form-data; boundary=${boundary}` }
+}
+
 async function serializeBody(body: BodyInit | null | undefined): Promise<string | undefined> {
   if (body === undefined || body === null) return undefined
   if (typeof body === 'string') return body
-  if (body instanceof URLSearchParams) return body.toString()
+  if (body instanceof URLSearchParams || Object.prototype.toString.call(body) === '[object URLSearchParams]') return body.toString()
   if (typeof Blob !== 'undefined' && body instanceof Blob) return body.text()
-  throw new TypeError('browser_run fetch only supports string, URLSearchParams, and Blob request bodies.')
+  if (isFormDataLike(body)) return (await serializeFormData(body)).body
+  throw new TypeError('browser_run fetch only supports string, URLSearchParams, Blob, and FormData request bodies.')
 }
 
 /**
@@ -122,9 +152,17 @@ async function normalizeBrowserFetchRequest(
   maybeAssignInit(requestInit, 'referrer', init?.referrer)
   maybeAssignInit(requestInit, 'referrerPolicy', init?.referrerPolicy)
 
-  const initBody = await serializeBody(init?.body)
+  let initBody: string | undefined
+  if (isFormDataLike(init?.body)) {
+    const encoded = await serializeFormData(init.body)
+    initBody = encoded.body
+    if (!headers.has('content-type')) headers.set('content-type', encoded.contentType)
+  } else {
+    initBody = await serializeBody(init?.body)
+  }
   if (initBody !== undefined) requestInit.body = initBody
-  if (init?.body instanceof URLSearchParams && !headers.has('content-type')) {
+  const isSearchParams = init?.body instanceof URLSearchParams || Object.prototype.toString.call(init?.body) === '[object URLSearchParams]'
+  if (isSearchParams && !headers.has('content-type')) {
     headers.set('content-type', 'application/x-www-form-urlencoded;charset=UTF-8')
   }
   const headerEntries = headersToEntries(headers)

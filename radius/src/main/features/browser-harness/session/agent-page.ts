@@ -1,6 +1,10 @@
 import type { WebContents } from 'electron'
 
 import { withTimeout } from '../operations/browser-harness-utils.ts'
+import {
+  setBrowserHarnessRendererTabIdentity,
+  type BrowserHarnessRendererTabIdentity,
+} from './renderer-tab-identity.ts'
 
 export type AgentPageKind = 'owned' | 'borrowed'
 export type AgentPagePresentation = 'projected' | 'headless'
@@ -12,6 +16,11 @@ export type AgentPageState = 'creating' | 'ready' | 'destroyed'
  */
 export type AgentPageCdp = {
   sendJson(method: string, params?: Record<string, unknown>): Promise<unknown>
+  evaluatePageFunction(
+    source: string | ((...args: never[]) => unknown),
+    args?: unknown[],
+    options?: { world?: 'main' | 'isolated'; readonly?: boolean },
+  ): Promise<unknown>
   waitForLoadState(state?: 'load' | 'domcontentloaded', timeoutMs?: number): Promise<void>
   detach(): Promise<void>
 }
@@ -26,6 +35,65 @@ export type AgentPageCdp = {
 export const AGENT_PAGE_VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
 
 const DEFAULT_NAVIGATE_TIMEOUT_MS = 30_000
+export const AGENT_PAGE_CLAIM_READY_TIMEOUT_MS = 10_000
+const AGENT_PAGE_CLAIM_READY_POLL_MS = 50
+const AGENT_PAGE_CLAIM_PROBE_TIMEOUT_MS = 500
+const AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS = 2_000
+
+function normalizedUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw)
+    parsed.hash = ''
+    return `${parsed.origin}${parsed.pathname}${parsed.search}`
+  } catch {
+    return raw
+  }
+}
+
+function isPlaceholderDocumentUrl(raw: string): boolean {
+  const value = raw.trim()
+  return (
+    value === '' ||
+    value === 'about:blank' ||
+    value === 'about:srcdoc' ||
+    value.startsWith('browser-shell://newtab') ||
+    value.startsWith('radius://newtab')
+  )
+}
+
+function normalizedHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/^www\./, '')
+}
+
+/**
+ * A restored external page may redirect while it wakes (for example to a
+ * login or anti-bot challenge), so readiness cannot require exact URL
+ * equality. It must, however, reject the temporary blank/new-tab document
+ * that exists before the deferred restore navigation commits.
+ */
+export function isUsableClaimDocumentUrl(actualUrl: string, expectedUrl: string): boolean {
+  if (isPlaceholderDocumentUrl(actualUrl)) return false
+  if (!expectedUrl) return true
+  if (normalizedUrl(actualUrl) === normalizedUrl(expectedUrl)) return true
+
+  try {
+    const expected = new URL(expectedUrl)
+    const actual = new URL(actualUrl)
+    if (expected.protocol === 'http:' || expected.protocol === 'https:') {
+      if (actual.protocol !== 'http:' && actual.protocol !== 'https:') return false
+      const expectedHost = normalizedHostname(expected.hostname)
+      const actualHost = normalizedHostname(actual.hostname)
+      return (
+        actualHost === expectedHost ||
+        actualHost.endsWith(`.${expectedHost}`) ||
+        expectedHost.endsWith(`.${actualHost}`)
+      )
+    }
+    return actual.protocol === expected.protocol && actual.host === expected.host
+  } catch {
+    return false
+  }
+}
 
 /**
  * True for the `ERR_ABORTED (-3)` rejection Electron raises when a fresh
@@ -81,17 +149,20 @@ export class AgentPage {
   readonly cdp: AgentPageCdp
   presentation: AgentPagePresentation
   rendererManaged: boolean
+  /** Owner key used to release renderer claim state after the turn lease ends. */
+  rendererOwnerId: string | null = null
   /**
    * Renderer tab-strip identity for renderer-managed pages. Release/focus
    * commands address the tab UI by these ids; the WebContents id alone is not
    * guaranteed to match the renderer's tab handle id.
    */
-  rendererTab: { tabId: string; browserTabId: string } | null = null
+  private rendererTabValue: BrowserHarnessRendererTabIdentity | null = null
 
   private stateValue: AgentPageState
   private readonly presenter: AgentPagePresenter | null
   private readonly destroyedListeners = new Set<() => void>()
   private emulationApplied = false
+  private inputEmulationApplied = false
 
   constructor(options: AgentPageOptions) {
     this.wc = options.wc
@@ -107,6 +178,15 @@ export class AgentPage {
   get state(): AgentPageState {
     if (this.stateValue !== 'destroyed' && this.wc.isDestroyed()) this.markDestroyed()
     return this.stateValue
+  }
+
+  get rendererTab(): BrowserHarnessRendererTabIdentity | null {
+    return this.rendererTabValue
+  }
+
+  set rendererTab(identity: BrowserHarnessRendererTabIdentity | null) {
+    this.rendererTabValue = identity
+    setBrowserHarnessRendererTabIdentity(this.wc, identity)
   }
 
   get targetId(): string {
@@ -171,13 +251,21 @@ export class AgentPage {
       // Throttling control is an enhancement, not a precondition.
     }
     try {
-      await this.cdp.sendJson('Emulation.setDeviceMetricsOverride', {
-        width: AGENT_PAGE_VIEWPORT.width,
-        height: AGENT_PAGE_VIEWPORT.height,
-        deviceScaleFactor: AGENT_PAGE_VIEWPORT.deviceScaleFactor,
-        mobile: false,
-      })
-      await this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true })
+      await withTimeout(
+        this.cdp.sendJson('Emulation.setDeviceMetricsOverride', {
+          width: AGENT_PAGE_VIEWPORT.width,
+          height: AGENT_PAGE_VIEWPORT.height,
+          deviceScaleFactor: AGENT_PAGE_VIEWPORT.deviceScaleFactor,
+          mobile: false,
+        }),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS,
+        'browser_claim_tab background viewport emulation',
+      )
+      await withTimeout(
+        this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS,
+        'browser_claim_tab background focus emulation',
+      )
       this.emulationApplied = true
     } catch {
       // Offscreen emulation is an enhancement, not a precondition.
@@ -185,18 +273,143 @@ export class AgentPage {
   }
 
   /**
+   * Makes a lazily restored tab usable by the agent without activating it.
+   * Native materialization can expose the WebContents before its deferred
+   * navigation replaces the placeholder document, so wait for the document
+   * URL and DOM readiness before the session accepts the claim.
+   */
+  /**
+   * True after prepareForControl gave up waiting for a restored document that
+   * is still loading (slow origin, pending deferred navigation). The claim is
+   * still bound — the tab exists and will finish on its own — but callers
+   * surface the pending state instead of pretending the page is ready.
+   */
+  restoredDocumentPending = false
+
+  async prepareForControl(options: {
+    emulateBackground?: boolean
+    expectedUrl?: string
+    timeoutMs?: number
+    pollIntervalMs?: number
+  } = {}): Promise<void> {
+    this.restoredDocumentPending = false
+    if (this.state === 'destroyed') {
+      throw new Error('browser_claim_tab target page was destroyed while materializing.')
+    }
+    // Native projected tabs already own a ContentView/RenderViewHost. Device
+    // metrics emulation is reserved for truly headless pages; applying it to a
+    // newly materialized restored ContentView can race renderer construction.
+    if (options.emulateBackground === true) await this.applyBackgroundEmulation()
+
+    const expectedUrl = options.expectedUrl?.trim() ?? ''
+    const timeoutMs = options.timeoutMs ?? AGENT_PAGE_CLAIM_READY_TIMEOUT_MS
+    const pollIntervalMs = options.pollIntervalMs ?? AGENT_PAGE_CLAIM_READY_POLL_MS
+    const deadline = Date.now() + timeoutMs
+
+    while (Date.now() <= deadline) {
+      if (this.wc.isDestroyed()) {
+        throw new Error('browser_claim_tab target page was destroyed while materializing.')
+      }
+      const probeTimeoutMs = Math.max(
+        1,
+        Math.min(AGENT_PAGE_CLAIM_PROBE_TIMEOUT_MS, deadline - Date.now()),
+      )
+      const documentUrl = await withTimeout(
+        this.cdp.evaluatePageFunction('location.href', [], { world: 'main', readonly: false }),
+        probeTimeoutMs,
+        'browser_claim_tab restored document probe',
+      )
+        .then((value) => typeof value === 'string' ? value : '')
+        .catch(() => '')
+      if (isUsableClaimDocumentUrl(documentUrl, expectedUrl)) {
+        const remainingMs = Math.max(1, deadline - Date.now())
+        await withTimeout(
+          this.cdp.waitForLoadState('domcontentloaded', remainingMs),
+          remainingMs,
+          'browser_claim_tab restored document readiness',
+        )
+        const settledProbeTimeoutMs = Math.max(
+          1,
+          Math.min(AGENT_PAGE_CLAIM_PROBE_TIMEOUT_MS, deadline - Date.now()),
+        )
+        const settledDocumentUrl = await withTimeout(
+          this.cdp.evaluatePageFunction('location.href', [], { world: 'main', readonly: false }),
+          settledProbeTimeoutMs,
+          'browser_claim_tab settled document probe',
+        )
+          .then((value) => typeof value === 'string' ? value : '')
+          .catch(() => '')
+        if (isUsableClaimDocumentUrl(settledDocumentUrl, expectedUrl)) return
+      }
+
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) break
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remainingMs)))
+    }
+
+    // Production traces: a restored tab whose origin answers slowly (or whose
+    // deferred navigation is still queued) hit this deadline and the whole claim
+    // failed, leaving the agent with no target even though the tab exists and
+    // will finish loading. Keep the claim, flag the pending document, and let
+    // the caller tell the agent to wait/re-observe. A destroyed page still
+    // throws above.
+    this.restoredDocumentPending = true
+    console.info(
+      `[browser-harness:page] browser_claim_tab materialized the tab but its restored document was not ready after ${timeoutMs}ms; binding it as still loading.`,
+    )
+  }
+
+  /**
    * Clears the offscreen emulation when the page becomes the active visible
    * tab, so the user sees real layout instead of a 1440x900 override.
    */
   async clearBackgroundEmulation(): Promise<void> {
-    if (this.state === 'destroyed' || !this.emulationApplied) return
+    if (this.state === 'destroyed') return
+    if (!this.emulationApplied && !this.inputEmulationApplied) return
     try {
-      await this.cdp.sendJson('Emulation.clearDeviceMetricsOverride', {})
+      if (this.emulationApplied) await this.cdp.sendJson('Emulation.clearDeviceMetricsOverride', {})
       await this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false })
+      if (this.inputEmulationApplied && !this.emulationApplied) {
+        try { this.wc.setBackgroundThrottling(true) } catch { /* enhancement only */ }
+      }
       this.emulationApplied = false
+      this.inputEmulationApplied = false
     } catch {
       // Best-effort, mirrors apply.
     }
+  }
+
+  /**
+   * Keep a claimed, non-visible (background) tab answering input. A hidden
+   * ContentView stops producing frames and CDP input waits on the renderer's
+   * acknowledgement, so clicks/fills on such tabs hit the input timeout while
+   * the same calls succeed on the active tab (Outlook trace, Sep 14 2026:
+   * every timed-out input targeted a tab opened with `--background`). Owned
+   * pages already get this through applyBackgroundEmulation; borrowed claims
+   * did not. No device-metrics override here — that can race a freshly
+   * materialized native ContentView — just throttling + focus emulation.
+   */
+  async applyBackgroundInputEmulation(): Promise<void> {
+    if (this.state === 'destroyed' || this.emulationApplied || this.inputEmulationApplied) return
+    try {
+      this.wc.setBackgroundThrottling(false)
+    } catch {
+      // Throttling control is an enhancement, not a precondition.
+    }
+    try {
+      await withTimeout(
+        this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS,
+        'browser_claim_tab background input emulation',
+      )
+      this.inputEmulationApplied = true
+    } catch {
+      // Enhancement only.
+    }
+  }
+
+  hasBackgroundInputEmulation(): boolean {
+    return this.inputEmulationApplied
   }
 
   hasBackgroundEmulation(): boolean {

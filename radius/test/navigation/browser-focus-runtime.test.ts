@@ -9,6 +9,7 @@ import {
   isCurrentBrowserFocusIntent,
   recordBrowserGuestFocus,
   requestBrowserFocus,
+  subscribeBrowserFocusIntent,
 } from '@renderer/features/navigation/lib/browser-focus-intent'
 import {
   resolveActiveGuestFocusMode,
@@ -97,6 +98,7 @@ function prepareRuntime() {
   }
   return { context, pending, attempts, finishNavigation, dispatch, cleanup, listeners }
 }
+
 
 function prepareGuestHandoff() {
   const intent = requestBrowserFocus(42, 'chat-composer')
@@ -411,7 +413,7 @@ test('a committed active close schedules the authoritative successor, including 
       result: { closedTabIds: [42], acceptedRevision: 2, acceptedLayoutRevision: 2 },
       options: { workspaceSnapshot: { orderedTabIds: [43], activeTabId: 43, splits: layout } },
     })
-    vm.runInContext(callbackSource('adoptNativeCloseSnapshot', '\n  const closeTab =') + '\nadoptNativeCloseSnapshot(result, options)', context)
+    vm.runInContext(callbackSource('adoptNativeCloseSnapshot', '\n  const scheduleGroupedTabFocus =') + '\nadoptNativeCloseSnapshot(result, options)', context)
     assert.equal(calls.length, 1)
     assert.equal((calls[0] as { targetTabId: number }).targetTabId, 43)
     assert.equal((calls[0] as { reason: string }).reason, 'active-tab-close')

@@ -1508,6 +1508,26 @@ test('native settings list footers draw a continuous separator above controls', 
   )
 })
 
+test('native settings opens harness file results in the originating profile after RPC', () => {
+  const actionSource = SETTINGS_ROUTER_SOURCE.slice(
+    SETTINGS_ROUTER_SOURCE.indexOf("    case 'execute-harness-settings-action': {"),
+    SETTINGS_ROUTER_SOURCE.indexOf("    case 'connect-github': {"),
+  )
+  assert.match(
+    actionSource,
+    /const targetProfileId = getSettingsProfileId\(\)[\s\S]*const result = await executeRuntimeManagedAgentSettingsAction/,
+  )
+  assert.match(
+    actionSource,
+    /if \(controller\?\.signal\.aborted[^\n]*return[\s\S]*if \(result\?\.openFilePath !== undefined\)/,
+  )
+  assert.match(
+    actionSource,
+    /await openFileInRadiusTab\(result\.openFilePath, \(url\) => openUrlInProfile\(targetProfileId, url\)\)/,
+  )
+  assert.doesNotMatch(MAIN_SOURCE, /configureRadiusTabOpener/)
+})
+
 test('native custom providers row uses the Radius logo artwork', () => {
   assert.match(
     PI_INFERENCE_PROVIDERS_SOURCE,

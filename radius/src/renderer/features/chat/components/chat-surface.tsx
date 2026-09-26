@@ -1,4 +1,10 @@
 import * as React from 'react'
+import {
+  getBrowserFocusIntent,
+  isCurrentBrowserFocusIntent,
+  requestBrowserFocus,
+  subscribeBrowserFocusIntent,
+} from '@renderer/features/navigation/lib/browser-focus-intent'
 import { Plus } from 'lucide-react'
 
 import type {
@@ -157,6 +163,7 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
+import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
 import { ChatTextSelectionToolbar } from './chat-text-selection-toolbar'
@@ -183,13 +190,13 @@ type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
 }
 
 type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
+  view?: { dom?: HTMLElement; focus?: () => void }
   commands?: {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
     focus?: (position?: 'start' | 'end' | number) => boolean
   }
 }
 
-const DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS = [50, 180, 240] as const
 type FocusChatInputOptions = {
   cancelOnOutsideInteraction?: boolean
 }
@@ -519,6 +526,7 @@ export function ChatSurfaceCore({
   return (
     <BrowserShellToolHostProvider
       isStreaming={controller.toolHost.isStreaming}
+      browserTabs={controller.toolHost.browserTabs}
       workspacePath={controller.toolHost.workspacePath}
       onPlanReply={controller.toolHost.onPlanReply}
       onOpenLink={controller.toolHost.onOpenLink}
@@ -583,6 +591,7 @@ export interface ChatSurfaceController {
   inputContent: React.ReactNode
   toolHost: {
     isStreaming: boolean
+    browserTabs?: readonly BrowserActivityFaviconTab[]
     workspacePath?: string
     onPlanReply?: ToolHostContextValue['onPlanReply']
     onOpenLink?: (target: ChatLinkNavigationTarget) => void | Promise<unknown>
@@ -612,7 +621,12 @@ function ShellChatSurfaceControllerHost({
   const pendingSeedMentionContexts = host.pendingSeedMentionContextsByBrowserTabId[activeConversation.browserTabId] ?? []
   const pendingSeedHtmlContent = host.pendingSeedHtmlContentByBrowserTabId[activeConversation.browserTabId]
   const pendingSeedImageAttachments = host.pendingSeedImageAttachmentsByBrowserTabId[activeConversation.browserTabId] ?? []
-  const session = useBrowserShellChatSession(activeConversation)
+  const resolvedSurfaceId = surfaceId ?? (
+    activeConversation.browserViewContext
+      ? `sidechat:${activeConversation.browserViewContext.id}`
+      : `chat-page:${activeConversation.browserTabId}`
+  )
+  const session = useBrowserShellChatSession(activeConversation, resolvedSurfaceId)
   const { isStreaming, error, messages, agentRuns } = session
   const { setConversationFaviconStatus } = host
   const chatContext = session.chatContext
@@ -651,11 +665,6 @@ function ShellChatSurfaceControllerHost({
   const chatSurfaceStyle = React.useMemo(
     () => buildChatSurfaceAccentStyle(profileColor.hex),
     [profileColor.hex],
-  )
-  const resolvedSurfaceId = surfaceId ?? (
-    activeConversation.browserViewContext
-      ? `sidechat:${activeConversation.browserViewContext.id}`
-      : `chat-page:${activeConversation.browserTabId}`
   )
   const [quoteAttachmentsBySurfaceId, setQuoteAttachmentsBySurfaceId] = React.useState<
     Record<string, ChatSurfaceQuoteAttachment[]>
@@ -707,6 +716,7 @@ function ShellChatSurfaceControllerHost({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const pendingChatInputFocusCleanupRef = React.useRef<(() => void) | null>(null)
+  const pendingChatInputFocusAttemptRef = React.useRef<(() => void) | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
@@ -767,10 +777,12 @@ function ShellChatSurfaceControllerHost({
   }, [activeConversationId, expandHydration])
   const focusChatInput = React.useCallback((options: FocusChatInputOptions = {}) => {
     pendingChatInputFocusCleanupRef.current?.()
+    const currentFocus = getBrowserFocusIntent()
+    if (options.cancelOnOutsideInteraction && currentFocus && currentFocus.target !== 'sidechat') return
+    const intent = requestBrowserFocus(null, 'sidechat')
     let cancelled = false
-    let animationFrameId: number | null = null
-    const timeoutIds: number[] = []
     const cancelOnOutsideInteraction = options.cancelOnOutsideInteraction === true
+    let unsubscribeFocus: (() => void) | undefined
 
     const isInsideComposer = (target: EventTarget | null) => {
       const inputShell = inputShellRef.current
@@ -778,20 +790,16 @@ function ShellChatSurfaceControllerHost({
     }
 
     const cleanup = () => {
-      if (animationFrameId !== null) {
-        window.cancelAnimationFrame(animationFrameId)
-        animationFrameId = null
-      }
-      for (const timeoutId of timeoutIds) {
-        window.clearTimeout(timeoutId)
-      }
-      timeoutIds.length = 0
+      cancelled = true
+      unsubscribeFocus?.()
       if (cancelOnOutsideInteraction) {
         document.removeEventListener('pointerdown', handleOutsideInteraction, true)
         document.removeEventListener('focusin', handleOutsideInteraction, true)
       }
+      window.removeEventListener('focus', focusInput)
       if (pendingChatInputFocusCleanupRef.current === cleanup) {
         pendingChatInputFocusCleanupRef.current = null
+        pendingChatInputFocusAttemptRef.current = null
       }
     }
 
@@ -801,6 +809,7 @@ function ShellChatSurfaceControllerHost({
     }
 
     function handleOutsideInteraction(event: Event) {
+      if (event.type === 'focusin' && event.target === document.body) return
       if (!isInsideComposer(event.target)) {
         cancelFocus()
       }
@@ -812,29 +821,23 @@ function ShellChatSurfaceControllerHost({
     }
 
     pendingChatInputFocusCleanupRef.current = cleanup
+    unsubscribeFocus = subscribeBrowserFocusIntent(cancelFocus)
 
-    const focusInput = () => {
-      if (cancelled) return
+    function focusInput() {
+      if (cancelled || !isCurrentBrowserFocusIntent(intent) || !document.hasFocus()) return
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
-      if (!editor?.commands?.focus?.('end')) {
-        const proseMirror = inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null
-        proseMirror?.focus()
-      }
+      const proseMirror = editor?.view?.dom ?? inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')
+      editor?.view?.focus?.()
+      proseMirror?.focus({ preventScroll: true })
+      if (proseMirror && document.activeElement === proseMirror) cleanup()
     }
-    const scheduleFocusAttempts = () => {
-      if (cancelled) return
-      animationFrameId = window.requestAnimationFrame(() => {
-        animationFrameId = null
-        focusInput()
-        timeoutIds.push(window.setTimeout(focusInput, 0))
-        for (const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) {
-          timeoutIds.push(window.setTimeout(focusInput, delayMs))
-        }
-        timeoutIds.push(window.setTimeout(cleanup, Math.max(...DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) + 40))
-      })
-    }
+    pendingChatInputFocusAttemptRef.current = focusInput
+    window.addEventListener('focus', focusInput)
     const hostFocusPromise = window.browserShell.focusBrowserShellHost()
-    void hostFocusPromise.then(scheduleFocusAttempts, scheduleFocusAttempts)
+    void hostFocusPromise.then((focused) => {
+      if (focused) focusInput()
+      else cancelFocus()
+    }, cancelFocus)
   }, [])
 
   React.useEffect(() => () => {
@@ -972,8 +975,8 @@ function ShellChatSurfaceControllerHost({
     !activePlanReply
   const handleComposerEditorReady = React.useCallback(() => {
     if (!isDockedSideChatComposerVisible) return
-    focusChatInput({ cancelOnOutsideInteraction: true })
-  }, [focusChatInput, isDockedSideChatComposerVisible])
+    pendingChatInputFocusAttemptRef.current?.()
+  }, [isDockedSideChatComposerVisible])
 
   React.useEffect(() => {
     if (!isDockedSideChatComposerVisible) return
@@ -1274,11 +1277,13 @@ function ShellChatSurfaceControllerHost({
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns, session.planProgress],
   )
   const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const composerActivityContent = (
-    <PlanProgressActivity plan={planProgressState.activePlan}>
-      {backgroundTasksContent}
-    </PlanProgressActivity>
-  )
+  const composerActivityContent = planProgressState.activePlan || backgroundTasksContent
+    ? (
+        <PlanProgressActivity plan={planProgressState.activePlan}>
+          {backgroundTasksContent}
+        </PlanProgressActivity>
+      )
+    : null
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {
@@ -1514,6 +1519,7 @@ function ShellChatSurfaceControllerHost({
             ),
         toolHost: {
           isStreaming,
+          browserTabs: host.browserTabs,
           workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,
           onPlanReply: handlePlanReply,
           onOpenLink: handleOpenLink,
@@ -1583,6 +1589,7 @@ export interface ChatComposerController {
   showBranchDropdown: boolean
   branchCopyToastContextKey?: string | number | null
   branchFallbackName?: string | null
+  branchLifecycleStatus?: 'loading' | 'failed'
   branchProjectGit?: ChatBranchProjectGitClient
   branchProjectPath?: string | null
 }
@@ -2257,13 +2264,16 @@ function ShellChatComposerControllerHost({
       ) {
         hostActions.restoreCurrentTabAttachment(activeConversation.conversation.id)
       }
+      const focusRequestId = getBrowserFocusIntent()?.requestId
       const restoreEditorContent = () => {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         if (!editor?.commands?.setContent) return
         editor.commands.setContent(restoredHtml || nextInput, {
           emitUpdate: true,
         })
-        editor.commands.focus?.('end')
+        if (getBrowserFocusIntent()?.requestId === focusRequestId && document.hasFocus()) {
+          editor.view?.focus?.()
+        }
       }
       if (typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(restoreEditorContent)
@@ -2387,6 +2397,7 @@ function ShellChatComposerControllerHost({
     [capabilities.attachments, fileInputRef],
   )
   const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const focusRequestId = getBrowserFocusIntent()?.requestId
     const attachmentText = await attachments.readAttachmentText(id)
     if (!attachmentText) return
 
@@ -2407,7 +2418,9 @@ function ShellChatComposerControllerHost({
       editor.commands.setContent(restoredHtml || nextInput, {
         emitUpdate: true,
       })
-      editor.commands.focus?.('end')
+      if (getBrowserFocusIntent()?.requestId === focusRequestId && document.hasFocus()) {
+        editor.view?.focus?.()
+      }
     }
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(restoreEditorContent)
@@ -2678,10 +2691,10 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className={composerStackClassName}>
-      {controller.activityContent}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
+        activityContent={controller.activityContent}
         placeholder={controller.placeholder}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}
@@ -2703,12 +2716,15 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         focusHint={controller.focusHint}
       />
       {controller.showBranchDropdown ? (
-        <ChatBranchDropdown
-          copyToastContextKey={controller.branchCopyToastContextKey}
-          fallbackBranchName={controller.branchFallbackName}
-          projectGit={controller.branchProjectGit}
-          projectPath={controller.branchProjectPath}
-        />
+        <div className="browser-shell-chat-branch-reservation">
+          <ChatBranchDropdown
+            copyToastContextKey={controller.branchCopyToastContextKey}
+            fallbackBranchName={controller.branchFallbackName}
+            lifecycleStatus={controller.branchLifecycleStatus}
+            projectGit={controller.branchProjectGit}
+            projectPath={controller.branchProjectPath}
+          />
+        </div>
       ) : null}
     </div>
   )

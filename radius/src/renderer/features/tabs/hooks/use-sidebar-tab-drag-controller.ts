@@ -21,6 +21,7 @@ import type {
   BrowserTabSelectionOptions,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import { prewarmTabPresentation } from '@renderer/features/tabs/lib/prewarm-tab-presentation'
 import {
   subscribeAcceptedSidebarTabClose,
   type SidebarAcceptedTabCloseDetail,
@@ -213,6 +214,10 @@ export function useSidebarTabDragController({
       options: SidebarTabPointerDownOptions = {},
     ) => {
       if (event.button !== 0) return
+      // Wake the target renderer before any shell work: the sync native bind
+      // below embeds whatever surface the renderer has, so every millisecond
+      // of head start here is one less stale frame on return.
+      prewarmTabPresentation(options.selectTab?.tabId ?? options.dragTabId ?? entry.tab.tabId)
       tabHoverCard.hide()
       const tab = entry.tab
       const dragTabId = options.dragTabId ?? options.selectTab?.tabId ?? tab.tabId
@@ -312,6 +317,10 @@ export function useSidebarTabDragController({
       options: SidebarTabPointerDownOptions = {},
     ) => {
       if (event.button !== 0) return
+      // Wake the target renderer before any shell work: the sync native bind
+      // below embeds whatever surface the renderer has, so every millisecond
+      // of head start here is one less stale frame on return.
+      prewarmTabPresentation(options.selectTab?.tabId ?? options.dragTabId ?? entry.tab.tabId)
       tabHoverCard.hide()
       const tab = entry.tab
       const dragTabId = options.dragTabId ?? options.selectTab?.tabId ?? tab.tabId
@@ -378,6 +387,7 @@ export function useSidebarTabDragController({
   const handlePinnedTabPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>, entry: TabSlotEntry) => {
       if (event.button !== 0) return
+      prewarmTabPresentation(entry.tab.tabId)
       tabHoverCard.hide()
       const tab = entry.tab
       const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
@@ -398,6 +408,7 @@ export function useSidebarTabDragController({
         tabRect: summarizeDomRect(tabRect),
       })
       dragSessionRef.current = createPressedSidebarTabDragSession({
+        draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
         sourceGroupId: null,

@@ -241,8 +241,6 @@ function SidebarOverlayEntryPointsInner() {
     cancelTabTearOutPreview,
     commitTabTearOut,
     updateTabTearOutPreview,
-    primeTabTearOutPreview,
-    discardTabTearOutPrime,
   } = useTabsBar()
   const promptIdRef = React.useRef(SIDEBAR_OVERLAY_PROMPT_ID)
   const overlayVisibleRef = React.useRef(false)
@@ -412,7 +410,6 @@ function SidebarOverlayEntryPointsInner() {
         overlayDragPendingLiftRef.current = false
         overlayDragPendingUpdateRef.current = null
         overlayDragPendingEndRef.current = null
-        void primeTabTearOutPreview()
         return
       }
       if (
@@ -566,7 +563,6 @@ function SidebarOverlayEntryPointsInner() {
         if (previewSessionId) {
           void cancelTabTearOutPreview(previewSessionId)
         } else {
-          void discardTabTearOutPrime()
         }
         return
       }
@@ -650,10 +646,8 @@ function SidebarOverlayEntryPointsInner() {
     cancelTabTearOutPreview,
     commitTabTearOut,
     currentProfile?.id,
-    discardTabTearOutPrime,
     finishOverlayDrag,
     openProfileWindow,
-    primeTabTearOutPreview,
     removeTab,
     reorderTabEntryBlock,
     returnTabTearOutToDockedReplica,

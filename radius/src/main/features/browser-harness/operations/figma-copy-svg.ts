@@ -9,6 +9,7 @@ import { electronClipboard } from '@main/lib/electron-clipboard'
 import { browserSessions } from '../session/index.ts'
 
 import { parseFigmaCopySvgInput } from './browser-harness-inputs.ts'
+import { announceSyntheticKeyInput } from '../page-session/synthetic-input-announcer.ts'
 
 // Figma's "Copy as SVG" is reached through the editor's own menu bar
 // (Main menu → Edit → Copy as → Copy as SVG); there is no `triggerAction`
@@ -95,8 +96,10 @@ export async function figmaCopySvg(
     return null
   }
   const pressEscape = async (): Promise<void> => {
+    announceSyntheticKeyInput(page.wc)
     await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
     await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
+    announceSyntheticKeyInput(page.wc, { phase: 'end' })
   }
 
   const centerSelector = async (selector: string): Promise<MenuHit | null> =>

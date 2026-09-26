@@ -6,7 +6,6 @@ import { registerBrowserHarnessCursorTarget } from '@renderer/features/browser-h
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
-import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { focusTerminalContentViewWhenReady } from '@renderer/features/tabs/lib/terminal-contentview-focus'
 import {
@@ -107,26 +106,6 @@ export function BrowserCellContent() {
   const cell = useBrowserCell()
   const frame = useBrowserShellFrame()
   const { webContents, requestFocus, bindContentView, cellUrl, isFocused } = cell
-  const requestFocusRef = useLatestRef(requestFocus)
-
-  // Forward the WebContents focus event up to the cell focus dispatch
-  // so a focus from inside the guest still promotes this cell to the
-  // active slot. Replaces the focus half of the old cell-level
-  // reconciliation effect.
-  React.useEffect(() => {
-    if (!webContents) return
-    const handleFocus = () => {
-      recordBenchmarkEvent('[CV][H3] browserCellContent.webContentsFocus', {
-        webContentsId: webContents.id,
-        webContentsUrl: webContents.url ?? null,
-      })
-      requestFocusRef.current()
-    }
-    webContents.addEventListener('focus', handleFocus)
-    return () => {
-      webContents.removeEventListener('focus', handleFocus)
-    }
-  }, [requestFocusRef, webContents])
 
   React.useLayoutEffect(() => {
     logBrowserCellDebug('cell-commit', {

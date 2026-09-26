@@ -89,6 +89,7 @@ test('a tab creation seed outranks a stale synchronous settings snapshot until t
       intelligenceBars: 3,
       intelligenceTotalBars: 4,
       showIntelligence: true,
+      showSpeed: true,
     },
   })
 
@@ -139,6 +140,8 @@ test('optimistic permission defaults immediately advance the next-tab seed and r
   assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-5.6-sol')
   assert.equal(connectedProviderSeed.runtime.intelligenceBars, 3)
   assert.equal(connectedProviderSeed.runtime.intelligenceTotalBars, 6)
+  assert.equal(connectedProviderSeed.runtime.showSpeed, true)
+  assert.equal(before.runtime.showSpeed, false)
   assert.notEqual(connectedProviderSeed.generation, before.generation)
   const firstMutation = settingsPreferencesStore.optimisticallySetDefaultChatPermissions('full')
   const afterFirstPick = settingsPreferencesStore.getSnapshot()
@@ -197,6 +200,7 @@ test('optimistic effort defaults immediately advance the next-tab seed and rejec
         intelligenceBars: 3,
         intelligenceTotalBars: 4,
         showIntelligence: true,
+        showSpeed: true,
       },
     })
   }
@@ -279,6 +283,7 @@ test('the presentation seed supplies the discovered model label before the host 
       intelligenceBars: 2,
       intelligenceTotalBars: 4,
       showIntelligence: true,
+      showSpeed: true,
     },
   }))
 

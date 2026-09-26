@@ -44,6 +44,81 @@ test('normalizer maps refreshed tool names to non-generic labels', () => {
   }
 })
 
+test('Claude internal ToolSearch lifecycle stays out of the transcript', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(assistantToolUse({
+    toolId: 'tool-search-1',
+    toolName: 'ToolSearch',
+    input: { query: 'select:mcp__radius_browser__browser_claim_tab' },
+  }))
+  assert.deepEqual(started, [])
+
+  const completed = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'tool-search-1',
+        content: '',
+      }],
+    },
+  } as unknown as SDKMessage)
+  assert.deepEqual(completed, [])
+})
+
+test('browser claim completion keeps structured target metadata when display text is externalized', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'claim-reddit',
+    toolName: 'mcp__radius_browser__browser_claim_tab',
+    input: { tabId: 'tab_6' },
+  }))
+
+  const [completed] = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'claim-reddit',
+        content: 'Error: result exceeds maximum allowed tokens. Output has been saved to disk.',
+        structuredContent: {
+          claimed: {
+            tabId: '6',
+            browserTabId: '8',
+            targetId: 'wc:8',
+            webContentsId: 6,
+            url: 'https://www.reddit.com/',
+            title: 'Reddit - The heart of the internet',
+            favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+          },
+          target: {
+            id: 8,
+            webContentsId: 8,
+            browserTabId: '8',
+            targetId: 'wc:8',
+            url: 'https://www.reddit.com/',
+            title: 'Reddit - The heart of the internet',
+            favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+          },
+        },
+      }],
+    },
+  } as unknown as SDKMessage)
+
+  const result = completed.payload.result as {
+    success?: { details?: { claimed?: Record<string, unknown> } }
+  }
+  const claimed = result.success?.details?.claimed
+  assert.equal(claimed?.tabId, '6')
+  assert.equal(claimed?.browserTabId, '8')
+  assert.equal(claimed?.targetId, 'wc:8')
+  assert.equal(claimed?.url, 'https://www.reddit.com/')
+  assert.equal(
+    claimed?.favicon,
+    'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+  )
+})
+
 test('successful TaskCreate and TaskUpdate completions emit provider-neutral plan mutations', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   normalizer.normalize(assistantToolUse({
@@ -142,11 +217,19 @@ test('task_started without tool_use_id synthesizes a task row; skip_transcript s
   const events = normalizer.normalize(systemMessage({
     subtype: 'task_started',
     task_id: 'task-2',
-    description: 'ambient watcher',
+    description: 'unbound watcher',
     task_type: 'local_bash',
   }))
   assert.equal(events.length, 1)
   assert.equal(events[0].payload.toolId, 'claude-task-task-2')
+
+  const ambient = normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-ambient',
+    description: 'housekeeping watcher',
+    ambient: true,
+  }))
+  assert.deepEqual(ambient, [])
 
   const silent = normalizer.normalize(systemMessage({
     subtype: 'task_started',
@@ -1052,4 +1135,50 @@ test('a bare compact_boundary synthesizes its own start row', () => {
     markdown: 'Summarized earlier conversation to free up context.',
     title: 'Context compacted',
   })
+})
+
+test('browser tool rows fall back to the executor ledger when the stream carries only text', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const tab = {
+    id: 7,
+    webContentsId: 7,
+    targetId: 'wc:7',
+    browserTabId: '10',
+    url: 'https://www.reddit.com/',
+    title: 'Reddit - The heart of the internet',
+    favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+  }
+  const claimArgs = { tabId: 'tab_8' }
+  normalizer.normalize(assistantToolUse({ toolId: 'claim-1', toolName: 'mcp__radius_browser__browser_claim_tab', input: claimArgs }))
+  normalizer.recordBrowserToolResult({ toolName: 'browser_claim_tab', args: claimArgs, details: { claimed: tab, target: tab } })
+  const [claimed] = normalizer.normalize({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'tool_result',
+        tool_use_id: 'claim-1',
+        // What the SDK forwards when Claude Code persists a large result.
+        content: 'Error: result (91,555 characters across 2,401 lines) exceeds maximum allowed tokens. Output has been saved to /tmp/tool-results/x.txt.',
+      }],
+    },
+  } as unknown as SDKMessage)
+  assert.equal(claimed.kind, 'tool.completed')
+  const claimedResult = claimed.payload.result as { success?: { text?: string; details?: { claimed?: { browserTabId?: string } } } }
+  assert.match(claimedResult.success?.text ?? '', /exceeds maximum allowed tokens/)
+  assert.equal(claimedResult.success?.details?.claimed?.browserTabId, '10')
+
+  // A subsequent implicit-target tool inherits the last reported target while running.
+  const runArgs = { title: 'Scan Reddit front page posts', code: 'return 1' }
+  const [started] = normalizer.normalize(assistantToolUse({ toolId: 'run-1', toolName: 'mcp__radius_browser__browser_run', input: runArgs }))
+  assert.equal(started.kind, 'tool.started')
+  assert.equal((started.payload.args as { browserTarget?: { url?: string } }).browserTarget?.url, 'https://www.reddit.com/')
+
+  // Results are matched to calls by name + args, oldest first.
+  normalizer.recordBrowserToolResult({ toolName: 'browser_run', args: runArgs, details: { tab: { ...tab, url: 'https://www.reddit.com/r/memes/' } } })
+  const [completed] = normalizer.normalize({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'run-1', content: 'browser_run cell threw a non-error value of type object' }] },
+  } as unknown as SDKMessage)
+  const completedResult = completed.payload.result as { success?: { details?: { tab?: { url?: string } } } }
+  assert.equal(completedResult.success?.details?.tab?.url, 'https://www.reddit.com/r/memes/')
 })

@@ -3,36 +3,13 @@ import { Streamdown } from 'streamdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@inspector/ui';
 import { rehypeStreamingTokens } from './rehypeStreamingTokens';
+import { normalizeCodeFences } from './normalizeCodeFences';
+import { MarkdownImage } from './MarkdownImage';
+export { normalizeCodeFences } from './normalizeCodeFences';
 const STREAMING_REHYPE_PLUGINS = [
     [rehypeStreamingTokens, { enabled: true }],
 ];
 const SETTLED_REHYPE_PLUGINS = [];
-export function normalizeCodeFences(text) {
-    if (!text)
-        return text;
-    let normalized = text.replace(/```\n(\d+:\d+:[^\n`]+)\n/g, (_match, ref) => {
-        return '```' + encodeCodeReferenceSpaces(ref) + '\n';
-    });
-    normalized = normalized.replace(/```(\d+:\d+:[^\n`]+)/g, (_match, ref) => {
-        return '```' + encodeCodeReferenceSpaces(ref);
-    });
-    normalized = normalized.replace(/([^\n])(```(?:\d+:\d+:[^\n`]+|[a-zA-Z]*))/g, '$1\n$2');
-    normalized = normalized.replace(/(\n```)([A-Z])/g, '$1\n$2');
-    normalized = normalized.replace(/(```\n?)([A-Z][a-zA-Z]*\s)/g, (_match, fence, capturedText) => {
-        if (fence.endsWith('\n')) {
-            return fence + '\n' + capturedText;
-        }
-        return fence + '\n' + capturedText;
-    });
-    normalized = normalized.replace(/(```)\n([-*#]|\d+\.)/g, '$1\n\n$2');
-    return normalized;
-}
-function encodeCodeReferenceSpaces(infoString) {
-    const match = infoString.match(/^(\d+:\d+:)(.+)$/);
-    if (!match)
-        return infoString;
-    return match[1] + match[2].replace(/ /g, '%20');
-}
 function createDefaultComponents(variant) {
     const paragraphClass = variant === 'thinking'
         ? 'my-1'
@@ -46,6 +23,7 @@ function createDefaultComponents(variant) {
         ? 'rounded bg-neutral-100/60 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-2 my-1 overflow-x-auto not-italic'
         : 'rounded bg-neutral-200 dark:bg-neutral-800/60 text-[0.9em] font-mono block p-3 my-2 overflow-x-auto';
     return {
+        img: MarkdownImage,
         p({ node, children, ...props }) {
             const firstChild = node?.children?.[0];
             if (firstChild && firstChild.tagName === 'code') {

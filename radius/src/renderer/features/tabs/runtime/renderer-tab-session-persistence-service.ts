@@ -15,6 +15,14 @@ import { navigationHistorySnapshotForWebContents } from './tab-navigation-histor
 
 const TAB_SESSION_SAVE_DEBOUNCE_MS = 350
 
+function persistentTabMarkerId(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== 'object') return null
+  const marker = (metadata as { electronPersistentTab?: unknown }).electronPersistentTab
+  if (!marker || typeof marker !== 'object') return null
+  const id = (marker as { id?: unknown }).id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
+
 type TabSessionSource = Pick<NativeBrowserShellTabsSource, 'getSnapshot' | 'subscribe'>
 
 export interface RendererTabSessionPersistenceBinding {
@@ -120,9 +128,16 @@ export class RendererTabSessionPersistenceService {
   }
 
   private readonly handleSourceOrOwnershipChange = (): void => {
+    if (this.binding?.offTheRecord) return
     const sourceSnapshot = this.source?.getSnapshot()
+    // Persistent markers can arrive after the tab's structural revision. Save
+    // that receipt too, so restoring a window keeps the native tab identities.
+    const markerSignature = sourceSnapshot?.tabs.map((tab) => (
+      [tab.tabId, persistentTabMarkerId(tab.metadata)]
+    ))
     const signature = sourceSnapshot
-      ? `${sourceSnapshot.ready ? 1 : 0}:${sourceSnapshot.workspaceRevision}:${this.dependencies.agentOwnership.getVersion()}`
+      ? JSON.stringify([sourceSnapshot.ready, sourceSnapshot.workspaceRevision,
+          this.dependencies.agentOwnership.getVersion(), markerSignature])
       : null
     if (signature === this.lastScheduleSignature) return
     this.lastScheduleSignature = signature

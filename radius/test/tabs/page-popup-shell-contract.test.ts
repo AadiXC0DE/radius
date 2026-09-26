@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const radiusRoot = resolve(import.meta.dirname, '../..')
 const electronSrcRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT?.trim() || null

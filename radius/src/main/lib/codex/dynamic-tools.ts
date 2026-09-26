@@ -3,6 +3,7 @@ import {
   imageUrlFromToolContent,
   textFromToolResult,
 } from '@main/lib/browser-use/definitions.ts'
+import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { ToolDefinition, ToolResult } from '@main/lib/browser-use/types.ts'
 
 export interface CodexDynamicToolSpec {
@@ -28,6 +29,17 @@ export interface CodexDynamicToolCallResponse {
   >
   success: boolean
 }
+
+export interface CodexDynamicToolResultMetadata {
+  callId: string
+  toolName: string
+  details?: unknown
+}
+
+// Transcript details for a browser tool result: page identity for rendering
+// plus the runtime verification ledger / action trace for the eval judges.
+// The model-visible `contentItems` stay the redacted text rendering.
+export const codexBrowserPresentationDetails = browserTranscriptDetails
 
 export const createCodexBrowserToolDefinitions = createRadiusBrowserToolDefinitions
 
@@ -65,6 +77,7 @@ export async function handleCodexDynamicToolCall(args: {
   params: CodexDynamicToolCallParams
   definitions: readonly ToolDefinition[]
   planMode: boolean
+  onResult?: (metadata: CodexDynamicToolResultMetadata) => void
 }): Promise<CodexDynamicToolCallResponse> {
   const toolName = typeof args.params.tool === 'string' ? args.params.tool : ''
   const definition = args.definitions.find((candidate) => candidate.name === toolName)
@@ -88,6 +101,13 @@ export async function handleCodexDynamicToolCall(args: {
       args.params.callId || `codex-tool-${Date.now()}`,
       preparedArgs,
     )
+    if (args.params.callId) {
+      args.onResult?.({
+        callId: args.params.callId,
+        toolName,
+        details: codexBrowserPresentationDetails(result.details),
+      })
+    }
     return {
       success: result.isError !== true,
       contentItems: codexContentItemsFromToolResult(result),

@@ -12,6 +12,11 @@ import {
 import {
   CHAT_AUTH_FALLBACK_EVENT,
   CHAT_CONVERSATION_TITLE_UPDATED_EVENT,
+  CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+  CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+  CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+  CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
   chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
@@ -31,6 +36,9 @@ import {
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlAttachResponse,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
@@ -59,12 +67,21 @@ import {
   getProjectSettingsSnapshot,
 } from '@main/features/project-settings/project-settings-service'
 import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
+import {
+  blockedWorkspaceActivity,
+  isPathWithinWorkspace,
+} from '@main/features/worktrees/workspace-activity-guard'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
+  BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS,
   createBrowserHarnessControlLease,
+  deactivateBrowserHarnessControlLease,
+  reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
+import { agentTabsController } from '@main/features/browser-harness/agent-tabs/agent-tabs-controller'
+import { resolveBrowserControlDetachOutcome } from '@main/lib/chat/browser-control-detach-policy'
 import { browserHarnessRpcServer } from '@main/features/browser-harness/rpc/browser-harness-rpc-server.ts'
 import { radiusAutomationEnvironment } from '@main/features/automation/automation-server.ts'
 import { decodeTabId, encodeTabId, encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
@@ -118,10 +135,15 @@ import {
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
 import {
+  CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+  ChatTurnViewportProjector,
+  parseChatTurnViewportProjection,
+  type ChatTurnViewportProjection,
+} from './chat-turn-viewport-projection'
+import {
   captureTurnWorktreeSnapshot,
   diffTurnWorktreeSnapshots,
   disposeTurnWorktreeSnapshot,
-  type TurnWorktreeFileChange,
   type TurnWorktreeSnapshot,
 } from './turn-worktree-snapshot'
 import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
@@ -137,6 +159,8 @@ const CHAT_SEND_DEBUG_ENABLED =
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 const MAX_HARNESS_CONVERSATION_TITLE_LENGTH = 120
+const VIEWPORT_PROJECTION_BATCH_MAX_EVENTS = 32
+const VIEWPORT_PROJECTION_BATCH_MAX_BYTES = 256 * 1024
 
 function requestHasUserInput(request: BrowserShellChatTurnStartRequest): boolean {
   return (request.request.messages ?? []).some((message) => {
@@ -325,6 +349,18 @@ interface ActiveTurn {
    * released, so we count subscriptions per webContents.
    */
   subscribers: Map<WebContents, number>
+  /** Exact event-observer subscriptions, separate from browser-control authority. */
+  observerAttachments: Map<string, {
+    webContents: WebContents
+    onDestroyed: () => void
+  }>
+  /** Exact visible-surface attachments authorized to keep browser control live. */
+  controlAttachments: Map<string, {
+    webContents: WebContents
+    surfaceId: string
+    state: 'active' | 'stale'
+    onDestroyed: () => void
+  }>
   /**
    * Payloads (event batches + end) actually received by a live webContents.
    * Still zero at turn end means the turn ran headless — every subscriber was
@@ -340,6 +376,13 @@ interface ActiveTurn {
   request: BrowserShellChatTurnStartRequest
   phase: ActiveTurnPhase
   controlLease: RadiusAgentHostBrowserHarnessControlLease
+  controlLeaseExpiry: NodeJS.Timeout | null
+  /**
+   * Main-side lease refresher while every visible surface is detached but the
+   * originating host window is alive (user closed the side chat mid-turn).
+   * Null whenever a surface holds control or the lease is stale.
+   */
+  controlDetachedHold: NodeJS.Timeout | null
   pendingPermissions: Map<string, PendingPermission>
   worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
@@ -539,6 +582,13 @@ export class ChatTurnService {
     }
     logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
+    if (blockedWorkspaceActivity(cwd)) {
+      return {
+        ok: false,
+        requestId: request.requestId,
+        error: 'This workspace is being deleted and cannot start new activity.',
+      }
+    }
     const source = activeTurnSourceForRequest(request)
     if (!source) {
       const provider = request.context.runtime.provider
@@ -603,6 +653,7 @@ export class ChatTurnService {
       turnId,
       now,
     })
+    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId: request.requestId,
@@ -614,6 +665,8 @@ export class ChatTurnService {
       startedAt: now,
       webContents,
       subscribers: new Map([[webContents, 1]]),
+      observerAttachments: new Map(),
+      controlAttachments: new Map(),
       deliveredPayloadCount: 0,
       nextSeq: 1,
       emittedTerminalEventKinds: new Set(),
@@ -621,6 +674,8 @@ export class ChatTurnService {
       request,
       phase: 'starting',
       controlLease,
+      controlLeaseExpiry: null,
+      controlDetachedHold: null,
       pendingPermissions: new Map(),
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch((error) => {
         warnChatSendDebug('chat-turn-service:worktree-baseline-failed', {
@@ -637,7 +692,6 @@ export class ChatTurnService {
     }
     active.heartbeat.unref()
 
-    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     this.journal.createTurn({
       id: turnId,
       conversationId: request.conversationId,
@@ -668,7 +722,7 @@ export class ChatTurnService {
       requestedModel: request.context.runtime.model,
       webContentsId: webContents.id,
     })
-    registerBrowserHarnessCursorTurn(controlLease, webContents)
+    this.activateBrowserControl(active, webContents)
 
     const transcript = transcriptCapabilitiesForSource(source)
     const initial = this.appendServiceEvent(active, 'turn.started', {
@@ -710,6 +764,7 @@ export class ChatTurnService {
     const runId = `${runIdPrefixForSource(args.source)}-${randomUUID()}`
     const now = Date.now()
     const cwd = resolveRuntimeCwd(base)
+    if (blockedWorkspaceActivity(cwd)) return null
     // Slot the turn after the base turn, and after any agent turn already
     // minted from the same base, so replace-boundary pruning stays correct.
     const baseIndex = activeTurnIndexForRequest(base) ?? 0
@@ -733,6 +788,8 @@ export class ChatTurnService {
       source: args.source,
       startedAt: now,
       subscribers: new Map(),
+      observerAttachments: new Map(),
+      controlAttachments: new Map(),
       deliveredPayloadCount: 0,
       nextSeq: 1,
       emittedTerminalEventKinds: new Set(),
@@ -740,6 +797,8 @@ export class ChatTurnService {
       request,
       phase: 'running',
       controlLease,
+      controlLeaseExpiry: null,
+      controlDetachedHold: null,
       pendingPermissions: new Map(),
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
@@ -759,6 +818,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
+    this.scheduleBrowserControlExpiry(active)
     this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
@@ -885,16 +945,20 @@ export class ChatTurnService {
 	      })
 	      return { ok: true }
 	    }
-	    if (active.phase !== 'starting') {
-	      warnChatSendDebug('chat-turn-service:continue-turn-not-starting', {
-	        requestId: active.requestId,
-	        turnId: active.turnId,
-	        phase: active.phase,
-	      })
-	      return { ok: false, error: 'Chat turn is no longer accepting work.' }
-	    }
-	    refreshBrowserHarnessControlLease(active.controlLease)
-	    active.phase = 'launching'
+    if (active.phase !== 'starting') {
+      warnChatSendDebug('chat-turn-service:continue-turn-not-starting', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        phase: active.phase,
+      })
+      return { ok: false, error: 'Chat turn is no longer accepting work.' }
+    }
+    if (blockedWorkspaceActivity(active.cwd)) {
+      this.cancelActiveTurn(active)
+      return { ok: false, error: 'This workspace is being deleted and cannot start new activity.' }
+    }
+    this.refreshBrowserControl(active)
+    active.phase = 'launching'
 
     logChatSendDebug('chat-turn-service:continue-turn-scheduling-run', {
       requestId: active.requestId,
@@ -904,6 +968,10 @@ export class ChatTurnService {
       modelId: active.modelId,
     })
     setImmediate(() => {
+      if (blockedWorkspaceActivity(active.cwd)) {
+        this.cancelActiveTurn(active)
+        return
+      }
       if (active.phase === 'canceling') {
         this.endTurn(active, { ok: false, reason: 'aborted' })
         return
@@ -928,7 +996,10 @@ export class ChatTurnService {
     return { ok: true }
   }
 
-  resumeTurn(request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse {
+  resumeTurn(
+    request: BrowserShellChatTurnResumeRequest,
+    webContents?: WebContents,
+  ): BrowserShellChatTurnResumeResponse {
     if (request.conversationId && !this.turnBelongsToConversation(request.turnId, request.conversationId)) {
       warnChatSendDebug('chat-turn-service:resume-turn-forbidden', {
         turnId: request.turnId,
@@ -937,7 +1008,7 @@ export class ChatTurnService {
       return { ok: false, events: [], error: 'Turn does not belong to this conversation.' }
     }
     const active = this.activeByTurnId.get(request.turnId)
-    if (active) refreshBrowserHarnessControlLease(active.controlLease)
+    if (active) this.refreshBrowserControl(active, webContents)
     const response: BrowserShellChatTurnResumeResponse = {
       ok: true,
       events: this.journal.getEventsAfter(request.turnId, request.afterSeq),
@@ -955,17 +1026,166 @@ export class ChatTurnService {
     return response
   }
 
-  hydrateConversation(request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse {
+  async hydrateConversation(request: BrowserShellChatTurnHydrateRequest): Promise<BrowserShellChatTurnHydrateResponse> {
     const conversationId = request.conversationId.trim()
     if (!conversationId) return { ok: false, turns: [], error: 'Missing conversation id.' }
-    const recentTurnLimit =
-      typeof request.recentTurnLimit === 'number' && request.recentTurnLimit > 0
-        ? Math.floor(request.recentTurnLimit)
+    const boundedPositive = (value: unknown, maximum: number): number =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? Math.min(maximum, Math.floor(value))
+        : maximum
+    const turnIndex =
+      typeof request.turnIndex === 'number' && Number.isFinite(request.turnIndex)
+        ? Math.max(0, Math.floor(request.turnIndex))
         : undefined
+    const projectionOnly = request.projectionOnly === true && turnIndex !== undefined
+    const recentTurnLimit = boundedPositive(request.recentTurnLimit, CHAT_TURN_HYDRATE_MAX_RECENT_TURNS)
+    const maxEventCount = boundedPositive(
+      request.maxEventCount,
+      projectionOnly ? CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT : CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+    )
+    const maxPayloadBytes = boundedPositive(
+      request.maxPayloadBytes,
+      projectionOnly ? CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES : CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+    )
+    const beforeTurnIndex =
+      typeof request.beforeTurnIndex === 'number' && Number.isFinite(request.beforeTurnIndex)
+        ? Math.max(0, Math.floor(request.beforeTurnIndex))
+        : undefined
+    if (projectionOnly && turnIndex !== undefined) {
+      const stored = this.journal.getStoredViewportProjection(
+        conversationId,
+        turnIndex,
+        CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+      )
+      if (stored) {
+        const projection = parseChatTurnViewportProjection(stored.projectionJson)
+        if (projection) {
+          const totalTurns = this.journal.countConversationTurns(conversationId)
+          const turn = stored.turn
+          return {
+            ok: true,
+            totalTurns,
+            hydratedEventCount: 0,
+            hydratedPayloadBytes: 0,
+            hasEarlierTurns: false,
+            oldestHydratedTurnIndex: turn.activeTurnIndex,
+            omittedEventCount: 0,
+            turns: [{
+              turnId: turn.id,
+              requestId: turn.requestId,
+              status: turn.status,
+              model: turn.model,
+              createdAt: turn.createdAt,
+              completedAt: turn.completedAt,
+              error: turn.error,
+              events: [],
+              agentRuns: projection.agentRuns,
+              planProgress: projection.planProgress,
+              renderManifest: projection.renderManifest,
+              projectionRetainedBytesEstimate: projection.retainedBytesEstimate,
+              end: turn.end,
+              activeTurnIndex: turn.activeTurnIndex,
+            }],
+          }
+        }
+      }
+      const projector = new ChatTurnViewportProjector(turnIndex)
+      let projectionBatch: CanonicalRadiusAgentEvent[] = []
+      let projectionBatchBytes = 0
+      const flushProjectionBatch = () => {
+        if (projectionBatch.length === 0) return
+        projector.applyBatch(projectionBatch)
+        projectionBatch = []
+        projectionBatchBytes = 0
+      }
+      const visit = await this.journal.visitConversationTurnEventsAsync(
+        conversationId,
+        turnIndex,
+        { maxEventCount, maxPayloadBytes },
+        (event, payloadBytes) => {
+          if (
+            projectionBatch.length >= VIEWPORT_PROJECTION_BATCH_MAX_EVENTS
+            || (
+              projectionBatch.length > 0
+              && projectionBatchBytes + payloadBytes > VIEWPORT_PROJECTION_BATCH_MAX_BYTES
+            )
+          ) {
+            flushProjectionBatch()
+          }
+          projectionBatch.push(event)
+          projectionBatchBytes += payloadBytes
+          if (projectionBatchBytes >= VIEWPORT_PROJECTION_BATCH_MAX_BYTES) flushProjectionBatch()
+        },
+      )
+      flushProjectionBatch()
+      const totalTurns = this.journal.countConversationTurns(conversationId)
+      if (!visit || !visit.admitted || visit.parseFailed) {
+        return {
+          ok: true,
+          totalTurns,
+          hydratedEventCount: 0,
+          hydratedPayloadBytes: 0,
+          hasEarlierTurns: false,
+          omittedEventCount: visit?.eventCount ?? 0,
+          turns: [],
+        }
+      }
+
+      const turn = visit.turn
+      const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
+      const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
+      const staleError = 'Chat turn ended before Radius recorded completion.'
+      const error = status === 'failed' && turn.status === 'running'
+        ? turn.error ?? staleError
+        : turn.error
+      const projection = projector.finish()
+      this.deferViewportProjectionPersistence(turn.id, turnIndex, projection)
+      return {
+        ok: true,
+        totalTurns,
+        hydratedEventCount: visit.eventCount,
+        hydratedPayloadBytes: visit.payloadBytes,
+        hasEarlierTurns: false,
+        oldestHydratedTurnIndex: turn.activeTurnIndex,
+        omittedEventCount: 0,
+        turns: [{
+          turnId: turn.id,
+          requestId: turn.requestId,
+          status,
+          model: turn.model,
+          createdAt: turn.createdAt,
+          completedAt: turn.completedAt,
+          error,
+          events: [],
+          agentRuns: projection.agentRuns,
+          planProgress: projection.planProgress,
+          renderManifest: projection.renderManifest,
+          projectionRetainedBytesEstimate: projection.retainedBytesEstimate,
+          end: turn.end ?? (status === 'failed' && turn.status === 'running'
+            ? { ok: false, reason: 'error', message: error }
+            : undefined),
+          activeTurnIndex: turn.activeTurnIndex,
+        }],
+      }
+    }
+    const page = this.journal.getConversationTurnsPage(conversationId, {
+      recentTurnLimit,
+      maxEventCount,
+      maxPayloadBytes,
+      ...(turnIndex !== undefined ? { turnIndex } : {}),
+      ...(beforeTurnIndex !== undefined ? { beforeTurnIndex } : {}),
+    })
     return {
       ok: true,
-      totalTurns: this.journal.countConversationTurns(conversationId),
-      turns: this.journal.getConversationTurns(conversationId, { recentTurnLimit }).flatMap((turn) => {
+      totalTurns: page.totalTurns,
+      hydratedEventCount: page.hydratedEventCount,
+      hydratedPayloadBytes: page.hydratedPayloadBytes,
+      hasEarlierTurns: page.hasEarlierTurns,
+      ...(page.oldestHydratedTurnIndex !== undefined
+        ? { oldestHydratedTurnIndex: page.oldestHydratedTurnIndex }
+        : {}),
+      omittedEventCount: page.omittedEventCount,
+      turns: page.turns.flatMap((turn) => {
         if (typeof turn.activeTurnIndex !== 'number') return []
         const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
         const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
@@ -1048,6 +1268,32 @@ export class ChatTurnService {
     }
   }
 
+  hasActiveProject(projectPath: string): boolean {
+    return [...this.activeByRequestId.values()].some(
+      (active) => isPathWithinWorkspace(active.cwd, projectPath),
+    )
+  }
+
+  async stopProject(
+    projectPath: string,
+    timeoutMs = 4_500,
+  ): Promise<{ stoppedCount: number; remainingCount: number }> {
+    const targets = [...this.activeByRequestId.values()].filter(
+      (active) => isPathWithinWorkspace(active.cwd, projectPath),
+    )
+    for (const active of targets) this.cancelActiveTurn(active)
+
+    const deadline = Date.now() + timeoutMs
+    while (
+      Date.now() < deadline &&
+      targets.some((active) => this.activeByTurnId.has(active.turnId))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    const remainingCount = targets.filter((active) => this.activeByTurnId.has(active.turnId)).length
+    return { stoppedCount: targets.length - remainingCount, remainingCount }
+  }
+
   private cancelActiveTurn(active: ActiveTurn): void {
     if (active.phase === 'canceling' || active.phase === 'ended') return
     const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
@@ -1076,6 +1322,9 @@ export class ChatTurnService {
 	        activeRequestId: active?.requestId ?? null,
 	      })
 	      return { ok: false, error: 'Unknown active chat turn.' }
+	    }
+	    if (blockedWorkspaceActivity(active.cwd)) {
+	      return { ok: false, error: 'This workspace is being deleted and cannot accept new activity.' }
 	    }
 	    if (!isTurnSteerable(active)) {
 	      warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
@@ -1407,11 +1656,15 @@ export class ChatTurnService {
     const sourceProjectPath = resolveSourceProjectPathForWorkspace(cwd)
     const settings = getProjectSettingsSnapshot(sourceProjectPath).effective
     const surfaceMode = request.request.surfaceMode ?? request.context.surfaceMode
-    const rawTabId = surfaceMode === 'chat-page'
+    // RADIUS_TAB_ID names the browser tab the agent is working in. A chat page
+    // is its own tab; a docked chat works in the current browser tab, whose
+    // `browserTabId` is the same number the renderer and the CLI use for it.
+    // There is no fallback through the renderer handle (`tabId`): if the
+    // context has no current tab, the chat host's own tab is the target.
+    const currentBrowserTab = request.request.currentBrowserTab ?? request.context.currentBrowserTab
+    const rawTabId = surfaceMode === 'chat-page' || !currentBrowserTab?.browserTabId
       ? String(request.context.identity.browserTabId)
-      : request.request.currentBrowserTab?.tabId
-        ?? request.context.currentBrowserTab?.tabId
-        ?? String(request.context.identity.browserTabId)
+      : currentBrowserTab.browserTabId
     const nativeTabId = decodeTabId(rawTabId)
     const window = active.webContents ? BrowserWindow.fromWebContents(active.webContents) : null
     return {
@@ -1480,7 +1733,7 @@ export class ChatTurnService {
       })
       if (!response.ok) return { ok: false, error: response.error }
     }
-    refreshBrowserHarnessControlLease(active.controlLease)
+    this.refreshBrowserControl(active)
     return {
       ok: true,
       requestId: active.requestId,
@@ -1523,6 +1776,11 @@ export class ChatTurnService {
       reason: 'aborted',
     }, 'cancelled')
     this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
+    void this.precomputeViewportProjection(
+      active.conversationId,
+      active.turnId,
+      activeTurnIndexForRequest(active.request) ?? 0,
+    )
     this.finishTurnTccTelemetry(active, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
@@ -1761,29 +2019,28 @@ export class ChatTurnService {
     const before = await active.worktreeBaselinePromise
     if (!before || !this.activeByTurnId.has(active.turnId)) return
     let after: TurnWorktreeSnapshot | null = null
-    let snapshotChanges: TurnWorktreeFileChange[] = []
+    let snapshotDiff = { changes: [], complete: false } as Awaited<ReturnType<typeof diffTurnWorktreeSnapshots>>
     try {
       after = await captureTurnWorktreeSnapshot(before.projectPath)
       if (!after || !this.activeByTurnId.has(active.turnId)) return
-      snapshotChanges = await diffTurnWorktreeSnapshots(before, after)
+      snapshotDiff = await diffTurnWorktreeSnapshots(before, after)
     } finally {
       await Promise.all([
         disposeTurnWorktreeSnapshot(before),
         disposeTurnWorktreeSnapshot(after),
       ])
     }
-    if (snapshotChanges.length === 0) return
-
-    const existingPaths = new Set(
-      this.journal
-        .getFileChangesForTurn(active.turnId, before.projectPath)
-        .map((file) => file.path.replace(/\\/g, '/').replace(/^\/+/, '')),
-    )
-    const changes = snapshotChanges.filter((change) => !existingPaths.has(change.path))
-    if (changes.length === 0) return
+    if (!snapshotDiff.complete) {
+      warnChatSendDebug('chat-turn-service:worktree-snapshot-incomplete', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        projectPath: before.projectPath,
+      })
+      return
+    }
 
     const toolId = `turn-worktree:${active.turnId}`
-    const files = changes.map((change) => ({
+    const files = snapshotDiff.changes.map((change) => ({
       path: change.path,
       kind: change.kind,
       linesAdded: change.linesAdded,
@@ -1791,6 +2048,13 @@ export class ChatTurnService {
       patch: change.patch,
       isBinary: change.isBinary,
     }))
+    const snapshotPaths = files.map((file) => file.path)
+    const snapshotMetadata = {
+      snapshotScope: 'turn' as const,
+      snapshotPaths,
+      snapshotComplete: true,
+      snapshotSource: 'worktree-final',
+    }
     const inputs: RuntimeAgentCanonicalEventInput[] = [
       {
         kind: 'tool.completed',
@@ -1801,20 +2065,33 @@ export class ChatTurnService {
           toolName: 'TurnWorktreeDiff',
           label: files.length === 1 ? 'Edited 1 file' : `Edited ${files.length} files`,
           args: {},
-          result: { success: { files } },
+          result: { success: { files, ...snapshotMetadata } },
           tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
         },
       },
-      ...files.map((file): RuntimeAgentCanonicalEventInput => ({
-        kind: 'file.patch.updated',
-        status: 'completed',
-        parentId: toolId,
-        payload: {
-          toolId,
-          toolName: 'TurnWorktreeDiff',
-          file,
-        },
-      })),
+      ...(files.length === 0
+        ? [{
+            kind: 'file.patch.updated' as const,
+            status: 'completed' as const,
+            parentId: toolId,
+            payload: {
+              toolId,
+              toolName: 'TurnWorktreeDiff',
+              snapshotCleared: true,
+              ...snapshotMetadata,
+            },
+          }]
+        : files.map((file): RuntimeAgentCanonicalEventInput => ({
+            kind: 'file.patch.updated',
+            status: 'completed',
+            parentId: toolId,
+            payload: {
+              toolId,
+              toolName: 'TurnWorktreeDiff',
+              file,
+              ...snapshotMetadata,
+            },
+          }))),
     ]
     this.appendCanonicalEventInputs(active, inputs)
     logChatSendDebug('chat-turn-service:worktree-snapshot-changes', {
@@ -1880,6 +2157,12 @@ export class ChatTurnService {
     void persistChatTurnCompletedHistory(active.request, events, endPayload).catch((error) => {
       console.warn('[chat-turn-service] failed to persist completed chat history:', error instanceof Error ? error.message : String(error))
     })
+    const completedTurnIndex = activeTurnIndexForRequest(active.request) ?? 0
+    void this.precomputeViewportProjection(
+      active.conversationId,
+      active.turnId,
+      completedTurnIndex,
+    )
     this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)
     const traceMeta = browserTraceMetaForTurn(active)
     if (traceMeta) {
@@ -1921,6 +2204,153 @@ export class ChatTurnService {
     return delivered
   }
 
+  private scheduleBrowserControlExpiry(active: ActiveTurn): void {
+    if (active.controlLeaseExpiry) clearTimeout(active.controlLeaseExpiry)
+    active.controlLeaseExpiry = setTimeout(() => {
+      active.controlLeaseExpiry = null
+      this.deactivateBrowserControl(active, 'heartbeat-timeout')
+    }, BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS + 1)
+    active.controlLeaseExpiry.unref()
+  }
+
+  private isTurnHostAlive(active: ActiveTurn): boolean {
+    return Boolean(active.webContents && !active.webContents.isDestroyed())
+  }
+
+  /**
+   * Keep the browser-control lease alive after the last visible chat surface
+   * detached (side chat closed, panel collapsed) while the turn is still
+   * running and its host window exists. Closing the surface hides the run; it
+   * must not strand the agent mid-action with "requires an active visible chat
+   * connection". A surface re-attaching, the turn ending, a heartbeat timeout,
+   * or the host window going away all end the hold.
+   */
+  private holdBrowserControlWhileDetached(active: ActiveTurn, reason: string): void {
+    this.stopDetachedBrowserControlHold(active)
+    const refresh = (): boolean => {
+      if (!this.activeByTurnId.has(active.turnId) || !this.isTurnHostAlive(active)) {
+        this.stopDetachedBrowserControlHold(active)
+        this.deactivateBrowserControl(active, 'detached-host-gone')
+        return false
+      }
+      if (!refreshBrowserHarnessControlLease(active.controlLease)) {
+        // Lease already stale/expired (heartbeat timeout raced us): nothing to hold.
+        this.stopDetachedBrowserControlHold(active)
+        return false
+      }
+      this.scheduleBrowserControlExpiry(active)
+      return true
+    }
+    if (!refresh()) return
+    active.controlDetachedHold = setInterval(refresh, Math.max(1_000, Math.floor(BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS / 2)))
+    active.controlDetachedHold.unref()
+    logChatSendDebug('chat-turn-service:browser-control-held-detached', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      reason,
+      hostWebContentsId: active.webContents?.id ?? null,
+    })
+  }
+
+  private stopDetachedBrowserControlHold(active: ActiveTurn): void {
+    if (!active.controlDetachedHold) return
+    clearInterval(active.controlDetachedHold)
+    active.controlDetachedHold = null
+  }
+
+  private refreshBrowserControl(active: ActiveTurn, webContents?: WebContents): boolean {
+    if (webContents) {
+      const matching = [...active.controlAttachments.values()].filter((attachment) => (
+        attachment.webContents.id === webContents.id && !attachment.webContents.isDestroyed()
+      ))
+      if (matching.length === 0) return false
+      if (matching.some((attachment) => attachment.state === 'stale')) {
+        for (const attachment of matching) attachment.state = 'active'
+        return this.activateBrowserControl(active, webContents)
+      }
+    }
+    const refreshed = refreshBrowserHarnessControlLease(active.controlLease)
+    if (refreshed) this.scheduleBrowserControlExpiry(active)
+    return refreshed
+  }
+
+  private activateBrowserControl(active: ActiveTurn, webContents: WebContents): boolean {
+    if (webContents.isDestroyed()) return false
+    if (!reactivateBrowserHarnessControlLease(active.controlLease)) return false
+    this.stopDetachedBrowserControlHold(active)
+    hideBrowserHarnessCursorForLease(active.controlLease)
+    registerBrowserHarnessCursorTurn(active.controlLease, webContents)
+    this.scheduleBrowserControlExpiry(active)
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    void agentTabsController.setControlState(context, 'active').then((responses) => {
+      logChatSendDebug('chat-turn-service:browser-control-active-dispatched', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        webContentsId: webContents.id,
+        attachmentCount: active.controlAttachments.size,
+        rendererResponseCount: responses.length,
+        rendererFailureCount: responses.filter((response) => !response.ok).length,
+      })
+    }).catch((error) => {
+      warnChatSendDebug('chat-turn-service:browser-control-active-dispatch-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+    return true
+  }
+
+  private deactivateBrowserControl(active: ActiveTurn, reason: string): void {
+    this.stopDetachedBrowserControlHold(active)
+    if (active.controlLeaseExpiry) {
+      clearTimeout(active.controlLeaseExpiry)
+      active.controlLeaseExpiry = null
+    }
+    if (reason === 'heartbeat-timeout') {
+      for (const attachment of active.controlAttachments.values()) attachment.state = 'stale'
+    }
+    const leaseChanged = deactivateBrowserHarnessControlLease(active.controlLease)
+    logChatSendDebug('chat-turn-service:browser-control-deactivate', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      reason,
+      leaseChanged,
+      attachments: [...active.controlAttachments.entries()].map(([attachmentId, attachment]) => ({
+        attachmentId,
+        surfaceId: attachment.surfaceId,
+        webContentsId: attachment.webContents.id,
+        destroyed: attachment.webContents.isDestroyed(),
+        state: attachment.state,
+      })),
+    })
+    if (!leaseChanged) return
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    void agentTabsController.setControlState(context, 'stale').then((responses) => {
+      logChatSendDebug('chat-turn-service:browser-control-stale-dispatched', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        reason,
+        rendererResponseCount: responses.length,
+        rendererFailureCount: responses.filter((response) => !response.ok).length,
+      })
+    }).catch((error) => {
+      warnChatSendDebug('chat-turn-service:browser-control-stale-dispatch-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        reason,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+    unregisterBrowserHarnessCursorTurn(active.controlLease)
+    logChatSendDebug('chat-turn-service:browser-control-stale', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      reason,
+      attachmentCount: active.controlAttachments.size,
+    })
+  }
+
   subscribeTurn(
     request: BrowserShellChatTurnSubscribeRequest,
     webContents: WebContents,
@@ -1939,14 +2369,32 @@ export class ChatTurnService {
       // resumeTurn and reads the end payload there. Nothing live to attach to.
       return { ok: true, active: false }
     }
+    if (webContents.isDestroyed()) {
+      return { ok: false, active: false, error: 'Chat surface is no longer available.' }
+    }
+    const subscriptionId = `chat-sub-${randomUUID()}`
+    const onDestroyed = () => {
+      logChatSendDebug('chat-turn-service:observer-renderer-destroyed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        subscriptionId,
+        webContentsId: webContents.id,
+        observerAttachmentCount: active.observerAttachments.size,
+      })
+      this.detachTurnObserver(active, subscriptionId, webContents)
+    }
+    active.observerAttachments.set(subscriptionId, { webContents, onDestroyed })
+    webContents.once('destroyed', onDestroyed)
     active.subscribers.set(webContents, (active.subscribers.get(webContents) ?? 0) + 1)
     logChatSendDebug('chat-turn-service:subscribe-turn', {
       turnId: request.turnId,
       webContentsId: webContents.id,
       refCount: active.subscribers.get(webContents) ?? 0,
       subscriberCount: active.subscribers.size,
+      observerAttachmentCount: active.observerAttachments.size,
+      controlAttachmentCount: active.controlAttachments.size,
     })
-    return { ok: true, active: true }
+    return { ok: true, active: true, subscriptionId }
   }
 
   unsubscribeTurn(
@@ -1966,14 +2414,182 @@ export class ChatTurnService {
       })
       return
     }
+    let subscriptionId = request.subscriptionId
+    if (subscriptionId) {
+      const attachment = active.observerAttachments.get(subscriptionId)
+      if (!attachment || attachment.webContents.id !== webContents.id) {
+        warnChatSendDebug('chat-turn-service:unsubscribe-turn-unknown-subscription', {
+          turnId: request.turnId,
+          subscriptionId,
+          webContentsId: webContents.id,
+        })
+        return
+      }
+    } else {
+      subscriptionId = [...active.observerAttachments.entries()].find(([, attachment]) => (
+        attachment.webContents.id === webContents.id
+      ))?.[0]
+    }
+    if (!subscriptionId) return
+    this.detachTurnObserver(active, subscriptionId, webContents)
+  }
+
+  private detachTurnObserver(
+    active: ActiveTurn,
+    subscriptionId: string,
+    webContents: WebContents,
+  ): void {
+    const attachment = active.observerAttachments.get(subscriptionId)
+    if (!attachment || attachment.webContents.id !== webContents.id) return
+    active.observerAttachments.delete(subscriptionId)
+    if (!attachment.webContents.isDestroyed()) {
+      attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+    }
     const next = (active.subscribers.get(webContents) ?? 0) - 1
     if (next > 0) active.subscribers.set(webContents, next)
     else active.subscribers.delete(webContents)
-    logChatSendDebug('chat-turn-service:unsubscribe-turn', {
-      turnId: request.turnId,
+    logChatSendDebug('chat-turn-service:observer-detached', {
+      turnId: active.turnId,
       webContentsId: webContents.id,
       refCount: Math.max(next, 0),
       subscriberCount: active.subscribers.size,
+      subscriptionId,
+      observerAttachmentCount: active.observerAttachments.size,
+      controlAttachmentCount: active.controlAttachments.size,
+    })
+  }
+
+  attachBrowserControl(
+    request: BrowserShellChatTurnControlAttachRequest,
+    webContents: WebContents,
+  ): BrowserShellChatTurnControlAttachResponse {
+    if (!this.turnBelongsToConversation(request.turnId, request.conversationId)) {
+      return { ok: false, active: false, error: 'Turn does not belong to this conversation.' }
+    }
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active) return { ok: true, active: false }
+    if (webContents.isDestroyed()) {
+      return { ok: false, active: false, error: 'Chat surface is no longer available.' }
+    }
+    const surfaceId = typeof request.surfaceId === 'string' ? request.surfaceId.trim() : ''
+    if (!surfaceId) {
+      return { ok: false, active: false, error: 'Browser control attachment requires a surface id.' }
+    }
+    const attachmentId = `chat-control-${randomUUID()}`
+    const onDestroyed = () => {
+      logChatSendDebug('chat-turn-service:control-attachment-renderer-destroyed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        attachmentId,
+        surfaceId,
+        webContentsId: webContents.id,
+        controlAttachmentCount: active.controlAttachments.size,
+      })
+      this.detachBrowserControlAttachment(active, attachmentId, webContents, 'renderer-destroyed')
+    }
+    active.controlAttachments.set(attachmentId, {
+      webContents,
+      surfaceId,
+      state: 'active',
+      onDestroyed,
+    })
+    webContents.once('destroyed', onDestroyed)
+    if (!this.activateBrowserControl(active, webContents)) {
+      webContents.removeListener('destroyed', onDestroyed)
+      active.controlAttachments.delete(attachmentId)
+      return { ok: false, active: false, error: 'Browser control lease is no longer available.' }
+    }
+    logChatSendDebug('chat-turn-service:control-attachment-attached', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      attachmentId,
+      surfaceId,
+      webContentsId: webContents.id,
+      controlAttachmentCount: active.controlAttachments.size,
+    })
+    return { ok: true, active: true, attachmentId }
+  }
+
+  detachBrowserControl(
+    request: BrowserShellChatTurnControlDetachRequest,
+    webContents: WebContents,
+  ): void {
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active || active.conversationId !== request.conversationId) return
+    const attachment = active.controlAttachments.get(request.attachmentId)
+    if (
+      !attachment ||
+      attachment.webContents.id !== webContents.id ||
+      attachment.surfaceId !== request.surfaceId
+    ) {
+      warnChatSendDebug('chat-turn-service:control-detach-unknown-attachment', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        attachmentId: request.attachmentId,
+        surfaceId: request.surfaceId,
+        webContentsId: webContents.id,
+      })
+      return
+    }
+    this.detachBrowserControlAttachment(
+      active,
+      request.attachmentId,
+      webContents,
+      'last-control-surface-detached',
+    )
+  }
+
+  private detachBrowserControlAttachment(
+    active: ActiveTurn,
+    attachmentId: string,
+    webContents: WebContents,
+    staleReason: string,
+  ): void {
+    const attachment = active.controlAttachments.get(attachmentId)
+    if (!attachment || attachment.webContents.id !== webContents.id) {
+      warnChatSendDebug('chat-turn-service:control-attachment-detach-ignored', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        attachmentId,
+        webContentsId: webContents.id,
+        attachmentFound: Boolean(attachment),
+        attachmentWebContentsId: attachment?.webContents.id ?? null,
+        staleReason,
+      })
+      return
+    }
+    logChatSendDebug('chat-turn-service:control-attachment-detach', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      attachmentId,
+      surfaceId: attachment.surfaceId,
+      webContentsId: webContents.id,
+      staleReason,
+      controlAttachmentCountBefore: active.controlAttachments.size,
+    })
+    active.controlAttachments.delete(attachmentId)
+    if (!attachment.webContents.isDestroyed()) {
+      attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+    }
+    const remaining = [...active.controlAttachments.values()].findLast((candidate) => (
+      candidate.state === 'active' && !candidate.webContents.isDestroyed()
+    ))
+    const outcome = resolveBrowserControlDetachOutcome({
+      staleReason,
+      hasRemainingActiveAttachment: Boolean(remaining),
+      hostAlive: this.isTurnHostAlive(active),
+    })
+    if (outcome === 'reactivate-remaining' && remaining) this.activateBrowserControl(active, remaining.webContents)
+    else if (outcome === 'hold-detached') this.holdBrowserControlWhileDetached(active, staleReason)
+    else this.deactivateBrowserControl(active, staleReason)
+    logChatSendDebug('chat-turn-service:control-attachment-detached', {
+      turnId: active.turnId,
+      webContentsId: webContents.id,
+      subscriberCount: active.subscribers.size,
+      attachmentId,
+      surfaceId: attachment.surfaceId,
+      controlAttachmentCount: active.controlAttachments.size,
+      staleReason,
     })
   }
 
@@ -2086,6 +2702,73 @@ export class ChatTurnService {
     })
   }
 
+  private deferViewportProjectionPersistence(
+    turnId: string,
+    turnIndex: number,
+    projection: ChatTurnViewportProjection,
+  ): void {
+    setImmediate(() => {
+      try {
+        this.journal.storeViewportProjection(
+          turnId,
+          CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+          JSON.stringify(projection),
+        )
+      } catch (error) {
+        console.warn('[chat-turn-service] failed to persist viewport projection:', error instanceof Error
+          ? error.message
+          : String(error), { turnId, turnIndex })
+      }
+    })
+  }
+
+  private async precomputeViewportProjection(
+    conversationId: string,
+    turnId: string,
+    turnIndex: number,
+  ): Promise<void> {
+    try {
+      const projector = new ChatTurnViewportProjector(turnIndex)
+      let projectionBatch: CanonicalRadiusAgentEvent[] = []
+      let projectionBatchBytes = 0
+      const flushProjectionBatch = () => {
+        if (projectionBatch.length === 0) return
+        projector.applyBatch(projectionBatch)
+        projectionBatch = []
+        projectionBatchBytes = 0
+      }
+      const visit = await this.journal.visitConversationTurnEventsAsync(
+        conversationId,
+        turnIndex,
+        {
+          maxEventCount: CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT,
+          maxPayloadBytes: CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES,
+        },
+        (event, payloadBytes) => {
+          if (
+            projectionBatch.length >= VIEWPORT_PROJECTION_BATCH_MAX_EVENTS
+            || (
+              projectionBatch.length > 0
+              && projectionBatchBytes + payloadBytes > VIEWPORT_PROJECTION_BATCH_MAX_BYTES
+            )
+          ) {
+            flushProjectionBatch()
+          }
+          projectionBatch.push(event)
+          projectionBatchBytes += payloadBytes
+          if (projectionBatchBytes >= VIEWPORT_PROJECTION_BATCH_MAX_BYTES) flushProjectionBatch()
+        },
+      )
+      flushProjectionBatch()
+      if (!visit?.admitted || visit.parseFailed || visit.turn.id !== turnId) return
+      this.deferViewportProjectionPersistence(turnId, turnIndex, projector.finish())
+    } catch (error) {
+      console.warn('[chat-turn-service] failed to precompute viewport projection:', error instanceof Error
+        ? error.message
+        : String(error), { turnId, turnIndex })
+    }
+  }
+
   private sendEnd(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
     const delivered = this.broadcastToSubscribers(active, chatTurnEndChannel(active.turnId), payload)
     active.deliveredPayloadCount += delivered
@@ -2159,14 +2842,31 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    void agentTabsController.releaseOwner(context).catch(() => undefined)
     this.releaseAgentControlledTabsAtTurnEnd(active)
     void active.worktreeBaselinePromise
       .then((snapshot) => disposeTurnWorktreeSnapshot(snapshot))
       .catch(() => undefined)
     clearInterval(active.heartbeat)
+    this.stopDetachedBrowserControlHold(active)
+    if (active.controlLeaseExpiry) clearTimeout(active.controlLeaseExpiry)
+    active.controlLeaseExpiry = null
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)
     active.subscribers.clear()
+    for (const attachment of active.observerAttachments.values()) {
+      if (!attachment.webContents.isDestroyed()) {
+        attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+      }
+    }
+    active.observerAttachments.clear()
+    for (const attachment of active.controlAttachments.values()) {
+      if (!attachment.webContents.isDestroyed()) {
+        attachment.webContents.removeListener('destroyed', attachment.onDestroyed)
+      }
+    }
+    active.controlAttachments.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
     // Safety net: finishTurnTccTelemetry already popped the record on the end

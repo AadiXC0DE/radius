@@ -20,7 +20,6 @@ type SidebarPreviewTab = {
   tabId: number
   title: string
   url: string
-  webContentsId: number
 }
 
 type SidebarTabPreviewEntry = {

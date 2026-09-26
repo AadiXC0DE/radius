@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, CircleCheck, CircleX } from 'lucide-react'
 import type { Components } from 'react-markdown'
 
 import { normalizeCodeFencesShared } from '../../helpers/markdownHelpers'
+import { formatDurationShort } from '../../helpers/streamingTextUtils'
 import { BoundedStreamView } from '../../components/BoundedStreamView'
 import { GradientSpinner } from '../../components/GradientSpinner'
 
@@ -29,18 +30,6 @@ export interface TaskToolPresentationProps {
   shimmerStyle?: React.CSSProperties
   markdownComponents?: Partial<Components>
   emptyStateLabel?: React.ReactNode
-}
-
-function formatDurationShort(ms: number): string {
-  if (ms < 1000) {
-    const fractionalSeconds = Math.max(0.1, ms / 1000)
-    return `${fractionalSeconds.toFixed(1).replace(/\.0$/, '')}s`
-  }
-  const seconds = Math.round(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  const remainder = seconds % 60
-  return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`
 }
 
 function groupContentHistory(entries: TaskToolContentEntry[]): ContentGroup[] {

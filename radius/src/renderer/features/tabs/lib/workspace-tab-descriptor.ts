@@ -1,5 +1,11 @@
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { normalizeProjectRootPath } from '@renderer/features/chat/lib/chat-project-domain'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import type { BrowserShellRecentWorkspaceRecord } from '@shared/workspaces/recent-workspaces'
+import type {
+  BrowserShellWorkspaceRecord,
+  BrowserShellWorktreeStatus,
+} from '@shared/worktrees/contracts'
 
 export type WorkspaceTabDescriptor = {
   id?: string
@@ -8,6 +14,30 @@ export type WorkspaceTabDescriptor = {
   kind?: ProjectRecord['kind']
   workspaceId?: string
   sourceProjectPath?: string
+  worktree?: {
+    status: BrowserShellWorktreeStatus
+  }
+  worktreeStatus?: BrowserShellWorktreeStatus
+}
+
+export function worktreeStatusForTabDescriptor(
+  workspace: WorkspaceTabDescriptor,
+): BrowserShellWorktreeStatus | undefined {
+  return workspace.worktreeStatus ?? workspace.worktree?.status
+}
+
+export function resolveSurfaceWorktreeStatus(
+  attachmentStatus: BrowserShellWorktreeStatus | null | undefined,
+  durableStatus: BrowserShellWorktreeStatus | null | undefined,
+  retrying = false,
+): BrowserShellWorktreeStatus | null {
+  // During retry preflight the attachment still identifies the failed checkout.
+  // Its durable status must not settle the new, live attempt.
+  if (retrying && attachmentStatus === 'creating') return 'creating'
+  if (attachmentStatus === 'creating' && durableStatus && durableStatus !== 'creating') {
+    return durableStatus
+  }
+  return attachmentStatus ?? durableStatus ?? null
 }
 
 export function workspaceIdForTabDescriptor(workspace: WorkspaceTabDescriptor): string | undefined {
@@ -21,10 +51,20 @@ export function workspaceLabelForTabDescriptor(workspace: WorkspaceTabDescriptor
   return normalized.split(/[\\/]/).pop() || workspace.rootPath
 }
 
+export function workspaceGroupLabelForStatus(
+  label: string,
+  status: BrowserShellWorktreeStatus | null | undefined,
+): string {
+  if (status === 'failed') return `${label} · Failed`
+  return label
+}
+
 export function buildAttachedWorkspaceNewtabUrl(workspace: WorkspaceTabDescriptor): string {
   const url = new URL(NEWTAB_URL)
   url.searchParams.set('projectAttached', '1')
   url.searchParams.set('projectLabel', workspaceLabelForTabDescriptor(workspace))
+  const worktreeStatus = worktreeStatusForTabDescriptor(workspace)
+  if (worktreeStatus) url.searchParams.set('worktreeStatus', worktreeStatus)
   return url.toString()
 }
 
@@ -35,5 +75,49 @@ export function projectToWorkspaceTabDescriptor(project: ProjectRecord): Workspa
     kind: project.kind,
     workspaceId: project.workspaceId,
     sourceProjectPath: project.sourceProjectPath,
+  }
+}
+
+export function workspaceTabDescriptorForProjectPath(
+  projectPath: string,
+  options: {
+    recentWorkspaces?: readonly BrowserShellRecentWorkspaceRecord[]
+    worktrees?: readonly BrowserShellWorkspaceRecord[]
+  } = {},
+): WorkspaceTabDescriptor {
+  const normalizedPath = normalizeProjectRootPath(projectPath)
+  const matchesPath = (candidate: string | null | undefined) =>
+    Boolean(candidate && normalizeProjectRootPath(candidate) === normalizedPath)
+  const worktree = options.worktrees?.find((candidate) =>
+    matchesPath(candidate.rootPath) || matchesPath(candidate.worktree?.path)
+  )
+  if (worktree) {
+    return {
+      id: worktree.id,
+      rootPath: normalizeProjectRootPath(worktree.rootPath),
+      label: worktree.label,
+      kind: 'worktree',
+      workspaceId: worktree.id,
+      sourceProjectPath: worktree.sourceProjectPath,
+      ...(worktree.worktree?.status ? { worktreeStatus: worktree.worktree.status } : {}),
+    }
+  }
+
+  const recent = options.recentWorkspaces?.find((candidate) => matchesPath(candidate.path))
+  if (recent) {
+    return {
+      rootPath: normalizedPath,
+      label: recent.name,
+      kind: recent.kind ?? 'project',
+      workspaceId: recent.workspaceId,
+      sourceProjectPath: recent.sourceProjectPath,
+      ...(recent.worktreeStatus ? { worktreeStatus: recent.worktreeStatus } : {}),
+    }
+  }
+
+  return {
+    rootPath: normalizedPath,
+    label: workspaceLabelForTabDescriptor({ rootPath: normalizedPath, label: '' }),
+    kind: 'project',
   }
 }

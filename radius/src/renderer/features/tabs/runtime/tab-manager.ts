@@ -1,4 +1,5 @@
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
+import { readHandleTabIdentity } from './tab-identity'
 import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
@@ -8,10 +9,13 @@ import type {
   DownloadsWarningKind,
 } from '../../../../shared/downloads/contracts.ts'
 import {
+  NEWTAB_URL,
+  parseFileViewerPageUrl,
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
   toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
+import { isNewtabCommandNavigationUrl } from '../../../../shared/internal-pages/newtab-commands.ts'
 import {
   shouldOpenNavigationAsPagePopup,
   type BrowserShellPagePopupWindowFeatures,
@@ -57,8 +61,10 @@ export {
 
 export type WebContentsHandle = ElectronWebContents
 
+
 export function shouldBypassBeforeUnloadForRadiusOwnedTabClose(wc: WebContentsHandle): boolean {
   const url = toUserFacingInternalPageUrl(wc.url).trim()
+  if (parseFileViewerPageUrl(url)) return false
   return (
     url === '' ||
     url === 'about:blank' ||
@@ -106,6 +112,8 @@ export interface TabManagerCloseActiveTabResult {
 
 export interface TabManagerCreateActiveTabResult {
   readonly tab: WebContentsHandle
+  readonly groupId?: number
+  readonly activeTabId?: number | null
   readonly acceptedRevision: number
   readonly acceptedLayoutRevision: number
   readonly snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
@@ -278,7 +286,7 @@ function scheduleManagerSnapshotEmit(callback: () => void): void {
 }
 
 type TabAttachOptions = {
-  initialObservedState?: WebContentsObservedState
+  initialObservedState?: Partial<WebContentsObservedState>
   seedFromNative?: boolean
   /**
    * Skip the external-store notification when the caller already owns the
@@ -299,6 +307,7 @@ type TabAttachOptions = {
   deferredLoadDelayMs?: number
   deferredLoadOnlyIfHighlighted?: boolean
   expectedRevision?: number
+  cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
 }
 
 type ContiguousTabBlockMove = {
@@ -422,20 +431,13 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
   } catch {
     // Best-effort cache seed.
   }
-  try {
-    const identity = typed.getBrowserIdentity?.()
-    if (typeof typed.browserTabId === 'number') {
-      state.browserTabId = typed.browserTabId
-    } else if (typeof identity?.browserTabId === 'number') {
-      state.browserTabId = identity.browserTabId
-    }
-    if (typeof typed.browserWindowId === 'number') {
-      state.browserWindowId = typed.browserWindowId
-    } else if (typeof identity?.browserWindowId === 'number') {
-      state.browserWindowId = identity.browserWindowId
-    }
-  } catch {
-    // Best-effort cache seed.
+  {
+    // The fork seeds a handle's browserTabId with its own id at construction;
+    // there is no placeholder to filter. A missing or different id is a
+    // contract violation that readHandleTabIdentity records rather than hides.
+    const identity = readHandleTabIdentity(typed)
+    state.browserTabId = identity.browserTabId
+    if (identity.browserWindowId !== null) state.browserWindowId = identity.browserWindowId
   }
   try {
     if (typeof typed.openerTabId === 'number') state.openerTabId = typed.openerTabId
@@ -1044,6 +1046,7 @@ export class TabManager {
   readonly browserName: string
   readonly browserLogo: string
   private defaultUrl: string
+  private connected = true
   private tabs: WebContentsHandle[] = []
   private subs = new Map<WebContentsHandle, PerTabSubscription>()
   private observedStates = new Map<WebContentsHandle, WebContentsObservedState>()
@@ -1094,8 +1097,48 @@ export class TabManager {
     this.onChangeOpt = handler
   }
 
+  /** Reconnect after effect replay without recreating or reordering native tabs. */
+  connect(): void {
+    if (this.connected) return
+    this.connected = true
+    this.tabs = this.tabs.filter((wc) => {
+      if (!wc.isDestroyed) return true
+      this.observedStates.delete(wc)
+      return false
+    })
+    for (const wc of this.tabs) {
+      this.attach(wc, { notifySnapshot: false })
+    }
+    this.emit()
+  }
+
+  /** Release only this manager's bindings; native tabs and their projection survive. */
+  disconnect(): void {
+    if (!this.connected) return
+    this.connected = false
+    this.emitScheduled = false
+    this.batchNeedsEmit = false
+    for (const timer of this.pendingDestroyedSnapshotTimers.values()) {
+      clearTimeout(timer)
+    }
+    this.pendingDestroyedSnapshotTimers.clear()
+    const subscriptions = [...this.subs.values()]
+    this.subs.clear()
+    for (const { cleanups } of subscriptions) {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup()
+        } catch {
+          // Continue releasing the remaining bindings if a guest was destroyed.
+        }
+      }
+    }
+  }
+
   private resolveLoadTarget(url: string): string {
-    return resolveNewtabLoadTarget(url, this.defaultUrl)
+    if (isNewtabCommandNavigationUrl(url)) return NEWTAB_URL
+    const targetUrl = resolveNewtabLoadTarget(url, this.defaultUrl)
+    return isNewtabCommandNavigationUrl(targetUrl) ? NEWTAB_URL : targetUrl
   }
 
   private applyNativeTabTransaction(
@@ -1182,6 +1225,7 @@ export class TabManager {
     }
     const result = this.applyNativeTabTransaction({
       ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+      ...(options.cause ? { cause: options.cause } : {}),
       label: 'tab-manager.open',
       operations: [{ type: 'createTab', options: createOptions, ref: 'tab' }],
     })
@@ -1337,11 +1381,12 @@ export class TabManager {
       active?: boolean
       activeTab?: 'anchor' | 'created'
       expectedRevision?: number
+      metadata?: unknown
       size?: number
     } = {},
   ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
-    const nativeMetadata = metadataWithRadiusCoreSurfaceInstance(undefined, targetUrl)
+    const nativeMetadata = metadataWithRadiusCoreSurfaceInstance(options.metadata, targetUrl)
     const initialObservedState = nativeMetadata !== undefined
       ? { metadata: nativeMetadata } satisfies Partial<ElectronWebContentsObservedState>
       : undefined
@@ -1800,11 +1845,10 @@ export class TabManager {
         phase: 'beforeunload-retry',
       })
       closeResult = await this.requestCloseTabs([activeWebContents], {
+        waitForBeforeUnload: true,
+        chromePhase: 'wait-for-close',
         nextActiveTab: options.nextActiveTabId ?? undefined,
         cause,
-        ...(options.expectedRevision !== undefined
-          ? { expectedRevision: options.expectedRevision }
-          : {}),
       })
       recordBenchmarkDuration('tabManager.closeActiveTab.beforeUnloadFallback', fallbackStartedAtMs, {
         blockedTabIds: closeResult.blockedTabIds,
@@ -1952,6 +1996,8 @@ export class TabManager {
     })
     return {
       tab: result.tab,
+      groupId: result.groupId,
+      activeTabId: result.activeTabId,
       acceptedRevision: result.acceptedRevision,
       acceptedLayoutRevision: result.acceptedLayoutRevision,
       snapshot: result.snapshot,
@@ -2257,13 +2303,14 @@ export class TabManager {
   }
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
-    if (this.subs.has(wc)) return
+    if (!this.connected || this.subs.has(wc)) return
     const attachStartedAtMs = instrumentationNowMs()
+    const alreadyTracked = this.tabs.includes(wc)
     const indexedInsert = typeof options.index === 'number' && Number.isFinite(options.index)
       ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
       : this.tabs.length
     const insertIndex = localPlacementIndex(options.placement, this.tabs, indexedInsert)
-    this.tabs.splice(insertIndex, 0, wc)
+    if (!alreadyTracked) this.tabs.splice(insertIndex, 0, wc)
     const shouldReadInitialObservedState = options.initialObservedState === undefined &&
       options.seedFromNative !== false
     const initialObservedStateStartedAtMs = instrumentationNowMs()
@@ -2485,7 +2532,7 @@ export class TabManager {
       }
       const rawUrl = typedEvent.url ?? typedEvent.detail?.url ?? ''
       if (!rawUrl) return
-      const targetUrl = resolveInternalPageAlias(rawUrl)
+      const targetUrl = this.resolveLoadTarget(rawUrl)
       if (targetUrl === rawUrl) return
       typedEvent.preventDefault?.()
       wc.loadURL(targetUrl)
@@ -2662,7 +2709,9 @@ export class TabManager {
           })
         return
       }
-      if (respondToBrowserSurfacePrompt(prompt)) {
+      if (respondToBrowserSurfacePrompt(prompt, {
+        ownerTabId: wc.id,
+      })) {
         return
       }
       if (prompt.kind !== 'nav-pwa-launch') {
@@ -2796,7 +2845,7 @@ export class TabManager {
     })
 
     this.subs.set(wc, { cleanups })
-    for (const listener of this.tabAddedListeners) {
+    for (const listener of alreadyTracked ? [] : this.tabAddedListeners) {
       try {
         listener(wc)
       } catch (error) {
@@ -2883,6 +2932,7 @@ export class TabManager {
   }
 
   private emit(): void {
+    if (!this.connected) return
     if (this.batchDepth > 0) {
       this.batchNeedsEmit = true
       return
@@ -2909,7 +2959,7 @@ export class TabManager {
   }
 
   private emitSoon(): void {
-    if (this.emitScheduled) return
+    if (!this.connected || this.emitScheduled) return
     this.emitScheduled = true
     scheduleManagerSnapshotEmit(() => {
       if (!this.emitScheduled) return

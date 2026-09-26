@@ -4,6 +4,7 @@ import type { BrowserWindow, MenuItemConstructorOptions } from 'electron'
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
+import type { BrowserShellWorktreeCreationDebugScenario } from '@shared/worktrees/contracts'
 import {
   type BrowserShortcutMenuId,
 } from '@shared/shortcuts/contracts'
@@ -32,6 +33,7 @@ type ApplicationMenuDeps = {
   importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
   repairTerminalCommand: () => void
+  keepInDock: () => void
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
@@ -44,7 +46,11 @@ type ApplicationMenuDeps = {
     showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
+    openJavaScriptDialogPlayground?: () => void
+    worktreeCreationDebugScenario: BrowserShellWorktreeCreationDebugScenario
+    setWorktreeCreationDebugScenario: (scenario: BrowserShellWorktreeCreationDebugScenario) => void
     populateNewUserEducationTabs: () => void
+    openFileViewerLab?: () => void
     unboxNux?: () => void
     replayNux?: (section: DevNuxReplaySection) => void
   }
@@ -132,6 +138,18 @@ const DEV_NUX_REPLAY_SECTIONS: { label: string; section: DevNuxReplaySection }[]
   { label: 'NUX 8: Privacy', section: 'privacy' },
   { label: 'NUX 9: Default Browser', section: 'default-browser' },
   { label: 'NUX 10: Stamp', section: 'stamp' },
+]
+
+const DEV_WORKTREE_CREATION_SCENARIOS: Array<{
+  label: string
+  scenario: BrowserShellWorktreeCreationDebugScenario
+}> = [
+  { label: 'Normal', scenario: 'normal' },
+  { label: 'Slow Success (8s)', scenario: 'slow-success' },
+  { label: 'Fail Before Tab', scenario: 'fail-before-prepared' },
+  { label: 'Fail While Preparing', scenario: 'fail-after-prepared' },
+  { label: 'Fail After Checkout', scenario: 'fail-after-checkout' },
+  { label: 'Fail Setup', scenario: 'fail-setup' },
 ]
 
 // Build the menu items contributed by `BROWSER_SHORTCUTS` for a given
@@ -233,6 +251,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         {
           label: 'Repair Terminal Command…',
           click: () => deps.repairTerminalCommand(),
+        },
+        {
+          label: 'Keep Radius in Dock…',
+          enabled: app.isPackaged,
+          click: () => deps.keepInDock(),
         },
         { type: 'separator' },
         { role: 'services' },
@@ -349,12 +372,44 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
               },
             ]
           : []),
+        ...(deps.dev?.openJavaScriptDialogPlayground
+          ? [
+              { type: 'separator' as const },
+              {
+                label: 'Dialog Playground',
+                click: () => {
+                  deps.dev?.openJavaScriptDialogPlayground?.()
+                },
+              },
+            ]
+          : []),
+        {
+          label: 'Worktree Creation',
+          submenu: DEV_WORKTREE_CREATION_SCENARIOS.map(({ label, scenario }) => ({
+            label,
+            type: 'radio',
+            checked: deps.dev?.worktreeCreationDebugScenario === scenario,
+            click: () => {
+              deps.dev?.setWorktreeCreationDebugScenario(scenario)
+            },
+          })),
+        },
         {
           label: 'Populate New User Education Tabs',
           click: () => {
             deps.dev?.populateNewUserEducationTabs()
           },
         },
+        ...(deps.dev?.openFileViewerLab
+          ? [
+              {
+                label: 'Open File Viewer Lab',
+                click: () => {
+                  deps.dev?.openFileViewerLab?.()
+                },
+              },
+            ]
+          : []),
         ...(deps.dev?.unboxNux
           ? [
               { type: 'separator' as const },

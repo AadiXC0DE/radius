@@ -142,6 +142,7 @@ function installWebContentsCreate() {
   const created: FakeWebContents[] = []
   const moveTransactions: Array<{ placement: unknown; tabIds: number[] }> = []
   const closeMetadataSnapshots: unknown[][] = []
+  const closeOptions: BrowserShellElectronWebContentsCloseTabsOptions[] = []
   let closeTabsResult: BrowserShellElectronWebContentsCloseTabsResult | null = null
   const previousWindow = (globalThis as { window?: unknown }).window
   const previousDocument = (globalThis as { document?: unknown }).document
@@ -302,7 +303,8 @@ function installWebContentsCreate() {
           result.snapshot = snapshot()
           return result
         },
-        closeTabs: async (tabs: readonly FakeWebContents[]) => {
+        closeTabs: async (tabs: readonly FakeWebContents[], options: BrowserShellElectronWebContentsCloseTabsOptions = {}) => {
+          closeOptions.push(options)
           closeMetadataSnapshots.push(tabs.map((tab) => tab.metadata))
           return closeTabsResult ?? {
             acceptedRevision: revision,
@@ -357,6 +359,7 @@ function installWebContentsCreate() {
       return replacement
     },
     closeMetadataSnapshots,
+    closeOptions,
     moveTransactions,
     setCloseTabsResult: (result: BrowserShellElectronWebContentsCloseTabsResult | null) => {
       closeTabsResult = result
@@ -385,6 +388,130 @@ function installWebContentsCreate() {
 function waitForTabManagerSnapshotEmit(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
+
+test('file tabs run unload handling instead of the internal-page fast close', async () => {
+  const { closeOptions, createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+    for (const url of ['radius://files/?path=%2Ftmp%2Fconfig.toml', 'radius://newtab', 'https://example.test/']) {
+      const handle = createNativeTab(url) as unknown as WebContentsHandle
+      manager.adopt(handle)
+      await manager.requestCloseTabs([handle])
+    }
+    assert.deepEqual(closeOptions.map((options) => options.waitForBeforeUnload), [true, false, true])
+    assert.deepEqual(closeOptions.map((options) => options.chromePhase), [undefined, 'fast-if-no-beforeunload', undefined])
+  } finally {
+    restoreWindow()
+  }
+})
+
+for (const transport of ['browser-window-ipc', 'renderer-mojo', 'revision-guarded-mojo']) {
+  for (const confirmClose of [true, false]) {
+    test(`active close retries beforeunload through ${transport} and respects confirm=${confirmClose}`, async () => {
+      const { closeOptions, createNativeTab, restoreWindow, setCloseTabsResult } = installWebContentsCreate()
+      try {
+        const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+        const handle = createNativeTab('radius://newtab') as unknown as WebContentsHandle
+        manager.adopt(handle)
+        const phases: string[] = []
+        const expectedRevision = transport === 'revision-guarded-mojo' ? 1 : undefined
+        let fastCloseCount = 0
+        if (transport === 'browser-window-ipc') {
+          Object.assign(window.browserShell, {
+            closeNativeActiveTabFast: async () => {
+              fastCloseCount += 1
+              return { closed: false, reason: 'beforeunload-required', activeTabId: handle.id }
+            },
+          })
+        } else {
+          assert.ok(window.webContents)
+          Object.assign(window.webContents, {
+            closeActiveTab: async (options: BrowserShellElectronWebContentsCloseActiveTabOptions) => {
+              fastCloseCount += 1
+              assert.equal(options.expectedRevision, expectedRevision)
+              return {
+                closedTabIds: [],
+                blockedTabIds: [handle.id],
+                results: { [handle.id]: { closed: false, reason: 'beforeunload-required' } },
+              }
+            },
+          })
+          const closeTabs = window.webContents.closeTabs
+          window.webContents.closeTabs = async (tabs, options = {}) => {
+            if (options.expectedRevision !== undefined) {
+              return {
+                acceptedRevision: 1,
+                acceptedLayoutRevision: 1,
+                closedTabIds: [],
+                blockedTabIds: [handle.id],
+                results: { [handle.id]: { closed: false, reason: 'beforeunload-required' } },
+              }
+            }
+            return closeTabs(tabs, options)
+          }
+        }
+        setCloseTabsResult({
+          acceptedRevision: 1,
+          acceptedLayoutRevision: 1,
+          ids: confirmClose ? [] : [handle.id],
+          closedTabIds: confirmClose ? [handle.id] : [],
+          blockedTabIds: confirmClose ? [] : [handle.id],
+          results: { [handle.id]: { closed: confirmClose } },
+        })
+
+        const result = await manager.requestCloseActiveTab({
+          activeTabId: handle.id,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+          beforeClose: (_handle, context) => { phases.push(context.phase) },
+        })
+
+        assert.equal(fastCloseCount, 1)
+        assert.equal(closeOptions.length, 1)
+        assert.equal(closeOptions[0].waitForBeforeUnload, true)
+        assert.equal(closeOptions[0].chromePhase, 'wait-for-close')
+        assert.equal(closeOptions[0].expectedRevision, undefined)
+        assert.deepEqual(phases, ['initial', 'beforeunload-retry'])
+        assert.deepEqual(result.closeResult.closedTabIds, confirmClose ? [handle.id] : [])
+        assert.deepEqual(manager.list().map((tab) => tab.id), confirmClose ? [] : [handle.id])
+      } finally {
+        restoreWindow()
+      }
+    })
+  }
+}
+
+test('revision conflicts reject active close without retrying or detaching the tab', async () => {
+  const { closeOptions, createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+    const handle = createNativeTab('radius://files/?path=%2Ftmp%2Fconfig.toml') as unknown as WebContentsHandle
+    manager.adopt(handle)
+    const phases: string[] = []
+    const conflict = Object.assign(new Error('Revision conflict'), { code: 'REVISION_CONFLICT' })
+    assert.ok(window.webContents)
+    Object.assign(window.browserShell, {
+      closeNativeActiveTabFast: async () => { assert.fail('revision-guarded close must use the native revision-aware API') },
+    })
+    Object.assign(window.webContents, {
+      closeActiveTab: async (options: BrowserShellElectronWebContentsCloseActiveTabOptions) => {
+        assert.equal(options.expectedRevision, 0)
+        throw conflict
+      },
+    })
+
+    await assert.rejects(manager.requestCloseActiveTab({
+      activeTabId: handle.id,
+      expectedRevision: 0,
+      beforeClose: (_handle, context) => { phases.push(context.phase) },
+    }), (error) => error === conflict)
+
+    assert.deepEqual(phases, ['initial'])
+    assert.equal(closeOptions.length, 0)
+    assert.deepEqual(manager.list().map((tab) => tab.id), [handle.id])
+  } finally {
+    restoreWindow()
+  }
+})
 
 function createThrowingWebContents(id: number): WebContentsHandle {
   const fail = (field: string): never => {

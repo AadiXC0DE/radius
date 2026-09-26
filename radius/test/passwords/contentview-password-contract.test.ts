@@ -2,10 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 
 function resolveBrowserShellSource(path: string): string {
+  if (path.startsWith('../src/') && process.env.INSPECTOR_ELECTRON_SRC_ROOT) {
+    return resolveElectronSourcePath(path.slice('../src/'.length))
+  }
   const primary = resolve(repoRoot, path)
   if (existsSync(primary)) return primary
   if (path.startsWith('../src/')) {
@@ -110,11 +114,11 @@ test('browser-shell routes password save prompts through the native Radius overl
   assert.doesNotMatch(shellSource, /nativeViewportHosting/)
   assert.match(nativeAddonSource, /showPasswordSavePrompt/)
   assert.match(nativeAddonSource, /NSWindowStyleMaskNonactivatingPanel/)
-  assert.match(nativeAddonSource, /const CGFloat cardWidth = 455\.0;/)
-  assert.match(nativeAddonSource, /const CGFloat cardHeight = 206\.0;/)
-  assert.match(nativeAddonSource, /NSMakeRect\(65, buttonY, 166, 34\)/)
-  assert.match(nativeAddonSource, /SettingsAssetImage\(@"settings\/buttons\/return-arrow\.svg"\)/)
-  assert.match(nativeAddonSource, /button\.imagePosition = NSImageRight;/)
+  assert.match(nativeAddonSource, /const CGFloat cardWidth = RadiusDialogStyle::width;/)
+  assert.match(nativeAddonSource, /const CGFloat cardHeight = buttonY \+ buttonHeight \+ RadiusDialogStyle::bottomPadding;/)
+  assert.match(nativeAddonSource, /MakeRadiusDialogButton\(@"Never on this site", session, @selector\(neverClicked:\)/)
+  assert.match(nativeAddonSource, /MakeRadiusDialogButton\(@"No", session, @selector\(declineClicked:\)/)
+  assert.match(nativeAddonSource, /MakeRadiusDialogButton\(primaryTitle, session, @selector\(saveClicked:\)/)
   assert.match(nativeAddonSource, /NSString\* primaryTitle = isUpdate \? @"Update" : @"Save";/)
   assert.match(nativeAddonSource, /saveButton\.keyEquivalent = @"\\r";/)
   assert.match(overlaySource, /password-save-prompt__button--wide/)

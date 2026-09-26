@@ -6,6 +6,7 @@ import { getNativeBrowserShellIdForWebContents } from '@main/features/native-she
 import {
   PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
   PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT,
   PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
   type PasswordSavePromptDecision,
   type PasswordSavePromptHideRequest,
@@ -51,6 +52,28 @@ export function registerPasswordSavePromptHandlers(): void {
   app.on('before-quit', dismissAllPrompts)
   app.on('will-quit', dismissAllPrompts)
 
+  // Observe before renderer requests, including time spent awaiting availability.
+  // Only native owner-window departure counts; host/guest DOM blur does not.
+  const observeOwner = (window: BrowserWindow): void => {
+    const notifyDeparture = (): void => {
+      if (!window.webContents.isDestroyed()) {
+        window.webContents.send(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT)
+      }
+    }
+    window.on('blur', notifyDeparture)
+    window.on('hide', notifyDeparture)
+    window.on('minimize', notifyDeparture)
+    window.on('close', notifyDeparture)
+    window.once('closed', () => {
+      window.removeListener('blur', notifyDeparture)
+      window.removeListener('hide', notifyDeparture)
+      window.removeListener('minimize', notifyDeparture)
+      window.removeListener('close', notifyDeparture)
+    })
+  }
+  app.on('browser-window-created', (_event, window) => observeOwner(window))
+  for (const window of BrowserWindow.getAllWindows()) observeOwner(window)
+
   ipcMain.handle(PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL, (): boolean => {
     return nativeShellBridge.isPasswordSavePromptAvailable()
       || (allowLegacyPresenter && legacyBridge.isAvailable())
@@ -75,7 +98,8 @@ export function registerPasswordSavePromptHandlers(): void {
       request: PasswordSavePromptShowRequest,
     ): Promise<PasswordSavePromptDecision> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed()) return 'dismiss'
+      if (!sourceWindow || sourceWindow.isDestroyed() || !sourceWindow.isFocused() ||
+        !sourceWindow.isVisible() || sourceWindow.isMinimized()) return 'dismiss'
 
       const sender = event.sender
       const senderId = sender.id
@@ -106,6 +130,8 @@ export function registerPasswordSavePromptHandlers(): void {
             sender.removeListener('destroyed', dismiss)
             sourceWindow.removeListener('close', dismiss)
             sourceWindow.removeListener('blur', dismiss)
+            sourceWindow.removeListener('hide', dismiss)
+            sourceWindow.removeListener('minimize', dismiss)
             activePrompts.delete(promptId)
             if (activePromptBySender.get(senderId) === promptId) {
               activePromptBySender.delete(senderId)
@@ -120,12 +146,15 @@ export function registerPasswordSavePromptHandlers(): void {
           }
 
           dismiss = (): void => {
+            if (settled) return
+            // Hiding is terminal, including temporary owner departure. Resolve
+            // before native teardown so reentrant/late callbacks cannot win.
+            settle('dismiss')
             try {
               hidePresenter()
             } catch (error) {
               console.error('[browser-shell] password save prompt dismiss failed', error)
             }
-            settle('dismiss')
           }
 
           activePrompts.set(promptId, { promptId, dismiss })
@@ -134,6 +163,8 @@ export function registerPasswordSavePromptHandlers(): void {
           sender.once('destroyed', dismiss)
           sourceWindow.once('close', dismiss)
           sourceWindow.once('blur', dismiss)
+          sourceWindow.once('hide', dismiss)
+          sourceWindow.once('minimize', dismiss)
 
           const payload: PasswordSavePromptShowRequest = {
             ...request,

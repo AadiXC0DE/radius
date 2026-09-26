@@ -13,6 +13,7 @@ import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
+import { textFileRevision, writeBrowserShellTextFile } from '@main/lib/files/write-text-file'
 import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -379,6 +380,7 @@ async function readBrowserShellTextFile(
     readBytes: buffer.byteLength,
     truncated: stats.size > buffer.byteLength,
     mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+    revision: stats.size === buffer.byteLength ? textFileRevision(buffer) : null,
   }
 }
 
@@ -688,14 +690,13 @@ import {
   PWA_GET_WINDOW_CONTEXT_CHANNEL,
   PWA_OPEN_APP_WINDOW_CHANNEL,
   type PwaConfirmInstallRequest,
-  type PwaConfirmInstallResponse,
   type PwaConfirmOpenAppWindowRequest,
-  type PwaConfirmOpenAppWindowResponse,
   type PwaOpenAppWindowRequest,
   type PwaOpenAppWindowResponse,
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import {
+  DIALOG_PLAYGROUND_URL,
   isNewtabUrl,
   isPrintPreviewUrl,
   NEWTAB_URL,
@@ -756,6 +757,7 @@ import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
+import { keepRadiusInDock, scheduleMacOSDockRepair } from '@main/lib/macos-dock-integration'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
@@ -764,11 +766,14 @@ import {
   isDevNativeDownloadsPreviewVisible,
   showDevNativeDownloadsPreview,
 } from '@main/features/downloads/dev-native-downloads-preview'
+import { prepareDevFileViewerLabFixtures } from '@main/features/files/dev-file-viewer-lab'
 import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
+import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
+import { confirmInstallPwa, confirmOpenPwaAppWindow } from '@main/features/pwa/pwa-dialogs'
 import {
   registerChatHistoryHandlers,
   SqliteChatConversationIndexStore,
@@ -780,13 +785,30 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerLiveBrowserTabIdsHandler } from '@main/windows/live-browser-tab-ids'
+import { flushSessionsStorage, liveWindowSessions, registerDurableStateFlushHandler } from '@main/lib/storage/durable-state-flush'
+import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
-import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
+import {
+  closeAllProjectGitChangeWatches,
+  closeProjectGitChangeWatches,
+  hasActiveProjectGitChangeWatch,
+} from '@main/lib/project-git/project-git-change-service'
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
+import { browserShellWorktreeTabService, registerWorktreeTabGuards } from '@main/features/worktrees/worktree-tab-service'
 import { browserShellWorktreeSetupService } from '@main/features/worktrees/worktree-setup-service'
-import { setWorktreeMetadataChangeListener } from '@main/features/worktrees/worktree-service'
+import {
+  getWorktreeCreationDebugScenario,
+  setWorktreeCreationDebugScenario,
+} from '@main/features/worktrees/worktree-debug-state'
+import { setWorkspaceActivityOwners } from '@main/features/worktrees/workspace-activity-owners'
+import {
+  reconcileInterruptedRadiusWorktreeDeletions,
+  setWorktreeMetadataChangeListener,
+  waitForActiveWorktreeDeletions,
+} from '@main/features/worktrees/worktree-service'
 import { registerProjectSettingsHandlers } from '@main/features/project-settings/project-settings-ipc'
 import { shutdownProjectSettingsWatchers } from '@main/features/project-settings/project-settings-service'
 import { registerRecentWorkspaceHandlers } from '@main/features/workspaces/recent-workspaces-ipc'
@@ -885,6 +907,8 @@ import {
   CHAT_TURN_RESUME_CHANNEL,
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+  CHAT_TURN_CONTROL_DETACH_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
@@ -903,6 +927,8 @@ import {
   type BrowserShellChatResumeWarningDismissRequest,
   type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
@@ -933,6 +959,7 @@ import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
   BROWSER_SHELL_VIDEO_PREVIEW_MAX_BYTES,
   getBrowserShellFilePreviewMedia,
@@ -941,6 +968,8 @@ import {
   type BrowserShellWorkspaceFileEntry,
   type BrowserShellReadTextFileRequest,
   type BrowserShellReadTextFileResponse,
+  type BrowserShellWriteTextFileRequest,
+  type BrowserShellWriteTextFileResponse,
 } from '@shared/files/contracts'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
@@ -948,9 +977,11 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
+import { registerWebAuthnAccountSelectionForAllProfiles } from '@main/features/profiles/session/webauthn-accounts'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
@@ -1140,7 +1171,12 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
-import { registerProductAnalyticsHandlers } from '@main/lib/product-analytics'
+import {
+  captureNuxProductAnalyticsEvent,
+  registerProductAnalyticsHandlers,
+} from '@main/lib/product-analytics'
+import { createNativeNuxAnalytics } from '@main/features/nux/nux-analytics'
+import type { ProductAnalyticsNuxAction } from '@shared/product-analytics/contracts'
 import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
@@ -1551,8 +1587,15 @@ let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
+let startupNativeNuxCloseRequestedAsCompletion = false
 let startupAgentRuntimeProvisioningScheduled = false
 let startupRadiusCommandRepairScheduled = false
+
+const nativeNuxAnalytics = createNativeNuxAnalytics({
+  capture: captureNuxProductAnalyticsEvent,
+  appVersion: app.getVersion(),
+  isPackaged: app.isPackaged,
+})
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
@@ -2858,11 +2901,20 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
 
     if (result.success) {
       nativeNuxPendingEmailVerification = null
+      nativeNuxAnalytics.markAuthenticated()
+      nativeNuxAnalytics.interaction('auth_succeeded', {
+        auth_mode: action.mode,
+        auth_method: 'password',
+      })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
     }
 
     if (result.reason === 'email-verification-required') {
+      nativeNuxAnalytics.interaction('auth_verification_required', {
+        auth_mode: action.mode,
+        auth_method: 'password',
+      })
       const verificationEmail = result.email || action.email
       nativeNuxPendingEmailVerification = {
         pendingAuthenticationToken: result.pendingAuthenticationToken,
@@ -2881,6 +2933,10 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
     }
 
     nativeNuxPendingEmailVerification = null
+    nativeNuxAnalytics.stepFailed('auth_submitted', result.reason, {
+      auth_mode: action.mode,
+      auth_method: 'password',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
@@ -2891,6 +2947,10 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
     })
   } catch (error) {
     nativeNuxPendingEmailVerification = null
+    nativeNuxAnalytics.stepFailed('auth_submitted', 'exception', {
+      auth_mode: action.mode,
+      auth_method: 'password',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
@@ -2910,6 +2970,9 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
 
   const pendingVerification = nativeNuxPendingEmailVerification
   if (!pendingVerification) {
+    nativeNuxAnalytics.stepFailed('auth_verification_submitted', 'missing_verification_session', {
+      auth_method: 'email_verification',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: 'signup',
@@ -2938,10 +3001,19 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
 
     if (result.success) {
       nativeNuxPendingEmailVerification = null
+      nativeNuxAnalytics.markAuthenticated()
+      nativeNuxAnalytics.interaction('auth_succeeded', {
+        auth_mode: pendingVerification.mode,
+        auth_method: 'email_verification',
+      })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
     }
 
+    nativeNuxAnalytics.stepFailed('auth_verification_submitted', 'verification_failed', {
+      auth_mode: pendingVerification.mode,
+      auth_method: 'email_verification',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: pendingVerification.mode,
@@ -2951,6 +3023,10 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
       error: result.error || 'Radius could not verify that code. Check the email and try again.',
     })
   } catch (error) {
+    nativeNuxAnalytics.stepFailed('auth_verification_submitted', 'exception', {
+      auth_mode: pendingVerification.mode,
+      auth_method: 'email_verification',
+    })
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: pendingVerification.mode,
@@ -3030,8 +3106,51 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       surface: 'nux',
     })
     if (result.success && result.session) {
+      nativeNuxAnalytics.markAuthenticated()
+      nativeNuxAnalytics.interaction('auth_succeeded', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
+    }
+
+    if (!result.success && result.pendingEmailVerification) {
+      nativeNuxAnalytics.interaction('auth_verification_required', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
+      const verificationEmail = result.pendingEmailVerification.email || action.email?.trim() || ''
+      nativeNuxPendingEmailVerification = {
+        pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+        email: verificationEmail,
+        mode: action.mode,
+      }
+      bridge.updateNuxWindow({
+        phase: 'auth',
+        authMode: action.mode,
+        authStep: 'verify-email',
+        email: verificationEmail,
+        busy: false,
+        error: '',
+      })
+      return
+    }
+
+    if (result.success) {
+      nativeNuxAnalytics.interaction('auth_pending_external', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
+    } else {
+      nativeNuxAnalytics.stepFailed('auth_submitted', 'oauth_failed', {
+        auth_mode: action.mode,
+        auth_method: 'oauth',
+        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+      })
     }
 
     bridge.updateNuxWindow({
@@ -3045,6 +3164,11 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
         : result.error,
     })
   } catch (error) {
+    nativeNuxAnalytics.stepFailed('auth_submitted', 'exception', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
     workOSAuthDebug('nux:failed', {
       elapsedMs: Date.now() - startedAt,
       error: error instanceof Error
@@ -3082,6 +3206,10 @@ async function handleNativeNuxHarnessConnect(
 ): Promise<void> {
   const harnessSetup = nativeNuxHarnessSetup(action.harnessId, action.setupLaneId)
   if (!harnessSetup || !nativeNuxCanShowCredentialTypeAsAuthOption(harnessSetup.lane.credentialType)) {
+    nativeNuxAnalytics.stepFailed('harness_connect_started', 'unsupported_auth_method', {
+      harness: action.harnessId,
+      setup_lane: action.setupLaneId,
+    })
     showNativeNuxHarnessConnectionError(harnessSetup, 'That authentication method is no longer available.')
     return
   }
@@ -3124,6 +3252,10 @@ async function handleNativeNuxHarnessConnect(
       credentialType: harnessSetup.lane.credentialType,
       hasModelCatalog: Boolean(result?.modelCatalog),
     })
+    nativeNuxAnalytics.interaction('harness_connected', {
+      harness: harnessSetup.config.id,
+      setup_lane: harnessSetup.lane.id,
+    })
     setNativeNuxHarnessActiveSetupLane(harnessSetup.config.id, harnessSetup.lane.id)
     cacheHarnessModelCatalog(result?.modelCatalog)
     finishNativeNuxHarnessConnection(harnessSetup)
@@ -3131,6 +3263,10 @@ async function handleNativeNuxHarnessConnect(
     if (nativeNuxPendingHarnessConnection !== pendingConnection) return
     nativeNuxPendingHarnessConnection = null
     if (error instanceof Error && error.name === 'AbortError') return
+    nativeNuxAnalytics.stepFailed('harness_connect_started', 'connection_failed', {
+      harness: action.harnessId,
+      setup_lane: action.setupLaneId,
+    })
     showNativeNuxHarnessConnectionError(
       harnessSetup,
       error instanceof Error ? error.message : String(error),
@@ -3163,8 +3299,83 @@ function showNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
   hydrateNativeNuxStamp(bridge)
 }
 
+function trackNativeNuxInteraction(action: Exclude<
+  NativeNuxAction,
+  { type: 'analytics-step-viewed' | 'analytics-interaction' | 'analytics-ignored' }
+>): void {
+  if (action.type === 'auth-password') {
+    nativeNuxAnalytics.interaction('auth_submitted', {
+      auth_mode: action.mode,
+      auth_method: 'password',
+    })
+    return
+  }
+  if (action.type === 'auth-verify-email') {
+    nativeNuxAnalytics.interaction('auth_verification_submitted', {
+      auth_method: 'email_verification',
+    })
+    return
+  }
+  if (action.type === 'auth-oauth') {
+    nativeNuxAnalytics.interaction('auth_submitted', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
+    return
+  }
+  if (action.type === 'connect-harness' || action.type === 'cancel-harness-connect') {
+    nativeNuxAnalytics.interaction(
+      action.type === 'connect-harness' ? 'harness_connect_started' : 'harness_connect_cancelled',
+      { harness: action.harnessId, setup_lane: action.setupLaneId },
+    )
+    return
+  }
+  if (action.type === 'subscription-continued') {
+    nativeNuxAnalytics.interaction('subscription_continued', { harness: action.harnessId })
+    return
+  }
+  if (action.type === 'set-content-blocking') {
+    nativeNuxAnalytics.interaction('content_blocking_selected', { enabled: action.enabled })
+    return
+  }
+
+  const actionNames = {
+    'startup-animation-complete': 'startup_animation_completed',
+    'start-auth': 'auth_started',
+    'auth-verification-back': 'auth_verification_back',
+    'start-import': 'import_started',
+    'open-harness-docs': 'harness_docs_opened',
+    'open-device-code-url': 'device_code_url_opened',
+    'subscription-skipped': 'subscription_skipped',
+    'set-default-browser': 'default_browser_selected_yes',
+    'show-stamp': 'default_browser_selected_no',
+    'reroll-stamp': 'stamp_rerolled',
+    close: 'finish_selected',
+  } as const satisfies Record<typeof action.type, ProductAnalyticsNuxAction>
+  nativeNuxAnalytics.interaction(actionNames[action.type])
+}
+
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'analytics-step-viewed') {
+    nativeNuxAnalytics.stepViewed(action.step)
+    return
+  }
+  if (action.type === 'analytics-interaction') {
+    nativeNuxAnalytics.interaction(action.action, {
+      ...(action.authMode ? { auth_mode: action.authMode } : {}),
+      ...(action.authMethod ? { auth_method: action.authMethod } : {}),
+      ...(action.provider ? { provider: action.provider } : {}),
+      ...(action.harnessId ? { harness: action.harnessId } : {}),
+      ...(action.setupLaneId ? { setup_lane: action.setupLaneId } : {}),
+      ...(action.source ? { source: action.source } : {}),
+      ...(typeof action.enabled === 'boolean' ? { enabled: action.enabled } : {}),
+    })
+    return
+  }
+  if (action.type === 'analytics-ignored') return
+  trackNativeNuxInteraction(action)
   if (action.type === 'startup-animation-complete') {
     if (startupNativeNuxInProgress) {
       scheduleStartupAgentRuntimeProvisioning('nux-initial-animation-complete')
@@ -3222,10 +3433,16 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         return
       }
       const discovered = await resolveNativeNuxBrowserImportDiscovery()
-      await importFromAnotherBrowser({
-        mode: 'nux',
-        ...(discovered ? { discovered } : {}),
-      })
+      try {
+        const result = await importFromAnotherBrowser({
+          mode: 'nux',
+          ...(discovered ? { discovered } : {}),
+        })
+        nativeNuxAnalytics.interaction(result ? 'import_completed' : 'import_skipped')
+      } catch (error) {
+        nativeNuxAnalytics.stepFailed('import_started', 'import_failed')
+        throw error
+      }
       const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
       bridge.updateNuxWindow({
         phase: 'subscription',
@@ -3246,6 +3463,10 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'cancel-harness-connect') {
     handleNativeNuxHarnessCancel(action)
+    return
+  }
+
+  if (action.type === 'subscription-skipped' || action.type === 'subscription-continued') {
     return
   }
 
@@ -3299,6 +3520,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'close') {
+    startupNativeNuxCloseRequestedAsCompletion = nativeNuxAnalytics.isActive()
     nativeNuxPendingHarnessConnection?.controller?.abort()
     nativeNuxPendingHarnessConnection = null
     bridge.closeNuxWindow()
@@ -3353,6 +3575,29 @@ function populateNewUserEducationTabsFromDevMenu(): void {
   }
 }
 
+function openFileViewerLabFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+  if (!window) {
+    console.warn('[file-viewer-lab] no focused browser window')
+    return
+  }
+  try {
+    const fixtures = prepareDevFileViewerLabFixtures(app.getPath('userData'))
+    sendOpenUrlInTab(window, { url: fixtures.url })
+  } catch (error) {
+    console.warn('[file-viewer-lab] failed to prepare fixtures', error)
+  }
+}
+
+function openJavaScriptDialogPlaygroundFromDevMenu(): void {
+  const window = focusedBrowserShellWindowForShortcut({})
+    ?? findHostBrowserShellWindow()
+    ?? createAndRegisterManagedWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  sendOpenUrlInTab(window, { url: DIALOG_PLAYGROUND_URL })
+}
+
 async function playStartupNativeNux(): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
@@ -3362,6 +3607,8 @@ async function playStartupNativeNux(): Promise<boolean> {
 
   markNativeNuxStartupStarted()
   startupNativeNuxInProgress = true
+  startupNativeNuxCloseRequestedAsCompletion = false
+  nativeNuxAnalytics.start()
   return new Promise<boolean>((resolve) => {
     let settled = false
     const finish = (completed: boolean): void => {
@@ -3383,11 +3630,17 @@ async function playStartupNativeNux(): Promise<boolean> {
         onAction: (action) => {
           void handleNativeNuxAction(action)
         },
-        onClose: () => finish(true),
+        onClose: () => {
+          nativeNuxAnalytics.finish(startupNativeNuxCloseRequestedAsCompletion)
+          startupNativeNuxCloseRequestedAsCompletion = false
+          finish(true)
+        },
       },
     )
     if (!opened) {
       console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
+      nativeNuxAnalytics.stepFailed('nux_window_open', 'native_window_unavailable')
+      nativeNuxAnalytics.finish(false)
       finish(false)
       return
     }
@@ -3449,6 +3702,7 @@ function refreshApplicationMenu(): void {
     repairTerminalCommand: () => {
       void showRadiusTerminalCommandRepair()
     },
+    keepInDock: keepRadiusInDock,
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
     listProfiles: () => profileRegistry.listProfiles(),
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
@@ -3483,7 +3737,14 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      openJavaScriptDialogPlayground: openJavaScriptDialogPlaygroundFromDevMenu,
+      worktreeCreationDebugScenario: getWorktreeCreationDebugScenario(),
+      setWorktreeCreationDebugScenario: (scenario) => {
+        setWorktreeCreationDebugScenario(scenario)
+        refreshApplicationMenu()
+      },
       populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu,
+      openFileViewerLab: openFileViewerLabFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,
       replayNux: replayNuxFromDevMenu,
     },
@@ -5134,57 +5395,6 @@ function restoreRecentlyClosedWindowEntry(
   return { windowId: window.id }
 }
 
-async function confirmOpenPwaAppWindow(
-  sourceWindow: BrowserWindow | null,
-  request: PwaConfirmOpenAppWindowRequest,
-): Promise<PwaConfirmOpenAppWindowResponse> {
-  const appName = String(request?.name || '').trim() || 'this app'
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
-    type: 'question',
-    message: `Open ${appName} in its app window?`,
-    detail: 'You can keep this link in the current tab or open the installed app in a separate app window.',
-    buttons: ['Open App Window', 'Stay in Tab'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  })
-  return { openIn: result.response === 0 ? 'pwa' : 'tab' }
-}
-
-async function confirmInstallPwa(
-  sourceWindow: BrowserWindow | null,
-  request: PwaConfirmInstallRequest,
-): Promise<PwaConfirmInstallResponse> {
-  if (process.env.BROWSER_SHELL_AUTO_CONFIRM_PWA_INSTALL === '1') {
-    return { install: true, openAfterInstall: false }
-  }
-  const appName = String(request?.name || '').trim() || 'this app'
-  const serviceWorkerDetail = (() => {
-    if (!request?.serviceWorker) return 'Service worker status is unknown.'
-    if (request.serviceWorker.fetchHandler) {
-      return 'This app has a service worker with a fetch handler.'
-    }
-    if (request.serviceWorker.registered) {
-      return 'This app has a service worker, but no fetch handler was detected.'
-    }
-    return 'No service worker was detected for this app.'
-  })()
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
-    type: 'question',
-    message: `Install ${appName}?`,
-    detail: `The app will be saved to this browser profile and can open in a separate app window.\n\n${serviceWorkerDetail}`,
-    buttons: ['Install', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    checkboxLabel: 'Open in app window after installing',
-    checkboxChecked: true,
-    noLink: true,
-  })
-  return {
-    install: result.response === 0,
-    openAfterInstall: result.checkboxChecked === true,
-  }
-}
 
 function getBrowserDisplayName(): string {
   const configuredName = String(process.env.BROWSER_SHELL_BROWSER_NAME || '').trim()
@@ -5858,6 +6068,19 @@ app.whenReady().then(async () => {
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
+  setWorkspaceActivityOwners({
+    tabs: browserShellWorktreeTabService,
+    setup: browserShellWorktreeSetupService,
+    terminal: browserShellTerminalService,
+    chat: chatTurnService,
+    claude: claudeCodeSessionManager,
+    projectGit: {
+      hasActiveProjectGitChangeWatch,
+      closeProjectGitChangeWatches,
+    },
+  })
+  const worktreeDeletionRecovery = await reconcileInterruptedRadiusWorktreeDeletions()
+  startupDebug('main:worktree-deletion-reconciled', worktreeDeletionRecovery)
   // Hand edits to ~/.radius/settings.toml (declared chat defaults) propagate to
   // open surfaces through the same settings-preferences broadcast.
   watchRadiusSettingsToml(broadcastSettingsPreferencesUpdated)
@@ -5890,6 +6113,7 @@ app.whenReady().then(async () => {
   await registerDownloadsForAllProfiles(profileRegistry)
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
+  await registerWebAuthnAccountSelectionForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
   await registerFilePreviewProtocolForProfiles(profileRegistry.listProfiles())
   startupDebug('main:file-preview-protocol-registered')
@@ -6042,10 +6266,19 @@ app.whenReady().then(async () => {
   )
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
-  await startRadiusAutomationServer()
+  try {
+    await startRadiusAutomationServer()
+  } catch (error) {
+    // The CLI/automation socket is optional for the browser itself: log and
+    // keep starting so a bad TMPDIR or stale socket never costs the window.
+    const message = error instanceof Error ? error.message : String(error)
+    startupDebug('main:automation-server-failed', { message })
+    console.error('[browser-shell:automation] failed to start the automation server:', message)
+  }
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
   })
+  registerChatApplicationIconHandlers()
   registerTabSwitcherHandlers()
   registerTabSessionHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
@@ -6069,6 +6302,7 @@ app.whenReady().then(async () => {
   registerPermissionsHandlers()
   registerPasswordSavePromptHandlers()
   registerJavaScriptDialogHandlers()
+  registerDialogPlaygroundHandlers()
   registerExternalProtocolDialogHandlers()
   registerProtocolHandlerPickerDialogHandlers()
   registerRepostFormDialogHandlers()
@@ -6105,11 +6339,14 @@ app.whenReady().then(async () => {
     },
   )
   registerChatTitleHandlers()
+  registerLiveBrowserTabIdsHandler()
+  registerDurableStateFlushHandler()
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
   registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })
+  registerWorktreeTabGuards()
   registerRecentWorkspaceHandlers()
   // Re-broadcast recent workspaces whenever a worktree is marked deleting,
   // removed, or restored as failed, since those transitions change the merged
@@ -6171,6 +6408,11 @@ app.whenReady().then(async () => {
     BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
     (_event, request: BrowserShellListWorkspaceFilesRequest): Promise<BrowserShellListWorkspaceFilesResponse> =>
       listBrowserShellWorkspaceFiles(request),
+  )
+  ipcMain.handle(
+    BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
+    (_event, request: BrowserShellWriteTextFileRequest): Promise<BrowserShellWriteTextFileResponse> =>
+      writeBrowserShellTextFile(request),
   )
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
@@ -6283,9 +6525,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_TURN_RESUME_CHANNEL,
-    (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
+    (event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
       try {
-        const response = chatTurnService.resumeTurn(request)
+        const response = chatTurnService.resumeTurn(request, event.sender)
         if (!response.ok || response.events.length > 0 || response.end) {
           recordChatSendDebugEvent('main-ipc:chat-turn-resume-response', {
             turnId: request.turnId,
@@ -6328,6 +6570,22 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.handle(
+    CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+    (event, request: BrowserShellChatTurnControlAttachRequest) => {
+      try {
+        return chatTurnService.attachBrowserControl(request, event.sender)
+      } catch (err) {
+        return { ok: false, active: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_TURN_CONTROL_DETACH_CHANNEL,
+    (event, request: BrowserShellChatTurnControlDetachRequest) => {
+      chatTurnService.detachBrowserControl(request, event.sender)
+    },
+  )
+  ipcMain.handle(
     CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
     (_event, request: BrowserShellChatTurnActiveForConversationRequest) => {
       try {
@@ -6339,9 +6597,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_TURN_HYDRATE_CHANNEL,
-    (_event, request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse => {
+    async (_event, request: BrowserShellChatTurnHydrateRequest): Promise<BrowserShellChatTurnHydrateResponse> => {
       try {
-        return chatTurnService.hydrateConversation(request)
+        return await chatTurnService.hydrateConversation(request)
       } catch (err) {
         return {
           ok: false,
@@ -6651,6 +6909,7 @@ app.whenReady().then(async () => {
       windowCount: BrowserWindow.getAllWindows().length,
     })
     scheduleStartupAgentRuntimeProvisioning('initial-window-restore-complete')
+    scheduleMacOSDockRepair()
   }
   app.on('activate', () => {
     startupDebug('main:app-activate', {
@@ -6709,9 +6968,13 @@ async function runAppQuitCleanup(): Promise<void> {
       })
     },
   })
+  // Renderer localStorage commits are batched for seconds; a quit that later
+  // falls through to app.exit() would drop them. Flush first, synchronously.
+  flushSessionsStorage(liveWindowSessions())
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),
+    waitForActiveWorktreeDeletions(),
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.

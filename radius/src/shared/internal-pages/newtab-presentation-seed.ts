@@ -30,6 +30,7 @@ export interface NewtabPresentationSeed {
     intelligenceBars: number
     intelligenceTotalBars: number
     showIntelligence: boolean
+    showSpeed: boolean
   }
 }
 
@@ -122,7 +123,8 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
     !intelligenceLabel ||
     !Number.isInteger(intelligenceBars) ||
     !Number.isInteger(intelligenceTotalBars) ||
-    intelligenceTotalBars < 1
+    intelligenceTotalBars < 1 ||
+    typeof value.runtime.showSpeed !== 'boolean'
   ) {
     return null
   }
@@ -142,6 +144,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
       intelligenceBars: Math.max(0, Math.min(normalizedIntelligenceTotalBars, intelligenceBars)),
       intelligenceTotalBars: normalizedIntelligenceTotalBars,
       showIntelligence: value.runtime.showIntelligence !== false,
+      showSpeed: value.runtime.showSpeed === true,
     },
   }
 }

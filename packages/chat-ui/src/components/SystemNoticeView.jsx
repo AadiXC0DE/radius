@@ -1,15 +1,30 @@
 import * as React from 'react';
 import { WifiOff } from 'lucide-react';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
+import { ProjectionTextSkeleton } from './ProjectionTextSkeleton';
+import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext';
 export function SystemNoticeView({ item, isStreaming = false, }) {
+    const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
     if (item.display === 'status') {
+        if (item.details?.projectionPending === true) {
+            const requestedHeight = Number(virtualRowGeometry?.projectionPlaceholderContentHeight
+                ?? virtualRowGeometry?.projectionPlaceholderHeight
+                ?? item.details.projectionPendingLayoutPlan?.height);
+            const pendingHeight = Number.isFinite(requestedHeight) ? Math.max(56, requestedHeight) : 56;
+            return (<div role="status" data-chat-projection-pending="true" data-chat-projection-height-aware="true" data-chat-projection-structural={[1, 2].includes(Number(item.details?.projectionPendingRenderManifest?.version))
+                    ? 'true'
+                    : 'false'} aria-label={item.message} className="relative min-h-14 animate-pulse overflow-hidden" style={{ minHeight: pendingHeight }}>
+          <ProjectionTextSkeleton minHeight={pendingHeight}/>
+          <span className="sr-only">{item.message}</span>
+        </div>);
+        }
         if (item.presentation === 'stopped') {
             return (<output className="block border-b border-neutral-200/80 pb-2 text-right text-[15px] font-normal leading-6 text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">
           {item.message}
         </output>);
         }
         if (item.presentation === 'reconnecting') {
-            return (<div role="status" data-streaming-style-part="reconnecting-status" className="inline-flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500">
+            return (<div role="status" data-streaming-style-part="reconnecting-status" className="flex max-w-full items-center gap-1 text-sm leading-5 text-neutral-400 dark:text-neutral-500">
           <WifiOff data-streaming-style-part="reconnecting-status-icon" className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} aria-hidden="true"/>
           <span data-streaming-style-part="reconnecting-status-text" className="min-w-0 truncate font-normal" style={isStreaming ? shimmerTextStyles : undefined}>
             {item.message}

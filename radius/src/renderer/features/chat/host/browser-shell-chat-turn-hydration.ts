@@ -1,8 +1,37 @@
 import { browserShellRadiusTurnStore } from './browser-shell-radius-turn-store'
+import { setUnthrottledInterval } from '../lib/unthrottled-interval'
+import {
+  CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+  CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+} from '@shared/chat/contracts'
+import {
+  attachBrowserShellChatTurnControl,
+  observeBrowserShellChatTurn,
+} from '../transport/browser-shell-chat-turn-subscription'
 
 export interface BrowserShellChatTurnSessionRef {
   scopeId: string
   sessionId: string
+  conversationId: string
+}
+
+export function attachVisibleBrowserShellActiveTurnControl({
+  scopeId,
+  sessionId,
+  conversationId,
+  surfaceId,
+}: BrowserShellChatTurnSessionRef & { surfaceId: string }): (() => void) | null {
+  const snapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+  const activeTurnId = snapshot.activeTurnId
+  if (!snapshot.isStreaming || !activeTurnId) return null
+  const attachment = attachBrowserShellChatTurnControl(
+    activeTurnId,
+    conversationId,
+    surfaceId,
+    'visible-surface',
+  )
+  return () => attachment.release()
 }
 
 export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
@@ -16,12 +45,14 @@ export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSe
 export function subscribeHydratedBrowserShellActiveTurn({
   scopeId,
   sessionId,
+  conversationId,
 }: BrowserShellChatTurnSessionRef): (() => void) | null {
   const snapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
   const activeTurnId = snapshot.activeTurnId
   if (!snapshot.activeTurnHydrated || !snapshot.isStreaming || !activeTurnId) return null
 
   let disposed = false
+  const observer = observeBrowserShellChatTurn(activeTurnId, conversationId, 'hydrated-surface')
   const latestSeq = () => {
     const current = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
     return current.state.events.reduce((max, event) => (
@@ -70,7 +101,7 @@ export function subscribeHydratedBrowserShellActiveTurn({
     applyEvents(payload.events)
   })
   const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
-  const poll = window.setInterval(() => {
+  const stopPoll = setUnthrottledInterval(() => {
     void resume()
   }, 2_000)
   void resume()
@@ -79,7 +110,8 @@ export function subscribeHydratedBrowserShellActiveTurn({
     disposed = true
     offEvents()
     offEnd()
-    window.clearInterval(poll)
+    stopPoll()
+    observer.release()
   }
 }
 
@@ -96,7 +128,12 @@ export async function hydrateBrowserShellChatTurnJournal({
     return false
   }
 
-  const response = await window.browserShell.chatTurnHydrate({ conversationId, recentTurnLimit })
+  const response = await window.browserShell.chatTurnHydrate({
+    conversationId,
+    recentTurnLimit: recentTurnLimit ?? CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+    maxEventCount: CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+    maxPayloadBytes: CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  })
   if (!response.ok || response.turns.length === 0) return false
   if (shouldHydrate && !shouldHydrate()) return false
 
@@ -117,11 +154,7 @@ export async function hydrateBrowserShellChatTurnJournal({
   return true
 }
 
-/**
- * Re-hydrate a conversation with ALL turns (used when the user reveals earlier
- * turns that the bounded initial hydration left on disk). Safe to call
- * repeatedly; it no-ops while a turn is streaming.
- */
+/** Fetch and merge one older bounded page when the user reveals earlier turns. */
 export async function expandBrowserShellChatTurnHydration({
   conversationId,
   projectPath,
@@ -131,7 +164,19 @@ export async function expandBrowserShellChatTurnHydration({
   const snapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
   if (snapshot.isStreaming) return false
 
-  const response = await window.browserShell.chatTurnHydrate({ conversationId })
+  const oldestLoadedTurnIndex = snapshot.agentRuns.reduce<number | null>((oldest, run) => {
+    if (typeof run.turnIndex !== 'number' || !Number.isFinite(run.turnIndex)) return oldest
+    return oldest === null ? run.turnIndex : Math.min(oldest, run.turnIndex)
+  }, null)
+  if (oldestLoadedTurnIndex === null || oldestLoadedTurnIndex <= 0) return false
+
+  const response = await window.browserShell.chatTurnHydrate({
+    conversationId,
+    beforeTurnIndex: oldestLoadedTurnIndex,
+    recentTurnLimit: CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
+    maxEventCount: CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
+    maxPayloadBytes: CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
+  })
   if (!response.ok || response.turns.length === 0) return false
 
   // A turn may have begun streaming during the hydrate round-trip (e.g. the user
@@ -141,16 +186,7 @@ export async function expandBrowserShellChatTurnHydration({
   const postAwaitSnapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
   if (postAwaitSnapshot.isStreaming) return false
 
-  // If every on-disk turn is already loaded there's nothing earlier to reveal, so
-  // skip the reset+replay: re-applying the same snapshot would momentarily blank
-  // and rebuild the whole transcript (and discard any active-turn resume state)
-  // for no gain. Only the genuine "more on disk than in memory" case does work.
-  const loadedTurnCount = new Set(
-    postAwaitSnapshot.state.events.map((event) => event.turnId),
-  ).size
-  if (response.turns.length <= loadedTurnCount) return false
-
-  browserShellRadiusTurnStore.hydrateSession({
+  browserShellRadiusTurnStore.mergeHydratedSession({
     scopeId,
     sessionId,
     conversationId,

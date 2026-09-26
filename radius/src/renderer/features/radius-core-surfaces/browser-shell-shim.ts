@@ -1,7 +1,9 @@
+import type { ChatApplicationIconRequest } from '@shared/chat/application-icons'
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
+import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
 import {
   RADIUS_CORE_API_EVENT_CHANNEL,
   RADIUS_CORE_API_REQUEST_CHANNEL,
@@ -98,6 +100,7 @@ type CoronaExtensionWindow = Window & {
     getPathForFile?: (file: File) => string
     writeClipboardText?: (text: string) => Promise<boolean>
     readTextFile?: (request: unknown) => Promise<unknown>
+    writeTextFile?: (request: unknown) => Promise<unknown>
     listWorkspaceFiles?: (request: unknown) => Promise<unknown>
   }
   chrome?: Record<string, unknown>
@@ -416,7 +419,9 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
 
   const postRequest = (path: string, args: unknown[], resolve: (value: unknown) => void, reject: (error: Error) => void) => {
     const requestId = createId('corona-api')
-    const timeoutId = window.setTimeout(() => {
+    // Human-driven previews have no response deadline. Main owns cancellation
+    // and owner lifecycle cleanup; other API calls keep their normal deadline.
+    const timeoutId = path === 'dialogPlayground.show' ? 0 : window.setTimeout(() => {
       const pending = pendingRequests.get(requestId)
       if (pending) clearPendingRequestTimers(pending)
       pendingRequests.delete(requestId)
@@ -708,6 +713,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
     replyToPlan: (request: unknown) => requestOne(client, 'agent.replyToPlan', request),
+    resolveApplicationIcon: (request: ChatApplicationIconRequest) =>
+      requestOne<string | null>(client, 'agent.resolveApplicationIcon', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEvents', [turnId], callback),
     onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>
@@ -790,6 +797,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
   const settingsApi = {
     ...settings,
     getPreferences: settings.getSnapshot,
+    updatePreferences: (updates: Record<string, unknown>) =>
+      requestOne<Record<string, unknown>>(client, 'settings.updatePreferences', updates),
     onPreferencesUpdated: settings.subscribe,
   }
 
@@ -923,7 +932,12 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
   const existingBrowserShell = root.browserShell ?? {}
   root.browserShell = {
     ...existingBrowserShell,
+    dialogPlayground: existingBrowserShell.dialogPlayground ?? {
+      show: (request: DialogPlaygroundRequest) => requestOne<DialogPlaygroundResult>(client, 'dialogPlayground.show', request),
+      cancel: () => requestOne<boolean>(client, 'dialogPlayground.cancel', {}),
+    },
     getSettingsPreferences: existingBrowserShell.getSettingsPreferences ?? settingsApi.getPreferences,
+    updateSettingsPreferences: existingBrowserShell.updateSettingsPreferences ?? settingsApi.updatePreferences,
     onSettingsPreferencesUpdated: existingBrowserShell.onSettingsPreferencesUpdated ?? settingsApi.onPreferencesUpdated,
     onBrowserShortcut: existingBrowserShell.onBrowserShortcut ?? onBrowserShortcutFromContentViewPage,
     setKeybindingConflictPolicy: existingBrowserShell.setKeybindingConflictPolicy ?? (() => Promise.resolve()),
@@ -938,6 +952,9 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
       requestOne(client, 'agent.replyToPermission', payload)),
     chatPlanReply: existingBrowserShell.chatPlanReply ?? ((payload: unknown) =>
       requestOne(client, 'agent.replyToPlan', payload)),
+    // Full-page chat has no browser-shell preload; use the existing ContentView
+    // request transport while preserving the direct preload on host surfaces.
+    resolveChatApplicationIcon: existingBrowserShell.resolveChatApplicationIcon ?? agent.resolveApplicationIcon,
     debugLog: existingBrowserShell.debugLog ?? debugLog,
     writeClipboardText: existingBrowserShell.writeClipboardText ?? ((text: string) =>
       requestOne<boolean>(client, 'clipboard.writeText', { text })),
@@ -945,6 +962,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     // internal pages can resolve dropped Files to absolute paths.
     getPathForFile: existingBrowserShell.getPathForFile ?? root.radiusGetPathForFile,
     readTextFile: existingBrowserShell.readTextFile ?? ((request: unknown) => requestOne(client, 'fs.read', request)),
+    writeTextFile: existingBrowserShell.writeTextFile ?? ((request: unknown) => requestOne(client, 'fs.write', request)),
     listWorkspaceFiles: existingBrowserShell.listWorkspaceFiles ?? ((request: unknown) => requestOne(client, 'fs.list', request)),
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,

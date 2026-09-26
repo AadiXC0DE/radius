@@ -85,7 +85,7 @@ export class RendererInternalPageProfileService {
       rendererProfilesStore,
     private readonly events: RendererInternalPageProfileEvents = {
       available: () => typeof window !== 'undefined'
-        && typeof window.browserShell?.onProfilesUpdated === 'function',
+        && typeof window.browserShell?.profiles?.onProfilesUpdated === 'function',
       subscribeReady: subscribeToNewtabReady,
     },
     private readonly scheduler: RendererInternalPageProfileScheduler = {

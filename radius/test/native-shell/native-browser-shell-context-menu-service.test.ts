@@ -164,6 +164,18 @@ test('tab context menu converts coordinates and routes split movement semantical
   ])
 })
 
+test('group context menu copies links from the current group membership', async () => {
+  const calls: string[] = []
+  const service = new NativeBrowserShellContextMenuService(
+    () => makeActions(calls),
+    makeHost({ action: 'copy-group-links' }, calls),
+    makeHoverCard(calls),
+    makeProjects(calls),
+  )
+  await service.openGroup(groupIntent())
+  assert.equal(calls.at(-1), 'clipboard:https://one.test')
+})
+
 test('group context menu routes rename through the injected project command', async () => {
   const calls: string[] = []
   const service = new NativeBrowserShellContextMenuService(

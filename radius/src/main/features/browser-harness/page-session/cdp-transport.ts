@@ -76,6 +76,9 @@ export class CdpTransport {
   private readonly wc: WebContents
   private readonly hooks: CdpTransportHooks
   private mainFrameId: string | null = null
+  // The main frame id survives navigations; `mainFrameId` is cleared while a
+  // fresh lookup is pending, so lifecycle filtering uses this remembered value.
+  private rememberedMainFrameId: string | null = null
 
   private readonly onDebuggerMessage = (
     _event: unknown,
@@ -148,6 +151,7 @@ export class CdpTransport {
     const frameId = typeof frame.id === 'string' ? frame.id : null
     if (!frameId) throw new Error('BrowserPageSession could not resolve the main frame id.')
     this.mainFrameId = frameId
+    this.rememberedMainFrameId = frameId
     return frameId
   }
 
@@ -254,19 +258,31 @@ export class CdpTransport {
         : typeof frame.id === 'string'
           ? frame.id
           : null
-      const isMainFrame = sessionId === undefined && (
+      // Electron reports the top-level session as an empty string. While the
+      // main frame id is being re-resolved mid-navigation, fall back to the
+      // remembered one so a same-process iframe's frameStartedLoading is not
+      // mistaken for a main-frame navigation (which would clear readiness).
+      const knownMainFrameId = this.mainFrameId ?? this.rememberedMainFrameId
+      const isMainFrame = !sessionId && (
         method === 'Page.frameStartedLoading'
-          ? (this.mainFrameId === null || frameId === this.mainFrameId)
-          : (!frame.parentId || (this.mainFrameId !== null && frameId === this.mainFrameId))
+          ? (knownMainFrameId === null || frameId === knownMainFrameId)
+          : (!frame.parentId || (knownMainFrameId !== null && frameId === knownMainFrameId))
       )
       if (isMainFrame) this.resetPageContext()
       return
     }
 
     if (method === 'Runtime.executionContextDestroyed' || method === 'Runtime.executionContextsCleared') {
-      if (sessionId === undefined) this.hooks.onMainExecutionContextDestroyed?.()
+      if (!sessionId) this.hooks.onMainExecutionContextDestroyed?.()
       return
     }
+
+    // Lifecycle state describes the main document. Events from out-of-process
+    // iframes arrive on child sessions, and same-process iframes tag
+    // Page.lifecycleEvent with their own frameId; neither may release a waiter
+    // that is holding for the new main document. Electron reports the
+    // top-level session as an empty string, not undefined, so test truthiness.
+    if (sessionId) return
 
     if (method === 'Page.domContentEventFired') {
       this.markLifecycleEvent('domcontentloaded')
@@ -279,6 +295,9 @@ export class CdpTransport {
     }
 
     if (method === 'Page.lifecycleEvent') {
+      const frameId = typeof params.frameId === 'string' ? params.frameId : null
+      const mainFrameId = this.mainFrameId ?? this.rememberedMainFrameId
+      if (frameId && mainFrameId !== null && frameId !== mainFrameId) return
       const name = String(params.name || '').toLowerCase()
       if (name === 'domcontentloaded') this.markLifecycleEvent('domcontentloaded')
       if (name === 'load') this.markLifecycleEvent('load')

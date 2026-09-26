@@ -5,8 +5,8 @@ import { join } from 'node:path'
 
 import {
   buildStartChatCommandUrl,
+  isNewtabCommandNavigationUrl,
   parseNewtabAttachProjectCommandUrl,
-  parseNewtabOpenUrlInSplitHashCommandUrl,
   parseNewtabSetDefaultBrowserCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
@@ -171,6 +171,26 @@ test('newtab start-chat parser ignores unrelated URLs', () => {
   assert.equal(parseNewtabStartChatCommandUrl('https://example.com'), null)
 })
 
+test('newtab command navigation classifier covers executable query and hash routes', () => {
+  assert.equal(
+    isNewtabCommandNavigationUrl('radius://chat/?startChat=1&prompt=hello'),
+    true,
+  )
+  assert.equal(
+    isNewtabCommandNavigationUrl(
+      'radius://chat/#start-chat-123?prompt=hello&provider=codex-bridge&model=codex-bridge%2Fgpt-5.5&permissionMode=bypass',
+    ),
+    true,
+  )
+  assert.equal(
+    isNewtabCommandNavigationUrl('radius://chat/#select-recent-project-123?path=%2Ftmp&label=tmp'),
+    true,
+  )
+  assert.equal(isNewtabCommandNavigationUrl('radius://chat/'), false)
+  assert.equal(isNewtabCommandNavigationUrl('radius://chat/?id=chat-1'), false)
+  assert.equal(isNewtabCommandNavigationUrl('https://example.com/#start-chat-123?prompt=x'), false)
+})
+
 test('newtab start-chat hash parser extracts the prompt from same-page fallback URLs', () => {
   const url = 'radius://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
   const extensionUrl = buildRadiusCoreExtensionSurfaceUrl('chat', {
@@ -186,51 +206,29 @@ test('newtab start-chat hash parser extracts the prompt from same-page fallback 
   assert.equal(parseNewtabStartChatHashCommandUrl('https://example.com/#start-chat-123?prompt=x'), null)
 })
 
-test('newtab attach-project carries one request id through bridge and fallback', () => {
+test('newtab attach-project sends one request id through the typed bridge only', () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
-  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
-  let hash = ''
-
-  setTestWindow({
-    location: {
-      set hash(next: string) {
-        hash = next
-      },
-      get hash() {
-        return hash
-      },
-    },
-  })
-
-  try {
-    sendNewtabAttachProject((channel, payload) => posted.push({ channel, payload }))
-  } finally {
-    restoreTestWindow(previousWindow)
-  }
+  sendNewtabAttachProject((channel, payload) => posted.push({ channel, payload }))
 
   assert.equal(posted.length, 1)
   assert.equal(posted[0].channel, 'newtab:attach-project')
   const payload = posted[0].payload as { requestId?: string }
   assert.match(payload.requestId ?? '', /^\d+-[a-z0-9]+$/)
-  assert.match(hash, /^attach-project-\d+\?requestId=\d+-[a-z0-9]+$/)
-  assert.deepEqual(
-    parseNewtabAttachProjectCommandUrl(`radius://chat/#${hash}`),
-    { requestId: payload.requestId },
-  )
   assert.deepEqual(parseNewtabAttachProjectCommandUrl('radius://chat/#attach-project-123'), {})
 })
 
-test('newtab attach-project fallback shares duplicate suppression with the typed bridge', async () => {
+test('newtab URL fallbacks are classified but never executed by the host', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
 
-  assert.match(commandHandlerSource, /parseNewtabAttachProjectCommandUrl\(rawUrl\)/)
+  assert.match(commandHandlerSource, /isNewtabCommandNavigationUrl\(rawUrl\)/)
   assert.match(
     commandHandlerSource,
-    /shouldSkipDuplicateMessage\('newtab:attach-project', attachProject\)/,
+    /Never turn a URL into an internal-page command/,
   )
+  assert.doesNotMatch(commandHandlerSource, /parseNewtabAttachProjectCommandUrl\(rawUrl\)/)
 })
 
-test('newtab open-url commands skip hash fallback when the typed bridge channel is allowed', () => {
+test('newtab open-url commands never write a navigable command URL', () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
@@ -269,7 +267,7 @@ test('newtab open-url commands skip hash fallback when the typed bridge channel 
   assert.equal(hash, '')
 })
 
-test('newtab split open-url keeps hash fallback when the typed bridge channel is unavailable', () => {
+test('newtab split open-url never falls back to a navigable command URL', () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
@@ -301,8 +299,7 @@ test('newtab split open-url keeps hash fallback when the typed bridge channel is
       payload: { url },
     },
   ])
-  assert.match(hash, /^open-url-in-split-\d+\?url=/)
-  assert.equal(parseNewtabOpenUrlInSplitHashCommandUrl(`radius://chat/#${hash}`), url)
+  assert.equal(hash, '')
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {
@@ -325,7 +322,7 @@ test('newtab start-chat hash parser carries runtime settings', () => {
   })
 })
 
-test('newtab start-chat posts through the typed bridge with hash fallback', () => {
+test('newtab start-chat posts through the typed bridge without writing a command URL', () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
@@ -374,10 +371,7 @@ test('newtab start-chat posts through the typed bridge with hash fallback', () =
       },
     },
   ])
-  assert.match(
-    hash,
-    /^start-chat-\d+\?prompt=hello&provider=pi&model=openai-codex%2Fgpt-5\.5&intelligenceLevel=xhigh&speed=fast&permissionMode=ask&chatMode=plan$/,
-  )
+  assert.equal(hash, '')
   assert.equal(replaced, false)
 })
 
@@ -467,8 +461,7 @@ test('newtab start-chat carries path-backed recordings through the typed bridge 
       },
     },
   ])
-  assert.match(hash, /^start-chat-\d+\?prompt=inspect\+this$/)
-  assert.doesNotMatch(hash, /recording/, 'hash fallback must not carry native attachment payloads')
+  assert.equal(hash, '')
 })
 
 test('newtab file attachments flow from picker and drop into the seeded chat send', async () => {
@@ -597,7 +590,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   const requestId = (posted[1]?.payload as { requestId?: string } | undefined)?.requestId
   assert.equal(typeof requestId, 'string')
   assert.ok(requestId?.length)
-  assert.match(hash, /^set-default-browser-\d+\?requestId=\d+-[a-z0-9]+$/)
+  assert.equal(hash, '')
   assert.match(pageSource, /newtab-default-browser-prompt/, 'newtab should render the bottom default-browser prompt')
   assert.match(pageSource, /Radius works best as your default browser/, 'prompt should clearly describe the default-browser action')
   assert.match(
@@ -631,11 +624,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
     /function defaultSetDefaultBrowser\(\): Promise<DefaultBrowserStatus> \{[\s\S]*window\.browserShell\.setDefaultBrowser\(\)[\s\S]*onSetDefaultBrowser: \(\) => this\.setDefaultBrowserAndRefresh/,
     'newtab command handler should call the main-process default-browser API',
   )
-  assert.match(
-    commandHandlerSource,
-    /parseNewtabSetDefaultBrowserCommandUrl/,
-    'host should consume the hash fallback when the typed bridge is unavailable',
-  )
+  assert.match(commandHandlerSource, /newtabCommand\.url\.blocked/)
   assert.equal(
     parseNewtabSetDefaultBrowserCommandUrl(`radius://chat/#set-default-browser-1?requestId=${requestId}`)?.requestId,
     requestId,
@@ -707,23 +696,19 @@ test('newtab composer has the same file drop affordance as chat inputs', async (
   assert.doesNotMatch(styles, /\.newtab-drop-target/)
 })
 
-test('legacy start-chat command URLs are consumed as replace navigations', async () => {
+test('legacy start-chat command URLs are consumed without starting a chat', async () => {
   const source = await readFile(commandHandlersPath, 'utf8')
 
   assert.match(
     source,
-    /navigationMode: options\?\.source === 'navigation' \? 'push' : 'replace'/,
+    /if \(!rawUrl \|\| !isNewtabCommandNavigationUrl\(rawUrl\)\) return false/,
   )
   assert.match(
     source,
-    /if \(prompt && rawUrl\) \{\s*return true\s*\}/,
-    'already-handled start-chat command URLs should stay consumed',
+    /const alreadyHandled = markUrlHandledOnce\(state, rawUrl\)/,
+    'blocked command URLs should stay tracked across repeated observations',
   )
-  assert.match(
-    source,
-    /shouldSkipDuplicateMessage\('newtab:start-chat', payload\)/,
-    'replace-command fallback should not double-open if typed bridge delivery starts working',
-  )
+  assert.doesNotMatch(source, /parseNewtabStartChatCommandUrl\(rawUrl\)/)
 })
 
 test('start-chat command navigations are intercepted before chrome-error commits', async () => {
@@ -747,8 +732,8 @@ test('start-chat command navigations are intercepted before chrome-error commits
   )
   assert.match(
     commandHandlerSource,
-    /navigationMode: options\?\.source === 'navigation' \? 'push' : 'replace'/,
-    'intercepted newtab clicks should push the chat tab so Back returns to newtab',
+    /Never turn a URL into an internal-page command/,
+    'intercepted command navigations must remain inert',
   )
 })
 
@@ -868,10 +853,10 @@ test('newtab open-url commands resolve Radius Chrome-WebUI aliases before naviga
     /onOpenUrl\(resolveInternalPageAlias\(url\), \{\s*fullscreen: payload\?\.fullscreen === true,\s*\}\)/,
     'typed newtab open-url messages should resolve radius:// chrome-webui aliases before loading',
   )
-  assert.match(
+  assert.doesNotMatch(
     commandHandlerSource,
     /onOpenUrl\(resolveInternalPageAlias\(openUrl\)\)/,
-    'hash fallback open-url commands should resolve radius:// chrome-webui aliases before loading',
+    'URL fallbacks must not be promoted into trusted open-url commands',
   )
   assert.match(
     runtimeSource,
@@ -899,11 +884,7 @@ test('start-chat submissions activate the current chat extension page in place',
     /handleStartChat[\s\S]*navigationMode: 'replace'/,
     'typed Enter submit should request replace semantics for the current chat tab',
   )
-  assert.match(
-    source,
-    /parseNewtabStartChatHashCommandUrl\(rawUrl\)[\s\S]*navigationMode: 'replace'/,
-    'same-page hash fallback should match typed Enter submit semantics',
-  )
+  assert.doesNotMatch(source, /parseNewtabStartChatHashCommandUrl\(rawUrl\)/)
   assert.match(
     runtimeSource,
     /isRadiusCoreChatInPlaceRouteTransition\(wc\.url, loadTarget\)/,
@@ -911,24 +892,20 @@ test('start-chat submissions activate the current chat extension page in place',
   )
 })
 
-test('start-chat hash fallback is consumed with duplicate suppression', async () => {
+test('start-chat hash fallback is scrubbed without execution', async () => {
   const source = await readFile(commandHandlersPath, 'utf8')
 
   assert.match(
     source,
-    /parseNewtabStartChatHashCommandUrl\(rawUrl\)/,
-    'host should observe same-page start-chat hash fallback URLs',
+    /isNewtabCommandNavigationUrl\(rawUrl\)/,
+    'host should identify URL-encoded command attempts',
   )
   assert.match(
     source,
-    /shouldSkipDuplicateMessage\('newtab:start-chat', payload\)/,
-    'hash fallback should not double-open if typed bridge delivery starts working',
+    /clearWebContentsHash\(typed\)/,
+    'hash command attempts should be removed from the visible URL',
   )
-  assert.match(
-    source,
-    /htmlContent: hashHtmlContent/,
-    'hash fallback should forward TipTap HTML when it is available',
-  )
+  assert.doesNotMatch(source, /htmlContent: hashHtmlContent/)
 })
 
 test('newtab start-chat opens the current tab chat route', async () => {

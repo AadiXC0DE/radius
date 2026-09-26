@@ -12,6 +12,7 @@ import {
   _getBranchDiffEnumerateCacheSizeForTests,
 } from '../../src/main/lib/project-git/branch-diff.ts'
 import {
+  closeProjectGitChangeWatches,
   notifyProjectGitChanged,
   onProjectGitChanged,
   unwatchProjectGitChanges,
@@ -267,6 +268,40 @@ test('project git change service uses one native recursive project watcher', asy
   }
 })
 
+test('project git change service closes every watch id for one workspace path', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('close-project')
+  let projectCloseCount = 0
+  let gitCloseCount = 0
+  _setProjectGitChangeWatcherFactoriesForTests({
+    createProjectWatcher: () => createNoopProjectWatcher(() => {
+      projectCloseCount += 1
+    }) as never,
+    createGitMetadataWatcher: () => createReadyGitWatcher(() => {
+      gitCloseCount += 1
+    }) as never,
+  })
+
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\n' }, 'init')
+    const first = await watchProjectGitChanges(dir)
+    const second = await watchProjectGitChanges(dir)
+    assert.equal(first.success, true)
+    assert.equal(second.success, true)
+
+    assert.equal(await closeProjectGitChangeWatches(dir), 1)
+    assert.equal(projectCloseCount, 1)
+    assert.equal(gitCloseCount, 1)
+    assert.deepEqual(_getProjectGitChangeServiceSnapshotForTests().activeProjects, [])
+    if (first.success) assert.equal((await unwatchProjectGitChanges(first.watchId)).success, false)
+    if (second.success) assert.equal((await unwatchProjectGitChanges(second.watchId)).success, false)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('project git change service returns failure when native watcher creation fails', async () => {
   await _resetProjectGitChangeServiceForTests()
   const dir = makeTempRepo('watch-failure')
@@ -360,6 +395,34 @@ test('project git change service invalidates on git metadata but ignores git obj
       mkdirSync(objectDir, { recursive: true })
       writeFileSync(join(objectDir, 'noise'), 'noise')
     })
+
+    await unwatchProjectGitChanges(watch.watchId)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('project git change service includes the checked-out branch when HEAD changes', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('head-branch')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\n' }, 'init')
+    await git.branch({ fs, dir, ref: 'feature/live-branch' })
+
+    const watch = await watchProjectGitChanges(dir)
+    assert.equal(watch.success, true)
+    if (!watch.success) return
+    await delay(350)
+
+    const eventPromise = waitForChange((event) => (
+      event.watchId === watch.watchId && event.reason.includes('HEAD')
+    ))
+    await git.checkout({ fs, dir, ref: 'feature/live-branch' })
+    const event = await eventPromise
+
+    assert.equal(event.currentBranch, 'feature/live-branch')
 
     await unwatchProjectGitChanges(watch.watchId)
   } finally {

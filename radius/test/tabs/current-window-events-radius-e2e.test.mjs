@@ -144,8 +144,15 @@ class CdpClient {
   }
 
   close() {
+    // Reject every in-flight command so its timeout timer is cleared, then
+    // drop the socket without waiting for a close handshake the dead peer
+    // will never answer.
+    for (const [id, pending] of this.pending) {
+      this.pending.delete(id)
+      pending.reject(new Error('CDP client closed'))
+    }
     try {
-      this.ws.close()
+      this.ws.terminate()
     } catch {
       // Best effort.
     }
@@ -427,28 +434,78 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort, extensionP
   }
 }
 
+function signalRadiusGroup(child, signal) {
+  try {
+    process.kill(-child.pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+async function waitForChildExit(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return true
+  return await new Promise((resolveExit) => {
+    const timer = globalThis.setTimeout(() => {
+      child.off('exit', onExit)
+      resolveExit(false)
+    }, timeoutMs)
+    const onExit = () => {
+      globalThis.clearTimeout(timer)
+      resolveExit(true)
+    }
+    child.once('exit', onExit)
+  })
+}
+
+// Stop the whole `pnpm dev` process group and, whatever happens, let this node
+// process exit afterwards. Two things used to keep a failed test file alive
+// forever: `child.killed` only reflects `child.kill()`, never the group signal,
+// so the SIGKILL fallback was skipped while the app lingered; and the child's
+// stdout/stderr pipes stay open for as long as ANY descendant (a Vite server,
+// a codex daemon, an Electron helper) keeps the far end, which is an active
+// handle the test runner waits on. Wait for exit with a bound, escalate to
+// SIGKILL, then destroy the pipes and unref the child so nothing we spawned can
+// hold the runner hostage.
 async function stopRadius(app) {
-  if (!app?.child?.pid) return
+  const child = app?.child
+  if (!child?.pid) return
   try {
-    process.kill(-app.child.pid, 'SIGTERM')
-  } catch {
+    signalRadiusGroup(child, 'SIGTERM')
+    if (!(await waitForChildExit(child, 8000))) {
+      signalRadiusGroup(child, 'SIGKILL')
+      await waitForChildExit(child, 4000)
+    }
+  } finally {
+    for (const stream of [child.stdout, child.stderr]) {
+      try {
+        stream?.removeAllListeners('data')
+        stream?.destroy()
+      } catch {
+        // Best effort.
+      }
+    }
     try {
-      app.child.kill('SIGTERM')
+      child.unref()
     } catch {
-      // Already gone.
+      // Best effort.
     }
   }
-  await sleep(2000)
-  if (app.child.killed) return
-  try {
-    process.kill(-app.child.pid, 'SIGKILL')
-  } catch {
-    try {
-      app.child.kill('SIGKILL')
-    } catch {
-      // Already gone.
-    }
-  }
+}
+
+// Electron may still be flushing its profile (Cache, GPUCache, Local State)
+// for a moment after the process group is gone; retry instead of failing the
+// test on ENOTEMPTY/EBUSY during teardown.
+async function removeUserDataDir(path) {
+  await rm(path, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 250,
+  })
 }
 
 async function waitForCurrentWindowBridge(hostClient) {
@@ -1183,6 +1240,7 @@ function liveRestoreClosedBehindSplitSmokeScript() {
       throw new Error(`failed to form expected split: ${JSON.stringify(split)}`)
     }
 
+    await bridge.focusTab(oldId)
     await bridge.closeTabs([oldId])
     await sleep(250)
     const afterClose = ns.getCurrentWindowSnapshot()
@@ -1191,12 +1249,22 @@ function liveRestoreClosedBehindSplitSmokeScript() {
     }
 
     await bridge.runShortcut('tabs.reopen-closed')
-    let afterRestore = ns.getCurrentWindowSnapshot()
     const restoreDeadline = Date.now() + 15_000
-    while (!afterRestore.ids.includes(oldId) && Date.now() < restoreDeadline) {
+    while (!document.querySelector(`[data-tab-id="${oldId}"]`) && Date.now() < restoreDeadline) {
       await sleep(50)
-      afterRestore = ns.getCurrentWindowSnapshot()
     }
+
+    const restoredHandle = ns.fromId(oldId, { hydrate: false })
+    const targetUrl = 'data:text/html,<title>Radius restored navigation</title><body>restored</body>'
+    const navigationEvents = []
+    restoredHandle.addEventListener('did-navigate', () => navigationEvents.push(restoredHandle.url))
+    restoredHandle.loadURL(targetUrl)
+    const navigationDeadline = Date.now() + 5_000
+    while ((restoredHandle.url !== targetUrl || !navigationEvents.includes(targetUrl)) && Date.now() < navigationDeadline) {
+      await sleep(25)
+    }
+    const observedUrl = restoredHandle.url
+    const afterRestore = ns.getCurrentWindowSnapshot()
 
     return {
       oldId,
@@ -1208,6 +1276,10 @@ function liveRestoreClosedBehindSplitSmokeScript() {
       afterRestoreIds: afterRestore.ids,
       afterRestoreValidation: afterRestore.validation,
       restoredSameId: afterRestore.ids.includes(oldId),
+      splitSurvived: afterRestore.layout.slots.some((slot) => slot.root.kind === 'split'),
+      restoredUrl: observedUrl,
+      targetUrl,
+      navigationEvents,
     }
   }})(${JSON.stringify({ oldUrl, leftUrl, rightUrl })})`
 }
@@ -2230,7 +2302,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2270,7 +2342,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2327,7 +2399,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2384,7 +2456,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2435,7 +2507,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2508,7 +2580,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2573,7 +2645,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2661,7 +2733,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2824,7 +2896,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2890,7 +2962,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2925,6 +2997,9 @@ if (process.platform !== 'darwin') {
       assert.equal(result.afterCloseValidation.valid, true)
       assert.equal(result.restoredSameId, true)
       assert.equal(result.afterRestoreValidation.valid, true)
+      assert.equal(result.splitSurvived, true)
+      assert.equal(result.restoredUrl, result.targetUrl)
+      assert.ok(result.navigationEvents.includes(result.targetUrl))
     } catch (error) {
       const output = app.output()
       error.message += `\n\n--- Radius stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Radius stderr tail ---\n${output.stderr.slice(-12_000)}`
@@ -2932,7 +3007,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 
@@ -2971,7 +3046,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 }
@@ -3180,7 +3255,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 }
@@ -3372,7 +3447,7 @@ if (process.platform !== 'darwin') {
     } finally {
       hostClient?.close()
       await stopRadius(app)
-      await rm(userDataDir, { recursive: true, force: true })
+      await removeUserDataDir(userDataDir)
     }
   })
 }

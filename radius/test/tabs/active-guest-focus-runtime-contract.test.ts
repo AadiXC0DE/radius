@@ -41,4 +41,5 @@ test('active page navigation and tab switches schedule native guest focus', () =
     /onBound=\{\(element\) => \{[\s\S]*boundContentViewReadyRef\.current = true[\s\S]*bind\(element\)/,
   )
   assert.doesNotMatch(browserCellContentSource, /onBound=\{\(element\) => \{[\s\S]*bind\(null\)/)
+  assert.doesNotMatch(browserCellContentSource, /webContents\.addEventListener\('focus'/)
 })

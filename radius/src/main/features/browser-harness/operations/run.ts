@@ -8,6 +8,8 @@ import {
   runBrowserHarnessCode,
   type BrowserRunActionTraceMode,
 } from '../user-runtime/index.ts'
+import { isBrowserRunActionTraceMode } from '../user-runtime/action-trace.ts'
+import { resolveFailureSnapshotDir } from '../user-runtime/failure-snapshot.ts'
 import {
   getBrowserHarnessStorageRoots,
   loadBrowserHarnessHelperModules,
@@ -32,10 +34,15 @@ import {
   observe,
 } from './shared.ts'
 
-function resolveBrowserRunActionTraceMode(): BrowserRunActionTraceMode {
+export function resolveBrowserRunActionTraceMode(): BrowserRunActionTraceMode {
   const explicit = process.env.INSPECTOR_BROWSER_RUN_ACTION_TRACE
-  if (explicit === 'off' || explicit === 'metadata' || explicit === 'evidence') return explicit
+  if (isBrowserRunActionTraceMode(explicit)) return explicit
   return process.env.INSPECTOR_AGENT_HARNESS === '1' ? 'evidence' : 'off'
+}
+
+/** Where `full`-mode failure snapshots go; null in every other mode. */
+export function resolveFailureSnapshotDirForMode(mode: BrowserRunActionTraceMode): string | null {
+  return mode === 'full' ? resolveFailureSnapshotDir(app.getPath('userData')) : null
 }
 
 /**
@@ -57,6 +64,8 @@ export async function runCode(
   const wc = page.wc
   const roots = getBrowserHarnessStorageRoots(app.getPath('userData'), context)
   const helpers = await loadBrowserHarnessHelperModules(roots)
+  const actionTraceMode = resolveBrowserRunActionTraceMode()
+  const failureSnapshotDir = resolveFailureSnapshotDirForMode(actionTraceMode)
   const result = await runBrowserHarnessCode({
     code,
     timeoutMs,
@@ -69,7 +78,8 @@ export async function runCode(
     getObservation: () => observe(wc, context),
     captureScreenshot: (screenshotInput, label) => captureBrowserScreenshot(wc, context, screenshotInput, label),
     captureTargetDelta: (action) => captureTargetDeltaAround(context, action),
-    actionTraceMode: resolveBrowserRunActionTraceMode(),
+    actionTraceMode,
+    ...(failureSnapshotDir ? { failureSnapshotDir } : {}),
     agentTabs: createSessionAgentTabsBridge(context),
     cursor: {
       move: (cursorInput) => showCursorBeforeInput(context, wc, cursorInput),

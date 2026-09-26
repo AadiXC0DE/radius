@@ -5,6 +5,7 @@ import type {
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -50,7 +51,6 @@ import type {
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
   PendingTearOutAdoption,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   TargetTearOutAdoptedRequest,
   TearOutHapticPattern,
@@ -107,6 +107,8 @@ import type {
   BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import type {
+  BrowserShellJavaScriptDialogBoundsUpdate,
+  BrowserShellJavaScriptDialogFocusOwnerRequest,
   BrowserShellJavaScriptDialogRequest,
   BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -212,6 +214,7 @@ import type {
   BrowserHarnessCursorNativeHideRequest,
   BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
+import type { BrowserHarnessSyntheticInputEvent } from '@shared/browser-harness/synthetic-input-contracts'
 import type {
   AgentHarnessCreateSessionRequest,
   AgentHarnessCreateSessionResponse,
@@ -230,6 +233,8 @@ import type {
   BrowserShellListWorkspaceFilesResponse,
   BrowserShellReadTextFileRequest,
   BrowserShellReadTextFileResponse,
+  BrowserShellWriteTextFileRequest,
+  BrowserShellWriteTextFileResponse,
 } from '@shared/files/contracts'
 import type {
   DownloadActionResponse,
@@ -280,6 +285,9 @@ import type {
   BrowserShellChatTurnResumeResponse,
   BrowserShellChatTurnSubscribeRequest,
   BrowserShellChatTurnSubscribeResponse,
+  BrowserShellChatTurnControlAttachRequest,
+  BrowserShellChatTurnControlAttachResponse,
+  BrowserShellChatTurnControlDetachRequest,
   BrowserShellChatTurnActiveForConversationRequest,
   BrowserShellChatTurnActiveForConversationResponse,
   BrowserShellChatTurnStartRequest,
@@ -347,6 +355,8 @@ import type {
 } from '@shared/terminal/contracts'
 import type {
   BrowserShellCreateWorktreeRequest,
+  BrowserShellWorktreeFailureDialogRequest,
+  BrowserShellWorktreeFailureDialogAction,
   BrowserShellCreateWorktreeResponse,
   BrowserShellCreateWorktreeWithDialogRequest,
   BrowserShellCreateWorktreeWithDialogResponse,
@@ -359,6 +369,10 @@ import type {
   BrowserShellRenameWorktreeResponse,
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
+  BrowserShellWorktreeDeletionAcceptedPayload,
+  BrowserShellWorktreeCreationPreparedPayload,
+  BrowserShellWorktreeDeletionFinishedPayload,
+  WorktreeCloseTabsRequest,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellDeleteArchivedWorkspaceRequest,
@@ -546,6 +560,7 @@ declare global {
     readonly VITE_INSPECTOR_CHAT_REVIEW_DIFF_DEBUG?: string
     readonly VITE_INSPECTOR_HARNESS_DEBUG?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_DIFF_DEBUG?: string
+    readonly VITE_INSPECTOR_PROJECT_GIT_SCROLL_PROFILE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
     readonly VITE_SIDEBAR_DRAG_DEBUG?: string
@@ -555,6 +570,7 @@ declare global {
     readonly VITE_RADIUS_TAB_FLICKER_DEBUG?: string
     readonly VITE_RADIUS_TAB_FLICKER_DEBUG_URL?: string
     readonly VITE_RADIUS_NATIVE_SHELL?: string
+    readonly VITE_RADIUS_PROJECT_GROUP_ORDER_DEBUG?: string
     readonly VITE_RADIUS_SHORTCUT_DEBUG?: string
     readonly VITE_RADIUS_SHORTCUT_DEBUG_URL?: string
     readonly VITE_RADIUS_WORKSPACE_MODEL_PARITY?: string
@@ -562,6 +578,7 @@ declare global {
 
   interface ImportMeta {
     readonly env: ImportMetaEnv
+    readonly hot?: import('vite').ViteHotContext
   }
 
   type BrowserShellBenchmarkTabSnapshot = {
@@ -870,6 +887,19 @@ declare global {
       tabId: number | null
       visible: boolean
     }
+    openWorkspaceTab: (request: {
+      projectPath: string
+      projectLabel: string
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+      groupIds?: readonly string[]
+      activate?: boolean
+    }) => Promise<{
+      groupId: string | null
+      tabId: number
+      snapshot: BrowserShellBenchmarkTabSnapshot[]
+    } | null>
     attachProjectToNewtab: (request: {
       browserTabId: number
       projectPath: string
@@ -1059,6 +1089,8 @@ declare global {
   interface BrowserShellElectronWebContentsCreateActiveTabResult {
     tab: ElectronWebContents
     tabId: number
+    groupId?: number
+    activeTabId?: number | null
     acceptedRevision: number
     acceptedLayoutRevision: number
     snapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot
@@ -1070,11 +1102,34 @@ declare global {
       startedAtMs: number
       queueWaitMs: number
       nativeCreateMs: number
+      serviceTotalMs?: number
+      nativeMutationMs?: number
+      ackStateMs?: number
       commitMs?: number
       snapshotMs?: number
       scheduleDeferredSnapshotMs?: number
       totalMs: number
     }
+  }
+
+  interface BrowserShellElectronWebContentsCreateGroupedTabOptions
+    extends BrowserShellElectronWebContentsCreateTabOptions {
+    group: BrowserShellElectronWebContentsTabGroupOptions
+    expectedRevision?: number
+  }
+
+  interface BrowserShellElectronWebContentsCreateGroupedTabResult
+    extends BrowserShellElectronWebContentsCreateActiveTabResult {
+    groupId: number
+    activeTabId: number | null
+    index: number
+    snapshotDeferred: true
+    state: Partial<ElectronWebContentsObservedState> & { id: number }
+  }
+
+  interface BrowserShellElectronWebContentsUpdateTabGroupMetadataResult {
+    acceptedRevision: number
+    acceptedLayoutRevision: number
   }
 
   interface BrowserShellElectronWebContentsCloseTabsResult {
@@ -1290,6 +1345,11 @@ declare global {
     | { after: BrowserShellElectronWebContentsRef }
     | { group: BrowserShellElectronWebContentsPlacementGroupTarget }
 
+  type BrowserShellElectronWebContentsTabGroupBlockPlacement =
+    | BrowserShellElectronWebContentsPlacement
+    | { beforeGroup: number }
+    | { afterGroup: number }
+
   /**
    * How a plain (numeric/'start'/'end'/{index}/{before}/{after}) placement
    * interacts with contiguous group blocks in the strip:
@@ -1304,7 +1364,7 @@ declare global {
     groupId?: number
     index?: number
     placement?: BrowserShellElectronWebContentsPlacement
-    groupPlacement?: BrowserShellElectronWebContentsPlacement
+    groupPlacement?: BrowserShellElectronWebContentsTabGroupBlockPlacement
     title?: string
     color?: string
     collapsed?: boolean
@@ -1545,6 +1605,8 @@ declare global {
     placement?: BrowserShellElectronWebContentsPlacement
     group?: BrowserShellElectronWebContentsCreateTabGroup
     pinned?: boolean
+    reusePrewarmed?: boolean
+    cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
     initialObservedState?: Partial<ElectronWebContentsObservedState>
     initialHydration?: 'full' | 'identity' | 'none'
     metadata?: unknown
@@ -1669,6 +1731,9 @@ declare global {
     createActiveTab(
       options?: BrowserShellElectronWebContentsCreateActiveTabOptions,
     ): Promise<BrowserShellElectronWebContentsCreateActiveTabResult>
+    createGroupedTab(
+      options: BrowserShellElectronWebContentsCreateGroupedTabOptions,
+    ): BrowserShellElectronWebContentsCreateGroupedTabResult
     moveTabs(
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
       options: {
@@ -1809,6 +1874,8 @@ declare global {
     materializeTab(
       webContentsId: number,
     ): BrowserShellElectronWebContentsMaterializeTabResult
+    /** Fork ≥ 44.2 sandbox 2.0.4: wake a hidden tab's renderer ahead of its bind. */
+    prewarmTab?(webContentsId: number): boolean
     validateCurrentWindowTabModel(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabModelValidationResult
@@ -1896,6 +1963,15 @@ declare global {
       shared: boolean
       metadata?: unknown
     }
+    updateTabGroupMetadata(
+      groupId: number,
+      metadata: unknown,
+      options?: {
+        anchor?: BrowserShellElectronWebContentsRef
+        cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput
+        expectedRevision?: number
+      },
+    ): BrowserShellElectronWebContentsUpdateTabGroupMetadataResult
     moveTabGroup(
       groupId: number,
       index: number,
@@ -2038,6 +2114,7 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      updateChooserDialog: (promptId: string, request: import('@shared/choosers/contracts').BrowserShellChooserDialogRequest) => Promise<boolean>
       automation: {
         onRequest: (
           callback: (request: import('@sandbox-technologies/radius-cli/protocol').RadiusAutomationRendererRequest) => void,
@@ -2075,8 +2152,6 @@ declare global {
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>
-      primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => Promise<void>
-      discardTabTearOutPrime: () => Promise<void>
       consumePendingTabTearOut: () => Promise<PendingTearOutAdoption | null>
       openPagePopupWindow: (
         request: BrowserShellOpenPagePopupWindowRequest,
@@ -2129,6 +2204,10 @@ declare global {
       }) => Promise<void>
       // #endregion DEBUG
       resolveTabSwitcherFavicon: (url: string) => Promise<string | null>
+      resolveChatApplicationIcon: (request: {
+        applicationId?: string
+        applicationName?: string
+      }) => Promise<string | null>
       onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
 
       onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void
@@ -2224,16 +2303,23 @@ declare global {
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
       ) => Promise<BrowserShellAuthDialogResponse>
+      dialogPlayground: {
+        // The internal-page shim supplies ownership through the trusted host.
+        show: (request: DialogPlaygroundRequest & { ownerBrowserTabId?: number }) => Promise<DialogPlaygroundResult>
+        cancel: (request?: { ownerBrowserTabId: number }) => Promise<boolean>
+      }
       showJavaScriptDialog: (
         request: BrowserShellJavaScriptDialogRequest,
       ) => Promise<BrowserShellJavaScriptDialogResponse>
+      updateJavaScriptDialogBounds: (
+        request: BrowserShellJavaScriptDialogBoundsUpdate,
+      ) => void
+      onJavaScriptDialogFocusOwner: (
+        callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+      ) => () => void
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
-      updateChooserDialog: (
-        promptId: string,
-        request: BrowserShellChooserDialogRequest,
-      ) => Promise<boolean>
       hideChooserDialog: (promptId: string) => Promise<boolean>
       showFileDialog: (
         request: BrowserShellFileDialogRequest,
@@ -2535,6 +2621,7 @@ declare global {
       }
 
       passwordSavePrompt: {
+        onOwnerDeparture: (callback: () => void) => () => void
         show: (request: PasswordSavePromptShowRequest) => Promise<PasswordSavePromptDecision>
         hide: (request: PasswordSavePromptHideRequest) => Promise<boolean>
         isNativeAvailable: () => Promise<boolean>
@@ -2550,6 +2637,23 @@ declare global {
         ack: (payload: BrowserHarnessCursorAck) => void
         moveNative: (request: BrowserHarnessCursorNativeMoveRequest) => Promise<boolean>
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
+      }
+
+      /** Main announces CDP-injected keyboard input per target WebContents; see synthetic-input-contracts. */
+      browserHarnessSyntheticInput?: {
+        onEvent: (
+          callback: (event: BrowserHarnessSyntheticInputEvent) => void,
+        ) => () => void
+      }
+
+      /** Every live browser tab id across all windows; see shared/tabs/live-browser-tab-ids. */
+      tabIdentity?: {
+        liveBrowserTabIds: () => Promise<{ ids: number[]; windowCount: number }>
+      }
+
+      /** Flush this renderer's DOM storage to disk now; see shared/storage/durable-state-flush. */
+      durableState?: {
+        flush: () => Promise<boolean>
       }
 
       agentHarness: {
@@ -2591,6 +2695,7 @@ declare global {
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      writeTextFile: (request: BrowserShellWriteTextFileRequest) => Promise<BrowserShellWriteTextFileResponse>
       listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
@@ -2607,6 +2712,10 @@ declare global {
       chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => Promise<BrowserShellChatTurnResumeResponse>
       chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => Promise<BrowserShellChatTurnSubscribeResponse>
       chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
+      chatTurnControlAttach: (
+        request: BrowserShellChatTurnControlAttachRequest,
+      ) => Promise<BrowserShellChatTurnControlAttachResponse>
+      chatTurnControlDetach: (request: BrowserShellChatTurnControlDetachRequest) => void
       chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
@@ -2655,10 +2764,16 @@ declare global {
       }
       projectSettings: BrowserShellProjectSettingsApi
       worktrees: {
+        showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) => Promise<BrowserShellWorktreeFailureDialogAction>
+        onDeletionFinished: (callback: (payload: BrowserShellWorktreeDeletionFinishedPayload) => void) => () => void
+        onCloseTabs: (callback: (request: WorktreeCloseTabsRequest) => Promise<void>) => () => void
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
         createWithDialog: (
           request: BrowserShellCreateWorktreeWithDialogRequest,
         ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
+        onCreationPrepared: (
+          callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void,
+        ) => () => void
         list: () => Promise<BrowserShellListWorktreesResponse>
         getSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
         runSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
@@ -2667,6 +2782,9 @@ declare global {
         deleteWithConfirmation: (
           request: BrowserShellDeleteWorktreeWithConfirmationRequest,
         ) => Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+        onDeletionAccepted: (
+          callback: (payload: BrowserShellWorktreeDeletionAcceptedPayload) => void,
+        ) => () => void
       }
       recentWorkspaces: {
         list: () => Promise<BrowserShellRecentWorkspacesResponse>

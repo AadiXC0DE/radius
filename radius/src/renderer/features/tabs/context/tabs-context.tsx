@@ -6,6 +6,8 @@ import {
   type BrowserTabSelectionOptions,
   type MoveTabToSidebarSlotOptions,
   type MoveTabToSidebarSlotResult,
+  type SplitCellFocusOptions,
+
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   useBrowserTabRuntime,
@@ -173,7 +175,7 @@ export interface TabsContextProps {
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
   openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
   openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
-  focusSplitCell: (cellId: string) => Promise<void>
+  focusSplitCell: (cellId: string, options?: SplitCellFocusOptions) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
   /** Persist drag-resize results onto the matching `TabSlotSplit.sizes`
    *  so they survive re-renders, HMR, and tear-out/recombine. */
@@ -237,7 +239,16 @@ export interface TabsContextProps {
     options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
-  deleteTabGroup: (groupId: string) => void
+  deleteTabGroup: (
+    groupId: string,
+    options?: {
+      deferredSnapshotDelayMs?: number
+      presentImmediately?: boolean
+      recordRecentlyClosed?: boolean
+      snapshotMode?: 'full' | 'deferred'
+      waitForBeforeUnload?: boolean
+    },
+  ) => void
   setEditingTabGroupId: (groupId: string | null) => void
   beginTabTearOutPreview: (
     tabId: number,
@@ -282,8 +293,6 @@ export interface TabsContextProps {
   ) => Promise<void>
   commitTabTearOut: (previewSessionId: string, tabId: number) => Promise<void>
   commitTabGroupTearOut: (previewSessionId: string, groupId: string) => Promise<void>
-  primeTabTearOutPreview: (options?: { debugRunId?: string }) => Promise<void>
-  discardTabTearOutPrime: () => Promise<void>
   loadAddress: (value: string, options?: { tabId?: number | null }) => Promise<string | null>
   reload: (options?: { bypassCache?: boolean; tabId?: number | null }) => void
   goBack: (options?: { tabId?: number | null }) => void
@@ -312,6 +321,9 @@ export interface TabsContextProps {
   tabSwitcherHighlightedTabId: number | null
 }
 
+// This mixed provider/hook module invalidates its importer graph during Vite
+// updates. The root error boundary retries after the update completes so a
+// transient old-provider/new-consumer pairing cannot strand the dev preview.
 const TabsContext = createContext<TabsContextProps | undefined>(undefined)
 
 type TabsBarContextProps = Pick<
@@ -334,7 +346,6 @@ type TabsBarContextProps = Pick<
   | 'beginTabTearOutPreview'
   | 'cancelTabTearOutPreview'
   | 'commitTabTearOut'
-  | 'discardTabTearOutPrime'
   | 'reorderTab'
   | 'reorderTabBlock'
   | 'reorderTabEntryBlock'
@@ -360,7 +371,6 @@ type TabsBarContextProps = Pick<
   | 'duplicateTab'
   | 'createWorktreeFromProjectGroup'
   | 'createWorktreeFromProjectSection'
-  | 'creatingWorktreeRootPath'
   | 'deleteWorktreeFromProjectGroup'
   | 'setTabTitleOverride'
   | 'renameTabGroup'
@@ -377,7 +387,6 @@ type TabsBarContextProps = Pick<
   | 'deleteTabGroup'
   | 'setEditingTabGroupId'
   | 'updateTabTearOutPreview'
-  | 'primeTabTearOutPreview'
   | 'popoverPreviewTabId'
   | 'setPopoverPreviewTabId'
   | 'tabSwitcherHighlightedTabId'
@@ -394,7 +403,6 @@ type TabsBarContextStateProps = Pick<
   | 'tabSlots'
   | 'activeTabId'
   | 'activeCellId'
-  | 'creatingWorktreeRootPath'
   | 'popoverPreviewTabId'
   | 'tabSwitcherHighlightedTabId'
 >
@@ -629,7 +637,6 @@ export function TabsContextProvider({
   const {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     renameTabGroup,
     worktreeDialogs,
@@ -704,6 +711,7 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     addTabToGroupRightFromUi: addTabToGroupRight,
   })
+
 
   // Browser-action shortcuts are dispatched from the main process via
   // `globalShortcut` (see `main/lib/browser-shortcuts.ts`) rather than a
@@ -842,8 +850,9 @@ export function TabsContextProvider({
   // focus. Reuse the same native-guest + DOM-composer operation that tab
   // activation uses instead of maintaining a second shortcut-only path.
   useBrowserShortcut('chat.focus-composer', () => {
-    if (!activeTab) return
-    if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) return
+    const target = runtime.getWebContentsById(runtime.getActiveTabId())
+    if (!target) return
+    if (!isNewtabUrl(target.url) && parseChatPageUrl(target.url) === null) return
     runtime.focusActiveTabSurface('chat-composer')
   })
   useBrowserShortcut('tabs.reload', () => {
@@ -992,7 +1001,6 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     setTabTitleOverride,
     renameTabGroup,
@@ -1011,8 +1019,6 @@ export function TabsContextProvider({
     cancelTabTearOutPreview: runtime.cancelTabTearOutPreview,
     commitTabTearOut: runtime.commitTabTearOut,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,
-    primeTabTearOutPreview: runtime.primeTabTearOutPreview,
-    discardTabTearOutPrime: runtime.discardTabTearOutPrime,
     loadAddress: runtime.loadAddress,
     reload: runtime.reload,
     goBack: runtime.goBack,
@@ -1057,7 +1063,6 @@ export function TabsContextProvider({
     attachProjectToBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
-    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     detachProjectFromBrowserTabAndGroup,
     setTabTitleOverride,
@@ -1082,7 +1087,6 @@ export function TabsContextProvider({
     runtime.copyCurrentUrl,
     runtime.createGroupWithTab,
     runtime.deleteTabGroup,
-    runtime.discardTabTearOutPrime,
     runtime.duplicateTab,
     runtime.editingTabGroupId,
     runtime.focusSplitCell,
@@ -1101,7 +1105,6 @@ export function TabsContextProvider({
     runtime.nativeRevision,
     runtime.openAdvancedSettings,
     runtime.openPrintPreview,
-    runtime.primeTabTearOutPreview,
     runtime.reload,
     renameTabGroup,
     runtime.reorderTab,
@@ -1302,7 +1305,6 @@ export function TabsContextProvider({
     beginTabTearOutPreview: runtime.beginTabTearOutPreview,
     cancelTabTearOutPreview: runtime.cancelTabTearOutPreview,
     commitTabTearOut: runtime.commitTabTearOut,
-    discardTabTearOutPrime: runtime.discardTabTearOutPrime,
     reorderTab: runtime.reorderTab,
     reorderTabBlock: runtime.reorderTabBlock,
     reorderTabEntryBlock: runtime.reorderTabEntryBlock,
@@ -1345,7 +1347,6 @@ export function TabsContextProvider({
     deleteTabGroup: runtime.deleteTabGroup,
     setEditingTabGroupId: runtime.setEditingTabGroupId,
     updateTabTearOutPreview: runtime.updateTabTearOutPreview,
-    primeTabTearOutPreview: runtime.primeTabTearOutPreview,
     setPopoverPreviewTabId,
   }
   const tabsBarActions = useMemo<TabsBarContextActionProps>(() => {
@@ -1369,7 +1370,6 @@ export function TabsContextProvider({
       beginTabTearOutPreview: (...args) => currentActions().beginTabTearOutPreview(...args),
       cancelTabTearOutPreview: (...args) => currentActions().cancelTabTearOutPreview(...args),
       commitTabTearOut: (...args) => currentActions().commitTabTearOut(...args),
-      discardTabTearOutPrime: (...args) => currentActions().discardTabTearOutPrime(...args),
       reorderTab: (...args) => currentActions().reorderTab(...args),
       reorderTabBlock: (...args) => currentActions().reorderTabBlock(...args),
       reorderTabEntryBlock: (...args) => currentActions().reorderTabEntryBlock(...args),
@@ -1411,7 +1411,6 @@ export function TabsContextProvider({
       deleteTabGroup: (...args) => currentActions().deleteTabGroup(...args),
       setEditingTabGroupId: (...args) => currentActions().setEditingTabGroupId(...args),
       updateTabTearOutPreview: (...args) => currentActions().updateTabTearOutPreview(...args),
-      primeTabTearOutPreview: (...args) => currentActions().primeTabTearOutPreview(...args),
       setPopoverPreviewTabId: (...args) => currentActions().setPopoverPreviewTabId(...args),
     }
   }, [])
@@ -1428,12 +1427,10 @@ export function TabsContextProvider({
     tabSlots: stableTabSlots,
     activeTabId,
     activeCellId: runtime.activeCellId,
-    creatingWorktreeRootPath,
     popoverPreviewTabId,
     tabSwitcherHighlightedTabId,
   }), [
     activeTabId,
-    creatingWorktreeRootPath,
     popoverPreviewTabId,
     projectsById,
     runtime.activeCellId,

@@ -1,15 +1,5 @@
 import {
-  isNewtabAttachFilesCommandUrl,
-  isNewtabRemoveProjectCommandUrl,
-  parseNewtabOpenUrlHashCommandUrl,
-  parseNewtabOpenUrlInSplitHashCommandUrl,
-  parseNewtabAttachProjectCommandUrl,
-  parseNewtabSelectRecentProjectCommandUrl,
-  parseNewtabSetDefaultBrowserCommandUrl,
-  parseNewtabStartChatHtmlContentFromHashUrl,
-  parseNewtabStartChatHashCommandUrl,
-  parseNewtabStartChatRuntimeFromHashUrl,
-  parseNewtabStartChatCommandUrl,
+  isNewtabCommandNavigationUrl,
 } from '@shared/internal-pages/newtab-commands'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 import type { NewtabStartChatRequest } from './newtab-events'
@@ -25,9 +15,10 @@ import {
 } from './internal-page-message-envelope'
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
-import { isChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { normalizeTerminalCliAppId, type TerminalCliAppId } from '@shared/terminal/cli-apps'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
+import { parseRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
 import {
   extractHtmlContentFromPayload,
   extractClientMessageIdFromPayload,
@@ -94,6 +85,7 @@ interface NewtabCommandCallbacks {
   onAttachFiles: (request: { browserTabId: number }) => void
   onAttachProject: (request: { browserTabId: number }) => void
   onRemoveProject: (request: { browserTabId: number }) => void
+  onWorktreeFailureAction?: (request: { browserTabId: number; action: 'retry' | 'close-group' | 'show-error'; workspaceId: string }) => void
   onArchiveRecentProject: (request: { browserTabId: number; path: string }) => void
   onRestoreArchivedProject: (request: { browserTabId: number; path: string }) => void
   onDeleteArchivedProject: (request: { browserTabId: number; path: string }) => void
@@ -118,6 +110,11 @@ type RawIpcWebContents = WebContentsHandle & {
 }
 
 const NEWTAB_INTERNAL_PAGE_BRIDGE_WAIT_TIMEOUT_MS = 2_000
+const FILE_VIEWER_LAB_PLACEMENT_CHANNELS = new Set([
+  'newtab:open-url',
+  'newtab:open-url-in-tab',
+  'newtab:open-url-in-split',
+])
 
 interface NewtabCommandSubscribeOptions {
   signal?: AbortSignal
@@ -138,6 +135,27 @@ function throwIfSubscriptionAborted(signal: AbortSignal | undefined): void {
 
 function shouldNotifyReadyAfterBridgeAttach(wc: NewtabHostWebContents): boolean {
   return isNewtabUrl(wc.url) || isChatPageUrl(wc.url)
+}
+
+function isNewtabMessageSourceUrl(rawUrl: string | undefined): boolean {
+  if (isNewtabUrl(rawUrl)) return true
+  return isChatPageUrl(rawUrl) && parseChatPageUrl(rawUrl) === null
+}
+
+function isFileViewerLabPlacementMessage(channel: string, rawUrl: string | undefined): boolean {
+  if (!FILE_VIEWER_LAB_PLACEMENT_CHANNELS.has(channel)) return false
+  return parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName === 'file-viewer-lab'
+}
+
+function isInternalPageMessageAllowed(channel: string, rawUrl: string | undefined): boolean {
+  if (channel.startsWith('newtab:')) {
+    return isNewtabMessageSourceUrl(rawUrl) || isFileViewerLabPlacementMessage(channel, rawUrl)
+  }
+  if (channel.startsWith('chat:')) return isChatPageUrl(rawUrl)
+  if (channel.startsWith('terminal:')) {
+    return parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName === 'terminal'
+  }
+  return false
 }
 
 /**
@@ -290,6 +308,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'chat:terminal-focus-changed',
   'chat:attach-project',
   'chat:remove-project',
+  'chat:worktree-failure-action',
   'chat:archive-recent-project',
   'chat:restore-archived-project',
   'chat:delete-archived-project',
@@ -305,6 +324,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:attach-files',
   'newtab:attach-project',
   'newtab:remove-project',
+  'newtab:worktree-failure-action',
   'newtab:archive-recent-project',
   'newtab:restore-archived-project',
   'newtab:delete-archived-project',
@@ -338,6 +358,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onAttachFiles,
     onAttachProject,
     onRemoveProject,
+    onWorktreeFailureAction,
     onArchiveRecentProject,
     onRestoreArchivedProject,
     onDeleteArchivedProject,
@@ -498,6 +519,17 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   const handleAttachFiles = dedupedTabIdHandler('newtab:attach-files', onAttachFiles)
   const handleRemoveProject = dedupedTabIdHandler('newtab:remove-project', onRemoveProject)
   const handleChatRemoveProject = dedupedTabIdHandler('chat:remove-project', onRemoveProject)
+  const handleWorktreeFailureAction = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    if (payload.action !== 'retry' && payload.action !== 'close-group' && payload.action !== 'show-error') return
+    if (typeof payload.workspaceId !== 'string' || !payload.workspaceId) return
+    if (shouldSkipDuplicateMessage('chat:worktree-failure-action', rawPayload)) return
+    onWorktreeFailureAction?.({
+      browserTabId: activeWebContents.id,
+      action: payload.action,
+      workspaceId: payload.workspaceId,
+    })
+  }
 
   const handleArchiveRecentProject = (rawPayload: unknown) => {
     const payload = toPageMessagePayload(rawPayload)
@@ -693,6 +725,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'chat:terminal-focus-changed': handleTerminalFocusChanged,
     'chat:attach-project': handleChatAttachProject,
     'chat:remove-project': handleChatRemoveProject,
+    'chat:worktree-failure-action': handleWorktreeFailureAction,
     'chat:archive-recent-project': handleArchiveRecentProject,
     'chat:restore-archived-project': handleRestoreArchivedProject,
     'chat:delete-archived-project': handleDeleteArchivedProject,
@@ -708,6 +741,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:attach-files': handleAttachFiles,
     'newtab:attach-project': handleAttachProject,
     'newtab:remove-project': handleRemoveProject,
+    'newtab:worktree-failure-action': handleWorktreeFailureAction,
     'newtab:archive-recent-project': handleArchiveRecentProject,
     'newtab:restore-archived-project': handleRestoreArchivedProject,
     'newtab:delete-archived-project': handleDeleteArchivedProject,
@@ -722,57 +756,18 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   const handlePageMessage = (channel: string, payload: unknown): boolean => {
     const message = normalizeInternalPageMessage(channel, payload)
     if (!message) return false
+    if (!isInternalPageMessageAllowed(message.channel, activeWebContents.url)) {
+      recordBenchmarkEvent('newtabCommand.message.blockedUntrustedSource', {
+        channel: message.channel,
+        webContentsId: activeWebContents.id,
+        webContentsUrl: activeWebContents.url,
+      })
+      return false
+    }
     const handler = messageHandlersByChannel[message.channel as PageMessageChannel]
     if (!handler) return false
     handler(message.payload)
     return true
-  }
-
-  /**
-   * Hash-command branches whose handler shape is identical: gate via
-   * `markUrlHandledOnce`, dispatch with `{ browserTabId }`, clear the hash,
-   * return true. The start-chat / open-url branches stay inline below
-   * because they carry unique navigation/dedup semantics.
-   */
-  const SIMPLE_HASH_COMMANDS: Array<{
-    isMatch: (rawUrl: string | undefined) => boolean
-    run: () => void
-  }> = [
-    {
-      isMatch: isNewtabAttachFilesCommandUrl,
-      run: () => onAttachFiles({ browserTabId: activeWebContents.id }),
-    },
-    {
-      isMatch: isNewtabRemoveProjectCommandUrl,
-      run: () => onRemoveProject({ browserTabId: activeWebContents.id }),
-    },
-  ]
-
-  const tryHandleSimpleHashCommand = (rawUrl: string | undefined): boolean => {
-    if (!rawUrl) return false
-    const attachProject = parseNewtabAttachProjectCommandUrl(rawUrl)
-    if (attachProject) {
-      const alreadyHandled = markUrlHandledOnce(state, rawUrl)
-      if (alreadyHandled) {
-        return true
-      }
-      const duplicate = shouldSkipDuplicateMessage('newtab:attach-project', attachProject)
-      if (duplicate) {
-        clearWebContentsHash(typed)
-        return true
-      }
-      onAttachProject({ browserTabId: activeWebContents.id })
-      clearWebContentsHash(typed)
-      return true
-    }
-    for (const command of SIMPLE_HASH_COMMANDS) {
-      if (!command.isMatch(rawUrl)) continue
-      if (markUrlHandledOnce(state, rawUrl)) return true
-      command.run()
-      clearWebContentsHash(typed)
-      return true
-    }
-    return false
   }
 
   return {
@@ -861,7 +856,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
 
         const listenerAttachStartedAtMs = performanceNow()
         for (const channel of PAGE_MESSAGE_CHANNELS) {
-          const handler = messageHandlersByChannel[channel]
+          const handler = (payload: unknown) => {
+            handlePageMessage(channel, payload)
+          }
           const unsubscribe = internalPages.onMessage(channel, handler)
           if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe)
         }
@@ -895,128 +892,32 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     },
 
     observeStateUrl(rawUrl: string | undefined, options?: { source?: 'navigation' | 'state' }): boolean {
-      const openUrlInSplit = parseNewtabOpenUrlInSplitHashCommandUrl(rawUrl)
-      const openUrl = parseNewtabOpenUrlHashCommandUrl(rawUrl)
-      const setDefaultBrowser = parseNewtabSetDefaultBrowserCommandUrl(rawUrl)
-      const hashPrompt = parseNewtabStartChatHashCommandUrl(rawUrl)
-      const prompt = parseNewtabStartChatCommandUrl(rawUrl)
-      if (setDefaultBrowser && rawUrl) {
-        if (markUrlHandledOnce(state, rawUrl)) return true
-        clearWebContentsHash(typed)
-        dispatchSetDefaultBrowser(setDefaultBrowser, 'hash')
-        return true
-      }
+      if (!rawUrl || !isNewtabCommandNavigationUrl(rawUrl)) return false
+      const alreadyHandled = markUrlHandledOnce(state, rawUrl)
 
-      if (openUrlInSplit && rawUrl) {
-        if (state.handledCommandUrls.has(rawUrl)) return true
-        state.handledCommandUrls.add(rawUrl)
-        clearWebContentsHash(typed)
-        const payload = { url: openUrlInSplit }
-        if (shouldSkipDuplicateMessage('newtab:open-url-in-split', payload)) {
-          return true
-        }
-        onOpenUrlInSplit(resolveInternalPageAlias(openUrlInSplit))
-        return true
-      }
-
-      if (openUrl && rawUrl) {
-        if (state.handledCommandUrls.has(rawUrl)) return true
-        state.handledCommandUrls.add(rawUrl)
-        clearWebContentsHash(typed)
-        const payload = { url: openUrl }
-        if (shouldSkipDuplicateMessage('newtab:open-url', payload)) {
-          return true
-        }
-        onOpenUrl(resolveInternalPageAlias(openUrl))
-        return true
-      }
-
-      if (hashPrompt && rawUrl) {
-        if (state.handledCommandUrls.has(rawUrl)) return true
-        state.handledCommandUrls.add(rawUrl)
-        clearWebContentsHash(typed)
-        const hashRuntime = parseNewtabStartChatRuntimeFromHashUrl(rawUrl) ?? undefined
-        const hashHtmlContent = parseNewtabStartChatHtmlContentFromHashUrl(rawUrl) ?? undefined
-        const payload = {
-          prompt: hashPrompt,
-          ...(hashRuntime ? { runtime: hashRuntime } : {}),
-          ...(hashHtmlContent ? { htmlContent: hashHtmlContent } : {}),
-        }
-        if (shouldSkipDuplicateMessage('newtab:start-chat', payload)) {
-          logChatSendDebug('newtab-command:hash-start-chat-deduped', {
-            browserTabId: activeWebContents.id,
-            promptLength: hashPrompt.length,
-          })
-          return true
-        }
-        logChatSendDebug('newtab-command:hash-start-chat', {
-          browserTabId: activeWebContents.id,
-          promptLength: hashPrompt.length,
-          hasRuntime: Boolean(hashRuntime),
-          hasHtmlContent: Boolean(hashHtmlContent),
+      // Navigations are untrusted input, even when their destination uses a
+      // privileged Radius URL. Never turn a URL into an internal-page command.
+      // The scoped message bridge above is the sole authority for side effects.
+      if (!alreadyHandled) {
+        recordBenchmarkEvent('newtabCommand.url.blocked', {
+          source: options?.source ?? 'state',
+          webContentsId: activeWebContents.id,
+          webContentsUrl: activeWebContents.url,
         })
-        onStartChat({
-          prompt: hashPrompt,
-          browserTabId: activeWebContents.id,
-          navigationMode: 'replace',
-          runtime: hashRuntime,
-          htmlContent: hashHtmlContent,
-        })
-        return true
       }
-
-      if (prompt && rawUrl && !state.handledCommandUrls.has(rawUrl)) {
-        state.handledCommandUrls.add(rawUrl)
-        if (options?.source !== 'navigation') {
+      if (options?.source !== 'navigation') {
+        try {
+          const url = new URL(rawUrl)
+          if (url.hash) {
+            clearWebContentsHash(typed)
+          } else {
+            replaceWebContentsLocation(typed, NEWTAB_URL)
+          }
+        } catch {
           replaceWebContentsLocation(typed, NEWTAB_URL)
         }
-        const payload = { prompt }
-        if (shouldSkipDuplicateMessage('newtab:start-chat', payload)) {
-          logChatSendDebug('newtab-command:query-start-chat-deduped', {
-            browserTabId: activeWebContents.id,
-            promptLength: prompt.length,
-            source: options?.source ?? 'state',
-          })
-          return true
-        }
-        logChatSendDebug('newtab-command:query-start-chat', {
-          browserTabId: activeWebContents.id,
-          promptLength: prompt.length,
-          source: options?.source ?? 'state',
-          navigationMode: options?.source === 'navigation' ? 'push' : 'replace',
-        })
-        onStartChat({
-          prompt,
-          browserTabId: activeWebContents.id,
-          navigationMode: options?.source === 'navigation' ? 'push' : 'replace',
-        })
-        return true
       }
-      if (prompt && rawUrl) {
-        return true
-      }
-
-      // Each hash signal includes a unique Date.now() suffix, so the permanent
-      // handled-set is safe and avoids double-firing when the contentview
-      // emits the same URL twice (e.g. once before and once after the host
-      // clears the hash via executeJavaScript).
-      if (tryHandleSimpleHashCommand(rawUrl)) return true
-
-      const selectRecentProject = parseNewtabSelectRecentProjectCommandUrl(rawUrl)
-      if (selectRecentProject && rawUrl) {
-        if (markUrlHandledOnce(state, rawUrl)) return true
-        onSelectRecentProject({
-          browserTabId: activeWebContents.id,
-          path: selectRecentProject.path,
-          label: selectRecentProject.label,
-          kind: selectRecentProject.kind,
-          workspaceId: selectRecentProject.workspaceId,
-          sourceProjectPath: selectRecentProject.sourceProjectPath,
-        })
-        clearWebContentsHash(typed)
-        return true
-      }
-      return false
+      return true
     },
   }
 }

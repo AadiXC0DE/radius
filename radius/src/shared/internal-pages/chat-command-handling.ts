@@ -41,6 +41,9 @@ export const CHAT_COMMAND_HANDLING: Record<ChatPageCommand['type'], true | strin
   'permission-reply': true,
   'open-review-diff': true,
   'open-settings': true,
+  'set-default-chat-model': true,
+  'set-default-chat-effort': true,
+  'set-default-chat-permissions': true,
 }
 
 export function chatCommandGap(type: ChatPageCommand['type']): CommandOutcome {

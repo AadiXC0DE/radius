@@ -15,6 +15,7 @@ import {
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
   resetImageAttachmentStoreAvailabilityForTests,
+  resolveMessageAttachmentPreview,
   shouldAttachPastedTextAsFile,
   storeImageAttachment,
   stripTransientAttachmentData,
@@ -23,6 +24,37 @@ import {
 import { createVideoThumbnailDataUrl } from '../../src/renderer/features/chat/input/browser-shell-video-thumbnail.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
+
+test('sent image and video previews recover from disk when the attachment cache is unavailable', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const paths: string[] = []
+  try {
+    for (const isVideo of [false, true]) {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { browserShell: { readTextFile: async ({ path }: { path: string }) => {
+          paths.push(path)
+          return { success: true, previewKind: isVideo ? 'video' : 'image', previewUrl: 'radius-file-preview://preview/media' }
+        } } },
+      })
+      assert.deepEqual(await resolveMessageAttachmentPreview({ id: 'restored', isVideo, path: '/repo/media' }), [
+        'restored', 'radius-file-preview://preview/media',
+      ])
+    }
+    assert.deepEqual(paths, ['/repo/media', '/repo/media'])
+    assert.equal(await resolveMessageAttachmentPreview({ id: 'missing', isVideo: false }), null)
+    assert.equal(await resolveMessageAttachmentPreview({ id: 'wrong-kind', isVideo: false, path: '/repo/media' }), null)
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { browserShell: { readTextFile: async () => { throw new Error('Missing file') } } },
+    })
+    assert.equal(await resolveMessageAttachmentPreview({ id: 'missing', isVideo: false, path: '/repo/media' }), null)
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+    resetImageAttachmentStoreAvailabilityForTests()
+  }
+})
 
 function makeImageAttachmentState(
   overrides: Partial<ReturnType<typeof useBrowserShellImageAttachments>> = {},
@@ -91,7 +123,23 @@ test('browser-shell attachment helper dedupes clipboard file and item mirrors', 
 
 test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'part.obj', { type: 'model/obj' })), false)
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
+})
+
+test('browser-shell attachment helper accepts STL files with missing or inconsistent MIME types', () => {
+  assert.ok(ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES.split(',').includes('.stl'))
+  for (const type of ['', 'application/octet-stream', 'model/stl', 'application/sla', 'text/plain']) {
+    for (const name of ['part.stl', 'part.STL']) {
+      const file = new File(['solid part\nendsolid part'], name, { type })
+      assert.equal(isSupportedAttachmentFile(file), true)
+      assert.equal(createImageAttachmentMetadata(file).attachmentKind, 'model')
+      assert.deepEqual(getSupportedImageFilesFromDataTransfer({
+        files: [file],
+        items: [],
+      } as unknown as DataTransfer), [file])
+    }
+  }
 })
 
 test('browser-shell attachment helper accepts common screen recording formats', () => {
@@ -363,7 +411,7 @@ test('typed chat sends are not disabled by image attachment cache state', async 
   assert.doesNotMatch(attachmentSource, /await storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
   assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
   assert.match(chatSurfaceSource, /sendDisabled: false/)
-  assert.match(newtabSource, /disabled=\{!hasTyped\}/)
+  assert.match(newtabSource, /disabled=\{!hasTyped \|\| isWorktreeUnavailable\}/)
   assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
 })
 

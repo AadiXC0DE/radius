@@ -19,7 +19,11 @@
 
 import '@renderer/shared/styles/browser-shell.css'
 
-import { parseChatPageUrl } from '@shared/chat/chat-url'
+import {
+  hasInitialChatComposerFocus,
+  parseChatPageUrl,
+  stripInitialChatComposerFocus,
+} from '@shared/chat/chat-url'
 import {
   cacheNewtabPresentationSeed,
   clearStagedNewtabPresentationSeed,
@@ -33,6 +37,7 @@ import {
 import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
 
 import { mountChatBootShell } from './boot-shell'
+import { chatBootstrapSnapshot } from './bootstrap-snapshot'
 import { dismissPrelaunchBootShell, isPrelaunchBootShellDismissed } from './prelaunch-composer'
 
 // If the app never signals handoff (crash before the composer mounts,
@@ -87,6 +92,7 @@ try {
 }
 
 const urlPresentationSeed = readNewtabPresentationSeedFromUrl(window.location.href)
+const initialComposerFocus = hasInitialChatComposerFocus(window.location.href)
 const stagedPresentationSeed = readStagedNewtabPresentationSeed(
   presentationSeedStorage,
   { profileId: urlPresentationSeed?.profile.id },
@@ -108,8 +114,10 @@ if (presentationSeed) {
   .__radiusNewtabPresentationSeed = presentationSeed ?? undefined
 applyInternalPagePrivateState(presentationSeed?.profile.offTheRecord === true)
 
-if (urlPresentationSeed) {
-  const cleanUrl = stripNewtabPresentationSeedFromUrl(window.location.href)
+if (urlPresentationSeed || initialComposerFocus) {
+  const cleanUrl = stripInitialChatComposerFocus(
+    stripNewtabPresentationSeedFromUrl(window.location.href),
+  )
   if (cleanUrl !== window.location.href) {
     try {
       window.history.replaceState(window.history.state, '', cleanUrl)
@@ -141,10 +149,19 @@ if (isChatRenderBenchmarkUrl()) {
   // logo + composer); with a chat id the composer sits at the bottom while
   // the transcript resolves — matching the app's own first frame.
   mountChatBootShell({
+    initialComposerFocus,
     startSurface: parseChatPageUrl(window.location.href) === null,
     presentationSeed,
   })
 }
+
+const connectBootstrapSnapshot = () => chatBootstrapSnapshot.connect(
+  window.contentViewPage,
+  parseChatPageUrl(window.location.href),
+  presentationSeed?.generation ?? null,
+)
+window.addEventListener('electron-contentview-page-ready', connectBootstrapSnapshot, { once: true })
+connectBootstrapSnapshot()
 
 // Start fetching/parsing the app immediately behind first paint. The build
 // also emits a <link rel="modulepreload"> for this chunk so the fetch begins

@@ -22,7 +22,6 @@ import type {
   BeginTearOutPreviewResponse,
   CancelTearOutPreviewRequest,
   CommitTearOutPreviewRequest,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   ScreenPoint,
   ScreenRect,
@@ -43,17 +42,15 @@ type RendererTabTearOutManager = Pick<
 type RendererTabTearOutHost = {
   beginTabTearOutLift: (
     request: { previewSessionId: string },
-  ) => Promise<void>
+  ) => Promise<boolean | void>
   beginTabTearOutPreview: (
     request: BeginTearOutPreviewRequest,
   ) => Promise<BeginTearOutPreviewResponse>
   cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
   commitTabTearOut: (request: CommitTearOutPreviewRequest) => Promise<void>
-  discardTabTearOutPrime: () => Promise<void>
-  primeTabTearOutPreview: (request: PrimeTearOutPreviewRequest) => Promise<void>
   returnTabTearOutToDockedReplica: (
     request: ReturnTearOutToDockedReplicaRequest,
-  ) => Promise<void>
+  ) => Promise<boolean | void>
   updateTabTearOutPreview: (request: UpdateTearOutPreviewRequest) => Promise<void>
 }
 
@@ -221,16 +218,6 @@ export class RendererTabTearOutService {
       mode: options.mode,
       previewSessionId,
     })
-  }
-
-  readonly primeTabTearOutPreview = async (
-    options: PrimeTearOutPreviewRequest = {},
-  ): Promise<void> => {
-    await this.binding?.browserShell.primeTabTearOutPreview(options)
-  }
-
-  readonly discardTabTearOutPrime = async (): Promise<void> => {
-    await this.binding?.browserShell.discardTabTearOutPrime()
   }
 
   readonly commitTabTearOut = async (

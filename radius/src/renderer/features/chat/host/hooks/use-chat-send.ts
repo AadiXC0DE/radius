@@ -5,6 +5,7 @@ import type {
   BrowserPageAttachmentDescriptor,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
+  ChatMessage,
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
@@ -131,7 +132,7 @@ export interface PreparedChatSend {
   displayText: string
   metadata?: ChatMessageMetadata
   runtime?: BrowserShellRuntimeSelection
-  body: NonNullable<SendMessageOptions['body']>
+  body: NonNullable<SendMessageOptions<ChatMessage>['body']>
 }
 
 interface PrepareSendRequest {

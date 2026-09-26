@@ -2,6 +2,8 @@ import { Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal, } from 'luci
 import { isMcpTool, isSubagentItem, parseMcpToolIdentity } from '@inspector/chat-core';
 import { titleCaseWords } from '../helpers/mcpDisplay';
 export function isToolVisible(tool) {
+    if (tool.toolName?.toLowerCase() === 'toolsearch')
+        return false;
     if (tool.status === 'started') {
         if (isMcpToolItem(tool))
             return true;

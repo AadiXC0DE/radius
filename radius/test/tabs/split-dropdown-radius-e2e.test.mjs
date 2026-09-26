@@ -442,8 +442,15 @@ class CdpClient {
   }
 
   close() {
+    // Reject every in-flight command so its timeout timer is cleared, then
+    // drop the socket without waiting for a close handshake the dead peer
+    // will never answer.
+    for (const [id, pending] of this.pending) {
+      this.pending.delete(id)
+      pending.reject(new Error('CDP client closed'))
+    }
     try {
-      this.ws.close()
+      this.ws.terminate()
     } catch {
       // Best effort.
     }
@@ -493,28 +500,78 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
   }
 }
 
+function signalRadiusGroup(child, signal) {
+  try {
+    process.kill(-child.pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+async function waitForChildExit(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return true
+  return await new Promise((resolveExit) => {
+    const timer = globalThis.setTimeout(() => {
+      child.off('exit', onExit)
+      resolveExit(false)
+    }, timeoutMs)
+    const onExit = () => {
+      globalThis.clearTimeout(timer)
+      resolveExit(true)
+    }
+    child.once('exit', onExit)
+  })
+}
+
+// Stop the whole `pnpm dev` process group and, whatever happens, let this node
+// process exit afterwards. Two things used to keep a failed test file alive
+// forever: `child.killed` only reflects `child.kill()`, never the group signal,
+// so the SIGKILL fallback was skipped while the app lingered; and the child's
+// stdout/stderr pipes stay open for as long as ANY descendant (a Vite server,
+// a codex daemon, an Electron helper) keeps the far end, which is an active
+// handle the test runner waits on. Wait for exit with a bound, escalate to
+// SIGKILL, then destroy the pipes and unref the child so nothing we spawned can
+// hold the runner hostage.
 async function stopRadius(app) {
-  if (!app?.child?.pid) return
+  const child = app?.child
+  if (!child?.pid) return
   try {
-    process.kill(-app.child.pid, 'SIGTERM')
-  } catch {
+    signalRadiusGroup(child, 'SIGTERM')
+    if (!(await waitForChildExit(child, 8000))) {
+      signalRadiusGroup(child, 'SIGKILL')
+      await waitForChildExit(child, 4000)
+    }
+  } finally {
+    for (const stream of [child.stdout, child.stderr]) {
+      try {
+        stream?.removeAllListeners('data')
+        stream?.destroy()
+      } catch {
+        // Best effort.
+      }
+    }
     try {
-      app.child.kill('SIGTERM')
+      child.unref()
     } catch {
-      // Already gone.
+      // Best effort.
     }
   }
-  await sleep(2000)
-  if (app.child.killed) return
-  try {
-    process.kill(-app.child.pid, 'SIGKILL')
-  } catch {
-    try {
-      app.child.kill('SIGKILL')
-    } catch {
-      // Already gone.
-    }
-  }
+}
+
+// Electron may still be flushing its profile (Cache, GPUCache, Local State)
+// for a moment after the process group is gone; retry instead of failing the
+// test on ENOTEMPTY/EBUSY during teardown.
+async function removeUserDataDir(path) {
+  await rm(path, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 250,
+  })
 }
 
 async function waitForBridge(hostClient) {
@@ -1431,7 +1488,7 @@ test('Radius split tab first click opens an inactive pane internal project dropd
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
   }
 })
 
@@ -1588,7 +1645,7 @@ test('Radius split tab first click dispatches trusted page dropdown clicks acros
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
     await server.close()
   }
 })
@@ -1661,7 +1718,7 @@ test('Radius active tab native drag selects Google-like search box text', { time
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
     await server.close()
   }
 })
@@ -1752,7 +1809,7 @@ test('Radius live Google native drag selects search box text', { timeout: 240_00
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
   }
 })
 
@@ -1905,7 +1962,7 @@ test('Radius live Google native click type and drag selects search box text', { 
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
   }
 })
 
@@ -2177,7 +2234,7 @@ test('Radius split tab native clicks dispatch trusted controls across panes repe
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
     await server.close()
   }
 })
@@ -2282,7 +2339,7 @@ test('Radius split tab native clicks keep internal editors focused across panes'
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
   }
 })
 
@@ -2405,6 +2462,6 @@ test('Radius split tab native clicks keep internal project search inputs focused
   } finally {
     hostClient?.close()
     await stopRadius(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeUserDataDir(userDataDir)
   }
 })

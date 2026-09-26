@@ -22,6 +22,7 @@ import {
 import {
   normalizeBrowserHarnessTab,
 } from '../../src/main/features/browser-harness/operations/browser-harness-observation.ts'
+import { setBrowserHarnessRendererTabIdentity } from '../../src/main/features/browser-harness/session/renderer-tab-identity.ts'
 import {
   CHAT_SURFACE_TARGET_ERROR,
   isChatSurfaceUrl,
@@ -628,8 +629,9 @@ test('browser harness tab identity does not alias hidden same-URL targets to the
       tabId: '5',
       title: 'GT | GT Login',
       url,
+      favicon: 'https://sso.gatech.edu/favicon.ico',
     },
-    openBrowserTabs: [{ tabId: '5', title: 'GT | GT Login', url }],
+    openBrowserTabs: [{ tabId: '5', title: 'GT | GT Login', url, favicon: 'https://sso.gatech.edu/favicon.ico' }],
   }
   const hiddenTarget = {
     id: 17,
@@ -643,7 +645,109 @@ test('browser harness tab identity does not alias hidden same-URL targets to the
   }
 
   assert.equal(normalizeBrowserHarnessTab(context, hiddenTarget as never).browserTabId, null)
-  assert.equal(normalizeBrowserHarnessTab(context, visibleTarget as never).browserTabId, '5')
+  assert.deepEqual(normalizeBrowserHarnessTab(context, visibleTarget as never), {
+    id: 5,
+    webContentsId: 5,
+    targetId: 'wc:5',
+    browserTabId: '5',
+    url: 'https://api-4b6bfd4c.duosecurity.com/frame/v4/preauth/healthcheck',
+    title: 'Duo Security',
+  })
+
+  const sameOriginTarget = {
+    id: 5,
+    getURL: () => 'https://sso.gatech.edu/cas/login/continue',
+    getTitle: () => 'GT | Continue',
+  }
+  assert.equal(
+    normalizeBrowserHarnessTab(context, sameOriginTarget as never).favicon,
+    'https://sso.gatech.edu/favicon.ico',
+  )
+})
+
+test('browser harness tab identity uses fork-native browser ids before WebContents ids', () => {
+  const context: RadiusAgentHostBrowserHarnessContext = {
+    ...makeContext('radius://chat/?id=test'),
+    currentBrowserTab: {
+      tabId: '1',
+      browserTabId: '1',
+      title: 'Chat',
+      url: 'radius://chat/?id=test',
+    },
+    openBrowserTabs: [
+      {
+        tabId: '2',
+        browserTabId: '2',
+        title: 'X',
+        url: 'https://x.com/',
+        favicon: 'x-icon',
+      },
+      {
+        tabId: '3',
+        browserTabId: '3',
+        title: 'Reddit',
+        url: 'https://reddit.com/',
+        favicon: 'reddit-icon',
+      },
+    ],
+  }
+  const xTarget = {
+    id: 3,
+    browserTabId: 2,
+    getURL: () => 'https://x.com/',
+    getTitle: () => 'X',
+  }
+
+  assert.deepEqual(normalizeBrowserHarnessTab(context, xTarget as never), {
+    id: 3,
+    webContentsId: 3,
+    targetId: 'wc:3',
+    browserTabId: '2',
+    url: 'https://x.com/',
+    title: 'X',
+    favicon: 'x-icon',
+  })
+})
+
+test('browser harness tab identity uses the session renderer identity across id namespaces', () => {
+  const context: RadiusAgentHostBrowserHarnessContext = {
+    ...makeContext('radius://chat/?id=test'),
+    openBrowserTabs: [
+      {
+        tabId: '2',
+        browserTabId: '3',
+        title: 'X',
+        url: 'https://x.com/',
+        favicon: 'x-icon',
+      },
+      {
+        tabId: '3',
+        browserTabId: '4',
+        title: 'Reddit',
+        url: 'https://reddit.com/',
+        favicon: 'reddit-icon',
+      },
+    ],
+  }
+  const xTarget = {
+    id: 3,
+    getURL: () => 'https://x.com/',
+    getTitle: () => 'X',
+  }
+  setBrowserHarnessRendererTabIdentity(xTarget as never, {
+    tabId: '2',
+    browserTabId: '3',
+  })
+
+  assert.deepEqual(normalizeBrowserHarnessTab(context, xTarget as never), {
+    id: 3,
+    webContentsId: 3,
+    targetId: 'wc:3',
+    browserTabId: '3',
+    url: 'https://x.com/',
+    title: 'X',
+    favicon: 'x-icon',
+  })
 })
 
 test('browser harness refuses chat pages but allows newtab as a transient target', () => {

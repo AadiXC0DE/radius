@@ -90,6 +90,22 @@ describe('explore event model', () => {
     }), 'Searching for plan mode', 'workspace')).toBe('for plan mode')
   })
 
+  it('hides Claude ToolSearch bookkeeping from summaries and detail rows', () => {
+    const toolSearch = tool({
+      callId: 'tool-search',
+      toolName: 'ToolSearch',
+      label: 'Ran tool',
+      payload: {
+        args: { query: 'select:mcp__radius_browser__browser_claim_tab' },
+        result: { success: { text: '' } },
+      },
+      tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+    })
+
+    expect(generateExploreSummary([toolSearch])).toBe('')
+    expect(__sharedInterleavedExploreViewTest.buildWorkModel([toolSearch]).details).toEqual([])
+  })
+
   it('selects the last subevent icon from the current category', () => {
     expect(getLastExploreToolIcon([tool({ label: 'Searched for "x"', tool: { kind: 'grep', protocol: 'native', isExploreLike: true } })])).toBe(Search)
     expect(getLastExploreToolIcon([tool({ label: 'Searched web for "x"', tool: { kind: 'search', protocol: 'web', isExploreLike: true } })])).toBe(Globe)
@@ -98,6 +114,40 @@ describe('explore event model', () => {
     expect(getLastExploreToolIcon([tool({ label: 'Fetched docs', toolName: 'WebFetch' })])).toBe(Globe)
     expect(getLastExploreToolIcon([tool({ toolName: 'skill', label: 'Ran skill' })])).toBe(Layers)
     expect(getLastExploreToolIcon([tool({ label: 'Checked status' })])).toBe(LayoutGrid)
+  })
+
+  it('shows the exact WebFetch page with a globe icon without repeating the fetch verb', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'workos-identity-linking',
+        toolName: 'WebFetch',
+        label: 'Fetching page',
+        status: 'started',
+        payload: {
+          args: {
+            url: 'https://workos.com/docs/user-management/identity-linking?source=radius#automatic-linking',
+          },
+          streamingOutput: 'Fetching',
+        },
+        tool: { kind: 'browser', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toHaveLength(1)
+    expect(model.details[0]).toMatchObject({
+      verb: 'fetched',
+      label: 'workos.com/docs/user-management/identity-linking',
+      isRunning: true,
+    })
+    expect(__sharedInterleavedExploreViewTest.detailTitle(model.details[0], true)).toBe(
+      'Fetching workos.com/docs/user-management/identity-linking',
+    )
+    expect(__sharedInterleavedExploreViewTest.detailTitle(model.details[0], false)).toBe(
+      'Fetched workos.com/docs/user-management/identity-linking',
+    )
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(Globe)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], true)).toBe(Globe)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], false)).toBe(Globe)
   })
 
   it('detects MCP-only headings without needing repeated subevent icons', () => {
@@ -298,6 +348,28 @@ describe('explore event model', () => {
     expect(getBrowserHarnessTranscriptTitle('browser_navigate', 'started', {
       args: { url: 'https://www.x.com/explore' },
     })).toBe('Navigating to x.com')
+  })
+
+  it('prefers and normalizes the model-authored browser_run title', () => {
+    const payload = {
+      args: {
+        title: '  Read   assignment\nrequirements  ',
+        code: 'return document.title',
+      },
+      result: {
+        success: {
+          details: {
+            tab: { url: 'https://canvas.example.edu/courses/1', title: 'Assignment' },
+          },
+        },
+      },
+    }
+    expect(getBrowserHarnessTranscriptTitle('browser_run', 'completed', payload)).toBe('Read assignment requirements')
+
+    const longTitle = 'x'.repeat(100)
+    expect(getBrowserHarnessTranscriptTitle('browser_run', 'completed', {
+      args: { title: longTitle },
+    })).toBe(`${'x'.repeat(79)}…`)
   })
 
   it('labels Radius core chat extension targets by title instead of extension id', () => {

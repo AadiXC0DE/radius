@@ -59,6 +59,7 @@ export function createClaudeCodeModelCatalog(
   preferences?: Record<string, unknown> | null,
 ): AgentHarnessRuntimeProviderModelCatalog {
   const credentialSource = claudeCodeCredentialSourceForPreferences(preferences)
+  const requiresProviderDiscovery = credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE
   return {
     schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
     provider: CLAUDE_CODE_PROVIDER_ID,
@@ -79,6 +80,10 @@ export function createClaudeCodeModelCatalog(
       skills: true,
     },
     commands: CLAUDE_CODE_SLASH_COMMANDS,
-    models: CLAUDE_CODE_HARNESS_MODELS.map((model) => ({ ...model, credentialSource })),
+    models: CLAUDE_CODE_HARNESS_MODELS.map((model) => ({
+      ...model,
+      credentialSource,
+      ...(requiresProviderDiscovery ? { available: false } : {}),
+    })),
   }
 }

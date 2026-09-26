@@ -1,4 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { LIVE_BROWSER_TAB_IDS_CHANNEL, type LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
+import { DURABLE_STATE_FLUSH_CHANNEL } from '@shared/storage/durable-state-flush'
+import {
+  DIALOG_PLAYGROUND_SHOW_CHANNEL,
+  DIALOG_PLAYGROUND_CANCEL_CHANNEL,
+  type DialogPlaygroundHostRequest,
+  type DialogPlaygroundResult,
+} from '@shared/dialogs/playground'
 import {
   RADIUS_AUTOMATION_RENDERER_EVENT_CHANNEL,
   RADIUS_AUTOMATION_RENDERER_REQUEST_CHANNEL,
@@ -17,7 +25,6 @@ import type {
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
   PendingTearOutAdoption,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   TargetTearOutAdoptedRequest,
   TearOutHapticPattern,
@@ -37,8 +44,6 @@ import {
   TEAROUT_PREVIEW_CANCEL_CHANNEL,
   TEAROUT_PREVIEW_COMMIT_CHANNEL,
   TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
-  TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL,
-  TEAROUT_PREVIEW_PRIME_CHANNEL,
   TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL,
   TEAROUT_CONSUME_PENDING_CHANNEL,
   TEAROUT_HAS_PENDING_CHANNEL,
@@ -81,6 +86,10 @@ import type {
   TabSwitcherStartRequest,
   TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
+import {
+  CHAT_RESOLVE_APPLICATION_ICON_CHANNEL,
+  type ChatApplicationIconRequest,
+} from '@shared/chat/application-icons'
 import type { TabSwitcherInputEvent } from '@shared/tabs/tab-switcher'
 import {
   SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
@@ -162,7 +171,11 @@ import {
   type BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
 import {
+  JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL,
   JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+  JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL,
+  type BrowserShellJavaScriptDialogBoundsUpdate,
+  type BrowserShellJavaScriptDialogFocusOwnerRequest,
   type BrowserShellJavaScriptDialogRequest,
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
@@ -190,11 +203,14 @@ import {
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
   BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL,
   FILE_DIALOG_SHOW_CHANNEL,
   type BrowserShellListWorkspaceFilesRequest,
   type BrowserShellListWorkspaceFilesResponse,
   type BrowserShellReadTextFileRequest,
   type BrowserShellReadTextFileResponse,
+  type BrowserShellWriteTextFileRequest,
+  type BrowserShellWriteTextFileResponse,
   type BrowserShellFileDialogRequest,
   type BrowserShellFileDialogResponse,
 } from '@shared/files/contracts'
@@ -321,6 +337,7 @@ import {
 import {
   PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
   PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT,
   PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
   type PasswordSavePromptDecision,
   type PasswordSavePromptHideRequest,
@@ -388,6 +405,8 @@ import {
   CHAT_TURN_RESUME_CHANNEL,
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+  CHAT_TURN_CONTROL_DETACH_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
@@ -436,6 +455,9 @@ import {
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlAttachResponse,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
@@ -552,13 +574,23 @@ import {
 } from '@shared/project-settings/contracts'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATION_PREPARED_EVENT,
   WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_DELETION_ACCEPTED_EVENT,
+  WORKTREE_DELETION_FINISHED_EVENT,
+  type BrowserShellWorktreeDeletionFinishedPayload,
+  WORKTREE_CLOSE_TABS_EVENT,
+  WORKTREE_CLOSE_TABS_RESULT_CHANNEL,
+  type WorktreeCloseTabsRequest,
   WORKTREE_GET_SETUP_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   WORKTREE_RENAME_CHANNEL,
   WORKTREE_RUN_SETUP_CHANNEL,
+  WORKTREE_SHOW_FAILURE_CHANNEL,
+  type BrowserShellWorktreeFailureDialogRequest,
+  type BrowserShellWorktreeFailureDialogAction,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -572,6 +604,8 @@ import {
   type BrowserShellRenameWorktreeResponse,
   type BrowserShellWorktreeSetupRequest,
   type BrowserShellWorktreeSetupResponse,
+  type BrowserShellWorktreeDeletionAcceptedPayload,
+  type BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -604,6 +638,7 @@ import {
   type BrowserShellTerminalApi,
   type BrowserShellTerminalActionResponse,
   type BrowserShellTerminalDataEvent,
+  type BrowserShellTerminalEventSubscriptionRequest,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
   type BrowserShellTerminalRunProjectScriptRequest,
@@ -833,6 +868,7 @@ import {
 import {
   agentHarnessApi,
   browserHarnessCursorApi,
+  browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
@@ -937,7 +973,6 @@ function summarizeChooserRequest(
     promptId: request?.promptId,
     kind: request?.kind,
     origin: request?.origin,
-    deviceCount: request?.devices?.length ?? 0,
     certificateCount: request?.certificates?.length ?? 0,
   }
 }
@@ -960,12 +995,16 @@ function summarizeFileDialogRequest(
 }
 
 const terminalEventSubscriptionCounts = new Map<string, number>()
+const terminalReplayCursors = new Map<string, number>()
 
-function retainTerminalEventSubscription(channel: string): () => void {
+function retainTerminalEventSubscription(channel: string, replayCursor?: number): () => void {
   const count = terminalEventSubscriptionCounts.get(channel) ?? 0
   terminalEventSubscriptionCounts.set(channel, count + 1)
   if (count === 0) {
-    ipcRenderer.send(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, { channel })
+    ipcRenderer.send(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, {
+      channel,
+      ...(replayCursor === undefined ? {} : { replayCursor }),
+    } satisfies BrowserShellTerminalEventSubscriptionRequest)
   }
 
   return () => {
@@ -1524,16 +1563,12 @@ export const browserShell = {
   returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL, request) as Promise<boolean>
   },
-  primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => {
-    return ipcRenderer.invoke(TEAROUT_PREVIEW_PRIME_CHANNEL, request) as Promise<void>
-  },
-  discardTabTearOutPrime: () => {
-    return ipcRenderer.invoke(TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL) as Promise<void>
-  },
   consumePendingTabTearOut: () => {
     return (ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>)
       .then((pending) => {
-        pendingTabTearOutCache.markConsumed()
+        if (pending) {
+          pendingTabTearOutCache.markConsumed()
+        }
         return pending
       })
   },
@@ -1686,6 +1721,9 @@ export const browserShell = {
   // #endregion DEBUG
   resolveTabSwitcherFavicon: (url: string) => {
     return ipcRenderer.invoke(TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL, url) as Promise<string | null>
+  },
+  resolveChatApplicationIcon: (request: ChatApplicationIconRequest) => {
+    return ipcRenderer.invoke(CHAT_RESOLVE_APPLICATION_ICON_CHANNEL, request) as Promise<string | null>
   },
   onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => {
     const handler = (_event: IpcRendererEvent, payload: TabSwitcherInputEvent) => {
@@ -1999,11 +2037,34 @@ export const browserShell = {
   showAuthDialog: (request: BrowserShellAuthDialogRequest) => {
     return ipcRenderer.invoke(AUTH_SHOW_DIALOG_CHANNEL, request) as Promise<BrowserShellAuthDialogResponse>
   },
+  dialogPlayground: {
+    show: (request: DialogPlaygroundHostRequest) => ipcRenderer.invoke(DIALOG_PLAYGROUND_SHOW_CHANNEL, request) as Promise<DialogPlaygroundResult>,
+    cancel: (request: { ownerBrowserTabId: number }) => ipcRenderer.invoke(DIALOG_PLAYGROUND_CANCEL_CHANNEL, request) as Promise<boolean>,
+  },
   showJavaScriptDialog: (request: BrowserShellJavaScriptDialogRequest) => {
     return ipcRenderer.invoke(
       JAVASCRIPT_DIALOG_SHOW_CHANNEL,
       request,
     ) as Promise<BrowserShellJavaScriptDialogResponse>
+  },
+  updateJavaScriptDialogBounds: (
+    request: BrowserShellJavaScriptDialogBoundsUpdate,
+  ) => {
+    ipcRenderer.send(JAVASCRIPT_DIALOG_UPDATE_BOUNDS_CHANNEL, request)
+  },
+  onJavaScriptDialogFocusOwner: (
+    callback: (request: BrowserShellJavaScriptDialogFocusOwnerRequest) => void,
+  ) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      request: BrowserShellJavaScriptDialogFocusOwnerRequest,
+    ) => {
+      callback(request)
+    }
+    ipcRenderer.on(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(JAVASCRIPT_DIALOG_FOCUS_OWNER_CHANNEL, handler)
+    }
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
     tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))
@@ -2019,21 +2080,12 @@ export const browserShell = {
       return response
     })
   },
-  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) => {
-    tracePermissionSitePreload('updateChooserDialog invoke', {
-      promptId,
-      ...summarizeChooserRequest(request),
-    })
-    return ipcRenderer.invoke(
-      CHOOSERS_UPDATE_DIALOG_CHANNEL,
-      promptId,
-      request,
-    ) as Promise<boolean>
-  },
   hideChooserDialog: (promptId: string) => {
     tracePermissionSitePreload('hideChooserDialog invoke', { promptId })
     return ipcRenderer.invoke(CHOOSERS_HIDE_DIALOG_CHANNEL, promptId) as Promise<boolean>
   },
+  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) =>
+    ipcRenderer.invoke(CHOOSERS_UPDATE_DIALOG_CHANNEL, promptId, request) as Promise<boolean>,
   showFileDialog: (request: BrowserShellFileDialogRequest) => {
     tracePermissionSitePreload('showFileDialog invoke', summarizeFileDialogRequest(request))
     const pending = ipcRenderer.invoke(FILE_DIALOG_SHOW_CHANNEL, request) as Promise<BrowserShellFileDialogResponse>
@@ -2834,6 +2886,13 @@ export const browserShell = {
   },
 
   passwordSavePrompt: {
+    onOwnerDeparture: (callback: () => void) => {
+      const handler = () => callback()
+      ipcRenderer.on(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      }
+    },
     show: (request: PasswordSavePromptShowRequest) => {
       return ipcRenderer.invoke(
         PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
@@ -2854,6 +2913,20 @@ export const browserShell = {
   },
 
   browserHarnessCursor: browserHarnessCursorApi,
+
+  browserHarnessSyntheticInput: browserHarnessSyntheticInputApi,
+
+  tabIdentity: {
+    liveBrowserTabIds: () => {
+      return ipcRenderer.invoke(LIVE_BROWSER_TAB_IDS_CHANNEL) as Promise<LiveBrowserTabIdsResponse>
+    },
+  },
+
+  durableState: {
+    flush: () => {
+      return ipcRenderer.invoke(DURABLE_STATE_FLUSH_CHANNEL) as Promise<boolean>
+    },
+  },
 
   agentHarness: agentHarnessApi,
 
@@ -2916,6 +2989,9 @@ export const browserShell = {
   readTextFile: (request: BrowserShellReadTextFileRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_READ_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellReadTextFileResponse>
   },
+  writeTextFile: (request: BrowserShellWriteTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_WRITE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellWriteTextFileResponse>
+  },
   listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL, request) as Promise<BrowserShellListWorkspaceFilesResponse>
   },
@@ -2948,6 +3024,15 @@ export const browserShell = {
   },
   chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
     ipcRenderer.send(CHAT_TURN_UNSUBSCRIBE_CHANNEL, request)
+  },
+  chatTurnControlAttach: (request: BrowserShellChatTurnControlAttachRequest) => {
+    return ipcRenderer.invoke(
+      CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+      request,
+    ) as Promise<BrowserShellChatTurnControlAttachResponse>
+  },
+  chatTurnControlDetach: (request: BrowserShellChatTurnControlDetachRequest) => {
+    ipcRenderer.send(CHAT_TURN_CONTROL_DETACH_CHANNEL, request)
   },
   chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL, request) as Promise<BrowserShellChatTurnActiveForConversationResponse>
@@ -3108,6 +3193,26 @@ export const browserShell = {
     },
   } satisfies BrowserShellProjectSettingsApi,
   worktrees: {
+    showFailureDialog: (request: BrowserShellWorktreeFailureDialogRequest) =>
+      ipcRenderer.invoke(WORKTREE_SHOW_FAILURE_CHANNEL, request) as Promise<BrowserShellWorktreeFailureDialogAction>,
+    onDeletionFinished: (callback: (payload: BrowserShellWorktreeDeletionFinishedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeDeletionFinishedPayload) => callback(payload)
+      ipcRenderer.on(WORKTREE_DELETION_FINISHED_EVENT, handler)
+      return () => ipcRenderer.removeListener(WORKTREE_DELETION_FINISHED_EVENT, handler)
+    },
+    onCloseTabs: (callback: (request: WorktreeCloseTabsRequest) => Promise<void>) => {
+      const handler = (_event: IpcRendererEvent, request: WorktreeCloseTabsRequest) => {
+        void Promise.resolve().then(() => callback(request)).then(
+          () => ipcRenderer.send(WORKTREE_CLOSE_TABS_RESULT_CHANNEL, { operationId: request.operationId }),
+          (error: unknown) => ipcRenderer.send(WORKTREE_CLOSE_TABS_RESULT_CHANNEL, {
+            operationId: request.operationId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      }
+      ipcRenderer.on(WORKTREE_CLOSE_TABS_EVENT, handler)
+      return () => ipcRenderer.removeListener(WORKTREE_CLOSE_TABS_EVENT, handler)
+    },
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },
@@ -3116,6 +3221,15 @@ export const browserShell = {
         WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
         request,
       ) as Promise<BrowserShellCreateWorktreeWithDialogResponse>
+    },
+    onCreationPrepared: (callback: (payload: BrowserShellWorktreeCreationPreparedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeCreationPreparedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WORKTREE_CREATION_PREPARED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKTREE_CREATION_PREPARED_EVENT, handler)
+      }
     },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
@@ -3143,6 +3257,15 @@ export const browserShell = {
         WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
         request,
       ) as Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+    },
+    onDeletionAccepted: (callback: (payload: BrowserShellWorktreeDeletionAcceptedPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellWorktreeDeletionAcceptedPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(WORKTREE_DELETION_ACCEPTED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKTREE_DELETION_ACCEPTED_EVENT, handler)
+      }
     },
   },
   recentWorkspaces: {
@@ -3193,8 +3316,15 @@ export const browserShell = {
     },
   },
   terminal: ({
-    start: (request: BrowserShellTerminalStartRequest) => {
-      return ipcRenderer.invoke(TERMINAL_START_CHANNEL, request) as Promise<BrowserShellTerminalStartResponse>
+    start: async (request: BrowserShellTerminalStartRequest) => {
+      const response = await ipcRenderer.invoke(
+        TERMINAL_START_CHANNEL,
+        request,
+      ) as BrowserShellTerminalStartResponse
+      if (response.success) {
+        terminalReplayCursors.set(response.snapshot.id, response.replayCursor)
+      }
+      return response
     },
     write: (request: BrowserShellTerminalWriteRequest) => {
       return ipcRenderer.invoke(TERMINAL_WRITE_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
@@ -3228,8 +3358,10 @@ export const browserShell = {
       ) => {
         callback(payload)
       }
-      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
+      const replayCursor = terminalReplayCursors.get(terminalId)
+      const releaseSubscription = retainTerminalEventSubscription(channel, replayCursor)
+      terminalReplayCursors.delete(terminalId)
       return () => {
         ipcRenderer.removeListener(channel, handler)
         releaseSubscription()
@@ -3243,8 +3375,8 @@ export const browserShell = {
       const handler = (_event: IpcRendererEvent, snapshot: BrowserShellTerminalSnapshot) => {
         callback(snapshot)
       }
-      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
+      const releaseSubscription = retainTerminalEventSubscription(channel)
       return () => {
         ipcRenderer.removeListener(channel, handler)
         releaseSubscription()

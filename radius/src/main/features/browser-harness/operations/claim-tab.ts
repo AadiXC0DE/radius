@@ -19,6 +19,17 @@ import {
   normalizeAgentTabSnapshot,
   observe,
 } from './shared.ts'
+import { statePart } from './browser-harness-utils.ts'
+
+async function claimObservation(
+  webContents: Parameters<typeof observe>[0],
+  context: RadiusAgentHostBrowserHarnessContext | undefined,
+): Promise<Awaited<ReturnType<typeof observe>> | { error: string }> {
+  // Claiming establishes target ownership and identity. A slow page snapshot
+  // must not turn that successful state transition into an RPC timeout, which
+  // also drops the claimed tab's title/favicon metadata from the transcript.
+  return statePart('browser_claim_tab observation', observe(webContents, context))
+}
 
 /**
  * Backing implementation for the `browser_claim_tab` tool. One claim path:
@@ -35,7 +46,16 @@ export async function claimTab(
   const { tabId, browserTabId, targetId, url } = parseBrowserClaimTabInput(input)
   const live = await agentTabsController.claim(context, { tabId, browserTabId, targetId, url })
   if (live.ok && live.tab) {
+    // The renderer resolves ids in its own namespaces and will happily commit
+    // the chat page itself (a renderer tab handle that collides with the chat
+    // tab's native id does exactly that). The chat surface is never a valid
+    // browser target: undo the commit and refuse, as the no-turn path does.
+    if (isChatSurfaceUrl(live.tab.url)) {
+      await agentTabsController.release(context, { tabId: live.tab.tabId }).catch(() => {})
+      throw new Error('browser_claim_tab cannot claim the chat page target. Pick a page tab from browser_tabs (or open one with the Radius CLI) and claim that browserTabId.')
+    }
     const page = await bindClaimedSnapshotToSession(context, live.tab)
+    const target = normalizeBrowserHarnessTab(context, page.wc)
     return {
       ok: true,
       claimed: {
@@ -44,8 +64,14 @@ export async function claimTab(
         targetWebContentsId: page.wc.id,
         agentSelected: true,
       },
-      target: normalizeBrowserHarnessTab(context, page.wc),
-      observation: await observe(page.wc, context),
+      target,
+      ...(page.restoredDocumentPending
+        ? {
+            documentReady: false,
+            note: 'The tab is claimed but its document is still loading (not ready after 10 s — slow origin or deferred restore). Wait with tab.playwright.waitForLoadState() or re-observe before acting; do not treat the current observation as the page.',
+          }
+        : {}),
+      observation: await claimObservation(page.wc, context),
     }
   }
   if (!live.ok) {
@@ -75,9 +101,10 @@ export async function claimTab(
         browserTabId: target.browserTabId,
         title: target.title,
         url: target.url,
+        ...(target.favicon ? { favicon: target.favicon } : {}),
       },
       target,
-      observation: await observe(page.wc, context),
+      observation: await claimObservation(page.wc, context),
     }
   }
   if (!context) {
@@ -122,8 +149,9 @@ export async function claimTab(
       webContentsId: target.webContentsId,
       title: target.title,
       url: target.url,
+      ...(target.favicon ? { favicon: target.favicon } : {}),
     },
     target,
-    observation: await observe(page.wc, claimContext),
+    observation: await claimObservation(page.wc, claimContext),
   }
 }

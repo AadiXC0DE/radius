@@ -13,6 +13,11 @@ import {
   openAgentChatDatabase,
   type AgentChatDatabase,
 } from '../src/main/lib/chat/chat-sqlite.ts'
+import {
+  CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+  parseChatTurnViewportProjection,
+  projectChatTurnForViewport,
+} from '../src/main/lib/chat/chat-turn-viewport-projection.ts'
 
 function event(seq: number, kind: RadiusAgentEventKind, payload: Record<string, unknown> = {}): CanonicalRadiusAgentEvent {
   return {
@@ -41,6 +46,33 @@ async function withJournal(
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('reload rejects projections written by the string-corrupting version 2 cap', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1', conversationId: 'conversation-1', requestId: 'request-1',
+      status: 'running', model: 'openai-codex/gpt-5.5', activeTurnIndex: 0, createdAt: 1,
+    })
+    const events = [event(1, 'turn.started'), event(2, 'turn.completed')]
+    journal.appendEvents(events)
+    journal.completeTurn('turn-1', 'completed')
+    journal.storeViewportProjection('turn-1', 2, JSON.stringify({
+      agentRuns: [{ runId: 'run-1', items: [{ kind: '', key: '' }] }],
+      planProgress: [], renderManifest: { version: 2 }, retainedBytesEstimate: 100,
+    }))
+
+    assert.equal(journal.getStoredViewportProjection(
+      'conversation-1', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
+    ), null)
+    assert.deepEqual(journal.getEventsAfter('turn-1', 0), events, 'the original journal can rebuild the projection')
+
+    const rebuilt = projectChatTurnForViewport(0, journal.getEventsAfter('turn-1', 0))
+    journal.storeViewportProjection('turn-1', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify(rebuilt))
+    const stored = journal.getStoredViewportProjection('conversation-1', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION)
+    assert.ok(stored)
+    assert.deepEqual(parseChatTurnViewportProjection(stored.projectionJson), JSON.parse(JSON.stringify(rebuilt)))
+  })
+})
 
 test('chat turn journal appends, dedupes, and replays after seq', async () => {
   await withJournal((journal) => {
@@ -105,6 +137,61 @@ test('chat turn journal includes cancelled turn duration in terminal end payload
       message: undefined,
       durationMs: 272_000,
     })
+  })
+})
+
+test('chat turn journal stores versioned viewport projections as disposable derived data', async () => {
+  await withJournal((journal, db) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+    journal.appendEvents([event(1, 'turn.started')])
+    journal.completeTurn('turn-1', 'completed', undefined, 2)
+
+    const projectionJson = JSON.stringify({ schema: 'projection-v2' })
+    journal.storeViewportProjection('turn-1', 2, projectionJson)
+
+    assert.equal(
+      journal.getStoredViewportProjection('conversation-1', 0, 1),
+      null,
+    )
+    assert.deepEqual(
+      journal.getStoredViewportProjection('conversation-1', 0, 2),
+      {
+        turn: {
+          id: 'turn-1',
+          conversationId: 'conversation-1',
+          requestId: 'request-1',
+          status: 'completed',
+          model: 'openai-codex/gpt-5.5',
+          activeTurnIndex: 0,
+          createdAt: 1,
+          completedAt: 2,
+          error: undefined,
+          end: { ok: true, reason: 'completed', message: undefined },
+        },
+        schemaVersion: 2,
+        projectionJson,
+      },
+    )
+
+    const eventCount = db.prepare('SELECT COUNT(*) AS count FROM events WHERE turn_id = ?')
+      .get('turn-1') as { count: number }
+    assert.equal(eventCount.count, 1)
+
+    journal.appendEvents([event(2, 'message.completed', { itemId: 'late', text: 'late event' })])
+    journal.flushAll()
+    assert.equal(
+      journal.getStoredViewportProjection('conversation-1', 0, 2),
+      null,
+      'a projection is invalidated when its canonical event tail changes',
+    )
   })
 })
 
@@ -280,10 +367,210 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
         patch,
         displayDiff: '-1 old\n+1 new',
         firstChangedLine: 1,
+        snapshotScope: 'item',
         isBinary: false,
         createdAt: 1,
       },
     ])
+  })
+})
+
+test('chat turn journal replaces cumulative turn snapshots and preserves the latest snapshot after reload', async () => {
+  await withJournal((journal, db) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const firstPatch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1,2 @@',
+      ' old',
+      '+first',
+    ].join('\n')
+    const finalPatch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1,3 @@',
+      ' old',
+      '+first',
+      '+second',
+    ].join('\n')
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 1,
+          linesRemoved: 0,
+          patch: firstPatch,
+        },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-2',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 0,
+          patch: finalPatch,
+        },
+      }),
+    ])
+    journal.completeTurn('turn-1', 'completed')
+
+    const reloaded = openChatTurnJournal({ db })
+    assert.deepEqual(reloaded.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      seq: change.seq,
+      toolId: change.toolId,
+      path: change.path,
+      additions: change.additions,
+      deletions: change.deletions,
+      patch: change.patch,
+      snapshotScope: change.snapshotScope,
+    })), [{
+      seq: 2,
+      toolId: 'exec-2',
+      path: 'src/app.ts',
+      additions: 2,
+      deletions: 0,
+      patch: finalPatch,
+      snapshotScope: 'turn',
+    }])
+  })
+})
+
+test('chat turn journal removes paths omitted from a newer cumulative turn snapshot', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const snapshotPaths = ['src/app.ts', 'src/reverted.ts']
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+        snapshotPaths,
+        file: { path: 'src/app.ts', kind: 'modify', linesAdded: 1, linesRemoved: 0, patch: 'patch-a-1' },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-1',
+        snapshotScope: 'turn',
+        snapshotPaths,
+        file: { path: 'src/reverted.ts', kind: 'modify', linesAdded: 1, linesRemoved: 0, patch: 'patch-b-1' },
+      }),
+      event(3, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-2',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/app.ts'],
+        file: { path: 'src/app.ts', kind: 'modify', linesAdded: 2, linesRemoved: 0, patch: 'patch-a-2' },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      path: change.path,
+      additions: change.additions,
+      snapshotScope: change.snapshotScope,
+    })), [{ path: 'src/app.ts', additions: 2, snapshotScope: 'turn' }])
+
+    journal.appendEvents([
+      event(4, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'exec-3',
+        snapshotScope: 'turn',
+        snapshotPaths: [],
+        snapshotComplete: true,
+        snapshotCleared: true,
+      }),
+    ])
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [])
+  })
+})
+
+test('chat turn journal complete final snapshot replaces item records and can represent a reverted turn', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai/gpt-5.6-sol',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'write-1',
+        snapshotScope: 'item',
+        snapshotPaths: ['src/transient.ts'],
+        file: {
+          path: 'src/transient.ts',
+          kind: 'modify',
+          linesAdded: 1,
+          linesRemoved: 0,
+          patch: 'transient-patch',
+        },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'turn-worktree:turn-1',
+        snapshotScope: 'turn',
+        snapshotPaths: ['src/final.ts'],
+        snapshotComplete: true,
+        file: {
+          path: 'src/final.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 1,
+          patch: 'final-patch',
+        },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      path: change.path,
+      snapshotScope: change.snapshotScope,
+    })), [{ path: 'src/final.ts', snapshotScope: 'turn' }])
+
+    journal.appendEvents([
+      event(3, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'turn-worktree:turn-1',
+        snapshotScope: 'turn',
+        snapshotPaths: [],
+        snapshotComplete: true,
+        snapshotCleared: true,
+      }),
+    ])
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [])
   })
 })
 
@@ -327,6 +614,101 @@ test('chat turn journal normalizes absolute canonical paths and patch headers to
     assert.match(String(change.patch), /^diff --git a\/test\.md b\/test\.md/m)
     assert.match(String(change.patch), /^--- a\/test\.md$/m)
     assert.doesNotMatch(String(change.patch), /tmp\/work\/test\.md/)
+  })
+})
+
+test('chat turn journal rejects absolute canonical paths outside the declared project', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/Users/test/.agents/skills/ATTEMPTS.md',
+          kind: 'modify',
+          linesAdded: 3,
+          linesRemoved: 1,
+          patch: '@@ -1 +1,3 @@',
+        },
+      }),
+      event(2, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: '/tmp/work/src/inside.ts',
+          kind: 'modify',
+          linesAdded: 2,
+          linesRemoved: 0,
+          patch: '@@ -0,0 +1,2 @@',
+        },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => change.path), [
+      'src/inside.ts',
+    ])
+  })
+})
+
+test('chat turn journal rejects completed-tool file patches outside the declared project', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        toolName: 'CodexApplyPatch',
+        label: 'Applying patch',
+        args: {},
+        result: {
+          success: {
+            path: '2 files',
+            files: [
+              {
+                path: '/Users/test/.agents/skills/ATTEMPTS.md',
+                kind: 'modify',
+                patch: '@@ -1 +1,3 @@\n-old\n+new\n+lines',
+                linesAdded: 2,
+                linesRemoved: 1,
+              },
+              {
+                path: '/tmp/work/src/inside.ts',
+                kind: 'modify',
+                patch: '@@ -1 +1 @@\n-old\n+new',
+                linesAdded: 1,
+                linesRemoved: 1,
+              },
+            ],
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work').map((change) => ({
+      path: change.path,
+      additions: change.additions,
+      deletions: change.deletions,
+    })), [{ path: 'src/inside.ts', additions: 1, deletions: 1 }])
   })
 })
 
@@ -565,10 +947,10 @@ test('chat turn journal synthesizes a patch for Claude-style edits carrying only
         toolName: 'Edit',
         label: 'Edited file',
         kind: 'edit',
-        args: { file_path: '/repo/src/app.ts', old_string: 'old line', new_string: 'new line' },
+        args: { file_path: '/tmp/work/src/app.ts', old_string: 'old line', new_string: 'new line' },
         result: {
           success: {
-            path: '/repo/src/app.ts',
+            path: '/tmp/work/src/app.ts',
             beforeFullFileContent: 'old line',
             afterFullFileContent: 'new line',
             linesAdded: 1,
@@ -582,13 +964,13 @@ test('chat turn journal synthesizes a patch for Claude-style edits carrying only
 
     const [record] = journal.getFileChangesForTurn('turn-1', '/tmp/work')
     assert.ok(record)
-    assert.equal(record.path, 'repo/src/app.ts')
+    assert.equal(record.path, 'src/app.ts')
     assert.equal(record.status, 'modified')
     assert.equal(record.firstChangedLine, 42)
     assert.equal(record.patch, [
-      'diff --git a/repo/src/app.ts b/repo/src/app.ts',
-      '--- a/repo/src/app.ts',
-      '+++ b/repo/src/app.ts',
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
       '@@ -42,1 +42,1 @@',
       '-old line',
       '+new line',
@@ -763,5 +1145,247 @@ test('chat turn journal bounds hydration to the most-recent turns', async () => 
     assert.deepEqual(recent.map((turn) => turn.id), ['turn-3', 'turn-4'])
     const all = journal.getConversationTurns('conversation-1')
     assert.equal(all.length, 5)
+  })
+})
+
+test('chat turn journal enforces event and byte budgets before selecting payload JSON', async () => {
+  await withJournal((journal, db) => {
+    journal.createTurn({
+      id: 'turn-budget',
+      conversationId: 'conversation-budget',
+      requestId: 'request-budget',
+      status: 'completed',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+    const budgetEvent = (seq: number) => ({
+      ...event(seq, 'message.completed', { itemId: `assistant-${seq}`, text: `message-${seq}` }),
+      eventId: `turn-budget:${seq}`,
+      conversationId: 'conversation-budget',
+      turnId: 'turn-budget',
+      runId: 'run-budget',
+    })
+    journal.appendEvents([budgetEvent(1), budgetEvent(3)])
+    journal.flushAll()
+
+    // Invalid JSON proves the oversized turn cannot have been fetched/parsing
+    // attempted: whole-turn admission rejects it from metadata alone.
+    db.prepare(`
+      INSERT INTO events (turn_id, seq, event_id, kind, created_at, payload_json)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run('turn-budget', 2, 'turn-budget:2', 'tool.output.delta', 2, `{${'x'.repeat(20_000)}`)
+
+    const page = journal.getConversationTurnsPage('conversation-budget', {
+      recentTurnLimit: 5,
+      maxEventCount: 10,
+      maxPayloadBytes: 5_000,
+    })
+    assert.deepEqual(page.turns, [])
+    assert.equal(page.hydratedEventCount, 0)
+    assert.ok(page.hydratedPayloadBytes <= 5_000)
+    assert.equal(page.omittedEventCount, 3)
+  })
+})
+
+test('chat turn journal never returns a partial turn at an aggregate page boundary', async () => {
+  await withJournal((journal) => {
+    for (let index = 0; index < 2; index += 1) {
+      journal.createTurn({
+        id: `whole-turn-${index}`,
+        conversationId: 'conversation-whole-turns',
+        requestId: `whole-request-${index}`,
+        status: 'completed',
+        model: 'openai-codex/gpt-5.5',
+        activeTurnIndex: index,
+        createdAt: index + 1,
+      })
+      journal.appendEvents([1, 2].map((seq) => ({
+        ...event(seq, seq === 1 ? 'turn.started' : 'message.completed', {
+          ...(seq === 2 ? { itemId: `assistant-${index}`, text: `answer-${index}` } : {}),
+        }),
+        eventId: `whole-turn-${index}:${seq}`,
+        conversationId: 'conversation-whole-turns',
+        turnId: `whole-turn-${index}`,
+        runId: `whole-run-${index}`,
+      })))
+    }
+
+    const newestOnly = journal.getConversationTurnsPage('conversation-whole-turns', {
+      recentTurnLimit: 2,
+      maxEventCount: 3,
+      maxPayloadBytes: 100_000,
+    })
+
+    assert.deepEqual(newestOnly.turns.map((turn) => turn.activeTurnIndex), [1])
+    assert.deepEqual(newestOnly.turns[0].events.map((entry) => entry.seq), [1, 2])
+    assert.equal(newestOnly.hasEarlierTurns, true)
+    assert.equal(newestOnly.oldestHydratedTurnIndex, 1)
+  })
+})
+
+test('chat turn journal pages older turns under an aggregate event budget', async () => {
+  await withJournal((journal) => {
+    for (let index = 0; index < 5; index += 1) {
+      journal.createTurn({
+        id: `paged-turn-${index}`,
+        conversationId: 'conversation-paged',
+        requestId: `paged-request-${index}`,
+        status: 'completed',
+        model: 'openai-codex/gpt-5.5',
+        activeTurnIndex: index,
+        createdAt: index + 1,
+      })
+      journal.appendEvents([{
+        ...event(1, 'turn.started'),
+        eventId: `paged-turn-${index}:1`,
+        conversationId: 'conversation-paged',
+        turnId: `paged-turn-${index}`,
+        runId: `paged-run-${index}`,
+      }])
+    }
+
+    const recent = journal.getConversationTurnsPage('conversation-paged', {
+      recentTurnLimit: 5,
+      maxEventCount: 2,
+      maxPayloadBytes: 100_000,
+    })
+    assert.deepEqual(recent.turns.map((turn) => turn.activeTurnIndex), [3, 4])
+    assert.equal(recent.hasEarlierTurns, true)
+    assert.equal(recent.oldestHydratedTurnIndex, 3)
+
+    const earlier = journal.getConversationTurnsPage('conversation-paged', {
+      beforeTurnIndex: recent.oldestHydratedTurnIndex,
+      recentTurnLimit: 5,
+      maxEventCount: 2,
+      maxPayloadBytes: 100_000,
+    })
+    assert.deepEqual(earlier.turns.map((turn) => turn.activeTurnIndex), [1, 2])
+    assert.equal(earlier.hasEarlierTurns, true)
+    assert.equal(earlier.oldestHydratedTurnIndex, 1)
+  })
+})
+
+test('chat turn journal selects one exact transcript turn for viewport projection', async () => {
+  await withJournal((journal) => {
+    for (let index = 0; index < 3; index += 1) {
+      journal.createTurn({
+        id: `viewport-turn-${index}`,
+        conversationId: 'conversation-viewport',
+        requestId: `viewport-request-${index}`,
+        status: 'completed',
+        model: 'openai-codex/gpt-5.5',
+        activeTurnIndex: index,
+        createdAt: index + 1,
+      })
+      journal.appendEvents([{
+        ...event(1, 'turn.started'),
+        eventId: `viewport-turn-${index}:1`,
+        conversationId: 'conversation-viewport',
+        turnId: `viewport-turn-${index}`,
+        runId: `viewport-run-${index}`,
+      }])
+    }
+
+    const page = journal.getConversationTurnsPage('conversation-viewport', {
+      turnIndex: 1,
+      recentTurnLimit: 1,
+      maxEventCount: 10,
+      maxPayloadBytes: 100_000,
+    })
+
+    assert.deepEqual(page.turns.map((turn) => turn.activeTurnIndex), [1])
+    assert.equal(page.hasEarlierTurns, false)
+    assert.equal(page.oldestHydratedTurnIndex, 1)
+    assert.equal(page.totalTurns, 3)
+  })
+})
+
+test('chat turn journal visits an admitted viewport turn one event at a time', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'streamed-viewport-turn',
+      conversationId: 'conversation-streamed-viewport',
+      requestId: 'streamed-viewport-request',
+      status: 'completed',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 4,
+      createdAt: 1,
+    })
+    journal.appendEvents([
+      {
+        ...event(1, 'turn.started'),
+        eventId: 'streamed-viewport-turn:1',
+        conversationId: 'conversation-streamed-viewport',
+        turnId: 'streamed-viewport-turn',
+      },
+      {
+        ...event(2, 'message.completed', { text: 'project me' }),
+        eventId: 'streamed-viewport-turn:2',
+        conversationId: 'conversation-streamed-viewport',
+        turnId: 'streamed-viewport-turn',
+      },
+    ])
+
+    const visited: number[] = []
+    const result = journal.visitConversationTurnEvents(
+      'conversation-streamed-viewport',
+      4,
+      { maxEventCount: 10, maxPayloadBytes: 100_000 },
+      (current) => visited.push(current.seq),
+    )
+
+    assert.deepEqual(visited, [1, 2])
+    assert.equal(result?.admitted, true)
+    assert.equal(result?.parseFailed, false)
+    assert.equal(result?.eventCount, 2)
+    assert.equal(result?.turn.activeTurnIndex, 4)
+
+    const rejectedVisited: number[] = []
+    const rejected = journal.visitConversationTurnEvents(
+      'conversation-streamed-viewport',
+      4,
+      { maxEventCount: 1, maxPayloadBytes: 100_000 },
+      (current) => rejectedVisited.push(current.seq),
+    )
+    assert.equal(rejected?.admitted, false)
+    assert.deepEqual(rejectedVisited, [])
+  })
+})
+
+test('chat turn journal yields while visiting a large viewport turn', async () => {
+  await withJournal(async (journal) => {
+    journal.createTurn({
+      id: 'cooperative-viewport-turn',
+      conversationId: 'conversation-cooperative-viewport',
+      requestId: 'cooperative-viewport-request',
+      status: 'completed',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 5,
+      createdAt: 1,
+    })
+    journal.appendEvents(Array.from({ length: 130 }, (_, index) => ({
+      ...event(index + 1, index === 0 ? 'turn.started' : 'message.delta', { text: `event-${index}` }),
+      eventId: `cooperative-viewport-turn:${index + 1}`,
+      conversationId: 'conversation-cooperative-viewport',
+      turnId: 'cooperative-viewport-turn',
+    })))
+
+    let yielded = false
+    setImmediate(() => { yielded = true })
+    const visited: number[] = []
+    const result = await journal.visitConversationTurnEventsAsync(
+      'conversation-cooperative-viewport',
+      5,
+      { maxEventCount: 200, maxPayloadBytes: 1_000_000 },
+      (current) => visited.push(current.seq),
+    )
+
+    assert.equal(yielded, true)
+    assert.equal(result?.admitted, true)
+    assert.equal(result?.parseFailed, false)
+    assert.equal(visited.length, 130)
+    assert.deepEqual(visited.slice(0, 3), [1, 2, 3])
+    assert.deepEqual(visited.slice(-3), [128, 129, 130])
   })
 })

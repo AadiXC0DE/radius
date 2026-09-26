@@ -112,7 +112,7 @@ export function nativeIdFromTabGroupId(groupId: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null
 }
 
-function projectChatGroupId(projectId: string): string {
+export function projectChatGroupId(projectId: string): string {
   return `project-chat:${projectId}`
 }
 
@@ -504,6 +504,8 @@ export function buildTabGroupsFromNativeSnapshots(
 
 export type NativeTabSessionStateSnapshot = {
   id: number
+  /** The fork's browser tab id for this state; the same number as `id` on the unified fork. */
+  browserTabId?: number
   url?: string
   title?: string
   favicons?: readonly unknown[]
@@ -735,6 +737,9 @@ export function projectNativeTabSessionSnapshot(
     )
     return {
       tabId: state.id,
+      ...(Number.isSafeInteger(state.browserTabId) && (state.browserTabId as number) > 0
+        ? { browserTabId: state.browserTabId as number }
+        : {}),
       url: state.url as string,
       ...(state.title ? { title: state.title } : {}),
       ...(favicons?.length ? { favicons } : {}),
@@ -853,7 +858,7 @@ export function addTabToGroup(
 
 export function nativeTabGroupTitleProperties(
   group: TabGroup,
-  groups: readonly TabGroup[] = [group],
+  groups: readonly TabGroup[],
 ): { metadata: unknown; title: string } {
   return {
     metadata: nativeMetadataForGroup(group, groups),
@@ -2271,6 +2276,7 @@ function persistedLayoutFromTabSlots(
 export function serializeTabGroupsSnapshot(
   tabs: readonly {
     tabId: number
+    browserTabId?: number
     url: string
     title?: string
     favicons?: readonly string[]
@@ -2325,6 +2331,9 @@ export function serializeTabGroupsSnapshot(
       const metadata = cloneJsonValue(tab.metadata)
       return {
         id: `tab-${index}`,
+        ...(typeof tab.browserTabId === 'number' && Number.isSafeInteger(tab.browserTabId) && tab.browserTabId > 0
+          ? { browserTabId: tab.browserTabId }
+          : {}),
         url: tab.url,
         ...(tab.title ? { title: tab.title } : {}),
         ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
@@ -2356,7 +2365,7 @@ export function serializeTabGroupsSnapshot(
         const persistedGroup = group.tabIds.length > 0
           ? group
           : normalizeEmptyProjectFolderTabGroup(group)
-        const metadata = cloneJsonValue(nativeMetadataForGroup(persistedGroup))
+        const metadata = cloneJsonValue(nativeMetadataForGroup(persistedGroup, groupsForSnapshot))
         return {
           id: persistedGroup.id,
           ...(persistedGroup.savedGroupId ? { savedGroupId: persistedGroup.savedGroupId } : {}),

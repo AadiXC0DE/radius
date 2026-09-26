@@ -2,6 +2,7 @@ import type { Rectangle } from 'electron'
 
 import { resolveInternalPageAlias } from '../../../../shared/internal-pages/urls.ts'
 
+import { normalizeKeyName } from './key-names.ts'
 import {
   BROWSER_NAVIGATE_TIMEOUT_MS,
   BROWSER_PAGE_QUERY_TIMEOUT_MS,
@@ -120,21 +121,23 @@ export type BrowserHarnessFindElementsInput = {
   timeoutMs: number
 }
 
-export function parseBrowserRunInput(input: unknown): { code: string; timeoutMs: number; groupTitle?: string } {
+export function parseBrowserRunInput(input: unknown): { code: string; timeoutMs: number; title?: string; groupTitle?: string } {
   if (!input || typeof input !== 'object') {
     throw new Error('browser_run expects an object input with a code string.')
   }
-  const candidate = input as { code?: unknown; timeoutMs?: unknown; groupTitle?: unknown }
+  const candidate = input as { code?: unknown; timeoutMs?: unknown; title?: unknown; groupTitle?: unknown }
   if (typeof candidate.code !== 'string' || candidate.code.trim().length === 0) {
     throw new Error('browser_run expects a non-empty code string.')
   }
   const timeoutMs = typeof candidate.timeoutMs === 'number' && Number.isFinite(candidate.timeoutMs)
     ? Math.max(1_000, Math.min(candidate.timeoutMs, BROWSER_RUN_TIMEOUT_MS))
     : BROWSER_RUN_TIMEOUT_MS
+  const title = parseOptionalAgentGroupTitle(candidate.title)
   const groupTitle = parseOptionalAgentGroupTitle(candidate.groupTitle)
   return {
     code: candidate.code,
     timeoutMs,
+    ...(title ? { title } : {}),
     ...(groupTitle ? { groupTitle } : {}),
   }
 }
@@ -443,26 +446,9 @@ function normalizeBrowserKey(value: unknown): string {
     throw new Error('browser_keypress expects a non-empty key string.')
   }
   const raw = value.trim()
-  const special: Record<string, string> = {
-    enter: 'Enter',
-    tab: 'Tab',
-    escape: 'Escape',
-    esc: 'Escape',
-    backspace: 'Backspace',
-    delete: 'Delete',
-    arrowup: 'ArrowUp',
-    arrowdown: 'ArrowDown',
-    arrowleft: 'ArrowLeft',
-    arrowright: 'ArrowRight',
-    home: 'Home',
-    end: 'End',
-    pageup: 'PageUp',
-    pagedown: 'PageDown',
-  }
-  const mapped = special[raw.toLowerCase()]
+  const mapped = normalizeKeyName(raw)
   if (mapped) return mapped
-  if (raw.length === 1 && raw >= ' ' && raw <= '~') return raw
-  throw new Error(`browser_keypress does not support key ${raw}. Use special keys or one printable shortcut key.`)
+  throw new Error(`browser_keypress does not support key ${raw}. Use special keys (Enter, Tab, Escape, Backspace, Delete, arrows, Home/End, PageUp/PageDown), Playwright key names (Space, Period, Comma, Digit1, KeyA, ...), or one printable character.`)
 }
 
 export function parseBrowserKeypressInput(input: unknown): BrowserHarnessKeypressInput {

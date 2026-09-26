@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const browserSplitCellSource = readFileSync(
   new URL('../../src/renderer/features/shell/components/browser-split-cell.tsx', import.meta.url),
@@ -13,6 +14,10 @@ const contentViewportSource = readFileSync(
 )
 const contentViewHostServiceSource = readFileSync(
   new URL('../../src/renderer/features/contentview/runtime/renderer-contentview-host-service.ts', import.meta.url),
+  'utf8',
+)
+const browserCellContentSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-cell-content.tsx', import.meta.url),
   'utf8',
 )
 const rendererGlobalTypesSource = readFileSync(
@@ -48,6 +53,15 @@ test('split cell contentview focus capture does not steal guest focus routing', 
   assert.match(browserSplitCellSource, /getContentViewEventTarget\(event\.target\)/)
   assert.match(browserSplitCellSource, /if \(contentViewTarget\) return/)
   assert.match(browserSplitCellSource, /focusLatestCell\('focus-capture'\)/)
+})
+
+test('native guest focus is observed without issuing another guest focus command', () => {
+  assert.match(
+    browserSplitCellSource,
+    /focusLatestCell\('guest-focus-request', \{ nativeGuestAlreadyFocused: true \}\)/,
+  )
+  assert.match(browserCellContentSource, /onGuestFocus=\{requestFocus\}/)
+  assert.doesNotMatch(browserCellContentSource, /webContents\.addEventListener\('focus'/)
 })
 
 test('Radius browser contentviews opt into native first-mouse forwarding', () => {

@@ -230,8 +230,14 @@ function BrowserSplitCellImplementation({
   const closeCellRef = React.useRef(closeCell)
   closeCellRef.current = closeCell
 
-  const focusLatestCell = React.useCallback((source: string) => {
-    if (latestActiveCellIdRef.current === latestLeafIdRef.current) {
+  const focusLatestCell = React.useCallback((
+    source: string,
+    options: { nativeGuestAlreadyFocused?: boolean } = {},
+  ) => {
+    if (
+      latestActiveCellIdRef.current === latestLeafIdRef.current &&
+      latestActiveTabIdRef.current === latestLeafTabIdRef.current
+    ) {
       recordBenchmarkEvent('[CV][H1][H3] browserSplitCell.focusCell.skipAlreadyFocused', {
         activeCellId: latestActiveCellIdRef.current,
         activeTabId: latestActiveTabIdRef.current,
@@ -259,7 +265,9 @@ function BrowserSplitCellImplementation({
       cellId: latestLeafIdRef.current,
       source,
     })
-    focusCellRef.current(latestLeafIdRef.current)
+    focusCellRef.current(latestLeafIdRef.current, {
+      origin: options.nativeGuestAlreadyFocused ? 'native-guest-focus' : 'host-intent',
+    })
   }, [])
 
   const handlePointerDownCapture = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -333,7 +341,7 @@ function BrowserSplitCellImplementation({
   const requestFocus = React.useCallback(() => {
     const targetTabId = latestLeafTabIdRef.current
     if (targetTabId !== null) recordBrowserGuestFocus(targetTabId)
-    focusLatestCell('guest-focus-request')
+    focusLatestCell('guest-focus-request', { nativeGuestAlreadyFocused: true })
   }, [focusLatestCell])
 
   const closeSplit = React.useCallback(() => {

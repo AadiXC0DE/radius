@@ -106,6 +106,18 @@ function normalizeAndDedupeTurnFileChanges(records: ChatTurnFileChangeRecord[]):
   return normalizedRecords
 }
 
+function selectAuthoritativeTurnFileChanges(records: ChatTurnFileChangeRecord[]): ChatTurnFileChangeRecord[] {
+  const turnSnapshotRecords = records.filter((record) => record.snapshotScope === 'turn')
+  if (turnSnapshotRecords.length === 0) return records
+
+  const latestByPath = new Map<string, ChatTurnFileChangeRecord>()
+  for (const record of turnSnapshotRecords) {
+    const existing = latestByPath.get(record.path)
+    if (!existing || record.seq >= existing.seq) latestByPath.set(record.path, record)
+  }
+  return Array.from(latestByPath.values()).sort((left, right) => left.seq - right.seq)
+}
+
 function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[]): AggregatedTurnFileChange[] {
   const byPath = new Map<string, ChatTurnFileChangeRecord[]>()
   for (const record of records) {
@@ -200,14 +212,21 @@ function loadAggregatedTurnFiles(
   dataSource: TurnDiffDataSource,
 ): AggregatedTurnFileChange[] {
   const scopedRecords = dataSource.getFileChangesForTurn(turnId, projectPath)
-  const normalizedRecords = normalizeAndDedupeTurnFileChanges(scopedRecords)
+  // A turn-scoped snapshot is the provider's cumulative before/after view of
+  // the whole turn. Item snapshots and legacy tool deltas remain useful as a
+  // fallback, but must not be summed alongside an authoritative turn snapshot.
+  const effectiveRecords = selectAuthoritativeTurnFileChanges(scopedRecords)
+  const normalizedRecords = normalizeAndDedupeTurnFileChanges(effectiveRecords)
   const aggregated = aggregateNormalizedTurnFileChanges(normalizedRecords)
   logTurnDiffDebug('load-turn-files', {
     projectPath,
     turnId,
     scopedRecordCount: scopedRecords.length,
+    effectiveRecordCount: effectiveRecords.length,
+    hasTurnSnapshot: effectiveRecords !== scopedRecords,
     normalizedRecordCount: normalizedRecords.length,
-    dedupedRecordCount: scopedRecords.length - normalizedRecords.length,
+    supersededRecordCount: scopedRecords.length - effectiveRecords.length,
+    dedupedRecordCount: effectiveRecords.length - normalizedRecords.length,
     fileCount: aggregated.length,
     paths: aggregated.map((file) => file.path).slice(0, 25),
     filesWithPatch: aggregated.filter((file) => Boolean(file.patch)).length,

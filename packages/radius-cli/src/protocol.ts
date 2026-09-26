@@ -127,6 +127,7 @@ export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
   'tabs.navigate': 1,
   'tabs.open': 1,
   'tabs.openAdjacent': 1,
+  'tabs.openProjectChat': 1,
   'tabs.separate': 1,
   'tabs.split': 1,
   'tabs.wait': 1,

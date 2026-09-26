@@ -812,6 +812,42 @@ test('persistent group placement records stable order inside each sidebar sectio
   ])
 })
 
+test('session serialization preserves distinct project-group section order', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-a', name: 'Project A', tabIds: [1], collapsed: false, createdAt: 1,
+      pinned: true, kind: 'project-chat', projectId: 'project-a',
+    },
+    {
+      id: 'project-empty', name: 'Empty Project', tabIds: [], collapsed: false, createdAt: 2,
+      pinned: true, kind: 'project-chat', projectId: 'project-empty', emptyGroupOrderIndex: 1,
+    },
+    {
+      id: 'project-b', name: 'Project B', tabIds: [2], collapsed: false, createdAt: 3,
+      pinned: true, kind: 'project-chat', projectId: 'project-b',
+    },
+  ]
+
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 1, url: 'https://a.test' },
+      { tabId: 2, url: 'https://b.test' },
+    ],
+    groups,
+    1,
+  )
+
+  assert.deepEqual(
+    snapshot.groups.map((group) =>
+      nativePersistentTabGroupPlacementFromMetadata(group.metadata)),
+    [
+      { sectionRank: 0, sectionOrder: 0 },
+      { sectionRank: 0, sectionOrder: 1 },
+      { sectionRank: 0, sectionOrder: 2 },
+    ],
+  )
+})
+
 test('native snapshot reconciliation keeps renderer-pinned group collapse state stable', () => {
   const groups: TabGroup[] = [
     {
@@ -4111,4 +4147,60 @@ test('snapshot serialization excludes agent-owned tabs and the agent group', () 
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
     { id: 'user-group', name: 'Research', tabIds: [102], collapsed: false, createdAt: 1 },
   ])
+})
+
+test('session snapshots persist each tab\'s browser tab id so restore can hand it back', () => {
+  const serialized = serializeTabGroupsSnapshot(
+    [
+      { tabId: 1289607531, browserTabId: 1289607531, url: 'https://one.test' },
+      { tabId: 1289607532, browserTabId: 1289607532, url: 'https://two.test' },
+      // A tab whose id the fork has not reported is persisted without one
+      // rather than with a made-up number.
+      { tabId: 7, browserTabId: -1, url: 'https://three.test' },
+    ] as unknown as Parameters<typeof serializeTabGroupsSnapshot>[0],
+    [],
+    1289607531,
+  )
+  assert.deepEqual(
+    serialized.tabs.map((tab) => [tab.id, tab.browserTabId]),
+    [['tab-0', 1289607531], ['tab-1', 1289607532], ['tab-2', undefined]],
+  )
+
+  // The native-snapshot projection carries the fork's browserTabId per state
+  // into the serializer's input.
+  const projected = projectNativeTabSessionSnapshot(
+    {
+      ids: [1289607531, 1289607532],
+      states: [
+        { id: 1289607531, browserTabId: 1289607531, url: 'https://one.test', highlighted: true, groupId: -1 },
+        { id: 1289607532, browserTabId: 1289607532, url: 'https://two.test', highlighted: false, groupId: -1 },
+      ],
+      groups: [],
+      layout: null,
+      validation: { valid: true, issues: [] },
+    } as unknown as Parameters<typeof projectNativeTabSessionSnapshot>[0],
+    [],
+    [],
+  )
+  assert.equal(projected.ok, true)
+  if (projected.ok) {
+    assert.deepEqual(projected.value.tabs.map((tab) => tab.browserTabId), [1289607531, 1289607532])
+  }
+
+  // The normalizer keeps the id on the way back in and drops junk.
+  const normalized = normalizeBrowserShellTabSessionSnapshot({
+    version: 3,
+    tabs: [
+      { id: 'tab-0', browserTabId: 1289607531, url: 'https://one.test' },
+      { id: 'tab-1', browserTabId: '42', url: 'https://two.test' },
+      { id: 'tab-2', browserTabId: 0, url: 'https://three.test' },
+    ],
+    groups: [],
+    activeTabId: 'tab-0',
+  })
+  assert.ok(normalized)
+  assert.deepEqual(
+    normalized.tabs.map((tab) => tab.browserTabId),
+    [1289607531, undefined, undefined],
+  )
 })

@@ -5069,7 +5069,7 @@ test('native per-pane PWA install is an AppKit control backed by Chromium instal
     existsSync(resolve(repoRoot, 'src/renderer/features/pwa/use-pwa-install-affordance.ts')),
     false,
   )
-  assert.match(main, /BROWSER_SHELL_AUTO_CONFIRM_PWA_INSTALL/)
+  assert.match(source('src/main/features/pwa/pwa-dialogs.ts'), /BROWSER_SHELL_AUTO_CONFIRM_PWA_INSTALL/)
   assert.match(
     main,
     /openPwaAppWindow\(request, BrowserWindow\.fromWebContents\(event\.sender\)\)/,

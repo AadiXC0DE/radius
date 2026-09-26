@@ -100,6 +100,7 @@ function logChatTitleDebug(stage: string, detail: Record<string, unknown> = {}):
   }))
 }
 
+
 function getActiveBrowserViewId(state: BrowserShellChatHostState): string | null {
   if (state.activeBrowserViewContext) return state.activeBrowserViewContext.id
   return state.activeBrowserTabId === null ? null : fallbackBrowserViewContextForTab(state.activeBrowserTabId).id

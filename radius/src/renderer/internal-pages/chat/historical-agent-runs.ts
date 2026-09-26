@@ -1,0 +1,331 @@
+import type { AgentRunEntry, ChatTurnRenderManifest } from '@inspector/chat-core'
+import type { ChatTurnLayoutPlan } from '../../../../../packages/chat-ui/src/shells/chatTurnDeterministicLayout.ts'
+import type { ChatMessage } from '@inspector/contracts'
+import * as chatTurnRenderManifestModule from '../../../../../packages/chat-core/src/agent/chat-turn-render-manifest.ts'
+
+function resolveModuleNamespace<T extends object>(module: T): T {
+  const moduleExports = Reflect.get(module, 'module.exports')
+  if (moduleExports && typeof moduleExports === 'object') return moduleExports as T
+  const defaultExport = Reflect.get(module, 'default')
+  if (defaultExport && typeof defaultExport === 'object') return defaultExport as T
+  return module
+}
+
+const { buildChatTextRenderManifest, buildChatTurnRenderManifestFromSource, isChatTurnRestorationSource } = resolveModuleNamespace(chatTurnRenderManifestModule)
+
+function getFinalAssistantMessageText(message: Pick<ChatMessage, 'parts'>): string {
+  for (let index = message.parts.length - 1; index >= 0; index -= 1) {
+    const part = message.parts[index]
+    if (part?.type !== 'text' || typeof part.text !== 'string') continue
+    const text = part.text.trim()
+    if (text) return text
+  }
+  return ''
+}
+
+/**
+ * Project the durable, lightweight assistant messages into transcript runs.
+ *
+ * This is the correctness floor for historical rendering: raw event hydration
+ * is intentionally byte-bounded and may omit an event-heavy turn, while the
+ * persisted message transcript still owns that turn's finalized response.
+ */
+export function buildHistoricalMessageAgentRuns(
+  messages: readonly ChatMessage[],
+  isStreaming: boolean,
+): AgentRunEntry[] {
+  let nextTurnIndex = 0
+  let currentTurnIndex = -1
+  const runs: AgentRunEntry[] = []
+  const runIndexByTurnIndex = new Map<number, number>()
+  const turnIdByTurnIndex = new Map<number, string>()
+  messages.forEach((message, messageIndex) => {
+    if (message.role === 'user') {
+      if (message.metadata?.delivery === 'steer') {
+        const turnId = typeof message.metadata.turnId === 'string'
+          ? message.metadata.turnId
+          : undefined
+        if (turnId && currentTurnIndex >= 0) {
+          turnIdByTurnIndex.set(currentTurnIndex, turnId)
+          const existingRunIndex = runIndexByTurnIndex.get(currentTurnIndex)
+          const existingRun = existingRunIndex === undefined ? undefined : runs[existingRunIndex]
+          if (existingRunIndex !== undefined && existingRun && existingRun.turnId !== turnId) {
+            runs[existingRunIndex] = { ...existingRun, turnId }
+          }
+        }
+        return
+      }
+      currentTurnIndex = nextTurnIndex
+      nextTurnIndex += 1
+      return
+    }
+    if (message.role !== 'assistant') return
+    // One persisted assistant message can contain many discrete text events:
+    // progress updates that belong inside Worked, followed by the final reply.
+    // The rich event projection exposes only the last text event at top level,
+    // so the lightweight historical row must do the same. Concatenating every
+    // part makes the pre-projection skeleton reserve the entire expanded run
+    // and then collapse by thousands of pixels when rich hydration arrives.
+    const text = getFinalAssistantMessageText(message)
+    if (!text) return
+
+    const runId = typeof message.metadata?.runId === 'string'
+      ? message.metadata.runId
+      : `message-run-${message.id}`
+    const segmentId = typeof message.metadata?.callId === 'string'
+      ? message.metadata.callId
+      : `message-segment-${message.id}`
+    const turnIndex = Math.max(0, currentTurnIndex)
+    const run: AgentRunEntry = {
+      key: `message-run-${message.id}`,
+      runId,
+      turnIndex,
+      ...(turnIdByTurnIndex.has(turnIndex) ? { turnId: turnIdByTurnIndex.get(turnIndex) } : {}),
+      items: [
+        {
+          kind: 'assistant',
+          key: `message-assistant-${message.id}`,
+          runId,
+          segmentId,
+          text,
+          isFinal: !isStreaming || messageIndex < messages.length - 1,
+        },
+      ],
+    }
+    const existingRunIndex = runIndexByTurnIndex.get(turnIndex)
+    if (existingRunIndex === undefined) {
+      runIndexByTurnIndex.set(turnIndex, runs.length)
+      runs.push(run)
+    } else {
+      // A durable turn can contain interim assistant messages before its final
+      // reply. The rich event projection renders those inside the collapsed
+      // Worked disclosure; concatenating every durable message in the fallback
+      // creates a wall of text and a radically different row height. Keep only
+      // the latest durable reply so flat and rich rows share the same visible
+      // final-response semantics.
+      runs[existingRunIndex] = run
+    }
+  })
+  return runs
+}
+
+function steeringMessageCountsByTurnIndex(
+  messages: readonly ChatMessage[],
+  historicalRuns: readonly AgentRunEntry[],
+): Map<number, number> {
+  const turnIndexByTurnId = new Map<string, number>()
+  for (const run of historicalRuns) {
+    if (run.turnId) turnIndexByTurnId.set(run.turnId, run.turnIndex)
+  }
+
+  let nextTurnIndex = 0
+  let currentTurnIndex = 0
+  const counts = new Map<number, number>()
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    if (message.metadata?.delivery !== 'steer') {
+      currentTurnIndex = nextTurnIndex
+      nextTurnIndex += 1
+      continue
+    }
+    const stampedTurnId = typeof message.metadata.turnId === 'string'
+      ? message.metadata.turnId
+      : undefined
+    const turnIndex = stampedTurnId
+      ? turnIndexByTurnId.get(stampedTurnId) ?? currentTurnIndex
+      : currentTurnIndex
+    counts.set(turnIndex, (counts.get(turnIndex) ?? 0) + 1)
+  }
+  return counts
+}
+
+function steeringAwareFallbackManifest(
+  fallbackAssistantText: string,
+  steeringMessageCount: number,
+): ChatTurnRenderManifest | undefined {
+  if (steeringMessageCount <= 0) return undefined
+  const steeringStatus = buildChatTextRenderManifest('Steered conversation')
+  const finalAssistantBlocks = fallbackAssistantText
+    ? [buildChatTextRenderManifest(fallbackAssistantText)]
+    : []
+  return {
+    version: 2,
+    finalAssistantBlocks,
+    topLevelStatusBlocks: [],
+    planDocumentBlocks: [],
+    workBlocks: [{
+      itemCount: steeringMessageCount,
+      toolRowCount: 0,
+      hasError: false,
+      expandedTextBlocks: [],
+      pinnedStatusBlocks: Array.from({ length: steeringMessageCount }, () => steeringStatus),
+      segments: Array.from({ length: steeringMessageCount }, (_, steerOrdinal) => ({
+        kind: 'steering' as const,
+        steerOrdinal,
+        status: steeringStatus,
+      })),
+    }],
+    contextCompactionCount: 0,
+    compactionToolCount: 0,
+    fileSummaryCounts: [],
+    orderedBlocks: [
+      { kind: 'work', blockIndex: 0 },
+      ...(finalAssistantBlocks.length > 0
+        ? [{ kind: 'final-assistant' as const, blockIndex: 0 }]
+        : []),
+    ],
+  }
+}
+
+/**
+ * Replace an obsolete durable-text fallback with a bounded visible loading row
+ * while main builds the rich projection for that turn. Old history messages
+ * can contain every interim assistant segment concatenated together, whereas
+ * the rich surface collapses those segments into Worked. Showing the obsolete
+ * text during projection creates both a wall of text and a height collapse.
+ */
+export function maskPendingHistoricalAgentRuns(
+  historicalRuns: readonly AgentRunEntry[],
+  pendingTurnIndexes: ReadonlySet<number>,
+  renderManifestsByTurnIndex: ReadonlyMap<number, ChatTurnRenderManifest> = new Map(),
+  messages: readonly ChatMessage[] = [],
+  layoutPlansByTurnIndex: ReadonlyMap<number, ChatTurnLayoutPlan> = new Map(),
+): AgentRunEntry[] {
+  if (pendingTurnIndexes.size === 0) return historicalRuns as AgentRunEntry[]
+  const steeringCounts = steeringMessageCountsByTurnIndex(messages, historicalRuns)
+  const restoredLayoutByRunKey = new Map<string, unknown>()
+  for (const message of messages) {
+    if (message.role === 'assistant' && message.metadata?.restoredTurnLayout) {
+      restoredLayoutByRunKey.set(`message-run-${message.id}`, message.metadata.restoredTurnLayout)
+    }
+  }
+  return historicalRuns.map((run) => {
+    if (!pendingTurnIndexes.has(run.turnIndex)) return run
+    const fallbackAssistantText = [...run.items]
+      .reverse()
+      .find((item) => item.kind === 'assistant')?.text ?? ''
+    const fallbackLineCount = fallbackAssistantText
+      ? fallbackAssistantText.split('\n').length
+      : 1
+    const restoredLayout = restoredLayoutByRunKey.get(run.key) as { turnId?: string; source?: unknown } | undefined
+    const restoredSource = isChatTurnRestorationSource(restoredLayout?.source) ? restoredLayout.source : undefined
+    const hasPreparedGeometry = renderManifestsByTurnIndex.has(run.turnIndex)
+      || layoutPlansByTurnIndex.has(run.turnIndex)
+    const renderSource = hasPreparedGeometry ? undefined : restoredSource
+    const renderManifest = renderManifestsByTurnIndex.get(run.turnIndex)
+      ?? (restoredSource ? buildChatTurnRenderManifestFromSource(restoredSource) : undefined)
+      ?? steeringAwareFallbackManifest(
+        fallbackAssistantText,
+        steeringCounts.get(run.turnIndex) ?? 0,
+      )
+    return {
+      ...run,
+      ...(restoredLayout?.turnId ? { turnId: restoredLayout.turnId } : {}),
+      key: `projection-pending-${run.key}`,
+      items: [{
+        kind: 'system',
+        key: `projection-pending-${run.runId}`,
+        runId: run.runId,
+        level: 'info',
+        message: 'Loading earlier response…',
+        display: 'status',
+        // Reuse saved visible structure until runtime-owned geometry arrives.
+        // Older/unavailable records retain the bounded text-metrics fallback.
+        details: {
+          projectionPending: true,
+          projectionPendingCharacterCount: fallbackAssistantText.length,
+          projectionPendingLineCount: fallbackLineCount,
+          ...(renderManifest ? { projectionPendingRenderManifest: renderManifest } : {}),
+          ...(renderSource ? { projectionPendingRenderSource: renderSource } : {}),
+          ...(layoutPlansByTurnIndex.has(run.turnIndex)
+            ? { projectionPendingLayoutPlan: layoutPlansByTurnIndex.get(run.turnIndex) }
+            : {}),
+        },
+      }],
+    }
+  })
+}
+
+/**
+ * Order compact layout-plan hydration around the current rich-projection
+ * runway. Exact geometry for the rows the user can reach now wins first; the
+ * plan-only lane then walks outward from that runway in the current direction.
+ */
+export function prioritizeLayoutPlanTurnIndexes(
+  allTurnIndexes: readonly number[],
+  richPrefetchTurnIndexes: readonly number[],
+  direction: 'up' | 'down' | 'idle',
+): number[] {
+  const normalizedAll = [...new Set(allTurnIndexes
+    .filter((turnIndex) => Number.isFinite(turnIndex))
+    .map((turnIndex) => Math.max(0, Math.floor(turnIndex))))]
+  const allTurnIndexSet = new Set(normalizedAll)
+  const normalizedPrefetch = [...new Set(richPrefetchTurnIndexes
+    .filter((turnIndex) => Number.isFinite(turnIndex))
+    .map((turnIndex) => Math.max(0, Math.floor(turnIndex))))]
+    .filter((turnIndex) => allTurnIndexSet.has(turnIndex))
+  if (normalizedPrefetch.length === 0) return normalizedAll
+
+  const prefetchSet = new Set(normalizedPrefetch)
+  const firstPrefetch = Math.min(...normalizedPrefetch)
+  const lastPrefetch = Math.max(...normalizedPrefetch)
+  const remaining = normalizedAll.filter((turnIndex) => !prefetchSet.has(turnIndex))
+  remaining.sort((left, right) => {
+    const leftDistance = left < firstPrefetch
+      ? firstPrefetch - left
+      : left - lastPrefetch
+    const rightDistance = right < firstPrefetch
+      ? firstPrefetch - right
+      : right - lastPrefetch
+    if (leftDistance !== rightDistance) return leftDistance - rightDistance
+
+    const leftIsBefore = left < firstPrefetch
+    const rightIsBefore = right < firstPrefetch
+    if (leftIsBefore !== rightIsBefore) {
+      if (direction === 'up') return leftIsBefore ? -1 : 1
+      if (direction === 'down') return leftIsBefore ? 1 : -1
+    }
+    return direction === 'up' ? right - left : left - right
+  })
+
+  return [...normalizedPrefetch, ...remaining]
+}
+
+function transcriptTurnIndex(run: AgentRunEntry): number {
+  return run.origin === 'agent'
+    ? run.parentTurnIndex ?? run.turnIndex
+    : run.turnIndex
+}
+
+/**
+ * Merge bounded rich event runs over the durable message projection per turn.
+ *
+ * The old all-or-nothing choice (`live.length ? live : historical`) erased
+ * every older assistant response as soon as the recent hydration page produced
+ * one run. A normal live/root run replaces only its own lightweight projection;
+ * agent-initiated child runs are additive and must not hide the parent reply.
+ */
+export function mergeHistoricalAndLiveAgentRuns(
+  historicalRuns: readonly AgentRunEntry[],
+  liveRuns: readonly AgentRunEntry[],
+): AgentRunEntry[] {
+  if (liveRuns.length === 0) return historicalRuns as AgentRunEntry[]
+  if (historicalRuns.length === 0) return liveRuns as AgentRunEntry[]
+
+  const liveRootTurnIndexes = new Set<number>()
+  for (const run of liveRuns) {
+    if (run.origin !== 'agent') liveRootTurnIndexes.add(run.turnIndex)
+  }
+
+  const merged = [
+    ...historicalRuns.filter((run) => !liveRootTurnIndexes.has(run.turnIndex)),
+    ...liveRuns,
+  ]
+  return merged
+    .map((run, order) => ({ run, order }))
+    .sort((left, right) => (
+      transcriptTurnIndex(left.run) - transcriptTurnIndex(right.run)
+      || left.order - right.order
+    ))
+    .map(({ run }) => run)
+}

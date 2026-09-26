@@ -27,6 +27,28 @@
 @source '../../../../../packages/brand-icons/src/**/*.{ts,tsx}';
 @source '../../../../../packages/design-panel-ui/src/**/*.{ts,tsx}';
 
+.chat-mermaid-diagram [data-chat-mermaid-vector] > svg {
+  display: block;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: auto;
+}
+
+.chat-mermaid-controls-surface {
+  border: 1px solid color-mix(in srgb, var(--chat-surface-border) 72%, rgba(0, 0, 0, 0.12));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--chat-surface-elevated) 88%, white);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+:root.dark .chat-mermaid-controls-surface,
+:root[data-theme='dark'] .chat-mermaid-controls-surface,
+.dark .chat-mermaid-controls-surface {
+  background: color-mix(in srgb, var(--chat-surface-elevated) 92%, rgba(255, 255, 255, 0.06));
+}
+
 [data-interleaved-file-link]:hover,
 [data-interleaved-file-link]:focus-visible {
   text-decoration-line: underline;
@@ -61,7 +83,7 @@
   --sidebar-group-background-exit-duration: 110ms;
   --sidebar-group-row-enter-duration: 180ms;
   --sidebar-group-row-exit-duration: 130ms;
-  --tabs-sidebar-toggle-duration: 180ms;
+  --tabs-sidebar-toggle-duration: 120ms;
   --tabs-sidebar-traffic-light-inset: 72px;
   --tabs-sidebar-profile-control-margin-left: 6px;
   --tabs-sidebar-row-left-inset: 8px;
@@ -1264,7 +1286,6 @@ html, body, #app {
     --window-sidebar-glass-background,
     var(--window-c-titlebar-background)
   );
-  transition: padding-left 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* BrowserWindow positions this renderer over AppKit's Chat content frame.
@@ -2207,8 +2228,12 @@ html, body, #app {
 
 .browser-split-resize-handle {
   position: relative;
-  z-index: 20;
-  flex: 0 0 8px;
+  /* Keep the divider above the focused pane's outward box-shadow so its
+   * visible grip stays legible where the two surfaces meet. */
+  z-index: 30;
+  /* Six pixels is enough for the one focus edge that can exist at a divider.
+   * A transparent pseudo-element preserves the more forgiving hit target. */
+  flex: 0 0 6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2217,33 +2242,108 @@ html, body, #app {
 
 .browser-split-resize-handle[data-axis='horizontal'] {
   cursor: col-resize;
-  width: 8px;
+  width: 6px;
 }
 
 .browser-split-resize-handle[data-axis='vertical'] {
   cursor: row-resize;
-  height: 8px;
+  height: 6px;
+}
+
+.browser-split-resize-handle::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+}
+
+.browser-split-resize-handle[data-axis='horizontal']::before {
+  inset: 0 -1.5px;
+}
+
+.browser-split-resize-handle[data-axis='vertical']::before {
+  inset: -1.5px 0;
 }
 
 .browser-split-resize-affordance {
+  position: relative;
+  z-index: 1;
   border-radius: 999px;
   background: rgba(115, 115, 115, 0.42);
   opacity: 0;
-  transition: opacity 120ms ease, transform 120ms ease;
+  translate: 0 0;
+  transform-origin: center;
+  transition:
+    opacity 120ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .browser-split-resize-handle[data-axis='horizontal'] .browser-split-resize-affordance {
-  width: 3px;
-  height: 72%;
+  width: 4px;
+  height: min(48px, 72%);
+  transform: scaleY(0.82);
 }
 
 .browser-split-resize-handle[data-axis='vertical'] .browser-split-resize-affordance {
-  width: 72%;
-  height: 3px;
+  width: min(48px, 72%);
+  height: 4px;
+  transform: scaleX(0.82);
+}
+
+/* The focused pane's shadow occupies 3px of the divider gutter. Shift the
+ * grip by half of that amount so it sits at the center of the unobscured area
+ * rather than the raw layout midpoint. The interactive handle never moves. */
+.browser-split-resize-handle[data-axis='horizontal'][data-focused-side='before']
+  .browser-split-resize-affordance {
+  translate: 1.5px 0;
+}
+
+.browser-split-resize-handle[data-axis='horizontal'][data-focused-side='after']
+  .browser-split-resize-affordance {
+  translate: -1.5px 0;
+}
+
+.browser-split-resize-handle[data-axis='vertical'][data-focused-side='before']
+  .browser-split-resize-affordance {
+  translate: 0 1.5px;
+}
+
+.browser-split-resize-handle[data-axis='vertical'][data-focused-side='after']
+  .browser-split-resize-affordance {
+  translate: 0 -1.5px;
+}
+
+.browser-split-resize-handle[data-dragging='true'] .browser-split-resize-affordance {
+  opacity: 1;
 }
 
 .browser-split-resize-handle:hover .browser-split-resize-affordance {
   opacity: 1;
+}
+
+.browser-split-resize-handle[data-axis='horizontal']:hover .browser-split-resize-affordance {
+  transform: scaleY(1);
+}
+
+.browser-split-resize-handle[data-axis='vertical']:hover .browser-split-resize-affordance {
+  transform: scaleX(1);
+}
+
+.browser-split-resize-handle[data-axis='horizontal'][data-dragging='true']
+  .browser-split-resize-affordance {
+  transform: scaleY(1.08);
+}
+
+.browser-split-resize-handle[data-axis='vertical'][data-dragging='true']
+  .browser-split-resize-affordance {
+  transform: scaleX(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-split-resize-affordance {
+    transform: none !important;
+    transition: opacity 120ms ease;
+  }
 }
 
 .browser-shell-chat-panel {
@@ -2359,22 +2459,21 @@ html, body, #app {
   transition: bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before {
-  content: '';
+[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-backing] {
   position: absolute;
   z-index: 0;
-  top: 0;
-  bottom: 0;
+  top: -16px;
+  bottom: calc(-1 * var(--chat-input-backing-bottom-extension, 0px));
   left: 50%;
-  width: calc(100% - 2rem);
+  width: calc(100% + 1rem);
   max-width: 48rem;
   transform: translateX(-50%);
   background: linear-gradient(to bottom, transparent 0, #fffefe 16px, #fffefe 100%);
   pointer-events: none;
 }
 
-:root.dark [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before,
-:root[data-theme='dark'] [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame]::before {
+:root.dark [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-backing],
+:root[data-theme='dark'] [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-backing] {
   background: linear-gradient(to bottom, transparent 0, #000000 16px, #000000 100%);
 }
 
@@ -2478,11 +2577,15 @@ html, body, #app {
 
 .benchmark-grid {
   position: relative;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .benchmark-pane {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .benchmark-pane--background {
@@ -2816,6 +2919,15 @@ html, body, #app {
   pointer-events: auto;
 }
 
+.browser-shell-chat-branch-reservation {
+  min-height: 38px;
+}
+
+[data-browser-shell-chat-presentation='fullscreen'] .browser-shell-chat-branch-reservation {
+  /* 30px trigger plus the branch row's 1px top padding. */
+  min-height: 31px;
+}
+
 [data-browser-shell-chat-presentation='fullscreen'] .browser-shell-chat-branch {
   min-height: 28px;
   padding-bottom: 0;
@@ -2846,6 +2958,21 @@ html, body, #app {
 .browser-shell-chat-branch-trigger[aria-expanded='true'] {
   background: color-mix(in srgb, var(--browser-chrome-hover-bg) 70%, transparent);
   color: var(--chat-toolbar-icon-hover);
+}
+
+.browser-shell-chat-branch-trigger:disabled {
+  cursor: wait;
+}
+
+.browser-shell-chat-branch-trigger-spinner,
+.newtab-branch-control-spinner {
+  animation: project-git-branch-switch-spin 780ms linear infinite;
+}
+
+@keyframes project-git-branch-switch-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .browser-shell-chat-branch-trigger > svg {
@@ -3645,7 +3772,7 @@ html, body, #app {
   position: relative;
   overflow: hidden;
   transition-property: width, border-color;
-  transition-duration: var(--tabs-sidebar-toggle-duration, 180ms);
+  transition-duration: var(--tabs-sidebar-toggle-duration, 120ms);
   transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -3659,6 +3786,7 @@ html, body, #app {
 }
 
 .tabs-sidebar[data-collapsed='true'] {
+  width: 0;
   border-right-color: transparent;
   pointer-events: none;
 }
@@ -3673,6 +3801,25 @@ html, body, #app {
 
 .tabs-sidebar[data-resizing='true'] {
   transition-duration: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs-sidebar {
+    transition-duration: 0ms;
+    --tabs-sidebar-toggle-duration: 0ms;
+  }
+
+  .tabs-sidebar :is(
+    .tabs-sidebar__header,
+    .tabs-sidebar__scroll-area,
+    .tabs-sidebar__pinned-section,
+    .tabs-sidebar__projects-header,
+    .tabs-sidebar__list,
+    .tabs-sidebar__footer,
+    .tabs-sidebar__resize-handle
+  ) {
+    transition-duration: 0ms;
+  }
 }
 
 .tabs-sidebar[data-collapsed='true'] .tabs-sidebar__header,
@@ -3697,7 +3844,7 @@ html, body, #app {
   align-items: center;
   padding-left: var(--tabs-sidebar-traffic-light-inset, 72px);
   padding-right: 8px;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 /* Native macOS fullscreen hides the traffic lights, so reclaim their header
@@ -3769,7 +3916,7 @@ html, body, #app {
   overscroll-behavior: contain;
   position: relative;
   scrollbar-width: none;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
   width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   -webkit-overflow-scrolling: touch;
 }
@@ -3790,7 +3937,7 @@ html, body, #app {
   color: color-mix(in srgb, var(--theme-fg-secondary) 76%, transparent);
   font-size: 13px;
   line-height: 1;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
   -webkit-app-region: drag;
 }
 
@@ -4169,7 +4316,7 @@ html, body, #app {
   gap: 4px;
   flex: 0 0 auto;
   overflow: visible;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__list::-webkit-scrollbar {
@@ -4203,12 +4350,12 @@ html, body, #app {
   background: transparent;
   transition:
     min-height 160ms var(--sidebar-motion-ease),
-    opacity 120ms ease,
+    opacity var(--tabs-sidebar-toggle-duration, 120ms) ease,
     padding 160ms var(--sidebar-motion-ease);
 }
 
 .tabs-sidebar__pinned-section[data-sidebar-pinned-runtime-section='true'] {
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__pinned-section:not([data-empty='true']) {
@@ -6226,7 +6373,7 @@ html, body, #app {
   margin-top: 0;
   margin-bottom: 0;
   background: transparent;
-  transition: opacity 120ms ease;
+  transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__footer::before {
@@ -6338,7 +6485,7 @@ html, body, #app {
   background: transparent;
   z-index: 60;
   -webkit-app-region: no-drag;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition: background-color 120ms ease, opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
 }
 
 .tabs-sidebar__resize-handle::before {
@@ -9769,6 +9916,13 @@ diffs-container {
   box-shadow: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .browser-shell-chat-branch-trigger-spinner,
+  .newtab-branch-control-spinner {
+    animation: none;
+  }
+}
+
 .newtab-input-row {
   position: relative;
   z-index: 2;
@@ -9964,15 +10118,15 @@ diffs-container {
 .newtab-icon-button:hover,
 .newtab-control-pill:hover,
 .newtab-model-pill:hover,
-.newtab-bottom-control:hover {
+.newtab-bottom-control:hover,
+.newtab-bottom-control[aria-expanded='true'] {
   background: var(--newtab-control-hover-bg);
   border-color: transparent;
   color: var(--newtab-fg);
 }
 
 .newtab-control-pill[aria-expanded='true'],
-.newtab-model-pill[aria-expanded='true'],
-.newtab-bottom-control[aria-expanded='true'] {
+.newtab-model-pill[aria-expanded='true'] {
   background: var(--newtab-control-active-bg);
   border-color: transparent;
   color: var(--newtab-fg);
@@ -9981,7 +10135,8 @@ diffs-container {
 .newtab-permission-pill:hover,
 .newtab-context-button:hover,
 .newtab-model-selector-pill:hover,
-.newtab-project-control:hover {
+.newtab-project-control:hover,
+.newtab-project-control[aria-expanded='true'] {
   background: var(--newtab-control-hover-bg);
   border-color: transparent;
   color: var(--newtab-fg);
@@ -9989,8 +10144,7 @@ diffs-container {
 
 .newtab-permission-pill[aria-expanded='true'],
 .newtab-context-button[aria-expanded='true'],
-.newtab-model-selector-pill[aria-expanded='true'],
-.newtab-project-control[aria-expanded='true'] {
+.newtab-model-selector-pill[aria-expanded='true'] {
   background: var(--newtab-control-active-bg);
   border-color: transparent;
   color: var(--newtab-fg);
@@ -10077,6 +10231,11 @@ diffs-container {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.newtab-bottom-control:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .newtab-tiered-menu-anchor {
@@ -10377,6 +10536,31 @@ diffs-container {
   line-height: 1.35;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.newtab-worktree-error {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 0 12px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.newtab-worktree-error strong {
+  font-weight: 500;
+}
+
+.browser-shell-chat-branch-trigger[data-worktree-status='failed']:disabled,
+.newtab-branch-control[data-worktree-status='failed']:disabled {
+  cursor: not-allowed;
 }
 
 .newtab-branch-modal-backdrop {
@@ -11642,6 +11826,7 @@ diffs-container {
 }
 
 .newtab-bottom-control {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -11655,6 +11840,10 @@ diffs-container {
 
 .newtab-branch-control {
   max-width: min(220px, 100%);
+}
+
+.newtab-branch-control:disabled {
+  cursor: wait;
 }
 
 .newtab-bottom-control > svg {

@@ -1,11 +1,14 @@
 import { ArrowDown, ChevronRight, FolderPlus, Loader2, Plus } from 'lucide-react'
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
   type Ref,
   type PointerEventHandler,
 } from 'react'
+
+import { TabsSidebarVisibilityContext } from './tabs-sidebar-visibility'
 
 import Tooltip from '@renderer/components/native-tooltip'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
@@ -27,7 +30,6 @@ import {
 
 type TabsSidebarHeaderProps = {
   activeTabId: number | null
-  collapsed: boolean
   onAddTab: (url?: string) => void | Promise<unknown>
   onPopoverPreviewTab: (tabId: number | null) => void
   onRestoreRecentlyClosedEntry: (
@@ -58,7 +60,6 @@ type TabsSidebarTabsHeaderProps = {
 }
 
 type TabsSidebarResizeHandleProps = {
-  collapsed: boolean
   onResizePointerDown: PointerEventHandler<HTMLDivElement>
   onResetWidth: (width: number) => void
   sidebarMinimumWidth: number
@@ -67,7 +68,6 @@ type TabsSidebarResizeHandleProps = {
 
 export function TabsSidebarHeader({
   activeTabId,
-  collapsed,
   onAddTab,
   onPopoverPreviewTab,
   onRestoreRecentlyClosedEntry,
@@ -75,6 +75,7 @@ export function TabsSidebarHeader({
   sidebarWidth,
   tabs,
 }: TabsSidebarHeaderProps) {
+  const collapsed = useContext(TabsSidebarVisibilityContext)
   const trailingRef = useRef<HTMLDivElement | null>(null)
   const [trailingWidth, setTrailingWidth] = useState(SIDEBAR_HEADER_MIN_TRAILING_WIDTH_PX)
 
@@ -226,12 +227,12 @@ export function TabsSidebarTabsHeader({
 }
 
 export function TabsSidebarResizeHandle({
-  collapsed,
   onResizePointerDown,
   onResetWidth,
   sidebarMinimumWidth,
   sidebarWidth,
 }: TabsSidebarResizeHandleProps) {
+  const collapsed = useContext(TabsSidebarVisibilityContext)
   return (
     <div
       role="separator"

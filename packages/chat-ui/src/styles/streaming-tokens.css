@@ -133,9 +133,12 @@
 }
 
 .chat-input-speed-toggle-icon {
-  animation: chat-input-speed-toggle-icon 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   transform-origin: 50% 50%;
   will-change: transform, opacity;
+}
+
+.chat-input-speed-toggle-icon[data-animate="true"] {
+  animation: chat-input-speed-toggle-icon 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .chat-input-speed-toggle-label {
@@ -170,6 +173,7 @@
 }
 
 .chat-input-thinking-level-label-sizer,
+.chat-input-thinking-level-label-current,
 .chat-input-thinking-level-label-enter {
   grid-area: 1 / 1;
   white-space: nowrap;
@@ -233,7 +237,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-input-speed-toggle-icon,
+  .chat-input-speed-toggle-icon[data-animate="true"],
   .chat-input-thinking-level-label-enter,
   .chat-input-thinking-level-label-exit {
     animation: none;

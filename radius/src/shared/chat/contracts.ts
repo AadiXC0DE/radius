@@ -8,9 +8,12 @@ import type {
   ChatRequest,
 } from '@inspector/contracts'
 import type {
+  AgentRunEntry,
   AgentPermissionDecisionId,
   AgentPlanProposalState,
   CanonicalRadiusAgentEvent,
+  ChatTurnRenderManifest,
+  RadiusReducedPlanProgress,
 } from '@inspector/chat-core'
 import type {
   PiCodexIntelligenceLevel,
@@ -37,6 +40,8 @@ export const CHAT_CONVERSATION_CANCEL_CHANNEL = 'browser-shell:chat.conversation
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
+export const CHAT_TURN_CONTROL_ATTACH_CHANNEL = 'browser-shell:chat.turn.control-attach'
+export const CHAT_TURN_CONTROL_DETACH_CHANNEL = 'browser-shell:chat.turn.control-detach'
 export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
@@ -322,12 +327,37 @@ export interface BrowserShellChatTurnSubscribeRequest {
    * the subscriber if the turn belongs to that conversation.
    */
   conversationId?: string
+  /** Exact attachment granted by main; required when releasing that attachment. */
+  subscriptionId?: string
 }
 
 export interface BrowserShellChatTurnSubscribeResponse {
   ok: boolean
   /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
   active: boolean
+  /** Opaque attachment id returned for an active subscription. */
+  subscriptionId?: string
+  error?: string
+}
+
+export interface BrowserShellChatTurnControlAttachRequest {
+  turnId: string
+  /** Host-stamped conversation identity used to authorize the attachment. */
+  conversationId: string
+  /** Stable identity of the mounted chat surface requesting browser control. */
+  surfaceId: string
+}
+
+export interface BrowserShellChatTurnControlDetachRequest extends BrowserShellChatTurnControlAttachRequest {
+  /** Exact control attachment granted by main. */
+  attachmentId: string
+}
+
+export interface BrowserShellChatTurnControlAttachResponse {
+  ok: boolean
+  /** True when the turn is still live in main; false when it already ended. */
+  active: boolean
+  attachmentId?: string
   error?: string
 }
 
@@ -347,11 +377,40 @@ export interface BrowserShellChatTurnActiveForConversationResponse {
 export interface BrowserShellChatTurnHydrateRequest {
   conversationId: string
   /**
-   * When set, only the most-recent N turns are hydrated; earlier turns are
-   * fetched on demand. Omit to hydrate the whole conversation.
+   * Requested recent-turn page size. Main clamps this to its hard maximum;
+   * omitting it uses the default bounded page rather than loading everything.
    */
   recentTurnLimit?: number
+  /** Only hydrate turns whose transcript index is lower than this cursor. */
+  beforeTurnIndex?: number
+  /** Select one exact turn instead of walking an older-page cursor. */
+  turnIndex?: number
+  /** Return a reduced rich transcript projection instead of its raw events. */
+  projectionOnly?: boolean
+  /** Hard ceiling on event rows admitted to this hydration page. */
+  maxEventCount?: number
+  /** Hard ceiling on UTF-8 bytes admitted from persisted event JSON. */
+  maxPayloadBytes?: number
 }
+
+/**
+ * Every renderer hydration path uses these bounds. Main clamps requests to
+ * them as well, so a stale or compromised surface cannot accidentally request
+ * an unbounded historical object graph.
+ */
+export const CHAT_TURN_HYDRATE_MAX_RECENT_TURNS = 20
+export const CHAT_TURN_HYDRATE_MAX_EVENT_COUNT = 10_000
+export const CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+/** Larger one-turn ceiling used only for random-access viewport projection. */
+export const CHAT_TURN_VIEWPORT_MAX_EVENT_COUNT = 20_000
+// This is an I/O/CPU admission budget, not a retained-memory budget: viewport
+// projection parses one SQLite row at a time in main and never builds a raw
+// event array. It intentionally covers the largest observed pathological turn
+// (~47 MB) while keeping a hard ceiling on corrupted/runaway journals.
+export const CHAT_TURN_VIEWPORT_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+export const CHAT_TURN_VIEWPORT_PROJECTION_MAX_RUNS = 32
+export const CHAT_TURN_VIEWPORT_PROJECTION_MAX_ITEMS = 2_000
+export const CHAT_TURN_VIEWPORT_PROJECTION_MAX_STRING_CHARS = 4_000_000
 
 export interface BrowserShellChatTurnHydratedTurn {
   turnId: string
@@ -363,6 +422,14 @@ export interface BrowserShellChatTurnHydratedTurn {
   completedAt?: number
   error?: string
   events: CanonicalRadiusAgentEvent[]
+  /** Present for projection-only viewport requests. */
+  agentRuns?: AgentRunEntry[]
+  /** Present for projection-only viewport requests. */
+  planProgress?: RadiusReducedPlanProgress[]
+  /** String-free structural geometry for a pending historical render. */
+  renderManifest?: ChatTurnRenderManifest
+  /** Approximate renderer-retained bytes for byte-budgeted projection caching. */
+  projectionRetainedBytesEstimate?: number
   end?: BrowserShellChatEndPayload
 }
 
@@ -371,6 +438,16 @@ export interface BrowserShellChatTurnHydrateResponse {
   turns: BrowserShellChatTurnHydratedTurn[]
   /** Total turns that exist on disk (>= turns.length when hydration was capped). */
   totalTurns?: number
+  /** Number of event JSON rows admitted and parsed for this page. */
+  hydratedEventCount?: number
+  /** UTF-8 bytes admitted and parsed for this page. */
+  hydratedPayloadBytes?: number
+  /** True when an older turn page remains on disk. */
+  hasEarlierTurns?: boolean
+  /** Cursor for the next older page. */
+  oldestHydratedTurnIndex?: number
+  /** Rows observed but excluded by event/byte limits or invalid JSON. */
+  omittedEventCount?: number
   error?: string
 }
 

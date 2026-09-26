@@ -25,6 +25,7 @@ import {
 import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
 import { extractEventImageBlobs } from './chat-event-blobs.ts'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
+import { restorationSourceJsonFromProjection } from './chat-turn-restoration-layout.ts'
 
 export type ChatTurnStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
@@ -46,6 +47,43 @@ export interface ChatTurnHydrationRecord extends ChatTurnRecord {
   end?: BrowserShellChatEndPayload
 }
 
+export interface ChatTurnEventVisitRecord extends ChatTurnRecord {
+  end?: BrowserShellChatEndPayload
+}
+
+export interface ChatTurnEventVisitResult {
+  turn: ChatTurnEventVisitRecord
+  eventCount: number
+  payloadBytes: number
+  admitted: boolean
+  parseFailed: boolean
+}
+
+export interface ChatTurnStoredViewportProjection {
+  turn: ChatTurnEventVisitRecord
+  schemaVersion: number
+  projectionJson: string
+}
+
+export interface ChatTurnHydrationOptions {
+  recentTurnLimit?: number
+  beforeTurnIndex?: number
+  /** Select one exact transcript turn for viewport projection. */
+  turnIndex?: number
+  maxEventCount?: number
+  maxPayloadBytes?: number
+}
+
+export interface ChatTurnHydrationPage {
+  turns: ChatTurnHydrationRecord[]
+  totalTurns: number
+  hydratedEventCount: number
+  hydratedPayloadBytes: number
+  hasEarlierTurns: boolean
+  oldestHydratedTurnIndex?: number
+  omittedEventCount: number
+}
+
 export interface ChatTurnFileChangeRecord {
   turnId: string
   seq: number
@@ -60,6 +98,7 @@ export interface ChatTurnFileChangeRecord {
   patch: string | null
   displayDiff: string | null
   firstChangedLine: number | null
+  snapshotScope?: 'item' | 'turn'
   isBinary: boolean
   createdAt: number
 }
@@ -78,8 +117,42 @@ export interface ChatTurnJournal {
    */
   getConversationTurns(
     conversationId: string,
-    options?: { recentTurnLimit?: number },
+    options?: ChatTurnHydrationOptions,
   ): ChatTurnHydrationRecord[]
+  /** Bounded page with migration metadata for lazy historical hydration. */
+  getConversationTurnsPage(
+    conversationId: string,
+    options?: ChatTurnHydrationOptions,
+  ): ChatTurnHydrationPage
+  /**
+   * Visit one exact turn without materializing its raw event array. This is the
+   * historical viewport path: main reduces each parsed row immediately and the
+   * renderer receives only the bounded rich projection.
+   */
+  visitConversationTurnEvents(
+    conversationId: string,
+    turnIndex: number,
+    options: Pick<ChatTurnHydrationOptions, 'maxEventCount' | 'maxPayloadBytes'>,
+    visitor: (event: CanonicalRadiusAgentEvent, payloadBytes: number) => void,
+  ): ChatTurnEventVisitResult | null
+  /**
+   * Cooperative variant for large historical turns. It yields between bounded
+   * row batches so projection work cannot monopolize Electron's main thread.
+   */
+  visitConversationTurnEventsAsync(
+    conversationId: string,
+    turnIndex: number,
+    options: Pick<ChatTurnHydrationOptions, 'maxEventCount' | 'maxPayloadBytes'>,
+    visitor: (event: CanonicalRadiusAgentEvent, payloadBytes: number) => void,
+  ): Promise<ChatTurnEventVisitResult | null>
+  /** Read a versioned derived projection without touching the canonical event rows. */
+  getStoredViewportProjection(
+    conversationId: string,
+    turnIndex: number,
+    schemaVersion: number,
+  ): ChatTurnStoredViewportProjection | null
+  /** Persist disposable derived data; canonical turns/events remain authoritative. */
+  storeViewportProjection(turnId: string, schemaVersion: number, projectionJson: string): void
   /** Total turn count for a conversation (for "N earlier turns" affordances). */
   countConversationTurns(conversationId: string): number
   getTurnConversationId(turnId: string): string | null
@@ -102,6 +175,8 @@ const JOURNAL_MAX_OBJECT_KEYS = 200
 const JOURNAL_MAX_ARRAY_ITEMS = 500
 const JOURNAL_MAX_STRING_CHARS = 200_000
 const JOURNAL_MAX_EVENT_JSON_CHARS = 1_000_000
+const VIEWPORT_EVENT_VISIT_YIELD_MAX_EVENTS = 32
+const VIEWPORT_EVENT_VISIT_YIELD_MAX_BYTES = 256 * 1024
 
 const FULL_FILE_CONTENT_KEYS = new Set([
   'beforeFullFileContent',
@@ -226,6 +301,7 @@ function normalizeProjectPathForFileChange(value: unknown): string | null {
 function normalizeFileChangePath(value: unknown, projectPath?: unknown): string | null {
   if (typeof value !== 'string') return null
   let normalized = value.trim().replace(/\\/g, '/')
+  const isAbsolutePath = path.posix.isAbsolute(normalized) || /^[A-Za-z]:\//.test(normalized)
   const normalizedProjectPath = typeof projectPath === 'string'
     ? projectPath.trim().replace(/\\/g, '/').replace(/\/+$/, '')
     : ''
@@ -234,6 +310,8 @@ function normalizeFileChangePath(value: unknown, projectPath?: unknown): string 
     const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
     if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
       normalized = comparablePath.slice(comparableProjectPath.length)
+    } else if (isAbsolutePath) {
+      return null
     }
   }
   normalized = normalized.replace(/^\/+/, '')
@@ -288,12 +366,23 @@ interface JournalFileChangePayload {
   isBinary: boolean
 }
 
+type FileChangeSnapshotScope = NonNullable<ChatTurnFileChangeRecord['snapshotScope']>
+
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined
+}
+
+function fileChangeSourcePath(...records: Array<Record<string, unknown> | undefined>): string | undefined {
+  for (const record of records) {
+    if (!record) continue
+    const candidate = record.path ?? record.file_path ?? record.filePath
+    if (typeof candidate === 'string' && candidate.trim()) return candidate
+  }
+  return undefined
 }
 
 // Patch extraction/synthesis is shared with the harness normalizers via
@@ -323,7 +412,15 @@ function extractJournalFileChanges(event: CanonicalRadiusAgentEvent): JournalFil
     const file = recordValue(event.payload.file) ?? event.payload
     const change = filePatchFromPayload(file)
     if (!change) return []
-    const journalChange = journalFileChangeFromNormalizedPatch(change, event.payload.projectPath)
+    // The shared patch normalizer deliberately makes paths display-relative.
+    // Preserve the canonical event's source path for the project-boundary
+    // check so an absolute path outside this conversation's worktree cannot be
+    // turned into a plausible project-relative path by dropping its leading `/`.
+    const sourcePath = typeof file.path === 'string' ? file.path : change.path
+    const journalChange = journalFileChangeFromNormalizedPatch(
+      { ...change, path: sourcePath },
+      event.payload.projectPath,
+    )
     return journalChange ? [journalChange] : []
   }
   if (event.kind !== 'tool.completed' || event.status === 'cancelled' || event.status === 'failed') {
@@ -331,7 +428,7 @@ function extractJournalFileChanges(event: CanonicalRadiusAgentEvent): JournalFil
   }
   const tool = recordValue(event.payload.tool)
   const toolKind = event.payload.kind ?? tool?.kind
-  return filePatchesFromToolCompletion({
+  const normalizedFiles = filePatchesFromToolCompletion({
     toolName: stringValue(event.payload.toolName),
     toolLabel: stringValue(event.payload.label),
     ...(typeof toolKind === 'string' ? { toolKind } : {}),
@@ -339,8 +436,33 @@ function extractJournalFileChanges(event: CanonicalRadiusAgentEvent): JournalFil
     result: event.payload.result,
     ...(typeof event.payload.text === 'string' ? { text: event.payload.text } : {}),
   })
-    .map((file) => journalFileChangeFromNormalizedPatch(file, event.payload.projectPath))
+
+  const args = recordValue(event.payload.args)
+  const result = recordValue(event.payload.result)
+  const success = recordValue(result?.success) ?? result
+  const rawFiles = Array.isArray(success?.files)
+    ? success.files.map(recordValue).filter((file): file is Record<string, unknown> => Boolean(file))
+    : []
+
+  return normalizedFiles
+    .map((file, index) => {
+      // Apply-patch completions can carry several absolute paths. The shared
+      // normalizer makes those paths display-relative, so recover the matching
+      // raw file entry before enforcing the conversation project boundary.
+      const matchingRawFile = rawFiles.find((rawFile) => filePatchFromPayload(rawFile)?.path === file.path)
+        ?? rawFiles[index]
+      const sourcePath = fileChangeSourcePath(matchingRawFile, success, args) ?? file.path
+      return journalFileChangeFromNormalizedPatch(
+        { ...file, path: sourcePath },
+        event.payload.projectPath,
+      )
+    })
     .filter((file): file is JournalFileChangePayload => file !== null)
+}
+
+function fileChangeSnapshotScope(event: CanonicalRadiusAgentEvent): FileChangeSnapshotScope | null {
+  if (event.kind !== 'file.patch.updated') return null
+  return event.payload.snapshotScope === 'turn' ? 'turn' : 'item'
 }
 
 function minimalJournalEvent(event: CanonicalRadiusAgentEvent, reason: string): CanonicalRadiusAgentEvent {
@@ -410,9 +532,20 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly completeTurnStmt: StatementLike
   private readonly insertEvent: StatementLike
   private readonly insertFileChange: StatementLike
+  private readonly selectSnapshotFileChanges: StatementLike
+  private readonly deleteSnapshotFileChange: StatementLike
+  private readonly deleteLegacyToolFileChange: StatementLike
+  private readonly deleteNonTurnFileChangesForCompleteSnapshot: StatementLike
   private readonly selectEventsAfter: StatementLike
   private readonly selectTurnsByConversation: StatementLike
+  private readonly selectTurnByConversationAndIndex: StatementLike
   private readonly selectEventsForTurn: StatementLike
+  private readonly selectEventHydrationMetadataForTurn: StatementLike
+  private readonly selectEventPayloadForTurnSeq: StatementLike
+  private readonly selectViewportProjectionByTurn: StatementLike
+  private readonly selectEventIdentityForTurn: StatementLike
+  private readonly upsertViewportProjection: StatementLike
+  private readonly deleteViewportProjectionForTurn: StatementLike
   private readonly selectTurn: StatementLike
   private readonly selectTurnConversation: StatementLike
   private readonly deleteEventsForTurn: StatementLike
@@ -461,10 +594,41 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         patch,
         display_diff,
         first_changed_line,
+        snapshot_scope,
         is_binary,
         created_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    this.selectSnapshotFileChanges = this.db.prepare(`
+      SELECT path
+      FROM turn_file_changes
+      WHERE turn_id = ?
+        AND snapshot_scope = ?
+        AND project_path IS ?
+        AND (snapshot_scope = 'turn' OR tool_id IS ?)
+    `)
+    this.deleteSnapshotFileChange = this.db.prepare(`
+      DELETE FROM turn_file_changes
+      WHERE turn_id = ?
+        AND snapshot_scope = ?
+        AND project_path IS ?
+        AND (snapshot_scope = 'turn' OR tool_id IS ?)
+        AND path = ?
+    `)
+    this.deleteLegacyToolFileChange = this.db.prepare(`
+      DELETE FROM turn_file_changes
+      WHERE turn_id = ?
+        AND snapshot_scope IS NULL
+        AND project_path IS ?
+        AND tool_id IS ?
+        AND path = ?
+    `)
+    this.deleteNonTurnFileChangesForCompleteSnapshot = this.db.prepare(`
+      DELETE FROM turn_file_changes
+      WHERE turn_id = ?
+        AND (project_path IS ? OR project_path IS NULL)
+        AND (snapshot_scope IS NULL OR snapshot_scope != 'turn')
     `)
     this.selectEventsAfter = this.db.prepare(`
       SELECT payload_json FROM events
@@ -477,11 +641,58 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       WHERE conversation_id = ?
       ORDER BY created_at ASC, id ASC
     `)
+    this.selectTurnByConversationAndIndex = this.db.prepare(`
+      SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error
+      FROM turns
+      WHERE conversation_id = ? AND active_turn_index = ?
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1
+    `)
     this.selectEventsForTurn = this.db.prepare(`
       SELECT payload_json FROM events
       WHERE turn_id = ?
       ORDER BY seq ASC
     `)
+    // Hydration intentionally inspects only small row metadata first. Payload
+    // JSON is fetched by (turn, seq) only after the row is admitted under the
+    // aggregate event and byte budgets, so excluded history never enters a JS
+    // string or JSON.parse in main.
+    this.selectEventHydrationMetadataForTurn = this.db.prepare(`
+      SELECT seq, length(CAST(payload_json AS BLOB)) AS payload_bytes
+      FROM events
+      WHERE turn_id = ?
+      ORDER BY seq ASC
+    `)
+    this.selectEventPayloadForTurnSeq = this.db.prepare(`
+      SELECT payload_json FROM events
+      WHERE turn_id = ? AND seq = ?
+    `)
+    this.selectViewportProjectionByTurn = this.db.prepare(`
+      SELECT schema_version, event_count, last_event_seq, projection_json
+      FROM turn_viewport_projections
+      WHERE turn_id = ? AND schema_version = ?
+    `)
+    this.selectEventIdentityForTurn = this.db.prepare(`
+      SELECT COUNT(*) AS event_count, COALESCE(MAX(seq), 0) AS last_event_seq
+      FROM events
+      WHERE turn_id = ?
+    `)
+    this.upsertViewportProjection = this.db.prepare(`
+      INSERT INTO turn_viewport_projections (
+        turn_id, schema_version, event_count, last_event_seq, projection_json, created_at, restoration_source_json
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(turn_id) DO UPDATE SET
+        schema_version = excluded.schema_version,
+        event_count = excluded.event_count,
+        last_event_seq = excluded.last_event_seq,
+        projection_json = excluded.projection_json,
+        created_at = excluded.created_at,
+        restoration_source_json = excluded.restoration_source_json
+    `)
+    this.deleteViewportProjectionForTurn = this.db.prepare(
+      'DELETE FROM turn_viewport_projections WHERE turn_id = ?',
+    )
     this.selectTurn = this.db.prepare(`
       SELECT status, error, created_at, completed_at FROM turns WHERE id = ?
     `)
@@ -492,13 +703,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.deleteFileChangesForTurn = this.db.prepare('DELETE FROM turn_file_changes WHERE turn_id = ?')
     this.deleteTurn = this.db.prepare('DELETE FROM turns WHERE id = ?')
     this.selectFileChangesForTurn = this.db.prepare(`
-      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, snapshot_scope, is_binary, created_at
       FROM turn_file_changes
       WHERE turn_id = ?
       ORDER BY seq ASC, path ASC
     `)
     this.selectFileChangesForTurnAndProject = this.db.prepare(`
-      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, snapshot_scope, is_binary, created_at
       FROM turn_file_changes
       WHERE turn_id = ? AND (project_path = ? OR project_path IS NULL)
       ORDER BY seq ASC, path ASC
@@ -596,58 +807,419 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
 
   getConversationTurns(
     conversationId: string,
-    options: { recentTurnLimit?: number } = {},
+    options: ChatTurnHydrationOptions = {},
   ): ChatTurnHydrationRecord[] {
+    return this.getConversationTurnsPage(conversationId, options).turns
+  }
+
+  getConversationTurnsPage(
+    conversationId: string,
+    options: ChatTurnHydrationOptions = {},
+  ): ChatTurnHydrationPage {
     this.flushAll()
-    let rows = this.selectTurnsByConversation.all(conversationId)
+    const allRows = this.selectTurnsByConversation.all(conversationId)
+    let rows = allRows
+    const exactTurnIndex = options.turnIndex
+    if (typeof exactTurnIndex === 'number' && Number.isFinite(exactTurnIndex)) {
+      rows = rows.filter((row) => (
+        (row as { active_turn_index?: unknown }).active_turn_index === exactTurnIndex
+      ))
+    } else if (typeof options.beforeTurnIndex === 'number' && Number.isFinite(options.beforeTurnIndex)) {
+      const beforeTurnIndex = options.beforeTurnIndex
+      rows = rows.filter((row) => {
+        const turnIndex = (row as { active_turn_index?: unknown }).active_turn_index
+        return typeof turnIndex === 'number' && turnIndex < beforeTurnIndex
+      })
+    }
+    const eligibleTurnCount = rows.length
     const recentTurnLimit = options.recentTurnLimit
     // Rows are ordered oldest-first; keep only the most-recent N so we don't
     // load (and the renderer doesn't retain) every historical turn's events.
     if (typeof recentTurnLimit === 'number' && recentTurnLimit > 0 && rows.length > recentTurnLimit) {
       rows = rows.slice(rows.length - recentTurnLimit)
     }
-    return rows
-      .map((row) => {
-        const record = row as {
-          id: string
-          conversation_id: string
-          request_id: string
-          status: ChatTurnStatus
-          model: string
-          active_turn_index?: number | null
-          created_at: number
-          completed_at?: number | null
-          error?: string | null
+    const maxEventCount = typeof options.maxEventCount === 'number' && Number.isFinite(options.maxEventCount)
+      ? Math.max(0, Math.floor(options.maxEventCount))
+      : Number.POSITIVE_INFINITY
+    const maxPayloadBytes = typeof options.maxPayloadBytes === 'number' && Number.isFinite(options.maxPayloadBytes)
+      ? Math.max(0, Math.floor(options.maxPayloadBytes))
+      : Number.POSITIVE_INFINITY
+    let remainingEvents = maxEventCount
+    let remainingBytes = maxPayloadBytes
+    let hydratedEventCount = 0
+    let hydratedPayloadBytes = 0
+    let omittedEventCount = 0
+    let hasEarlierTurns = exactTurnIndex === undefined && rows.length < eligibleTurnCount
+    const turns: ChatTurnHydrationRecord[] = []
+
+    // Admit newest COMPLETE turns first so a fixed memory page always
+    // preserves the most relevant history. A partial event tail is not a
+    // renderable turn: it can omit turn.started/assistant segments, and a
+    // turn-index cursor has no way to fetch the omitted head later. Turns that
+    // exceed an entire page are therefore skipped (their finalized lightweight
+    // message projection remains available to the transcript); a turn that
+    // fits a fresh page but not the remaining page budget becomes the next
+    // page's boundary. Payload JSON is selected only after the whole turn is
+    // admitted.
+    for (let rowIndex = rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
+      if (remainingEvents <= 0 || remainingBytes <= 0) {
+        hasEarlierTurns = true
+        break
+      }
+      const record = rows[rowIndex] as {
+        id: string
+        conversation_id: string
+        request_id: string
+        status: ChatTurnStatus
+        model: string
+        active_turn_index?: number | null
+        created_at: number
+        completed_at?: number | null
+        error?: string | null
+      }
+      const metadata = this.selectEventHydrationMetadataForTurn.all(record.id) as Array<{
+        seq: number
+        payload_bytes?: number | null
+      }>
+      const admitted = metadata.map((eventRow) => ({
+        seq: eventRow.seq,
+        payloadBytes: typeof eventRow.payload_bytes === 'number'
+          ? Math.max(0, eventRow.payload_bytes)
+          : Number.POSITIVE_INFINITY,
+      }))
+      const turnEventCount = admitted.length
+      const turnPayloadBytes = admitted.reduce((total, eventRow) => total + eventRow.payloadBytes, 0)
+      const exceedsWholePageBudget = turnEventCount > maxEventCount || turnPayloadBytes > maxPayloadBytes
+      if (exceedsWholePageBudget) {
+        omittedEventCount += turnEventCount
+        continue
+      }
+      if (turnEventCount > remainingEvents || turnPayloadBytes > remainingBytes) {
+        hasEarlierTurns = true
+        break
+      }
+      remainingEvents -= turnEventCount
+      remainingBytes -= turnPayloadBytes
+
+      const events: CanonicalRadiusAgentEvent[] = []
+      let parseFailed = false
+      for (const admittedRow of admitted) {
+        const eventRow = this.selectEventPayloadForTurnSeq.get(record.id, admittedRow.seq) as
+          | { payload_json?: string }
+          | undefined
+        if (typeof eventRow?.payload_json !== 'string') {
+          parseFailed = true
+          continue
         }
-        const events = this.selectEventsForTurn
-          .all(record.id)
-          .map((eventRow) =>
-            JSON.parse(String((eventRow as { payload_json: string }).payload_json)) as CanonicalRadiusAgentEvent,
-          )
-        const base: ChatTurnHydrationRecord = {
-          id: record.id,
-          conversationId: record.conversation_id,
-          requestId: record.request_id,
-          status: record.status,
-          model: record.model,
-          activeTurnIndex: record.active_turn_index ?? 0,
-          createdAt: record.created_at,
-          completedAt: record.completed_at ?? undefined,
-          error: record.error ?? undefined,
-          events,
+        try {
+          events.push(JSON.parse(eventRow.payload_json) as CanonicalRadiusAgentEvent)
+        } catch {
+          parseFailed = true
         }
-        if (typeof record.active_turn_index === 'number') {
-          base.activeTurnIndex = record.active_turn_index
+      }
+      // Invalid/missing JSON makes this turn incomplete. Do not let a damaged
+      // record replace the durable finalized-message projection in the UI.
+      if (parseFailed || events.length !== metadata.length) {
+        omittedEventCount += metadata.length
+        remainingEvents += turnEventCount
+        remainingBytes += turnPayloadBytes
+        continue
+      }
+      hydratedEventCount += turnEventCount
+      hydratedPayloadBytes += turnPayloadBytes
+
+      const base: ChatTurnHydrationRecord = {
+        id: record.id,
+        conversationId: record.conversation_id,
+        requestId: record.request_id,
+        status: record.status,
+        model: record.model,
+        activeTurnIndex: record.active_turn_index ?? 0,
+        createdAt: record.created_at,
+        completedAt: record.completed_at ?? undefined,
+        error: record.error ?? undefined,
+        events,
+      }
+      if (typeof record.active_turn_index === 'number') {
+        base.activeTurnIndex = record.active_turn_index
+      }
+      const end = this.getEndPayload(record.id)
+      turns.unshift(end ? { ...base, end } : base)
+    }
+
+    const oldestHydratedTurnIndex = turns.reduce<number | undefined>((oldest, turn) => (
+      oldest === undefined || turn.activeTurnIndex < oldest ? turn.activeTurnIndex : oldest
+    ), undefined)
+    return {
+      turns,
+      totalTurns: allRows.length,
+      hydratedEventCount,
+      hydratedPayloadBytes,
+      hasEarlierTurns,
+      ...(oldestHydratedTurnIndex !== undefined ? { oldestHydratedTurnIndex } : {}),
+      omittedEventCount,
+    }
+  }
+
+  visitConversationTurnEvents(
+    conversationId: string,
+    turnIndex: number,
+    options: Pick<ChatTurnHydrationOptions, 'maxEventCount' | 'maxPayloadBytes'>,
+    visitor: (event: CanonicalRadiusAgentEvent, payloadBytes: number) => void,
+  ): ChatTurnEventVisitResult | null {
+    this.flushAll()
+    const normalizedTurnIndex = Math.max(0, Math.floor(turnIndex))
+    const row = this.selectTurnByConversationAndIndex.get(
+      conversationId,
+      normalizedTurnIndex,
+    ) as {
+      id: string
+      conversation_id: string
+      request_id: string
+      status: ChatTurnStatus
+      model: string
+      active_turn_index?: number | null
+      created_at: number
+      completed_at?: number | null
+      error?: string | null
+    } | undefined
+    if (!row) return null
+
+    // Keep only integer sequence numbers and byte counts resident. Payload
+    // strings are fetched and parsed one row at a time after aggregate
+    // admission, so a 40+ MB turn never becomes a 40+ MB JS array in main.
+    const metadata = this.selectEventHydrationMetadataForTurn.all(row.id) as Array<{
+      seq: number
+      payload_bytes?: number | null
+    }>
+    const eventCount = metadata.length
+    const payloadBytes = metadata.reduce((total, eventRow) => (
+      total + (typeof eventRow.payload_bytes === 'number'
+        ? Math.max(0, eventRow.payload_bytes)
+        : Number.POSITIVE_INFINITY)
+    ), 0)
+    const maxEventCount = typeof options.maxEventCount === 'number' && Number.isFinite(options.maxEventCount)
+      ? Math.max(0, Math.floor(options.maxEventCount))
+      : Number.POSITIVE_INFINITY
+    const maxPayloadBytes = typeof options.maxPayloadBytes === 'number' && Number.isFinite(options.maxPayloadBytes)
+      ? Math.max(0, Math.floor(options.maxPayloadBytes))
+      : Number.POSITIVE_INFINITY
+    const end = this.getEndPayload(row.id)
+    const turn: ChatTurnEventVisitRecord = {
+      id: row.id,
+      conversationId: row.conversation_id,
+      requestId: row.request_id,
+      status: row.status,
+      model: row.model,
+      activeTurnIndex: row.active_turn_index ?? normalizedTurnIndex,
+      createdAt: row.created_at,
+      completedAt: row.completed_at ?? undefined,
+      error: row.error ?? undefined,
+      ...(end ? { end } : {}),
+    }
+    if (eventCount > maxEventCount || payloadBytes > maxPayloadBytes) {
+      return { turn, eventCount, payloadBytes, admitted: false, parseFailed: false }
+    }
+
+    let parseFailed = false
+    let visitedCount = 0
+    for (const eventMetadata of metadata) {
+      const eventRow = this.selectEventPayloadForTurnSeq.get(row.id, eventMetadata.seq) as
+        | { payload_json?: string }
+        | undefined
+      if (typeof eventRow?.payload_json !== 'string') {
+        parseFailed = true
+        continue
+      }
+      try {
+        visitor(
+          JSON.parse(eventRow.payload_json) as CanonicalRadiusAgentEvent,
+          typeof eventMetadata.payload_bytes === 'number'
+            ? Math.max(0, eventMetadata.payload_bytes)
+            : eventRow.payload_json.length,
+        )
+        visitedCount += 1
+      } catch {
+        parseFailed = true
+      }
+    }
+    if (visitedCount !== eventCount) parseFailed = true
+    return { turn, eventCount, payloadBytes, admitted: true, parseFailed }
+  }
+
+  async visitConversationTurnEventsAsync(
+    conversationId: string,
+    turnIndex: number,
+    options: Pick<ChatTurnHydrationOptions, 'maxEventCount' | 'maxPayloadBytes'>,
+    visitor: (event: CanonicalRadiusAgentEvent, payloadBytes: number) => void,
+  ): Promise<ChatTurnEventVisitResult | null> {
+    this.flushAll()
+    const normalizedTurnIndex = Math.max(0, Math.floor(turnIndex))
+    const row = this.selectTurnByConversationAndIndex.get(
+      conversationId,
+      normalizedTurnIndex,
+    ) as {
+      id: string
+      conversation_id: string
+      request_id: string
+      status: ChatTurnStatus
+      model: string
+      active_turn_index?: number | null
+      created_at: number
+      completed_at?: number | null
+      error?: string | null
+    } | undefined
+    if (!row) return null
+
+    const metadata = this.selectEventHydrationMetadataForTurn.all(row.id) as Array<{
+      seq: number
+      payload_bytes?: number | null
+    }>
+    const eventCount = metadata.length
+    const payloadBytes = metadata.reduce((total, eventRow) => (
+      total + (typeof eventRow.payload_bytes === 'number'
+        ? Math.max(0, eventRow.payload_bytes)
+        : Number.POSITIVE_INFINITY)
+    ), 0)
+    const maxEventCount = typeof options.maxEventCount === 'number' && Number.isFinite(options.maxEventCount)
+      ? Math.max(0, Math.floor(options.maxEventCount))
+      : Number.POSITIVE_INFINITY
+    const maxPayloadBytes = typeof options.maxPayloadBytes === 'number' && Number.isFinite(options.maxPayloadBytes)
+      ? Math.max(0, Math.floor(options.maxPayloadBytes))
+      : Number.POSITIVE_INFINITY
+    const end = this.getEndPayload(row.id)
+    const turn: ChatTurnEventVisitRecord = {
+      id: row.id,
+      conversationId: row.conversation_id,
+      requestId: row.request_id,
+      status: row.status,
+      model: row.model,
+      activeTurnIndex: row.active_turn_index ?? normalizedTurnIndex,
+      createdAt: row.created_at,
+      completedAt: row.completed_at ?? undefined,
+      error: row.error ?? undefined,
+      ...(end ? { end } : {}),
+    }
+    if (eventCount > maxEventCount || payloadBytes > maxPayloadBytes) {
+      return { turn, eventCount, payloadBytes, admitted: false, parseFailed: false }
+    }
+
+    let parseFailed = false
+    let visitedCount = 0
+    let eventsSinceYield = 0
+    let bytesSinceYield = 0
+    for (const eventMetadata of metadata) {
+      const eventRow = this.selectEventPayloadForTurnSeq.get(row.id, eventMetadata.seq) as
+        | { payload_json?: string }
+        | undefined
+      if (typeof eventRow?.payload_json !== 'string') {
+        parseFailed = true
+      } else {
+        try {
+          const eventPayloadBytes = typeof eventMetadata.payload_bytes === 'number'
+            ? Math.max(0, eventMetadata.payload_bytes)
+            : eventRow.payload_json.length
+          visitor(JSON.parse(eventRow.payload_json) as CanonicalRadiusAgentEvent, eventPayloadBytes)
+          visitedCount += 1
+          eventsSinceYield += 1
+          bytesSinceYield += eventPayloadBytes
+        } catch {
+          parseFailed = true
         }
-        const end = this.getEndPayload(record.id)
-        return end ? { ...base, end } : base
-      })
+      }
+
+      if (
+        eventsSinceYield >= VIEWPORT_EVENT_VISIT_YIELD_MAX_EVENTS
+        || bytesSinceYield >= VIEWPORT_EVENT_VISIT_YIELD_MAX_BYTES
+      ) {
+        eventsSinceYield = 0
+        bytesSinceYield = 0
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+    }
+    if (visitedCount !== eventCount) parseFailed = true
+    return { turn, eventCount, payloadBytes, admitted: true, parseFailed }
   }
 
   getTurnConversationId(turnId: string): string | null {
     const row = this.selectTurnConversation.get(turnId) as { conversation_id?: string } | undefined
     const conversationId = row?.conversation_id
     return typeof conversationId === 'string' && conversationId.length > 0 ? conversationId : null
+  }
+
+  getStoredViewportProjection(
+    conversationId: string,
+    turnIndex: number,
+    schemaVersion: number,
+  ): ChatTurnStoredViewportProjection | null {
+    this.flushAll()
+    const normalizedTurnIndex = Math.max(0, Math.floor(turnIndex))
+    const row = this.selectTurnByConversationAndIndex.get(
+      conversationId,
+      normalizedTurnIndex,
+    ) as {
+      id: string
+      conversation_id: string
+      request_id: string
+      status: ChatTurnStatus
+      model: string
+      active_turn_index?: number | null
+      created_at: number
+      completed_at?: number | null
+      error?: string | null
+    } | undefined
+    if (!row || row.status === 'running') return null
+    const projection = this.selectViewportProjectionByTurn.get(row.id, schemaVersion) as {
+      schema_version?: number
+      event_count?: number
+      last_event_seq?: number
+      projection_json?: string
+    } | undefined
+    const eventIdentity = this.selectEventIdentityForTurn.get(row.id) as {
+      event_count?: number
+      last_event_seq?: number
+    } | undefined
+    if (
+      projection?.schema_version !== schemaVersion
+      || typeof projection.projection_json !== 'string'
+      || projection.event_count !== eventIdentity?.event_count
+      || projection.last_event_seq !== eventIdentity?.last_event_seq
+    ) return null
+    const end = this.getEndPayload(row.id)
+    return {
+      turn: {
+        id: row.id,
+        conversationId: row.conversation_id,
+        requestId: row.request_id,
+        status: row.status,
+        model: row.model,
+        activeTurnIndex: row.active_turn_index ?? normalizedTurnIndex,
+        createdAt: row.created_at,
+        completedAt: row.completed_at ?? undefined,
+        error: row.error ?? undefined,
+        ...(end ? { end } : {}),
+      },
+      schemaVersion,
+      projectionJson: projection.projection_json,
+    }
+  }
+
+  storeViewportProjection(turnId: string, schemaVersion: number, projectionJson: string): void {
+    if (!turnId || !Number.isFinite(schemaVersion) || !projectionJson) return
+    this.flushTurn(turnId)
+    const eventIdentity = this.selectEventIdentityForTurn.get(turnId) as {
+      event_count?: number
+      last_event_seq?: number
+    } | undefined
+    this.upsertViewportProjection.run(
+      turnId,
+      Math.max(1, Math.floor(schemaVersion)),
+      Math.max(0, eventIdentity?.event_count ?? 0),
+      Math.max(0, eventIdentity?.last_event_seq ?? 0),
+      projectionJson,
+      Date.now(),
+      restorationSourceJsonFromProjection(projectionJson) ?? 'null',
+    )
   }
 
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined {
@@ -700,6 +1272,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         patch?: string | null
         display_diff?: string | null
         first_changed_line?: number | null
+        snapshot_scope?: string | null
         is_binary: number
         created_at: number
       }
@@ -720,6 +1293,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         firstChangedLine: typeof record.first_changed_line === 'number' && Number.isFinite(record.first_changed_line)
           ? record.first_changed_line
           : null,
+        ...(record.snapshot_scope === 'item' || record.snapshot_scope === 'turn'
+          ? { snapshotScope: record.snapshot_scope }
+          : {}),
         isBinary: record.is_binary === 1,
         createdAt: record.created_at,
       }
@@ -784,17 +1360,80 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   private insertFileChangeEvent(event: CanonicalRadiusAgentEvent): void {
+    const projectPath = normalizeProjectPathForFileChange(event.payload.projectPath)
+    const toolId = normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId)
+    const snapshotScope = fileChangeSnapshotScope(event)
+    const rawSnapshotPaths = Array.isArray(event.payload.snapshotPaths)
+      ? event.payload.snapshotPaths
+      : null
+    const snapshotPaths = rawSnapshotPaths
+      ? new Set(rawSnapshotPaths.flatMap((rawPath) => {
+          if (typeof rawPath !== 'string') return []
+          const path = normalizeFileChangePath(rawPath, projectPath)
+          return path ? [path] : []
+        }))
+      : null
+
+    if (snapshotScope === 'turn' && event.payload.snapshotComplete === true) {
+      // A complete final snapshot represents the net before/after state of
+      // the turn. Tool and item records are streaming fallbacks only; keeping
+      // them would make an empty/reverted final snapshot appear non-empty.
+      this.deleteNonTurnFileChangesForCompleteSnapshot.run(event.turnId, projectPath)
+    }
+
+    if (snapshotScope && (snapshotScope === 'turn' || toolId)) {
+      const existingRows = this.selectSnapshotFileChanges.all(
+        event.turnId,
+        snapshotScope,
+        projectPath,
+        toolId,
+      ) as Array<{ path?: unknown }>
+      for (const row of existingRows) {
+        if (typeof row.path !== 'string') continue
+        if (snapshotPaths && snapshotPaths.has(row.path)) continue
+        if (!snapshotPaths) continue
+        this.deleteSnapshotFileChange.run(
+          event.turnId,
+          snapshotScope,
+          projectPath,
+          toolId,
+          row.path,
+        )
+      }
+    }
+
     for (const file of extractJournalFileChanges(event)) {
-      const path = normalizeFileChangePath(file.path)
+      const path = normalizeFileChangePath(file.path, projectPath)
       if (!path) continue
+
+      if (snapshotScope && (snapshotScope === 'turn' || toolId)) {
+        this.deleteSnapshotFileChange.run(
+          event.turnId,
+          snapshotScope,
+          projectPath,
+          toolId,
+          path,
+        )
+      }
+      if (snapshotScope === 'item' && toolId) {
+        // Completed tool events are retained as a legacy fallback, but the
+        // paired item snapshot is the authoritative representation of that
+        // tool's current file state and must replace the scraped delta.
+        this.deleteLegacyToolFileChange.run(
+          event.turnId,
+          projectPath,
+          toolId,
+          path,
+        )
+      }
 
       this.insertFileChange.run(
         event.turnId,
         event.seq,
         event.eventId,
         event.runId,
-        normalizeProjectPathForFileChange(event.payload.projectPath),
-        normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId),
+        projectPath,
+        toolId,
         path,
         file.status,
         file.additions,
@@ -802,6 +1441,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null,
         typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null,
         typeof file.firstChangedLine === 'number' && Number.isFinite(file.firstChangedLine) ? file.firstChangedLine : null,
+        snapshotScope,
         file.isBinary ? 1 : 0,
         sqliteNumber(event.createdAt, Date.now()),
       )
@@ -848,6 +1488,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     for (const row of rows) {
       if (typeof row.active_turn_index !== 'number' || !Number.isFinite(row.active_turn_index)) {
         this.backfilledFileChangesTurnIds.delete(row.id)
+        this.deleteViewportProjectionForTurn.run(row.id)
         this.deleteEventsForTurn.run(row.id)
         this.deleteFileChangesForTurn.run(row.id)
         this.deleteTurn.run(row.id)
@@ -857,6 +1498,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       const turnIndex = row.active_turn_index
       if (turnIndex < replaceFromTurnIndex) continue
       this.backfilledFileChangesTurnIds.delete(row.id)
+      this.deleteViewportProjectionForTurn.run(row.id)
       this.deleteEventsForTurn.run(row.id)
       this.deleteFileChangesForTurn.run(row.id)
       this.deleteTurn.run(row.id)

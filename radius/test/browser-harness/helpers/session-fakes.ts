@@ -55,6 +55,11 @@ export class FakeWebContents extends EventEmitter {
 
 export class FakeCdp implements AgentPageCdp {
   readonly sent: Array<{ method: string; params: Record<string, unknown> }> = []
+  evaluatePageFunctionImpl: (
+    source: string | ((...args: never[]) => unknown),
+    args?: unknown[],
+    options?: { world?: 'main' | 'isolated'; readonly?: boolean },
+  ) => Promise<unknown> = async () => 'about:blank'
   waitForLoadStateImpl: (state?: 'load' | 'domcontentloaded', timeoutMs?: number) => Promise<void> =
     async () => undefined
   detached = 0
@@ -62,6 +67,14 @@ export class FakeCdp implements AgentPageCdp {
   async sendJson(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     this.sent.push({ method, params })
     return {}
+  }
+
+  async evaluatePageFunction(
+    source: string | ((...args: never[]) => unknown),
+    args?: unknown[],
+    options?: { world?: 'main' | 'isolated'; readonly?: boolean },
+  ): Promise<unknown> {
+    return this.evaluatePageFunctionImpl(source, args, options)
   }
 
   async waitForLoadState(state?: 'load' | 'domcontentloaded', timeoutMs?: number): Promise<void> {
@@ -91,7 +104,7 @@ export function makeHarnessContext(overrides: {
   sessionId?: string
   profileId?: string | null
   browserTabId?: number
-  currentBrowserTab?: { tabId: string; title: string; url: string }
+  currentBrowserTab?: { tabId: string; title: string; url: string; browserTabId?: string }
   turnId?: string
 } = {}): RadiusAgentHostBrowserHarnessContext {
   return {

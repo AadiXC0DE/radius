@@ -28,6 +28,8 @@ export interface BrowserShellTerminalDataEvent {
 
 export interface BrowserShellTerminalEventSubscriptionRequest {
   channel: string
+  /** End cursor of replay data already rendered by this WebContents. */
+  replayCursor?: number
 }
 
 export interface BrowserShellTerminalSnapshot {
@@ -83,7 +85,12 @@ export interface BrowserShellTerminalStartRequest {
 }
 
 export type BrowserShellTerminalStartResponse =
-  | { success: true; snapshot: BrowserShellTerminalSnapshot; replayData: string }
+  | {
+      success: true
+      snapshot: BrowserShellTerminalSnapshot
+      replayData: string
+      replayCursor: number
+    }
   | { success: false; error: string }
 
 export interface BrowserShellTerminalWriteRequest {

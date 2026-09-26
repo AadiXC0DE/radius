@@ -26,14 +26,14 @@ import { Claude } from '@lobehub/icons';
  * React state rather than native <details>.
  */
 const summaryClassName = [
-    'inline-flex cursor-pointer cursor-interaction list-none items-center gap-1.5 rounded-md px-1 py-0.5',
+    'pointer-events-auto inline-flex cursor-pointer cursor-interaction list-none items-center gap-1.5 rounded-md px-1 py-0.5',
     'marker:hidden hover:bg-[var(--browser-chrome-hover-bg)]',
     '[&::-webkit-details-marker]:hidden',
 ].join(' ');
 // cursor-default: the rows are informational, not selectable text — the
 // I-beam reads as an affordance the row doesn't have.
 const rowClassName = [
-    'group/task-row block w-full cursor-default rounded-md px-2 py-1.5 text-left',
+    'group/task-row pointer-events-auto block w-full cursor-default rounded-md px-2 py-1.5 text-left',
     'hover:bg-[var(--browser-chrome-hover-bg)]',
 ].join(' ');
 /** The normalizer's row label repeats the state the suffix carries; show the bare description. */
@@ -104,7 +104,7 @@ export function BackgroundTasksStrip({ tasks, onStopTask, }) {
     const summary = runningCount > 0
         ? `Claude Code · ${runningCount} background ${noun}${runningCount === 1 ? '' : 's'} running`
         : `Claude Code · ${tasks.length} background ${noun}${tasks.length === 1 ? '' : 's'} stopped`;
-    return (<div data-background-tasks-strip="" className="group text-xs text-(--theme-fg-muted)">
+    return (<div data-background-tasks-strip="" className="pointer-events-none group text-xs text-(--theme-fg-muted)">
       <button type="button" aria-expanded={open} className={summaryClassName} onClick={() => setOpen((prev) => !prev)}>
         <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}/>
         <span>{summary}</span>

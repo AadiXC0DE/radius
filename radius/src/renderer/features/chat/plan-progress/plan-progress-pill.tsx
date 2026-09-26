@@ -92,7 +92,7 @@ export function PlanProgressPill({ plan }: { plan: ActivePlanProgress }) {
       className="relative h-8 w-full min-w-0"
     >
       <div className="absolute inset-x-0 bottom-1 flex min-h-7 items-center justify-center gap-2 pb-1">
-        <div className="group/plan-progress relative z-10 max-w-full min-w-0">
+        <div className="group/plan-progress pointer-events-auto relative z-10 max-w-full min-w-0">
           <div
             aria-label={`Plan progress: step ${currentStepNumber} of ${plan.totalCount}`}
             aria-live="polite"
@@ -115,6 +115,14 @@ export function PlanProgressPill({ plan }: { plan: ActivePlanProgress }) {
             role="tooltip"
             className="invisible absolute bottom-full left-1/2 z-[1000] mb-2 w-max max-w-[min(20rem,calc(100vw-1rem))] -translate-x-1/2 opacity-0 transition-[opacity,visibility] duration-100 group-hover/plan-progress:visible group-hover/plan-progress:opacity-100"
           >
+            <div
+              aria-hidden="true"
+              data-chat-plan-progress-hover-bridge="true"
+              className="pointer-events-auto absolute left-0 top-[calc(100%-1px)] h-[10px] w-full"
+              style={{
+                clipPath: 'polygon(0 0, 100% 0, calc(50% + 3rem) 100%, calc(50% - 3rem) 100%)',
+              }}
+            />
             <div className="flex max-h-[min(20rem,calc(100vh-1rem))] min-h-0 max-w-80 flex-1 flex-col overflow-hidden rounded-xl border border-[color-mix(in_srgb,var(--chat-input-border)_80%,transparent)] bg-[color-mix(in_srgb,var(--chat-input-bg)_70%,transparent)] backdrop-blur-sm">
               <ol className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 py-2">
                 {plan.steps.map((step) => (

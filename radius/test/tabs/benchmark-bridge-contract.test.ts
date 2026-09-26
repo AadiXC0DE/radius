@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const electronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT
 
@@ -655,9 +656,10 @@ test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.match(tabsContextSource, /getWebContentsById: runtime\.getWebContentsById/)
   assert.match(tabsSidebarSource, /useTabsBar\(\)/)
   assert.doesNotMatch(tabsSidebarSource, /useTabs\(\)/)
-  assert.match(tabsSidebarSource, /export const TabsSidebar = memo\(TabsSidebarComponent\)/)
+  assert.match(tabsSidebarSource, /const MemoizedTabsSidebar = memo\(TabsSidebarComponent\)/)
+  assert.match(tabsSidebarSource, /<MemoizedTabsSidebar onEnterFocusMode=\{onEnterFocusMode\}/)
   assert.match(tabsContextSource, /createWorktreeFromProjectSection: \(\.\.\.args\) => currentActions\(\)\.createWorktreeFromProjectSection/)
-  assert.match(tabsContextSource, /const tabsBarState = useMemo[\s\S]*projectsById,[\s\S]*creatingWorktreeRootPath,[\s\S]*tabSwitcherHighlightedTabId/)
+  assert.match(tabsContextSource, /const tabsBarState = useMemo[\s\S]*projectsById,[\s\S]*tabSwitcherHighlightedTabId/)
   assert.match(tabsContextSource, /\.\.\.tabsBarState,[\s\S]*\.\.\.tabsBarActions/)
   assert.doesNotMatch(tabsContextSource, /deferredTabsBarState/)
   assert.match(tabHoverCardActionsSource, /useTabsBar\(\)/)
@@ -807,7 +809,7 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.match(appSource, /useChatPanelSurfaceState\(\)/)
   assert.match(browserShellFrameSessionSource, /useChatPanelSurfaceState\(\)/)
   assert.doesNotMatch(browserShellFrameSessionSource, /useChatPanel\(\)/)
-  assert.match(appSource, /const handleToggleSidebar = useCallback\(\(\) =>/)
+  assert.match(appSource, /const handleToggleSidebar = useCallback\(\(source: 'button' \| 'shortcut' = 'button'\) =>/)
   assert.match(appSource, /onToggleSidebar=\{handleToggleSidebar\}/)
   assert.doesNotMatch(appSource, /useNativeBrowserShell/)
   assert.match(browserFrameSource, /const BrowserFrame = React\.memo\(function BrowserFrame/)
@@ -822,7 +824,7 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.match(browserCellActionsSource, /latestActionStateRef\.current\.tabId/)
   assert.doesNotMatch(browserCellActionsSource, /const cellOpts = React\.useMemo/)
   assert.match(browserSplitCellSource, /latestLeafIdRef/)
-  assert.match(browserSplitCellSource, /focusCellRef\.current\(latestLeafIdRef\.current\)/)
+  assert.match(browserSplitCellSource, /focusCellRef\.current\(latestLeafIdRef\.current, \{/)
   assert.match(browserSplitCellSource, /closeCellRef\.current\(latestLeafIdRef\.current\)/)
   assert.match(browserSplitCellSource, /\[bindFrameContentView, leaf\.id\]/)
   assert.match(browserCellTopBarSource, /const MemoizedBrowserTopBar = React\.memo\(BrowserTopBar\)/)

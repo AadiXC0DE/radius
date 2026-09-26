@@ -123,6 +123,7 @@ export * from './agent';
 // values, so modules that import the reducer value from this barrel (e.g. the
 // surface chat turn runtime) fail to load under the test runner without it.
 export { RadiusAgentEventReducer } from './agent/radius-event-reducer';
+export { withTurnFilePatchSnapshot } from './agent/file-patch-snapshot';
 export { collectAgentEvents } from './agent/collect-events';
 export { reconcileText } from './agent/reconcile-text';
 export { createPatchFromDisplayDiff, filePatchFromPayload, filePatchesFromToolCompletion, } from './agent/canonical-radius-events';
@@ -130,6 +131,7 @@ export { TOOL_TYPE_PATTERNS, BASH_EXPLORE_PATTERNS, INTERLEAVED_ADAPTER_IDS, isI
 export { buildMcpToolMetadata, parseMcpToolIdentity, resolveMcpToolIdentity, } from './agent/mcp';
 export { LEGACY_TOOL_NAME_TO_KIND, legacyToolKindForName, upgradeLegacyToolMetadata, legacyInterleavedModeForSource, legacySubagentBrandForToolName, resolveHarnessBrand, } from './agent/legacy-harness-compat';
 export { isSubagentItem, isCompactionItem, isSkillItem, isPlanItem, isQuestionItem, } from './agent/tool-semantics';
+export { buildChatTextRenderManifest, buildChatTurnRenderSource, buildChatTurnRenderManifest, buildChatTurnRenderManifestFromSource, buildChatTurnRestorationSource, isChatTurnRestorationSource, } from './agent/chat-turn-render-manifest';
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry';
 export { groupInterleavedBatches } from './agent/group-interleaved';
 // ============================================================================

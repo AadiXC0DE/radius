@@ -413,12 +413,16 @@ export interface McpToolInfo {
 }
 
 export interface BrowserToolTargetInfo {
+  tabId?: string
   id?: number
   webContentsId?: number
   targetId?: string
   browserTabId?: string | null
+  applicationId?: string
+  applicationName?: string
   url?: string
   title?: string
+  favicon?: string
   host?: string
   label?: string
 }
@@ -426,6 +430,13 @@ export interface BrowserToolTargetInfo {
 export interface BrowserToolInfo {
   action?: string
   target?: BrowserToolTargetInfo
+}
+
+export interface CommandActionInfo {
+  type: 'read' | 'listFiles' | 'search' | 'unknown'
+  path?: string
+  query?: string
+  name?: string
 }
 
 /**
@@ -447,6 +458,8 @@ export interface ToolMetadata {
   browser?: BrowserToolInfo
   /** The shell command, present for bash/terminal tools */
   command?: string
+  /** Provider-parsed command semantics, preferred over reparsing shell text in the UI. */
+  commandAction?: CommandActionInfo
   /**
    * The tool runs as a background task (backgrounded subagent/command). Its
    * row stays "running" long after later text streams, so the transcript

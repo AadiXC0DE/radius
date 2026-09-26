@@ -6,6 +6,7 @@ import {
   type RadiusAutomationCommand,
   type RadiusAutomationErrorCode,
 } from '@sandbox-technologies/radius-cli/protocol'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import {
   buildRadiusCoreProjectGitDiffPageUrl,
   buildRadiusCoreTerminalPopoutPageUrl,
@@ -24,7 +25,19 @@ type AutomationAdapterOptions = {
     url: string,
     options: { active: boolean; expectedRevision?: number; group?: number },
   ) => Promise<number | null>
+  openProjectChat?: (request: AutomationProjectChatOpenRequest) => Promise<number | null>
   workspaceModel: TabWorkspaceModel
+}
+
+export type AutomationProjectChatOpenRequest = {
+  active: boolean
+  anchorTabId?: number
+  direction?: BrowserShellElectronWebContentsTabSplitDirection
+  expectedRevision: number
+  keepAnchorActive: boolean
+  projectPath: string
+  requestedGroupId?: string
+  size?: number
 }
 
 type AutomationFailure = Error & {
@@ -280,12 +293,14 @@ export class TabAutomationAdapter {
   private readonly manager: TabManager
   private readonly navigate: AutomationAdapterOptions['navigate']
   private readonly openTab: AutomationAdapterOptions['openTab']
+  private readonly openProjectChat?: AutomationAdapterOptions['openProjectChat']
   private readonly workspaceModel: TabWorkspaceModel
 
   constructor(options: AutomationAdapterOptions) {
     this.manager = options.manager
     this.navigate = options.navigate
     this.openTab = options.openTab
+    this.openProjectChat = options.openProjectChat
     this.workspaceModel = options.workspaceModel
   }
 
@@ -356,6 +371,45 @@ export class TabAutomationAdapter {
     if (command.verb === 'open') {
       const requestedUrl = command.subject?.trim()
       if (!requestedUrl) throw failure('INVALID_REQUEST', 'tab open requires a URL')
+      const projectPath = optionString(command, 'projectPath')
+      if (projectPath && isChatPageUrl(requestedUrl)) {
+        if (!isBareRadiusPageUrl(requestedUrl, 'chat')) {
+          throw failure(
+            'INVALID_REQUEST',
+            '--project-path can only be used with a new radius://chat/ URL, not an existing conversation URL.',
+          )
+        }
+        if (!this.openProjectChat) {
+          throw failure('CAPABILITY_UNAVAILABLE', 'Project-aware chat opening is unavailable')
+        }
+        const expectedRevision = mutationCursor(command, snapshot)
+        const anchorValue = optionString(command, 'anchorTabId')
+        const requestedGroupValue = optionString(command, 'groupId')
+        const anchorTabId = anchorValue ? requireLiveTab(snapshot, anchorValue) : undefined
+        const requestedGroupId = requestedGroupValue
+          ? requireGroup(snapshot, requestedGroupValue).id
+          : undefined
+        const tabId = await this.openProjectChat({
+          active: !optionBoolean(command, 'background'),
+          ...(anchorTabId !== undefined
+            ? {
+                anchorTabId,
+                direction: direction(command),
+              }
+            : {}),
+          expectedRevision,
+          keepAnchorActive: optionBoolean(command, 'keepAnchorActive'),
+          projectPath,
+          ...(requestedGroupId ? { requestedGroupId } : {}),
+          ...(optionNumber(command, 'size') !== undefined ? { size: optionNumber(command, 'size') } : {}),
+        })
+        if (tabId === null) throw failure('COMMAND_CONFLICT', 'The project-aware chat tab could not be created')
+        return {
+          id: encodeTabId(tabId),
+          tabId: encodeTabId(tabId),
+          ...revisionResult(this.workspaceModel.getLatest()),
+        }
+      }
       const url = resolveAutomationOpenUrl(requestedUrl, command, snapshot)
       const expectedRevision = mutationCursor(command, snapshot)
       const anchorValue = optionString(command, 'anchorTabId')

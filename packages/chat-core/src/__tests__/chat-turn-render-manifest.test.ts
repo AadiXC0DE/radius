@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  buildChatTextRenderManifest,
+  buildChatTurnRenderSource,
+  buildChatTurnRenderManifest,
+  buildChatTurnRestorationSource,
+  isChatTurnRestorationSource,
+  type AgentRunEntry,
+} from '../index'
+
+describe('chat turn render manifest', () => {
+  it('retains expanded error text and rejects oversized visible Markdown without truncation', () => {
+    const run: AgentRunEntry = {
+      key: 'run', runId: 'run', turnIndex: 0,
+      items: [
+        { kind: 'thinking', key: 'work', runId: 'run', text: 'Details needed to understand the failure', isComplete: true },
+        { kind: 'error', key: 'error', runId: 'run', message: 'Failed' },
+        { kind: 'assistant', key: 'answer', runId: 'run', segmentId: 'answer', text: 'Try again.', isFinal: true },
+      ],
+    }
+    const source = buildChatTurnRestorationSource([run])!
+    expect(source.workBlocks[0].hasError).toBe(true)
+    expect(source.workBlocks[0].expandedTextBlocks).toContain('Details needed to understand the failure')
+    expect(isChatTurnRestorationSource(source)).toBe(true)
+    expect(isChatTurnRestorationSource({ ...source, orderedBlocks: [{ kind: 'final-assistant', blockIndex: 100 }] })).toBe(false)
+    const answer = run.items.at(-1)!
+    if (answer.kind === 'assistant') answer.text = 'Large answer '.repeat(10_000)
+    expect(buildChatTurnRestorationSource([run])).toBeNull()
+  })
+  it('separates wrapping prose from capped code-block geometry', () => {
+    expect(buildChatTextRenderManifest('Before\n```ts\nconst a = 1\nconst b = 2\n```\nAfter')).toEqual({
+      proseCharacterCount: 12,
+      proseExplicitLineCount: 2,
+      codeBlockLineCounts: [2],
+      imageCount: 0,
+      blockBreakCount: 0,
+      headingCount: 0,
+      listItemCount: 0,
+      tableRowCount: 0,
+    })
+  })
+
+  it('describes collapsed work, pinned steering, plan, compaction, final code, and files', () => {
+    const run: AgentRunEntry = {
+      key: 'run-1',
+      runId: 'run-1',
+      turnIndex: 4,
+      items: [
+        {
+          kind: 'thinking',
+          key: 'thinking',
+          runId: 'run-1',
+          text: 'Considering the implementation',
+          isComplete: true,
+          startedAtMs: 1_000,
+          completedAtMs: 5_000,
+        },
+        {
+          kind: 'tool',
+          key: 'read',
+          runId: 'run-1',
+          callId: 'read',
+          label: 'Read',
+          toolName: 'Read',
+          status: 'completed',
+        },
+        {
+          kind: 'system',
+          key: 'steer',
+          runId: 'run-1',
+          level: 'info',
+          display: 'status',
+          presentation: 'steering',
+          message: 'Steered conversation',
+        },
+        {
+          kind: 'assistant',
+          key: 'answer',
+          runId: 'run-1',
+          segmentId: 'answer',
+          isFinal: true,
+          text: 'Done.\n```ts\nconst answer = 42\n```',
+        },
+        {
+          kind: 'tool',
+          key: 'plan',
+          runId: 'run-1',
+          callId: 'plan',
+          label: 'Plan',
+          toolName: 'CodexPlan',
+          tool: { kind: 'plan' },
+          status: 'completed',
+          payload: { args: { markdown: '## Plan\n\n1. Ship it' } },
+        },
+        {
+          kind: 'system',
+          key: 'compaction',
+          runId: 'run-1',
+          level: 'info',
+          message: 'Context automatically compacted',
+        },
+        {
+          kind: 'tool',
+          key: 'diff',
+          runId: 'run-1',
+          callId: 'diff',
+          label: 'Turn diff',
+          toolName: 'TurnWorktreeDiff',
+          status: 'completed',
+          payload: {
+            result: {
+              success: {
+                snapshotScope: 'turn',
+                files: [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts' }],
+              },
+            },
+          },
+        },
+      ],
+    }
+
+    const manifest = buildChatTurnRenderManifest([run])
+    const source = buildChatTurnRenderSource([run])
+    expect(source.finalAssistantBlocks).toEqual(['Done.\n```ts\nconst answer = 42\n```'])
+    expect(source.workBlocks[0]?.segments).toEqual([
+      { kind: 'work' },
+      { kind: 'steering', steerOrdinal: 0, status: 'Steered conversation' },
+    ])
+    expect(manifest.version).toBe(2)
+    expect(manifest.workBlocks).toHaveLength(1)
+    expect(manifest.workBlocks[0]).toMatchObject({
+      itemCount: 3,
+      toolRowCount: 1,
+      hasError: false,
+      durationMs: 4_000,
+    })
+    expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(1)
+    expect(manifest.workBlocks[0].segments).toEqual([
+      { kind: 'work' },
+      {
+        kind: 'steering',
+        steerOrdinal: 0,
+        status: manifest.workBlocks[0].pinnedStatusBlocks[0],
+      },
+    ])
+    expect(manifest.finalAssistantBlocks[0].codeBlockLineCounts).toEqual([1])
+    expect(manifest.planDocumentBlocks).toHaveLength(1)
+    expect(manifest.contextCompactionCount).toBe(1)
+    expect(manifest.fileSummaryCounts).toEqual([3])
+    expect(manifest.orderedBlocks.map((block) => block.kind)).toEqual([
+      'work',
+      'final-assistant',
+      'plan-document',
+      'context-compaction',
+      'file-summary',
+    ])
+  })
+
+  it('records separate Worked disclosures split by a top-level status', () => {
+    const run: AgentRunEntry = {
+      key: 'run-2',
+      runId: 'run-2',
+      turnIndex: 5,
+      items: [
+        { kind: 'log', key: 'a', runId: 'run-2', source: 'test', text: 'first' },
+        {
+          kind: 'system',
+          key: 'status',
+          runId: 'run-2',
+          level: 'info',
+          display: 'status',
+          presentation: 'stopped',
+          message: 'Stopped',
+        },
+        { kind: 'error', key: 'b', runId: 'run-2', message: 'failed loudly' },
+      ],
+    }
+
+    const manifest = buildChatTurnRenderManifest([run])
+    expect(manifest.workBlocks).toHaveLength(2)
+    expect(manifest.workBlocks[0].hasError).toBe(true)
+    expect(manifest.workBlocks[1].hasError).toBe(true)
+    expect(manifest.topLevelStatusBlocks).toHaveLength(1)
+  })
+
+  it('keeps pinned transition rows out of expanded error-body geometry', () => {
+    const run: AgentRunEntry = {
+      key: 'run-3',
+      runId: 'run-3',
+      turnIndex: 6,
+      items: [
+        { kind: 'log', key: 'work', runId: 'run-3', source: 'test', text: 'working' },
+        {
+          kind: 'system',
+          key: 'reconnect',
+          runId: 'run-3',
+          level: 'info',
+          display: 'status',
+          presentation: 'reconnecting',
+          message: 'Reconnecting',
+        },
+        { kind: 'error', key: 'error', runId: 'run-3', message: 'failed' },
+      ],
+    }
+
+    const manifest = buildChatTurnRenderManifest([run])
+    expect(manifest.workBlocks).toHaveLength(1)
+    expect(manifest.workBlocks[0]).toMatchObject({
+      hasError: true,
+      itemCount: 3,
+    })
+    expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(1)
+    expect(manifest.workBlocks[0].expandedTextBlocks).toHaveLength(2)
+  })
+})

@@ -1,5 +1,12 @@
 export const BROWSER_RUN_TAB_CAPABILITIES = {
-  observation: ['observe', 'visibleDom', 'screenshot', 'inspect', 'inspectRoutes'],
+  observation: ['ax.get', 'ax.snapshot', 'observe', 'visibleDom', 'screenshot', 'inspect', 'inspectRoutes'],
+  ax: {
+    note: 'tab.ax.get() returns the accessibility tree the observation shows: one line per element ("- role \\"name\\" [state] [ref=eN]"), nested by hierarchy, text in reading order. Act on a ref directly; refs stay valid until the element is removed.',
+    read: ['get({ maxChars?, root?, mode?: "full" | "diff" | "auto" })', 'snapshot()'],
+    diff: 'The first tab.ax.get() on a document returns the whole tree; later calls return only added (+) and removed (-) lines with their unchanged ancestors for context. Pass { mode: "full" } to re-read everything.',
+    actions: ['click', 'dblclick', 'hover', 'fill', 'clear', 'replaceText', 'type', 'press', 'check', 'uncheck', 'selectOption', 'scrollIntoView', 'focus', 'innerText', 'textContent', 'getAttribute', 'isVisible', 'isEnabled', 'boundingBox', 'locator'],
+    example: 'const tree = await tab.ax.get(); await tab.ax.fill("e14", "radius"); await tab.ax.press("e14", "Enter"); return await tab.ax.get({ maxChars: 8000 })',
+  },
   query: ['searchPage', 'findText', 'findElements'],
   nativeInput: ['click', 'doubleClick', 'move', 'drag', 'type', 'keypress', 'scroll'],
   domInput: ['click', 'doubleClick', 'scroll', 'type', 'keypress'],
@@ -11,7 +18,9 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   locators: ['locator', 'frameLocator', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId'],
   locatorActions: [
     'click', 'dblclick', 'hover', 'fill', 'clear', 'replaceText', 'type', 'press', 'selectOption', 'check', 'uncheck', 'isChecked',
-    'getAttribute', 'innerText', 'textContent', 'isVisible', 'isEnabled', 'focus', 'boundingBox',
+    'getAttribute', 'innerText', 'textContent', 'innerHTML', 'inputValue', 'selectedValues', 'allTextContents', 'allInnerTexts',
+    'isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isFocused', 'isInViewport', 'setChecked', 'focus', 'blur',
+    'selectText', 'pressSequentially', 'dispatchEvent', 'ariaSnapshot', 'ariaRole', 'computedStyle', 'boundingBox',
     'count', 'all', 'first', 'last', 'nth', 'filter', 'scrollIntoViewIfNeeded', 'waitFor', 'evaluate', 'evaluateAll',
   ],
   radiuswright: ['observe', 'controls', 'selectOption', 'expectPopup', 'dragAndDrop', 'setCombobox', 'setDate', 'setRange'],
@@ -25,9 +34,10 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   verification: {
     note: 'Verify outcomes against live page state, not against what your code returned. tab.expect(...) re-reads the page; tab.checkpoint(...) records a falsifiable verification-ledger entry. Mark the final result state with { decisive: true } to capture a proof screenshot of the working tab.',
     expect: [
-      'toBeVisible', 'toBeHidden', 'toBeEnabled', 'toBeChecked',
+      'toBeVisible', 'toBeHidden', 'toBeEnabled', 'toBeDisabled', 'toBeChecked', 'toBeEditable', 'toBeAttached', 'toBeEmpty', 'toBeFocused', 'toBeInViewport',
       'toHaveCount', 'toHaveCountGreaterThan', 'toHaveCountAtLeast',
-      'toHaveText', 'toContainText', 'toHaveAttribute', 'toHaveURL', 'toHaveTitle',
+      'toHaveText', 'toContainText', 'toHaveValue', 'toHaveValues', 'toHaveClass', 'toContainClass', 'toHaveId', 'toHaveCSS', 'toHaveRole', 'toHaveAttribute', 'toHaveURL', 'toHaveTitle',
+      'not.<matcher> negates any of the above (e.g. tab.expect(loc).not.toContainText("Sold out"))',
     ],
     checkpoint: ['claim', 'assert', 'decisive', 'note'],
     example: 'await tab.checkpoint({ claim: "price filter applied", assert: [tab.expect(tab.getByText(/under \\$50/)).toBeVisible(), tab.expect(tab.locator(".results .item")).toHaveCountGreaterThan(0), tab.expect(tab).toHaveURL(/price_max=50/)], decisive: true })',

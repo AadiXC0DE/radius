@@ -1,5 +1,6 @@
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import type { AgentPage } from '../session/agent-page.ts'
@@ -39,8 +40,15 @@ export async function bindSnapshotToSession(
   if (isChatSurfaceUrl(wc.getURL())) {
     throw new Error('browser_claim_tab cannot claim the chat page target.')
   }
-  const page = session.bindWebContents(wc, { rendererManaged: true, context })
+  const page = await session.bindWebContentsForControl(wc, {
+    rendererManaged: true,
+    context,
+    expectedUrl: snapshot.url,
+  })
   page.rendererTab = rendererTabIdentity(snapshot)
+  page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
+  // A claimed tab that is not the visible one must keep answering input.
+  if (!snapshot.active) await page.applyBackgroundInputEmulation()
   return page
 }
 
@@ -139,6 +147,7 @@ function sessionPageTabFields(page: AgentPage) {
     webContentsId: page.wc.id,
     title: page.title,
     url: page.url,
+    ...(page.rendererTab?.favicon ? { favicon: page.rendererTab.favicon } : {}),
     active: false,
     ownership: page.kind,
     groupId: null,
@@ -174,7 +183,6 @@ export function agentTabSnapshotForPage(page: AgentPage, agentSelected: boolean)
       tabId: fields.tabId,
       browserTabId: fields.browserTabId,
       browserWindowId: null,
-      rendererWebContentsId: page.wc.id,
       targetId: page.targetId,
       targetWebContentsId: page.wc.id,
     },

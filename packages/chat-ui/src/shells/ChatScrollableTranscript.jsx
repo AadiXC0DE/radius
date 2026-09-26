@@ -10,18 +10,24 @@
  */
 import * as React from 'react';
 import clsx from 'clsx';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
+import { withTurnFilePatchSnapshot } from '@inspector/chat-core';
+import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState';
+import { TranscriptLayoutAnimationContext } from '../contexts/TranscriptLayoutAnimationContext';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { RollingDiffStats } from '../components/RollingDiffStats';
+import { ProjectionTextSkeleton } from '../components/ProjectionTextSkeleton';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyAgentResponseButton } from './CopyAgentResponseButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
+import { CHAT_FILE_SUMMARY_VISIBLE_LIMIT, getCachedChatUserMessageHeight, getCachedChatTurnLayoutPlan, getCachedChatTurnLayoutPlanFromSource, CHAT_TURN_LAYOUT_PLAN_VERSION, invalidateChatTurnLayoutCaches, } from './chatTurnDeterministicLayout';
 import { AgentStreamingContext, } from '../contexts/AgentStreamingContext';
 import { ChatMessageEditingContext, } from '../contexts/ChatMessageEditingContext';
+import { ChatVirtualRowGeometryContext, } from '../contexts/ChatVirtualRowGeometryContext';
 import { UndoBaselineContext } from '../contexts/UndoBaselineContext';
 import { UserMessageEditingStateContext, } from '../contexts/UserMessageEditingStateContext';
 import { computePlanningStatusOverride } from '../helpers/computePlanningStatusOverride';
@@ -29,6 +35,8 @@ import { formatDurationShort } from '../helpers/streamingTextUtils';
 import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { buildChatHistoryString } from './copyChatHistory';
 import { setUserMessageEditingState } from './chatEditingStateCache';
+import { expandInterleavedWorkInArrivalOrder } from './interleavedWorkOrder';
+import { CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX, computeChatVirtualOffsets, DEFAULT_CHAT_TURN_OVERSCAN_PX, dropStaleChatVirtualMeasurements, estimateChatTurnRenderManifestHeight, estimateWrappedTextLineCount, findChatVirtualPrefetchRange, findChatVirtualVisibleRange, resolveChatVirtualAnchorScrollTop, } from './chatTurnVirtualization';
 const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1';
 const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff';
 function logChatReviewDiffTranscript(stage, detail = {}) {
@@ -64,6 +72,7 @@ const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39;
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10;
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2;
 const EMPTY_MODEL_CHANGE_EVENTS = [];
+const EMPTY_INTRA_TURN_USER_ENTRIES = [];
 const MIN_RENDER_WINDOW_TURN_GROUPS = 1;
 const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem';
 const OFFSCREEN_TURN_GROUP_FALLBACK_HEIGHT_PX = 448;
@@ -73,6 +82,206 @@ const DEFAULT_DEFERRED_AGENT_BATCH_SIZE = 4;
 const DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS = 80;
 const DEFAULT_DEFERRED_AGENT_PLACEHOLDER_MIN_HEIGHT = '18rem';
 const DEFAULT_SUSPENDED_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem';
+const CHAT_VIRTUAL_SCROLL_SETTLE_MS = 120;
+const CHAT_VIRTUAL_MIN_RUNWAY_VIEWPORTS = 3;
+const CHAT_VIRTUAL_MAX_RUNWAY_VIEWPORTS = 8;
+const CHAT_VIRTUAL_TRAILING_RUNWAY_VIEWPORTS = 1;
+const CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS = 2;
+const CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS = 650;
+const WORKED_DISCLOSURE_ANCHOR_MS = 250;
+function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, projectionPlaceholderContentHeight, measurementIdentity, allowOverflow = false, anchorToBottom = false, onDisclosureToggle, onMeasure, children, }) {
+    const rowRef = React.useRef(null);
+    const measurementRef = React.useRef(null);
+    const disclosureLayoutUrgentUntilRef = React.useRef(0);
+    const disclosureSettleTimerRef = React.useRef(null);
+    const [cullingSuspended, setCullingSuspended] = React.useState(false);
+    const beginDisclosureTransition = React.useCallback(() => {
+        disclosureLayoutUrgentUntilRef.current = Date.now() + CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS;
+        setCullingSuspended(true);
+        if (disclosureSettleTimerRef.current !== null) {
+            window.clearTimeout(disclosureSettleTimerRef.current);
+        }
+        disclosureSettleTimerRef.current = window.setTimeout(() => {
+            disclosureSettleTimerRef.current = null;
+            setCullingSuspended(false);
+        }, CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS);
+    }, []);
+    React.useEffect(() => () => {
+        if (disclosureSettleTimerRef.current !== null) {
+            window.clearTimeout(disclosureSettleTimerRef.current);
+        }
+    }, []);
+    const geometry = React.useMemo(() => ({
+        beginDisclosureTransition,
+        syncDisclosureState(disclosure) {
+            // The disclosure body may animate for several frames. Keep the row's
+            // item subtree mounted and let ResizeObserver publish the real animated
+            // height instead of clipping directly to the final semantic height.
+            beginDisclosureTransition();
+            onDisclosureToggle(disclosure);
+        },
+        cullingSuspended,
+        projectionPlaceholderHeight,
+        projectionPlaceholderContentHeight,
+    }), [beginDisclosureTransition, cullingSuspended, onDisclosureToggle, projectionPlaceholderHeight, projectionPlaceholderContentHeight]);
+    React.useLayoutEffect(() => {
+        const row = rowRef.current;
+        const element = measurementRef.current;
+        if (!row || !element)
+            return undefined;
+        const measure = (urgent = false, observedHeight) => {
+            const height = observedHeight
+                ?? Math.max(element.offsetHeight, element.getBoundingClientRect().height);
+            if (height <= 0)
+                return;
+            if (urgent) {
+                // Reserve the animated height before paint. The scroll owner applies
+                // the matching correction synchronously, without forcing a React
+                // reconciliation of the transcript from inside ResizeObserver.
+                row.style.height = `${Math.ceil(height)}px`;
+                onMeasure(rowKey, height, { measurementIdentity, urgent });
+                return;
+            }
+            onMeasure(rowKey, height, { measurementIdentity, urgent });
+        };
+        const isDisclosureLayoutUrgent = () => (Date.now() <= disclosureLayoutUrgentUntilRef.current);
+        measure();
+        const resizeObserver = typeof ResizeObserver === 'undefined'
+            ? null
+            : new ResizeObserver((entries) => {
+                const entry = entries[0];
+                const height = entry?.borderBoxSize?.[0]?.blockSize
+                    ?? Math.max(element.offsetHeight, element.getBoundingClientRect().height);
+                measure(isDisclosureLayoutUrgent(), height);
+            });
+        resizeObserver?.observe(element);
+        return () => {
+            resizeObserver?.disconnect();
+        };
+    }, [measurementIdentity, onMeasure, rowKey]);
+    // A replacement subtree can be taller than its reservation for the one
+    // frame before ResizeObserver commits the new measured height. Clip that
+    // transient mismatch so it can never paint over the next logical row.
+    return (<div ref={rowRef} data-chat-virtual-row="true" data-chat-virtual-row-key={rowKey} data-chat-virtual-row-overflow={allowOverflow ? 'visible' : 'clip'} data-chat-virtual-row-culling-suspended={cullingSuspended ? 'true' : undefined} style={{
+            height: reservedHeight,
+            overflow: allowOverflow ? 'visible' : 'clip',
+            // The reservation is rounded, while the drawer inside it animates
+            // through fractional heights.
+            // When following the bottom, put that rounding remainder above the
+            // content: its bottom then moves exactly with the scroll correction.
+            // Keep overflowing replacements top-aligned until they are measured.
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: anchorToBottom ? 'safe flex-end' : 'flex-start',
+        }}>
+      <ChatVirtualRowGeometryContext.Provider value={geometry}>
+        <div ref={measurementRef} data-chat-virtual-row-measurement="true" style={{ flexShrink: 0 }}>
+          {children}
+        </div>
+      </ChatVirtualRowGeometryContext.Provider>
+    </div>);
+}
+function estimateAgentItemHeight(item, charactersPerLine, includeAgentRunActions = true) {
+    switch (item.kind) {
+        case 'assistant':
+            return 24 + estimateWrappedTextLineCount(item.text, charactersPerLine) * 24;
+        case 'thinking':
+            return item.isComplete ? 44 : 52 + Math.min(8, estimateWrappedTextLineCount(item.text, charactersPerLine)) * 20;
+        case 'tool':
+            return 38;
+        case 'explore':
+        case 'interleaved-explore':
+            return 44;
+        case 'system': {
+            if (item.details?.projectionPending === true) {
+                const layoutPlan = item.details.projectionPendingLayoutPlan;
+                if (layoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION)
+                    return layoutPlan.height;
+                const manifestHeight = estimateChatTurnRenderManifestHeight(item.details.projectionPendingRenderManifest, charactersPerLine, { includeAgentRunActions });
+                if (manifestHeight !== undefined)
+                    return manifestHeight;
+                const characterCount = Number(item.details.projectionPendingCharacterCount);
+                const explicitLineCount = Number(item.details.projectionPendingLineCount);
+                const wrappedLineCount = Number.isFinite(characterCount) && characterCount > 0
+                    ? Math.ceil(characterCount / Math.max(1, charactersPerLine))
+                    : 1;
+                const lineCount = Math.max(2, wrappedLineCount, Number.isFinite(explicitLineCount) ? Math.floor(explicitLineCount) : 1);
+                // The skeleton is inside an item shell (pb-1) and a response with
+                // an action row, even while its copy button is invisible.
+                return 24 + lineCount * 22 + 4 + (includeAgentRunActions ? CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX : 0);
+            }
+            return 24 + estimateWrappedTextLineCount(item.message, charactersPerLine) * 22;
+        }
+        case 'error':
+            return 32 + estimateWrappedTextLineCount(item.message, charactersPerLine) * 22;
+        case 'log':
+            return 24 + Math.min(12, estimateWrappedTextLineCount(item.text, charactersPerLine)) * 20;
+    }
+}
+function estimateProjectionPlaceholderHeight(group, viewportWidth, includeAgentRunActions) {
+    const steeringHeight = group.intraTurnUserEntries.reduce((height, entry) => height + getCachedChatUserMessageHeight(entry, viewportWidth, { intraTurn: true }), 0);
+    const pendingItem = group.agentItem?.entry.items.find((item) => (item.kind === 'system' && item.details?.projectionPending === true));
+    if (!pendingItem) {
+        if (!group.agentItem)
+            return undefined;
+        return getCachedChatTurnLayoutPlan([group.agentItem.entry], Math.max(320, viewportWidth || 760), { includeAgentRunActions }).height + steeringHeight;
+    }
+    const safeWidth = Math.max(320, viewportWidth || 760);
+    const agentCharactersPerLine = Math.max(32, Math.floor((safeWidth - 48) / 8));
+    const pendingLayoutPlan = pendingItem?.kind === 'system'
+        ? pendingItem.details?.projectionPendingLayoutPlan
+        : undefined;
+    if (pendingLayoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION) {
+        return pendingLayoutPlan.height + steeringHeight;
+    }
+    return estimateAgentItemHeight(pendingItem, agentCharactersPerLine, includeAgentRunActions) + steeringHeight;
+}
+function estimateTurnGroupHeight(group, viewportWidth, hasModelChangeDivider, includeAgentRunActions) {
+    const safeWidth = Math.max(320, viewportWidth || 760);
+    let height = getCachedChatUserMessageHeight(group.userEntry, safeWidth);
+    if (group.agentItem) {
+        height += estimateProjectionPlaceholderHeight(group, safeWidth, includeAgentRunActions) ?? 0;
+    }
+    if (hasModelChangeDivider)
+        height += 52;
+    return group.agentItem
+        ? Math.max(120, Math.ceil(height))
+        : Math.max(MIN_MEASURED_TURN_GROUP_HEIGHT_PX, Math.ceil(height));
+}
+export function agentItemMeasurementIdentity(item) {
+    switch (item.kind) {
+        case 'assistant':
+            return `${item.kind}:${item.key}:${item.isFinal ? item.text.length : 'streaming'}`;
+        case 'thinking':
+            return `${item.kind}:${item.key}:${item.isComplete ? item.text.length : 'streaming'}:${item.children?.length ?? 0}`;
+        case 'tool':
+            return `${item.kind}:${item.key}:${item.status}:${item.streamingContent?.length ?? 0}:${item.contentHistory?.length ?? 0}`;
+        case 'explore':
+            return `${item.kind}:${item.key}:${item.items.length}:${item.optimisticActive ? 1 : 0}`;
+        case 'interleaved-explore':
+            return `${item.kind}:${item.key}:${item.items.length}:${item.isActive ? 1 : 0}`;
+        case 'system': {
+            const pendingLayoutPlan = item.details?.projectionPendingLayoutPlan;
+            const layoutIdentity = pendingLayoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION
+                ? `${pendingLayoutPlan.version}:${pendingLayoutPlan.width}:${pendingLayoutPlan.height}:${pendingLayoutPlan.includeAgentRunActions ? 1 : 0}`
+                : 'no-layout';
+            return `${item.kind}:${item.key}:${item.message.length}:${item.display ?? ''}:${layoutIdentity}`;
+        }
+        case 'error':
+            return `${item.kind}:${item.key}:${item.message.length}`;
+        case 'log':
+            return `${item.kind}:${item.key}:${item.text.length}`;
+    }
+}
+function turnGroupMeasurementIdentity(group, hasModelChangeDivider) {
+    return [
+        group.userEntry.key,
+        group.userEntry.text.length,
+        hasModelChangeDivider ? 1 : 0,
+        ...group.intraTurnUserEntries.map((entry) => `${entry.key}:${entry.text.length}`),
+        ...(group.agentItem?.entry.items.map(agentItemMeasurementIdentity) ?? []),
+    ].join('|');
+}
 function ModelChangeDivider({ event, visualStyle, }) {
     return (<div data-chat-model-change-event="true" className={clsx(visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3', 'flex items-center gap-3 text-[13px] leading-none text-neutral-500 dark:text-neutral-400')} aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}>
       <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
@@ -246,7 +455,7 @@ const AgentRunCopyButton = ({ itemKey, responseText, dimmedClasses, dimmedStyle,
             'opacity-100 pointer-events-auto': showCopyButton && isMostRecentMessage,
             'opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100': showCopyButton && !isMostRecentMessage,
             'opacity-0 pointer-events-none': !showCopyButton,
-        })} style={dimmedStyle}>
+        })} style={{ ...dimmedStyle, minHeight: CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX }}>
       <CopyAgentResponseButton text={responseText}/>
       {timeLabel ? (<span data-chat-agent-run-time="true" className="max-w-0 overflow-hidden whitespace-nowrap text-[13.5px] opacity-0 transition-[max-width,opacity] duration-150 group-hover:max-w-[5rem] group-hover:opacity-100 group-focus-within:max-w-[5rem] group-focus-within:opacity-100">
           {timeLabel}
@@ -469,81 +678,6 @@ function mergeAgentRunIntoTurn(existing, next) {
         },
     };
 }
-function getLastRenderableInterleavedIndex(item) {
-    for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
-        const interleavedItem = item.items[idx];
-        if (interleavedItem.kind === 'tool')
-            return idx;
-        if (interleavedItem.text.trim())
-            return idx;
-    }
-    return -1;
-}
-function createInterleavedThinkingItem(parent, segment, isActive) {
-    return {
-        kind: 'thinking',
-        key: `${parent.key}-${segment.key}-thinking`,
-        runId: parent.runId,
-        text: segment.text.trim(),
-        isComplete: !isActive,
-        startedAtMs: parent.startedAtMs,
-        completedAtMs: isActive ? undefined : parent.completedAtMs,
-    };
-}
-function createInterleavedToolGroupItem(parent, tools, groupStartIndex, groupEndIndex, lastRenderableIndex) {
-    const isActive = parent.isActive && groupEndIndex === lastRenderableIndex;
-    return {
-        kind: 'interleaved-explore',
-        key: `${parent.key}-tools-${groupStartIndex}`,
-        runId: parent.runId,
-        items: tools,
-        isActive,
-        startedAtMs: parent.startedAtMs,
-        completedAtMs: isActive ? undefined : parent.completedAtMs,
-    };
-}
-function expandInterleavedWorkInArrivalOrder(item) {
-    if (item.kind !== 'interleaved-explore')
-        return [item];
-    let hasTool = false;
-    let hasThinking = false;
-    for (const interleavedItem of item.items) {
-        if (interleavedItem.kind === 'tool') {
-            hasTool = true;
-            continue;
-        }
-        if (interleavedItem.text.trim())
-            hasThinking = true;
-    }
-    if (!hasTool || !hasThinking)
-        return [item];
-    const expanded = [];
-    const lastRenderableIndex = getLastRenderableInterleavedIndex(item);
-    let toolGroup = [];
-    let toolGroupStartIndex = -1;
-    const flushToolGroup = (groupEndIndex) => {
-        if (toolGroup.length === 0)
-            return;
-        expanded.push(createInterleavedToolGroupItem(item, toolGroup, toolGroupStartIndex, groupEndIndex, lastRenderableIndex));
-        toolGroup = [];
-        toolGroupStartIndex = -1;
-    };
-    for (let idx = 0; idx < item.items.length; idx += 1) {
-        const interleavedItem = item.items[idx];
-        if (interleavedItem.kind === 'tool') {
-            if (toolGroup.length === 0)
-                toolGroupStartIndex = idx;
-            toolGroup.push(interleavedItem);
-            continue;
-        }
-        flushToolGroup(idx - 1);
-        if (interleavedItem.text.trim()) {
-            expanded.push(createInterleavedThinkingItem(item, interleavedItem, item.isActive && idx === lastRenderableIndex));
-        }
-    }
-    flushToolGroup(item.items.length - 1);
-    return expanded.length > 0 ? expanded : [item];
-}
 function hasRenderableWorkSurface(item) {
     // Transition notices stay in the collapsible work region alongside tool calls.
     if (isSteeringTranscriptStatusItem(item) || isReconnectTranscriptStatusItem(item))
@@ -690,6 +824,7 @@ function collectFileChangeTools(items) {
 }
 function normalizeChatFileChangePath(path, projectPath) {
     let normalized = path.trim().replace(/\\/g, '/');
+    const isAbsolutePath = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized);
     const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? '';
     if (normalizedProjectPath) {
         const comparablePath = normalized.replace(/^\/+/, '');
@@ -697,15 +832,21 @@ function normalizeChatFileChangePath(path, projectPath) {
         if (comparablePath === comparableProjectPath || comparablePath.startsWith(`${comparableProjectPath}/`)) {
             normalized = comparablePath.slice(comparableProjectPath.length).replace(/^\/+/, '');
         }
+        else if (isAbsolutePath) {
+            return null;
+        }
     }
-    return normalized || path;
+    return normalized || null;
 }
 export function collectChatFileChanges(items) {
     const byPath = new Map();
     const addFile = (file, authoritative) => {
+        const normalizedPath = normalizeChatFileChangePath(file.path, file.projectPath);
+        if (!normalizedPath)
+            return;
         const normalizedFile = {
             ...file,
-            path: normalizeChatFileChangePath(file.path, file.projectPath),
+            path: normalizedPath,
         };
         const identity = `${normalizedFile.projectPath ?? ''}\0${normalizedFile.path}`;
         const current = byPath.get(identity);
@@ -728,7 +869,7 @@ export function collectChatFileChanges(items) {
             },
         });
     };
-    const fileChangeTools = collectFileChangeTools(items);
+    const fileChangeTools = collectFileChangeTools(items).map(withTurnFilePatchSnapshot);
     const turnSnapshotTools = fileChangeTools.filter((tool) => {
         const { success } = extractToolPayload(tool);
         return success.snapshotScope === 'turn';
@@ -783,7 +924,6 @@ export function collectChatFileChanges(items) {
 function pluralFiles(count) {
     return `${count} ${count === 1 ? 'file' : 'files'}`;
 }
-const FILE_CHANGE_SUMMARY_VISIBLE_LIMIT = 3;
 const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' };
 const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<RollingDiffStats linesAdded={additions} linesRemoved={deletions} className="font-normal"/>);
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
@@ -850,8 +990,8 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     if (files.length === 0)
         return null;
     const totalLabel = `Edited ${pluralFiles(files.length)}`;
-    const visibleFiles = files.slice(0, FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
-    const overflowFiles = files.slice(FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
+    const visibleFiles = files.slice(0, CHAT_FILE_SUMMARY_VISIBLE_LIMIT);
+    const overflowFiles = files.slice(CHAT_FILE_SUMMARY_VISIBLE_LIMIT);
     const hiddenFileCount = overflowFiles.length;
     const hasOverflowFiles = hiddenFileCount > 0;
     const renderFileRow = (file, showDivider) => (<div key={`${file.projectPath ?? ''}\0${file.path}`} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
@@ -910,9 +1050,21 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
       </div>
     </div>);
 };
-const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments }) => {
+const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
+    const reducedMotion = useReducedMotion();
+    const openRef = React.useRef(defaultOpen);
     const [activeNowMs, setActiveNowMs] = React.useState(() => (isActive ? Date.now() : undefined));
+    const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
+    const beginDisclosureTransitionRef = React.useRef(virtualRowGeometry?.beginDisclosureTransition);
+    beginDisclosureTransitionRef.current = virtualRowGeometry?.beginDisclosureTransition;
+    const setOpenForTransition = React.useCallback((nextOpen) => {
+        if (openRef.current === nextOpen)
+            return;
+        openRef.current = nextOpen;
+        beginDisclosureTransitionRef.current?.();
+        setOpen(nextOpen);
+    }, []);
     // While the turn is active the work block stays expanded and cannot be
     // collapsed; once it completes it auto-collapses but remains re-expandable.
     const wasActiveRef = React.useRef(isActive);
@@ -920,7 +1072,7 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
         const wasActive = wasActiveRef.current;
         wasActiveRef.current = isActive;
         if (isActive || hasError) {
-            setOpen(true);
+            setOpenForTransition(true);
             return;
         }
         if (wasActive) {
@@ -931,19 +1083,19 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
             // just snaps shut. Hold the work detail open for one painted frame so the
             // reorganized-but-still-expanded layout settles, then animate the drawer
             // closed on the next frame.
-            setOpen(true);
+            setOpenForTransition(true);
             let secondRaf = 0;
             const firstRaf = requestAnimationFrame(() => {
-                secondRaf = requestAnimationFrame(() => setOpen(false));
+                secondRaf = requestAnimationFrame(() => setOpenForTransition(false));
             });
             return () => {
                 cancelAnimationFrame(firstRaf);
                 cancelAnimationFrame(secondRaf);
             };
         }
-        setOpen(false);
+        setOpenForTransition(false);
         return undefined;
-    }, [hasError, isActive]);
+    }, [hasError, isActive, setOpenForTransition]);
     React.useEffect(() => {
         if (!isActive)
             return;
@@ -953,9 +1105,10 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
     }, [isActive]);
     const { startedAtMs, completedAtMs } = React.useMemo(() => getWorkTiming(workItems, isActive), [isActive, workItems]);
     const resolvedCompletedAtMs = completedAtMs ?? activeNowMs;
-    const durationMs = startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
+    const measuredDurationMs = startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
         ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
         : undefined;
+    const durationMs = durationMsOverride ?? measuredDurationMs;
     const isWorking = isActive && !completedAtMs;
     const labelPrefix = isWorking ? 'Working' : hasError ? 'Failed' : 'Worked';
     let label = labelPrefix;
@@ -972,7 +1125,12 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
     const shouldShowHeaderDivider = isActive;
     const shouldShowFooterDivider = !isActive && hasFollowingContent;
     return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-2', shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}>
-      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={() => setOpen((prev) => !prev)}>
+      {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={(event) => {
+                const nextOpen = !open;
+                virtualRowGeometry?.syncDisclosureState(event.currentTarget.parentElement ?? event.currentTarget, nextOpen);
+                openRef.current = nextOpen;
+                setOpen(nextOpen);
+            }}>
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>
@@ -992,7 +1150,11 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
       {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
           </div>) : (<AnimatePresence key={segment.key} initial={false}>
-            {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
+            {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: reducedMotion ? 'auto' : 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{
+                    height: reducedMotion ? 'auto' : 0,
+                    opacity: 0,
+                    transition: { duration: reducedMotion ? 0 : 0.15, ease: [0.33, 1, 0.68, 1] },
+                }} transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.33, 1, 0.68, 1] }} style={{ overflow: 'hidden' }}>
                 <div className={clsx('mt-2', bodyClassName)}>
                   <div className="space-y-1">{segment.node}</div>
                 </div>
@@ -1000,6 +1162,25 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
           </AnimatePresence>))}
     </div>);
 };
+function ProjectionPendingSkeletonBlock({ minHeight, compact = false, }) {
+    return (<div data-chat-projection-pending-block="true" aria-hidden="true" className="relative animate-pulse overflow-hidden" style={{ height: minHeight, minHeight }}>
+      <ProjectionTextSkeleton minHeight={minHeight} compact={compact}/>
+    </div>);
+}
+function projectionPendingManifest(item) {
+    const pending = item.items.find((candidate) => (candidate.kind === 'system' && candidate.details?.projectionPending === true));
+    const manifest = pending?.kind === 'system'
+        ? pending.details?.projectionPendingRenderManifest
+        : undefined;
+    return manifest?.version === 2 && Array.isArray(manifest.orderedBlocks) ? manifest : null;
+}
+function projectionPendingLayoutPlan(item) {
+    const pending = item.items.find((candidate) => (candidate.kind === 'system' && candidate.details?.projectionPending === true));
+    const layoutPlan = pending?.kind === 'system'
+        ? pending.details?.projectionPendingLayoutPlan
+        : undefined;
+    return layoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION ? layoutPlan : null;
+}
 // Distance (px) outside the viewport within which an agent item stays mounted.
 // Generous so normal scrolling never reveals a culled placeholder, while a
 // single very long turn (hundreds of assistant/tool items — the byte-heavy,
@@ -1023,7 +1204,7 @@ const AGENT_ITEM_CULL_MIN_HEIGHT_PX = 24;
  * position. Items that have never been on-screen (and the live last item) are
  * left mounted.
  */
-function useAgentItemOffscreenCulling(isLast) {
+function useAgentItemOffscreenCulling(isLast, enabled) {
     const ref = React.useRef(null);
     const measuredHeightRef = React.useRef(0);
     const [isMounted, setIsMounted] = React.useState(true);
@@ -1047,10 +1228,14 @@ function useAgentItemOffscreenCulling(isLast) {
         resizeObserver.observe(element);
         return () => resizeObserver.disconnect();
     }, [isMounted]);
-    // The live last item is always changing and on-screen; never cull it.
+    // The live last item is always changing and on-screen; never cull it. Final
+    // responses and other top-level transcript primitives are already protected
+    // by turn-row virtualization, so applying a second asynchronous observer to
+    // them creates a visible blank frame when their row enters the viewport.
     React.useEffect(() => {
-        if (isLast) {
+        if (isLast || !enabled) {
             setIsMounted(true);
+            setCulledHeight(null);
             return undefined;
         }
         const element = ref.current;
@@ -1071,22 +1256,30 @@ function useAgentItemOffscreenCulling(isLast) {
         });
         observer.observe(element);
         return () => observer.disconnect();
-    }, [isLast]);
-    return { ref, isMounted, culledHeight };
+    }, [enabled, isLast]);
+    return {
+        ref,
+        isMounted: enabled ? isMounted : true,
+        culledHeight: enabled ? culledHeight : null,
+    };
 }
-const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentItem, isLast, visualStyle, dimmedClasses, dimmedStyle, renderAgentItem, }) {
-    const { ref, isMounted, culledHeight } = useAgentItemOffscreenCulling(isLast);
+const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentItem, isLast, allowOffscreenCulling, visualStyle, dimmedClasses, dimmedStyle, renderAgentItem, }) {
+    const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
+    const cullingEnabled = allowOffscreenCulling && !virtualRowGeometry?.cullingSuspended;
+    const { ref, isMounted, culledHeight } = useAgentItemOffscreenCulling(isLast, cullingEnabled);
     const rendered = isMounted ? renderAgentItem(agentItem, isLast) : null;
     // Only bail out (render nothing) when mounted and there is genuinely nothing
     // to show. While culled we always render the height-reserving spacer.
     if (isMounted && !rendered)
         return null;
-    return (<div ref={ref} data-chat-agent-item-culled={isMounted ? undefined : 'true'} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 
-        // Uniform vertical rhythm for every work item: bottom-only padding so
-        // the gap between any two items (paired with the container's space-y-1)
-        // is consistent. Block events previously used symmetric py-1.5, which
-        // left a visibly larger gap after a collapsed tool row than after text.
-        'pb-1', dimmedClasses)} style={isMounted ? dimmedStyle : { ...dimmedStyle, height: culledHeight ?? undefined }}>
+    // Reconnect boundaries get their spacing from the disclosure segment so the
+    // first row has the same inset below the divider as subsequent rows.
+    // Other work items use bottom-only padding so the
+    // gap between any two items (paired with the container's space-y-1) is
+    // consistent. Block events previously used symmetric py-1.5, which left a
+    // visibly larger gap after a collapsed tool row than after text.
+    const itemClassName = clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', !isReconnectTranscriptStatusItem(agentItem) && 'pb-1', dimmedClasses);
+    return (<div ref={ref} data-chat-agent-item-key={agentItem.key} data-chat-agent-item-culled={isMounted ? undefined : 'true'} className={itemClassName} style={isMounted ? dimmedStyle : { ...dimmedStyle, height: culledHeight ?? undefined }}>
       {isMounted ? (<AgentEventPayloadWrapper item={agentItem}>
           {rendered}
         </AgentEventPayloadWrapper>) : null}
@@ -1095,7 +1288,7 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
     return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
 }
-function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyResponseButton = false, }) {
+function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyResponseButton = false, }) {
     const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
@@ -1157,20 +1350,21 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
                 !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
                 !(isStreaming && isLastAgentRun);
+            const isWorkItem = !isFinalAssistantText &&
+                !isPlanDocumentItem(orderedAgentItem) &&
+                !isCompactionToolItem(orderedAgentItem) &&
+                // Steering and reconnect notices belong to the active work region;
+                // other status notices (stopped, provider-backoff) stay top-level.
+                (!isTranscriptStatusItem(orderedAgentItem) ||
+                    isSteeringTranscriptStatusItem(orderedAgentItem) ||
+                    isReconnectTranscriptStatusItem(orderedAgentItem));
             const itemReactKey = orderedAgentItem.key ?? `${originalIdx}-${orderedIdx}`;
-            const content = (<AgentItemContentShell key={itemReactKey} agentItem={orderedAgentItem} isLast={isStreaming && isLastAgentRun && isLastOrderedItem} visualStyle={visualStyle} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} renderAgentItem={renderAgentItem}/>);
+            const content = (<AgentItemContentShell key={itemReactKey} agentItem={orderedAgentItem} isLast={isStreaming && isLastAgentRun && isLastOrderedItem} allowOffscreenCulling={isWorkItem} visualStyle={visualStyle} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} renderAgentItem={renderAgentItem}/>);
             renderedEntries.push({
                 key: itemReactKey,
                 content,
                 agentItem: orderedAgentItem,
-                isWorkItem: !isFinalAssistantText &&
-                    !isPlanDocumentItem(orderedAgentItem) &&
-                    !isCompactionToolItem(orderedAgentItem) &&
-                    // Steering and reconnect notices belong to the active work region;
-                    // other status notices (stopped, provider-backoff) stay top-level.
-                    (!isTranscriptStatusItem(orderedAgentItem) ||
-                        isSteeringTranscriptStatusItem(orderedAgentItem) ||
-                        isReconnectTranscriptStatusItem(orderedAgentItem)),
+                isWorkItem,
             });
         }
     }
@@ -1188,7 +1382,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const hasFinalText = finalAgentResponseParts.length > 0;
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
-    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [item.entry.items]);
+    const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [fileChangeSummaryRevision, item.entry.items]);
     const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
     React.useEffect(() => {
         if (!isLastAgentRun && fileChanges.length === 0)
@@ -1289,7 +1483,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                         node: seg.entry.content,
                         // The disclosure shell already supplies the transcript inset;
                         // cancel the boundary item's nested AgentItemContentShell inset.
-                        className: visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2',
+                        className: clsx(visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2', isReconnectTranscriptStatusItem(seg.entry.agentItem) && 'pt-2'),
                     }
                     : { kind: 'pinned', key: seg.key, node: seg.node });
             }
@@ -1362,6 +1556,65 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         renderedItems.push(fileChangeSummary);
         lastRenderedContentKind = 'agent';
     }
+    const pendingManifest = projectionPendingManifest(item.entry);
+    const pendingLayoutPlan = projectionPendingLayoutPlan(item.entry);
+    if (pendingManifest) {
+        // A prepared response has one geometry owner. Do not reconstruct Worked,
+        // reconnect, or file-card UI during loading: its wrappers/minimum heights
+        // create a second layout that can disagree with the prepared reservation.
+        const pendingItems = [];
+        const usedSteerOrdinals = new Set();
+        const contentHeight = Math.max(0, pendingLayoutPlan
+            ? pendingLayoutPlan.height - (pendingLayoutPlan.includeAgentRunActions ? CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX : 0)
+            : estimateChatTurnRenderManifestHeight(pendingManifest, 72, { includeAgentRunActions: false }) ?? 56);
+        let skeletonStart = 0;
+        let blockTop = 0;
+        const appendSkeletonThrough = (offset) => {
+            const end = Math.min(contentHeight, Math.max(skeletonStart, offset));
+            if (end > skeletonStart) {
+                pendingItems.push(<ProjectionPendingSkeletonBlock key={`skeleton-${pendingItems.length}`} minHeight={end - skeletonStart} compact={end - skeletonStart <= 64}/>);
+            }
+            skeletonStart = end;
+        };
+        pendingManifest.orderedBlocks.forEach((blockRef, orderedIndex) => {
+            const layoutBlock = pendingLayoutPlan?.blocks[orderedIndex];
+            if (blockRef.kind === 'work') {
+                const block = pendingManifest.workBlocks[blockRef.blockIndex];
+                let segmentTop = blockTop + 24;
+                const workCount = block?.segments.filter((segment) => segment.kind === 'work').length ?? 0;
+                block?.segments.forEach((segment, segmentIndex) => {
+                    if (segment.kind === 'steering') {
+                        const bubble = intraTurnUserEntries[segment.steerOrdinal];
+                        if (bubble && !usedSteerOrdinals.has(segment.steerOrdinal)) {
+                            appendSkeletonThrough(segmentTop);
+                            usedSteerOrdinals.add(segment.steerOrdinal);
+                            pendingItems.push(renderIntraTurnUserEntry(bubble));
+                        }
+                    }
+                    if (segment.kind === 'work') {
+                        if (block.hasError)
+                            segmentTop += (8 + (layoutBlock?.workBodyHeight ?? 0)) / Math.max(1, workCount);
+                    }
+                    else {
+                        segmentTop += layoutBlock?.workSegmentHeights?.[segmentIndex] ?? 28;
+                    }
+                });
+            }
+            blockTop += layoutBlock?.height ?? 0;
+        });
+        appendSkeletonThrough(contentHeight);
+        intraTurnUserEntries.forEach((entry, steerOrdinal) => {
+            if (!usedSteerOrdinals.has(steerOrdinal))
+                pendingItems.push(renderIntraTurnUserEntry(entry));
+        });
+        // Contain the absolute sr-only label in its row so it cannot add overflow
+        // to the outer transcript wrapper and create a second scrollbar.
+        renderedItems.splice(0, renderedItems.length, <div key="projection-pending" data-chat-projection-pending="true" role="status" aria-label="Loading earlier response…" className={clsx('relative', visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', dimmedClasses)} style={dimmedStyle}>
+        {pendingItems}
+        <span className="sr-only">Loading earlier response…</span>
+      </div>);
+        lastRenderedContentKind = 'agent';
+    }
     const hasIntraTurnUserEntries = intraTurnUserEntries.length > 0;
     if (hasIntraTurnUserEntries && lastRenderedContentKind === 'agent') {
         renderedItems.push(<AgentRunCopyButton key={`${itemKey}-copy-response`} itemKey={itemKey} responseText={finalAgentResponseText} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} suppressCopyResponseButton={suppressCopyResponseButton}/>);
@@ -1404,7 +1657,7 @@ function resolveSuspendedReservedHeight(measuredHeight) {
 function measureTurnGroupElementHeight(element) {
     return Math.max(element.offsetHeight, element.getBoundingClientRect().height);
 }
-function shouldContainOffscreenTurnGroup(isLastGroup, stickyUserMessage, measuredIntrinsicHeight) {
+function shouldContainOffscreenTurnGroup(enabled, isLastGroup, stickyUserMessage, measuredIntrinsicHeight) {
     // Contain every off-screen turn from the first render. Gating this on
     // `measuredIntrinsicHeight !== undefined` delayed `content-visibility: auto`
     // until a turn had been measured once, so a long chat laid out and painted
@@ -1413,7 +1666,7 @@ function shouldContainOffscreenTurnGroup(isLastGroup, stickyUserMessage, measure
     // measurement IntersectionObserver), and `resolveTurnGroupIntrinsicSize` falls
     // back to a default until then, so immediate containment is safe.
     void measuredIntrinsicHeight;
-    return !isLastGroup && !stickyUserMessage;
+    return enabled && !isLastGroup && !stickyUserMessage;
 }
 function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeight) {
     if (!minHeight && !containOffscreen)
@@ -1428,7 +1681,7 @@ function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeigh
             : {}),
     };
 }
-function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
+function TurnGroupContent({ group, measurementIdentity, agentFileChangeSummaryRevision, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, containOffscreenTurnGroups, measuredIntrinsicHeight, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onTurnGroupMeasuredHeightChange, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
     const turnGroupRef = React.useRef(null);
     const stickyRef = React.useRef(null);
     const userMessageFrameRef = React.useRef(null);
@@ -1461,7 +1714,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
             return null;
         return formatTranscriptTime(maxTimestampMs(getAgentRunLatestTimestampMs(group.agentItem.entry), getUserEntrySentAtMs(group.userEntry)));
     }, [group.agentItem, group.userEntry]);
-    const containOffscreen = shouldContainOffscreenTurnGroup(isLastGroup, stickyUserMessage, measuredIntrinsicHeight);
+    const containOffscreen = shouldContainOffscreenTurnGroup(containOffscreenTurnGroups, isLastGroup, stickyUserMessage, measuredIntrinsicHeight);
     // A placeholder body (suspended/deferred) does not reflect the turn's real
     // height, so it must never overwrite the measured height the layout relies on.
     const isAgentContentPlaceheld = agentContentPlaceholderKind !== null;
@@ -1475,9 +1728,9 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
     const reportTurnGroupHeight = React.useCallback((element) => {
         const measuredHeight = measureTurnGroupElementHeight(element);
         if (measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX) {
-            onTurnGroupMeasuredHeightChange(group.userEntry.key, measuredHeight);
+            onTurnGroupMeasuredHeightChange(group.userEntry.key, measuredHeight, measurementIdentity);
         }
-    }, [group.userEntry.key, onTurnGroupMeasuredHeightChange]);
+    }, [group.userEntry.key, measurementIdentity, onTurnGroupMeasuredHeightChange]);
     const setTurnGroupElement = React.useCallback((element) => {
         turnGroupRef.current = element;
         if (element && !containOffscreen && !isAgentContentPlaceheld) {
@@ -1536,7 +1789,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
             resizeObserver.disconnect();
         };
     }, [group.userEntry.key, isLastGroup, onStickyMaskMetricsChange, stickyUserMessage, visualStyle]);
-    return (<div ref={setTurnGroupElement} data-message-key={itemKey} data-chat-turn-group="true" data-chat-turn-offscreen-contained={containOffscreen ? 'true' : undefined} style={turnGroupStyle}>
+    return (<div ref={setTurnGroupElement} data-message-key={itemKey} data-chat-turn-group="true" data-chat-turn-measurement-identity={measurementIdentity} data-chat-turn-offscreen-contained={containOffscreen ? 'true' : undefined} style={turnGroupStyle}>
       <div ref={stickyRef} className={clsx(stickyUserMessage && 'sticky top-0 z-10', visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-1 pt-1.5' : 'px-1 pb-2', userDimmedClasses)} style={userDimmedStyle}>
         <div ref={userMessageFrameRef} data-first-user-message-entrance={animateUserMessageEntrance ? '' : undefined} className={stickyUserMessage ? 'relative z-10' : undefined}>
           {renderUserMessage(group.userEntry, {
@@ -1549,17 +1802,32 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
         </div>
       </div>
 
-      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
+      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} fileChangeSummaryRevision={agentFileChangeSummaryRevision} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
+}
+function areTranscriptEntriesShallowEqual(left, right) {
+    if (left === right)
+        return true;
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return leftKeys.length === rightKeys.length
+        && leftKeys.every((key) => Object.is(left[key], right[key]));
+}
+function areTranscriptEntryListsEqual(left, right) {
+    return left === right
+        || (left.length === right.length
+            && left.every((entry, index) => areTranscriptEntriesShallowEqual(entry, right[index])));
 }
 function areTurnGroupContentPropsEqual(prev, next) {
     const agentEntryEqual = prev.group.agentItem?.entry === next.group.agentItem?.entry ||
         (prev.agentContentPlaceholderKind === 'suspended' &&
             next.agentContentPlaceholderKind === 'suspended' &&
             Boolean(prev.group.agentItem) === Boolean(next.group.agentItem));
-    return (prev.group.userEntry === next.group.userEntry &&
+    return (areTranscriptEntriesShallowEqual(prev.group.userEntry, next.group.userEntry) &&
+        prev.measurementIdentity === next.measurementIdentity &&
         agentEntryEqual &&
-        prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
+        prev.agentFileChangeSummaryRevision === next.agentFileChangeSummaryRevision &&
+        areTranscriptEntryListsEqual(prev.group.intraTurnUserEntries, next.group.intraTurnUserEntries) &&
         prev.index === next.index &&
         prev.editingIndex === next.editingIndex &&
         prev.undoBaseline === next.undoBaseline &&
@@ -1569,6 +1837,7 @@ function areTurnGroupContentPropsEqual(prev, next) {
         prev.stickyMask === next.stickyMask &&
         prev.isLastGroup === next.isLastGroup &&
         prev.stickyUserMessage === next.stickyUserMessage &&
+        prev.containOffscreenTurnGroups === next.containOffscreenTurnGroups &&
         prev.measuredIntrinsicHeight === next.measuredIntrinsicHeight &&
         prev.agentContentPlaceholderKind === next.agentContentPlaceholderKind &&
         prev.agentContentPlaceholderMinHeight === next.agentContentPlaceholderMinHeight &&
@@ -1589,6 +1858,21 @@ const MemoizedTurnGroupContent = React.memo(TurnGroupContent, areTurnGroupConten
 function isAtBottom(container) {
     const threshold = 50;
     return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
+}
+/**
+ * Pin the transcript to its maximum scroll offset without first reading
+ * `scrollHeight`.
+ *
+ * Historical turn groups use `content-visibility: auto`. During a deferred
+ * history batch, Blink can have a dirty descendant behind that display lock;
+ * reading the outer container's `scrollHeight` from the mutation observer's
+ * animation frame then forces a full subtree layout and trips
+ * LayoutObject::AssertSubtreeIsLaidOut in DCHECK builds. The scrollTop setter
+ * clamps an oversized finite value to the same bottom offset without the
+ * eager CSSOM layout read.
+ */
+function scrollTranscriptToBottom(container) {
+    container.scrollTop = Number.MAX_SAFE_INTEGER;
 }
 function getTurnGroupKeyFromElement(element) {
     const messageKey = element.dataset.messageKey;
@@ -1632,7 +1916,7 @@ function readTranscriptScrollAnchor(container) {
 }
 function restoreTranscriptScrollAnchor(container, anchor) {
     if (anchor.kind === 'bottom') {
-        container.scrollTop = container.scrollHeight;
+        scrollTranscriptToBottom(container);
         return true;
     }
     const selectorKey = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -1646,7 +1930,7 @@ function restoreTranscriptScrollAnchor(container, anchor) {
     return true;
 }
 function shouldRestoreTranscriptLayoutContinuity(previous, next) {
-    if (!previous || next.renderWindowTurnCount !== null)
+    if (!previous)
         return false;
     return previous.renderWindowTurnCount !== next.renderWindowTurnCount ||
         previous.hiddenDeferredAgentCount !== next.hiddenDeferredAgentCount ||
@@ -1660,13 +1944,41 @@ function captureTranscriptScrollAnchor(container, anchorRef, shouldAutoScrollRef
 // ----------------------------------------------------------------------------
 // Main component
 // ----------------------------------------------------------------------------
-export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, }) {
+export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, containOffscreenTurnGroups = true, virtualizeTurnGroups, }) {
+    const itemAnimations = useAgentItemAnimationState(agentRunEntries, Boolean(suspendAgentContent), expandInterleavedWorkInArrivalOrder);
     const prevUserMessageCountRef = React.useRef(0);
     const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
     const turnGroupMeasuredHeightByUserKeyRef = React.useRef(new Map());
+    const turnGroupMeasurementVersionUpdateQueuedRef = React.useRef(false);
+    const turnGroupMeasurementLifecycleRef = React.useRef(0);
+    const virtualRowMeasuredHeightByUserKeyRef = React.useRef(new Map());
+    // ResizeObserver can report several height changes while the compositor is
+    // consuming a wheel gesture. Mutating the prefix-sum model for every report
+    // makes React re-render and the anchor effect write scrollTop mid-gesture,
+    // which presents as a dropped frame or a jump back down the transcript.
+    // Keep the active model immutable while scrolling and reconcile all observed
+    // sizes in one commit after scrollend's debounce fires.
+    const pendingVirtualRowMeasuredHeightByUserKeyRef = React.useRef(new Map());
+    // Turn-group heights also feed virtualRows' estimates and background
+    // reservations. They must share the virtual measurement settle boundary.
+    const pendingTurnGroupMeasuredHeightByUserKeyRef = React.useRef(new Map());
+    const virtualRowMeasurementSnapshotByUserKeyRef = React.useRef(new Map());
+    const previousVirtualLayoutRef = React.useRef(null);
+    const virtualHistorySentinelHeightRef = React.useRef(0);
+    const virtualViewportSyncRafRef = React.useRef(null);
+    const virtualScrollSettleTimerRef = React.useRef(null);
+    const virtualScrollSampleRef = React.useRef(null);
     const scrollContainerRef = React.useRef(null);
+    const disclosureAnchorRef = React.useRef(null);
+    const disclosureAnchorTimerRef = React.useRef(null);
+    const historyLoadSentinelRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
+    const disclosureAnimationsRef = React.useRef(new Set());
+    const isStreamingRef = React.useRef(isStreaming);
+    React.useLayoutEffect(() => {
+        isStreamingRef.current = isStreaming;
+    }, [isStreaming]);
     const isAutoScrollingRef = React.useRef(false);
     // Position written by the last programmatic scroll while isAutoScrollingRef
     // was raised. A scroll event only counts as programmatic when the flag is up
@@ -1687,12 +1999,20 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const restoreSettleRafRef = React.useRef(null);
     const transcriptScrollAnchorRef = React.useRef(null);
     const renderWindowTurnCountRef = React.useRef(null);
+    const foregroundHistoryPagingRef = React.useRef(false);
     // Tracks whether the initial deferred-agent mount phase is still in progress.
     // The per-scroll anchor scan is only consumed while a layout-continuity restore
     // can fire, so this ref lets handleScroll skip the heavy scan during steady
     // state. Updated every render once hiddenDeferredAgentCount is known.
     const hiddenDeferredAgentCountRef = React.useRef(0);
     const previousLayoutContinuityStateRef = React.useRef(null);
+    const cancelTranscriptScrollRestore = React.useCallback(() => {
+        if (restoreSettleRafRef.current !== null) {
+            cancelAnimationFrame(restoreSettleRafRef.current);
+            restoreSettleRafRef.current = null;
+        }
+        isRestoringRef.current = false;
+    }, []);
     const [lastGroupState, setLastGroupState] = React.useState({
         minHeight: 0,
         seq: 0,
@@ -1704,7 +2024,149 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         right: 0,
     });
     const [turnGroupMeasuredHeightVersion, bumpTurnGroupMeasuredHeightVersion] = React.useState(0);
+    const [virtualRowMeasurementVersion, bumpVirtualRowMeasurementVersion] = React.useState(0);
+    const [fontMetricsVersion, bumpFontMetricsVersion] = React.useState(0);
+    const [virtualViewport, setVirtualViewport] = React.useState({
+        scrollTop: 0,
+        height: 0,
+        width: 0,
+    });
+    const [virtualScrollActivity, setVirtualScrollActivity] = React.useState({
+        direction: 'idle',
+        isScrolling: false,
+        runwayViewports: CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS,
+    });
+    const virtualScrollActivityRef = React.useRef({
+        direction: 'idle',
+        isScrolling: false,
+        runwayViewports: CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS,
+    });
+    const virtualizeTurnGroupsEnabled = virtualizeTurnGroups !== undefined;
+    const virtualizeTurnGroupsEnabledRef = React.useRef(virtualizeTurnGroupsEnabled);
+    virtualizeTurnGroupsEnabledRef.current = virtualizeTurnGroupsEnabled;
+    React.useEffect(() => {
+        const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+        if (!fonts)
+            return undefined;
+        const refreshFontMetrics = () => {
+            invalidateChatTurnLayoutCaches();
+            bumpFontMetricsVersion((version) => version + 1);
+        };
+        fonts.addEventListener('loadingdone', refreshFontMetrics);
+        return () => fonts.removeEventListener('loadingdone', refreshFontMetrics);
+    }, []);
     const [undoBaseline, setUndoBaseline] = React.useState(null);
+    const syncVirtualViewport = React.useCallback((container) => {
+        if (!virtualizeTurnGroupsEnabledRef.current)
+            return;
+        const next = {
+            scrollTop: container.scrollTop,
+            height: container.clientHeight,
+            width: container.clientWidth,
+        };
+        setVirtualViewport((previous) => (Math.abs(previous.scrollTop - next.scrollTop) <= 0.5
+            && Math.abs(previous.height - next.height) <= 0.5
+            && Math.abs(previous.width - next.width) <= 0.5
+            ? previous
+            : next));
+    }, []);
+    const scheduleVirtualViewportSync = React.useCallback((container) => {
+        if (!virtualizeTurnGroupsEnabledRef.current || virtualViewportSyncRafRef.current !== null)
+            return;
+        virtualViewportSyncRafRef.current = requestAnimationFrame(() => {
+            virtualViewportSyncRafRef.current = null;
+            syncVirtualViewport(container);
+        });
+    }, [syncVirtualViewport]);
+    const flushPendingTranscriptMeasurements = React.useCallback(() => {
+        let turnGroupsChanged = false;
+        const pendingTurnGroups = pendingTurnGroupMeasuredHeightByUserKeyRef.current;
+        for (const [key, measurement] of pendingTurnGroups) {
+            const currentIdentity = virtualRowMeasurementSnapshotByUserKeyRef.current.get(key)?.measurementIdentity;
+            if (currentIdentity !== measurement.measurementIdentity)
+                continue;
+            if (turnGroupMeasuredHeightByUserKeyRef.current.get(key) === measurement.height)
+                continue;
+            turnGroupMeasuredHeightByUserKeyRef.current.set(key, measurement.height);
+            turnGroupsChanged = true;
+        }
+        pendingTurnGroups.clear();
+        const pendingMeasurements = pendingVirtualRowMeasuredHeightByUserKeyRef.current;
+        let changed = false;
+        for (const [key, nextMeasurement] of pendingMeasurements) {
+            const currentIdentity = virtualRowMeasurementSnapshotByUserKeyRef.current.get(key)?.measurementIdentity;
+            if (currentIdentity !== nextMeasurement.measurementIdentity)
+                continue;
+            const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
+            if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
+                && previousMeasurement.height === nextMeasurement.height)
+                continue;
+            virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
+            changed = true;
+        }
+        pendingMeasurements.clear();
+        // Both maps are ready before React reconciles the offsets and the anchor.
+        if (turnGroupsChanged)
+            bumpTurnGroupMeasuredHeightVersion((version) => version + 1);
+        if (changed)
+            bumpVirtualRowMeasurementVersion((version) => version + 1);
+    }, []);
+    const markVirtualScrollActive = React.useCallback((direction, velocityPxPerMs) => {
+        if (!virtualizeTurnGroupsEnabledRef.current)
+            return;
+        const runwayViewports = Math.min(CHAT_VIRTUAL_MAX_RUNWAY_VIEWPORTS, Math.max(CHAT_VIRTUAL_MIN_RUNWAY_VIEWPORTS, Math.ceil(CHAT_VIRTUAL_MIN_RUNWAY_VIEWPORTS + Math.max(0, velocityPxPerMs) / 1.5)));
+        const nextActivity = {
+            direction,
+            isScrolling: true,
+            runwayViewports,
+        };
+        virtualScrollActivityRef.current = nextActivity;
+        setVirtualScrollActivity((previous) => (previous.isScrolling
+            && previous.direction === direction
+            && previous.runwayViewports === runwayViewports
+            ? previous
+            : nextActivity));
+        if (virtualScrollSettleTimerRef.current !== null) {
+            clearTimeout(virtualScrollSettleTimerRef.current);
+        }
+        virtualScrollSettleTimerRef.current = setTimeout(() => {
+            virtualScrollSettleTimerRef.current = null;
+            virtualScrollSampleRef.current = null;
+            const idleActivity = {
+                direction: 'idle',
+                isScrolling: false,
+                runwayViewports: CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS,
+            };
+            virtualScrollActivityRef.current = idleActivity;
+            flushPendingTranscriptMeasurements();
+            setVirtualScrollActivity(idleActivity);
+        }, CHAT_VIRTUAL_SCROLL_SETTLE_MS);
+    }, [flushPendingTranscriptMeasurements]);
+    React.useEffect(() => () => {
+        if (virtualViewportSyncRafRef.current !== null) {
+            cancelAnimationFrame(virtualViewportSyncRafRef.current);
+            virtualViewportSyncRafRef.current = null;
+        }
+        if (virtualScrollSettleTimerRef.current !== null) {
+            clearTimeout(virtualScrollSettleTimerRef.current);
+            virtualScrollSettleTimerRef.current = null;
+        }
+        pendingVirtualRowMeasuredHeightByUserKeyRef.current.clear();
+        pendingTurnGroupMeasuredHeightByUserKeyRef.current.clear();
+    }, []);
+    React.useLayoutEffect(() => {
+        if (!virtualizeTurnGroupsEnabled)
+            return undefined;
+        const container = scrollContainerRef.current;
+        if (!container)
+            return undefined;
+        syncVirtualViewport(container);
+        if (typeof ResizeObserver === 'undefined')
+            return undefined;
+        const observer = new ResizeObserver(() => syncVirtualViewport(container));
+        observer.observe(container);
+        return () => observer.disconnect();
+    }, [syncVirtualViewport, virtualizeTurnGroupsEnabled]);
     React.useEffect(() => {
         if (visualStyle !== 'inline-start' || !stickyUserMessage)
             return;
@@ -1758,6 +2220,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         ? requestedRenderWindowTurnCount
         : null;
     renderWindowTurnCountRef.current = renderWindowTurnCount;
+    foregroundHistoryPagingRef.current =
+        !virtualizeTurnGroupsEnabled && typeof renderWindow?.onShowEarlier === 'function';
     React.useLayoutEffect(() => {
         if (requestedRenderWindowTurnCount === null) {
             if (renderWindowAnchorCaptured)
@@ -1813,19 +2277,87 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     }, [agentRunEntries, renderWindowTurnCount, userMessageEntries]);
     const renderWindowSpacerHeight = React.useMemo(() => {
         void turnGroupMeasuredHeightVersion;
+        // Foreground/infinite history must be contiguous with the first mounted
+        // turn. Reserving estimated height for unhydrated turns creates a giant
+        // blank region above the transcript and puts the paging affordance at the
+        // far edge of that fake space. Background-only windows still reserve it
+        // so tab visibility changes can preserve their position.
+        if (renderWindow?.onShowEarlier)
+            return 0;
         if (hiddenTurnGroupKeys.length === 0)
             return 0;
         const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current;
         return hiddenTurnGroupKeys.reduce((total, key) => {
             return total + (heightByUserKey.get(key) ?? OFFSCREEN_TURN_GROUP_FALLBACK_HEIGHT_PX);
         }, 0);
-    }, [hiddenTurnGroupKeys, turnGroupMeasuredHeightVersion]);
+    }, [hiddenTurnGroupKeys, renderWindow?.onShowEarlier, turnGroupMeasuredHeightVersion]);
+    React.useEffect(() => {
+        const container = scrollContainerRef.current;
+        const sentinel = historyLoadSentinelRef.current;
+        const loadEarlier = renderWindow?.onShowEarlier;
+        if (!container ||
+            !sentinel ||
+            !loadEarlier ||
+            renderWindow?.isLoadingEarlier ||
+            hiddenTurnGroupCount <= 0) {
+            return undefined;
+        }
+        let requested = false;
+        const requestPage = () => {
+            if (requested)
+                return;
+            requested = true;
+            loadEarlier();
+        };
+        if (typeof IntersectionObserver !== 'undefined') {
+            const observer = new IntersectionObserver((entries) => {
+                if (entries.some((entry) => entry.isIntersecting))
+                    requestPage();
+            }, {
+                root: container,
+                // Start the bounded fetch before the user reaches the hard top so
+                // the next page can mount without interrupting scroll momentum.
+                rootMargin: '600px 0px 0px',
+            });
+            observer.observe(sentinel);
+            return () => observer.disconnect();
+        }
+        const checkFallbackThreshold = () => {
+            if (container.scrollTop <= 600)
+                requestPage();
+        };
+        checkFallbackThreshold();
+        container.addEventListener('scroll', checkFallbackThreshold, { passive: true });
+        return () => container.removeEventListener('scroll', checkFallbackThreshold);
+    }, [
+        hiddenTurnGroupCount,
+        renderWindow?.isLoadingEarlier,
+        renderWindow?.onShowEarlier,
+    ]);
     // ----- Build combined sorted items and turn groups -----
     const allItems = React.useMemo(() => {
+        void fontMetricsVersion;
         const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
         const items = [
             ...topLevelUserEntries.map((entry, order) => ({ kind: 'user', entry, order })),
-            ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent', entry, order })),
+            ...groupedAgentRunEntries.map((entry, order) => {
+                // Resolve the restored source once at the actual viewport width. Both
+                // virtual row reservation and the structural skeleton consume this plan.
+                const pending = entry.items.find((item) => item.kind === 'system' && item.details?.projectionPending === true);
+                const source = pending?.kind === 'system'
+                    ? pending.details?.projectionPendingRenderSource
+                    : undefined;
+                if (!source)
+                    return { kind: 'agent', entry, order };
+                const plan = getCachedChatTurnLayoutPlanFromSource(source, Math.max(320, virtualViewport.width || 760), {
+                    includeAgentRunActions: !suppressAgentRunCopyButton,
+                });
+                return {
+                    kind: 'agent', order,
+                    entry: { ...entry, items: entry.items.map((item) => item === pending && item.kind === 'system'
+                            ? { ...item, details: { ...item.details, projectionPendingLayoutPlan: plan } } : item) },
+                };
+            }),
         ];
         items.sort((a, b) => {
             const turnIndexA = a.entry.turnIndex;
@@ -1873,6 +2405,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         isCompacting,
         isStreaming,
         sessionLifecycle,
+        fontMetricsVersion,
+        virtualViewport.width,
+        suppressAgentRunCopyButton,
     ]);
     const turnGroups = React.useMemo(() => {
         const groups = [];
@@ -1891,7 +2426,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (item.kind === 'user') {
                 groups.push({
                     userEntry: item.entry,
-                    intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? [],
+                    intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? EMPTY_INTRA_TURN_USER_ENTRIES,
                 });
             }
             else if (item.kind === 'agent') {
@@ -1932,6 +2467,305 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         return eventsByUserKey;
     }, [modelChangeEvents]);
     const renderedTurnGroups = turnGroups;
+    const renderedTurnGroupKeysSignature = React.useMemo(() => renderedTurnGroups.map((group) => group.userEntry.key).join('\u001f'), [renderedTurnGroups]);
+    const virtualRows = React.useMemo(() => {
+        void turnGroupMeasuredHeightVersion;
+        void fontMetricsVersion;
+        return renderedTurnGroups.map((group) => {
+            const hasModelChangeDivider = modelChangeEventsByUserKey.has(group.userEntry.key);
+            const measurementIdentity = turnGroupMeasurementIdentity(group, hasModelChangeDivider);
+            const previousMeasurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(group.userEntry.key);
+            const isStreamingTail = isStreaming && group === renderedTurnGroups[renderedTurnGroups.length - 1];
+            const measuredTurnHeight = (previousMeasurement?.measurementIdentity === measurementIdentity || isStreamingTail)
+                ? turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
+                : undefined;
+            const pendingProjection = group.agentItem?.entry.items.some((item) => (item.kind === 'system' && item.details?.projectionPending === true)) === true;
+            const needsAgentPlaceholderGeometry = pendingProjection
+                || suspendAgentContent !== undefined
+                || deferHistoricalAgentContent !== undefined;
+            const fallbackItem = group.agentItem?.entry.items.find((item) => item.kind === 'system'
+                && item.details?.projectionPending === true
+                && !item.details.projectionPendingRenderManifest
+                && !item.details.projectionPendingLayoutPlan);
+            const fallbackContentHeight = fallbackItem
+                ? estimateAgentItemHeight(fallbackItem, Math.max(32, Math.floor((Math.max(320, virtualViewport.width || 760) - 48) / 8)), false) - 4
+                : undefined;
+            const deterministicHeight = measuredTurnHeight === undefined
+                ? isStreamingTail && previousMeasurement
+                    ? previousMeasurement.estimatedHeight
+                    : estimateTurnGroupHeight(group, virtualViewport.width, hasModelChangeDivider, !suppressAgentRunCopyButton)
+                : measuredTurnHeight + (hasModelChangeDivider ? 52 : 0);
+            return {
+                key: group.userEntry.key,
+                estimatedHeight: deterministicHeight,
+                measurementIdentity,
+                projectionPlaceholderContentHeight: fallbackContentHeight,
+                projectionPlaceholderHeight: needsAgentPlaceholderGeometry
+                    ? estimateProjectionPlaceholderHeight(group, virtualViewport.width, !suppressAgentRunCopyButton)
+                    : undefined,
+            };
+        });
+    }, [
+        modelChangeEventsByUserKey,
+        renderedTurnGroups,
+        turnGroupMeasuredHeightVersion,
+        fontMetricsVersion,
+        isStreaming,
+        virtualViewport.width,
+        suppressAgentRunCopyButton,
+        suspendAgentContent,
+        deferHistoricalAgentContent,
+    ]);
+    void virtualRowMeasurementVersion;
+    React.useLayoutEffect(() => {
+        dropStaleChatVirtualMeasurements(virtualRows, virtualRowMeasurementSnapshotByUserKeyRef.current, virtualRowMeasuredHeightByUserKeyRef.current);
+    }, [virtualRows]);
+    const virtualRowHeights = virtualRows.map((row) => {
+        const measurement = virtualRowMeasurementSnapshotByUserKeyRef.current.get(row.key);
+        const measuredHeight = virtualRowMeasuredHeightByUserKeyRef.current.get(row.key);
+        return measurement?.measurementIdentity === row.measurementIdentity
+            && measuredHeight?.measurementIdentity === row.measurementIdentity
+            ? measuredHeight.height
+            : row.estimatedHeight;
+    });
+    const virtualRowOffsets = computeChatVirtualOffsets(virtualRowHeights);
+    const virtualRowKeys = virtualRows.map((row) => row.key);
+    const virtualTotalHeight = virtualRowOffsets[virtualRows.length] ?? 0;
+    const virtualHistorySentinelHeight = renderWindow?.onShowEarlier && hiddenTurnGroupCount > 0 ? 1 : 0;
+    virtualHistorySentinelHeightRef.current = virtualHistorySentinelHeight;
+    const virtualRelativeScrollTop = Math.max(0, virtualViewport.scrollTop - virtualHistorySentinelHeight);
+    const shouldRenderVirtualTail = scrollToBottomOnMount
+        && shouldAutoScrollRef.current
+        && pinnedScrollTopRef.current === null;
+    const virtualRangeScrollTop = shouldRenderVirtualTail
+        ? Math.max(0, virtualTotalHeight - Math.max(1, virtualViewport.height))
+        : virtualRelativeScrollTop;
+    const virtualVisibleRange = virtualizeTurnGroupsEnabled
+        ? findChatVirtualVisibleRange(virtualRowOffsets, virtualRangeScrollTop, virtualViewport.height, virtualizeTurnGroups?.overscanPx ?? DEFAULT_CHAT_TURN_OVERSCAN_PX)
+        : {
+            startIndex: 0,
+            endIndex: renderedTurnGroups.length - 1,
+        };
+    const virtualTopSpacerHeight = virtualizeTurnGroupsEnabled && virtualVisibleRange.startIndex > 0
+        ? virtualRowOffsets[virtualVisibleRange.startIndex] ?? 0
+        : 0;
+    const virtualBottomSpacerHeight = virtualizeTurnGroupsEnabled && virtualVisibleRange.endIndex >= 0
+        ? Math.max(0, virtualTotalHeight - (virtualRowOffsets[virtualVisibleRange.endIndex + 1] ?? 0))
+        : 0;
+    const visibleTurnGroups = renderedTurnGroups
+        .slice(virtualVisibleRange.startIndex, virtualVisibleRange.endIndex + 1)
+        .map((group, visibleIndex) => ({
+        group,
+        renderedIndex: virtualVisibleRange.startIndex + visibleIndex,
+    }));
+    const virtualExactVisibleRange = virtualizeTurnGroupsEnabled
+        ? findChatVirtualVisibleRange(virtualRowOffsets, virtualRangeScrollTop, virtualViewport.height, 0)
+        : virtualVisibleRange;
+    const virtualRunwayPx = Math.max(1, virtualViewport.height) * virtualScrollActivity.runwayViewports;
+    const virtualTrailingRunwayPx = Math.max(1, virtualViewport.height) * (virtualScrollActivity.isScrolling
+        ? CHAT_VIRTUAL_TRAILING_RUNWAY_VIEWPORTS
+        : CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS);
+    const virtualPrefetchRange = virtualizeTurnGroupsEnabled
+        ? findChatVirtualPrefetchRange(virtualRowOffsets, virtualRangeScrollTop, virtualViewport.height, virtualScrollActivity.direction === 'down' ? virtualTrailingRunwayPx : virtualRunwayPx, virtualScrollActivity.direction === 'up' ? virtualTrailingRunwayPx : virtualRunwayPx)
+        : virtualVisibleRange;
+    const virtualDataRange = {
+        // Data preparation must always cover the mounted DOM overscan even when a
+        // zero-height test/bootstrap viewport makes the velocity runway smaller.
+        startIndex: Math.min(virtualPrefetchRange.startIndex, virtualVisibleRange.startIndex),
+        endIndex: Math.max(virtualPrefetchRange.endIndex, virtualVisibleRange.endIndex),
+    };
+    const virtualExactVisibleTurnIndexes = renderedTurnGroups
+        .slice(virtualExactVisibleRange.startIndex, virtualExactVisibleRange.endIndex + 1)
+        .map((group) => group.userEntry.turnIndex);
+    const virtualPrefetchBeforeTurnIndexes = renderedTurnGroups
+        .slice(virtualDataRange.startIndex, virtualExactVisibleRange.startIndex)
+        .map((group) => group.userEntry.turnIndex)
+        .reverse();
+    const virtualPrefetchAfterTurnIndexes = renderedTurnGroups
+        .slice(virtualExactVisibleRange.endIndex + 1, virtualDataRange.endIndex + 1)
+        .map((group) => group.userEntry.turnIndex);
+    // The projection pump is serial. Put visible rows first, followed by the
+    // nearest rows in the active direction, so a far trailing row can never
+    // delay the row the user is about to reveal.
+    const virtualPrefetchTurnIndexes = virtualScrollActivity.direction === 'down'
+        ? [
+            ...virtualExactVisibleTurnIndexes,
+            ...virtualPrefetchAfterTurnIndexes,
+            ...virtualPrefetchBeforeTurnIndexes,
+        ]
+        : [
+            ...virtualExactVisibleTurnIndexes,
+            ...virtualPrefetchBeforeTurnIndexes,
+            ...virtualPrefetchAfterTurnIndexes,
+        ];
+    const virtualExactVisibleTurnIndexesSignature = virtualExactVisibleTurnIndexes.join(',');
+    const virtualPrefetchTurnIndexesSignature = virtualPrefetchTurnIndexes.join(',');
+    React.useEffect(() => {
+        if (!virtualizeTurnGroupsEnabled || !virtualizeTurnGroups?.onVisibleTurnIndexesChange)
+            return;
+        virtualizeTurnGroups.onVisibleTurnIndexesChange({
+            visibleTurnIndexes: virtualExactVisibleTurnIndexes,
+            prefetchTurnIndexes: virtualPrefetchTurnIndexes,
+            direction: virtualScrollActivity.direction,
+            isScrolling: virtualScrollActivity.isScrolling,
+            layoutWidth: virtualViewport.width,
+            includeAgentRunActions: !suppressAgentRunCopyButton,
+        });
+        // The signatures are the stable semantic dependencies; both arrays are
+        // rebuilt from prefix-sum ranges on every render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        virtualExactVisibleTurnIndexesSignature,
+        virtualPrefetchTurnIndexesSignature,
+        virtualScrollActivity.direction,
+        virtualScrollActivity.isScrolling,
+        virtualViewport.width,
+        suppressAgentRunCopyButton,
+        virtualizeTurnGroups?.onVisibleTurnIndexesChange,
+        virtualizeTurnGroupsEnabled,
+    ]);
+    const restoreDisclosureAnchor = React.useCallback((container) => {
+        const anchor = disclosureAnchorRef.current;
+        if (!anchor)
+            return false;
+        if (!anchor.element.isConnected) {
+            disclosureAnchorRef.current = null;
+            return false;
+        }
+        const delta = anchor.element.getBoundingClientRect().top - anchor.top;
+        if (Math.abs(delta) > 1 / 64) {
+            isAutoScrollingRef.current = true;
+            container.scrollTop += delta;
+            prevScrollTopRef.current = container.scrollTop;
+            lastProgrammaticScrollTopRef.current = container.scrollTop;
+        }
+        return true;
+    }, []);
+    const handleDisclosureToggle = React.useCallback((element) => {
+        // An explicit toggle is a reading action. Keep the control under the
+        // pointer rather than moving the whole work log to follow the answer.
+        disclosureAnchorRef.current = {
+            element,
+            top: element.getBoundingClientRect().top,
+        };
+        shouldAutoScrollRef.current = false;
+        pinnedScrollTopRef.current = null;
+        // Publish the new alignment once, before the drawer begins animating.
+        bumpVirtualRowMeasurementVersion((version) => version + 1);
+        if (disclosureAnchorTimerRef.current !== null)
+            clearTimeout(disclosureAnchorTimerRef.current);
+        disclosureAnchorTimerRef.current = setTimeout(() => {
+            disclosureAnchorTimerRef.current = null;
+            if (disclosureAnchorRef.current?.element !== element)
+                return;
+            disclosureAnchorRef.current = null;
+            const container = scrollContainerRef.current;
+            // Collapsing back to the bottom should resume following future output.
+            // An expanded log or a reader's scroll gesture keeps follow disabled.
+            if (container && container.scrollHeight - container.clientHeight - container.scrollTop <= 1) {
+                shouldAutoScrollRef.current = true;
+                syncVirtualViewport(container);
+                bumpVirtualRowMeasurementVersion((version) => version + 1);
+            }
+        }, WORKED_DISCLOSURE_ANCHOR_MS);
+    }, [syncVirtualViewport]);
+    React.useEffect(() => () => {
+        if (disclosureAnchorTimerRef.current !== null)
+            clearTimeout(disclosureAnchorTimerRef.current);
+        disclosureAnchorRef.current = null;
+    }, []);
+    const handleVirtualRowMeasured = React.useCallback((key, height, options) => {
+        if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX)
+            return;
+        if (options.urgent) {
+            const container = scrollContainerRef.current;
+            if (container && !restoreDisclosureAnchor(container)
+                && scrollToBottomOnMount && shouldAutoScrollRef.current && pinnedScrollTopRef.current === null) {
+                isAutoScrollingRef.current = true;
+                scrollTranscriptToBottom(container);
+                prevScrollTopRef.current = container.scrollTop;
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
+            }
+        }
+        const nextHeight = Math.ceil(height);
+        const nextMeasurement = {
+            height: nextHeight,
+            measurementIdentity: options.measurementIdentity,
+        };
+        if (virtualScrollActivityRef.current.isScrolling && options.urgent !== true) {
+            pendingVirtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
+            return;
+        }
+        pendingVirtualRowMeasuredHeightByUserKeyRef.current.delete(key);
+        const previousMeasurement = virtualRowMeasuredHeightByUserKeyRef.current.get(key);
+        if (previousMeasurement?.measurementIdentity === nextMeasurement.measurementIdentity
+            // These heights are already rounded. Dropping a one-pixel change leaves
+            // the prefix sums and scroll anchor behind the visible row reservation.
+            && previousMeasurement.height === nextMeasurement.height)
+            return;
+        virtualRowMeasuredHeightByUserKeyRef.current.set(key, nextMeasurement);
+        bumpVirtualRowMeasurementVersion((version) => version + 1);
+    }, [restoreDisclosureAnchor, scrollToBottomOnMount]);
+    React.useLayoutEffect(() => {
+        if (!virtualizeTurnGroupsEnabled) {
+            previousVirtualLayoutRef.current = null;
+            return;
+        }
+        const container = scrollContainerRef.current;
+        if (!container)
+            return;
+        const previous = previousVirtualLayoutRef.current;
+        if (restoreDisclosureAnchor(container)) {
+            // The explicit disclosure anchor owns this transition, including any
+            // range/measurement commit that lands between animation frames.
+        }
+        else if (shouldRenderVirtualTail) {
+            isAutoScrollingRef.current = true;
+            scrollTranscriptToBottom(container);
+            prevScrollTopRef.current = container.scrollTop;
+            lastProgrammaticScrollTopRef.current = container.scrollTop;
+            transcriptScrollAnchorRef.current = { kind: 'bottom' };
+            syncVirtualViewport(container);
+            requestAnimationFrame(() => {
+                isAutoScrollingRef.current = false;
+            });
+        }
+        else if (previous && !shouldAutoScrollRef.current && !isAutoScrollingRef.current) {
+            // Read the live position at commit time instead of relying only on the
+            // passive scroll listener. A history page can resolve in the same frame
+            // as an in-progress wheel gesture, before that listener has copied the
+            // latest scrollTop into the snapshot. Using the stale value would preserve
+            // the row but lose the user's offset within it (visibly snapping the row
+            // back to its top as earlier turns are prepended).
+            const previousLayoutAtLiveScrollPosition = {
+                ...previous,
+                scrollTop: Math.max(0, container.scrollTop - virtualHistorySentinelHeight),
+            };
+            const targetRelativeScrollTop = resolveChatVirtualAnchorScrollTop(previousLayoutAtLiveScrollPosition, virtualRowOffsets, virtualRowKeys);
+            if (targetRelativeScrollTop !== null) {
+                const targetScrollTop = targetRelativeScrollTop + virtualHistorySentinelHeight;
+                if (Math.abs(targetScrollTop - container.scrollTop) > 0.5) {
+                    container.scrollTop = targetScrollTop;
+                    prevScrollTopRef.current = container.scrollTop;
+                    lastProgrammaticScrollTopRef.current = container.scrollTop;
+                    syncVirtualViewport(container);
+                }
+            }
+        }
+        previousVirtualLayoutRef.current = {
+            offsets: virtualRowOffsets,
+            rowKeys: virtualRowKeys,
+            scrollTop: Math.max(0, container.scrollTop - virtualHistorySentinelHeight),
+        };
+    }, [
+        syncVirtualViewport,
+        shouldRenderVirtualTail,
+        virtualHistorySentinelHeight,
+        virtualizeTurnGroupsEnabled,
+        virtualRowKeys,
+        virtualRowOffsets,
+        restoreDisclosureAnchor,
+    ]);
     const activeHistoricalAgentDeferral = suspendAgentContent ? undefined : deferHistoricalAgentContent;
     const shouldDeferHistoricalAgentContent = Boolean(activeHistoricalAgentDeferral);
     const deferredAgentTailTurnGroups = activeHistoricalAgentDeferral
@@ -1984,16 +2818,37 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             return heightChanged || leftChanged || rightChanged ? metrics : prev;
         });
     }, []);
-    const handleTurnGroupMeasuredHeightChange = React.useCallback((key, height) => {
+    const handleTurnGroupMeasuredHeightChange = React.useCallback((key, height, measurementIdentity) => {
         if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX)
             return;
         const nextHeight = Math.ceil(height);
+        if (virtualizeTurnGroupsEnabledRef.current && virtualScrollActivityRef.current.isScrolling) {
+            pendingTurnGroupMeasuredHeightByUserKeyRef.current.set(key, { height: nextHeight, measurementIdentity });
+            return;
+        }
+        pendingTurnGroupMeasuredHeightByUserKeyRef.current.delete(key);
         const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current;
         const prevHeight = heightByUserKey.get(key);
-        if (prevHeight !== undefined && prevHeight === nextHeight)
+        // Keep real one-pixel changes: these heights also reserve suspended turns
+        // and background spacers. Stable effect keys and coalesced invalidation
+        // break the measurement feedback loop without sacrificing layout accuracy.
+        if (prevHeight === nextHeight)
             return;
         heightByUserKey.set(key, nextHeight);
-        bumpTurnGroupMeasuredHeightVersion((version) => version + 1);
+        if (turnGroupMeasurementVersionUpdateQueuedRef.current)
+            return;
+        turnGroupMeasurementVersionUpdateQueuedRef.current = true;
+        const lifecycle = turnGroupMeasurementLifecycleRef.current;
+        queueMicrotask(() => {
+            if (turnGroupMeasurementLifecycleRef.current !== lifecycle)
+                return;
+            turnGroupMeasurementVersionUpdateQueuedRef.current = false;
+            bumpTurnGroupMeasuredHeightVersion((version) => version + 1);
+        });
+    }, []);
+    React.useLayoutEffect(() => () => {
+        turnGroupMeasurementLifecycleRef.current += 1;
+        turnGroupMeasurementVersionUpdateQueuedRef.current = false;
     }, []);
     React.useLayoutEffect(() => {
         const container = scrollContainerRef.current;
@@ -2005,9 +2860,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             const messageKey = element.dataset.messageKey;
             if (!messageKey?.startsWith('user-'))
                 return;
-            handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element));
+            handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element), element.dataset.chatTurnMeasurementIdentity ?? '');
         });
-    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups]);
+    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroupKeysSignature]);
     // Record each turn's real height as it passes through the viewport. With
     // `content-visibility: auto`, off-screen turns are never laid out, so the
     // measurement above (gated on `!containOffscreen`) only ever captures the last
@@ -2032,25 +2887,55 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 const messageKey = element.dataset.messageKey;
                 if (!messageKey?.startsWith('user-'))
                     continue;
-                handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element));
+                handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element), element.dataset.chatTurnMeasurementIdentity ?? '');
             }
         }, { root: container, rootMargin: '400px 0px' });
         container
             .querySelectorAll('[data-chat-turn-group="true"]')
             .forEach((element) => observer.observe(element));
         return () => observer.disconnect();
-    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups]);
+    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroupKeysSignature]);
     // ----- Scroll: handle user scroll events -----
     const handleScroll = React.useCallback(() => {
         const container = scrollContainerRef.current;
         if (!container)
             return;
-        // Ignore the programmatic scrolls emitted while a continuity restore settles —
-        // re-asserting the anchor must not be mistaken for a user scroll (which would
-        // capture a new, half-settled anchor and defeat the restore).
-        if (isRestoringRef.current) {
+        // Corrections already made before paint do not represent a wheel gesture.
+        // Avoid promoting their scroll events into another range update per frame.
+        if (isAutoScrollingRef.current
+            && lastProgrammaticScrollTopRef.current !== null
+            && Math.abs(container.scrollTop - lastProgrammaticScrollTopRef.current) <= 1) {
             prevScrollTopRef.current = container.scrollTop;
             return;
+        }
+        disclosureAnchorRef.current = null;
+        if (virtualizeTurnGroupsEnabledRef.current) {
+            const timestamp = performance.now();
+            const previousSample = virtualScrollSampleRef.current;
+            if (previousSample && Math.abs(container.scrollTop - previousSample.scrollTop) > 0.5) {
+                const elapsedMs = Math.max(1, timestamp - previousSample.timestamp);
+                markVirtualScrollActive(container.scrollTop < previousSample.scrollTop ? 'up' : 'down', Math.abs(container.scrollTop - previousSample.scrollTop) / elapsedMs);
+            }
+            virtualScrollSampleRef.current = { scrollTop: container.scrollTop, timestamp };
+            // Scroll events can outnumber display refreshes. Publish at most one
+            // viewport snapshot per frame so React never performs redundant range
+            // calculations for positions the user could not have seen.
+            scheduleVirtualViewportSync(container);
+            const previousLayout = previousVirtualLayoutRef.current;
+            if (previousLayout) {
+                previousLayout.scrollTop = Math.max(0, container.scrollTop - virtualHistorySentinelHeightRef.current);
+            }
+        }
+        // A restore-owned scroll event lands at the position we just wrote. Any
+        // other position while restoring is user input (scrollbar, keyboard, or a
+        // coalesced wheel gesture) and must win immediately over the stale anchor.
+        if (isRestoringRef.current) {
+            const expectedTop = lastProgrammaticScrollTopRef.current;
+            if (expectedTop !== null && Math.abs(container.scrollTop - expectedTop) <= 1) {
+                prevScrollTopRef.current = container.scrollTop;
+                return;
+            }
+            cancelTranscriptScrollRestore();
         }
         const currentScrollTop = container.scrollTop;
         const prevScrollTop = prevScrollTopRef.current;
@@ -2074,29 +2959,34 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return;
             shouldAutoScrollRef.current = isAtBottom(container);
         }
-        // The O(turns) getBoundingClientRect anchor scan is only consumed while a
-        // layout-continuity restore can fire: a background render window (handled by
-        // the activation effect, never on scroll) or the initial deferred-agent mount
-        // phase. During steady-state foreground scrolling of a long chat the anchor is
-        // never read, so skipping the scan keeps the main thread free to repaint the
-        // scrollbar instead of stuttering. Entering background suspend re-captures the
-        // settled position in the layout-continuity effect below.
-        if (renderWindowTurnCountRef.current === null && hiddenDeferredAgentCountRef.current > 0) {
+        // Keep the anchor fresh while foreground history paging can prepend turns,
+        // or while deferred bodies can still change layout. Other steady-state long
+        // transcripts skip this O(turns) rect scan; entering background suspend
+        // captures its anchor in the continuity effect below.
+        if (foregroundHistoryPagingRef.current ||
+            (renderWindowTurnCountRef.current === null && hiddenDeferredAgentCountRef.current > 0)) {
             transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container);
         }
-    }, []);
+    }, [
+        cancelTranscriptScrollRestore,
+        markVirtualScrollActive,
+        scheduleVirtualViewportSync,
+    ]);
     // Wheel-up is unambiguous user intent to leave the bottom: it fires before
     // the scroll position changes and is never produced by the programmatic
     // scrollers, so it can break follow mode without any position bookkeeping —
     // even while the streaming loop is writing scrollTop every frame.
     const handleWheel = React.useCallback((event) => {
-        if (event.deltaY >= 0)
-            return;
         // Pinch-zoom and ctrl+wheel zoom arrive as wheel events with ctrlKey set;
         // they express zoom intent, not scroll intent.
         if (event.ctrlKey)
             return;
         if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
+            return;
+        disclosureAnchorRef.current = null;
+        cancelTranscriptScrollRestore();
+        markVirtualScrollActive(event.deltaY < 0 ? 'up' : 'down', Math.abs(event.deltaY) / 16);
+        if (event.deltaY >= 0)
             return;
         const container = scrollContainerRef.current;
         if (!container)
@@ -2118,7 +3008,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         }
         pinnedScrollTopRef.current = null;
         shouldAutoScrollRef.current = false;
-    }, []);
+    }, [cancelTranscriptScrollRestore, markVirtualScrollActive]);
+    const handlePointerDown = React.useCallback(() => {
+        disclosureAnchorRef.current = null;
+        cancelTranscriptScrollRestore();
+    }, [cancelTranscriptScrollRestore]);
     const hasScrollContent = allItems.length > 0;
     React.useEffect(() => {
         const container = scrollContainerRef.current;
@@ -2127,11 +3021,13 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         prevScrollTopRef.current = container.scrollTop;
         container.addEventListener('scroll', handleScroll, { passive: true });
         container.addEventListener('wheel', handleWheel, { passive: true });
+        container.addEventListener('pointerdown', handlePointerDown, { passive: true });
         return () => {
             container.removeEventListener('scroll', handleScroll);
             container.removeEventListener('wheel', handleWheel);
+            container.removeEventListener('pointerdown', handlePointerDown);
         };
-    }, [handleScroll, handleWheel, hasScrollContent]);
+    }, [handlePointerDown, handleScroll, handleWheel, hasScrollContent]);
     // ----- Scroll: initial scroll to bottom on mount / refresh -----
     React.useLayoutEffect(() => {
         if (!scrollToBottomOnMount)
@@ -2143,34 +3039,81 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             lastRefreshKeyRef.current = refreshKey;
             scrollInitializedRef.current = false;
         }
-        if (scrollInitializedRef.current)
-            return;
-        scrollInitializedRef.current = true;
-        container.scrollTop = container.scrollHeight;
-        shouldAutoScrollRef.current = true;
-        transcriptScrollAnchorRef.current = { kind: 'bottom' };
+        if (!scrollInitializedRef.current) {
+            scrollInitializedRef.current = true;
+            scrollTranscriptToBottom(container);
+            shouldAutoScrollRef.current = true;
+            transcriptScrollAnchorRef.current = { kind: 'bottom' };
+        }
+        // Install this on every effect setup. React StrictMode intentionally
+        // tears down and replays layout effects while preserving refs, so gating
+        // observer installation behind `scrollInitializedRef` leaves the replayed
+        // tree without an observer just as surface-owned history begins to arrive.
+        const pinHiddenTranscriptToBottom = () => {
+            // A hidden document runs no animation frames, so a deferred write would
+            // land only after the tab is back on screen: one frame after the answer
+            // has already been shown, as a visible jump. Chromium presents the hidden
+            // renderer's next painted frame the instant the tab returns, so pin the
+            // transcript in the same task as the DOM change and that first frame is
+            // already at the bottom. The scroll event for this write is dispatched
+            // with the first visible frame; the listener re-arms follow positionally
+            // (still at the bottom), so no rAF-timed auto-scroll flag is needed.
+            isAutoScrollingRef.current = true;
+            scrollTranscriptToBottom(container);
+            prevScrollTopRef.current = container.scrollTop;
+            lastProgrammaticScrollTopRef.current = container.scrollTop;
+            transcriptScrollAnchorRef.current = { kind: 'bottom' };
+            queueMicrotask(() => {
+                isAutoScrollingRef.current = false;
+            });
+        };
         const observer = new MutationObserver((mutations) => {
             if (!shouldAutoScrollRef.current)
                 return;
             if (pinnedScrollTopRef.current !== null)
                 return;
-            const hasAddedContent = mutations.some((m) => m.type === 'childList' && m.addedNodes.length > 0);
-            if (hasAddedContent) {
-                requestAnimationFrame(() => {
-                    if (pinnedScrollTopRef.current !== null)
-                        return;
-                    isAutoScrollingRef.current = true;
-                    container.scrollTop = container.scrollHeight;
-                    lastProgrammaticScrollTopRef.current = container.scrollTop;
-                    transcriptScrollAnchorRef.current = { kind: 'bottom' };
-                    requestAnimationFrame(() => {
-                        isAutoScrollingRef.current = false;
-                    });
-                });
+            const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+            // While visible, streaming text growth (characterData) is followed by the
+            // rAF easing loop; only structural additions need this observer. While
+            // hidden there is no loop, so settled text must pin the bottom too.
+            const hasAddedContent = mutations.some((m) => (m.type === 'childList' && m.addedNodes.length > 0) || (hidden && m.type === 'characterData'));
+            if (!hasAddedContent)
+                return;
+            if (hidden) {
+                pinHiddenTranscriptToBottom();
+                return;
             }
+            requestAnimationFrame(() => {
+                if (pinnedScrollTopRef.current !== null)
+                    return;
+                isAutoScrollingRef.current = true;
+                scrollTranscriptToBottom(container);
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
+                transcriptScrollAnchorRef.current = { kind: 'bottom' };
+                requestAnimationFrame(() => {
+                    isAutoScrollingRef.current = false;
+                });
+            });
         });
-        observer.observe(container, { childList: true, subtree: true });
-        return () => observer.disconnect();
+        observer.observe(container, { childList: true, subtree: true, characterData: true });
+        // Belt for growth the observer cannot see (fonts, images, late layout):
+        // when the document becomes visible while still following, make sure the
+        // bottom is pinned before any deferred work runs. A no-op when the hidden
+        // pins above already landed.
+        const handleVisibilityChange = () => {
+            if (typeof document === 'undefined' || document.visibilityState !== 'visible')
+                return;
+            if (!shouldAutoScrollRef.current || pinnedScrollTopRef.current !== null)
+                return;
+            pinHiddenTranscriptToBottom();
+        };
+        if (typeof document !== 'undefined')
+            document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => {
+            observer.disconnect();
+            if (typeof document !== 'undefined')
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
     }, [scrollToBottomOnMount, refreshKey]);
     React.useLayoutEffect(() => {
         const container = scrollContainerRef.current;
@@ -2183,6 +3126,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         };
         const previousContinuityState = previousLayoutContinuityStateRef.current;
         previousLayoutContinuityStateRef.current = nextContinuityState;
+        // The virtual layout owns prepend/measurement anchoring with prefix-sum
+        // arithmetic. Running the legacy DOM-anchor settle loop as well would make
+        // two independent systems write scrollTop for the same layout change.
+        if (virtualizeTurnGroupsEnabled)
+            return;
         if (shouldRestoreTranscriptLayoutContinuity(previousContinuityState, nextContinuityState)) {
             // Entering background suspend (no render window): the per-scroll anchor scan
             // is skipped during steady-state foreground scrolling, so capture the user's
@@ -2197,6 +3145,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             const anchor = transcriptScrollAnchorRef.current;
             if (anchor && restoreTranscriptScrollAnchor(container, anchor)) {
                 prevScrollTopRef.current = container.scrollTop;
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
                 shouldAutoScrollRef.current = anchor.kind === 'bottom';
                 // Re-assert across the settle window: off-screen turns finish laying out
                 // (intrinsic-size estimate -> real height) over the next few frames and
@@ -2209,7 +3158,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 let frames = 0;
                 let stableFrames = 0;
                 let lastTop = container.scrollTop;
-                const MAX_SETTLE_FRAMES = 20;
+                const MAX_SETTLE_FRAMES = 6;
                 const step = () => {
                     restoreSettleRafRef.current = null;
                     const live = scrollContainerRef.current;
@@ -2218,6 +3167,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                         return;
                     }
                     const top = live.scrollTop;
+                    lastProgrammaticScrollTopRef.current = top;
                     frames += 1;
                     stableFrames = Math.abs(top - lastTop) <= 1 ? stableFrames + 1 : 0;
                     lastTop = top;
@@ -2235,13 +3185,14 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         if (renderWindowTurnCount === null && transcriptScrollAnchorRef.current === null && container.scrollTop > 0) {
             transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container);
         }
-    }, [hiddenDeferredAgentCount, renderWindowTurnCount, renderedTurnGroups, suspendAgentContent]);
-    React.useEffect(() => () => {
-        if (restoreSettleRafRef.current !== null) {
-            cancelAnimationFrame(restoreSettleRafRef.current);
-            restoreSettleRafRef.current = null;
-        }
-    }, []);
+    }, [
+        hiddenDeferredAgentCount,
+        renderWindowTurnCount,
+        renderedTurnGroups,
+        suspendAgentContent,
+        virtualizeTurnGroupsEnabled,
+    ]);
+    React.useEffect(() => cancelTranscriptScrollRestore, [cancelTranscriptScrollRestore]);
     // ----- Scroll: pin new user message at top, fill below -----
     const pendingScrollToUserMsgRef = React.useRef(null);
     const isPinningRef = React.useRef(false);
@@ -2281,7 +3232,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     pinnedScrollTopRef.current = elementTop;
                 }
                 else {
-                    container.scrollTop = container.scrollHeight;
+                    scrollTranscriptToBottom(container);
                     pinnedScrollTopRef.current = null;
                 }
                 lastProgrammaticScrollTopRef.current = container.scrollTop;
@@ -2294,6 +3245,43 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         });
     }, [lastGroupState]);
     // ----- Scroll: auto-scroll during streaming -----
+    // Follow the drawer's height in its animation callback, without a second
+    // easing loop chasing it. Existing virtualization still measures each row.
+    const beginDisclosureAnimation = React.useCallback(() => {
+        const id = Symbol('disclosure');
+        disclosureAnimationsRef.current.add(id);
+        let following = isStreamingRef.current && shouldAutoScrollRef.current;
+        const update = () => {
+            const container = scrollContainerRef.current;
+            if (!shouldAutoScrollRef.current)
+                following = false;
+            if (!following || !container || isPinningRef.current || isRestoringRef.current)
+                return;
+            const pinnedTop = pinnedScrollTopRef.current;
+            if (pinnedTop !== null) {
+                if (container.scrollHeight <= pinnedTop + container.clientHeight + 10)
+                    return;
+                pinnedScrollTopRef.current = null;
+                setLastGroupState((prev) => ({ minHeight: 0, seq: prev.seq + 1 }));
+            }
+            isAutoScrollingRef.current = true;
+            container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+            lastProgrammaticScrollTopRef.current = container.scrollTop;
+            // A wheel gesture can precede the coalesced scroll event for this write.
+            // Compare the next position against the height we actually just painted.
+            prevScrollTopRef.current = container.scrollTop;
+        };
+        return {
+            update,
+            finish: () => {
+                disclosureAnimationsRef.current.delete(id);
+                requestAnimationFrame(() => {
+                    if (disclosureAnimationsRef.current.size === 0)
+                        isAutoScrollingRef.current = false;
+                });
+            },
+        };
+    }, []);
     React.useEffect(() => {
         if (!isStreaming)
             return;
@@ -2302,7 +3290,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             return;
         let rafId;
         const loop = () => {
-            if (!shouldAutoScrollRef.current || isPinningRef.current) {
+            if (!shouldAutoScrollRef.current || isPinningRef.current || disclosureAnimationsRef.current.size > 0) {
                 rafId = requestAnimationFrame(loop);
                 return;
             }
@@ -2400,6 +3388,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         userMessageEntries,
         agentRunEntries,
         planningStatusOverride,
+        itemAnimations,
     }), [
         isAwaitingAgentEvent,
         isStreaming,
@@ -2409,6 +3398,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         userMessageEntries,
         agentRunEntries,
         planningStatusOverride,
+        itemAnimations,
     ]);
     const showEmptyState = userMessageEntries.length === 0 && agentRunEntries.length === 0 && !suppressEmptyState;
     const shouldAnimateFirstUserMessageEntrance = sessionLifecycle?.phase === 'preflighting' ||
@@ -2431,6 +3421,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
       <UserMessageEditingStateContext.Provider value={editingStateContextValue}>
         <UndoBaselineContext.Provider value={undoBaselineContextValue}>
           <AgentStreamingContext.Provider value={agentStreamingContextValue}>
+            <TranscriptLayoutAnimationContext.Provider value={beginDisclosureAnimation}>
             <div className="relative flex h-full w-full flex-col overflow-x-hidden">
               <div className="flex min-h-0 flex-1 flex-col">
                 {showEmptyState ? (<div className={clsx('min-h-0 flex-1', visualStyle === 'inline-start'
@@ -2443,19 +3434,22 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     <div className={visualStyle === 'inline-start'
                 ? 'mx-auto w-full max-w-3xl'
                 : 'px-1 -mr-2 w-[calc(100%+8px)]'}>
-                      {hiddenTurnGroupCount > 0 ? (<div data-chat-transcript-render-window="true" data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} data-chat-transcript-render-window-spacer-height={renderWindowSpacerHeight || undefined} className={clsx(renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden', renderWindowSpacerHeight <= 0 && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'), 'text-xs leading-5 text-neutral-400 dark:text-neutral-500')} style={renderWindowSpacerHeight > 0
+                      {hiddenTurnGroupCount > 0 ? (<div ref={renderWindow?.onShowEarlier ? historyLoadSentinelRef : undefined} data-chat-transcript-render-window="true" data-chat-transcript-history-sentinel={renderWindow?.onShowEarlier ? 'true' : undefined} data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} data-chat-transcript-render-window-spacer-height={renderWindowSpacerHeight || undefined} className={clsx(renderWindow?.onShowEarlier && 'min-h-px', renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden', renderWindowSpacerHeight <= 0 && !renderWindow?.onShowEarlier
+                    && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'), 'text-xs leading-5 text-neutral-400 dark:text-neutral-500')} style={renderWindowSpacerHeight > 0
                     ? { height: renderWindowSpacerHeight }
                     : undefined}>
                           <div className={clsx(renderWindowSpacerHeight > 0 && 'absolute left-0 right-0 top-0', renderWindowSpacerHeight > 0
                     ? (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2')
                     : undefined)}>
-                            {renderWindow?.onShowEarlier ? (<button type="button" onClick={renderWindow.onShowEarlier} className="cursor-pointer text-(--browser-chrome-icon) underline-offset-2 hover:text-(--chat-message-text) hover:underline">
-                                {renderWindow.label ?? `Show ${hiddenTurnGroupCount} earlier turns`}
-                              </button>) : (renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`)}
+                            {renderWindow?.onShowEarlier ? (renderWindow.isLoadingEarlier ? (<span role="status" className="sr-only">
+                                  Loading earlier turns…
+                                </span>) : null) : (renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`)}
                           </div>
                         </div>) : null}
-                      {renderedTurnGroups.map((group, renderedIndex) => {
+                      {virtualTopSpacerHeight > 0 ? (<div aria-hidden="true" data-chat-virtual-top-spacer="true" style={{ height: virtualTopSpacerHeight }}/>) : null}
+                      {visibleTurnGroups.map(({ group, renderedIndex }) => {
                 const index = hiddenTurnGroupCount + renderedIndex;
+                const isLastGroup = renderedIndex === renderedTurnGroups.length - 1;
                 const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key);
                 const deferAgentContent = !stickyUserMessage &&
                     hiddenDeferredAgentCount > 0 &&
@@ -2464,20 +3458,39 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     ? 'suspended'
                     : deferAgentContent ? 'deferred' : null;
                 const agentContentPlaceholderMinHeight = agentContentPlaceholderKind === 'suspended'
-                    ? suspendedAgentPlaceholderMinHeight
+                    ? virtualRows[renderedIndex]?.projectionPlaceholderHeight !== undefined
+                        ? `${Math.ceil(virtualRows[renderedIndex].projectionPlaceholderHeight)}px`
+                        : suspendedAgentPlaceholderMinHeight
                     : deferredAgentPlaceholderMinHeight;
-                return (<React.Fragment key={`turn-${group.userEntry.key}`}>
+                const content = (<>
                             {modelChangeEvent ? (<ModelChangeDivider event={modelChangeEvent} visualStyle={visualStyle}/>) : null}
-                            <MemoizedTurnGroupContent group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
+                            <MemoizedTurnGroupContent group={group} measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity ?? group.userEntry.key} agentFileChangeSummaryRevision={isLastGroup && group.agentItem
+                        ? collectChatFileChanges(group.agentItem.entry.items)
+                            .map((file) => `${file.projectPath ?? ''}\0${file.path}\0${file.additions}\0${file.deletions}`)
+                            .join('\u0001')
+                        : ''} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
                         ? lastGroupState.minHeight
-                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
+                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={isLastGroup} stickyUserMessage={stickyUserMessage} containOffscreenTurnGroups={containOffscreenTurnGroups && !virtualizeTurnGroupsEnabled} measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
+                          </>);
+                return virtualizeTurnGroupsEnabled ? (<ChatVirtualMeasuredRow key={`turn-${group.userEntry.key}`} rowKey={group.userEntry.key} reservedHeight={virtualRowHeights[renderedIndex]
+                        ?? virtualRows[renderedIndex]?.estimatedHeight
+                        ?? 0} projectionPlaceholderHeight={virtualRows[renderedIndex]?.projectionPlaceholderHeight} projectionPlaceholderContentHeight={virtualRows[renderedIndex]?.projectionPlaceholderContentHeight} measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity
+                        ?? group.userEntry.key} allowOverflow={isStreaming && renderedIndex === renderedTurnGroups.length - 1} anchorToBottom={shouldRenderVirtualTail
+                        && virtualTotalHeight > virtualViewport.height
+                        && virtualRowMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
+                            ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity} onMeasure={handleVirtualRowMeasured} onDisclosureToggle={handleDisclosureToggle}>
+                            {content}
+                          </ChatVirtualMeasuredRow>) : (<React.Fragment key={`turn-${group.userEntry.key}`}>
+                            {content}
                           </React.Fragment>);
             })}
+                      {virtualBottomSpacerHeight > 0 ? (<div aria-hidden="true" data-chat-virtual-bottom-spacer="true" style={{ height: virtualBottomSpacerHeight }}/>) : null}
                     </div>
                   </div>)}
               </div>
               {renderTextSelectionLayer ? renderTextSelectionLayer(scrollContainerRef) : null}
             </div>
+            </TranscriptLayoutAnimationContext.Provider>
           </AgentStreamingContext.Provider>
         </UndoBaselineContext.Provider>
       </UserMessageEditingStateContext.Provider>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 import {
   syncSplitViewportRectsForLayout,
@@ -305,27 +306,31 @@ test('native AppKit panes bypass DOM contentview mounts and use one BrowserWindo
   assert.match(electronBrowserWindowSource, /browser_tab_viewports_/)
 })
 
-test('renderer viewport logs forced split-move sync and native bind diagnostics', () => {
-  assert.match(
-    electronContentViewElementSource,
-    /\[CV\]\[H2\] contentview-element\.sync-viewport-rect:forced/,
-  )
-  assert.match(electronContentViewElementSource, /\[CV\]\[H2\] renderer-viewport-sync/)
-  assert.match(electronContentViewElementSource, /boundWebContentsId: \(this as any\)\.__boundWebContents\?\.id/)
-  assert.match(electronContentViewElementSource, /\[CV\]\[H2\] contentview-element\.bind-diagnostics/)
-  assert.match(electronWebContentsNativeSource, /\[CV\]\[H2\] viewport-native\.sync-rect:sent/)
-  assert.match(electronWebContentsNativeSource, /\[CV\]\[H2\] viewport-native\.bind:reply/)
+test('renderer viewport preserves forced sync and structured bind diagnostics without temporary logging', () => {
+  const sync = sourceSection(electronContentViewElementSource, 'syncViewportRect(): boolean', 'whenBound(): Promise<void>')
+  assert.match(sync, /__viewportSyncRect/)
+  assert.match(sync, /syncRect\(\)/)
+  assert.match(sync, /__viewportScheduleSyncRect/)
+  assert.match(sync, /scheduleSyncRect\(\)/)
+  assert.match(electronWebContentsNativeSource, /viewport_->SyncElementViewportRect\(bounds\)/)
+  assert.match(electronWebContentsNativeSource, /result\.Set\("frameSinkIdValid", fsid_valid\)/)
+  assert.match(electronWebContentsNativeSource, /result\.Set\("localSurfaceIdValid", lsid_valid\)/)
+  assert.match(electronWebContentsNativeSource, /diagnostics->holder_should_show/)
+  assert.doesNotMatch(electronContentViewElementSource, /\[CV\]\[H2\]/)
+  assert.doesNotMatch(electronWebContentsNativeSource, /\[CV\]\[H2\]/)
 })
 
-test('native viewport logs holder attach, visibility, and surface state for split-move white panes', () => {
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.bind:start/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.bind:show-decision/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.sync-rect/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.attach:start/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.attach:updated/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.show-holder/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.visual-sync:sent/)
-  assert.match(electronViewportSource, /\[CV\]\[H3\] viewport\.bind:reply/)
+test('native viewport retains holder attachment and visibility ownership without temporary logging', () => {
+  const attach = sourceSection(electronViewportSource, 'void Viewport::AttachHolderViewToWindow()', 'bool Viewport::ShowRetainedFramePreviewForHolder')
+  assert.match(attach, /view->parent\(\) != content_view/)
+  assert.match(attach, /view->SetProperty\(views::kViewIgnoredByLayoutKey, true\)/)
+  assert.match(attach, /view->SetVisible\(element_visible_\)/)
+  assert.match(attach, /view->SetBoundsRect\(\*last_element_viewport_rect_\)/)
+  assert.match(attach, /content_view->AddChildViewRaw\(view\)/)
+  assert.match(electronViewportSource, /holder_should_show = ShouldShowHolderForViewport\(holder, wc\)/)
+  assert.match(electronViewportSource, /ShowHolderForViewport\(wc, holder_was_already_content_visible\)/)
+  assert.match(electronViewportSource, /SynchronizeVisualPropertiesForViewport\(wc\)/)
+  assert.doesNotMatch(electronViewportSource, /\[CV\]\[H3\]/)
 })
 
 test('native viewport recovers guest surfaces when split panes move without resizing', () => {
@@ -350,7 +355,7 @@ test('native viewport recovers guest surfaces when split panes move without resi
   assert.match(syncRect, /previous_bounds->x\(\) != bounds\.x\(\)/)
   assert.match(syncRect, /previous_bounds->y\(\) != bounds\.y\(\)/)
   assert.match(syncRect, /RecoverGuestSurfaceAfterViewportMove\(\)/)
-  assert.match(syncRect, /\[CV\]\[H3\] viewport\.sync-rect:recover-after-move/)
+  assert.match(syncRect, /if \(moved_without_resize && element_visible_\)/)
   assert.match(syncRect, /HideRetainedFramePreview\(\s*\/\*fresh_frame=\*\/false,\s*"viewport-move"\)/)
   assert.match(recovery, /RecoverGuestSurfaceForVisibleViewport\("viewport-move-recovery"\)/)
   assert.match(recovery, /viewport-move-recovery-delayed/)
@@ -409,7 +414,6 @@ test('mac native view sync refreshes compositor properties for moved split panes
   assert.match(macSync, /\[guest_native_view setNeedsDisplay:YES\]/)
   assert.match(macSync, /\[window_content_view setNeedsDisplayInRect:previous_frame\]/)
   assert.match(macSync, /GuestViewportRecoverySize\(render_widget_view\)/)
-  assert.match(macSync, /holder\.native-view-sync:visual-sync/)
   assert.match(macSync, /render_widget_view->SetSize\(target_size\)/)
   assert.match(macSync, /view_size != target_size/)
   assert.doesNotMatch(macSync, /pulse_size/)
@@ -438,7 +442,6 @@ test('mac split pane moves publish render widget window bounds for paint and inp
   assert.match(macBoundsPublisher, /RenderWidgetHostViewMac/)
   assert.match(macBoundsPublisher, /OnBoundsInWindowChanged\(bounds_in_window,\s*attached_to_window\)/)
   assert.match(macBoundsPublisher, /SynchronizeVisualPropertiesIgnoringPendingAck\(\)/)
-  assert.match(macBoundsPublisher, /holder\.rwhv-bounds-published/)
   assert.match(macShowSync, /ShowWithVisibility\(\s*content::PageVisibilityState::kVisible\)/)
   assert.ok(macShowSync.indexOf('if (attached_to_window)') < macShowSync.indexOf('ShowWithVisibility'))
   assert.match(macShowSync, /render_widget_view->SetSize\(target_size\)/)
@@ -466,17 +469,14 @@ test('mac split pane swaps retry missing native views without blurry force reins
     /void ScheduleNativeViewportRecoveryForVisibleViewport\(/,
   )
   assert.match(electronWebContentsHolderHeaderSource, /void RunNativeViewportRecoveryPass\(/)
-  assert.match(macSync, /holder\.native-view-sync:skip/)
-  assert.match(macSync, /reason=missing-native-view/)
+  assert.match(macSync, /if \(!window_content_view \|\| !guest_native_view\)/)
   assert.match(macSync, /ScheduleNativeViewportRecoveryForVisibleViewport\(\s*"native-view-sync-missing-native-view"\)/)
   assert.match(recovery, /native_view_recovery_active_/)
-  assert.match(recovery, /holder\.native-view-recovery:schedule/)
   assert.match(recovery, /PostTask/)
   assert.match(recovery, /RunNativeViewportRecoveryPass/)
   assert.match(recovery, /ShowAndSyncRenderWidgetForViewport/)
   assert.match(recovery, /SyncGuestNativeViewWithViewport\(\)/)
   assert.match(recovery, /SyncSyntheticInputBoundsWithViewport\(\)/)
-  assert.match(recovery, /holder\.native-view-recovery:pass/)
   assert.match(recovery, /PostDelayedTask/)
   assert.doesNotMatch(recovery, /displayIfNeeded/)
   assert.doesNotMatch(recovery, /force_reinsert_for_move/)
@@ -492,6 +492,5 @@ test('mac render widget host view publishes origin-only split pane moves', () =>
   assert.match(boundsChanged, /const bool view_origin_changed =/)
   assert.match(boundsChanged, /view_bounds_in_window_dip_\.origin\(\) !=/)
   assert.match(boundsChanged, /view_size_changed \|\| view_origin_changed/)
-  assert.match(boundsChanged, /rwhv-mac\.bounds-in-window:changed/)
   assert.match(boundsChanged, /UpdateScreenInfo\(\)/)
 })

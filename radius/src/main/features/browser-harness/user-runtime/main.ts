@@ -6,6 +6,7 @@ import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { withTimeout } from '../operations/browser-harness-utils.ts'
 import { ExtendableCellDeadline, settleWithin } from './cell-deadline.ts'
+import { captureFailureSnapshot, type FailureSnapshotReason } from './failure-snapshot.ts'
 import { createCellGuard, guardTabLifecycleMethods, type CellGuard } from './cell-guard.ts'
 import { createConstraintStore } from './constraint-store.ts'
 import {
@@ -31,6 +32,7 @@ import { createAutofillFacades } from './facades/autofill.ts'
 import { createBrowserMetaFacade, type AgentTabsBridge } from './facades/browser.ts'
 import { createCaptchaFacade } from './facades/captcha.ts'
 import { createBrowserRunClipboardFacade } from './facades/clipboard.ts'
+import { createAxFacade } from './facades/ax.ts'
 import { createCuaFacade } from './facades/cua.ts'
 import { createDomCuaFacade } from './facades/dom-cua.ts'
 import { createBrowserRunPageFetch } from './facades/fetch.ts'
@@ -89,6 +91,9 @@ export type BrowserRunRuntimeOptions = {
     move: BrowserRunCursorMove
   }
   actionTraceMode?: BrowserRunActionTraceMode
+  // `full` trace mode: directory for failure snapshots (MHTML + page state
+  // sidecars written when a cell fails). Absent in every other mode.
+  failureSnapshotDir?: string
 }
 
 // Timeout semantics for a cell: deadline (extendable for checkpoint work, hard
@@ -153,6 +158,7 @@ function createBrowserRuntimeApi(
     recordAction: options.recordAction,
   })
   const cua = createCuaFacade({ wc, cursor: options.cursor, recordAction: options.recordAction })
+  const ax = createAxFacade({ wc, recordAction: options.recordAction })
   const dom_cua = createDomCuaFacade({
     wc,
     cursor: options.cursor,
@@ -340,6 +346,7 @@ function createBrowserRuntimeApi(
     network,
     storage,
     capabilities: tabCapabilities,
+    ax,
     radiuswright,
     playwright,
     cdp,
@@ -418,12 +425,39 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   const actionTraceMode = options.actionTraceMode ?? 'off'
   const shouldRecordActionTrace = actionTraceMode !== 'off'
   const shouldCaptureActionEvidence = actionTraceMode === 'evidence'
+  const shouldSnapshotFailures = actionTraceMode === 'full' && Boolean(options.failureSnapshotDir)
   const actionTrace: BrowserRunActionTraceEntry[] = []
+  // At most one failure snapshot per cell: the first failing action, or the
+  // cell-level throw when no action recorded a failure first.
+  let failureSnapshotTaken = false
+  const snapshotFailure = async (reason: FailureSnapshotReason, error: string): Promise<string | null> => {
+    if (!shouldSnapshotFailures || failureSnapshotTaken || !options.failureSnapshotDir) return null
+    failureSnapshotTaken = true
+    const record = await captureFailureSnapshot(options.wc, {
+      method: 'browser_run',
+      reason,
+      error,
+      conversationId: options.context?.identity?.conversationId ?? null,
+      turnId: options.context?.controlLease?.turnId ?? null,
+      actionTrace: actionTrace.map((traced) => ({ ...traced, observation: undefined, screenshot: undefined, image: undefined })),
+    }, options.failureSnapshotDir, {
+      send: (method, params) => getBrowserPageSession(options.wc).send(method, params ?? {}),
+      getVisibleDom: options.getVisibleDom,
+    })
+    return record?.mhtml ?? null
+  }
   const recordAction: BrowserRunActionTraceRecorder | undefined = shouldRecordActionTrace ? async (entry) => {
     const traced: BrowserRunActionTraceEntry = {
       ...entry,
       url: entry.url ?? options.wc.getURL(),
       title: entry.title ?? options.wc.getTitle(),
+      ...(actionTraceMode === 'full' && entry.startedAtMs !== undefined && entry.elapsedMs === undefined
+        ? { elapsedMs: Math.max(0, Date.now() - entry.startedAtMs) }
+        : {}),
+    }
+    if (actionTraceMode === 'full' && traced.ok === false) {
+      const snapshotPath = await snapshotFailure('locator', traced.error ?? `${traced.action} failed`)
+      if (snapshotPath) traced.snapshotPath = snapshotPath
     }
     if (shouldCaptureActionEvidence && !['MOVE'].includes(entry.action)) {
       try {
@@ -564,8 +598,16 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     // thrown by the locator/browser layers already carry rich messages — re-throw
     // those untouched to preserve their stack trace and type; only backfill
     // non-Error throws and empty messages.
-    if (error instanceof Error && (error.message || '').trim()) throw error
-    throw new Error(normalizeBrowserRunErrorMessage(error))
+    const thrown = error instanceof Error && (error.message || '').trim()
+      ? error
+      : new Error(normalizeBrowserRunErrorMessage(error))
+    // Full trace mode: capture the page as the cell died (timeout or throw) so
+    // the failure can be replayed offline. Bounded inside; never masks `thrown`.
+    if (shouldSnapshotFailures) {
+      const reason: FailureSnapshotReason = /^browser_run timed out after/.test(thrown.message) ? 'cell-timeout' : 'cell-error'
+      await snapshotFailure(reason, thrown.message).catch(() => null)
+    }
+    throw thrown
   } finally {
     // A cell's authority ends the moment its result is delivered, on EVERY
     // path — normal completion, grace-window late completion, or error. Without

@@ -72,6 +72,15 @@
       "requiredPermissions": ["radius.files", "radius.workspace"]
     },
     {
+      "name": "file-viewer-lab",
+      "sourcePage": "file-viewer-lab",
+      "path": "pages/file-viewer-lab/index.html",
+      "title": "File Viewer Lab",
+      "placements": ["tab"],
+      "restore": "restorable",
+      "requiredPermissions": []
+    },
+    {
       "name": "project-settings",
       "sourcePage": "project-settings",
       "path": "pages/project-settings/index.html",
@@ -79,6 +88,18 @@
       "placements": ["tab"],
       "restore": "restorable",
       "requiredPermissions": ["radius.workspace"]
+    },
+    {
+      "name": "dialog-playground",
+      "sourcePage": "dialog-playground",
+      "path": "pages/dialog-playground/index.html",
+      "title": "Dialog Playground",
+      "placements": ["tab"],
+      "restore": "restorable",
+      "requiredPermissions": [],
+      "webUiResource": {
+        "patterns": ["/dialog-playground"]
+      }
     }
   ]
 }

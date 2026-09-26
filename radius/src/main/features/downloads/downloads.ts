@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, ipcMain, type WebContents } from 'electron'
+import { showBrowserMessageBox } from '@main/features/dialogs/native-browser-dialog'
+import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 
 import {
   DOWNLOADS_CANCEL_CHANNEL,
@@ -190,12 +191,14 @@ function normalizeDownloadsBrowserSurface(rawSurface: unknown): DownloadsBrowser
   }
 }
 
-async function showDownloadWarning(
+export async function presentDownloadWarning(
   sourceWindow: BrowserWindow | null,
   request: DownloadsShowWarningRequest,
+  signal?: AbortSignal,
 ): Promise<DownloadsShowWarningResponse> {
   const copy = warningCopy(request)
-  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
+  const options: Electron.MessageBoxOptions = {
+    signal,
     type: 'warning',
     title: copy.title,
     message: copy.message,
@@ -204,10 +207,19 @@ async function showDownloadWarning(
     cancelId: 0,
     defaultId: 0,
     noLink: true,
-  })
+  }
+  const result = await showBrowserMessageBox(sourceWindow, options)
   const response: DownloadsShowWarningResponse = {
     action: result.response === 1 ? 'keep' : 'discard',
   }
+  return response
+}
+
+async function showDownloadWarning(
+  sourceWindow: BrowserWindow | null,
+  request: DownloadsShowWarningRequest,
+): Promise<DownloadsShowWarningResponse> {
+  const response = await presentDownloadWarning(sourceWindow, request)
   downloadService.markWarningDecision(request, response.action)
   return response
 }

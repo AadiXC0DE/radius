@@ -7,6 +7,8 @@
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
 import type {
   BrowserShellWorktreeOrigin,
+  BrowserShellWorktreeSetupStatus,
+  BrowserShellWorktreeStatus,
   BrowserShellWorkspaceKind,
 } from '@shared/worktrees/contracts'
 import type {
@@ -56,6 +58,20 @@ function normalizeRecentProjects(entries: readonly RecentProject[]): readonly Re
           : {}),
       ...(typeof entry.workspaceId === 'string' ? { workspaceId: entry.workspaceId } : {}),
       ...(typeof entry.sourceProjectPath === 'string' ? { sourceProjectPath: entry.sourceProjectPath } : {}),
+      ...((entry.setupStatus === 'not-configured' ||
+        entry.setupStatus === 'pending' ||
+        entry.setupStatus === 'running' ||
+        entry.setupStatus === 'succeeded' ||
+        entry.setupStatus === 'failed' ||
+        entry.setupStatus === 'interrupted')
+        ? { setupStatus: entry.setupStatus }
+        : {}),
+      ...((entry.worktreeStatus === 'ready' ||
+        entry.worktreeStatus === 'creating' ||
+        entry.worktreeStatus === 'failed' ||
+        entry.worktreeStatus === 'deleting')
+        ? { worktreeStatus: entry.worktreeStatus }
+        : {}),
       ...((entry.worktreeOrigin === 'user' || entry.worktreeOrigin === 'session')
         ? { worktreeOrigin: entry.worktreeOrigin }
         : {}),
@@ -200,6 +216,8 @@ export const recentProjectsStore = {
       branch?: string | null
       workspaceId?: string
       sourceProjectPath?: string
+      setupStatus?: BrowserShellWorktreeSetupStatus
+      worktreeStatus?: BrowserShellWorktreeStatus
       worktreeOrigin?: BrowserShellWorktreeOrigin
     } = {},
   ): readonly RecentProject[] {
@@ -209,10 +227,10 @@ export const recentProjectsStore = {
     base.setState((previous) => {
       const previousProject = previous.recentProjects.find((entry) => entry.path === path)
       const next: RecentProject = {
+        ...previousProject,
         path,
         name: trimmedName,
         lastOpened,
-        ...(previousProject?.branch !== undefined ? { branch: previousProject.branch } : {}),
         ...options,
       }
       return {

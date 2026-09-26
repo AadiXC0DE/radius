@@ -384,7 +384,7 @@ export function registerExtensionActionHandlers(
               tabId: result.tabId,
               windowId: result.windowId,
             }),
-            frame: true,
+            frame: false,
             lockTitle: true,
             metadata: {
               extensionId: result.extensionId,
@@ -616,7 +616,7 @@ export function registerExtensionActionHandlers(
           tabId: request.tabId,
           windowId: request.windowId,
         }),
-        frame: true,
+        frame: false,
         lockTitle: true,
         metadata: {
           extensionId,

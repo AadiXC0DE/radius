@@ -58,6 +58,7 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.equal(catalog?.defaultModel, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(catalog?.composerControls, { intelligence: true, speed: true })
   assert.deepEqual(catalog?.models.map((model) => model.id), [
+    'codex-bridge/gpt-6-astra',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',
@@ -67,25 +68,31 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
     'codex-bridge/gpt-5.3-codex',
     'codex-bridge/gpt-5.2',
   ])
-  assert.equal(catalog?.models[0]?.rank, 'Default')
-  assert.equal(catalog?.models[0]?.providerDefault, true)
+  assert.equal(catalog?.models[0]?.rank, undefined)
+  assert.equal(catalog?.models[1]?.rank, 'Default')
+  assert.equal(catalog?.models[1]?.providerDefault, true)
   assert.equal(catalog?.models.some((model) => model.label === 'Use config.toml model'), false)
   assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE))
-  assert.ok(catalog?.models.every((model) => model.supportedThinkingLevels?.includes('off')))
+  assert.ok(catalog?.models.slice(1).every((model) => model.supportedThinkingLevels?.includes('off')))
   assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
-  assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+  assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(agentHarnessModelPresentationPolicy(CODEX_BRIDGE_PROVIDER_ID), {
     maxPrimaryModels: 3,
-    primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+    primaryCanonicalModelIds: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra'],
   })
   assert.deepEqual(catalog?.models.slice(0, 3).map((model) => model.canonicalModelId), [
+    'gpt-6-astra',
     'gpt-5.6-sol',
     'gpt-5.6-terra',
-    'gpt-5.6-luna',
   ])
 })
 
 test('Codex fast mode follows the supported model catalog', () => {
+  assert.equal(
+    supportsCodexBridgePrioritySpeedForRuntimeModel('codex-bridge/gpt-6-astra'),
+    false,
+  )
+
   for (const modelId of [
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
@@ -120,6 +127,7 @@ test('Codex harness model catalog follows the active CLI or API-key setup lane',
     agentHarnessActiveSetupLanes: { codex: 'codex-api-key' },
   })
   assert.deepEqual(apiKeyCatalog.models.map((model) => model.id), [
+    'codex-bridge/gpt-6-astra',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',
@@ -245,7 +253,7 @@ test('Radius reapplies its current presentation policy over cached provider meta
 
   assert.deepEqual(catalog.presentationPolicy, {
     maxPrimaryModels: 3,
-    primaryCanonicalModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+    primaryCanonicalModelIds: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra'],
   })
   assert.deepEqual(catalog.models.map((model) => model.label), [
     'GPT-5.6 Sol',
@@ -332,6 +340,7 @@ test('Codex harness settings config exposes CLI and API-key setup lanes', () => 
   assert.equal(codex?.advancedSetup?.docsUrl, 'https://developers.openai.com/codex/config-reference')
   assert.match(claude?.advancedSetup?.description ?? '', /CLI authentication.*settings\.json.*override/)
   assert.equal(claude?.advancedSetup?.docsUrl, 'https://code.claude.com/docs/en/settings')
+  assert.equal(codex?.models[0], 'GPT-6 Astra')
   assert.ok(codex?.settings.includes('Existing Codex CLI setup'))
   assert.ok(codex?.settings.includes('Radius-managed API key'))
   assert.ok(codex?.capabilities.includes('Browser tools'))

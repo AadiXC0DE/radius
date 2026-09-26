@@ -534,10 +534,13 @@ test('docked chat panel closes on unmodified Escape', () => {
   assert.match(panelSource, /window\.addEventListener\(WEBSITE_KEYBINDING_EVENT, handleWebsiteKeybinding\)/)
   assert.match(panelSource, /event\.key !== 'Escape'/)
   assert.match(panelSource, /event\.defaultPrevented/)
-  assert.match(panelSource, /detail\?\.accelerator !== 'Esc'/)
+  // Page-originated Esc is decided by the helper: it must be an unmodified
+  // Esc, not default-prevented, and the conversation must not have a live
+  // turn (an agent's synthetic keypress must never close its own chat).
+  assert.match(panelSource, /shouldCloseChatPanelForWebsiteKeybinding\(\{[\s\S]*accelerator: detail\.accelerator,[\s\S]*defaultPrevented: Boolean\(detail\.defaultPrevented\),[\s\S]*conversationTurnActive: hasActiveChatTurn\(activeConversationIdRef\.current\),/)
   assert.match(panelSource, /const closeForEscape = \(defaultPrevented: boolean\) => \{[\s\S]*if \(defaultPrevented\) return[\s\S]*close\(\)/)
   assert.match(panelSource, /event\.preventDefault\(\)[\s\S]*closeForEscape\(false\)/)
-  assert.match(panelSource, /closeForEscape\(Boolean\(detail\.defaultPrevented\)\)/)
+  assert.match(panelSource, /if \(!shouldClose\) return[\s\S]*closeForEscape\(false\)/)
   assert.match(panelSource, /window\.removeEventListener\('keydown', handleKeyDown\)/)
   assert.match(panelSource, /window\.removeEventListener\(WEBSITE_KEYBINDING_EVENT, handleWebsiteKeybinding\)/)
   assert.match(mainShortcutsSource, /CHAT_PANEL_ESCAPE_ACCELERATOR = 'Esc'/)

@@ -204,6 +204,14 @@ test('project workspace service serializes operations and awaits deletion cleanu
   assert.equal(result.calls.at(-1), 'close-group')
 })
 
+test('confirmed deletion retires a stale group when its worktree is already missing', async () => {
+  const result = harness({ host: {
+    deleteWithConfirmation: async () => ({ success: false, error: 'Already removed', errorType: 'not-found' }),
+  } })
+  assert.equal((await result.service.deleteFromGroup(group())).status, 'completed')
+  assert.deepEqual(result.calls, ['close-group'])
+})
+
 test('worktree rename commits durable state before one native metadata transaction', async () => {
   const result = harness({
     context: {

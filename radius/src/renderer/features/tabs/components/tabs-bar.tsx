@@ -96,6 +96,7 @@ import {
   buildGroupContextMenuShowRequest,
   buildTabContextMenuShowRequest,
 } from '@renderer/features/tabs/lib/tab-context-menu-request'
+import { copyTabGroupLinks } from '@renderer/features/tabs/lib/copy-tab-group-links'
 import {
   ensureFaviconDataUri,
   getRenderableFaviconSrc,
@@ -223,6 +224,7 @@ type HorizontalTabDragSession = {
    * pressed -> lifting directly if pointer leaves Y band first).
    */
   dragStage: 'pressed' | 'reordering' | 'lifting'
+  draggedTabIds: readonly number[]
   latestScreenPoint: { x: number; y: number }
   previewSessionId: string | null
   pointerId: number
@@ -324,20 +326,23 @@ function isPointerInsideRect(
 
 function buildHorizontalPinnedDropOrder(
   pinnedEntries: readonly HorizontalTabSlotEntry[],
-  tabId: number,
+  draggedTabIds: readonly number[],
   insertionIndex: number,
 ): number[] {
-  const pinnedTabIdsWithoutDragged = pinnedEntries
-    .filter((entry) => !entry.leaves.some((leaf) => leaf.tabId === tabId))
-    .map((entry) => entry.tab.tabId)
+  const draggedTabIdSet = new Set(draggedTabIds)
+  const pinnedEntriesWithoutDragged = pinnedEntries.filter((entry) =>
+    !entry.leaves.some((leaf) => draggedTabIdSet.has(leaf.tabId)),
+  )
   const targetIndex = Math.max(
     0,
-    Math.min(pinnedTabIdsWithoutDragged.length, Math.floor(insertionIndex)),
+    Math.min(pinnedEntriesWithoutDragged.length, Math.floor(insertionIndex)),
   )
   return [
-    ...pinnedTabIdsWithoutDragged.slice(0, targetIndex),
-    tabId,
-    ...pinnedTabIdsWithoutDragged.slice(targetIndex),
+    ...pinnedEntriesWithoutDragged.slice(0, targetIndex)
+      .flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId)),
+    ...draggedTabIds,
+    ...pinnedEntriesWithoutDragged.slice(targetIndex)
+      .flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId)),
   ]
 }
 
@@ -893,6 +898,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           handleSelectTab(tab.tabId)
           dragSessionRef.current = {
             dragStage: 'pressed',
+            draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
             latestScreenPoint: getScreenPointFromPointer(event),
             previewSessionId: null,
             pointerId: event.pointerId,
@@ -1198,7 +1204,6 @@ export const TabsBar = memo(function TabsBar() {
     beginTabTearOutPreview,
     cancelTabTearOutPreview,
     commitTabTearOut,
-    discardTabTearOutPrime,
     reorderTab,
     reorderTabBlock,
     reorderTabGroup,
@@ -1546,7 +1551,6 @@ export const TabsBar = memo(function TabsBar() {
     commitTabTearOut,
     createGroupWithTab,
     deleteTabGroup,
-    discardTabTearOutPrime,
     duplicateTab,
     draggingGroupId,
     draggingTabId,
@@ -1698,13 +1702,6 @@ export const TabsBar = memo(function TabsBar() {
       return count
     },
     [tabGroups, tabs],
-  )
-
-  const reorderHorizontalUnpinnedTab = useCallback(
-    (tabId: number, targetIndex: number) => {
-      reorderTab(tabId, horizontalPinnedAreaTabCountExcluding(new Set([tabId])) + targetIndex)
-    },
-    [horizontalPinnedAreaTabCountExcluding, reorderTab],
   )
 
   const reorderHorizontalUnpinnedBlock = useCallback(
@@ -2131,7 +2128,7 @@ export const TabsBar = memo(function TabsBar() {
         sourcePinned: current.sourcePinned,
       }))
       setHorizontalReorderPreviewState({
-        draggedTabIds: [current.tabId],
+        draggedTabIds: current.draggedTabIds,
         targetIndex: nextTargetIndex,
       })
       if (current.sourcePinned) {
@@ -2154,10 +2151,10 @@ export const TabsBar = memo(function TabsBar() {
         sourcePinned: current.sourcePinned,
         targetIndex,
       }))
-      reorderHorizontalUnpinnedTab(current.tabId, targetIndex)
+      reorderHorizontalUnpinnedBlock(current.draggedTabIds, targetIndex)
       return true
     },
-    [readHorizontalStripDebugSnapshot, reorderHorizontalUnpinnedTab],
+    [readHorizontalStripDebugSnapshot, reorderHorizontalUnpinnedBlock],
   )
 
   useLayoutEffect(() => {
@@ -2338,7 +2335,6 @@ export const TabsBar = memo(function TabsBar() {
     updatePendingGroupDrop(null)
     if (!current?.previewSessionId) {
       // No tear-out happened. A plain click should not touch native tear-out state.
-      void discardTabTearOutPrime()
       return
     }
     await cancelTabTearOutPreview(current.previewSessionId)
@@ -2347,7 +2343,6 @@ export const TabsBar = memo(function TabsBar() {
     clearHorizontalReorderPreview,
     clearHorizontalDragGhost,
     clearHorizontalPinnedDragGhost,
-    discardTabTearOutPrime,
     updatePendingGroupDrop,
   ])
 
@@ -2521,6 +2516,11 @@ export const TabsBar = memo(function TabsBar() {
     },
     [renameTabGroup, setEditingTabGroupId],
   )
+
+  const groupContextMenuStateRef = useRef({ tabGroups, tabById })
+  useLayoutEffect(() => {
+    groupContextMenuStateRef.current = { tabGroups, tabById }
+  }, [tabGroups, tabById])
 
   const contextMenuStateRef = useRef({
     addTab,
@@ -2769,6 +2769,8 @@ export const TabsBar = memo(function TabsBar() {
       )
       if (result.action === 'new-tab-in-group') {
         void state.addTabToGroupRight(group.id)
+      } else if (result.action === 'copy-group-links') {
+        await copyTabGroupLinks(group.id, groupContextMenuStateRef.current)
       } else if (result.action === 'create-worktree') {
         state.createWorktreeFromProjectGroup(group)
       } else if (result.action === 'delete-worktree') {
@@ -3758,7 +3760,7 @@ export const TabsBar = memo(function TabsBar() {
           shouldPinTab || shouldReorderPinnedTab
             ? buildHorizontalPinnedDropOrder(
                 pinnedTabSlotEntries,
-                current.tabId,
+                current.draggedTabIds,
                 finalPinnedDropIndex ?? Number.MAX_SAFE_INTEGER,
               )
             : undefined
@@ -3769,7 +3771,7 @@ export const TabsBar = memo(function TabsBar() {
         if (shouldCommitReleasedGroupDrop) {
           commitPendingGroupDrop(current.tabId)
         } else if (shouldUnpinTab && unpinnedDropIndex !== null) {
-          reorderHorizontalUnpinnedTab(current.tabId, unpinnedDropIndex)
+          reorderHorizontalUnpinnedBlock(current.draggedTabIds, unpinnedDropIndex)
         }
         setPinnedDropPreviewIndex(null)
         setPinnedDropTargetActive(false)
@@ -3778,8 +3780,6 @@ export const TabsBar = memo(function TabsBar() {
         sourceHoverActiveRef.current = false
         if (current.previewSessionId) {
           void cancelTabTearOutPreview(current.previewSessionId, { mode: 'discard' })
-        } else {
-          void discardTabTearOutPrime()
         }
         if (shouldUnpinTab) {
           await settleHorizontalDragGhostToSlot(current.tabId)
@@ -3801,7 +3801,6 @@ export const TabsBar = memo(function TabsBar() {
           }
           setTornOutTabId(null)
           sourceHoverActiveRef.current = false
-          void discardTabTearOutPrime()
           await settleHorizontalDragGhostToSlot(current.tabId)
           return
         } else {
@@ -3812,7 +3811,6 @@ export const TabsBar = memo(function TabsBar() {
         clearHorizontalDragGhost()
         clearHorizontalPinnedDragGhost()
         sourceHoverActiveRef.current = false
-        void discardTabTearOutPrime()
         return
       }
 
@@ -3907,13 +3905,12 @@ export const TabsBar = memo(function TabsBar() {
       commitPendingGroupDrop,
       commitTabGroupTearOut,
       commitTabTearOut,
-      discardTabTearOutPrime,
       pendingGroupDropRef,
       pinnedTabSlotEntries,
       readPinnedDropInsertionIndex,
       readPinnedDropZoneClientRect,
       readUnpinnedDropInsertionIndex,
-      reorderHorizontalUnpinnedTab,
+      reorderHorizontalUnpinnedBlock,
       setTabPinned,
       settleHorizontalGroupDragGhostToSlot,
       settleHorizontalDragGhostToSlot,
@@ -3942,6 +3939,7 @@ export const TabsBar = memo(function TabsBar() {
   const horizontalPinnedFaviconSignature = useMemo(
     () => benchmarkTime('tabsBar.memo.pinnedFaviconSignature', () => pinnedTabSlotEntries
       .flatMap((entry) => {
+        if (entry.kind === 'split') return []
         const favicon = entry.tab.favicons[0] || ''
         return favicon ? [favicon] : []
       })
@@ -4170,6 +4168,7 @@ export const TabsBar = memo(function TabsBar() {
           dragSessionRef.current = {
             candidateTarget: null,
             dragStage: 'pressed',
+            draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
             groupGeometryReady: false,
             groupPreviewDirection: null,
             latestScreenPoint: getScreenPointFromPointer(event),

@@ -416,6 +416,16 @@ test('native downloads refresh file icons after downloads finish', () => {
   }
 })
 
+test('native downloads preserve AppKit content positioning when the popover updates', () => {
+  const source = readSource('native/macos-downloads/src/macos_downloads_bridge.mm')
+  const updateSource = source.match(/- \(BOOL\)updateWithSnapshotJson:\(NSString\*\)snapshotJson \{[\s\S]*?\n\}/)?.[0]
+
+  assert.ok(updateSource)
+  assert.match(updateSource, /self\.popover\.contentSize = NSMakeSize\(contentWidth, contentHeight\)/)
+  assert.doesNotMatch(updateSource, /contentViewController\.view\.frame\s*=/)
+  assert.doesNotMatch(updateSource, /contentViewController\.view\s+setFrame(?:Origin)?:/)
+})
+
 test('native downloads expose completed files as AppKit file drags', () => {
   const typesSource = readSource('src/shared/downloads/types.ts')
   const routerSource = readSource('src/main/features/downloads/native-downloads-popover-router.ts')

@@ -44,6 +44,49 @@ test('chat link routing converts local file references into internal file viewer
   })
 })
 
+test('workspace-relative file links never resolve against the chat page origin', () => {
+  const workspacePath = '/repo/worktree'
+  for (const [href, filePath, line, column] of [
+    ['radius/build/radius-vite-aliases.ts:52', '/repo/worktree/radius/build/radius-vite-aliases.ts', 52, null],
+    ['./src/main.ts:12:4', '/repo/worktree/src/main.ts', 12, 4],
+    ['../shared/types.ts', '/repo/shared/types.ts', null, null],
+    ['package.json:7', '/repo/worktree/package.json', 7, null],
+    ['README.md#L8', '/repo/worktree/README.md', 8, null],
+    ['src/main.ts#L12C4', '/repo/worktree/src/main.ts', 12, 4],
+    ['.env', '/repo/worktree/.env', null, null],
+    ['Makefile', '/repo/worktree/Makefile', null, null],
+    ['./Makefile:7', '/repo/worktree/Makefile', 7, null],
+    ['src/my%20file.ts:3', '/repo/worktree/src/my file.ts', 3, null],
+    ['src/file%3A123.ts', '/repo/worktree/src/file:123.ts', null, null],
+  ] as const) {
+    const target = resolveChatLinkNavigationTarget(href, { workspacePath })
+    assert.equal(target?.kind, 'internal-split', href)
+    assert.ok(target)
+    const browserUrl = new URL(target.url, 'radius://chat/?id=conversation').href
+    assert.deepEqual(parseFileViewerPageUrl(browserUrl), { filePath, line, column, workspacePath }, href)
+    assert.notEqual(new URL(browserUrl).hostname, 'chat')
+  }
+})
+
+test('relative file resolution preserves literal characters in the workspace path', () => {
+  const workspacePath = '/repo/project %20 #1'
+  const target = resolveChatLinkNavigationTarget('src/main.ts:9', { workspacePath })
+  assert.deepEqual(parseFileViewerPageUrl(target?.url), {
+    filePath: `${workspacePath}/src/main.ts`, line: 9, column: null, workspacePath,
+  })
+})
+
+test('relative file links require an absolute workspace and do not hijack explicit URLs', () => {
+  assert.equal(resolveChatLinkNavigationTarget('src/main.ts', { workspacePath: 'relative/root' }), null)
+  assert.equal(resolveChatLinkNavigationTarget('src/main.ts'), null)
+  for (const href of ['#message-4', '?query=test', 'mailto:hello@example.com', 'javascript:void(0)', 'javascript:123', 'custom:123']) {
+    assert.equal(resolveChatLinkNavigationTarget(href, { workspacePath: '/repo' }), null, href)
+  }
+  assert.deepEqual(resolveChatLinkNavigationTarget('https://example.com/src/main.ts:9', { workspacePath: '/repo' }), {
+    kind: 'external-tab', url: 'https://example.com/src/main.ts:9',
+  })
+})
+
 test('chat link routing classifies Radius and Chromium destinations as internal splits', () => {
   const fileViewerUrl = buildRadiusCoreFileViewerPageUrl({
     filePath: '/repo/app/page.tsx',
@@ -329,6 +372,8 @@ test('chat link routing is wired through sidechat, internal chat pages, and the 
   assert.match(chatSurface, /<ChatLinkNavigationBoundary>/)
   assert.match(chatSurface, /onOpenLink: handleOpenLink/)
   assert.match(toolHost, /resolveChatLinkNavigationTarget\(href, \{ workspacePath \}\)/)
+  assert.match(toolHost, /const normalizeMarkdownHref[\s\S]*?resolveChatFileReference\(href, \{ workspacePath \}\)/)
+  assert.match(toolHost, /const fileLinkFromMarkdownHref[\s\S]*?resolveChatFileReference\(href, \{ workspacePath \}\)/)
   assert.match(toolHost, /buildRadiusCoreFileViewerPageUrl\(\{[\s\S]*?filePath,[\s\S]*?workspacePath:/)
   assert.match(internalChat, /type: 'open-link'/)
   assert.match(bridge, /const sourceTabId = getTab\(\)\?\.tabId \?\? null/)

@@ -12,7 +12,7 @@ const SHORTCUT_DEBUG_URL = typeof shortcutDebugEnvironment?.VITE_RADIUS_SHORTCUT
   : ''
 const SHORTCUT_DEBUG_ENABLED = shortcutDebugEnvironment?.VITE_RADIUS_SHORTCUT_DEBUG === '1' ||
   SHORTCUT_DEBUG_URL.length > 0
-const DEBUG_SHORTCUT_IDS = new Set<BrowserShortcutId>(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out'])
+const DEBUG_SHORTCUT_IDS = new Set<BrowserShortcutId>(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out', 'sidebar.toggle'])
 
 export function shouldLogShortcutDebug(id?: string | null): boolean {
   if (!SHORTCUT_DEBUG_ENABLED) return false
@@ -21,7 +21,7 @@ export function shouldLogShortcutDebug(id?: string | null): boolean {
 
 export function shouldLogShortcutAcceleratorDebug(accelerator?: string | null): boolean {
   if (!SHORTCUT_DEBUG_ENABLED || !accelerator) return false
-  return /(?:^|\+)0$/i.test(accelerator) ||
+  return /(?:^|\+)(?:0|s)$/i.test(accelerator) ||
     /(?:plus|minus|=|-)/i.test(accelerator)
 }
 

@@ -191,6 +191,7 @@ export * from './agent'
 // values, so modules that import the reducer value from this barrel (e.g. the
 // surface chat turn runtime) fail to load under the test runner without it.
 export { RadiusAgentEventReducer } from './agent/radius-event-reducer'
+export { withTurnFilePatchSnapshot } from './agent/file-patch-snapshot'
 export { collectAgentEvents } from './agent/collect-events'
 export { reconcileText } from './agent/reconcile-text'
 export {
@@ -238,6 +239,22 @@ export {
   isPlanItem,
   isQuestionItem,
 } from './agent/tool-semantics'
+export {
+  buildChatTextRenderManifest,
+  buildChatTurnRenderSource,
+  buildChatTurnRenderManifest,
+  buildChatTurnRenderManifestFromSource,
+  buildChatTurnRestorationSource,
+  isChatTurnRestorationSource,
+  type ChatTextRenderManifest,
+  type ChatTurnRenderBlockManifest,
+  type ChatTurnRenderManifest,
+  type ChatTurnRenderSource,
+  type ChatWorkBlockRenderSource,
+  type ChatWorkBlockSegmentRenderSource,
+  type ChatWorkBlockSegmentRenderManifest,
+  type ChatWorkBlockRenderManifest,
+} from './agent/chat-turn-render-manifest'
 export type { ToolProtocol, ToolMetadata, McpToolInfo } from './agent/types'
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry'
 export { groupInterleavedBatches, type GroupInterleavedOptions } from './agent/group-interleaved'

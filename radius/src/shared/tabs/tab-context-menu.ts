@@ -32,6 +32,7 @@ export const TAB_CONTEXT_MENU_ACTIONS = [
   'reopen-closed-tab',
   'add-tab-to-group',
   'new-tab-in-group',
+  'copy-group-links',
   'new-group-with-tab',
   'open-in-finder',
   'pin-group',

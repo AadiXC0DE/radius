@@ -48,6 +48,7 @@ const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
 const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 const NATIVE_OMNIBAR_TOP_OVERLAP_PX = 14
 
+
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
   return Math.min(1, Math.max(0, progress))
@@ -436,6 +437,7 @@ function AddressBar({
     () => getTabs?.() ?? tabs,
     [getTabs, tabs],
   )
+
 
   const segments = useMemo(() => parseUrlSegments(url), [url])
   const dispatchSiteMenuAction = useCallback(

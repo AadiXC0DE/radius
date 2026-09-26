@@ -22,6 +22,7 @@ export interface GenericToolPresentationProps {
   copied?: boolean
   shimmerStyle?: React.CSSProperties
   activeLabel?: string
+  leading?: React.ReactNode
 }
 
 export function extractGenericToolSummary(payload: any): GenericToolSummary | null {
@@ -83,13 +84,14 @@ export function GenericToolPresentation({
   copied = false,
   shimmerStyle,
   activeLabel,
+  leading,
 }: GenericToolPresentationProps) {
   const [expanded, setExpanded] = React.useState(false)
 
   if (status === 'active') {
     return (
       <div className="flex items-center gap-2 text-xs text-(--browser-chrome-icon)">
-        <LoaderCircle className="size-4 shrink-0 animate-spin text-(--chat-browser-accent)" />
+        {leading ?? <LoaderCircle className="size-4 shrink-0 animate-spin text-(--chat-browser-accent)" />}
         <span className="font-medium" style={shimmerStyle}>
           {activeLabel ?? label ?? 'Running tool'}
         </span>
@@ -112,7 +114,7 @@ export function GenericToolPresentation({
         onClick={() => setExpanded(!expanded)}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          {hasError ? (
+          {leading ?? (hasError ? (
             <AlertCircle className="size-4 shrink-0 text-red-500 dark:text-red-400" />
           ) : status === 'cancelled' ? (
             <CircleX className="size-4 shrink-0 text-(--browser-chrome-icon)" />
@@ -120,7 +122,7 @@ export function GenericToolPresentation({
             <CheckCircle2 className="size-4 shrink-0 text-emerald-500 dark:text-emerald-400" />
           ) : (
             <Wrench className="size-4 shrink-0 text-(--chat-browser-accent)" />
-          )}
+          ))}
 
           <span className={`font-medium ${hasError ? 'text-red-600 dark:text-red-400' : 'text-(--chat-message-text)'}`}>
             {label || 'Tool'}

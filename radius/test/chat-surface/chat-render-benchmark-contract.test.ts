@@ -6,6 +6,14 @@ const chatMainSource = readFileSync(
   new URL('../../src/renderer/internal-pages/chat/main.tsx', import.meta.url),
   'utf8',
 )
+const chatTranscriptSource = readFileSync(
+  new URL('../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx', import.meta.url),
+  'utf8',
+)
+const chatTurnVirtualizationSource = readFileSync(
+  new URL('../../../packages/chat-ui/src/shells/chatTurnVirtualization.ts', import.meta.url),
+  'utf8',
+)
 const chatContractSource = readFileSync(
   new URL('../../src/shared/internal-pages/contracts/chat.ts', import.meta.url),
   'utf8',
@@ -58,6 +66,8 @@ test('chat render benchmark drives the real transcript surface with deterministi
   assert.match(benchmarkPageSource, /renderWindowHiddenTurnGroupCount/)
   assert.match(benchmarkPageSource, /deferredAgentContentCount/)
   assert.match(benchmarkPageSource, /suspendedAgentContentCount/)
+  assert.match(benchmarkPageSource, /containOffscreenTurnGroups={hidden}/)
+  assert.match(benchmarkPageSource, /virtualizeTurnGroups={hidden \? undefined : \{\}}/)
 })
 
 test('chat render benchmark exposes an automation API and Radius runner', () => {
@@ -122,8 +132,34 @@ test('production chat tabs receive host visibility state for background renderin
   assert.match(chatVisibilityBridgeSource, /'chat:visibility-state'/)
   assert.match(chatMainSource, /hostVisibilityState/)
   assert.match(chatMainSource, /isInternalChatPageVisible/)
-  assert.match(chatMainSource, /renderWindow={transcriptRenderWindow}/)
-  assert.match(chatMainSource, /deferHistoricalAgentContent={deferHistoricalAgentContent}/)
-  assert.match(chatMainSource, /suspendAgentContent={suspendAgentContent}/)
+  assert.doesNotMatch(chatMainSource, /renderWindow={transcriptRenderWindow}/)
+  assert.match(chatMainSource, /containOffscreenTurnGroups={false}/)
+  assert.match(chatMainSource, /virtualizeTurnGroups={transcriptVirtualization}/)
+  assert.match(chatMainSource, /onVisibleTurnIndexesChange: handleVirtualizedTurnIndexesChange/)
+  assert.match(chatMainSource, /ensureRichSurfaceTurns/)
+  assert.doesNotMatch(chatMainSource, /suspendAgentContent={suspendAgentContent}/)
   assert.match(chatMainSource, /scrollToBottomOnMount={isInternalChatPageVisible}/)
+})
+
+test('foreground history uses the lightweight message projection without a manual window', () => {
+  assert.match(chatMainSource, /mergeHistoricalAndLiveAgentRuns\(visibleHistoricalMessageAgentRuns, liveAgentRuns\)/)
+  assert.doesNotMatch(chatMainSource, /const transcriptRenderWindow = !isInternalChatPageVisible/)
+  assert.doesNotMatch(chatMainSource, /maxTurnGroups: Math\.max\(1, surfaceTurns\.hydratedTurnCount\)/)
+  assert.doesNotMatch(chatTranscriptSource, /onClick={renderWindow\.onShowEarlier}/)
+  assert.doesNotMatch(chatTranscriptSource, /`Show \$\{hiddenTurnGroupCount\} earlier turns`/)
+})
+
+test('foreground chat uses measured-height turn virtualization with arithmetic anchoring', () => {
+  assert.match(chatTranscriptSource, /data-chat-virtual-row="true"/)
+  assert.match(chatTranscriptSource, /data-chat-virtual-top-spacer="true"/)
+  assert.match(chatTranscriptSource, /data-chat-virtual-bottom-spacer="true"/)
+  assert.match(chatTranscriptSource, /containOffscreenTurnGroups && !virtualizeTurnGroupsEnabled/)
+  assert.match(chatTurnVirtualizationSource, /computeChatVirtualOffsets/)
+  assert.match(chatTurnVirtualizationSource, /findChatVirtualVisibleRange/)
+  assert.match(chatTurnVirtualizationSource, /findChatVirtualPrefetchRange/)
+  assert.match(chatTurnVirtualizationSource, /dropStaleChatVirtualMeasurements/)
+  assert.match(chatTurnVirtualizationSource, /resolveChatVirtualAnchorScrollTop/)
+  assert.match(chatTranscriptSource, /CHAT_VIRTUAL_SCROLL_SETTLE_MS = 120/)
+  assert.match(chatMainSource, /deferPublication: intent\.isScrolling/)
+  assert.match(chatMainSource, /incrementalPublication: true/)
 })

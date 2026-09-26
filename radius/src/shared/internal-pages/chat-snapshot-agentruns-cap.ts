@@ -1,4 +1,4 @@
-import type { AgentEventItem, AgentRunEntry, ToolItem } from '@inspector/chat-core'
+import type { AgentEventItem, AgentRunEntry, ThinkingSegment, ToolItem } from '@inspector/chat-core'
 
 /**
  * Per-string cap applied to the heavy tool/terminal/DOM payloads carried in a
@@ -6,6 +6,29 @@ import type { AgentEventItem, AgentRunEntry, ToolItem } from '@inspector/chat-co
  * enough that a single (un-deduped) snapshot cannot grow unbounded.
  */
 export const SNAPSHOT_AGENTRUN_MAX_STRING_CHARS = 50_000
+
+export interface SnapshotAgentRunsBudget {
+  maxRuns: number
+  maxItems: number
+  maxTotalStringChars: number
+}
+
+export interface SnapshotAgentRunsUsage {
+  runCount: number
+  itemCount: number
+  stringChars: number
+}
+
+/**
+ * Aggregate ceiling for the legacy fallback. The current page never receives
+ * this data; these limits exist only so an older bundle can recover without a
+ * 50K-per-field cap multiplying into another multi-hundred-megabyte graph.
+ */
+export const SNAPSHOT_AGENTRUNS_BUDGET: SnapshotAgentRunsBudget = {
+  maxRuns: 12,
+  maxItems: 240,
+  maxTotalStringChars: 1_000_000,
+}
 
 /**
  * Bound the size of the `agentRuns` journal the host serializes into every
@@ -18,11 +41,10 @@ export const SNAPSHOT_AGENTRUN_MAX_STRING_CHARS = 50_000
  * page-load/reload cascade those large reachable strings pile up undrained in the
  * host renderer and exhaust the V8 pointer-compression cage (a real 4GB-heap OOM).
  *
- * The fix caps the heavy NON-PROSE fields — tool result/args/streaming output and
- * the tool expanded-view histories (and nested tools inside explore /
- * interleaved-explore / thinking children). The top-level content the user reads —
- * `assistant.text` and `thinking.text` — is NEVER truncated, so capping changes
- * only tool-call/terminal detail in the rarely-rendered fallback copy.
+ * The per-field cap targets heavy NON-PROSE fields — tool result/args/streaming
+ * output and expanded-view histories. Top-level assistant/thinking prose is not
+ * subject to that per-field cap. The aggregate budget reserves the model's
+ * structure before shortening content, so it cannot erase item kinds or IDs.
  *
  * Non-mutating: returns new objects and leaves the caller's store entries (which
  * feed the live render) untouched. Capping is deterministic, so two snapshots with
@@ -31,11 +53,222 @@ export const SNAPSHOT_AGENTRUN_MAX_STRING_CHARS = 50_000
 export function capAgentRunsForSnapshot(
   runs: readonly AgentRunEntry[],
   cap: number = SNAPSHOT_AGENTRUN_MAX_STRING_CHARS,
+  budget: SnapshotAgentRunsBudget = SNAPSHOT_AGENTRUNS_BUDGET,
+  usage?: SnapshotAgentRunsUsage,
 ): AgentRunEntry[] {
-  if (!Array.isArray(runs) || runs.length === 0) return runs as AgentRunEntry[]
-  return runs.map((run) =>
-    Array.isArray(run?.items) ? { ...run, items: run.items.map((item) => capItem(item, cap)) } : run,
-  )
+  if (!Array.isArray(runs) || runs.length === 0) {
+    if (usage) Object.assign(usage, { runCount: 0, itemCount: 0, stringChars: 0 })
+    return runs as AgentRunEntry[]
+  }
+  const selectedRuns = selectRecentRuns(runs, budget.maxRuns)
+  const maxItems = Math.max(0, Math.floor(budget.maxItems))
+  const maxTotalStringChars = Math.max(0, Math.floor(budget.maxTotalStringChars))
+  const itemBudget = { remaining: maxItems }
+  const perFieldCapped: AgentRunEntry[] = []
+  for (let runIndex = selectedRuns.length - 1; runIndex >= 0 && itemBudget.remaining > 0; runIndex -= 1) {
+    const run = selectedRuns[runIndex]
+    if (!Array.isArray(run?.items)) continue
+    const items: AgentEventItem[] = []
+    for (let itemIndex = run.items.length - 1; itemIndex >= 0 && itemBudget.remaining > 0; itemIndex -= 1) {
+      const item = capItemWithinBudget(run.items[itemIndex], cap, itemBudget)
+      if (item) items.unshift(item)
+    }
+    if (items.length > 0) perFieldCapped.unshift({ ...run, items })
+  }
+  const stringBudget = { remaining: maxTotalStringChars }
+  const admittedRuns = reserveSnapshotStructure(perFieldCapped, stringBudget)
+  const cappedRuns = admittedRuns.map((run) => ({
+    ...run,
+    items: run.items.map((item) => mapItemContent(item, (content) => (
+      deepLimitStringChars(content, stringBudget, new WeakSet())
+    ))),
+  }))
+  if (usage) {
+    Object.assign(usage, {
+      runCount: cappedRuns.length,
+      itemCount: cappedRuns.reduce((total, run) => (
+        total + run.items.reduce((count, item) => count + countItems(item), 0)
+      ), 0),
+      stringChars: maxTotalStringChars - stringBudget.remaining,
+    })
+  }
+  return cappedRuns
+}
+
+function selectRecentRuns(
+  runs: readonly AgentRunEntry[],
+  maxRunCount: number,
+): AgentRunEntry[] {
+  const maxRuns = Math.max(0, Math.floor(maxRunCount))
+  if (maxRuns === 0) return []
+  const firstRunIndex = Math.max(0, runs.length - maxRuns)
+  return runs.slice(firstRunIndex) as AgentRunEntry[]
+}
+
+interface StringBudgetState {
+  remaining: number
+}
+
+type SnapshotItem = AgentEventItem | ThinkingSegment
+
+/** Only content may be shortened; unlisted fields are preserved by default. */
+function mapItemContent<T extends SnapshotItem>(item: T, mapContent: (value: unknown) => unknown): T {
+  const next: Record<string, unknown> = { ...item }
+  for (const field of [
+    'text', 'message', 'label', 'payload', 'streamingContent',
+    'thinkingHistory', 'activityHistory', 'details',
+  ]) {
+    if (Object.prototype.hasOwnProperty.call(next, field)) next[field] = mapContent(next[field])
+  }
+  if (item.kind === 'tool' && Array.isArray(item.contentHistory)) {
+    next.contentHistory = item.contentHistory.map((entry) => ({
+      ...entry,
+      content: mapContent(entry.content),
+    }))
+  }
+  if (item.kind === 'thinking' && item.children) {
+    next.children = item.children.map((child) => mapItemContent(child, mapContent))
+  } else if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+    next.items = item.items.map((child) => mapItemContent(child, mapContent))
+  }
+  return next as T
+}
+
+function countStringChars(value: unknown): number {
+  if (typeof value === 'string') return value.length
+  if (Array.isArray(value)) return value.reduce((total, entry) => total + countStringChars(entry), 0)
+  if (value && typeof value === 'object') {
+    return Object.values(value).reduce<number>((total, entry) => total + countStringChars(entry), 0)
+  }
+  return 0
+}
+
+function countItems(item: SnapshotItem): number {
+  const children = item.kind === 'thinking'
+    ? item.children ?? []
+    : item.kind === 'explore' || item.kind === 'interleaved-explore' ? item.items : []
+  return 1 + children.reduce((total, child) => total + countItems(child), 0)
+}
+
+/**
+ * Reserve every structural string before any prose/output consumes the budget.
+ * If even an item's metadata cannot fit, omit that whole item. Admit newest first
+ * instead of publishing an object with empty discriminants or identifiers.
+ */
+function reserveSnapshotStructure(runs: AgentRunEntry[], budget: StringBudgetState): AgentRunEntry[] {
+  const admitted: AgentRunEntry[] = []
+  for (let runIndex = runs.length - 1; runIndex >= 0; runIndex -= 1) {
+    const run = runs[runIndex]
+    const runChars = countStringChars({ ...run, items: [] })
+    if (runChars > budget.remaining) continue
+    budget.remaining -= runChars
+    const items: AgentEventItem[] = []
+    for (let itemIndex = run.items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+      const item = run.items[itemIndex]
+      const structuralChars = countStringChars(mapItemContent(item, () => undefined))
+      if (structuralChars > budget.remaining) continue
+      budget.remaining -= structuralChars
+      items.unshift(item)
+    }
+    if (items.length > 0) admitted.unshift({ ...run, items })
+    else budget.remaining += runChars
+  }
+  return admitted
+}
+
+const AGGREGATE_TRUNCATION_MARKER = '\n… chat snapshot budget reached …'
+
+function boundedString(value: string, state: StringBudgetState): string {
+  if (state.remaining <= 0) return ''
+  if (value.length <= state.remaining) {
+    state.remaining -= value.length
+    return value
+  }
+  const marker = AGGREGATE_TRUNCATION_MARKER.slice(0, state.remaining)
+  const prefixLength = Math.max(0, state.remaining - marker.length)
+  const output = `${value.slice(0, prefixLength)}${marker}`
+  state.remaining = 0
+  return output
+}
+
+/** Clone content while enforcing its remaining aggregate character budget. */
+function deepLimitStringChars(
+  value: unknown,
+  state: StringBudgetState,
+  seen: WeakSet<object>,
+): unknown {
+  if (typeof value === 'string') return boundedString(value, state)
+  if (value === null || typeof value !== 'object') return value
+  if (seen.has(value)) return boundedString('[Circular]', state)
+  seen.add(value)
+  if (Array.isArray(value)) {
+    const output: unknown[] = []
+    for (const entry of value) output.push(deepLimitStringChars(entry, state, seen))
+    seen.delete(value)
+    return output
+  }
+  const output: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    output[key] = deepLimitStringChars(entry, state, seen)
+  }
+  seen.delete(value)
+  return output
+}
+
+interface ItemBudgetState {
+  remaining: number
+}
+
+function capToolWithinBudget(item: ToolItem, cap: number, budget: ItemBudgetState): ToolItem | null {
+  if (budget.remaining <= 0) return null
+  budget.remaining -= 1
+  return capToolItem(item, cap)
+}
+
+function capItemWithinBudget(
+  item: AgentEventItem,
+  cap: number,
+  budget: ItemBudgetState,
+): AgentEventItem | null {
+  if (budget.remaining <= 0) return null
+  budget.remaining -= 1
+  switch (item.kind) {
+    case 'tool':
+      return capToolItem(item, cap)
+    case 'explore': {
+      const items: ToolItem[] = []
+      for (let index = item.items.length - 1; index >= 0 && budget.remaining > 0; index -= 1) {
+        const child = capToolWithinBudget(item.items[index], cap, budget)
+        if (child) items.unshift(child)
+      }
+      return { ...item, items }
+    }
+    case 'interleaved-explore': {
+      const items: typeof item.items = []
+      for (let index = item.items.length - 1; index >= 0 && budget.remaining > 0; index -= 1) {
+        const entry = item.items[index]
+        if (entry.kind === 'tool') {
+          const child = capToolWithinBudget(entry, cap, budget)
+          if (child) items.unshift(child)
+        } else {
+          budget.remaining -= 1
+          items.unshift(entry)
+        }
+      }
+      return { ...item, items }
+    }
+    case 'thinking': {
+      const children: NonNullable<typeof item.children> = []
+      const sourceChildren = item.children ?? []
+      for (let index = sourceChildren.length - 1; index >= 0 && budget.remaining > 0; index -= 1) {
+        const child = capItemWithinBudget(sourceChildren[index], cap, budget)
+        if (child) children.unshift(child as (typeof children)[number])
+      }
+      return item.children ? { ...item, children } : item
+    }
+    default:
+      return item
+  }
 }
 
 function truncate(value: string, cap: number): string {
@@ -47,13 +280,18 @@ function truncate(value: string, cap: number): string {
 function deepTruncateStrings(value: unknown, cap: number, seen: WeakSet<object>): unknown {
   if (typeof value === 'string') return truncate(value, cap)
   if (value === null || typeof value !== 'object') return value
-  if (seen.has(value)) return value
+  if (seen.has(value)) return '[Circular]'
   seen.add(value)
-  if (Array.isArray(value)) return value.map((entry) => deepTruncateStrings(entry, cap, seen))
+  if (Array.isArray(value)) {
+    const output = value.map((entry) => deepTruncateStrings(entry, cap, seen))
+    seen.delete(value)
+    return output
+  }
   const output: Record<string, unknown> = {}
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     output[key] = deepTruncateStrings(entry, cap, seen)
   }
+  seen.delete(value)
   return output
 }
 
@@ -74,21 +312,4 @@ function capToolItem(item: ToolItem, cap: number): ToolItem {
     )
   }
   return next
-}
-
-function capItem(item: AgentEventItem, cap: number): AgentEventItem {
-  switch (item.kind) {
-    case 'tool':
-      return capToolItem(item, cap)
-    case 'explore':
-      return { ...item, items: item.items.map((tool) => capToolItem(tool, cap)) }
-    case 'interleaved-explore':
-      return { ...item, items: item.items.map((entry) => (entry.kind === 'tool' ? capToolItem(entry, cap) : entry)) }
-    case 'thinking':
-      // Protect thinking.text (prose); only cap nested tool/explore children.
-      return item.children ? { ...item, children: item.children.map((child) => capItem(child, cap) as typeof child) } : item
-    default:
-      // assistant / system / error / log — prose the user reads, never truncated.
-      return item
-  }
 }

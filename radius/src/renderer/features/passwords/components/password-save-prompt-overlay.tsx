@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { KeyRound } from 'lucide-react'
+import { useTabsFrameActions } from '@renderer/features/tabs/context/tabs-context'
 
 import {
   BROWSER_PASSWORD_SAVE_REQUEST_EVENT,
@@ -61,23 +62,37 @@ function ReturnArrowIcon() {
 }
 
 export function PasswordSavePromptOverlay() {
+  const { getContentViewElement, getWebContentsById, subscribeContentViewChange } = useTabsFrameActions()
   const [prompt, setPrompt] = React.useState<BrowserPasswordSavePromptRequest | null>(null)
   const hostRef = React.useRef<HTMLDivElement | null>(null)
   const promptRef = React.useRef<BrowserPasswordSavePromptRequest | null>(null)
   const nativeAvailableRef = React.useRef<boolean | null>(null)
   const nativePromptIdRef = React.useRef<string | null>(null)
+  const removeDestroyedListenerRef = React.useRef<(() => void) | null>(null)
+
+  const isCurrentOwner = React.useCallback((request: BrowserPasswordSavePromptRequest) => {
+    const boundId = getContentViewElement()?.getBoundWebContentsId?.()
+    return !request.webContents.isDestroyed &&
+      boundId === request.webContents.id &&
+      getWebContentsById(boundId) === request.webContents
+  }, [getContentViewElement, getWebContentsById])
 
   const settle = React.useCallback((decision: PasswordSaveDecision) => {
     const current = promptRef.current
     if (!current) return
-    if (nativePromptIdRef.current) {
-      void window.browserShell?.passwordSavePrompt?.hide({
-        promptId: nativePromptIdRef.current,
-      })
-      nativePromptIdRef.current = null
-    }
+    const nativePromptId = nativePromptIdRef.current
+    // Departure is terminal. Decline maps to Electron's OnNoInteraction;
+    // it neither saves nor marks the site Never, and focus return cannot reopen it.
     promptRef.current = null
+    nativePromptIdRef.current = null
+    removeDestroyedListenerRef.current?.()
+    removeDestroyedListenerRef.current = null
     setPrompt(null)
+    if (nativePromptId) {
+      void window.browserShell?.passwordSavePrompt?.hide({
+        promptId: nativePromptId,
+      }).catch(() => {})
+    }
     current.resolve(decision)
   }, [])
 
@@ -96,8 +111,15 @@ export function PasswordSavePromptOverlay() {
     request: BrowserPasswordSavePromptRequest,
   ) => {
     const passwordSavePrompt = window.browserShell?.passwordSavePrompt
-    if (!passwordSavePrompt || !(await isNativeAvailable())) {
-      if (promptRef.current?.id === request.id) setPrompt(request)
+    const nativeAvailable = passwordSavePrompt && await isNativeAvailable()
+    // Availability can finish after replacement, destruction, departure or unmount.
+    if (promptRef.current !== request) return
+    if (!isCurrentOwner(request)) {
+      settle('decline')
+      return
+    }
+    if (!passwordSavePrompt || !nativeAvailable) {
+      setPrompt(request)
       return
     }
 
@@ -112,68 +134,61 @@ export function PasswordSavePromptOverlay() {
       appearance: resolveAppearance(),
     }).catch((): PasswordSavePromptDecision => 'dismiss')
 
-    if (promptRef.current?.id !== request.id) return
+    if (promptRef.current !== request) return
     nativePromptIdRef.current = null
-    promptRef.current = null
-    setPrompt(null)
-    request.resolve(promptDecisionFromNative(nativeDecision))
-  }, [isNativeAvailable])
+    settle(isCurrentOwner(request) ? promptDecisionFromNative(nativeDecision) : 'decline')
+  }, [isCurrentOwner, isNativeAvailable, settle])
 
   React.useEffect(() => {
     const handleRequest = (event: Event) => {
       const detail = (event as CustomEvent<BrowserPasswordSavePromptRequest>).detail
       if (!detail?.webContents || typeof detail.resolve !== 'function') return
-      promptRef.current?.resolve('decline')
-      if (nativePromptIdRef.current) {
-        void window.browserShell?.passwordSavePrompt?.hide({
-          promptId: nativePromptIdRef.current,
-        })
-        nativePromptIdRef.current = null
+      // A background tab must not displace the foreground tab's pending prompt.
+      if (!isCurrentOwner(detail)) {
+        detail.resolve('decline')
+        return
       }
+      settle('decline')
       promptRef.current = detail
-      setPrompt(null)
+      const handleDestroyed = () => {
+        if (promptRef.current === detail) settle('decline')
+      }
+      detail.webContents.addEventListener('destroyed', handleDestroyed)
+      removeDestroyedListenerRef.current = () => {
+        detail.webContents.removeEventListener('destroyed', handleDestroyed)
+      }
       void showNativeOrFallback(detail)
     }
 
+    const handleOwnerChange = () => {
+      const current = promptRef.current
+      if (current && !isCurrentOwner(current)) settle('decline')
+    }
+    // Subscribe directly: a native rebind may reuse the same DOM element.
+    const unsubscribeOwner = subscribeContentViewChange(handleOwnerChange)
+    // Listen before accepting requests: departure cancels even pending availability,
+    // and later focus return cannot revive it. Guest focus is not owner departure.
+    const unsubscribeDeparture = window.browserShell?.passwordSavePrompt?.onOwnerDeparture?.(
+      () => settle('decline'),
+    )
+    const handleVisibility = () => {
+      if (document.hidden) settle('decline')
+    }
     window.addEventListener(BROWSER_PASSWORD_SAVE_REQUEST_EVENT, handleRequest)
+    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       window.removeEventListener(BROWSER_PASSWORD_SAVE_REQUEST_EVENT, handleRequest)
-      if (nativePromptIdRef.current) {
-        void window.browserShell?.passwordSavePrompt?.hide({
-          promptId: nativePromptIdRef.current,
-        })
-        nativePromptIdRef.current = null
-      }
-      promptRef.current?.resolve('decline')
-      promptRef.current = null
+      unsubscribeDeparture?.()
+      document.removeEventListener('visibilitychange', handleVisibility)
+      unsubscribeOwner()
+      settle('decline')
     }
-  }, [showNativeOrFallback])
-
-  React.useEffect(() => {
-    if (!prompt) return
-
-    const handleDestroyed = () => {
-      if (promptRef.current?.id !== prompt.id) return
-      if (nativePromptIdRef.current) {
-        void window.browserShell?.passwordSavePrompt?.hide({
-          promptId: nativePromptIdRef.current,
-        })
-        nativePromptIdRef.current = null
-      }
-      promptRef.current.resolve('decline')
-      promptRef.current = null
-      setPrompt(null)
-    }
-
-    prompt.webContents.addEventListener('destroyed', handleDestroyed)
-    return () => {
-      prompt.webContents.removeEventListener('destroyed', handleDestroyed)
-    }
-  }, [prompt])
+  }, [isCurrentOwner, settle, showNativeOrFallback, subscribeContentViewChange])
 
   React.useEffect(() => {
     if (!prompt) return
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isCurrentOwner(prompt) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.key === 'Escape') {
         event.preventDefault()
         settle('decline')
@@ -188,7 +203,7 @@ export function PasswordSavePromptOverlay() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true)
     }
-  }, [prompt, settle])
+  }, [isCurrentOwner, prompt, settle])
 
   if (!prompt) {
     return <div ref={hostRef} className="password-save-prompt-native-host" aria-hidden="true" />

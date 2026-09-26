@@ -5,7 +5,6 @@ import { brandMarkFor } from '../brandMarks'
 export interface SubagentToolPresentationProps {
   active: boolean
   label: string
-  hasError?: boolean
   wasCancelled?: boolean
   shimmerStyle?: React.CSSProperties
   /**
@@ -24,7 +23,6 @@ export interface SubagentToolPresentationProps {
 export function SubagentToolPresentation({
   active,
   label,
-  hasError,
   wasCancelled,
   shimmerStyle,
   brand,
@@ -44,7 +42,7 @@ export function SubagentToolPresentation({
             {label}
           </span>
         ) : (
-          <span className={`min-w-0 truncate${hasError ? ' text-red-600 dark:text-red-400' : ''}`}>
+          <span className="min-w-0 truncate">
             {displayLabel}
           </span>
         )}

@@ -10,6 +10,7 @@ const EXTENSION_KIND_ENTRIES: ReadonlyArray<[RegExp, ChatAttachmentKind]> = [
   [/\.(csv|tsv|jsonl|ndjson)$/i, 'data'],
   [/\.(docx|pptx|doc|ppt)$/i, 'document'],
   [/\.(xlsx|xlsm|xls)$/i, 'spreadsheet'],
+  [/\.stl$/i, 'model'],
   [/\.(zip|tar|tgz|gz|bz2|xz|7z|rar)$/i, 'archive'],
 ]
 
@@ -45,6 +46,7 @@ export const ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES = [
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'model/stl',
   '.apng',
   '.avif',
   '.bmp',
@@ -125,6 +127,7 @@ export const ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES = [
   '.xlsx',
   '.xlsm',
   '.xls',
+  '.stl',
 ].join(',')
 
 function extensionKind(fileName: string): ChatAttachmentKind | null {
@@ -142,6 +145,9 @@ export function classifyChatAttachmentKind(input: {
   if (input.attachmentKind && input.attachmentKind !== 'unknown') return input.attachmentKind
 
   const mimeType = (input.mimeType ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+  const kindByExtension = extensionKind(input.originalName ?? '')
+  // STL can contain binary geometry even when the OS reports a text MIME type.
+  if (kindByExtension === 'model' || mimeType === 'model/stl') return 'model'
   if (mimeType.startsWith('image/')) return 'image'
   if (mimeType.startsWith('video/')) return 'video'
   if (mimeType === 'application/pdf') return 'pdf'
@@ -180,7 +186,7 @@ export function classifyChatAttachmentKind(input: {
     return 'archive'
   }
 
-  return extensionKind(input.originalName ?? '') ?? 'unknown'
+  return kindByExtension ?? 'unknown'
 }
 
 export function isSupportedBrowserShellAttachment(input: {
@@ -218,6 +224,8 @@ export function describeAttachmentKind(kind: ChatAttachmentKind | undefined): st
       return 'Document attachment'
     case 'spreadsheet':
       return 'Spreadsheet attachment'
+    case 'model':
+      return '3D model attachment'
     case 'data':
       return 'Data attachment'
     case 'archive':

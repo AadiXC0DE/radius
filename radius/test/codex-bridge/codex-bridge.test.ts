@@ -817,6 +817,7 @@ test('codex app-server client rejects JSON-RPC errors and pending requests on ex
 })
 
 test('codex dynamic tools convert definitions and tool results to app-server content items', async () => {
+  const capturedResults: unknown[] = []
   const definition: ToolDefinition = {
     name: 'browser_tabs',
     label: 'Browser tabs',
@@ -828,7 +829,15 @@ test('codex dynamic tools convert definitions and tool results to app-server con
         { type: 'text', text: 'tabs listed' },
         { type: 'image', mimeType: 'image/png', data: 'abc123' },
       ],
-      details: { ok: true },
+      details: {
+        tab: {
+          id: 7,
+          url: 'https://canvas.example.edu/courses/1',
+          title: 'Assignment',
+          favicon: 'https://canvas.example.edu/favicon.ico',
+        },
+        visibleDom: { nodes: Array.from({ length: 100 }, (_, index) => ({ index })) },
+      },
     }),
   }
 
@@ -843,6 +852,7 @@ test('codex dynamic tools convert definitions and tool results to app-server con
     params: { tool: 'browser_tabs', callId: 'call-1', arguments: {} },
     definitions: [definition],
     planMode: false,
+    onResult: (metadata) => capturedResults.push(metadata),
   }), {
     success: true,
     contentItems: [
@@ -850,6 +860,64 @@ test('codex dynamic tools convert definitions and tool results to app-server con
       { type: 'inputImage', imageUrl: 'data:image/png;base64,abc123' },
     ],
   })
+  assert.deepEqual(capturedResults, [{
+    callId: 'call-1',
+    toolName: 'browser_tabs',
+    details: {
+      tab: {
+        id: 7,
+        url: 'https://canvas.example.edu/courses/1',
+        title: 'Assignment',
+        favicon: 'https://canvas.example.edu/favicon.ico',
+      },
+    },
+  }])
+})
+
+test('codex dynamic tool results carry the verification ledger and action trace to the transcript, not the model', async () => {
+  const capturedResults: Array<{ details?: unknown }> = []
+  const ledger = [{
+    claim: 'Cart shows one item',
+    ok: true,
+    decisive: true,
+    url: 'https://shop.example/cart',
+    assertions: [{ matcher: 'toHaveText', target: 'role "status"', expected: '1 item', actual: '1 item', ok: true }],
+    image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  }]
+  const definition: ToolDefinition = {
+    name: 'browser_run',
+    label: 'Browser run',
+    description: 'Run code',
+    parameters: { type: 'object', properties: {} },
+    prepareArguments: () => ({}),
+    execute: async () => ({
+      content: [{ type: 'text', text: '{"ok":true,"result":"done","verificationLedger":"[redacted for model]"}' }],
+      details: {
+        ok: true,
+        result: 'done',
+        tab: { id: 3, url: 'https://shop.example/cart', title: 'Cart' },
+        observation: { url: 'https://shop.example/cart', title: 'Cart', text: 'FULL PAGE TEXT', visibleDom: { nodes: [1, 2, 3] } },
+        actionTrace: [{ action: 'CLICK', source: 'tab.radiuswright.locator.click', ok: true, url: 'https://shop.example/cart' }],
+        verificationLedger: ledger,
+      },
+    }),
+  }
+
+  const response = await handleCodexDynamicToolCall({
+    params: { tool: 'browser_run', callId: 'call-2', arguments: { code: 'return 1' } },
+    definitions: [definition],
+    planMode: false,
+    onResult: (metadata) => capturedResults.push(metadata),
+  })
+  // The model sees only the tool's own text rendering.
+  assert.deepEqual(response.contentItems, [{ type: 'inputText', text: '{"ok":true,"result":"done","verificationLedger":"[redacted for model]"}' }])
+  const details = capturedResults[0]?.details as Record<string, unknown>
+  assert.deepEqual(details.tab, { id: 3, url: 'https://shop.example/cart', title: 'Cart' })
+  assert.deepEqual(details.verificationLedger, ledger)
+  assert.equal((details.actionTrace as unknown[]).length, 1)
+  // Identity-only observation; the DOM never rides the transcript.
+  assert.deepEqual(details.observation, { url: 'https://shop.example/cart', title: 'Cart' })
+  assert.doesNotMatch(JSON.stringify(details), /FULL PAGE TEXT|nodes/)
 })
 
 test('codex dynamic tools report unsupported and plan-mode calls as failed tool output', async () => {
@@ -1021,6 +1089,12 @@ test('codex app-server notifications normalize directly to canonical Radius even
         type: 'command_execution',
         status: 'completed',
         command: 'rg "stream-event-gap" radius/src',
+        commandActions: [{
+          type: 'search',
+          command: 'rg "stream-event-gap" radius/src',
+          query: 'stream-event-gap',
+          path: 'radius/src',
+        }],
         result: { stdout: 'match', stderr: '', exitCode: 0 },
       },
     },
@@ -1171,6 +1245,245 @@ test('codex app-server notifications normalize directly to canonical Radius even
   assert.equal(webEvent.kind, 'tool.completed')
   const webPayload = webEvent.payload as { tool?: unknown } | undefined
   assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
+
+  normalizer.recordDynamicToolResult('browser-1', {
+    tab: {
+      url: 'https://canvas.example.edu/courses/1',
+      title: 'Assignment',
+      favicon: 'https://canvas.example.edu/favicon.ico',
+    },
+  })
+  const browserEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'browser-1',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'completed',
+        arguments: {
+          title: 'Read assignment requirements',
+          code: 'return document.title',
+        },
+        content_items: [{ type: 'inputText', text: '{"ok":true}' }],
+      },
+    },
+  })
+  const browserPayload = browserEvents[0]?.payload as {
+    args?: Record<string, unknown>
+    result?: { success?: { details?: unknown } }
+    tool?: { kind?: string }
+  } | undefined
+  assert.equal(browserPayload?.args?.title, 'Read assignment requirements')
+  assert.equal(browserPayload?.tool?.kind, 'browser')
+  assert.deepEqual(browserPayload?.result?.success?.details, {
+    tab: {
+      url: 'https://canvas.example.edu/courses/1',
+      title: 'Assignment',
+      favicon: 'https://canvas.example.edu/favicon.ico',
+    },
+  })
+})
+
+test('codex browser tool starts carry the selected target before the result arrives', () => {
+  const initialTarget = {
+    browserTabId: 'tab-12',
+    url: 'https://x.com/home',
+    title: 'Home / X',
+    favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+  }
+  const normalizer = new CodexCanonicalEventNormalizer(
+    'codex-run-browser-target',
+    'request-browser-target',
+    initialTarget,
+  )
+
+  const startedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-started-1',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'in_progress',
+        arguments: {
+          title: 'Sample more timeline stories',
+          code: 'return true',
+        },
+      },
+    },
+  })
+  const startedPayload = startedEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(startedPayload?.args?.browserTarget, initialTarget)
+
+  const nextTarget = {
+    browserTabId: 'tab-18',
+    url: 'https://news.example/latest',
+    title: 'Latest news',
+    favicon: 'https://news.example/favicon.ico',
+  }
+  normalizer.recordDynamicToolResult('browser-started-1', { tab: nextTarget })
+  const nextStartedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-started-2',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'in_progress',
+        arguments: {
+          title: 'Scan deeper for news',
+          code: 'return true',
+        },
+      },
+    },
+  })
+  const nextStartedPayload = nextStartedEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(nextStartedPayload?.args?.browserTarget, nextTarget)
+})
+
+test('codex browser claim arguments immediately become the selected target', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-browser-claim')
+  const claimEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-claim-1',
+        type: 'dynamicToolCall',
+        tool: 'browser_claim_tab',
+        status: 'in_progress',
+        arguments: { browserTabId: 2 },
+      },
+    },
+  })
+  const claimPayload = claimEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(claimPayload?.args?.browserTarget, { browserTabId: '2' })
+
+  const runEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'browser-run-after-claim',
+        type: 'dynamicToolCall',
+        tool: 'browser_run',
+        status: 'in_progress',
+        arguments: { title: 'Inspect claimed tab', code: 'return true' },
+      },
+    },
+  })
+  const runPayload = runEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.deepEqual(runPayload?.args?.browserTarget, { browserTabId: '2' })
+})
+
+test('codex cua_repl calls use the model title and retain the selected application', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-computer-use')
+  const startedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-1',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: 'let app = await cua.getApp("Preview");',
+          title: 'Inspect the open PDF',
+        },
+      },
+    },
+  })
+  const startedPayload = startedEvents[0]?.payload as {
+    toolName?: string
+    label?: string
+    args?: Record<string, unknown>
+    tool?: { kind?: string; protocol?: string; mcp?: unknown; browser?: unknown }
+  } | undefined
+  assert.equal(startedPayload?.toolName, 'computer_use')
+  assert.equal(startedPayload?.label, 'Inspect the open PDF')
+  assert.deepEqual(startedPayload?.args?.browserTarget, {
+    applicationName: 'Preview',
+    label: 'Preview',
+  })
+  assert.deepEqual(startedPayload?.tool, {
+    kind: 'browser',
+    protocol: 'mcp',
+    isExploreLike: true,
+    mcp: { serverId: 'cua_repl', toolName: 'js' },
+    browser: {
+      action: 'computer_use',
+      target: { applicationName: 'Preview', label: 'Preview' },
+    },
+  })
+
+  const continuedEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-2',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: 'await app.click(42); await app.getAXState();',
+          title: 'Open the selected document',
+        },
+      },
+    },
+  })
+  const continuedPayload = continuedEvents[0]?.payload as {
+    args?: Record<string, unknown>
+    label?: string
+  } | undefined
+  assert.equal(continuedPayload?.label, 'Open the selected document')
+  assert.deepEqual(continuedPayload?.args?.browserTarget, {
+    applicationName: 'Preview',
+    label: 'Preview',
+  })
+
+  const discoveryEvents = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-3',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: 'await cua.getState ();',
+          title: 'Inspect available applications',
+        },
+      },
+    },
+  })
+  const discoveryPayload = discoveryEvents[0]?.payload as { args?: Record<string, unknown> } | undefined
+  assert.equal(discoveryPayload?.args?.browserTarget, undefined)
+})
+
+test('codex cua_repl target fallback fails closed on malformed source', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-malformed-computer-use')
+  const startedAt = performance.now()
+  const [event] = normalizer.normalize({
+    method: 'item/started',
+    params: {
+      item: {
+        id: 'computer-use-malformed',
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        tool: 'js',
+        status: 'inProgress',
+        arguments: {
+          code: `await cua.getApp("${'\\'.repeat(128)}`,
+          title: 'Inspect an application',
+        },
+      },
+    },
+  })
+
+  assert.equal((event.payload.args as Record<string, unknown>).browserTarget, undefined)
+  assert.ok(performance.now() - startedAt < 100)
 })
 
 test('codex turn diffs create a synthetic file tool when dynamic tools made the edits', () => {

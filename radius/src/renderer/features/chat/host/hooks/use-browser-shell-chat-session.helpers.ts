@@ -1,6 +1,7 @@
 import type { MessageInput, SendMessageOptions } from '@inspector/chat-core'
 import type {
   BrowserTabAttachmentDescriptor,
+  ChatMessage,
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
@@ -51,7 +52,7 @@ function tabAttachmentsFromMentionContexts(
  *   - derived tab attachment descriptors for browser-tab mentions,
  *   - generic `attachments` plus legacy image-only attachments.
  */
-export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): SendMessageOptions {
+export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): SendMessageOptions<ChatMessage> {
   const mentionContexts = body.mentionContexts?.map(resubmitMentionContext) ?? []
   const tabAttachments = tabAttachmentsFromMentionContexts(mentionContexts)
 

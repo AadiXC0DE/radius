@@ -147,6 +147,7 @@ function RuntimeCycleLabel({ value, label, }) {
         setCurrent({ value, label });
     }
     const exitingLabel = exiting?.label ?? null;
+    const isTransitioning = exiting !== null;
     React.useEffect(() => {
         if (!exiting)
             return undefined;
@@ -160,7 +161,9 @@ function RuntimeCycleLabel({ value, label, }) {
       {exitingLabel ? (<span key={`exit-${exitingLabel}`} aria-hidden="true" className="chat-input-thinking-level-label-exit">
           {exitingLabel}
         </span>) : null}
-      <span key={`enter-${value}`} className="chat-input-thinking-level-label-enter">
+      <span key={`enter-${value}`} className={isTransitioning
+            ? 'chat-input-thinking-level-label-enter'
+            : 'chat-input-thinking-level-label-current'}>
         {label}
       </span>
     </span>);
@@ -259,16 +262,22 @@ function RuntimeSpeedToggle({ value, options, disabled, onToggle, }) {
     const enabledOptions = options.filter((option) => !option.disabled);
     const fastOption = enabledOptions.find((option) => option.id === 'fast');
     const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id);
+    const fastEnabled = Boolean(fastOption && value === fastOption.id);
+    const previousFastEnabledRef = React.useRef(null);
+    const animateIcon = previousFastEnabledRef.current !== null
+        && previousFastEnabledRef.current !== fastEnabled;
+    React.useLayoutEffect(() => {
+        previousFastEnabledRef.current = fastEnabled;
+    }, [fastEnabled]);
     if (!fastOption || !standardOption)
         return null;
-    const fastEnabled = value === fastOption.id;
     return (<div className="group relative shrink-0">
       <button type="button" disabled={disabled} onClick={() => {
             if (disabled)
                 return;
             onToggle?.();
         }} style={{ backgroundColor: 'transparent' }} className={cn('relative inline-flex h-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-[color,width,min-width] duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent', fastEnabled ? 'min-w-8' : 'min-w-5 w-5', disabled && 'cursor-not-allowed opacity-50')} aria-label="Fast" aria-pressed={fastEnabled} aria-describedby={tooltipId} title={undefined}>
-        <span key={fastEnabled ? 'fast-on' : 'fast-off'} className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center">
+        <span key={fastEnabled ? 'fast-on' : 'fast-off'} data-animate={animateIcon ? 'true' : 'false'} className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center">
           <Zap className={cn('size-3.5 transition-[color,fill,stroke] duration-150 ease-out', fastEnabled
             ? 'fill-[var(--chat-input-send-bg)] text-[var(--chat-input-send-bg)]'
             : 'fill-transparent text-[var(--chat-toolbar-icon)] group-hover:text-[var(--chat-toolbar-icon-hover)]')} strokeWidth={2}/>
@@ -284,7 +293,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, activityContent, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -802,7 +811,8 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         ? <QueuedMessagesPanel queueFeature={queuePanelFeature}/>
         : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
-    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
+    const hasInputOverlayContent = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
+    const hasAboveComposerContent = Boolean(activityContent || hasInputOverlayContent);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
@@ -827,18 +837,25 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
       {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon filledBars={thinkingLevelIndicator?.filledBars ?? 0} totalBars={thinkingLevelIndicator?.totalBars ?? 1}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
       {contextUsageFeature ? (<ContextUsageIndicatorMini contextState={contextUsageFeature.contextState} className="shrink-0"/>) : null}
     </>);
-    return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
-      {hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
+    return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('pointer-events-none relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
+      {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-none relative z-40 -mx-2">
           <div className="flex flex-col">
-            {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
-            {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature}/> : null}
-            {queuedMessagesPanel}
-            {showGeneratingIndicator ? (<GeneratingIndicator isStreaming={isStreaming} onStop={onStop}/>) : null}
+            {activityContent ? (<div data-chat-composer-activity="">
+                {activityContent}
+              </div>) : null}
+            {hasInputOverlayContent ? (<div className="px-2">
+                <div className="flex flex-col">
+                  {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
+                  {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature}/> : null}
+                  {queuedMessagesPanel}
+                  {showGeneratingIndicator ? (<GeneratingIndicator isStreaming={isStreaming} onStop={onStop}/>) : null}
+                </div>
+              </div>) : null}
           </div>
         </div>) : null}
 
-      {showPlanPrompt && !hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
-          <div className="inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
+      {showPlanPrompt && !hasAboveComposerContent ? (<div className="pointer-events-none absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
+          <div className="pointer-events-auto inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
             <Lightbulb className="size-3.5 shrink-0 text-[var(--chat-toolbar-icon)]" strokeWidth={1.9}/>
             <span className="shrink-0 font-medium">Tip:</span>
             <span className="shrink-0 rounded-md bg-[var(--chat-surface-muted)] px-1.5 py-0.5 text-[12px] leading-4 text-[var(--chat-toolbar-icon)]">
@@ -853,8 +870,10 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
           </div>
         </div>) : null}
 
-      <div ref={containerRef} data-chat-input-shell="" className={cn('relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
-        <div className="flex flex-col">
+      <div data-chat-input-shell-anchor="" className="relative w-full">
+        <div aria-hidden="true" data-chat-input-backing="" className="pointer-events-none absolute"/>
+        <div ref={containerRef} data-chat-input-shell="" className={cn('pointer-events-auto relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
+          <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {attachmentItems.map((attachmentItem) => {
@@ -877,7 +896,10 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             })}
               </div>) : null}
 
-            <div className={cn('relative', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
+            {/* TipTap mounts after the first commit. Reserve its empty 22.5px
+            text line + 20px vertical padding immediately, so measuring the
+            floating composer cannot move an already painted transcript. */}
+            <div data-chat-composer-editor-row="true" className={cn('relative min-h-[42.5px]', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
               {showFocusHint ? (<div aria-hidden="true" className="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]">
                   {focusHint}
                 </div>) : null}
@@ -937,6 +959,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             </div>
             </div>
           </div>
-      </div>
-    </div>);
+          </div>
+        </div>
+      </div>);
 }

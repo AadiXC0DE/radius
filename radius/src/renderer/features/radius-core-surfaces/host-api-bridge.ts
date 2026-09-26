@@ -325,10 +325,23 @@ function getRadiusCoreSurfaceScope(
   wc: RadiusCoreSurfaceHostApiWebContents,
   surfaceName?: RadiusCoreSurfaceName | null,
 ): RadiusCoreSurfaceScope {
+  const resolvedSurfaceName = surfaceName ?? getActiveRadiusCoreSurfaceName(wc)
+  let browserTabId: number | undefined
+  if (resolvedSurfaceName === 'dialog-playground') {
+    try {
+      // Restored/adopted handles may still cache their old tab identity. Ask
+      // the native registry first, including when cancelling a live preview.
+      browserTabId = wc.getBrowserIdentity?.().browserTabId ?? wc.browserTabId
+    } catch {
+      // A destroyed/detached handle must not authorize a new preview.
+    }
+  }
   return {
     chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
-    surfaceName: surfaceName ?? getActiveRadiusCoreSurfaceName(wc),
+    surfaceId: typeof wc.id === 'number' && wc.id > 0 ? `radius-core:${wc.id}` : null,
+    surfaceName: resolvedSurfaceName,
     href: wc.url ?? null,
+    ...(browserTabId !== undefined ? { browserTabId } : {}),
   }
 }
 
@@ -357,9 +370,10 @@ function isAuthorizedSubscriptionSurfaceCurrent(
 function getPlatformApiScope(
   wc: RadiusCoreSurfaceHostApiWebContents,
   surfaceName: RadiusCoreSurfaceName | null,
-): Pick<ElectronContentViewPlatformApiContext, 'chatConversationId' | 'surfaceName' | 'href'> {
+): Pick<ElectronContentViewPlatformApiContext, 'chatConversationId' | 'surfaceId' | 'surfaceName' | 'href'> {
   return {
     chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+    surfaceId: typeof wc.id === 'number' && wc.id > 0 ? `radius-core:${wc.id}` : null,
     surfaceName,
     href: wc.url ?? null,
   }

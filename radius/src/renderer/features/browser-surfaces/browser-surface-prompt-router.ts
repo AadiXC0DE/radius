@@ -7,6 +7,7 @@ import type {
   BrowserShellJavaScriptDialogKind,
   BrowserShellJavaScriptDialogRequest,
   BrowserShellJavaScriptDialogResponse,
+  BrowserShellPageViewportBounds,
 } from '@shared/dialogs/contracts'
 import type {
   ExternalProtocolDialogRequest,
@@ -37,6 +38,28 @@ export type BrowserSurfacePromptRequest = Event & {
 }
 
 type PromptPayload = Record<string, unknown>
+
+export type BrowserSurfacePromptContext = {
+  ownerTabId?: number
+  pageViewportBounds?: BrowserShellPageViewportBounds
+  keyboardActive?: boolean
+  trackJavaScriptDialogViewport?: (dialogId: string) => () => void
+}
+
+let nextJavaScriptDialogId = 0
+const handledJavaScriptPromptEvents = new WeakSet<BrowserSurfacePromptRequest>()
+const pendingJavaScriptPrompts = new Set<string>()
+
+function createJavaScriptDialogId(
+  prompt: BrowserSurfacePromptRequest,
+  kind: BrowserShellJavaScriptDialogKind,
+): string {
+  nextJavaScriptDialogId += 1
+  const sourceId = typeof prompt.id === 'string' && prompt.id.trim()
+    ? prompt.id.trim()
+    : 'prompt'
+  return `javascript-dialog-${kind}-${sourceId}-${nextJavaScriptDialogId}`
+}
 
 function payloadRecord(prompt: BrowserSurfacePromptRequest): PromptPayload {
   return prompt.payload && typeof prompt.payload === 'object'
@@ -142,33 +165,80 @@ function javaScriptDialogKind(kind: string): BrowserShellJavaScriptDialogKind | 
 function handleJavaScriptPrompt(
   prompt: BrowserSurfacePromptRequest,
   payload: PromptPayload,
+  context: BrowserSurfacePromptContext,
 ): boolean {
   const kind = javaScriptDialogKind(String(prompt.kind || ''))
   if (!kind) return false
 
-  const showJavaScriptDialog = window.browserShell?.showJavaScriptDialog
-  const fallback = fallbackJavaScriptDialogResponse(kind)
-  if (typeof showJavaScriptDialog !== 'function') {
-    void respondToJavaScriptDialog(prompt, kind, fallback)
+  const ownerTabId = context.ownerTabId ?? browserSurfaceFromPayload(payload)?.ownerTabId
+  const nativePromptId = typeof prompt.id === 'string' ? prompt.id.trim() : ''
+  // Native prompt ids are scoped to a guest. Do not merge independent split-pane
+  // dialogs, or guess an owner for older/id-less prompt events.
+  const promptKey = nativePromptId && typeof ownerTabId === 'number' &&
+    Number.isInteger(ownerTabId) && ownerTabId > 0
+    ? `${ownerTabId}:${nativePromptId}`
+    : undefined
+  const alreadyHandled = handledJavaScriptPromptEvents.has(prompt) ||
+    (promptKey !== undefined && pendingJavaScriptPrompts.has(promptKey))
+  handledJavaScriptPromptEvents.add(prompt)
+  if (alreadyHandled) {
+    tracePrompt('duplicate JavaScript prompt ignored', prompt, payload, { ownerTabId })
     return true
   }
+  if (promptKey !== undefined) pendingJavaScriptPrompts.add(promptKey)
 
-  const request: BrowserShellJavaScriptDialogRequest = {
-    kind,
-    origin: prompt.origin || '',
-    browserSurface: browserSurfaceFromPayload(payload) as BrowserShellJavaScriptDialogRequest['browserSurface'],
-    message: stringFromPayload(payload, 'message'),
-    defaultValue: stringFromPayload(payload, 'defaultValue'),
-    isReload: booleanFromPayload(payload, 'isReload'),
-  }
-
-  tracePrompt('JavaScript prompt handled', prompt, payload, { surfaceKind: kind })
-  void showJavaScriptDialog(request)
-    .then((response) => respondToJavaScriptDialog(prompt, kind, response))
-    .catch((error) => {
+  const showJavaScriptDialog = window.browserShell?.showJavaScriptDialog
+  const fallback = fallbackJavaScriptDialogResponse(kind)
+  void (async () => {
+    let response = fallback
+    let stopTrackingViewport = () => {}
+    try {
+      if (typeof showJavaScriptDialog === 'function') {
+        const dialogId = createJavaScriptDialogId(prompt, kind)
+        const request: BrowserShellJavaScriptDialogRequest = {
+          dialogId,
+          kind,
+          origin: prompt.origin || '',
+          ...(typeof ownerTabId === 'number' ? { ownerTabId } : {}),
+          presentationScope: 'page',
+          browserSurface: browserSurfaceFromPayload(payload) as BrowserShellJavaScriptDialogRequest['browserSurface'],
+          message: stringFromPayload(payload, 'message'),
+          defaultValue: stringFromPayload(payload, 'defaultValue'),
+          isReload: booleanFromPayload(payload, 'isReload'),
+          ...(context.pageViewportBounds
+            ? { pageViewportBounds: context.pageViewportBounds }
+            : {}),
+          keyboardActive: context.keyboardActive === true,
+        }
+        tracePrompt('JavaScript prompt handled', prompt, payload, {
+          surfaceKind: kind, ownerTabId, dialogId,
+        })
+        const dialogPromise = showJavaScriptDialog(request)
+        try {
+          stopTrackingViewport = context.trackJavaScriptDialogViewport?.(dialogId) ?? (() => {})
+        } catch (error) {
+          console.warn('[browser-surface-prompts] failed to track JavaScript dialog viewport', error)
+        }
+        response = await dialogPromise
+      }
+    } catch (error) {
       console.warn('[browser-surface-prompts] failed to handle JavaScript prompt', error)
-      void respondToJavaScriptDialog(prompt, kind, fallback)
-    })
+    }
+    try {
+      // A rejected native response is not a presentation failure. Never send a
+      // second (fallback) decision after already attempting to answer the prompt.
+      await respondToJavaScriptDialog(prompt, kind, response)
+    } catch (error) {
+      console.warn('[browser-surface-prompts] failed to respond to JavaScript prompt', error)
+    } finally {
+      if (promptKey !== undefined) pendingJavaScriptPrompts.delete(promptKey)
+      try {
+        stopTrackingViewport()
+      } catch (error) {
+        console.warn('[browser-surface-prompts] failed to stop JavaScript dialog viewport tracking', error)
+      }
+    }
+  })()
   return true
 }
 
@@ -437,12 +507,13 @@ function defaultPromptResponse(kind: string, defaultAction?: string): unknown {
 
 export function respondToBrowserSurfacePrompt(
   prompt: BrowserSurfacePromptRequest,
+  context: BrowserSurfacePromptContext = {},
 ): boolean {
   const payload = payloadRecord(prompt)
   const kind = String(prompt.kind || '')
   if (!kind || typeof prompt.respond !== 'function') return false
 
-  if (handleJavaScriptPrompt(prompt, payload)) return true
+  if (handleJavaScriptPrompt(prompt, payload, context)) return true
   if (handleAuthPrompt(prompt, payload)) return true
   if (handleSecurityPrompt(prompt, payload)) return true
   if (handleNavigationPrompt(prompt, payload)) return true

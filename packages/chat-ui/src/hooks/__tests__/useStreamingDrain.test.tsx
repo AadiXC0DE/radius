@@ -17,12 +17,12 @@ function StreamingDrainProbe({
   text: string
   isFinal: boolean
 }) {
-  const { displayText } = useStreamingDrain({
+  const { displayText, settledVersion } = useStreamingDrain({
     text,
     isFinal,
     segmentKey: 'test-segment',
   })
-  return <div>{displayText}</div>
+  return <div data-settled-version={settledVersion}>{displayText}</div>
 }
 
 describe('useStreamingDrain', () => {
@@ -73,5 +73,96 @@ describe('useStreamingDrain', () => {
 
     expect(container.textContent).toBe('Live stream text')
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('settles text that arrived while the document was hidden instead of replaying it', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text="Calls one and two" isFinal={false} />)
+    })
+    expect(container.textContent).toBe('Calls one and two')
+
+    // Tab hidden: no animation frames run, but the source keeps growing and
+    // the model finishes the paragraph.
+    await act(async () => setVisibility('hidden'))
+    await act(async () => {
+      root.render(
+        <StreamingDrainProbe
+          text="Calls one and two are complete, each as its own foreground Bash invocation."
+          isFinal
+        />,
+      )
+    })
+    // The hidden DOM carries the finished paragraph in the same commit that
+    // delivered it, so the frame Chromium paints first on return is current.
+    // Consumers are told so they can skip the per-token fade for it.
+    expect(container.textContent).toBe(
+      'Calls one and two are complete, each as its own foreground Bash invocation.',
+    )
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+
+    // Becoming visible with nothing pending is a no-op.
+    await act(async () => setVisibility('visible'))
+    expect(container.textContent).toBe(
+      'Calls one and two are complete, each as its own foreground Bash invocation.',
+    )
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+  })
+
+  it('settles the full backlog for a segment that is still streaming on return', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const head = 'Sailors wanted something else entirely. '
+    const backlog = 'x'.repeat(400)
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head} isFinal={false} />)
+    })
+    await act(async () => setVisibility('hidden'))
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head + backlog} isFinal={false} />)
+    })
+    expect(container.textContent).toBe(head + backlog)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+
+    // Still streaming on return: nothing to replay, and a drain frame stays
+    // armed for whatever lands next while the user is looking.
+    await act(async () => setVisibility('visible'))
+    expect(container.textContent).toBe(head + backlog)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
+    expect(requestAnimationFrameSpy).toHaveBeenCalled()
+  })
+
+  it('lands a reveal still in flight when the document becomes hidden', async () => {
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    setVisibility('visible')
+    const head = 'Visible prefix. '
+    const pending = 'y'.repeat(300)
+
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head} isFinal={false} />)
+    })
+    // Source grows while visible; no animation frame has run yet, so the
+    // typewriter still shows the prefix.
+    await act(async () => {
+      root.render(<StreamingDrainProbe text={head + pending} isFinal={false} />)
+    })
+    expect(container.textContent).toBe(head)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('0')
+
+    // Hiding with a backlog: no frame will ever drain it, so it lands now and
+    // the hidden DOM is current for the compositor's last frame.
+    await act(async () => setVisibility('hidden'))
+    expect(container.textContent).toBe(head + pending)
+    expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('1')
   })
 })

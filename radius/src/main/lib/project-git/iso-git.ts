@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import { promises as fsp } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import git from 'isomorphic-git'
 
 export const FALLBACK_DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk', 'develop'] as const
@@ -27,6 +27,14 @@ const GIT_ENUMERATE_HUNK_MAX_BUFFER_BYTES = 8 * 1024 * 1024
 const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
 const alternateObjectDirsCache = new Map<string, Promise<string[]>>()
+const gitDirectoryLayoutCache = new Map<string, Promise<GitDirectoryLayout>>()
+
+interface GitDirectoryLayout {
+  /** Worktree-specific git directory containing HEAD, index, and commondir. */
+  worktreeGitdir: string
+  /** Shared git directory containing refs, packed-refs, objects, and config. */
+  commonGitdir: string
+}
 
 const gitFs = {
   ...fs,
@@ -42,6 +50,59 @@ const gitFs = {
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
   console.info('[project-git:iso-git]', event, details)
+}
+
+/**
+ * Resolve Git's repository layout without spawning a process.
+ *
+ * isomorphic-git follows a linked worktree's `.git` pointer to its
+ * worktree-specific admin directory, but its ref manager does not follow the
+ * admin directory's `commondir` pointer. Keep both paths so HEAD/index reads
+ * stay worktree-specific while branch refs resolve from the shared repository.
+ * Only these immutable directory paths are cached; ref values remain live.
+ */
+function getGitDirectoryLayout(dir: string): Promise<GitDirectoryLayout> {
+  const root = resolve(dir)
+  const cached = gitDirectoryLayoutCache.get(root)
+  if (cached) return cached
+
+  const loaded = loadGitDirectoryLayout(root).catch((error) => {
+    gitDirectoryLayoutCache.delete(root)
+    throw error
+  })
+  gitDirectoryLayoutCache.set(root, loaded)
+  return loaded
+}
+
+async function loadGitDirectoryLayout(dir: string): Promise<GitDirectoryLayout> {
+  const dotGitPath = join(dir, '.git')
+  const dotGitStat = await fsp.stat(dotGitPath)
+
+  let worktreeGitdir: string
+  if (dotGitStat.isDirectory()) {
+    worktreeGitdir = dotGitPath
+  } else if (dotGitStat.isFile()) {
+    const pointer = (await fsp.readFile(dotGitPath, 'utf8')).trim()
+    const match = /^gitdir:\s*(.+)$/i.exec(pointer)
+    if (!match?.[1]) throw new Error(`Invalid gitdir pointer at ${dotGitPath}`)
+    worktreeGitdir = resolveGitDirectoryPointer(dirname(dotGitPath), match[1])
+  } else {
+    throw new Error(`Unsupported .git entry at ${dotGitPath}`)
+  }
+
+  let commonGitdir = worktreeGitdir
+  try {
+    const pointer = (await fsp.readFile(join(worktreeGitdir, 'commondir'), 'utf8')).trim()
+    if (pointer) commonGitdir = resolveGitDirectoryPointer(worktreeGitdir, pointer)
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error
+  }
+
+  return { worktreeGitdir, commonGitdir }
+}
+
+function resolveGitDirectoryPointer(parent: string, pointer: string): string {
+  return isAbsolute(pointer) ? resolve(pointer) : resolve(parent, pointer)
 }
 
 async function readFileWithGitAlternates(
@@ -347,13 +408,11 @@ export async function resolveBaseCommit(
   dir: string,
   requestedBaseBranch?: string | null,
 ): Promise<ResolvedBaseCommit> {
-  const currentBranch = (await git.currentBranch({ fs: gitFs, dir, fullname: false })) ?? null
-  const baseBranch = requestedBaseBranch?.trim() || (await detectDefaultBranch(dir))
+  const requestedBase = requestedBaseBranch?.trim() || null
+  const { currentBranch, headCommitOid: headOid } = await resolveHeadCommit(dir)
+  const baseBranch = requestedBase || (await detectDefaultBranch(dir))
 
-  let headOid: string | null = null
-  try {
-    headOid = await git.resolveRef({ fs: gitFs, dir, ref: 'HEAD' })
-  } catch {
+  if (!headOid) {
     return { baseBranch, currentBranch, baseCommitOid: null }
   }
 
@@ -364,7 +423,12 @@ export async function resolveBaseCommit(
   }
 
   const baseOid = await resolveBranchOid(dir, baseBranch)
-  if (!baseOid) return { baseBranch, currentBranch, baseCommitOid: headOid }
+  if (!baseOid) {
+    if (requestedBase) {
+      throw new Error(`Could not resolve comparison branch "${requestedBase}".`)
+    }
+    return { baseBranch, currentBranch, baseCommitOid: headOid }
+  }
 
   try {
     const mergeBase = await findMergeBaseOid(dir, headOid, baseOid)
@@ -407,11 +471,30 @@ function isExecExitCode(error: unknown, exitCode: number): boolean {
 }
 
 export async function resolveHeadCommit(dir: string): Promise<ResolvedHeadCommit> {
-  const currentBranch = (await git.currentBranch({ fs: gitFs, dir, fullname: false })) ?? null
+  let headValue: string
+  let commonGitdir: string
+  try {
+    const layout = await getGitDirectoryLayout(dir)
+    commonGitdir = layout.commonGitdir
+    headValue = (await fsp.readFile(join(layout.worktreeGitdir, 'HEAD'), 'utf8')).trim()
+  } catch {
+    return { currentBranch: null, headCommitOid: null }
+  }
+
+  const symbolicMatch = /^ref:\s*(.+)$/.exec(headValue)
+  const symbolicRef = symbolicMatch?.[1]?.trim() || null
+  const currentBranch = symbolicRef?.startsWith('refs/heads/')
+    ? symbolicRef.slice('refs/heads/'.length)
+    : null
+
   try {
     return {
       currentBranch,
-      headCommitOid: await git.resolveRef({ fs: gitFs, dir, ref: 'HEAD' }),
+      headCommitOid: await git.resolveRef({
+        fs: gitFs,
+        gitdir: commonGitdir,
+        ref: symbolicRef ?? headValue,
+      }),
     }
   } catch {
     return { currentBranch, headCommitOid: null }
@@ -419,8 +502,14 @@ export async function resolveHeadCommit(dir: string): Promise<ResolvedHeadCommit
 }
 
 async function detectDefaultBranch(dir: string): Promise<string | null> {
+  const { commonGitdir } = await getGitDirectoryLayout(dir)
   try {
-    const remoteHead = await git.resolveRef({ fs: gitFs, dir, ref: 'refs/remotes/origin/HEAD', depth: 2 })
+    const remoteHead = await git.resolveRef({
+      fs: gitFs,
+      gitdir: commonGitdir,
+      ref: 'refs/remotes/origin/HEAD',
+      depth: 2,
+    })
     if (remoteHead) {
       const stripped = remoteHead.replace(/^refs\/remotes\/[^/]+\//, '')
       if (stripped) return stripped
@@ -431,7 +520,7 @@ async function detectDefaultBranch(dir: string): Promise<string | null> {
 
   let localBranches: string[]
   try {
-    localBranches = await git.listBranches({ fs: gitFs, dir })
+    localBranches = await git.listBranches({ fs: gitFs, gitdir: commonGitdir })
   } catch {
     return null
   }
@@ -443,12 +532,13 @@ async function detectDefaultBranch(dir: string): Promise<string | null> {
 }
 
 async function resolveBranchOid(dir: string, branch: string): Promise<string | null> {
+  const { commonGitdir } = await getGitDirectoryLayout(dir)
   // Prefer the remote-tracking branch when available (matches the CLI version
   // that resolves `origin/<branch>` first).
   const candidates = branch.includes('/') ? [branch] : [`refs/remotes/origin/${branch}`, branch]
   for (const candidate of candidates) {
     try {
-      return await git.resolveRef({ fs: gitFs, dir, ref: candidate })
+      return await git.resolveRef({ fs: gitFs, gitdir: commonGitdir, ref: candidate })
     } catch {
       // Try the next candidate.
     }

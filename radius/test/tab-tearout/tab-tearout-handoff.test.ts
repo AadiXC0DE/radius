@@ -125,6 +125,9 @@ test('renderer globals expose the complete atomic cross-window transfer contract
     globalsSource,
     /transferTabsIntoCurrentWindow\([\s\S]*?BrowserShellElectronWebContentsTransferTabsIntoCurrentWindowResult/,
   )
+  const singleTabSource = adoptionSource.slice(adoptionSource.indexOf('if (!pending.tab) {'))
+  assert.ok(singleTabSource.indexOf('verifyTearOutAdoption(') < singleTabSource.indexOf('adoptNativeTearOutWindowSnapshot('))
+  assert.ok(singleTabSource.indexOf('verifyTearOutAdoption(') < singleTabSource.indexOf('markTabTearOutTargetAdopted('))
 })
 
 test('native target sidebars own tear-out geometry and phantom presentation', () => {
@@ -285,6 +288,7 @@ test('contentview runtime uses the handoff path instead of the old disabled canc
     runtimeSource,
     /const commitTabTearOut = rendererTabContentRuntimeService\.commitTabTearOut/,
   )
+  assert.ok(groupSource.indexOf('verifyTearOutAdoption(') < groupSource.indexOf('markTabTearOutTargetAdopted('))
 })
 
 test('group tear-out target adoption uses one atomic transfer with group identity', () => {

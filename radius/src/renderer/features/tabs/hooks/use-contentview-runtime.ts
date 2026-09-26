@@ -17,6 +17,7 @@ import {
 } from '@renderer/features/contentview/lib/devtools-mode'
 import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/features/navigation/lib/url'
 import {
+
   isNewtabUrl,
   metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl,
   resolveInternalPageAlias,
@@ -29,9 +30,16 @@ import {
 import {
   parseRadiusCoreSurfaceUrl,
 } from '@shared/radius-core-surfaces'
-import { isChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, withInitialChatComposerFocus } from '@shared/chat/chat-url'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { WorkspaceTabDescriptor } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
+import { closeWorktreeTabs } from '../lib/close-worktree-tabs'
+import { agentTabsOwnershipStore } from '../agent-tabs/agent-tabs-ownership-store'
+import { worktreeOwnsGroupMetadata, worktreeOwnsProject } from '@shared/worktrees/tab-ownership'
+import { logProjectGroupOrderDebug, summarizeProjectGroupOrder } from '../lib/project-group-order-debug-log'
+
+export type SplitCellFocusOptions = { origin?: 'host-intent' | 'native-guest-focus' }
 import {
   captureActiveTabThumbnail,
 } from '@renderer/features/tabs/lib/tab-thumbnails'
@@ -122,6 +130,7 @@ import {
   type WorkspaceSnapshot,
   type WorkspaceTabSlotActivationOutcome,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
+
 import {
   isWorkspaceModelParityEnabled,
   workspaceModelParityMismatches,
@@ -129,16 +138,20 @@ import {
 import { syncSplitViewportRectsForLayout } from '@renderer/features/tabs/lib/split-viewport-sync'
 import {
   activeTabIdFromNativeSnapshot,
+  projectNativeLayoutWithStableSingleTabIdentity,
 } from '@renderer/features/tabs/runtime/renderer-native-tab-snapshot-policy'
 import {
   addTabToGroup as addTabToGroupModel,
+  buildTabGroupsFromNativeSnapshots,
   chatRestoreMetadataFromNativeMetadata,
   isProjectFolderTabGroup,
+  mergeNativeAndProductTabGroups,
   nativeMetadataForGroup,
   nativeTabGroupTitleProperties,
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   pruneTabGroups,
+
   resolveEmptyProjectFolderGroupGlobalInsertionIndex,
   type PersistedTabChatRestoreMetadata,
   type PersistedTabEntry,
@@ -146,6 +159,7 @@ import {
   tabToActivateAfterTabGroupCollapse,
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   orderPinnedTabGroupsBySection,
+  radiusGroupIdFromNativeGroupMetadata,
   orderTabIdsWithPinnedGroups,
   type ReorderTabGroupOptions,
   type TabGroup,
@@ -217,6 +231,7 @@ const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
 const NATIVE_RENDERED_STATE_COALESCE_MS = 24
 const COMPACT_NATIVE_MUTATION_PROJECTION_QUIET_MS = 4
 const COMPACT_NATIVE_MUTATION_PROJECTION_MAX_WAIT_MS = 32
+
 const IMPORTED_TABS_RESTORE_PROBE_MS = 10000
 const IMPORTED_TABS_RESTORE_LOG_PREFIX = '[browser-shell:imported-tabs]'
 
@@ -423,6 +438,7 @@ function getCurrentWindowWebContentsHandlesById(
   })
 }
 
+
 function resolveNativeTabGroupId(group: TabGroup | string | null | undefined): number | null {
   if (!group) return null
   if (typeof group !== 'string' && typeof group.nativeGroupId === 'number') {
@@ -439,11 +455,20 @@ function resolveLiveNativeTabGroupId(
   anchor?: WebContentsHandle | null,
 ): number | null {
   const nativeGroupId = resolveNativeTabGroupId(group)
-  if (nativeGroupId === null || nativeGroupId <= 0) return null
-  const isLive = getNativeTabGroups(anchor).some((nativeGroup) => (
-    Number(nativeGroup.groupId ?? nativeGroup.id) === nativeGroupId
-  ))
-  return isLive ? nativeGroupId : null
+  const nativeGroups = getNativeTabGroups(anchor)
+  if (
+    nativeGroupId !== null &&
+    nativeGroupId > 0 &&
+    nativeGroups.some((nativeGroup) => Number(nativeGroup.groupId ?? nativeGroup.id) === nativeGroupId)
+  ) {
+    return nativeGroupId
+  }
+  const workspaceGroupId = typeof group === 'string' ? group : group?.id
+  if (!workspaceGroupId) return null
+  const matchingGroup = nativeGroups.find((nativeGroup) =>
+    radiusGroupIdFromNativeGroupMetadata(nativeGroup.metadata) === workspaceGroupId)
+  const resolved = Number(matchingGroup?.groupId ?? matchingGroup?.id)
+  return Number.isInteger(resolved) && resolved > 0 ? resolved : null
 }
 
 function nativeTabGroupColorFor(group: TabGroup): string | undefined {
@@ -631,6 +656,7 @@ function createNativeTabGroupTransactionForExistingGroup(
 }
 
 
+
 /**
  * One-time post-restore normalization for the split-block invariant: sessions
  * persisted before splits coalesced their members can restore splits whose
@@ -676,6 +702,7 @@ function asTerminalFocusTarget(
   return target as TerminalFocusTarget
 }
 
+
 type RefreshTabPresentationOptions = {
   syncNativeHighlight?: boolean
   reason?: string
@@ -687,6 +714,7 @@ export type RestoredTabSnapshotEntry = {
   chat?: PersistedTabChatRestoreMetadata
 }
 
+
 export type BrowserTabNavigationMode = 'push' | 'replace'
 
 export type BrowserTabActionOptions = {
@@ -694,6 +722,7 @@ export type BrowserTabActionOptions = {
   tabId?: number | null
   navigationMode?: BrowserTabNavigationMode
 }
+
 
 const SITE_DETAILS_SETTINGS_URL = 'radius://settings/content/siteDetails?site='
 /** The warm newtab keeper's handle view: a tab handle + internal-page lane. */
@@ -716,6 +745,7 @@ type ActiveGuestFocusRequest = {
   targetTabId?: number | null
   targetUrl?: string | null
 }
+
 
 function isImportedRestoreSnapshot(
   snapshot: PersistedTabGroupsSnapshot | null | undefined,
@@ -934,6 +964,7 @@ function consumeInitialTabSessionSnapshot(): PersistedTabGroupsSnapshot | null {
   if (typeof window.browserShell?.consumeInitialTabSession !== 'function') return null
   return parsePersistedSnapshotValue(window.browserShell.consumeInitialTabSession())
 }
+
 function hasWebContentsNamespace(): boolean {
   const namespace = typeof window !== 'undefined' ? window.webContents : undefined
   return (
@@ -960,6 +991,7 @@ function hasWebContentsNamespace(): boolean {
     typeof namespace.deleteTabGroup === 'function'
   )
 }
+
 
 function getWebContentsNamespace(): ElectronWebContentsNamespace {
   const namespace = typeof window !== 'undefined' ? window.webContents : undefined
@@ -1032,6 +1064,10 @@ export function useContentViewRuntime(options: {
   onRestoreSnapshotConsumed?: () => void
   getTabChatRestoreMetadata?: (tab: BrowserTab) => PersistedTabChatRestoreMetadata | null | undefined
   onRestoredTabSnapshotEntries?: (entries: RestoredTabSnapshotEntry[]) => void
+  onAutomationProjectChatCreated?: (
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => void
   newtabPresentationSeed?: NewtabPresentationSeed | null
   compatibilityTabPresentation?: boolean
 }) {
@@ -1188,6 +1224,7 @@ export function useContentViewRuntime(options: {
   const foldCommittedNativeSnapshotRef = React.useRef<(
     snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
   ) => void>(() => {})
+
   // TabWorkspaceModel (specs/tab-workspace-model-spec.md §10).
   // Fed at every native-commit acceptance point (reconcile, fast-path accept,
   // close adopt, tear-out adopt, and both transaction funnels below); the
@@ -2792,6 +2829,7 @@ export function useContentViewRuntime(options: {
     )
   }, [activeContentViewRegistry, tabSlots.focusedCellId])
 
+
   const reconcileNativeWindowHandles = React.useCallback((
     webContentsIds?: readonly number[],
     nativeSnapshot?: BrowserShellElectronWebContentsCurrentWindowSnapshot,
@@ -3197,6 +3235,7 @@ export function useContentViewRuntime(options: {
       })
       return true
     }
+
 
   const revalidateNativeWindowSnapshot = (
     snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
@@ -3742,6 +3781,10 @@ export function useContentViewRuntime(options: {
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
         expectedRevision?: number
+        onTabCreated?: (tabId: number) => void
+        tabExtras?: BrowserShellTabExtras
+        workspaceGroupId?: string
+        cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
       } = {},
     ) => {
       if (!webContentsReady) return null
@@ -3759,9 +3802,17 @@ export function useContentViewRuntime(options: {
       // load path; a missed highlight gate leaves the selected tab blank.
       const isActiveBlankNewtabCreate = activate && isBlankTabCreation
       const nativeLoadTarget = loadTarget
-      const newtabMetadata = isActiveBlankNewtabCreate
+      const baseNewtabMetadata = isActiveBlankNewtabCreate
         ? metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
         : undefined
+      const newtabMetadata = options.tabExtras || options.workspaceGroupId
+        ? browserShellMetadataWithTabExtras(
+            baseNewtabMetadata,
+            options.tabExtras,
+            false,
+            options.workspaceGroupId,
+          )
+        : baseNewtabMetadata
       const newtabInitialObservedState = isActiveBlankNewtabCreate
         ? {
             url: loadTarget,
@@ -3781,6 +3832,7 @@ export function useContentViewRuntime(options: {
         group: options.group,
         pinned: options.pinned,
         ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+        ...(options.cause ? { cause: options.cause } : {}),
         ...(newtabMetadata !== undefined ? { metadata: newtabMetadata } : {}),
         ...(newtabInitialObservedState ? { initialObservedState: newtabInitialObservedState } : {}),
       })
@@ -3793,6 +3845,9 @@ export function useContentViewRuntime(options: {
         pinned: options.pinned ?? false,
         tabId: wc.id,
       })
+      if (options.onTabCreated) {
+        unstable_batchedUpdates(() => options.onTabCreated?.(wc.id))
+      }
       if (activate) {
         activeTabIdRef.current = wc.id
         stageActiveTabCursor(wc.id)
@@ -3822,15 +3877,20 @@ export function useContentViewRuntime(options: {
     },
     [webContentsReady, initialUrl, clearAutoLastTabReplacement, manager, logTabSelectionDebug, refreshTabPresentation, stageActiveTabCursor, scheduleBlankTabAddressBarFocus, scheduleActiveContentViewFocus],
   )
+
   const createActiveTab = React.useCallback(
     async (
       rawValue?: string,
       options: {
+        expectedRevision?: number
         focus?: ActiveGuestFocusMode
+        initialComposerFocus?: boolean
+        onTabCreated?: (tabId: number) => void
         placement?: BrowserShellElectronWebContentsPlacement
         group?: BrowserShellElectronWebContentsCreateTabGroup
         pinned?: boolean
         tabExtras?: BrowserShellTabExtras
+        workspaceGroup?: TabGroup
         workspaceGroupId?: string
       } = {},
     ) => {
@@ -3839,10 +3899,13 @@ export function useContentViewRuntime(options: {
       const isBlankTabCreation = trimmedRawValue.length === 0
       const target = resolveTargetUrl(trimmedRawValue, initialUrl)
       if (!target) return null
-      const loadTarget = withCurrentNewtabPresentation(
+      const presentedLoadTarget = withCurrentNewtabPresentation(
         resolveInternalPageAlias(target),
         currentNewtabPresentationSeedRef.current,
       )
+      const loadTarget = options.initialComposerFocus
+        ? withInitialChatComposerFocus(presentedLoadTarget)
+        : presentedLoadTarget
       // Active newtab creates use the same native model as Cmd+T: the tab is
       // born at the resolved newtab URL with its surface metadata already
       // stamped. Do not route active tabs through the blank prewarm/deferred
@@ -3895,12 +3958,20 @@ export function useContentViewRuntime(options: {
         traceId,
       })
       const managerRequestStartedAtMs = window.performance.now()
+      const focusIntent = options.focus === 'preserve' ? null : requestBrowserFocus(
+        null,
+        isBlankTabCreation && options.focus !== 'chat-composer'
+          ? 'address-bar'
+          : resolveActiveGuestFocusMode(options.focus, loadTarget) === 'chat-composer' ? 'chat-composer' : 'page',
+      )
       const createOutcome = await workspaceModel.createActiveTab(nativeLoadTarget, {
         cause: { source: 'radius', label: 'runtime.create-active-tab', operationId: traceId },
         placement: options.placement,
         group: options.group,
         pinned: options.pinned,
+        workspaceGroup: options.workspaceGroup,
         workspaceGroupId: options.workspaceGroupId,
+        ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
         ...(newtabMetadata !== undefined ? { metadata: newtabMetadata } : {}),
         ...(newtabInitialObservedState ? { initialObservedState: newtabInitialObservedState } : {}),
       })
@@ -3968,6 +4039,7 @@ export function useContentViewRuntime(options: {
 
       const reactCommitStartedAtMs = window.performance.now()
       unstable_batchedUpdates(() => {
+        options.onTabCreated?.(wc.id)
         stageActiveTabCursor(wc.id)
         foldWorkspaceSplits(nextLayout)
         if (!areTabGroupsEqual(tabGroupsRef.current, createOutcome.snapshot.groups)) {
@@ -4043,6 +4115,7 @@ export function useContentViewRuntime(options: {
         traceId,
       })
       if (
+        focusIntent && isCurrentBrowserFocusIntent(focusIntent) &&
         isBlankTabCreation &&
         options.focus !== 'chat-composer' &&
         options.focus !== 'preserve'
@@ -4053,7 +4126,7 @@ export function useContentViewRuntime(options: {
           tabId: wc.id,
           traceId,
         })
-      } else if (options.focus !== 'preserve') {
+      } else if (focusIntent && isCurrentBrowserFocusIntent(focusIntent)) {
         scheduleActiveContentViewFocus({
           focusMode: options.focus,
           reason: 'active-tab-create',
@@ -4530,6 +4603,7 @@ export function useContentViewRuntime(options: {
     )
   }, [commitTabSlotActivation, workspaceModel])
 
+
   const restoreRecentlyClosedEntry = React.useCallback(
     (target?: { id: string; type?: BrowserShellRecentlyClosedEntryType }): Promise<boolean> => (
       rendererTabContentRuntimeService.restoreRecentlyClosedEntry(target)
@@ -4579,6 +4653,7 @@ export function useContentViewRuntime(options: {
       } = {},
     ): number | null => {
       const snapshot = result.snapshot
+
       const authoritativeIds = options.workspaceSnapshot?.orderedTabIds ?? result.ids ?? snapshot?.ids ?? null
       if (result.closedTabIds.length > 0 && !authoritativeIds) {
         console.error('[browser-shell] rejected native close acknowledgement without authoritative order', {
@@ -4690,6 +4765,232 @@ export function useContentViewRuntime(options: {
     },
     [acceptNativeCloseProjection, browserPresentation, logTabSelectionDebug, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, noteAcceptedNativeLayoutRevision, noteAcceptedNativeTabRevision, scheduleActiveContentViewFocus],
   )
+
+  const scheduleGroupedTabFocus = React.useCallback((request: {
+    intent: BrowserFocusIntent
+    focusMode?: ActiveGuestFocusMode
+    targetTabId: number
+    targetUrl: string | null
+  }) => {
+    if (
+      !isCurrentBrowserFocusIntent(request.intent) ||
+      activeTabIdRef.current !== request.targetTabId
+    ) return
+    cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
+    activeContentViewRegistry.setActiveCellId(tabSlotsRef.current.focusedCellId, {
+      deferNotificationUntilBound: true,
+    })
+    if (!isCurrentBrowserFocusIntent(request.intent)) return
+    const focusMode = resolveActiveGuestFocusMode(request.focusMode, request.targetUrl)
+    if (focusMode === 'chat-composer') {
+      createdChatFocusAwaitingObservedUrlRef.current.add(request.targetTabId)
+    }
+    scheduleActiveContentViewFocus({
+      focusMode,
+      reason: 'active-tab-create',
+      targetCellId: null,
+      targetTabId: request.targetTabId,
+      targetUrl: request.targetUrl,
+    })
+  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, scheduleActiveContentViewFocus])
+
+  const createTabInNewGroup = React.useCallback(async (
+    rawValue: string,
+    activate: boolean,
+    groupOptions: {
+      name: string
+      kind?: TabGroup['kind']
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+      pinnedGroupIndex?: number
+      projectId?: string
+      workspaceKind?: TabGroup['workspaceKind']
+      operationId?: string
+      tabExtras?: BrowserShellTabExtras
+    },
+  ): Promise<{ tabId: number; groupId: string } | null> => {
+    if (!webContentsReady) return null
+    const target = resolveTargetUrl(rawValue.trim(), initialUrl)
+    if (!target) return null
+    const loadTarget = withCurrentNewtabPresentation(
+      resolveInternalPageAlias(target),
+      currentNewtabPresentationSeedRef.current,
+    )
+    const baseMetadata = metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
+    const metadata = browserShellMetadataWithTabExtras(
+      baseMetadata,
+      groupOptions.tabExtras,
+      false,
+    )
+    const initialObservedState = {
+      url: loadTarget,
+      title: DEFAULT_CHAT_CHROME_TITLE,
+      loading: false,
+      loadProgress: 1,
+      canGoBack: false,
+      canGoForward: false,
+      ...(metadata !== undefined ? { metadata } : {}),
+    } satisfies WebContentsObservedState
+    clearAutoLastTabReplacement('tab-created')
+
+    const { tabExtras: _tabExtras, ...workspaceGroupOptions } = groupOptions
+    const focusIntent = activate ? requestBrowserFocus(
+      null,
+      resolveActiveGuestFocusMode(undefined, loadTarget) === 'chat-composer' ? 'chat-composer' : 'page',
+    ) : null
+    const committed = workspaceModel.createTabInNewGroup({
+      createTab: {
+        url: loadTarget,
+        partition: manager.partition,
+        allowPopups: true,
+        allowChromeHistory: manager.allowChromeHistory,
+        allowChromeSettings: manager.allowChromeSettings,
+        allowChromeWebUI: manager.allowChromeWebUI,
+        browserName: manager.browserName,
+        browserLogo: manager.browserLogo,
+        webPreferences: radiusContentWebPreferences(),
+        preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+        active: activate,
+        initialHydration: 'none',
+        initialObservedState,
+        ...(metadata !== undefined ? { metadata } : {}),
+      },
+      ...workspaceGroupOptions,
+    })
+    if (!committed) return null
+
+    const handle = manager.list().find((candidate) => candidate.id === committed.tabId)
+      ?? getWebContentsNamespace().fromId(committed.tabId, { adopt: true })
+    if (handle && !manager.has(handle)) manager.adopt(handle)
+    manager.foldNativeSnapshotOrder(
+      committed.snapshot.orderedTabIds,
+      handle ? [handle] : [],
+    )
+    tabGroupsRef.current = committed.groups as TabGroup[]
+    foldWorkspaceGroups(committed.groups as TabGroup[])
+    noteAcceptedNativeTabRevision(committed.nativeResult.acceptedRevision)
+    noteAcceptedNativeLayoutRevision(committed.nativeResult.acceptedLayoutRevision)
+    if (activate) {
+      activeTabIdRef.current = committed.tabId
+      stageActiveTabCursor(committed.tabId)
+    }
+    foldWorkspaceSplits(committed.snapshot.splits)
+    refreshTabPresentation({}, activate ? committed.tabId : undefined)
+    if (focusIntent) {
+      scheduleGroupedTabFocus({ intent: focusIntent, targetTabId: committed.tabId, targetUrl: loadTarget })
+    }
+    scheduleDeferredTabPresentationRefresh(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, {
+      reason: 'create-tab-in-new-group-native-snapshot',
+      syncNativeHighlight: false,
+    })
+    return { tabId: committed.tabId, groupId: committed.groupId }
+  }, [
+    clearAutoLastTabReplacement,
+    foldWorkspaceGroups,
+    foldWorkspaceSplits,
+    initialUrl,
+    manager,
+    refreshTabPresentation,
+    scheduleDeferredTabPresentationRefresh,
+    scheduleGroupedTabFocus,
+    stageActiveTabCursor,
+    noteAcceptedNativeTabRevision,
+    noteAcceptedNativeLayoutRevision,
+    webContentsReady,
+    workspaceModel,
+  ])
+
+  const createTabInExistingGroup = React.useCallback(async (
+    rawValue: string,
+    activate: boolean,
+    groupId: string,
+    operationId?: string,
+    tabExtras?: BrowserShellTabExtras,
+  ): Promise<{ tabId: number; groupId: string } | null> => {
+    if (!webContentsReady) return null
+    const target = resolveTargetUrl(rawValue.trim(), initialUrl)
+    if (!target) return null
+    const loadTarget = withCurrentNewtabPresentation(
+      resolveInternalPageAlias(target),
+      currentNewtabPresentationSeedRef.current,
+    )
+    const baseMetadata = metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl(undefined, loadTarget)
+    const metadata = browserShellMetadataWithTabExtras(baseMetadata, tabExtras, false)
+    const initialObservedState = {
+      url: loadTarget,
+      title: DEFAULT_CHAT_CHROME_TITLE,
+      loading: false,
+      loadProgress: 1,
+      canGoBack: false,
+      canGoForward: false,
+      ...(metadata !== undefined ? { metadata } : {}),
+    } satisfies WebContentsObservedState
+    clearAutoLastTabReplacement('tab-created')
+
+    const focusIntent = activate ? requestBrowserFocus(
+      null,
+      resolveActiveGuestFocusMode(undefined, loadTarget) === 'chat-composer' ? 'chat-composer' : 'page',
+    ) : null
+    const committed = workspaceModel.createTabInExistingGroup({
+      createTab: {
+        url: loadTarget,
+        partition: manager.partition,
+        allowPopups: true,
+        allowChromeHistory: manager.allowChromeHistory,
+        allowChromeSettings: manager.allowChromeSettings,
+        allowChromeWebUI: manager.allowChromeWebUI,
+        browserName: manager.browserName,
+        browserLogo: manager.browserLogo,
+        webPreferences: radiusContentWebPreferences(),
+        preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+        active: activate,
+        initialHydration: 'none',
+        initialObservedState,
+        ...(metadata !== undefined ? { metadata } : {}),
+      },
+      groupId,
+      ...(operationId ? { operationId } : {}),
+    })
+    if (!committed) return null
+
+    const handle = manager.list().find((candidate) => candidate.id === committed.tabId)
+      ?? getWebContentsNamespace().fromId(committed.tabId, { adopt: true })
+    if (handle && !manager.has(handle)) manager.adopt(handle)
+    manager.foldNativeSnapshotOrder(committed.snapshot.orderedTabIds, handle ? [handle] : [])
+    tabGroupsRef.current = committed.groups as TabGroup[]
+    foldWorkspaceGroups(committed.groups as TabGroup[])
+    foldWorkspaceSplits(committed.snapshot.splits)
+    noteAcceptedNativeTabRevision(committed.nativeResult.acceptedRevision)
+    noteAcceptedNativeLayoutRevision(committed.nativeResult.acceptedLayoutRevision)
+    if (activate) {
+      activeTabIdRef.current = committed.tabId
+      stageActiveTabCursor(committed.tabId)
+    }
+    refreshTabPresentation({}, activate ? committed.tabId : undefined)
+    if (focusIntent) {
+      scheduleGroupedTabFocus({ intent: focusIntent, targetTabId: committed.tabId, targetUrl: loadTarget })
+    }
+    scheduleDeferredTabPresentationRefresh(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, {
+      reason: 'create-tab-in-existing-group-native-snapshot',
+      syncNativeHighlight: false,
+    })
+    return { tabId: committed.tabId, groupId: committed.groupId }
+  }, [
+    clearAutoLastTabReplacement,
+    foldWorkspaceGroups,
+    foldWorkspaceSplits,
+    initialUrl,
+    manager,
+    refreshTabPresentation,
+    scheduleDeferredTabPresentationRefresh,
+    scheduleGroupedTabFocus,
+    stageActiveTabCursor,
+    noteAcceptedNativeTabRevision,
+    noteAcceptedNativeLayoutRevision,
+    webContentsReady,
+    workspaceModel,
+  ])
 
   const closeTab = React.useCallback(
     (tabId: number): Promise<boolean> => rendererTabCloseService.closeTab(tabId),
@@ -5015,6 +5316,8 @@ export function useContentViewRuntime(options: {
       const result = await manager.requestCreateActiveTab(url, options)
       return {
         tabId: result.tab.id,
+        groupId: result.groupId,
+        activeTabId: result.activeTabId,
         acceptedRevision: result.acceptedRevision,
         acceptedLayoutRevision: result.acceptedLayoutRevision,
         snapshot: result.snapshot,
@@ -5025,6 +5328,28 @@ export function useContentViewRuntime(options: {
         timing: result.timing,
       }
     },
+    createGroupedTab: (options) => {
+      const result = getWebContentsNamespace().createGroupedTab(options)
+      if (!manager.has(result.tab)) {
+        manager.adopt(result.tab, {
+          active: result.activeTabId === result.tab.id,
+          index: result.index,
+          initialObservedState: result.state,
+          seedFromNative: false,
+        })
+      }
+      return {
+        tabId: result.tab.id,
+        groupId: result.groupId,
+        activeTabId: result.activeTabId,
+        acceptedRevision: result.acceptedRevision,
+        acceptedLayoutRevision: result.acceptedLayoutRevision,
+        snapshotDeferred: result.snapshotDeferred,
+        index: result.index,
+        state: result.state ?? manager.observedState(result.tab),
+        timing: result.timing,
+      }
+    },
     promoteActiveTab: (tabId, options) => {
       const handle = getWebContentsNamespace().fromId(tabId)
       if (!handle || handle.isDestroyed) {
@@ -5032,15 +5357,12 @@ export function useContentViewRuntime(options: {
       }
       const result = manager.adoptWarmNewtabSurface(handle, {
         cause: options.cause,
-        ...(options.group ? { group: options.group } : {}),
-        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
         placement: options.placement,
       })
       return {
         tabId,
         acceptedRevision: result.acceptedRevision,
         acceptedLayoutRevision: result.acceptedLayoutRevision,
-        snapshot: result.snapshot,
         ids: result.ids,
         index: result.index,
         state: manager.observedState(handle),
@@ -5080,6 +5402,7 @@ export function useContentViewRuntime(options: {
         ...(options.expectedRevision !== undefined
           ? { expectedRevision: options.expectedRevision }
           : {}),
+        ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
         ...(options.size !== undefined ? { size: options.size } : {}),
       })
       return {
@@ -5105,17 +5428,35 @@ export function useContentViewRuntime(options: {
     pinnedGroupIndex?: number
     projectId?: string
     workspaceKind?: TabGroup['workspaceKind']
+    operationId?: string
   }) => {
     const model = workspaceModelRef.current
     if (!model) return null
+    logProjectGroupOrderDebug(options?.operationId, 'runtime-command', 'create-group:start', {
+      groupsBefore: summarizeProjectGroupOrder(
+        tabGroupsRef.current,
+        browserPresentation.getLatest().tabs.map((tab) => tab.tabId),
+      ),
+      pinned: options?.pinned === true,
+      pinnedGroupIndex: options?.pinnedGroupIndex ?? null,
+      tabId,
+    })
     const committed = model.createGroup(tabId, options)
     if (!committed) return null
     const latest = model.getLatest()
     tabSlotsRef.current = latest.splits
     tabGroupsRef.current = latest.groups
     refreshTabPresentation()
+    logProjectGroupOrderDebug(options?.operationId, 'runtime-command', 'create-group:committed', {
+      groupId: committed.groupId,
+      groupsAfter: summarizeProjectGroupOrder(
+        committed.groups,
+        browserPresentation.getLatest().tabs.map((tab) => tab.tabId),
+      ),
+      tabId,
+    })
     return committed.groupId
-  }, [refreshTabPresentation])
+  }, [browserPresentation, refreshTabPresentation])
 
   const commitProjectAttachment = React.useCallback((input: {
     expectedRevision?: number
@@ -5157,10 +5498,14 @@ export function useContentViewRuntime(options: {
 
   // Stage-B write-through (spec §10): the workspace model owns the rename and
   // the command cursor adopts the exact generation it computed.
-  const renameTabGroup = React.useCallback((groupId: string, name: string) => {
+  const renameTabGroup = React.useCallback((
+    groupId: string,
+    name: string,
+    project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>,
+  ) => {
     const model = workspaceModelRef.current
     if (!model) return false
-    const nextGroups = model.renameGroup(groupId, name) as TabGroup[] | null
+    const nextGroups = model.renameGroup(groupId, name, { project }) as TabGroup[] | null
     if (!nextGroups) return false
     tabGroupsRef.current = nextGroups
     return true
@@ -5279,8 +5624,10 @@ export function useContentViewRuntime(options: {
     // the production cold-create architecture. Do not consume the experimental
     // warm-newtab keeper here: create the final native group membership and
     // project metadata atomically, then focus from the bound-ready signal.
+    const focusIntent = requestBrowserFocus(null, (rawValue?.trim() ?? '') === '' ? 'chat-composer' : 'page')
     const tabId = await createActiveTab(rawValue, {
       focus: 'preserve',
+      initialComposerFocus: (rawValue?.trim() ?? '') === '',
       group: destination.group,
       placement,
       tabExtras: options.tabExtras,
@@ -5320,23 +5667,15 @@ export function useContentViewRuntime(options: {
     })
     foldWorkspaceSplits(nextLayout)
     refreshTabPresentation({}, tabId)
-    cancelActiveAddressBarForTabLifecycle('grouped-tab-stable-focus')
     const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
-    if ((rawValue?.trim() ?? '') === '') {
-      createdChatFocusAwaitingObservedUrlRef.current.add(tabId)
-    }
-    scheduleActiveContentViewFocus({
+    scheduleGroupedTabFocus({
+      intent: focusIntent,
       focusMode: (rawValue?.trim() ?? '') === '' ? 'chat-composer' : undefined,
-      reason: 'active-tab-create',
-      // The grouped native transaction may replace the renderer's provisional
-      // split/cell id when its authoritative snapshot folds. Follow the active
-      // cell for this tab and gate the handoff on bound WebContents identity.
-      targetCellId: null,
       targetTabId: tabId,
       targetUrl: targetHandle?.url ?? rawValue ?? null,
     })
     return tabId
-  }, [activeContentViewRegistry, cancelActiveAddressBarForTabLifecycle, createActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleActiveContentViewFocus, stageActiveTabCursor, workspaceModel])
+  }, [activeContentViewRegistry, createActiveTab, foldWorkspaceSplits, latestPinnedTabIds, manager, refreshTabPresentation, scheduleGroupedTabFocus, stageActiveTabCursor, workspaceModel])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     const result = await createOrAdoptActiveTab(rawValue, { source: 'runtime.add-tab' })
@@ -5550,6 +5889,7 @@ export function useContentViewRuntime(options: {
           nativeSnapshot: committed.nativeResult.snapshot,
         })
       }
+
     },
     [refreshTabPresentation],
   )
@@ -5607,6 +5947,84 @@ export function useContentViewRuntime(options: {
     return createdTabId
   }, [createActiveTab, manager])
 
+  React.useEffect(() => {
+    if (!enabled || !webContentsReady) return
+    const closingTabIdsRef = { current: new Set<number>() }
+    return window.browserShell.worktrees.onCloseTabs(async (request) => {
+      await closeWorktreeTabs(request, {
+        snapshot: () => {
+          const namespace = getWebContentsNamespace()
+          const snapshot = namespace.getCurrentWindowSnapshot()
+          if (!snapshot.membershipComplete || !snapshot.validation.valid) {
+            throw new Error('Native workspace snapshot is incomplete or invalid.')
+          }
+          let changed = false
+          if (snapshot.ids.length > 0) {
+            for (const group of snapshot.groups) {
+              if (!worktreeOwnsGroupMetadata(request, group.metadata) ||
+                snapshot.states.some((state) => state.groupId === group.id)) continue
+              namespace.deleteTabGroup(group.id)
+              changed = true
+            }
+          }
+          return changed ? namespace.getCurrentWindowSnapshot() : snapshot
+        },
+        close: async (tabIds) => {
+          const handles = getWebContentsNamespace().fromIds(tabIds, { adopt: true })
+          for (const tabId of tabIds) closingTabIdsRef.current.add(tabId)
+          try {
+            return await manager.requestCloseTabs(handles, {
+              waitForBeforeUnload: false,
+              chromePhase: 'fast-if-no-beforeunload',
+              cause: { source: 'radius', label: 'worktree.close-tabs', operationId: request.operationId },
+            })
+          } finally {
+            for (const tabId of tabIds) closingTabIdsRef.current.delete(tabId)
+          }
+        },
+        commit: (snapshot, closedTabIds) => {
+          const liveIds = new Set(snapshot.ids)
+          const groups = mergeNativeAndProductTabGroups(
+            tabGroupsRef.current,
+            buildTabGroupsFromNativeSnapshots(
+              snapshot.states.map((state) => ({ tabId: state.id, groupId: state.groupId ?? -1 })),
+              snapshot.groups,
+              tabGroupsRef.current,
+            ),
+            snapshot.ids,
+          ).filter((group) => !worktreeOwnsProject(request, group.projectId) ||
+            group.tabIds.some((tabId) => liveIds.has(tabId)))
+          const splits = projectNativeLayoutWithStableSingleTabIdentity(
+            snapshot.layout as TabSlotsState,
+            snapshot.ids,
+            snapshot.activeTabId,
+            tabSlotsRef.current,
+          )
+          if (!workspaceModel.foldNativeCommit({
+            revision: snapshot.revision,
+            layoutRevision: snapshot.layoutRevision,
+            ids: snapshot.ids,
+            statesById: new Map(snapshot.states.map((state) => [state.id, state])),
+            activeTabId: snapshot.activeTabId,
+          }, { groups, splits })) return
+          tabGroupsRef.current = groups
+          adoptNativeCloseSnapshot({
+            snapshot,
+            acceptedRevision: snapshot.revision,
+            acceptedLayoutRevision: snapshot.layoutRevision,
+            closedTabIds,
+            blockedTabIds: [],
+            results: {},
+          }, { workspaceSnapshot: workspaceModel.getLatest(), reason: 'worktree-close-tabs' })
+          manager.foldNativeSnapshotOrder(snapshot.ids, snapshot.handles)
+          manager.foldNativeSnapshotStates(snapshot.states)
+          agentTabsOwnershipStore.prune(liveIds)
+          setEditingTabGroupId((current) => groups.some((group) => group.id === current) ? current : null)
+        },
+      })
+    })
+  }, [adoptNativeCloseSnapshot, enabled, manager, webContentsReady, workspaceModel])
+
   const deleteTabGroup = React.useCallback((groupId: string) => {
     void rendererTabCloseService.deleteTabGroup(groupId)
   }, [])
@@ -5618,8 +6036,6 @@ export function useContentViewRuntime(options: {
   const returnTabTearOutToDockedReplica =
     rendererTabContentRuntimeService.returnTabTearOutToDockedReplica
   const cancelTabTearOutPreview = rendererTabContentRuntimeService.cancelTabTearOutPreview
-  const primeTabTearOutPreview = rendererTabContentRuntimeService.primeTabTearOutPreview
-  const discardTabTearOutPrime = rendererTabContentRuntimeService.discardTabTearOutPrime
   const commitTabTearOut = rendererTabContentRuntimeService.commitTabTearOut
   const commitTabGroupTearOut = rendererTabContentRuntimeService.commitTabGroupTearOut
 
@@ -6412,6 +6828,8 @@ export function useContentViewRuntime(options: {
     addTab,
     createActiveTab,
     createTab,
+    createTabInExistingGroup,
+    createTabInNewGroup,
     addTabToRight,
     duplicateTab,
     switchTab,
@@ -6459,8 +6877,6 @@ export function useContentViewRuntime(options: {
     cancelTabTearOutPreview,
     commitTabTearOut,
     commitTabGroupTearOut,
-    primeTabTearOutPreview,
-    discardTabTearOutPrime,
     reorderTab,
     reorderTabBlock,
     reorderTabEntryBlock,
@@ -6514,10 +6930,11 @@ export function useContentViewRuntime(options: {
     commitGroupRename,
     commitProjectAttachment,
     createGroupWithTab,
+    createTabInExistingGroup,
+    createTabInNewGroup,
     createActiveTab,
     createTab,
     deleteTabGroup,
-    discardTabTearOutPrime,
     duplicateTab,
     editingTabGroupId,
     focusActiveTabSurface,
@@ -6539,7 +6956,6 @@ export function useContentViewRuntime(options: {
     moveSplitTab,
     openAdvancedSettings,
     openPrintPreview,
-    primeTabTearOutPreview,
     reload,
     renameTabGroup,
     reorderTab,

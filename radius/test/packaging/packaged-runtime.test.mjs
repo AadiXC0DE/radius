@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -25,6 +25,55 @@ test('packaged runtime verifier accepts an app with native dependencies and an o
   })
 
   assert.match(output, /Verified packaged Radius native runtime/)
+})
+
+for (const arch of ['arm64', 'x64']) {
+  for (const { sizeMiB, accepted } of [
+    { sizeMiB: 115.9, accepted: true },
+    { sizeMiB: 129.9, accepted: true },
+    { sizeMiB: 131, accepted: false },
+  ]) {
+    test(`packaged runtime verifier ${accepted ? 'accepts' : 'rejects'} ${sizeMiB} MiB unpacked payload (${arch})`, (context) => {
+      const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+      context.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+      const appPath = createFixture(fixtureRoot, arch)
+      const payloadPath = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'payload.bin')
+      writeFileSync(payloadPath, '')
+      truncateSync(payloadPath, Math.ceil(sizeMiB * 1024 * 1024))
+
+      const result = spawnSync(process.execPath, [
+        scriptPath,
+        appPath,
+        '--arch',
+        arch,
+        '--skip-execute',
+      ], {
+        encoding: 'utf8',
+      })
+
+      if (accepted) {
+        assert.equal(result.status, 0, result.stderr)
+        assert.ok(result.stdout.includes(`unpacked=${sizeMiB.toFixed(1)} MiB`), result.stdout)
+        assert.match(result.stdout, /Verified packaged Radius native runtime/)
+      } else {
+        assert.equal(result.status, 1, result.stderr)
+        assert.match(result.stderr, /app\.asar\.unpacked exceeds package budget: 131\.0 MiB > 130\.0 MiB/)
+      }
+    })
+  }
+}
+
+test('packaged runtime verifier rejects an app missing the Dock repair binding', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+  try {
+    const appPath = createFixture(fixtureRoot, 'arm64')
+    rmSync(path.join(appPath, 'Contents', 'Resources', 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node'))
+    const result = spawnSync(process.execPath, [scriptPath, appPath, '--arch', 'arm64', '--skip-execute'], { encoding: 'utf8' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /macOS Dock repair native binding.*missing/)
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true })
+  }
 })
 
 test('packaged runtime verifier rejects an app missing the target sharp binding', () => {

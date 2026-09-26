@@ -76,6 +76,7 @@ test('group context menu model follows managed capability flags', () => {
 
   assert.deepEqual(model.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
     'New Tab in Group',
+    'Copy All Links',
     '-',
     'Rename Group',
     'Unpin Group',

@@ -1,5 +1,8 @@
 import { createExternalStore } from '../../../shared/state/create-external-store.ts'
-import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type {
+  BrowserShellWorkspaceKind,
+  BrowserShellWorktreeStatus,
+} from '@shared/worktrees/contracts'
 
 export type BrowserShellTabExtras = {
   activeConversationId?: string
@@ -9,6 +12,10 @@ export type BrowserShellTabExtras = {
   workspaceKind?: BrowserShellWorkspaceKind
   workspaceId?: string
   sourceProjectPath?: string
+  worktreeStatus?: BrowserShellWorktreeStatus
+  worktreeError?: string
+  /** Live retry preflight only; never restored from disk/native metadata. */
+  worktreeRetrying?: boolean
   browsingSessionId?: string
   persistenceRootPath?: string
   git?: {
@@ -45,9 +52,15 @@ function workspaceKindValue(value: unknown): BrowserShellWorkspaceKind | undefin
   return value === 'project' || value === 'worktree' ? value : undefined
 }
 
+function worktreeStatusValue(value: unknown): BrowserShellWorktreeStatus | undefined {
+  return value === 'ready' || value === 'creating' || value === 'failed' || value === 'deleting'
+    ? value
+    : undefined
+}
+
 function persistedExtras(extras: BrowserShellTabExtras | undefined): BrowserShellTabExtras {
   if (!extras) return {}
-  const { activeConversationId: _sessionOnlyActiveConversationId, ...persisted } = extras
+  const { activeConversationId: _sessionOnlyActiveConversationId, worktreeRetrying: _liveRetry, ...persisted } = extras
   return JSON.parse(JSON.stringify(persisted)) as BrowserShellTabExtras
 }
 
@@ -62,6 +75,8 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
   const workspaceKind = workspaceKindValue(value['workspaceKind'])
   const workspaceId = stringValue(value['workspaceId'])
   const sourceProjectPath = stringValue(value['sourceProjectPath'])
+  const worktreeStatus = worktreeStatusValue(value['worktreeStatus'])
+  const worktreeError = stringValue(value['worktreeError'])
   const browsingSessionId = stringValue(value['browsingSessionId'])
   const persistenceRootPath = stringValue(value['persistenceRootPath'])
   const worktreePath = stringValue(git?.['worktreePath'])
@@ -73,6 +88,8 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
     ...(workspaceKind ? { workspaceKind } : {}),
     ...(workspaceId ? { workspaceId } : {}),
     ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    ...(worktreeStatus ? { worktreeStatus } : {}),
+    ...(worktreeError ? { worktreeError } : {}),
     ...(browsingSessionId ? { browsingSessionId } : {}),
     ...(persistenceRootPath ? { persistenceRootPath } : {}),
     ...(worktreePath || branch
@@ -92,6 +109,7 @@ export function browserShellMetadataWithTabExtras(
   extras: BrowserShellTabExtras | undefined,
   pinned: boolean,
   persistentGroupId?: string,
+  groupMembershipPending = false,
 ): Record<string, unknown> {
   const root = { ...(recordValue(metadata) ?? {}) }
   const radius = { ...(recordValue(root['radius']) ?? {}) }
@@ -113,7 +131,13 @@ export function browserShellMetadataWithTabExtras(
       kind: 'group',
       groupId: stringValue(existingMarker?.['groupId']) ?? persistentGroupId,
     }
-  } else if (existingMarker?.['kind'] === 'project' || existingMarker?.['kind'] === 'group') {
+  } else if (
+    !groupMembershipPending &&
+    (existingMarker?.['kind'] === 'project' || existingMarker?.['kind'] === 'group')
+  ) {
+    // A natively grouped tab whose group has not been projected yet keeps its
+    // marker: demoting it makes the fork erase the persistent entry and mint a
+    // fresh id once the group resolves.
     const { groupId: _persistentGroupId, ...markerWithoutGroup } = existingMarker
     root['electronPersistentTab'] = {
       ...markerWithoutGroup,
@@ -178,7 +202,7 @@ function readPersistedState(): BrowserShellTabExtrasState {
     return Object.fromEntries(
       Object.entries(parsed)
         .map(([key, value]) => {
-          const { activeConversationId: _sessionOnlyActiveConversationId, ...rest } = value
+          const { activeConversationId: _sessionOnlyActiveConversationId, worktreeRetrying: _liveRetry, ...rest } = value
           return [Number(key), rest]
         })
         .filter(([key, value]) => Number.isFinite(key) && typeof value === 'object' && value !== null),
@@ -192,7 +216,9 @@ function persistState(state: BrowserShellTabExtrasState): void {
   if (!canUseStorage()) return
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state, (key, value) =>
+      key === 'worktreeRetrying' ? undefined : value,
+    ))
   } catch {
     // Persistence is best-effort.
   }
@@ -257,9 +283,11 @@ export const browserShellTabExtrasStore = {
     let next: BrowserShellTabExtras = {}
     base.setState((prev) => {
       const activeConversationId = prev[tabId]?.activeConversationId
+      const worktreeRetrying = prev[tabId]?.workspaceId === extras.workspaceId && prev[tabId]?.worktreeRetrying
       next = {
         ...persistedExtras(extras),
         ...(activeConversationId ? { activeConversationId } : {}),
+        ...(worktreeRetrying ? { worktreeRetrying } : {}),
       }
       if (shallowExtrasEqual(prev[tabId], next)) return prev
       return { ...prev, [tabId]: next }

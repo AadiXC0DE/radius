@@ -485,7 +485,7 @@ export class RendererProjectWorkspaceService {
         rootPath,
         label: group.name || project.label,
       })
-      if (!response.success) {
+      if (!response.success && response.errorType !== 'not-found') {
         if (response.errorType === 'cancelled') return { status: 'cancelled' }
         console.warn('[worktrees] failed to delete worktree:', response.error)
         return { status: 'rejected', message: response.error }

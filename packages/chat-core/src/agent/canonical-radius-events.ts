@@ -209,7 +209,7 @@ function mergeToolDetails(payload: Record<string, unknown>): Record<string, unkn
   return details ? { ...payload, ...details } : payload
 }
 
-function normalizePatchPath(value: unknown): string {
+export function normalizePatchPath(value: unknown): string {
   if (typeof value !== 'string') return ''
   const normalized = value.trim().replace(/\\/g, '/').replace(/^\/+/, '')
   if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return ''
@@ -273,8 +273,11 @@ function normalizePatchKind(value: unknown, payload: Record<string, unknown>): N
   if (kindRecord) return normalizePatchKind(kindRecord.type, payload)
   if (value === 'add' || value === 'added' || value === 'new') return 'add'
   if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed') return 'delete'
-  if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated') return 'modify'
+  // Some harnesses report a generic `modify` kind even when their stronger
+  // new-file signal is true. Preserve explicit add/delete operations, then
+  // let newFile win over that legacy generic classification.
   if (payload.newFile === true) return 'add'
+  if (value === 'modify' || value === 'modified' || value === 'update' || value === 'updated') return 'modify'
   if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string') return 'add'
   if (typeof payload.beforeFullFileContent === 'string' && typeof payload.afterFullFileContent !== 'string') return 'delete'
   if (typeof payload.afterFullFileContent === 'string' && typeof payload.beforeFullFileContent !== 'string') return 'add'

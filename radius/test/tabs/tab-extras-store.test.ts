@@ -86,6 +86,37 @@ test('native metadata replaces stale persisted extras without losing live conver
   })
 })
 
+test('retry state is session-only and survives same-workspace metadata reconciliation', () => {
+  browserShellTabExtrasStore.clear()
+  const extras = { workspaceId: 'failed-1', worktreeStatus: 'creating' as const, worktreeRetrying: true }
+  browserShellTabExtrasStore.updateExtras(7, extras)
+  const metadata = browserShellMetadataWithTabExtras({}, extras, false)
+  assert.equal(JSON.stringify(metadata).includes('worktreeRetrying'), false)
+  browserShellTabExtrasStore.replacePersistedExtras(7, browserShellTabExtrasFromMetadata(metadata)!)
+  assert.equal(browserShellTabExtrasStore.getExtras(7)?.worktreeRetrying, true)
+  browserShellTabExtrasStore.replacePersistedExtras(7, { workspaceId: 'replacement', worktreeStatus: 'creating' })
+  assert.equal(browserShellTabExtrasStore.getExtras(7)?.worktreeRetrying, undefined)
+})
+
+test('local persistence never restores a live retry flag', () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  let persisted = ''
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    localStorage: { setItem: (_key: string, value: string) => { persisted = value } },
+  } })
+  try {
+    browserShellTabExtrasStore.clear()
+    browserShellTabExtrasStore.updateExtras(7, { workspaceId: 'failed-1', worktreeRetrying: true })
+    assert.equal(JSON.parse(persisted)['7'].workspaceId, 'failed-1')
+    assert.equal(JSON.parse(persisted)['7'].worktreeRetrying, undefined)
+    assert.equal(browserShellTabExtrasStore.getExtras(7)?.worktreeRetrying, true)
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+    browserShellTabExtrasStore.clear()
+  }
+})
+
 test('tab extras metadata preserves native identity and declares project persistence', () => {
   const metadata = browserShellMetadataWithTabExtras(
     {
@@ -184,6 +215,37 @@ test('pinned group membership projects a stable native persistent group marker',
       { profileId: 'default' },
       false,
     ).electronPersistentTab,
+    { id: 'native-tab-id', kind: 'none' },
+  )
+})
+
+test('a natively grouped tab keeps its persistent marker until its group is projected', () => {
+  const grouped = {
+    electronPersistentTab: {
+      id: 'native-tab-id',
+      kind: 'group',
+      groupId: 'persistent-group-id',
+    },
+  }
+
+  assert.deepEqual(
+    browserShellMetadataWithTabExtras(grouped, { profileId: 'default' }, false, undefined, true)
+      .electronPersistentTab,
+    grouped.electronPersistentTab,
+  )
+  assert.deepEqual(
+    browserShellMetadataWithTabExtras(
+      { electronPersistentTab: { id: 'native-tab-id', kind: 'project' } },
+      {},
+      false,
+      undefined,
+      true,
+    ).electronPersistentTab,
+    { id: 'native-tab-id', kind: 'project' },
+  )
+  assert.deepEqual(
+    browserShellMetadataWithTabExtras(grouped, { profileId: 'default' }, false, undefined, false)
+      .electronPersistentTab,
     { id: 'native-tab-id', kind: 'none' },
   )
 })

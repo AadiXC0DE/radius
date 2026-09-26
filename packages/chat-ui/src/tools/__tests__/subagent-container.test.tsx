@@ -7,11 +7,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolItem } from '@inspector/chat-core'
 
-// The Claude glyph package transitively imports emoji-mart JSON data, which
-// vitest cannot load without import attributes; the icon is irrelevant here.
+// The icon packages are irrelevant to these status-row behavior tests.
 vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
+vi.mock('@inspector/brand-icons', () => ({
+  Claude: () => null,
+  Cursor: () => null,
+  OpenAI: () => null,
+  Radius: () => null,
+  ZLM: () => null,
+}))
 
 import { SubagentTool } from '../Subagent/Container'
+import { BackgroundWaitTool } from '../BackgroundWait/Container'
 import { ToolHostProvider, useToolHostContext } from '../ToolHostContext'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -51,11 +58,19 @@ describe('SubagentTool cancellation fallback', () => {
     container.remove()
   })
 
-  const render = async (status: ToolItem['status'], isGlobalStreaming: boolean) => {
+  const render = async (
+    status: ToolItem['status'],
+    isGlobalStreaming: boolean,
+    payload?: unknown,
+    label?: string,
+  ) => {
     await act(async () => {
       root.render(
         <HostShim isGlobalStreaming={isGlobalStreaming}>
-          <SubagentTool item={subagentItem(status)} payload={undefined} />
+          <SubagentTool
+            item={{ ...subagentItem(status), ...(label ? { label } : {}) }}
+            payload={payload}
+          />
         </HostShim>,
       )
     })
@@ -85,5 +100,39 @@ describe('SubagentTool cancellation fallback', () => {
     })
     expect(container.textContent).toContain('Stopped background task: survey repo')
     expect(container.textContent).not.toContain('· stopped')
+  })
+
+  it('keeps failed background-task rows neutral like other transcript events', async () => {
+    await render(
+      'completed',
+      false,
+      { result: { error: { message: 'Virtual display launch failed' } } },
+      'Background task failed: Launch the probed build on the virtual display',
+    )
+
+    expect(container.textContent).toContain('Background task failed: Launch the probed build on the virtual display')
+    expect(container.querySelector('[class*="text-red-"]')).toBeNull()
+    expect(container.querySelector('.text-neutral-400')).not.toBeNull()
+  })
+
+  it('keeps settled background-wait failure announcements neutral', async () => {
+    const item = {
+      ...subagentItem('completed'),
+      label: 'Background task failed: Launch the probed build on the virtual display',
+    }
+
+    await act(async () => {
+      root.render(
+        <BackgroundWaitTool
+          item={item}
+          payload={{ result: { error: { message: 'Virtual display launch failed' } } }}
+          tasks={[{ id: 'agent-call-1', description: 'Launch the probed build on the virtual display' }]}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Background task failed: Launch the probed build on the virtual display')
+    expect(container.querySelector('[class*="text-red-"]')).toBeNull()
+    expect(container.querySelector('.text-neutral-400')).not.toBeNull()
   })
 })

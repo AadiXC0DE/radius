@@ -169,7 +169,7 @@ test('ordinary ungrouped New Tab may consume warm surface while grouped creation
   assert.match(groupedAdd, /focus: 'preserve'/)
   assert.match(groupedAdd, /placement,/)
   assert.match(groupedAdd, /activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId/)
-  assert.match(groupedAdd, /scheduleActiveContentViewFocus\(\{[\s\S]*focusMode: \(rawValue\?\.trim\(\) \?\? ''\) === '' \? 'chat-composer' : undefined/)
+  assert.match(groupedAdd, /scheduleGroupedTabFocus\(\{[\s\S]*focusMode: \(rawValue\?\.trim\(\) \?\? ''\) === '' \? 'chat-composer' : undefined/)
 })
 
 test('adopted surface preserves placement and selects durable omnibox or composer focus', () => {
@@ -357,10 +357,8 @@ test('chat page resets synchronously and acks before native promotion', () => {
     'const handleWarmNewtabAdoptCommit = React.useCallback',
     'warmNewtabAdoptHandlersRef.current = {',
   )
-  // Post-activation: re-announce ready so the freshly installed chat bridge
-  // delivers identity + start snapshot, and take real editor focus.
   assert.match(commit, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
-  assert.match(commit, /focusChatInput\(\)/)
+  assert.doesNotMatch(commit, /focusChatInput\(\)/)
   // Bounded retry stops once a snapshot arrived.
   assert.match(commit, /snapshotForWarmAdoptRef\.current/)
 
@@ -398,7 +396,7 @@ test('fork promoteDetachedTab promotes via native binding and re-arms the event 
   const promote = sliceBetween(
     source,
     'promoteDetachedTab(',
-    'createTab(params: WebContentsCreateTabParams',
+    '\n  createGroupedTab(params:',
   )
   assert.match(promote, /binding\.promoteToCurrentWindow\(/)
   // Promote carries no client remote (unlike adoptIntoCurrentWindow), so the

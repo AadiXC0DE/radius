@@ -5,7 +5,6 @@ import {
   CHOOSERS_SHOW_DIALOG_CHANNEL,
   CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserCertificate,
-  type BrowserShellChooserDevice,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
@@ -28,30 +27,16 @@ function displayOrigin(origin: string | undefined): string {
   }
 }
 
+// Only the TLS client certificate chooser is rendered by Radius. USB / HID /
+// Serial / Bluetooth device requests inside a ContentView open Chromium's
+// native device chooser dialog in the Electron fork.
 function chooserTitle(kind: string): string {
   switch (kind) {
-    case 'bluetooth-device':
-      return 'Choose Bluetooth device'
     case 'client-certificate':
       return 'Choose certificate'
-    case 'hid-device':
-      return 'Choose HID device'
-    case 'serial-port':
-      return 'Choose serial port'
-    case 'usb-device':
-      return 'Choose USB device'
     default:
       return 'Choose item'
   }
-}
-
-function deviceLabel(device: BrowserShellChooserDevice): string {
-  const name = device.name || device.deviceId || 'Unnamed device'
-  const ids = [
-    typeof device.vendorId === 'number' ? device.vendorId.toString(16).padStart(4, '0') : '',
-    typeof device.productId === 'number' ? device.productId.toString(16).padStart(4, '0') : '',
-  ].filter(Boolean)
-  return ids.length ? `${name} (${ids.join(':')})` : name
 }
 
 function certificateLabel(certificate: BrowserShellChooserCertificate): string {
@@ -65,21 +50,18 @@ function tracePermissionSiteChooser(
   console.info('[permission-site-trace][radius.main.choosers]', message, data)
 }
 
-async function showChooserFallbackDialog(
+export async function showChooserFallbackDialog(
   sourceWindow: BrowserWindow,
   request: BrowserShellChooserDialogRequest,
+  signal?: AbortSignal,
 ): Promise<BrowserShellChooserDialogResponse> {
-  const isCertificate = request.kind === 'client-certificate'
-  const items = isCertificate
-    ? request.certificates ?? []
-    : request.devices ?? []
-  const itemLabels = isCertificate
-    ? (items as BrowserShellChooserCertificate[]).map(certificateLabel)
-    : (items as BrowserShellChooserDevice[]).map(deviceLabel)
+  const items: BrowserShellChooserCertificate[] = request.certificates ?? []
+  const itemLabels = items.map(certificateLabel)
   const buttons = [...itemLabels, 'Cancel']
   const cancelId = Math.max(0, buttons.length - 1)
 
   const result = await dialog.showMessageBox(sourceWindow, {
+    signal,
     type: 'question',
     title: chooserTitle(request.kind),
     message: chooserTitle(request.kind),
@@ -102,16 +84,9 @@ async function showChooserFallbackDialog(
     return { action: 'cancel' }
   }
 
-  if (isCertificate) {
-    const certificate = (items as BrowserShellChooserCertificate[])[result.response]
-    return typeof certificate?.certIndex === 'number'
-      ? { action: 'select-certificate', certIndex: certificate.certIndex }
-      : { action: 'cancel' }
-  }
-
-  const device = (items as BrowserShellChooserDevice[])[result.response]
-  return device?.deviceId
-    ? { action: 'select-device', deviceId: device.deviceId }
+  const certificate = items[result.response]
+  return typeof certificate?.certIndex === 'number'
+    ? { action: 'select-certificate', certIndex: certificate.certIndex }
     : { action: 'cancel' }
 }
 

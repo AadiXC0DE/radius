@@ -5,6 +5,7 @@ import {
   AGENT_PAGE_VIEWPORT,
   AgentPage,
   isSupersededNavigationAbort,
+  isUsableClaimDocumentUrl,
 } from '../../src/main/features/browser-harness/session/agent-page.ts'
 import { FakeCdp, FakeWebContents, loadError } from './helpers/session-fakes.ts'
 
@@ -146,6 +147,78 @@ test('clearBackgroundEmulation is a no-op when emulation was never applied', asy
   assert.deepEqual(cdp.sent, [])
 })
 
+test('background claim waits for the restored document instead of accepting about:blank', async () => {
+  const { wc, cdp, page } = makePage({ kind: 'borrowed' })
+  wc.url = 'https://x.com/'
+  page.markReady()
+  let documentReads = 0
+  cdp.evaluatePageFunctionImpl = async () => {
+    documentReads += 1
+    return documentReads === 1 ? 'about:blank' : 'https://x.com/home'
+  }
+  const waited: Array<{ state?: string; timeoutMs?: number }> = []
+  cdp.waitForLoadStateImpl = async (state, timeoutMs) => {
+    waited.push({ state, timeoutMs })
+  }
+
+  await page.prepareForControl({
+    emulateBackground: true,
+    expectedUrl: 'https://x.com/',
+    timeoutMs: 100,
+    pollIntervalMs: 0,
+  })
+
+  assert.equal(wc.backgroundThrottling, false)
+  assert.equal(page.hasBackgroundEmulation(), true)
+  assert.ok(documentReads >= 3)
+  assert.equal(waited.length, 1)
+  assert.equal(waited[0]?.state, 'domcontentloaded')
+})
+
+test('a restored document that is still loading at the deadline binds as pending instead of failing the claim', async () => {
+  const { cdp, page } = makePage({ kind: 'borrowed' })
+  page.markReady()
+  // Repro (Sep 2026): origin answers after 40 s; the placeholder never gives
+  // way within the 10 s budget. The claim used to throw and strand the agent.
+  cdp.evaluatePageFunctionImpl = async () => 'about:blank'
+
+  await page.prepareForControl({
+    expectedUrl: 'https://slow.example/',
+    timeoutMs: 60,
+    pollIntervalMs: 0,
+  })
+
+  assert.equal(page.restoredDocumentPending, true)
+
+  cdp.evaluatePageFunctionImpl = async () => 'https://slow.example/'
+  cdp.waitForLoadStateImpl = async () => {}
+  await page.prepareForControl({ expectedUrl: 'https://slow.example/', timeoutMs: 60, pollIntervalMs: 0 })
+  assert.equal(page.restoredDocumentPending, false)
+})
+
+test('native restored claim does not apply headless device metrics by default', async () => {
+  const { cdp, page } = makePage({ kind: 'borrowed' })
+  page.markReady()
+  cdp.evaluatePageFunctionImpl = async () => 'https://x.com/home'
+
+  await page.prepareForControl({
+    expectedUrl: 'https://x.com/',
+    timeoutMs: 100,
+    pollIntervalMs: 0,
+  })
+
+  assert.equal(page.hasBackgroundEmulation(), false)
+  assert.deepEqual(cdp.sent, [])
+})
+
+test('claim document readiness accepts external redirects but rejects restore placeholders', () => {
+  assert.equal(isUsableClaimDocumentUrl('about:blank', 'https://x.com/'), false)
+  assert.equal(isUsableClaimDocumentUrl('browser-shell://newtab/', 'https://x.com/'), false)
+  assert.equal(isUsableClaimDocumentUrl('https://x.com/home', 'https://x.com/'), true)
+  assert.equal(isUsableClaimDocumentUrl('https://www.reddit.com/?js_challenge=1', 'https://reddit.com/'), true)
+  assert.equal(isUsableClaimDocumentUrl('https://example.com/', 'https://x.com/'), false)
+})
+
 test('promote and demote delegate to the presenter and track presentation', async () => {
   const wc = new FakeWebContents(12)
   const cdp = new FakeCdp()
@@ -212,4 +285,18 @@ test('isSupersededNavigationAbort matches only foreign-URL aborts', () => {
   const bare = new Error('aborted') as Error & { errno: number }
   bare.errno = -3
   assert.equal(isSupersededNavigationAbort(bare, 'https://example.com/'), true)
+})
+
+test('background input emulation disables throttling and focus-emulates without device metrics', async () => {
+  const { wc, cdp, page } = makePage({ kind: 'borrowed' })
+  page.markReady()
+  await page.applyBackgroundInputEmulation()
+  assert.equal(wc.backgroundThrottling, false)
+  assert.equal(page.hasBackgroundInputEmulation(), true)
+  assert.equal(page.hasBackgroundEmulation(), false)
+  assert.ok(cdp.sent.some((entry) => entry.method === 'Emulation.setFocusEmulationEnabled'))
+  assert.ok(!cdp.sent.some((entry) => entry.method === 'Emulation.setDeviceMetricsOverride'))
+  await page.clearBackgroundEmulation()
+  assert.equal(page.hasBackgroundInputEmulation(), false)
+  assert.equal(wc.backgroundThrottling, true)
 })

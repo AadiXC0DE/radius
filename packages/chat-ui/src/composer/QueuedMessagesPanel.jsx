@@ -36,7 +36,7 @@ export function QueuedMessagesPanel({ queueFeature }) {
     }, [openMenuId]);
     if (messages.length === 0)
         return null;
-    return (<div className="mx-auto w-[calc(100%-24px)] max-w-[752px] min-w-0 overflow-visible rounded-t-2xl border border-b-0 border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] shadow-[var(--chat-input-shadow)] sm:w-[calc(100%-48px)]">
+    return (<div className="pointer-events-auto mx-auto w-[calc(100%-24px)] max-w-[752px] min-w-0 overflow-visible rounded-t-2xl border border-b-0 border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] shadow-[var(--chat-input-shadow)] sm:w-[calc(100%-48px)]">
       {messages.map((message) => (<div key={message.id} data-chat-queued-message="" className="flex min-h-8 items-center gap-2 border-t border-[var(--chat-input-border)] px-3 py-1.5 text-[13px] leading-5 text-neutral-600 first:border-t-0 dark:text-neutral-300">
           <CornerDownRight className="size-3.5 shrink-0 text-neutral-400 dark:text-neutral-500"/>
           <span className="min-w-0 flex-1 truncate" title={message.text}>

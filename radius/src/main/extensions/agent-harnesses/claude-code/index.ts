@@ -17,6 +17,7 @@ import type {
 import type {
   RuntimeAgentAuthStatus,
   RuntimeAgentSettingsController,
+  RuntimeAgentSettingsExecuteResult,
   RuntimeAgentTurnStartInput,
   RuntimeAgentTurnSteerInput,
   RuntimeManagedAgentExtension,
@@ -37,7 +38,7 @@ export interface ClaudeCodeRuntimeExtensionDependencies {
   saveApiKey(apiKey: string, setupLaneId?: string): Promise<void>
   clearApiKey?(setupLaneId?: string): Promise<void>
   runLogin(setupLaneId?: string, signal?: AbortSignal): Promise<void>
-  openConfig(target: 'settings-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<void>
+  openConfig(target: 'settings-file' | 'auth-file' | 'home', setupLaneId?: string): Promise<RuntimeAgentSettingsExecuteResult | void>
   resumeBillsAgainstUsageLimits(): Promise<boolean>
 }
 
@@ -121,12 +122,20 @@ export function createClaudeCodeRuntimeConfiguration(args: {
       type: 'preset',
       preset: 'claude_code',
       append: radiusClaudeCodeDeveloperInstructions(),
+      // Fable 5.1 binds thinking blocks to the exact conversation prefix.
+      // Snapshot the appended Radius instructions so resumed sessions do not
+      // silently invalidate earlier reasoning after an app/runtime update.
+      snapshot: true,
     },
     ...(!nativeConfigurationDefaults
       ? effort ? { effort } : { thinking: { type: 'disabled' } }
       : {}),
     // ~30s AI one-liners on task_progress feed the live subagent/background labels.
     agentProgressSummaries: true,
+    // Radius exposes a per-background-task stop control. Declaring it keeps a
+    // normal turn interrupt from implicitly killing every background task in
+    // Agent SDK 0.3.246+; explicit user Stop still stops them one by one first.
+    perTaskStopAffordance: true,
     // Flag-settings layer: Radius's speed toggle is authoritative over user settings files.
     ...(!nativeConfigurationDefaults
       ? { settings: { fastMode: claudeCodeFastModeFromSpeed(speed) } }
@@ -215,7 +224,10 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     const targetPath = target === 'settings-file'
       ? await ensureUserClaudeCodeSettingsFile(env)
       : await ensureUserClaudeCodeHome(env)
-    await openPathInDefaultApp(targetPath)
+    if (target === 'settings-file') {
+      return { openFilePath: targetPath }
+    }
+    return await openPathInDefaultApp(targetPath)
   },
   resumeBillsAgainstUsageLimits: async () => {
     // Send-path check: file/preference reads only, never the CLI auth probe
@@ -317,14 +329,11 @@ export function createClaudeCodeRuntimeExtension(
           await dependencies.runLogin(input.setupLaneId, input.signal)
           return
         case 'claude.openSettings':
-          await dependencies.openConfig('settings-file', 'claude-cli')
-          return
+          return await dependencies.openConfig('settings-file', 'claude-cli')
         case 'claude.openActiveSettings':
-          await dependencies.openConfig('settings-file', input.setupLaneId)
-          return
+          return await dependencies.openConfig('settings-file', input.setupLaneId)
         case 'claude.openIsolatedSettings':
-          await dependencies.openConfig('settings-file', input.setupLaneId)
-          return
+          return await dependencies.openConfig('settings-file', input.setupLaneId)
         case 'claude.openHome':
           await dependencies.openConfig('home', input.setupLaneId)
           return

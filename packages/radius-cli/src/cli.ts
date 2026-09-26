@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { requestInstance, selectInstance, RadiusCliError, subscribeInstance } from './client.js'
@@ -37,6 +38,7 @@ Examples:
   radius group create "Research" --tab "$RADIUS_TAB_ID"
   radius group rename "$RADIUS_GROUP_ID" Inspector
   radius tab open https://example.com --group "$RADIUS_GROUP_ID" --background
+  radius tab open radius://chat/ --project-path "$RADIUS_WORKSPACE_PATH"
   radius tab open radius://diffs --project-path "$RADIUS_WORKSPACE_PATH" --right-of "$RADIUS_TAB_ID"
   radius tab open http://localhost:5180 --right-of "$RADIUS_TAB_ID"
   radius tab focus tab_123
@@ -105,7 +107,7 @@ function parse(argv: string[]): Parsed {
       case '--window': options.windowId = next(); break
       case '--group': options.groupId = next(); break
       case '--tab': options.tabId = next(); break
-      case '--project-path': options.projectPath = next(); break
+      case '--project-path': options.projectPath = resolve(next()); break
       case '--background': options.background = true; break
       case '--if-workspace-revision': options.ifWorkspaceRevision = Number(next()); break
       case '--left-of': options.direction = 'left'; options.anchorTabId = next(); break
@@ -138,7 +140,13 @@ function parse(argv: string[]): Parsed {
   if (resource !== 'events' && !options.windowId && process.env.RADIUS_WINDOW_ID) {
     options.windowId = process.env.RADIUS_WINDOW_ID
   }
-  if (!options.groupId && resource === 'tab' && verb === 'open' && process.env.RADIUS_GROUP_ID) {
+  if (
+    !options.groupId &&
+    resource === 'tab' &&
+    verb === 'open' &&
+    process.env.RADIUS_GROUP_ID &&
+    !(typeof options.projectPath === 'string' && isRadiusChatUrl(values[0]))
+  ) {
     options.groupId = process.env.RADIUS_GROUP_ID
   }
   if (resource !== 'events') options.timeoutMs = timeoutMs
@@ -161,11 +169,29 @@ function parse(argv: string[]): Parsed {
 
 function capabilityFor(command: RadiusAutomationCommand): string | null {
   if (command.resource === 'group') return `groups.${command.verb}`
+  if (
+    command.resource === 'tab' &&
+    command.verb === 'open' &&
+    typeof command.options?.projectPath === 'string' &&
+    isRadiusChatUrl(command.subject)
+  ) {
+    return 'tabs.openProjectChat'
+  }
   if (command.resource === 'tab') return command.verb === 'open' && command.options?.anchorTabId
     ? 'tabs.openAdjacent'
     : `tabs.${command.verb}`
   if (command.resource === 'window') return `windows.${command.verb}`
   return null
+}
+
+function isRadiusChatUrl(value: string | undefined): boolean {
+  if (!value) return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'radius:' && url.hostname === 'chat'
+  } catch {
+    return false
+  }
 }
 
 function mutation(command: RadiusAutomationCommand): boolean {

@@ -7,6 +7,7 @@ import {
   type BrowserHelperControl,
   type BrowserHelperRect,
 } from '../page-session/index.ts'
+import { getBrowserHarnessRendererTabIdentity } from '../session/renderer-tab-identity.ts'
 
 export type BrowserHarnessRect = BrowserHelperRect
 
@@ -17,6 +18,7 @@ export type BrowserHarnessTabIdentity = {
   browserTabId: string | null
   url: string
   title: string
+  favicon?: string
 }
 
 /**
@@ -24,6 +26,13 @@ export type BrowserHarnessTabIdentity = {
  * structure on both sides of the wire so they stay in lockstep.
  */
 export type BrowserHarnessControl = BrowserHelperControl
+
+export type BrowserHarnessAxSnapshot = {
+  text: string
+  truncated: boolean
+  nodeCount: number
+  refCount: number
+}
 
 export type BrowserHarnessObservation = {
   observedAt: string
@@ -44,6 +53,12 @@ export type BrowserHarnessObservation = {
     dataBytes?: number
     deviceScaleFactor?: number
   }
+  /**
+   * Model-facing accessibility tree (Playwright aria-snapshot style) with
+   * `[ref=eN]` handles. This is what the model reads; the flat control list,
+   * text blob, and visibleDom below stay available to workbench code and logs.
+   */
+  ax: BrowserHarnessAxSnapshot | null
   activeElement: Record<string, unknown> | null
   focusedElement: Record<string, unknown> | null
   headings: Array<Record<string, unknown>>
@@ -96,8 +111,12 @@ export type BrowserHarnessActionDelta = {
 
 type BrowserHarnessObservationOptions = {
   maxTextChars?: number
+  /** Character budget for the accessibility tree (default 16k ≈ 4k tokens). */
+  axMaxChars?: number
   screenshot?: BrowserHarnessObservation['screenshot']
 }
+
+const DEFAULT_AX_LIMIT = 16_000
 
 const DEFAULT_TEXT_LIMIT = 4_000
 
@@ -122,6 +141,15 @@ function tabUrlMatches(left: unknown, right: unknown): boolean {
   return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight)
 }
 
+function tabOriginMatches(left: unknown, right: unknown): boolean {
+  if (typeof left !== 'string' || typeof right !== 'string') return false
+  try {
+    return new URL(left).origin === new URL(right).origin
+  } catch {
+    return left === right
+  }
+}
+
 function parseWebContentsId(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -133,36 +161,84 @@ function parseWebContentsId(value: unknown): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
+type ForkIdentityWebContents = WebContents & {
+  browserTabId?: number
+  getBrowserIdentity?: () => { browserTabId?: number }
+}
+
+function nativeBrowserTabIdForWebContents(wc: WebContents): number | null {
+  const typed = wc as ForkIdentityWebContents
+  const direct = parseWebContentsId(typed.browserTabId)
+  if (direct !== null) return direct
+  try {
+    return parseWebContentsId(typed.getBrowserIdentity?.().browserTabId)
+  } catch {
+    return null
+  }
+}
+
+function contextTabMatchesWebContents(
+  tab: NonNullable<RadiusAgentHostBrowserHarnessContext['currentBrowserTab']>,
+  wc: WebContents,
+  url: string,
+  nativeBrowserTabId: number | null,
+): boolean {
+  const contextBrowserTabId = parseWebContentsId(tab.browserTabId ?? tab.tabId)
+  if (nativeBrowserTabId !== null && contextBrowserTabId !== null) {
+    return nativeBrowserTabId === contextBrowserTabId
+  }
+  // One id per tab on the fork: a context tab's browserTabId is the same
+  // number as the live WebContents id. Origin still has to agree so a stale
+  // context can never claim an unrelated page.
+  const browserTabId = parseWebContentsId(tab.browserTabId)
+  if (browserTabId !== null) {
+    return browserTabId === wc.id && tabOriginMatches(tab.url, url)
+  }
+  const legacyRendererId = parseWebContentsId(tab.tabId)
+  if (legacyRendererId !== null) return legacyRendererId === wc.id && tabOriginMatches(tab.url, url)
+  return tabUrlMatches(tab.url, url)
+}
+
 export function normalizeBrowserHarnessTab(
   context: RadiusAgentHostBrowserHarnessContext | undefined,
   wc: WebContents,
 ): BrowserHarnessTabIdentity {
   const url = wc.getURL()
+  const rendererTabIdentity = getBrowserHarnessRendererTabIdentity(wc)
+  const nativeBrowserTabId = parseWebContentsId(rendererTabIdentity?.browserTabId)
+    ?? nativeBrowserTabIdForWebContents(wc)
   const currentTab = context?.currentBrowserTab
   const openTabs = context?.openBrowserTabs ?? []
-  const currentTabWebContentsId = parseWebContentsId(currentTab?.tabId)
-  const currentMatches = currentTab && (
-    currentTabWebContentsId === wc.id ||
-    (currentTabWebContentsId === null && (
-      tabUrlMatches(currentTab.url, url) ||
-      (context?.browserUrl && tabUrlMatches(context.browserUrl, url))
-    ))
+  const currentMatches = currentTab && contextTabMatchesWebContents(
+    currentTab,
+    wc,
+    url,
+    nativeBrowserTabId,
   )
-  const matchingOpenTab = openTabs.find((tab) => {
-    const tabWebContentsId = parseWebContentsId(tab?.tabId)
-    if (tabWebContentsId !== null) return tabWebContentsId === wc.id
-    return tabUrlMatches(tab?.url, url)
-  })
+  const matchingOpenTab = openTabs.find((tab) => (
+    contextTabMatchesWebContents(tab, wc, url, nativeBrowserTabId)
+  ))
   const identityBrowserTabId = context?.identity?.browserTabId
   const identityWebContentsId = parseWebContentsId(identityBrowserTabId)
-  const browserTabId = currentMatches && currentTab?.tabId !== undefined
-    ? String(currentTab.tabId)
-    : matchingOpenTab?.tabId !== undefined
-      ? String(matchingOpenTab.tabId)
+  const browserTabId = nativeBrowserTabId !== null
+    ? String(nativeBrowserTabId)
+    : currentMatches && currentTab
+    ? String(currentTab.browserTabId ?? currentTab.tabId)
+    : matchingOpenTab
+      ? String(matchingOpenTab.browserTabId ?? matchingOpenTab.tabId)
+      : nativeBrowserTabId !== null
+        ? String(nativeBrowserTabId)
       : identityWebContentsId === wc.id && identityBrowserTabId !== undefined
         ? String(identityBrowserTabId)
         : null
 
+  const faviconSource = currentMatches ? currentTab : matchingOpenTab
+  const contextFavicon = tabOriginMatches(faviconSource?.url, url) ? faviconSource?.favicon : undefined
+  // The turn context can predate restored-tab identity reconciliation. Once a
+  // renderer claim binds this exact WebContents, its snapshot favicon is the
+  // authoritative fallback even if the context still carries the old native
+  // browser-tab id.
+  const favicon = contextFavicon ?? rendererTabIdentity?.favicon
   return {
     id: wc.id,
     webContentsId: wc.id,
@@ -170,6 +246,7 @@ export function normalizeBrowserHarnessTab(
     browserTabId,
     url,
     title: wc.getTitle(),
+    ...(favicon ? { favicon } : {}),
   }
 }
 
@@ -201,7 +278,8 @@ export async function buildBrowserHarnessObservation(
 ): Promise<BrowserHarnessObservation> {
   const tab = normalizeBrowserHarnessTab(context, wc)
   const maxTextChars = Math.max(0, Math.min(options.maxTextChars ?? DEFAULT_TEXT_LIMIT, 20_000))
-  const pageState = await getBrowserPageSession(wc).observe(maxTextChars)
+  const axMaxChars = Math.max(500, Math.min(options.axMaxChars ?? DEFAULT_AX_LIMIT, 60_000))
+  const pageState = await getBrowserPageSession(wc).observe(maxTextChars, axMaxChars)
     .catch(async (error) => {
       return {
         error: error instanceof Error ? error.message : String(error),
@@ -233,6 +311,15 @@ export async function buildBrowserHarnessObservation(
   const text = typeof pageState.text === 'string' ? pageState.text : ''
   const activeElement = pageState.activeElement && typeof pageState.activeElement === 'object'
     ? pageState.activeElement as Record<string, unknown>
+    : null
+  const axRecord = pageState.ax && typeof pageState.ax === 'object' ? pageState.ax as Record<string, unknown> : null
+  const ax: BrowserHarnessAxSnapshot | null = axRecord && typeof axRecord.text === 'string'
+    ? {
+        text: axRecord.text,
+        truncated: axRecord.truncated === true,
+        nodeCount: Number(axRecord.nodeCount) || 0,
+        refCount: Number(axRecord.refCount) || 0,
+      }
     : null
   const dom = {
     url: typeof pageState.url === 'string' ? pageState.url : tab.url,
@@ -272,6 +359,7 @@ export async function buildBrowserHarnessObservation(
     title: typeof pageState.title === 'string' ? pageState.title : tab.title,
     viewport,
     ...(options.screenshot ? { screenshot: options.screenshot } : {}),
+    ax,
     activeElement,
     focusedElement: activeElement,
     headings,

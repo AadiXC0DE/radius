@@ -3,23 +3,26 @@
 const {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } = require('node:fs')
 const { createWriteStream } = require('node:fs')
 const { spawn } = require('node:child_process')
 const { createHash } = require('node:crypto')
-const { homedir } = require('node:os')
+const { homedir, tmpdir } = require('node:os')
 const http = require('node:http')
 const https = require('node:https')
 const path = require('node:path')
+const { localElectronHeaders, headerIdentity } = require('./lib/local-electron-headers.cjs')
 
 // Bump when the build args/flags or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 1
+const STAMP_VERSION = 3
 const STAMP_FILENAME = '.radius-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -45,9 +48,16 @@ if (!existsSync(nodeGypBin)) {
 
 const electronPackage = require(electronPackageJson)
 const electronPackageVersion = electronPackage.version
+const explicitHeaders = process.env.RADIUS_ELECTRON_HEADERS_VERSION ||
+  process.env.RADIUS_ELECTRON_HEADERS_TARBALL || process.env.npm_config_target ||
+  process.env.RADIUS_ELECTRON_HEADERS_DIST_URL || process.env.RADIUS_ELECTRON_HEADERS_ARTIFACT_VERSION ||
+  process.env.npm_config_disturl || process.env.npm_config_dist_url ||
+  process.env.npm_config_electron_mirror || process.env.npm_config_nodedir
+const localHeaders = explicitHeaders ? null : localElectronHeaders(process.env.RADIUS_ELECTRON_EXEC_PATH)
 const electronHeadersVersion =
   process.env.RADIUS_ELECTRON_HEADERS_VERSION ||
   process.env.npm_config_target ||
+  localHeaders?.version ||
   electronPackage.electronUpstream ||
   electronPackageVersion
 const electronHeadersArtifactVersion =
@@ -63,7 +73,9 @@ if (!electronHeadersDistUrl) {
   console.error('[native] Electron package does not declare a releaseKitElectronMirror.')
   process.exit(1)
 }
-let electronHeadersTarball = process.env.RADIUS_ELECTRON_HEADERS_TARBALL || ''
+let electronHeadersTarball = process.env.RADIUS_ELECTRON_HEADERS_TARBALL || localHeaders?.tarball || ''
+let headersIdentity
+const configuredHeadersDir = process.env.npm_config_nodedir || ''
 
 const forceRebuild = process.env.RADIUS_FORCE_REBUILD_NATIVE === '1'
 
@@ -125,7 +137,13 @@ function computeFingerprint(addonDir) {
   const bindingGyp = path.join(addonDir, 'binding.gyp')
   const srcDir = path.join(addonDir, 'src')
   const targetName = getTargetName(bindingGyp)
-  const inputFiles = [bindingGyp, ...walkSync(srcDir)].sort()
+  // Shared native dialog tokens live above the addon roots. Include them in
+  // cache invalidation so a palette/metric change cannot leave stale addons.
+  const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
+  const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
+  const inputFiles = [bindingGyp, ...walkSync(srcDir),
+    ...(usesSharedDialogStyle ? sharedDialogInputs : []),
+  ].sort()
   const inputs = {}
   for (const file of inputFiles) {
     const stat = statSync(file)
@@ -135,6 +153,7 @@ function computeFingerprint(addonDir) {
     stampVersion: STAMP_VERSION,
     electronPackageVersion,
     electronHeadersVersion,
+    headersIdentity,
     targetName,
     inputs,
   }
@@ -175,7 +194,7 @@ function isUpToDate(addonDir, fingerprint) {
   return existsSync(productPath)
 }
 
-function runOne(addonDir, relativeAddonDir) {
+function runOne(addonDir, relativeAddonDir, headersDirectory) {
   return new Promise((resolve) => {
     const start = Date.now()
     const child = spawn(
@@ -185,7 +204,7 @@ function runOne(addonDir, relativeAddonDir) {
         '--directory',
         addonDir,
         `--target=${electronHeadersVersion}`,
-        ...getElectronHeadersArgs(),
+        `--nodedir=${headersDirectory}`,
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
@@ -219,7 +238,7 @@ function getElectronHeadersArgs() {
     : [`--dist-url=${electronHeadersDistUrl}`]
 }
 
-function ensureNodeGypHeadersInstalled() {
+function ensureNodeGypHeadersInstalled(headersCacheDirectory) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       nodeGypBin,
@@ -227,6 +246,7 @@ function ensureNodeGypHeadersInstalled() {
         'install',
         `--target=${electronHeadersVersion}`,
         '--ensure',
+        `--devdir=${headersCacheDirectory}`,
         ...getElectronHeadersArgs(),
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -349,7 +369,16 @@ function flushAddonOutput(result) {
 // --- main ---
 
 async function main() {
-  await ensureElectronHeadersTarball()
+  if (!configuredHeadersDir) await ensureElectronHeadersTarball()
+  headersIdentity = headerIdentity({
+    version: electronHeadersVersion,
+    artifactVersion: electronHeadersArtifactVersion,
+    distUrl: electronHeadersDistUrl,
+    tarball: electronHeadersTarball,
+    local: localHeaders,
+    arch: process.env.npm_config_arch || process.arch,
+  })
+  if (localHeaders) console.log(`[native] exact local Electron: ${localHeaders.execPath}`)
 
   const skipped = []
   const toBuild = []
@@ -378,18 +407,37 @@ async function main() {
         `(headers ${electronHeadersVersion})`,
     )
   }
-  // Every `node-gyp rebuild` implicitly ensures the target headers are
-  // installed. Starting all rebuilds together can therefore make multiple
-  // processes extract into the same node-gyp cache at once, exposing a
-  // partially written common.gypi to another process. Install the verified
-  // headers once before compilation so the parallel rebuilds only read them.
+  // `rebuild --tarball` always re-extracts, even after an explicit install.
+  // Use a private install and --nodedir so parallel compilers only read it,
+  // and another lane cannot replace same-version headers during this build.
   console.log(`[native] ensuring Electron ${electronHeadersVersion} headers are installed...`)
-  await ensureNodeGypHeadersInstalled()
-  console.log(`[native] running ${toBuild.length} rebuild(s) in parallel...`)
-
-  const results = await Promise.all(
-    toBuild.map(({ addonDir, relativeAddonDir }) => runOne(addonDir, relativeAddonDir)),
-  )
+  const headersCacheDirectory = configuredHeadersDir
+    ? null
+    : mkdtempSync(path.join(tmpdir(), 'radius-native-headers-'))
+  let results
+  try {
+    let headersDirectory = configuredHeadersDir
+    if (headersCacheDirectory) {
+      await ensureNodeGypHeadersInstalled(headersCacheDirectory)
+      const installedHeaders = readdirSync(headersCacheDirectory, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(headersCacheDirectory, entry.name))
+        .filter((directory) => existsSync(path.join(directory, 'include', 'node', 'common.gypi')))
+      if (installedHeaders.length !== 1) {
+        throw new Error(`[native] expected one installed Electron header directory, found ${installedHeaders.length}`)
+      }
+      headersDirectory = installedHeaders[0]
+    }
+    if (!existsSync(path.join(headersDirectory, 'include', 'node', 'common.gypi'))) {
+      throw new Error(`[native] installed Electron headers are incomplete: ${headersDirectory}`)
+    }
+    console.log(`[native] running ${toBuild.length} rebuild(s) in parallel...`)
+    results = await Promise.all(
+      toBuild.map(({ addonDir, relativeAddonDir }) => runOne(addonDir, relativeAddonDir, headersDirectory)),
+    )
+  } finally {
+    if (headersCacheDirectory) rmSync(headersCacheDirectory, { recursive: true, force: true })
+  }
 
   for (const result of results) {
     flushAddonOutput(result)
@@ -420,8 +468,7 @@ async function main() {
   }
 
   if (failures.length > 0) {
-    console.error(`[native] ${failures.length} addon(s) failed to build`)
-    process.exit(1)
+    throw new Error(`[native] ${failures.length} addon(s) failed to build`)
   }
 }
 

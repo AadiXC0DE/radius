@@ -391,7 +391,7 @@ export const QuestionPromptCard = ({ item }) => {
     const providerName = providerDisplayName(request.provider);
     const submitLabel = pending ? 'Submitting…' : allAnswered ? 'Submit' : 'Answer';
     const submitBlocked = !allAnswered;
-    return (<div ref={cardRef} className={`my-1.5 focus:outline-none ${actionCardSurfaceClassName}`} data-question-prompt-card="" data-provider={request.provider} role="group" aria-label={`Question: ${question.question}`} tabIndex={-1}>
+    return (<div ref={cardRef} className={`pointer-events-auto my-1.5 focus:outline-none ${actionCardSurfaceClassName}`} data-question-prompt-card="" data-provider={request.provider} role="group" aria-label={`Question: ${question.question}`} tabIndex={-1}>
       {questions.length > 1 ? (<div className="flex flex-wrap items-center gap-1 px-1 pb-2.5">
           {questions.map((entry, index) => {
                 const answered = answerFor(index) != null;

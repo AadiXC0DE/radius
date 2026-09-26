@@ -8,6 +8,8 @@ import {
   type CdpResult,
 } from './cdp-utils.ts'
 import { HelperWorld, type EvaluatePageFunctionOptions } from './helper-world.ts'
+import { announceSyntheticKeyInput } from './synthetic-input-announcer.ts'
+import { BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS } from '@shared/browser-harness/synthetic-input-contracts'
 import {
   dispatchDoubleClick,
   dispatchDrag,
@@ -18,6 +20,7 @@ import {
   insertText,
 } from './input-dispatch.ts'
 import type {
+  BrowserPageAxSnapshot,
   BrowserPageClickInput,
   BrowserPageDragInput,
   BrowserPageInputModifiers,
@@ -46,8 +49,10 @@ import type {
 export class BrowserPageSession {
   private readonly transport: CdpTransport
   private readonly helper: HelperWorld
+  private readonly wc: WebContents
 
   constructor(wc: WebContents) {
+    this.wc = wc
     // The transport's hooks fire *after* the helper is constructed, so the
     // closures below safely capture `this.helper` even though TS cannot know
     // it yet (assigned on the next line).
@@ -127,8 +132,23 @@ export class BrowserPageSession {
     }
   }
 
-  async observe(maxTextChars = 4_000): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('observe', [maxTextChars]))
+  async observe(maxTextChars = 4_000, axMaxChars = 16_000): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars]))
+  }
+
+  /** Accessibility-tree snapshot with `[ref=eN]` handles; `root` scopes to one ref. */
+  async axSnapshot(options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto' } = {}): Promise<BrowserPageAxSnapshot> {
+    const record = valueRecord(await this.helper.callHelper('axSnapshot', [options]))
+    return {
+      text: typeof record.text === 'string' ? record.text : '',
+      truncated: record.truncated === true,
+      nodeCount: Number(record.nodeCount) || 0,
+      refCount: Number(record.refCount) || 0,
+      lineCount: Number(record.lineCount) || 0,
+      maxChars: Number(record.maxChars) || 0,
+      mode: record.mode === 'diff' ? 'diff' : 'full',
+      changed: typeof record.changed === 'number' ? record.changed : null,
+    }
   }
 
   /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */
@@ -312,7 +332,22 @@ export class BrowserPageSession {
   }
 
   dispatchKeypress(input: BrowserPageKeypressInput): Promise<void> {
-    return dispatchKeypress(this.sendJsonForInput, input)
+    // Ordered ahead of the CDP dispatch so the host renderer knows this key is
+    // the agent's before the page can forward it as a website keybinding. The
+    // mute is settled to a short grace once the renderer has acknowledged the
+    // key, so a slow renderer cannot outlive a fixed window — and settled at
+    // the cap regardless, so a dispatch that never acknowledges cannot leave
+    // the tab's in-flight count raised.
+    announceSyntheticKeyInput(this.wc)
+    let settled = false
+    const settle = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(capTimer)
+      announceSyntheticKeyInput(this.wc, { phase: 'end' })
+    }
+    const capTimer = setTimeout(settle, BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS)
+    return dispatchKeypress(this.sendJsonForInput, input).finally(settle)
   }
 
   insertText(text: string): Promise<void> {

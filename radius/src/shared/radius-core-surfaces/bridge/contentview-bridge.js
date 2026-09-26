@@ -5,6 +5,7 @@
   const TO_HOST_ATTRIBUTE = 'data-electron-contentview-page-message';
   const PAGE_READY_EVENT = 'electron-contentview-page-ready';
   const listeners = new Map();
+  let focusIntent = null;
   const clone = (value) => value;
   const readConfig = () => {
     const meta = document.querySelector('meta[name="' + META_NAME + '"]');
@@ -120,6 +121,11 @@
     }
   };
   const dispatch = (channel, payload) => {
+    if (channel === 'newtab:focus-intent') {
+      if (!payload || !Number.isSafeInteger(payload.requestId) || payload.requestId <= 0) return false;
+      if (focusIntent && payload.requestId <= focusIntent.requestId) return false;
+      focusIntent = payload;
+    }
     persistAppearance(channel, payload);
     logSendDebug('radius-core-bridge:host-to-page', channel, payload);
     const bucket = listeners.get(channel);
@@ -166,6 +172,9 @@
       }
       const bucket = getBucket(channel);
       bucket.add(listener);
+      if (channel === 'newtab:focus-intent' && focusIntent) {
+        try { listener(clone(focusIntent)); } catch (_) {}
+      }
       return () => bucket.delete(listener);
     },
     offMessage(channel, listener) {

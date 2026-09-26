@@ -35,7 +35,10 @@ import {
   scopeClaudeCodeEnvToHome,
   validateUserClaudeCodeApiKey,
 } from '../../src/main/lib/claude-code/user-config.ts'
-import { zodRawShapeFromJsonSchema } from '../../src/main/lib/claude-code/dynamic-tools.ts'
+import {
+  claudeMcpCallToolResultFromToolResult,
+  zodRawShapeFromJsonSchema,
+} from '../../src/main/lib/claude-code/dynamic-tools.ts'
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import { agentHarnessSettingsConfigToml } from '../../src/main/extensions/agent-harnesses/claude-code/config.generated.ts'
 
@@ -43,6 +46,37 @@ const CLAUDE_HARNESS_INDEX_PATH = join(
   process.cwd(),
   'src/main/extensions/agent-harnesses/claude-code/index.ts',
 )
+
+test('Claude browser MCP results preserve compact presentation metadata beside large content', () => {
+  const result = claudeMcpCallToolResultFromToolResult({
+    content: [{ type: 'text', text: 'x'.repeat(100_000) }],
+    details: {
+      claimed: {
+        tabId: '6',
+        browserTabId: '8',
+        targetId: 'wc:8',
+        url: 'https://www.reddit.com/',
+        favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+        current: false,
+      },
+      observation: {
+        tab: {
+          tabId: '6',
+          browserTabId: '8',
+          url: 'https://www.reddit.com/',
+          favicon: 'https://www.redditstatic.com/shreddit/assets/favicon/192x192.png',
+        },
+        dom: { nodes: Array.from({ length: 2_000 }, (_, index) => ({ index })) },
+      },
+    },
+  })
+
+  assert.equal(result.content[0]?.type, 'text')
+  assert.equal(result.content[0]?.text?.length, 100_000)
+  // structuredContent must stay absent: Claude Code renders it to the model in
+  // place of the text content, hiding cell return values and observations.
+  assert.equal(result.structuredContent, undefined)
+})
 
 test('runtime model id normalizes to the claude-code namespace', () => {
   assert.equal(claudeCodeRuntimeModelId('opus-5'), 'claude-code/opus-5')
@@ -56,6 +90,7 @@ test('runtime model id normalizes to the claude-code namespace', () => {
 test('runtime model maps to native SDK model id', () => {
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/opus-5'), 'claude-opus-5')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/opus-4-8'), 'claude-opus-4-8')
+  assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/fable-5-1'), 'claude-fable-5-1')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/fable-5'), 'claude-fable-5')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/sonnet-5'), 'claude-sonnet-5')
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/haiku-4-5'), 'claude-haiku-4-5')
@@ -69,22 +104,30 @@ test('runtime model maps to native SDK model id', () => {
 test('fast mode is offered for Opus 5 and Opus 4.8 only and speed clamps elsewhere', () => {
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/opus-5', 'fast'), 'fast')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/opus-4-8', 'fast'), 'fast')
+  assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/fable-5-1', 'fast'), 'standard')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/fable-5', 'fast'), 'standard')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/sonnet-5', 'fast'), 'standard')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/haiku-4-5', 'fast'), 'standard')
   const speedIds = (model: string) => speedOptionsForClaudeCodeRuntimeModel(model).map((option) => option.id)
   assert.ok(speedIds('claude-code/opus-5').includes('fast'))
   assert.ok(speedIds('claude-code/opus-4-8').includes('fast'))
+  assert.deepEqual(speedIds('claude-code/fable-5-1'), ['standard'])
   assert.deepEqual(speedIds('claude-code/fable-5'), ['standard'])
   assert.deepEqual(speedIds('claude-code/sonnet-5'), ['standard'])
 })
 
-test('fable-5 drops the off thinking level and clamps stored off to high', () => {
+test('Fable models drop thinking-off and Fable 5.1 supports max effort', () => {
+  assert.deepEqual(
+    [...supportedIntelligenceLevelsForClaudeCodeRuntimeModel('claude-code/fable-5-1')],
+    ['low', 'medium', 'high', 'xhigh', 'max'],
+  )
   assert.deepEqual(
     [...supportedIntelligenceLevelsForClaudeCodeRuntimeModel('claude-code/fable-5')],
     ['low', 'medium', 'high', 'xhigh'],
   )
   assert.ok(supportedIntelligenceLevelsForClaudeCodeRuntimeModel('claude-code/opus-4-8').includes('off'))
+  assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/fable-5-1', 'off'), 'high')
+  assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/fable-5-1', 'max'), 'max')
   assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/fable-5', 'off'), 'high')
   assert.equal(clampClaudeCodeIntelligenceLevelForRuntimeModel('claude-code/opus-4-8', 'off'), 'off')
 })
@@ -121,15 +164,24 @@ function startRequestForRuntime(runtime: {
 }
 
 test('runtime configuration maps model constraints to SDK options', () => {
-  // Fable 5 + stored 'off' clamps to effort high and never disables thinking (API 400).
+  // Fable 5.1 + stored 'off' clamps to effort high and never disables thinking (API 400).
   const fable = createClaudeCodeRuntimeConfiguration({
-    request: startRequestForRuntime({ model: 'claude-code/fable-5', intelligenceLevel: 'off', speed: 'fast' }),
+    request: startRequestForRuntime({ model: 'claude-code/fable-5-1', intelligenceLevel: 'off', speed: 'fast' }),
     cwd: '/tmp',
   }).options
   assert.equal(fable.effort, 'high')
   assert.equal('thinking' in fable, false)
   assert.equal(fable.fallbackModel, 'claude-opus-5')
   assert.deepEqual(fable.settings, { fastMode: false })
+  assert.equal(typeof fable.systemPrompt, 'object')
+  assert.equal((fable.systemPrompt as { snapshot?: boolean }).snapshot, true)
+  assert.equal(fable.perTaskStopAffordance, true)
+
+  const fableMax = createClaudeCodeRuntimeConfiguration({
+    request: startRequestForRuntime({ model: 'claude-code/fable-5-1', intelligenceLevel: 'max' }),
+    cwd: '/tmp',
+  }).options
+  assert.equal(fableMax.effort, 'max')
 
   // Opus 4.8 honors fast mode and keeps thinking-off behavior.
   const opusFast = createClaudeCodeRuntimeConfiguration({
@@ -239,7 +291,8 @@ test('runtime configuration explicitly enables the SDK bypass capability only wh
   assert.equal(ask.allowDangerouslySkipPermissions, undefined)
 })
 
-test('fallback model is wired for fable-5 only', () => {
+test('fallback model is wired for Fable models only', () => {
+  assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/fable-5-1'), 'claude-opus-5')
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/fable-5'), 'claude-opus-5')
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/opus-5'), undefined)
   assert.equal(claudeCodeFallbackModelFromRuntimeModel('claude-code/opus-4-8'), undefined)
@@ -263,6 +316,7 @@ test('model catalog exposes concrete fallback models for the CLI lane', () => {
   assert.deepEqual(catalog.models.map((model) => model.label), [
     'Opus 5',
     'Opus 4.8',
+    'Fable 5.1',
     'Fable 5',
     'Sonnet 5',
     'Haiku 4.5',
@@ -270,7 +324,7 @@ test('model catalog exposes concrete fallback models for the CLI lane', () => {
   assert.equal(catalog.models.some((model) => model.label === 'Use Claude CLI model'), false)
 })
 
-test('API-key model catalog exposes the Radius Claude model list', () => {
+test('API-key fallback catalog retains runtime metadata without claiming provider availability', () => {
   const catalog = createClaudeCodeModelCatalog({
     agentHarnessActiveSetupLanes: { 'claude-code': 'claude-api-key' },
   })
@@ -278,8 +332,9 @@ test('API-key model catalog exposes the Radius Claude model list', () => {
   assert.equal(catalog.credentialSource, CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE)
   assert.ok(catalog.models.every((model) => model.credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE))
   assert.equal(catalog.defaultModel, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(catalog.models.every((model) => model.available === false), true)
   const labels = catalog.models.map((model) => model.label)
-  assert.deepEqual(labels, ['Opus 5', 'Opus 4.8', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
+  assert.deepEqual(labels, ['Opus 5', 'Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
   assert.equal(catalog.models.every((model) => model.thinking === true), true)
   const byLabel = new Map(catalog.models.map((model) => [model.label, model]))
   assert.equal(byLabel.get('Opus 5')?.rank, 'Default')
@@ -287,12 +342,14 @@ test('API-key model catalog exposes the Radius Claude model list', () => {
   assert.deepEqual(byLabel.get('Opus 5')?.supportedThinkingLevels, ['off', 'low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(byLabel.get('Opus 4.8')?.rank, undefined)
   assert.equal(byLabel.get('Opus 4.8')?.supportsPrioritySpeed, true)
+  assert.equal(byLabel.get('Fable 5.1')?.supportsPrioritySpeed, false)
+  assert.deepEqual(byLabel.get('Fable 5.1')?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(byLabel.get('Fable 5')?.supportsPrioritySpeed, false)
   assert.deepEqual(byLabel.get('Fable 5')?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh'])
   assert.ok(byLabel.get('Opus 4.8')?.supportedThinkingLevels?.includes('off'))
   assert.deepEqual(
-    ['Fable 5', 'Opus 5', 'Sonnet 5'].map((label) => byLabel.get(label)?.canonicalModelId),
-    ['claude-fable-5', 'claude-opus-5', 'claude-sonnet-5'],
+    ['Fable 5.1', 'Fable 5', 'Opus 5', 'Sonnet 5'].map((label) => byLabel.get(label)?.canonicalModelId),
+    ['claude-fable-5-1', 'claude-fable-5', 'claude-opus-5', 'claude-sonnet-5'],
   )
 })
 
@@ -318,6 +375,7 @@ test('Claude model identity stays stable across CLI and API-key aliases', () => 
 test('live Claude model discovery uses the active CLI configuration and concrete model names', async () => {
   let closed = false
   let clientEnv: NodeJS.ProcessEnv | undefined
+  let clientExecutablePath: string | undefined
   const catalog = await fetchClaudeCodeModelCatalog({
     setupLaneId: 'claude-cli',
   }, {
@@ -326,8 +384,10 @@ test('live Claude model discovery uses the active CLI configuration and concrete
       CLAUDE_CODE_USE_BEDROCK: '1',
       AWS_PROFILE: 'native-profile',
     },
+    ensureExecutable: async () => '/tmp/pinned-claude-2.1.257',
     createClient: (options) => {
       clientEnv = options.env
+      clientExecutablePath = options.executablePath
       return {
         supportedModels: async () => [
           {
@@ -352,9 +412,18 @@ test('live Claude model discovery uses the active CLI configuration and concrete
           },
           {
             value: 'fable',
-            resolvedModel: 'claude-fable-5',
+            resolvedModel: 'claude-fable-5-1',
             displayName: 'Fable',
             description: 'Configured Fable model',
+            supportsEffort: true,
+            supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+            supportsAdaptiveThinking: true,
+          },
+          {
+            value: 'claude-fable-5[1m]',
+            resolvedModel: 'claude-fable-5',
+            displayName: 'Fable 5',
+            description: 'Previous Fable model',
             supportsEffort: true,
             supportedEffortLevels: ['low', 'medium', 'high', 'xhigh'],
             supportsAdaptiveThinking: true,
@@ -389,6 +458,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(clientEnv?.CLAUDE_CONFIG_DIR, '/tmp/native-claude-home')
   assert.equal(clientEnv?.CLAUDE_CODE_USE_BEDROCK, '1')
   assert.equal(clientEnv?.AWS_PROFILE, 'native-profile')
+  assert.equal(clientExecutablePath, '/tmp/pinned-claude-2.1.257')
   assert.equal(catalog.credentialSource, CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE)
   assert.equal(catalog.schemaVersion, 3)
   assert.match(catalog.cacheFingerprint ?? '', /^[a-f0-9]{24}$/)
@@ -397,6 +467,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(catalog.nativeConfigDefaultModel, 'claude-code/opus[1m]')
   assert.deepEqual(catalog.models.map((model) => model.label), [
     'Opus 5 (1M context)',
+    'Fable 5.1',
     'Fable 5',
     'Sonnet 5',
     'Haiku 4.5',
@@ -407,6 +478,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(catalog.models.some((model) => model.label === 'Use Claude CLI model'), false)
   assert.deepEqual(catalog.models.map((model) => model.canonicalModelId), [
     'claude-opus-5',
+    'claude-fable-5-1',
     'claude-fable-5',
     'claude-sonnet-5',
     'claude-haiku-4-5',
@@ -415,11 +487,102 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(catalog.models[0]?.resolvedModelId, 'claude-opus-5[1m]')
 })
 
-test('Opus 5 model identifiers declare the one-million-token context window', async () => {
+test('API-key discovery intersects Anthropic account models with pinned runtime capabilities', async () => {
+  let clientOptions: { apiKey: string; baseURL?: string } | undefined
+  const catalog = await fetchClaudeCodeModelCatalog({
+    setupLaneId: 'claude-api-key',
+    secretValues: { apiKey: 'sk-ant-test-key' },
+  }, {
+    env: {
+      BROWSER_SHELL_RADIUS_CLAUDE_HOME: '/tmp/radius-claude-model-catalog',
+    },
+    ensureExecutable: async () => {
+      throw new Error('API-key discovery must not launch Claude Code')
+    },
+    createClient: () => {
+      throw new Error('API-key discovery must not create a Claude Code client')
+    },
+    createAnthropicClient: (options) => {
+      clientOptions = options
+      return {
+        models: {
+          list: async function* () {
+            yield { id: 'claude-fable-5-1', display_name: 'Claude Fable 5.1' }
+            yield { id: 'claude-opus-5-20260815', display_name: 'Claude Opus 5' }
+            yield { id: 'claude-haiku-4-5-20251001', display_name: 'Claude Haiku 4.5' }
+            yield { id: 'claude-unknown-6', display_name: 'Claude Unknown 6' }
+          },
+        },
+      }
+    },
+  })
+
+  assert.deepEqual(clientOptions, { apiKey: 'sk-ant-test-key' })
+  assert.equal(catalog.credentialSource, CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE)
+  assert.equal(catalog.defaultModel, 'claude-code/opus-5')
+  assert.equal(catalog.models.filter((model) => model.providerDefault).length, 1)
+  assert.deepEqual(catalog.models.map((model) => model.label), [
+    'Opus 5',
+    'Fable 5.1',
+    'Haiku 4.5',
+  ])
+  const fable = catalog.models.find((model) => model.canonicalModelId === 'claude-fable-5-1')
+  assert.equal(fable?.id, 'claude-code/fable-5-1')
+  assert.equal(fable?.runtimeModelId, 'claude-fable-5-1')
+  assert.equal(fable?.providerModelId, 'claude-fable-5-1')
+  assert.equal(catalog.models.find((model) => model.label === 'Opus 5')?.alias, true)
+  assert.equal(catalog.models.some((model) => model.providerModelId === 'claude-unknown-6'), false)
+})
+
+test('API-key discovery excludes Fable 5.1 when the Anthropic account does not expose it', async () => {
+  const catalog = await fetchClaudeCodeModelCatalog({
+    setupLaneId: 'claude-api-key',
+    secretValues: { apiKey: 'sk-ant-test-key' },
+  }, {
+    env: { BROWSER_SHELL_RADIUS_CLAUDE_HOME: '/tmp/radius-claude-model-catalog-no-fable' },
+    createAnthropicClient: () => ({
+      models: {
+        list: async function* () {
+          yield { id: 'claude-opus-5', display_name: 'Claude Opus 5' }
+          yield { id: 'claude-sonnet-5', display_name: 'Claude Sonnet 5' }
+        },
+      },
+    }),
+  })
+
+  assert.deepEqual(catalog.models.map((model) => model.label), ['Opus 5', 'Sonnet 5'])
+  assert.equal(catalog.models.some((model) => model.canonicalModelId === 'claude-fable-5-1'), false)
+})
+
+test('API-key model catalog fingerprints differ across credentials without exposing the key', async () => {
+  const fetchForKey = async (apiKey: string) => await fetchClaudeCodeModelCatalog({
+    setupLaneId: 'claude-api-key',
+    secretValues: { apiKey },
+  }, {
+    env: { BROWSER_SHELL_RADIUS_CLAUDE_HOME: '/tmp/radius-claude-model-catalog-fingerprint' },
+    createAnthropicClient: () => ({
+      models: {
+        list: async function* () {
+          yield { id: 'claude-opus-5', display_name: 'Claude Opus 5' }
+        },
+      },
+    }),
+  })
+
+  const first = await fetchForKey('sk-ant-first-test-key')
+  const second = await fetchForKey('sk-ant-second-test-key')
+  assert.notEqual(first.cacheFingerprint, second.cacheFingerprint)
+  assert.equal(first.cacheFingerprint?.includes('sk-ant-first-test-key'), false)
+})
+
+test('current Opus and Fable model identifiers declare the one-million-token context window', async () => {
   const source = await readFile(join(process.cwd(), '../packages/chat-core/src/context/config.ts'), 'utf8')
   assert.match(source, /'claude-opus-5': 1_000_000/)
   assert.match(source, /'anthropic\/claude-opus-5': 1_000_000/)
   assert.match(source, /'claude-code\/opus-5': 1_000_000/)
+  assert.match(source, /'claude-fable-5-1': 1_000_000/)
+  assert.match(source, /'anthropic\/claude-fable-5-1': 1_000_000/)
+  assert.match(source, /'claude-code\/fable-5-1': 1_000_000/)
 })
 
 test('API key status uses the ephemeral encrypted secret without writing a credentials file', async () => {
@@ -522,6 +685,8 @@ test('Claude Code env preserves CLI configuration and isolates Radius API keys',
   assert.equal(cliLaneEnv.AWS_PROFILE, 'native-profile')
   assert.equal(cliLaneEnv.AWS_ACCESS_KEY_ID, 'ambient-access-key')
   assert.equal(cliLaneEnv.GOOGLE_APPLICATION_CREDENTIALS, '/tmp/native-google-credentials.json')
+  assert.equal(apiKeyLaneEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS, '1')
+  assert.equal(cliLaneEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS, '1')
   assert.equal(cliLaneEnv.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS, undefined)
   assert.equal(legacyNativeLaneEnv.CLAUDE_CONFIG_DIR, '/tmp/native-claude-home')
   assert.equal(legacyNativeLaneEnv.CLAUDE_CODE_USE_BEDROCK, '1')
@@ -601,7 +766,7 @@ test('bundled config.toml exposes CLI and API-key setup lanes', () => {
     'claude-api-key',
   ])
   assert.equal(config.advancedSetup?.actionId, 'claude.openActiveSettings')
-  assert.deepEqual(config.models, ['Opus 4.8', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
+  assert.deepEqual(config.models, ['Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
 })
 
 test('extension owns settings status, API key submit, and native actions', async () => {

@@ -1,4 +1,6 @@
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
+import { WorktreeCreationFailure } from '../newtab/components/worktree-creation-failure'
+import '../newtab/components/worktree-creation-failure.css'
 import type {
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
@@ -11,6 +13,7 @@ import {
   type ChatFileChangeSummaryActionContext,
   type ChatInputEditorContent,
   type ChatInputModelSelection,
+  type ChatVirtualTurnRangeIntent,
 } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
 import {
@@ -19,10 +22,11 @@ import {
 } from '@inspector/chat-ui/agent-items'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
+import { ChevronDown, GitBranch, LoaderCircle, Plus, X } from 'lucide-react'
 
 import {
   CHAT_PAGE,
+  CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION,
   NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
   type ChatPageCommand,
   type ChatPageSnapshot,
@@ -56,17 +60,17 @@ import {
   sendChatSurfaceSelectRecentProject,
   sendChatSurfaceTerminalFocusChanged,
 } from '@shared/internal-pages/chat-surface-commands'
-import type {
-  BrowserShellChatResumeAdviceRequest,
-  BrowserShellChatResumeAdviceResponse,
-  BrowserShellChatBackgroundTasksGetRequest,
-  BrowserShellChatBackgroundTasksGetResponse,
-  BrowserShellChatBackgroundTasksSnapshot,
-  BrowserShellChatResumeWarningDismissRequest,
-  BrowserShellChatBackgroundTaskStopRequest,
-  BrowserShellChatBackgroundTaskStopResponse,
-  BrowserShellChatResumeWarningDismissResponse,
-  BrowserShellRuntimeSelection,
+import {
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatBackgroundTasksGetRequest,
+  type BrowserShellChatBackgroundTasksGetResponse,
+  type BrowserShellChatBackgroundTasksSnapshot,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatBackgroundTaskStopRequest,
+  type BrowserShellChatBackgroundTaskStopResponse,
+  type BrowserShellChatResumeWarningDismissResponse,
+  type BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
   ProjectGitCheckoutBranchRequest,
@@ -82,6 +86,7 @@ import {
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
+import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
   useStaleResumeGate,
@@ -112,6 +117,7 @@ import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-past
 import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
 import { usePageInputFocus } from '../shared/use-page-input-focus'
 import { blurPageEditor, focusPageEditor } from '../shared/page-editor-focus'
+import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import {
   ChatComposerCore,
   ChatSurfaceCore,
@@ -146,6 +152,7 @@ import {
   filterReplacedAgentRuns,
   findErrorRetryUserMessageEntry,
   type UserMessageEntry,
+  type UserMessageEntryRecord,
 } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useConversationSources } from '@renderer/features/chat/components/use-conversation-sources'
 import type { UserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
@@ -196,6 +203,7 @@ import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/comp
 import type { ProjectTerminalDockHandle } from '@renderer/features/terminal/project-terminal-dock'
 import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import { resolveSurfaceWorktreeStatus } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
   toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
@@ -223,7 +231,14 @@ import {
   isPendingUserMessageConfirmed,
   type PendingUserMessage,
 } from './pending-user-message-reconciliation'
+import {
+  buildHistoricalMessageAgentRuns,
+  maskPendingHistoricalAgentRuns,
+  mergeHistoricalAndLiveAgentRuns,
+  prioritizeLayoutPlanTurnIndexes,
+} from './historical-agent-runs'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
+import { chatBootstrapSnapshot } from './bootstrap-snapshot'
 import {
   dismissPrelaunchBootShell,
   isPrelaunchBootShellDismissed,
@@ -303,18 +318,15 @@ const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 // wedge only resolves this way when a drained send truly went nowhere.
 const QUEUED_DRAIN_WATCHDOG_MS = 30_000
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
-const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
+const CHAT_PAGE_READY_CAPABILITIES = {
+  surfaceOwnedTurnHydration: CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION,
+} as const
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const COMPOSER_FOCUS_HINT_DISPLAY = formatShortcutById('chat.focus-composer')
 const COMPOSER_FOCUS_HINT = COMPOSER_FOCUS_HINT_DISPLAY
   ? `${COMPOSER_FOCUS_HINT_DISPLAY} to focus`
   : undefined
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
-const INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS = 8
-const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
-const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
-const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
-const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
 const INTERNAL_CHAT_BRANCH_BRIDGE_REQUEST_ID_BASE = 1_000_000
 const INTERNAL_CHAT_BRANCH_BRIDGE_TIMEOUT_MS = 30_000
 
@@ -583,12 +595,14 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
   commands?: {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
     focus?: (position?: 'start' | 'end' | number) => boolean
+    setTextSelection?: (position: number | { from: number; to: number }) => boolean
     blur?: () => boolean
   }
   view?: {
     dom?: HTMLElement
     focus?: () => void
   }
+  state?: { doc: { content: { size: number } } }
 }
 
 function getRadiusCoreChatApi(): RadiusCoreChatApi | null {
@@ -625,46 +639,6 @@ function createClientMessageId(): string {
     return crypto.randomUUID()
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: boolean): AgentRunEntry[] {
-  let nextTurnIndex = 0
-  let currentTurnIndex = -1
-  const runs: AgentRunEntry[] = []
-  messages.forEach((message, messageIndex) => {
-    if (message.role === 'user') {
-      if (message.metadata?.delivery === 'steer') return
-      currentTurnIndex = nextTurnIndex
-      nextTurnIndex += 1
-      return
-    }
-    if (message.role !== 'assistant') return
-    const text = getChatMessageText(message).trim()
-    if (!text) return
-
-    const runId = typeof message.metadata?.runId === 'string'
-      ? message.metadata.runId
-      : `message-run-${message.id}`
-    const segmentId = typeof message.metadata?.callId === 'string'
-      ? message.metadata.callId
-      : `message-segment-${message.id}`
-    runs.push({
-      key: `message-run-${message.id}`,
-      runId,
-      turnIndex: Math.max(0, currentTurnIndex),
-      items: [
-        {
-          kind: 'assistant',
-          key: `message-assistant-${message.id}`,
-          runId,
-          segmentId,
-          text,
-          isFinal: !isStreaming || messageIndex < messages.length - 1,
-        },
-      ],
-    })
-  })
-  return runs
 }
 
 function pendingMessageToEntry(
@@ -725,11 +699,53 @@ function getDocumentVisible(): boolean {
   return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
 }
 
+function subscribeDocumentVisible(onStoreChange: () => void): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+
+  document.addEventListener('visibilitychange', onStoreChange)
+  window.addEventListener('pageshow', onStoreChange)
+  window.addEventListener('focus', onStoreChange)
+  window.addEventListener('blur', onStoreChange)
+  return () => {
+    document.removeEventListener('visibilitychange', onStoreChange)
+    window.removeEventListener('pageshow', onStoreChange)
+    window.removeEventListener('focus', onStoreChange)
+    window.removeEventListener('blur', onStoreChange)
+  }
+}
+
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = React.useState(getDocumentVisible)
+  React.useEffect(() => {
+    // The flip is applied inside a transition on purpose. A synchronous store
+    // update here would re-render the whole page inside the visibilitychange
+    // dispatch, ahead of the renderer's first frame after a tab return. The
+    // transcript DOM is already current (hidden text settles as it arrives),
+    // so nothing visible depends on this flag landing in that first frame;
+    // letting React yield keeps the first paint on the earliest vsync.
+    const update = () => {
+      const next = getDocumentVisible()
+      React.startTransition(() => setVisible(next))
+    }
+    update()
+    return subscribeDocumentVisible(update)
+  }, [])
+  return visible
+}
+
 function isChatPageForegroundForTranscript(
   visibilityState: ChatPageVisibilityStatePayload | null,
-  hasHostBridge: boolean,
+  documentVisible: boolean,
 ): boolean {
-  if (!visibilityState) return !hasHostBridge && getDocumentVisible()
+  // The document's own lifecycle signal is the renderer's truth about whether
+  // it can paint: it flips the moment Chromium shows or hides this widget. The
+  // host payload only arrives after the shell's activation commit, so it can
+  // trail the first frames after a tab return by tens of milliseconds. Treat
+  // either signal as foreground so transcript work never waits on the shell.
+  // (A restored or freshly reloaded ContentView can also become paint-visible
+  // before the host replays its payload; the same rule covers that.)
+  if (documentVisible) return true
+  if (!visibilityState) return false
 
   // `pageVisible` is native/compositor state and can lag a tab activation while
   // the ContentView rebinds. Treat the active chat tab as foreground for
@@ -808,16 +824,14 @@ function ChatInternalPage({
   const dispatchedSeedRef = React.useRef<string | null>(null)
   const startSubmitPendingRef = React.useRef(false)
   const draftHydratedRef = React.useRef(false)
-  const didAutoFocusComposerRef = React.useRef(false)
   const startTransitionCleanupRef = React.useRef<(() => void) | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const unbindPageFocusRef = React.useRef<(() => void) | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
-  const pendingChatInputFocusRef = React.useRef(false)
-  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
   const {
     cancelTerminalFocus,
     requestTerminalFocus,
@@ -825,6 +839,8 @@ function ChatInternalPage({
   } = useTerminalFocusIntent()
   const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
+  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
+  const pendingChatInputFocusRef = React.useRef(false)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -889,25 +905,29 @@ function ChatInternalPage({
   }, [activeMenu, portalOwnerId])
 
   const focusChatInput = React.useCallback(() => {
-    cancelTerminalFocus()
-    // Treat focus as a durable intent. A host message can beat React/editor
-    // hydration on a cold surface; handleEditorReady consumes the same intent
-    // once the real ProseMirror node exists.
-    pendingChatInputFocusRef.current = true
+    if (!pageFocus.canFocus()) return false
     if (omnibarFocusLeaseRef.current.isActive()) {
-      return
+      pendingChatInputFocusRef.current = true
+      return false
     }
+    cancelTerminalFocus()
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
     const editorDom = editor?.view?.dom ??
       inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ??
       null
-    if (!editor && !editorDom) return
+    if (!editor && !editorDom) return false
 
     pendingChatInputFocusRef.current = !focusPageEditor(
       editor ?? { view: { dom: editorDom ?? undefined } },
       'end',
     )
+    return !pendingChatInputFocusRef.current
   }, [cancelTerminalFocus])
+
+  React.useEffect(() => {
+    connectPageFocus()
+    return () => unbindPageFocusRef.current?.()
+  }, [])
 
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
@@ -922,15 +942,15 @@ function ChatInternalPage({
 
   const focusComposerFromShortcut = React.useCallback(() => {
     closeMenuRef.current()
-    focusChatInputRef.current()
-  }, [closeMenuRef, focusChatInputRef])
+    pageFocus.requestComposerFocus()
+  }, [closeMenuRef])
   const focusComposerFromShortcutRef = useLatestValue(focusComposerFromShortcut)
 
   React.useEffect(() => {
     // Fallback for the in-page case when the `chat.focus-composer`
     // globalShortcut registration is unavailable (another app owns Cmd+E):
     // with page focus the raw keydown still reaches this document. The
-    // primary delivery is the host's `newtab:focus-input` message, which
+    // primary delivery is the host's `newtab:focus-intent` message, which
     // works even when key focus is in the address bar or native omnibar —
     // states this page's own key listeners can never observe.
     const handleFocusShortcut = (event: KeyboardEvent) => {
@@ -965,6 +985,7 @@ function ChatInternalPage({
   }, [focusChatInput])
 
   const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
+    pageFocus.cancelPending()
     closeMenu()
     if (isTerminalOpenRef.current) {
       if (options.focusIfOpen === true && !terminalFocusedRef.current) {
@@ -989,7 +1010,7 @@ function ChatInternalPage({
   }, [closeMenu, focusChatInput, requestTerminalFocus])
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
-  const { info, post, bridge } = useContentViewPage(CHAT_PAGE, {
+  const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
     },
@@ -1057,14 +1078,39 @@ function ChatInternalPage({
       warmNewtabAdoptHandlersRef.current?.commit(payload)
     },
     'project-branches:updated': (payload) => {
+      debugProjectGitBranchSync('chat-page:project-branches-updated', {
+        projectPath: payload.projectPath,
+        requestId: payload.requestId ?? null,
+        requestKind: payload.requestKind ?? null,
+        success: payload.success,
+        currentBranch: payload.currentBranch,
+      })
       branchDropdownBranchesUpdatedRef.current?.(payload)
       projectBranchesUpdatedRef.current?.(payload)
     },
   })
+  const documentVisible = useDocumentVisible()
   const isInternalChatPageVisible = isChatPageForegroundForTranscript(
     hostVisibilityState,
-    Boolean(bridge),
+    documentVisible,
   )
+  // Before the host has supplied authoritative native-tab visibility, allow
+  // the document-visible page to hydrate only its current runway. Kicking off
+  // a full-history layout preload in every restored ContentView would make
+  // background tabs compete for main/renderer time during startup.
+  const canPreloadFullTranscript = hostVisibilityState !== null && isInternalChatPageVisible
+  // Bottom-follow must survive a hidden interval. Dropping the transcript's
+  // follow flag with the tab left the hidden transcript at the scroll offset it
+  // had when it was hidden while the answer grew below it; re-enabling follow on
+  // return then scrolled to the bottom one frame after the answer had already
+  // been shown. Once this page has been foreground, keep following: the
+  // transcript pins the hidden DOM to the bottom as it settles, so the first
+  // frame after a tab return is already the final one.
+  const [hasBeenForeground, setHasBeenForeground] = React.useState(false)
+  React.useEffect(() => {
+    if (isInternalChatPageVisible) setHasBeenForeground(true)
+  }, [isInternalChatPageVisible])
+  const transcriptFollowsBottom = isInternalChatPageVisible || hasBeenForeground
 
   const requestBranchDropdownProjectGit = React.useCallback((
     projectPath: string,
@@ -1241,8 +1287,7 @@ function ChatInternalPage({
   // and hidden, so the reset is cheap) and ack so the shell never presents a
   // half-reset page; on 'newtab:adopt-commit' (the tab is active now) it
   // re-announces chat:command {type:'ready'} — the chat bridge installed on
-  // adoption needs the announcement to deliver identity + start snapshot —
-  // and takes real editor focus so Cmd+T-then-type hits the composer.
+  // adoption needs the announcement to deliver identity + start snapshot.
   const warmAdoptReadyRetryTimersRef = React.useRef<number[]>([])
   const snapshotForWarmAdoptRef = React.useRef<ChatPageSnapshot | null>(null)
   snapshotForWarmAdoptRef.current = snapshot
@@ -1272,8 +1317,8 @@ function ChatInternalPage({
         type: 'ready',
         chatId,
         presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+        capabilities: CHAT_PAGE_READY_CAPABILITIES,
       })
-      focusChatInput()
       // Bounded re-announce in case the bridge install races the commit; a
       // delivered snapshot stops the retries.
       for (const delayMs of [150, 450, 1050]) {
@@ -1283,12 +1328,13 @@ function ChatInternalPage({
             type: 'ready',
             chatId,
             presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+            capabilities: CHAT_PAGE_READY_CAPABILITIES,
           })
         }, delayMs)
         warmAdoptReadyRetryTimersRef.current.push(timer)
       }
     },
-    [chatId, clearWarmAdoptReadyRetries, focusChatInput, postChatCommand],
+    [chatId, clearWarmAdoptReadyRetries, postChatCommand],
   )
   warmNewtabAdoptHandlersRef.current = {
     adopt: handleWarmNewtabAdopt,
@@ -1320,10 +1366,16 @@ function ChatInternalPage({
   }, [chatId, restoreStoredPageState])
 
   React.useEffect(() => {
-    const chatApi = getRadiusCoreChatApi()
-    if (!chatApi) return undefined
-    return chatApi.onSnapshot((payload) => {
+    chatBootstrapSnapshot.connect(window.contentViewPage, chatId, BOOTSTRAP_PRESENTATION_SEED?.generation ?? null)
+    return chatBootstrapSnapshot.subscribe((payload) => {
       if (chatId && payload.route.chatId !== chatId) return
+      debugProjectGitBranchSync('chat-page:snapshot-received', {
+        routeChatId: payload.route.chatId,
+        expectedChatId: chatId,
+        projectPath: payload.surface?.git?.projectPath ?? null,
+        gitStatus: payload.surface?.git?.status ?? null,
+        currentBranch: payload.surface?.git?.currentBranch ?? null,
+      })
       if (payload.route.chatId) {
         startSubmitPendingRef.current = false
         setIsStartSubmitPending(false)
@@ -1348,6 +1400,7 @@ function ChatInternalPage({
       type: 'ready',
       chatId,
       presentationGeneration: BOOTSTRAP_PRESENTATION_SEED?.generation ?? null,
+      capabilities: CHAT_PAGE_READY_CAPABILITIES,
     })
   }, [chatId, postChatCommand])
 
@@ -1381,8 +1434,23 @@ function ChatInternalPage({
   const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
     ? null
     : projectAttachment.projectPath
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
+  )
   const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
-  const branchWorkflowProjectPath = composerProjectPath
+  const worktreeStatus = resolveSurfaceWorktreeStatus(
+    projectAttachment.worktreeStatus,
+    attachedRecentProject?.worktreeStatus,
+    projectAttachment.worktreeRetrying,
+  )
+  const worktreeError = projectAttachment.worktreeError?.trim() || null
+  const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
+  const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
+  const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
+  const branchWorkflowProjectPath = isWorktreeUnavailable
+    ? null
+    : composerProjectPath
     ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
@@ -1395,7 +1463,9 @@ function ChatInternalPage({
     isCommitModalOpen,
     isCommitting,
     commitError,
+    hasResolvedBranchStatus,
     currentBranch,
+    isSwitchingBranch,
     isCreatingBranch,
     setNewBranchName,
     handleProjectBranchesUpdated,
@@ -1581,29 +1651,82 @@ function ChatInternalPage({
   }, [confirmedClientMessageIds])
 
   // The surface owns its own reducer and subscribes directly to the raw turn
-  // event stream (relayed by the host, fanned out by main). This decouples live
-  // rendering from the host pushing a reduced snapshot — the dependency that
-  // froze streaming whenever the host stopped painting. The host snapshot's
-  // agentRuns is only a back-compat fallback for older host bundles.
+  // event stream (relayed by the host, fanned out by main). Current pages
+  // advertise that capability in every ready command, so the host never sends
+  // the deprecated agentRuns fallback to this bundle.
   const surfaceTurns = useSurfaceChatTurns(
     resolvedChatId,
     snapshot?.session?.activeTurnId ?? null,
     snapshot?.context?.identity.sessionId ?? null,
     snapshot?.session?.activeTurnIndex ?? null,
   )
-  const liveAgentRuns = surfaceTurns.agentRuns.length > 0
-    ? surfaceTurns.agentRuns
-    : (snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS)
+  const liveAgentRuns = surfaceTurns.agentRuns
   const isStreaming = surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
-  const fallbackAgentRuns = React.useMemo(
-    () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
+  const historicalMessageAgentRuns = React.useMemo(
+    () => buildHistoricalMessageAgentRuns(confirmedMessages, isStreaming),
     [confirmedMessages, isStreaming],
+  )
+  const pendingViewportProjectionTurnIndexesSignature = React.useMemo(() => {
+    const projectedRootTurnIndexes = new Set<number>()
+    for (const run of liveAgentRuns) {
+      if (run.origin !== 'agent') projectedRootTurnIndexes.add(run.turnIndex)
+    }
+    const unavailableTurnIndexes = new Set(
+      surfaceTurns.viewportProjectionUnavailableTurnIndexes ?? [],
+    )
+
+    // Keep every historical-only row in the same bounded loading
+    // presentation until its rich projection is ready. Restricting the mask
+    // to the *current* viewport made rows oscillate between a short loading
+    // state and an obsolete multi-thousand-pixel durable fallback as measured
+    // heights moved the virtual range. That feedback loop could both exceed
+    // React's update-depth limit and teleport the reader. Recent/raw-hydrated
+    // rows already have a root run and unavailable projections deliberately
+    // fall back to their durable final text.
+    const pendingTurnIndexes: number[] = []
+    for (const run of historicalMessageAgentRuns) {
+      if (
+        !projectedRootTurnIndexes.has(run.turnIndex)
+        && !unavailableTurnIndexes.has(run.turnIndex)
+      ) {
+        pendingTurnIndexes.push(run.turnIndex)
+      }
+    }
+    return pendingTurnIndexes.join(',')
+  }, [
+    historicalMessageAgentRuns,
+    liveAgentRuns,
+    surfaceTurns.viewportProjectionUnavailableTurnIndexes,
+  ])
+  const pendingViewportProjectionTurnIndexes = React.useMemo(
+    () => new Set(
+      pendingViewportProjectionTurnIndexesSignature
+        ? pendingViewportProjectionTurnIndexesSignature.split(',').map(Number)
+        : [],
+    ),
+    [pendingViewportProjectionTurnIndexesSignature],
+  )
+  const visibleHistoricalMessageAgentRuns = React.useMemo(
+    () => maskPendingHistoricalAgentRuns(
+      historicalMessageAgentRuns,
+      pendingViewportProjectionTurnIndexes,
+      surfaceTurns.viewportRenderManifestsByTurnIndex,
+      confirmedMessages,
+      surfaceTurns.viewportLayoutPlansByTurnIndex,
+    ),
+    [
+      confirmedMessages,
+      historicalMessageAgentRuns,
+      pendingViewportProjectionTurnIndexes,
+      surfaceTurns.viewportRenderManifestsByTurnIndex,
+      surfaceTurns.viewportLayoutPlansByTurnIndex,
+    ],
   )
   // Drop runs a streaming resubmit has already superseded before the surface
   // reducer prunes them, so the failed run never flashes as "Working for 1s"
   // for the one frame between isStreaming flipping true and the prune effect.
   const surfaceAgentRuns = filterReplacedAgentRuns(
-    liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns,
+    mergeHistoricalAndLiveAgentRuns(visibleHistoricalMessageAgentRuns, liveAgentRuns),
     {
       isStreaming,
       activeTurnIndex: snapshot?.session?.activeTurnIndex,
@@ -1614,9 +1737,20 @@ function ChatInternalPage({
   // User-message entries align to the authoritative run turns: each entry's
   // turnIndex/turnId comes from the runs (which carry the host turnId), not from
   // a non-steer message counter that desynced under steering.
+  const userMessageEntryRecordsRef = React.useRef<readonly UserMessageEntryRecord[]>([])
+  const userMessageEntryRecords = React.useMemo(
+    () => buildUserMessageEntryRecords(
+      confirmedMessages,
+      userMessageEntryRecordsRef.current,
+      surfaceAgentRuns,
+    ),
+    [confirmedMessages, surfaceAgentRuns],
+  )
+  React.useLayoutEffect(() => {
+    userMessageEntryRecordsRef.current = userMessageEntryRecords
+  }, [userMessageEntryRecords])
   const userMessageEntries = React.useMemo(() => {
-    const records = buildUserMessageEntryRecords(confirmedMessages, [], surfaceAgentRuns)
-    const entries = records.map((record) => record.entry)
+    const entries = userMessageEntryRecords.map((record) => record.entry)
     const pendingEntries = pendingUserMessages
       .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
       .map((message, index) => pendingMessageToEntry(
@@ -1626,10 +1760,23 @@ function ChatInternalPage({
         entries.length,
       ))
     return [...entries, ...pendingEntries]
-  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
+  }, [confirmedClientMessageIds, confirmedMessages.length, pendingUserMessages, userMessageEntryRecords])
   const promptHistoryEntries = React.useMemo(
     () => buildChatInputPromptHistoryEntries(userMessageEntries),
     [userMessageEntries],
+  )
+  const transcriptTurnIndexesSignature = React.useMemo(() => {
+    const turnIndexes = new Set<number>()
+    for (const entry of userMessageEntries) {
+      if (Number.isFinite(entry.turnIndex)) turnIndexes.add(entry.turnIndex)
+    }
+    return [...turnIndexes].join(',')
+  }, [userMessageEntries])
+  const transcriptTurnIndexes = React.useMemo(
+    () => transcriptTurnIndexesSignature
+      ? transcriptTurnIndexesSignature.split(',').map(Number)
+      : [],
+    [transcriptTurnIndexesSignature],
   )
 
   // These memos read the module-level catalog registry, which the async
@@ -1700,7 +1847,14 @@ function ChatInternalPage({
     } satisfies ChatPageCommand)
   }, [hostVisibilityState?.active, hostVisibilityState?.browserTabId, pendingQuestionPermissionId, post])
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
-  const transcriptIsStreaming = isInternalChatPageVisible ? isStreaming : false
+  // Hand the transcript the real streaming state even while the native tab is
+  // hidden. Forcing `false` for a hidden tab turned the live turn's Working
+  // block into a collapsed "Worked" disclosure (re-parenting the in-progress
+  // final text out of it) and back again on tab return, so the drawer
+  // re-animated open and rows re-entered every time the user switched back.
+  // Hidden pages already stop their rAF loops (auto-scroll, text drain), so no
+  // background work is saved by lying about the stream state.
+  const transcriptIsStreaming = isStreaming
   const activePlanTurn = isStreaming && pendingPermissionSurface.pendingPermissionItem === null
     ? {
         turnId: snapshot?.session?.activeTurnId ?? null,
@@ -1717,24 +1871,96 @@ function ChatInternalPage({
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, surfaceTurns.planProgress, transcriptAgentRuns],
   )
   const visibleTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const transcriptRenderWindow = !isInternalChatPageVisible &&
-    userMessageEntries.length > INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS
-    ? {
-        maxTurnGroups: INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS,
-        label: `${userMessageEntries.length - INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
+  const ensureRichSurfaceTurns = surfaceTurns.ensureRichTurns
+  const preloadSurfaceTurnLayoutPlans = surfaceTurns.preloadLayoutPlans
+  const lastPreloadedLayoutWidthRef = React.useRef<number | null>(null)
+  const lastLayoutPlanPreloadRef = React.useRef<{
+    turnIndexes: readonly number[]
+    layoutWidth: number
+    includeAgentRunActions: boolean
+  } | null>(null)
+  const pendingLayoutPlanPreloadRef = React.useRef<ChatVirtualTurnRangeIntent | null>(null)
+  const layoutPlanPreloadTimerRef = React.useRef<number | null>(null)
+  React.useEffect(() => () => {
+    if (layoutPlanPreloadTimerRef.current !== null) {
+      window.clearTimeout(layoutPlanPreloadTimerRef.current)
+    }
+  }, [])
+  const preloadTranscriptLayoutPlans = React.useCallback((intent: ChatVirtualTurnRangeIntent) => {
+    const run = (nextIntent: ChatVirtualTurnRangeIntent) => {
+      const previous = lastLayoutPlanPreloadRef.current
+      if (
+        previous?.turnIndexes === transcriptTurnIndexes
+        && previous.layoutWidth === nextIntent.layoutWidth
+        && previous.includeAgentRunActions === nextIntent.includeAgentRunActions
+      ) return
+      lastPreloadedLayoutWidthRef.current = nextIntent.layoutWidth
+      lastLayoutPlanPreloadRef.current = {
+        turnIndexes: transcriptTurnIndexes,
+        layoutWidth: nextIntent.layoutWidth,
+        includeAgentRunActions: nextIntent.includeAgentRunActions,
       }
-    : undefined
-  const deferHistoricalAgentContent = isInternalChatPageVisible &&
-    userMessageEntries.length > INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS
-    ? {
-        initialTailTurnGroups: INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS,
-        batchSize: INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE,
-        batchDelayMs: INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS,
+      void preloadSurfaceTurnLayoutPlans(prioritizeLayoutPlanTurnIndexes(
+        transcriptTurnIndexes,
+        nextIntent.prefetchTurnIndexes,
+        nextIntent.direction,
+      ), {
+        layoutWidth: nextIntent.layoutWidth,
+        includeAgentRunActions: nextIntent.includeAgentRunActions,
+      })
+    }
+    const previousWidth = lastPreloadedLayoutWidthRef.current
+    if (previousWidth === null || previousWidth === intent.layoutWidth) {
+      pendingLayoutPlanPreloadRef.current = null
+      if (layoutPlanPreloadTimerRef.current !== null) {
+        window.clearTimeout(layoutPlanPreloadTimerRef.current)
+        layoutPlanPreloadTimerRef.current = null
       }
-    : undefined
-  const suspendAgentContent = isInternalChatPageVisible
-    ? undefined
-    : { placeholderMinHeight: INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT }
+      run(intent)
+      return
+    }
+    pendingLayoutPlanPreloadRef.current = intent
+    if (layoutPlanPreloadTimerRef.current !== null) {
+      window.clearTimeout(layoutPlanPreloadTimerRef.current)
+    }
+    layoutPlanPreloadTimerRef.current = window.setTimeout(() => {
+      layoutPlanPreloadTimerRef.current = null
+      const pending = pendingLayoutPlanPreloadRef.current
+      pendingLayoutPlanPreloadRef.current = null
+      if (pending) run(pending)
+    }, 120)
+  }, [preloadSurfaceTurnLayoutPlans, transcriptTurnIndexes])
+  React.useEffect(() => {
+    if (canPreloadFullTranscript || layoutPlanPreloadTimerRef.current === null) return
+    window.clearTimeout(layoutPlanPreloadTimerRef.current)
+    layoutPlanPreloadTimerRef.current = null
+    pendingLayoutPlanPreloadRef.current = null
+  }, [canPreloadFullTranscript])
+  const handleVirtualizedTurnIndexesChange = React.useCallback((intent: ChatVirtualTurnRangeIntent) => {
+    void ensureRichSurfaceTurns(intent.prefetchTurnIndexes, {
+      visibleTurnIndexes: intent.visibleTurnIndexes,
+      // Projection can proceed in main while the compositor scrolls, but
+      // mounting markdown/tool/editor subtrees is delayed until the gesture
+      // settles. The runtime then publishes one prepared turn per frame.
+      deferPublication: intent.isScrolling,
+      incrementalPublication: true,
+      layoutWidth: intent.layoutWidth,
+      includeAgentRunActions: intent.includeAgentRunActions,
+    })
+    if (canPreloadFullTranscript) {
+      preloadTranscriptLayoutPlans(intent)
+    }
+  }, [canPreloadFullTranscript, ensureRichSurfaceTurns, preloadTranscriptLayoutPlans])
+  // Keep the same bounded virtual DOM mounted while the native tab is hidden.
+  // Replacing every visible agent body with a placeholder saved little beyond
+  // row virtualization, but guaranteed a blank/skeleton frame on tab return.
+  // Hidden tabs stop requesting new rich projections; their existing viewport
+  // rows remain intact and all offscreen rows remain unmounted.
+  const transcriptVirtualization = React.useMemo(() => ({
+    ...(isInternalChatPageVisible
+      ? { onVisibleTurnIndexesChange: handleVirtualizedTurnIndexesChange }
+      : {}),
+  }), [handleVirtualizedTurnIndexesChange, isInternalChatPageVisible])
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
   const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
   const providerConnectionStatus = React.useMemo(
@@ -1774,10 +2000,6 @@ function ChatInternalPage({
   )
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
-  const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
-    [projectAttachmentPath, recentProjects],
-  )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
@@ -1804,10 +2026,50 @@ function ChatInternalPage({
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
-  const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
-  const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const composerBranchName = hasResolvedBranchStatus
+    ? currentBranch
+    : surfaceGit?.projectPath === composerProjectPath && surfaceGit.status === 'ready'
+      ? surfaceGit.currentBranch
+      : null
+  const branchTriggerLabel = pendingBranchName
+    ? `Switching to ${pendingBranchName}…`
+    : isWorktreeCreating
+      ? 'Loading'
+      : isWorktreeFailed
+        ? 'Branch unavailable'
+        : branchError
+          ? 'Branch unavailable'
+          : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const isBranchControlLoading = isWorktreeCreating
+  const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
   const showBranchControl = hasAttachedProject
   const canOpenReviewDiff = Boolean(conversationId && projectPath)
+
+  React.useEffect(() => {
+    debugProjectGitBranchSync('chat-page:branch-label-state', {
+      chatId: conversationId,
+      projectPath,
+      surfaceGitStatus: surfaceGit?.status ?? null,
+      surfaceBranch: surfaceGit?.currentBranch ?? null,
+      hasResolvedBranchStatus,
+      workflowBranch: currentBranch,
+      pendingBranchName,
+      isSwitchingBranch,
+      composerBranchName,
+      branchTriggerLabel,
+    })
+  }, [
+    branchTriggerLabel,
+    composerBranchName,
+    conversationId,
+    currentBranch,
+    hasResolvedBranchStatus,
+    isSwitchingBranch,
+    pendingBranchName,
+    projectPath,
+    surfaceGit?.currentBranch,
+    surfaceGit?.status,
+  ])
 
   React.useEffect(() => {
     const latestRun = transcriptAgentRuns[transcriptAgentRuns.length - 1]
@@ -1970,9 +2232,10 @@ function ChatInternalPage({
   }, [post, worktreePendingDelete])
 
   const toggleBranchMenu = React.useCallback(() => {
+    if (isSwitchingBranch) return
     refreshBranches()
     toggleMenu('branch')
-  }, [refreshBranches, toggleMenu])
+  }, [isSwitchingBranch, refreshBranches, toggleMenu])
 
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const activeTabId = context?.currentBrowserTab?.tabId
@@ -2923,6 +3186,7 @@ function ChatInternalPage({
         // never queue focus that can steal input back from the selected tab.
         if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
       }
+      if (snapshot?.focused && pageFocus.canFocus()) focusChatInputRef.current()
       if (snapshot?.submitRequested && bufferedText.trim()) {
         // Enter was pressed pre-hydration; replay the send once the host
         // bridge is up (effect below).
@@ -2940,7 +3204,7 @@ function ChatInternalPage({
       return
     }
     window.queueMicrotask(finish)
-  }, [])
+  }, [focusChatInputRef])
 
   React.useEffect(() => {
     if (!prelaunchSubmit) return
@@ -2953,11 +3217,11 @@ function ChatInternalPage({
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+    unbindPageFocusRef.current?.()
+    unbindPageFocusRef.current = pageFocus.bind(focusChatInput)
     completePrelaunchComposerHandoff()
     if (isTerminalOpen) return
-    if (didAutoFocusComposerRef.current && !pendingChatInputFocusRef.current) return
-    didAutoFocusComposerRef.current = true
-    focusChatInput()
+    pageFocus.flush()
   }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
 
   const handleComposerBlur = React.useCallback(() => {
@@ -3083,6 +3347,7 @@ function ChatInternalPage({
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.chatMode, runtime.model, runtime.provider])
 
   const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const focusRevision = pageFocus.capture()
     const attachmentText = await attachments.readAttachmentText(id)
     if (!attachmentText) return
 
@@ -3095,7 +3360,7 @@ function ChatInternalPage({
     window.requestAnimationFrame(() => {
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-      if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
+      if (pageFocus.canFocus(focusRevision) && !omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
     })
   }, [attachments, draft, updateDraft])
 
@@ -3279,10 +3544,11 @@ function ChatInternalPage({
                 : {}),
             })
           }
+          const focusRevision = pageFocus.capture()
           window.requestAnimationFrame(() => {
             const editor = editorRef.current as BrowserShellRichEditorHandle | null
             editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-            if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
+            if (pageFocus.canFocus(focusRevision) && !omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
           })
         },
         onSteer: (id: string) => {
@@ -3332,10 +3598,11 @@ function ChatInternalPage({
         if (queued.modelSelection) {
           handleModelChange(queued.modelSelection.model, queued.modelSelection)
         }
+        const focusRevision = pageFocus.capture()
         window.requestAnimationFrame(() => {
           const editor = editorRef.current as BrowserShellRichEditorHandle | null
           editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-          if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
+          if (pageFocus.canFocus(focusRevision) && !omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
         })
       },
       onSteer: (id: string) => {
@@ -3403,18 +3670,20 @@ function ChatInternalPage({
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
-    activityContent: (
-      <PlanProgressActivity plan={planProgressState.activePlan}>
-        {backgroundTaskEntries.length > 0 ? (
-          <div className="px-2 pb-1">
-            <BackgroundTasksStrip
-              tasks={backgroundTaskEntries}
-              onStopTask={handleStopBackgroundTask}
-            />
-          </div>
-        ) : null}
-      </PlanProgressActivity>
-    ),
+    activityContent: planProgressState.activePlan || backgroundTaskEntries.length > 0
+      ? (
+          <PlanProgressActivity plan={planProgressState.activePlan}>
+            {backgroundTaskEntries.length > 0 ? (
+              <div className="px-2 pb-1">
+                <BackgroundTasksStrip
+                  tasks={backgroundTaskEntries}
+                  onStopTask={handleStopBackgroundTask}
+                />
+              </div>
+            ) : null}
+          </PlanProgressActivity>
+        )
+      : null,
     input: draft,
     setInput: updateDraft,
     isStreaming,
@@ -3422,7 +3691,7 @@ function ChatInternalPage({
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending),
+    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending) || isWorktreeUnavailable,
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -3441,10 +3710,15 @@ function ChatInternalPage({
     shortcuts: undefined,
     focusHint: COMPOSER_FOCUS_HINT,
     showBranchDropdown: true,
+    branchLifecycleStatus: isWorktreeCreating
+      ? 'loading'
+      : isWorktreeFailed
+        ? 'failed'
+        : undefined,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
     branchProjectGit: branchDropdownProjectGit,
-    branchProjectPath: composerProjectPath,
+    branchProjectPath: isWorktreeUnavailable ? null : composerProjectPath,
   }), [
     attachmentFeature,
     attachments.hasPendingAttachments,
@@ -3455,6 +3729,9 @@ function ChatInternalPage({
     draft,
     editorFeature,
     intelligenceFeature,
+    isWorktreeCreating,
+    isWorktreeFailed,
+    isWorktreeUnavailable,
     isStreaming,
     isStartSubmitPending,
     handleStopBackgroundTask,
@@ -3487,6 +3764,7 @@ function ChatInternalPage({
             ref={projectTriggerRef}
             type="button"
             className="newtab-bottom-control newtab-project-control"
+            disabled={isWorktreeCreating}
             onPointerDown={logProjectTriggerEvent}
             onMouseDown={logProjectTriggerEvent}
             onClick={(event) => {
@@ -3540,10 +3818,22 @@ function ChatInternalPage({
                 onClick={toggleBranchMenu}
                 aria-expanded={activeMenu === 'branch'}
                 aria-haspopup="menu"
+                aria-busy={(isBranchControlLoading || isSwitchingBranch) || undefined}
+                data-worktree-status={isWorktreeUnavailable ? worktreeStatus : undefined}
+                disabled={isBranchControlDisabled}
               >
                 <GitBranch size={15} strokeWidth={1.8} />
                 <span>{branchTriggerLabel}</span>
-                <ChevronDown size={14} strokeWidth={1.8} />
+                {isBranchControlLoading || isSwitchingBranch ? (
+                  <LoaderCircle
+                    className="newtab-branch-control-spinner"
+                    size={14}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                ) : isWorktreeFailed ? null : (
+                  <ChevronDown size={14} strokeWidth={1.8} />
+                )}
               </button>
             </Tooltip>
             <ProjectGitBranchMenuPortal
@@ -3624,6 +3914,16 @@ function ChatInternalPage({
     </>
   ) : null
 
+  const worktreeFailureMessage = isWorktreeFailed ? (
+    <WorktreeCreationFailure
+      key={`${projectAttachment.workspaceId}:${worktreeError}`}
+      name={projectTriggerLabel}
+      error={worktreeError}
+      workspaceId={projectAttachment.workspaceId ?? ''}
+      onAction={(payload) => post('chat:worktree-failure-action', payload)}
+    />
+  ) : null
+
   const composerInputContent = activePlanReply
     ? (
         <PlanReplyCard
@@ -3636,6 +3936,7 @@ function ChatInternalPage({
         <div ref={cardRef}>
           <ChatComposerCore controller={visibleComposerController} />
           {startComposerProjectControls}
+          {worktreeFailureMessage}
         </div>
       )
 
@@ -3786,8 +4087,7 @@ function ChatInternalPage({
         renderAgentItem={renderAgentItem}
         isStreaming={transcriptIsStreaming}
         isAwaitingAgentEvent={
-          isInternalChatPageVisible
-          && isStreaming
+          isStreaming
           && (
             transcriptAgentRuns.length === 0
             || transcriptAgentRuns[transcriptAgentRuns.length - 1].items.length === 0
@@ -3802,10 +4102,9 @@ function ChatInternalPage({
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
-        scrollToBottomOnMount={isInternalChatPageVisible}
-        renderWindow={transcriptRenderWindow}
-        deferHistoricalAgentContent={deferHistoricalAgentContent}
-        suspendAgentContent={suspendAgentContent}
+        scrollToBottomOnMount={transcriptFollowsBottom}
+        containOffscreenTurnGroups={false}
+        virtualizeTurnGroups={transcriptVirtualization}
       />
     </CitationSourceProvider>
   )
@@ -3936,6 +4235,7 @@ function ChatInternalPage({
         inputContent: composerInputContent,
         toolHost: {
           isStreaming,
+          browserTabs: context?.openBrowserTabs,
           workspacePath: projectPath ?? context?.identity.cwdPath,
           onPlanReply: handlePlanReply,
           onOpenLink: handleOpenLink,

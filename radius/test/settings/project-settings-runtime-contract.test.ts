@@ -35,6 +35,7 @@ test('run scripts use terminals while worktree setup runs in the background', as
     setupService,
     setupProcessTree,
     worktreeIpc,
+    worktreeService,
     recentWorkspaces,
     main,
     worktreeDialogs,
@@ -48,6 +49,7 @@ test('run scripts use terminals while worktree setup runs in the background', as
     source('src/main/features/worktrees/worktree-setup-service.ts'),
     source('src/main/features/worktrees/worktree-setup-process-tree.ts'),
     source('src/main/features/worktrees/worktree-ipc.ts'),
+    source('src/main/features/worktrees/worktree-service.ts'),
     source('src/main/features/workspaces/recent-workspaces-service.ts'),
     source('src/main/index.ts'),
     source('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx'),
@@ -59,16 +61,19 @@ test('run scripts use terminals while worktree setup runs in the background', as
   assert.match(session, /radius-project-script:/)
   assert.match(header, /aria-label="Run project script"/)
   assert.doesNotMatch(header, /<option value="setup">Setup<\/option>/)
-  assert.match(setupService, /spawn\(shell\.command, shell\.args/)
-  assert.match(setupService, /stdio: \['ignore', 'pipe', 'pipe'\]/)
-  assert.match(setupService, /detached: process\.platform !== 'win32'/)
+  assert.match(setupService, /spawnWorktreeProcess\(shell\.command, shell\.args/)
+  assert.match(setupProcessTree, /stdio: \['ignore', 'pipe', 'pipe'\]/)
+  assert.match(setupProcessTree, /process\.platform === 'win32'[\s\S]*spawnWindowsWorktreeProcess\(command, args, options\)/)
+  assert.match(setupProcessTree, /spawn\(command, args, \{ \.\.\.options, detached: true/)
   assert.match(setupService, /const terminated = await terminateSetupProcessTree\(run\.child\)/)
   assert.match(setupService, /child\.once\('close',[\s\S]*stopProcessTreeAndFinish\(run\)/)
   assert.match(setupService, /updateRadiusWorktreeSetupStatus/)
   assert.match(setupService, /radiusAutomationEnvironment\(request\.automationContext\)/)
   assert.match(setupProcessTree, /signalPosixProcessGroup\(child, 'SIGTERM'\)/)
   assert.match(setupProcessTree, /signalPosixProcessGroup\(child, 'SIGKILL'\)/)
-  assert.match(worktreeIpc, /await browserShellWorktreeSetupService\.stop[\s\S]*deleteRadiusWorktree/)
+  assert.match(worktreeIpc, /WORKTREE_DELETE_CHANNEL,[\s\S]*?deleteRadiusWorktree\(request\)/)
+  assert.match(worktreeService, /await quiesceWorktreeActivity\(record, options\.activityPolicy \?\? 'cancel'\)[\s\S]*?const archiveCommand/)
+  assert.match(worktreeService, /owners\.setup\.stop\(setupRequest,[\s\S]*?const results = await withTimeout\(/)
   assert.match(recentWorkspaces, /await browserShellWorktreeSetupService\.stop/)
   assert.match(main, /browserShellWorktreeSetupService\.stopAll\(\)/)
   assert.match(

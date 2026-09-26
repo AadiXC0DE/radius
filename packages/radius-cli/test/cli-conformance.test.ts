@@ -234,6 +234,64 @@ test('tab open forwards an explicit project path', async () => {
   })
 })
 
+test('project-aware chat open negotiates its capability and ignores the ambient group', async () => {
+  let command: RadiusAutomationCommand | undefined
+  await withFakeRadius((request) => request.method === 'handshake'
+    ? {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: 'test',
+          capabilities: { 'tabs.openProjectChat': 1 },
+          channel: 'development',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    : (() => {
+        command = request.params?.command as RadiusAutomationCommand
+        return { id: request.id, ok: true, value: { id: 'tab_45', workspaceRevision: 4 } }
+      })(), async (env) => {
+    const projectPath = resolve('demo-worktree')
+    const result = await execFileAsync(cli, [
+      'tab', 'open', 'radius://chat/', '--project-path', './demo-worktree',
+    ], { env })
+    assert.equal(result.stdout, 'tab_45\n')
+    assert.equal(command?.options?.projectPath, projectPath)
+    assert.equal(command?.options?.groupId, undefined)
+  })
+})
+
+test('project-aware chat open fails before dispatch when the app lacks the capability', async () => {
+  let commandRequested = false
+  await withFakeRadius((request) => {
+    if (request.method === 'handshake') {
+      return {
+        id: request.id,
+        ok: true,
+        value: {
+          appVersion: 'test',
+          capabilities: { 'tabs.open': 1 },
+          channel: 'development',
+          instanceId: 'fake',
+          protocol: 1,
+        },
+      }
+    }
+    commandRequested = true
+    return { id: request.id, ok: true, value: {} }
+  }, async (env) => {
+    await assert.rejects(
+      execFileAsync(cli, ['tab', 'open', 'radius://chat/', '--project-path', '/tmp/project'], { env }),
+      (error: Error & { stderr?: string }) => {
+        assert.match(error.stderr ?? '', /does not support tabs\.openProjectChat/)
+        return true
+      },
+    )
+    assert.equal(commandRequested, false)
+  })
+})
+
 test('group create forwards its source tab and prints the created group id', async () => {
   let command: RadiusAutomationCommand | undefined
   await withFakeRadius((request) => request.method === 'handshake'

@@ -143,6 +143,9 @@ export function buildTabContextMenuModel(
     items.push(actionItem('new-tab-in-group', 'New Tab in Group', {
       accelerator: 'CommandOrControl+N',
     }))
+    items.push(actionItem('copy-group-links', 'Copy All Links', {
+      enabled: Boolean(request.groupTabIds?.length),
+    }))
     pushSeparatorIfNeeded(items)
     if (request.canRenameGroup) {
       items.push(actionItem('rename-group', 'Rename Group'))

@@ -50,22 +50,54 @@ test('agent tab ids accept the public Radius CLI tab format', () => {
   assert.equal(parseTabId('42'), 42)
 })
 
-test('cold native tabs do not report the browser tab id as a renderer WebContents id', () => {
+test('a tab snapshot publishes one id and no WebContents id of its own', () => {
   const tab = {
-    tabId: 9,
-    browserTabId: 9,
-    browserWindowId: 1,
-    webContentsId: 9,
-    rendererWebContentsId: null,
+    tabId: 1289607531,
+    browserTabId: 1289607531,
+    browserWindowId: 1289607001,
     title: 'Linear',
     url: 'https://linear.app/acme',
     active: false,
   } as BrowserTab
 
   const snapshot = snapshotTab(tab, 'pinned-project', null)
-  assert.equal(snapshot.identity.rendererWebContentsId, null)
-  assert.equal(snapshot.webContentsId, 0)
-  assert.equal(snapshot.identity.browserTabId, '9')
+  assert.deepEqual(snapshot.identity, {
+    tabId: '1289607531',
+    browserTabId: '1289607531',
+    browserWindowId: '1289607001',
+    targetId: null,
+    targetWebContentsId: null,
+  })
+  assert.equal('webContentsId' in snapshot, false)
+  assert.equal('rendererWebContentsId' in snapshot.identity, false)
+})
+
+test('restored X and Reddit tabs retain favicons', () => {
+  const x = snapshotTab(fakeBrowserTab({
+    tabId: 25,
+    browserTabId: 25,
+    title: 'Home / X',
+    url: 'https://x.com/home',
+    favicons: ['https://abs.twimg.com/favicons/twitter.3.ico'],
+  }), null, null)
+  const reddit = snapshotTab(fakeBrowserTab({
+    tabId: 32,
+    browserTabId: 32,
+    title: 'programming - Reddit',
+    url: 'https://www.reddit.com/r/programming/',
+    favicons: ['https://www.redditstatic.com/shreddit/assets/favicon/64x64.png'],
+  }), null, null)
+
+  assert.deepEqual({
+    tabId: x.tabId,
+    browserTabId: x.browserTabId,
+    favicon: x.favicon,
+  }, {
+    tabId: '25',
+    browserTabId: '25',
+    favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
+  })
+  assert.equal(reddit.favicon, 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png')
 })
 
 test('agent tabs unavailable detection prefers the typed error sentinel', async () => {
@@ -86,6 +118,53 @@ test('claimed tab indicator ids include all agent-controlled tabs', () => {
   store.set(20, { ownership: 'borrowed' })
 
   assert.deepEqual([...store.ownedTabIds()], [10])
+  assert.deepEqual([...store.claimedTabIds()], [10, 20])
+})
+
+test('workspace closure prunes native-absent agent claims in one publication', () => {
+  const store = new AgentTabsOwnershipStore()
+  store.set(10, { ownership: 'owned' })
+  store.set(20, { ownership: 'borrowed' })
+  store.set(30, { ownership: 'owned' })
+  let publications = 0
+  const unsubscribe = store.subscribe(() => { publications += 1 })
+  store.prune(new Set([30]))
+  assert.deepEqual([...store.claimedTabIds()], [30])
+  assert.equal(publications, 1)
+  store.prune(new Set([30]))
+  assert.equal(publications, 1)
+  unsubscribe()
+})
+
+test('owner-scoped stale state cannot clear another active agent owner', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' }, 'owner-a')
+  store.set(10, { ownership: 'borrowed' }, 'owner-b')
+  store.setOwnerControlState('owner-a', 'stale')
+
+  assert.deepEqual([...store.claimedTabIds()], [10])
+  assert.deepEqual([...store.ownedTabIds()], [10])
+  assert.equal(store.get(10, 'owner-a')?.controlState, 'stale')
+  assert.equal(store.get(10, 'owner-b')?.controlState, 'active')
+
+  store.setOwnerControlState('owner-b', 'stale')
+  assert.deepEqual([...store.claimedTabIds()], [])
+  assert.deepEqual([...store.ownedTabIds()], [10])
+})
+
+test('owner release and popup inheritance preserve unrelated ownership records', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' }, 'owner-a')
+  store.set(10, { ownership: 'borrowed' }, 'owner-b')
+  store.copyOwners(10, 20)
+  store.deleteOwner('owner-a')
+
+  assert.equal(store.get(10, 'owner-a'), undefined)
+  assert.equal(store.get(20, 'owner-a'), undefined)
+  assert.equal(store.get(10, 'owner-b')?.ownership, 'borrowed')
+  assert.equal(store.get(20, 'owner-b')?.ownership, 'borrowed')
   assert.deepEqual([...store.claimedTabIds()], [10, 20])
 })
 
@@ -124,6 +203,12 @@ test('agent tabs controller routes through the browser harness turn registry', a
   assert.doesNotMatch(controller, /browserTabRegistry/)
   assert.doesNotMatch(controller, /rememberAgentSelectedTargetWebContents/)
   assert.match(controller, /sendTo\(webContents: WebContents/)
+  assert.match(controller, /rendererHostsByOwner/)
+  assert.match(controller, /controlStateByOwner/)
+  assert.match(controller, /pendingMutationsByOwner/)
+  assert.match(controller, /state === 'revoked'/)
+  assert.match(controller, /sendTo\(webContents, \{ kind: 'setControlState', state, ownerId \}\)/)
+  assert.match(controller, /sendTo\(webContents, \{ kind: 'releaseOwner', ownerId \}\)/)
   assert.match(controller, /openOwnedTab/)
   assert.match(factory, /\.getBrowserTab\?\.\(browserTabId\)/)
   assert.match(factory, /resolveOwnedPageWebContents/)
@@ -143,7 +228,12 @@ test('browser_claim_tab may start from a chat context while claiming a browser t
 
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
   assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
+  // The renderer can commit the chat page itself when a renderer handle collides
+  // with the chat tab's native id; the claim path must refuse it before binding.
+  assert.match(claimTab, /isChatSurfaceUrl\(live\.tab\.url\)/)
+  assert.match(claimTab, /cannot claim the chat page target/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
+  assert.match(claimTab, /statePart\('browser_claim_tab observation', observe\(webContents, context\)\)/)
   // Claiming never asserts on the STARTING context (the chat page is a legal
   // starting point); the chat-surface guard applies to the claim TARGET, both
   // before renderer ownership is committed and after WebContents resolution.
@@ -300,7 +390,6 @@ test('renderer claim materializes a cold background tab without focusing it', as
     fakeBrowserTab({
       tabId: 11,
       webContentsId: 11,
-      rendererWebContentsId: null,
       browserTabId: 11,
       title: 'Linear',
       url: 'https://linear.app/',
@@ -310,6 +399,7 @@ test('renderer claim materializes a cold background tab without focusing it', as
     }),
   ]
   const materializedIds: number[] = []
+  const frozenStates: boolean[] = []
   const focusedIds: number[] = []
   const runtime = {
     browser: { tabs },
@@ -329,6 +419,11 @@ test('renderer claim materializes a cold background tab without focusing it', as
         browserTabId: 44,
         browserWindowId: 9,
         getBrowserIdentity: () => ({ browserTabId: 11, browserWindowId: 1 }),
+        frozen: true,
+        setFrozen: (frozen: boolean) => {
+          frozenStates.push(frozen)
+          return true
+        },
         loading: false,
         canGoBack: false,
         canGoForward: false,
@@ -351,11 +446,12 @@ test('renderer claim materializes a cold background tab without focusing it', as
   } as never)
 
   assert.equal(committed.ok, true)
-  assert.equal(committed.ok ? committed.tab?.identity.rendererWebContentsId : null, 44)
+  assert.equal(committed.ok ? committed.tab?.identity.tabId : null, '11')
   assert.equal(committed.ok ? committed.tab?.identity.browserTabId : null, '11')
   assert.equal(committed.ok ? committed.tab?.identity.browserWindowId : null, '1')
   assert.equal(committed.ok ? committed.tab?.active : null, false)
   assert.deepEqual(materializedIds, [11])
+  assert.deepEqual(frozenStates, [false])
   assert.deepEqual(focusedIds, [])
 })
 
@@ -578,6 +674,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
       browserTabId: 3,
       title: 'Example Domain',
       url: 'https://example.com/',
+      favicons: ['https://example.com/favicon.ico'],
       active: false,
     }),
   ]
@@ -604,6 +701,8 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
   assert.equal(listed.ok, true)
   const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
   assert.deepEqual(urls, ['radius://chat/', 'https://example.com/'])
+  const example = listed.ok ? listed.tabs?.find((tab) => tab.url === 'https://example.com/') : undefined
+  assert.equal(example?.favicon, 'https://example.com/favicon.ico')
 })
 
 type FakeRuntimeCall = { kind: string; tabId?: number; groupId?: string | null; options?: unknown }

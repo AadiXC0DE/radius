@@ -12,6 +12,15 @@
  */
 import * as React from 'react'
 
+import {
+  beginDiffVirtualListWork,
+  recordDiffMeasurements,
+  recordDiffScrollEvent,
+  recordDiffVirtualListAnchor,
+  recordDiffVirtualListCommit,
+  recordDiffVirtualListLayout,
+} from '../lib/project-git-diff-scroll-profile'
+
 export type VirtualListRow = {
   key: string
   /** Height estimate used until the rendered row is measured. */
@@ -50,6 +59,19 @@ type VirtualListProps = {
 }
 
 const DEFAULT_OVERSCAN_PX = 600
+
+export type VirtualListVisibleRange = {
+  startIndex: number
+  endIndex: number
+}
+
+export type VirtualListLayout = {
+  offsets: number[]
+  rowKeys: string[]
+  rowIndexByKey: Map<string, number>
+  estimatesByKey: Map<string, number>
+  totalHeight: number
+}
 
 /** Prefix-sum offsets; result[i] is the top of row i, result[n] the total. */
 export function computeRowOffsets(heights: number[]): number[] {
@@ -139,7 +161,76 @@ export function findVisibleRange(
   return { startIndex, endIndex: Math.min(endIndex, rowCount - 1) }
 }
 
-export const VirtualList = React.forwardRef(function VirtualList(
+/**
+ * Build the immutable list-wide layout snapshot. This is intentionally kept
+ * separate from viewport state: callers cache it until rows or measurements
+ * change, while scroll events only binary-search its offsets.
+ */
+export function createVirtualListLayout(
+  rows: VirtualListRow[],
+  measuredHeights: ReadonlyMap<string, number>,
+): VirtualListLayout {
+  const offsets = new Array<number>(rows.length + 1)
+  const rowKeys = new Array<string>(rows.length)
+  const rowIndexByKey = new Map<string, number>()
+  const estimatesByKey = new Map<string, number>()
+  offsets[0] = 0
+
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]
+    const key = row.key
+    rowKeys[index] = key
+    rowIndexByKey.set(key, index)
+    estimatesByKey.set(key, row.estimatedHeight)
+    offsets[index + 1] = offsets[index]
+      + (measuredHeights.get(key) ?? row.estimatedHeight)
+  }
+
+  return {
+    offsets,
+    rowKeys,
+    rowIndexByKey,
+    estimatesByKey,
+    totalHeight: offsets[rows.length] ?? 0,
+  }
+}
+
+export function areVisibleRangesEqual(
+  left: VirtualListVisibleRange,
+  right: VirtualListVisibleRange,
+): boolean {
+  return left.startIndex === right.startIndex && left.endIndex === right.endIndex
+}
+
+export function shouldRecordMeasuredHeight(
+  knownHeight: number | undefined,
+  estimatedHeight: number | undefined,
+  measuredHeight: number,
+): boolean {
+  const expectedHeight = knownHeight ?? estimatedHeight
+  return expectedHeight === undefined || Math.abs(expectedHeight - measuredHeight) > 0.5
+}
+
+/**
+ * Preserve the row at the top of the viewport across a genuine layout
+ * change. Scroll-only updates never call this function.
+ */
+export function resolveAnchoredScrollTop(
+  previousLayout: Pick<VirtualListLayout, 'offsets' | 'rowKeys'>,
+  nextLayout: Pick<VirtualListLayout, 'offsets' | 'rowIndexByKey'>,
+  previousScrollTop: number,
+): number | null {
+  if (previousLayout.rowKeys.length === 0 || nextLayout.offsets.length <= 1) return null
+  const anchorIndex = findRowIndexAt(previousLayout.offsets, previousScrollTop)
+  const anchorKey = previousLayout.rowKeys[anchorIndex]
+  const nextIndex = nextLayout.rowIndexByKey.get(anchorKey)
+  if (nextIndex === undefined) return null
+  const offsetWithinAnchor = previousScrollTop - previousLayout.offsets[anchorIndex]
+  const nextHeight = nextLayout.offsets[nextIndex + 1] - nextLayout.offsets[nextIndex]
+  return nextLayout.offsets[nextIndex] + Math.min(offsetWithinAnchor, nextHeight)
+}
+
+const VirtualListImpl = React.forwardRef<VirtualListHandle, VirtualListProps>(function VirtualList(
   {
     rows,
     renderRow,
@@ -150,65 +241,103 @@ export const VirtualList = React.forwardRef(function VirtualList(
     onVisibleRangeChange,
     onRowMeasured,
   }: VirtualListProps,
-  handleRef: React.ForwardedRef<VirtualListHandle>,
+  handleRef,
 ) {
+  const commitStartedAt = beginDiffVirtualListWork()
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const measuredHeightsRef = React.useRef(new Map<string, number>())
   const scrollTopRef = React.useRef(0)
-  const [scrollTop, setScrollTop] = React.useState(0)
-  const [viewportHeight, setViewportHeight] = React.useState(0)
   const viewportHeightRef = React.useRef(0)
-  const [, setMeasurementVersion] = React.useState(0)
+  const overscanPxRef = React.useRef(overscanPx)
+  overscanPxRef.current = overscanPx
+  const [measurementVersion, setMeasurementVersion] = React.useState(0)
 
-  // Content transitions invalidate measurements during render, before heights
-  // derive: the rows below an expanding row move down in this same render
-  // instead of after an effect-driven second commit.
-  const previousMeasurementsRef = React.useRef<Map<string, VirtualListMeasurementSnapshot> | null>(null)
-  previousMeasurementsRef.current ??= new Map<string, VirtualListMeasurementSnapshot>()
-  dropStaleMeasurements(rows, previousMeasurementsRef.current, measuredHeightsRef.current)
+  const previousMeasurementsRef = React.useRef(new Map<string, VirtualListMeasurementSnapshot>())
+  // Content transitions invalidate measurements before the next immutable
+  // layout is built. The O(N) work below runs only when rows or measurements
+  // change, never from scroll position updates.
+  const layout = React.useMemo(() => {
+    void measurementVersion // ResizeObserver invalidation for the mutable height cache.
+    const layoutStartedAt = beginDiffVirtualListWork()
+    dropStaleMeasurements(rows, previousMeasurementsRef.current, measuredHeightsRef.current)
+    const nextLayout = createVirtualListLayout(rows, measuredHeightsRef.current)
+    const range = findVisibleRange(
+      nextLayout.offsets,
+      scrollTopRef.current,
+      viewportHeightRef.current,
+      overscanPxRef.current,
+    )
+    recordDiffVirtualListLayout({
+      startedAt: layoutStartedAt,
+      rowCount: rows.length,
+      startIndex: range.startIndex,
+      endIndex: range.endIndex,
+      scrollTop: scrollTopRef.current,
+    })
+    return nextLayout
+  }, [measurementVersion, rows])
+  const layoutRef = React.useRef(layout)
+  layoutRef.current = layout
 
-  const heights = rows.map((row) =>
-    measuredHeightsRef.current.get(row.key) ?? row.estimatedHeight,
+  const [visibleRange, setVisibleRange] = React.useState<VirtualListVisibleRange>(() =>
+    findVisibleRange(layout.offsets, 0, 0, overscanPx),
   )
-  const offsets = computeRowOffsets(heights)
-  const totalHeight = offsets[rows.length] ?? 0
-  const { startIndex, endIndex } = findVisibleRange(offsets, scrollTop, viewportHeight, overscanPx)
+  const visibleRangeRef = React.useRef(visibleRange)
+  visibleRangeRef.current = visibleRange
 
-  // Anchor preservation: whenever layout inputs change, keep the row at the
-  // top of the viewport at the same on-screen position by exact arithmetic.
+  const publishVisibleRange = React.useCallback((nextScrollTop: number, nextViewportHeight: number) => {
+    const nextRange = findVisibleRange(
+      layoutRef.current.offsets,
+      nextScrollTop,
+      nextViewportHeight,
+      overscanPxRef.current,
+    )
+    if (areVisibleRangesEqual(visibleRangeRef.current, nextRange)) return false
+    visibleRangeRef.current = nextRange
+    setVisibleRange(nextRange)
+    return true
+  }, [])
+
+  React.useLayoutEffect(() => {
+    recordDiffVirtualListCommit(commitStartedAt)
+  })
+
+  // Anchor preservation is keyed to the immutable layout identity. Visible
+  // range commits during scrolling reuse the same layout and cannot enter
+  // this effect or write scrollTop.
   const previousLayoutRef = React.useRef<{
-    offsets: number[]
-    rowKeys: string[]
+    layout: VirtualListLayout
     scrollTop: number
   } | null>(null)
-  const rowKeys = rows.map((row) => row.key)
   React.useLayoutEffect(() => {
+    const anchorStartedAt = beginDiffVirtualListWork()
     const container = containerRef.current
     const previous = previousLayoutRef.current
-    if (container && previous && previous.rowKeys.length > 0 && rows.length > 0) {
-      const anchorIndex = findRowIndexAt(previous.offsets, previous.scrollTop)
-      const anchorKey = previous.rowKeys[anchorIndex]
-      const offsetWithinAnchor = previous.scrollTop - previous.offsets[anchorIndex]
-      const nextIndex = rowKeys.indexOf(anchorKey)
-      if (nextIndex >= 0) {
-        const nextHeight = offsets[nextIndex + 1] - offsets[nextIndex]
-        const target = offsets[nextIndex] + Math.min(offsetWithinAnchor, nextHeight)
-        if (Math.abs(target - container.scrollTop) > 0.5) {
-          container.scrollTop = target
-          scrollTopRef.current = container.scrollTop
-          setScrollTop(container.scrollTop)
-        }
+    let adjustedScrollTop = false
+    if (container && previous) {
+      const target = resolveAnchoredScrollTop(previous.layout, layout, previous.scrollTop)
+      if (target !== null && Math.abs(target - container.scrollTop) > 0.5) {
+        container.scrollTop = target
+        scrollTopRef.current = container.scrollTop
+        adjustedScrollTop = true
       }
     }
     previousLayoutRef.current = {
-      offsets,
-      rowKeys,
+      layout,
       scrollTop: container?.scrollTop ?? 0,
     }
-  }, [offsets, rowKeys, rows.length])
+    if (container) {
+      publishVisibleRange(container.scrollTop, container.clientHeight)
+    }
+    recordDiffVirtualListAnchor({
+      startedAt: anchorStartedAt,
+      rowCount: rows.length,
+      adjustedScrollTop,
+    })
+  }, [layout, publishVisibleRange, rows.length])
 
-  const estimatesByKeyRef = React.useRef(new Map<string, number>())
-  estimatesByKeyRef.current = new Map(rows.map((row) => [row.key, row.estimatedHeight]))
+  const estimatesByKeyRef = React.useRef(layout.estimatesByKey)
+  estimatesByKeyRef.current = layout.estimatesByKey
   const onRowMeasuredRef = React.useRef(onRowMeasured)
   onRowMeasuredRef.current = onRowMeasured
 
@@ -218,6 +347,11 @@ export const VirtualList = React.forwardRef(function VirtualList(
     if (typeof ResizeObserver === 'undefined') return null
     rowObserverRef.current = new ResizeObserver((entries) => {
       let changed = false
+      const changedMeasurements: Array<{
+        key: string
+        expectedHeight: number
+        measuredHeight: number
+      }> = []
       for (const entry of entries) {
         const element = entry.target
         if (!(element instanceof HTMLElement)) continue
@@ -227,17 +361,25 @@ export const VirtualList = React.forwardRef(function VirtualList(
           ?? element.getBoundingClientRect().height
         if (measuredHeight <= 0) continue
         const known = measuredHeightsRef.current.get(key)
-        if (known !== undefined && Math.abs(known - measuredHeight) <= 0.5) continue
+        const estimated = estimatesByKeyRef.current.get(key)
+        if (!shouldRecordMeasuredHeight(known, estimated, measuredHeight)) continue
+        const expected = known ?? estimated
+        if (expected !== undefined) {
+          changedMeasurements.push({ key, expectedHeight: expected, measuredHeight })
+        }
         measuredHeightsRef.current.set(key, measuredHeight)
         onRowMeasuredRef.current?.({
           key,
           measuredHeight,
-          estimatedHeight: estimatesByKeyRef.current.get(key) ?? null,
+          estimatedHeight: estimated ?? null,
           element,
         })
         changed = true
       }
-      if (changed) setMeasurementVersion((version) => version + 1)
+      if (changed) {
+        recordDiffMeasurements(changedMeasurements)
+        setMeasurementVersion((version) => version + 1)
+      }
     })
     return rowObserverRef.current
   }, [])
@@ -257,7 +399,7 @@ export const VirtualList = React.forwardRef(function VirtualList(
     if (!container) return undefined
     const updateViewportHeight = () => {
       viewportHeightRef.current = container.clientHeight
-      setViewportHeight(container.clientHeight)
+      publishVisibleRange(container.scrollTop, container.clientHeight)
     }
     updateViewportHeight()
     if (typeof ResizeObserver === 'undefined') return undefined
@@ -266,33 +408,38 @@ export const VirtualList = React.forwardRef(function VirtualList(
     })
     viewportObserver.observe(container)
     return () => viewportObserver.disconnect()
-  }, [])
+  }, [publishVisibleRange])
+
+  React.useLayoutEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    publishVisibleRange(container.scrollTop, container.clientHeight)
+  }, [overscanPx, publishVisibleRange])
 
   const handleScroll = React.useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const nextScrollTop = event.currentTarget.scrollTop
+    recordDiffScrollEvent(nextScrollTop, rows.length)
     scrollTopRef.current = nextScrollTop
-    setScrollTop(nextScrollTop)
     if (previousLayoutRef.current) {
       previousLayoutRef.current.scrollTop = nextScrollTop
     }
-  }, [])
+    publishVisibleRange(nextScrollTop, viewportHeightRef.current)
+  }, [publishVisibleRange, rows.length])
 
   const applyScrollTop = React.useCallback((value: number) => {
     const container = containerRef.current
     if (!container) return
     container.scrollTop = value
     scrollTopRef.current = container.scrollTop
-    setScrollTop(container.scrollTop)
     if (previousLayoutRef.current) {
       previousLayoutRef.current.scrollTop = container.scrollTop
     }
-  }, [])
+    publishVisibleRange(container.scrollTop, viewportHeightRef.current)
+  }, [publishVisibleRange])
 
-  const offsetsRef = React.useRef(offsets)
-  offsetsRef.current = offsets
   React.useImperativeHandle(handleRef, () => ({
     scrollToIndex: (index: number, options: { align?: 'start' | 'center' } = {}) => {
-      const currentOffsets = offsetsRef.current
+      const currentOffsets = layoutRef.current.offsets
       const clamped = Math.max(0, Math.min(index, currentOffsets.length - 2))
       const rowTop = currentOffsets[clamped] ?? 0
       const rowBottom = currentOffsets[clamped + 1] ?? rowTop
@@ -305,19 +452,23 @@ export const VirtualList = React.forwardRef(function VirtualList(
   }), [applyScrollTop])
 
   React.useEffect(() => {
-    if (!onVisibleRangeChange || endIndex < startIndex) return
-    onVisibleRangeChange(startIndex, endIndex)
-  }, [onVisibleRangeChange, startIndex, endIndex])
+    if (!onVisibleRangeChange || visibleRange.endIndex < visibleRange.startIndex) return
+    onVisibleRangeChange(visibleRange.startIndex, visibleRange.endIndex)
+  }, [onVisibleRangeChange, visibleRange.endIndex, visibleRange.startIndex])
 
   const visibleRows: React.ReactNode[] = []
-  for (let index = startIndex; index <= endIndex && index < rows.length; index += 1) {
+  for (
+    let index = visibleRange.startIndex;
+    index <= visibleRange.endIndex && index < rows.length;
+    index += 1
+  ) {
     const row = rows[index]
     visibleRows.push(
       <div
         key={row.key}
         ref={observeRow}
         data-virtual-row-key={row.key}
-        style={{ position: 'absolute', top: offsets[index], left: 0, right: 0 }}
+        style={{ position: 'absolute', top: layout.offsets[index], left: 0, right: 0 }}
       >
         {renderRow(row, index)}
       </div>,
@@ -332,10 +483,12 @@ export const VirtualList = React.forwardRef(function VirtualList(
       onScroll={handleScroll}
       data-project-git-virtual-list=""
     >
-      <div style={{ position: 'relative', height: totalHeight, minWidth: 0 }}>
+      <div style={{ position: 'relative', height: layout.totalHeight, minWidth: 0 }}>
         {visibleRows}
       </div>
       {footer}
     </div>
   )
 })
+
+export const VirtualList = React.memo(VirtualListImpl)

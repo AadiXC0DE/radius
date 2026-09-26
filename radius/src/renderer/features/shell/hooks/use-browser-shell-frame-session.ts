@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { requestBrowserFocus } from '@renderer/features/navigation/lib/browser-focus-intent'
 
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
@@ -140,8 +141,8 @@ export function useBrowserShellFrameSession({
   }, [chatPanelOpen, clearChatButtonOpening])
 
   const focusCell = React.useCallback(
-    (cellId: string) => {
-      void focusSplitCell(cellId)
+    (cellId: string, options?: Parameters<typeof focusSplitCell>[1]) => {
+      void focusSplitCell(cellId, options)
     },
     [focusSplitCell],
   )
@@ -213,6 +214,7 @@ export function useBrowserShellFrameSession({
         return
       }
       startChatButtonOpening()
+      requestBrowserFocus(null, 'sidechat')
       void openChatPanelForActiveTab()
         .then((tabId) => {
           if (tabId === null) clearChatButtonOpening()

@@ -102,17 +102,17 @@ test('focus composer shortcut reaches the chat page from any focus state', async
     /runtime\.focusActiveTabSurface\('chat-composer'\)/,
   )
   assert.doesNotMatch(focusComposerHandler[1] ?? '', /focusContentViewGuest|setTimeout/)
+  assert.match(focusComposerHandler[1] ?? '', /runtime\.getWebContentsById\(runtime\.getActiveTabId\(\)\)/)
 
-  // The chat surface must allowlist the focus message or the host fan-out
-  // is silently dropped by the capabilities gate.
   assert.ok(
-    capabilities.channelGroups.chatHost.includes('newtab:focus-input'),
-    'newtab:focus-input must stay in the chatHost channel group',
+    capabilities.channelGroups.chatHost.includes('newtab:focus-intent'),
+    'newtab:focus-intent must stay in the chatHost channel group',
   )
 
   // Page: handles the focus message and derives the composer hint from the
   // catalog so the displayed shortcut can never drift from the binding.
-  assert.match(chatPageSource, /'newtab:focus-input': \(\) => \{/)
+  assert.match(chatPageSource, /connectPageFocus\(\)/)
+  assert.match(chatPageSource, /const focusComposerFromShortcut = React\.useCallback\([\s\S]*?pageFocus\.requestComposerFocus\(\)/)
   assert.match(chatPageSource, /formatShortcutById\('chat\.focus-composer'\)/)
   assert.doesNotMatch(chatPageSource, /'⌘E to focus'/)
 })

@@ -290,6 +290,11 @@ export class NativeBrowserShellContextMenuService {
       void actions.addTabToGroupRight(group.id).then((tabId) => {
         if (tabId !== null) void actions.setActiveTab(tabId)
       })
+    } else if (result.action === 'copy-group-links') {
+      const memberIds = new Set(group.tabIds)
+      const links = actions.tabs.filter((tab) => memberIds.has(tab.tabId))
+        .map((tab) => tab.url?.trim()).filter(Boolean)
+      if (links.length) await this.host.writeClipboard(links.join('\n'))
     } else if (result.action === 'create-worktree') {
       await this.projects.createWorktreeFromGroup(group.id)
     } else if (result.action === 'delete-worktree') {
