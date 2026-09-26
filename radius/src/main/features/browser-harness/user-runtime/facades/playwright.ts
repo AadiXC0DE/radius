@@ -126,16 +126,19 @@ function parseMouseButtonOption(input: unknown): MouseButtonName {
 
 function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<string, unknown> {
   const { wc } = options
-  // Playwright's mouse is stateful: down/up act at the last moved-to point.
-  const pointer = { x: 0, y: 0 }
+  // Playwright's mouse is stateful: down/up act at the last moved-to point,
+  // and a move between down and up is a drag, so the held button travels with
+  // it (a `mouseMoved` with button 'none' would drop a slider or selection).
+  const pointer: { x: number; y: number; pressed: MouseButtonName | null } = { x: 0, y: 0, pressed: null }
   const pressOrRelease = async (type: 'mousePressed' | 'mouseReleased', input: unknown) => {
-    const button = parseMouseButtonOption(input)
+    const button = type === 'mousePressed' ? parseMouseButtonOption(input) : (pointer.pressed ?? parseMouseButtonOption(input))
     const label = type === 'mousePressed' ? 'tab.playwright.mouse.down' : 'tab.playwright.mouse.up'
     await withInputTimeout(
       getBrowserPageSession(wc).dispatchMouseButton({ type, x: pointer.x, y: pointer.y, button, clickCount: 1 }),
       BROWSER_RUN_INPUT_TIMEOUT_MS,
       label,
     )
+    pointer.pressed = type === 'mousePressed' ? button : null
     await options.recordAction?.({
       action: type === 'mousePressed' ? 'MOUSE_DOWN' : 'MOUSE_UP',
       source: label,
@@ -172,7 +175,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
       pointer.y = parsed.y
       await withInputTimeout((async () => {
         await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
-        await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y })
+        await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y }, undefined, pointer.pressed ?? undefined)
       })(), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.move')
       await options.recordAction?.({
         action: 'MOVE',

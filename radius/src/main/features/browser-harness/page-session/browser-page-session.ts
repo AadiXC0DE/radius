@@ -325,8 +325,12 @@ export class BrowserPageSession {
     return dispatchDoubleClick(this.sendJsonForInput, input)
   }
 
-  dispatchMouseMove(point: BrowserPagePoint, modifiers?: BrowserPageInputModifiers): Promise<void> {
-    return dispatchMouseMove(this.sendJsonForInput, point, modifiers)
+  dispatchMouseMove(
+    point: BrowserPagePoint,
+    modifiers?: BrowserPageInputModifiers,
+    pressedButton?: BrowserPageMouseButton,
+  ): Promise<void> {
+    return dispatchMouseMove(this.sendJsonForInput, point, modifiers, pressedButton)
   }
 
   dispatchMouseButton(input: MouseButtonEventInput): Promise<void> {

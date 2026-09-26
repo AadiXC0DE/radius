@@ -95,6 +95,18 @@ test('falls back to a unique fork-identity candidate', async () => {
   assert.equal(byIdentity.id, 7)
 })
 
+test('a tracked candidate without an exposed identity is never bound by URL alone', async () => {
+  // Same-site URL, right number, but no fork identity: the lenient URL rule
+  // applies only to the fork's own browser-tab lookup result.
+  const lookalike = new FakeWebContents(42, 'https://linear.app/acme/issues')
+  const resolved = resolveOwnedPageWebContents(
+    snapshot(),
+    providers({ candidates: () => [lookalike] }),
+    { attempts: 2, delayMs: 0 },
+  )
+  await assert.rejects(resolved, /no matching WebContents appeared/)
+})
+
 test('a candidate is never resolved by a bare WebContents id', async () => {
   // A tab has one id, so a WebContents whose id merely equals the renderer
   // tab handle but carries no matching browser tab identity is not the tab.

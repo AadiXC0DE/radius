@@ -58,7 +58,7 @@ function isNameLike(value: unknown): value is string | RegExp {
 }
 
 export const WIDGET_TARGET_FORMS =
-  'a locator, a CSS selector string, a RegExp or name for the control\'s accessible name, or { role, name } / { label } / { placeholder } / { text } / { selector }'
+  'a locator, a string (tried as a CSS selector, then as the control\'s accessible name when no element matches), a RegExp for the accessible name, or { role, name } / { label } / { placeholder } / { text } / { selector }'
 
 function normalize(value: unknown): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -133,7 +133,18 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
   const resolve = async (target: unknown, label: string): Promise<LocatorLike> => {
     if (target && typeof (target as { then?: unknown }).then === 'function') target = await target
     if (looksLikeLocator(target)) return target
-    if (typeof target === 'string' && target.trim()) return roots.locator(target)
+    if (typeof target === 'string' && target.trim()) {
+      // A string is a CSS selector first ("#from", "[name=depart]"). When it
+      // matches nothing, or is not a selector at all ("Start date"), it is the
+      // control's accessible name — the form the target description advertises.
+      const text = target.trim()
+      const css = roots.locator(text)
+      const cssCount = Number(await css.count().catch(() => -1))
+      if (cssCount > 0) return css
+      const named = await byName(text)
+      if (Number(await named.count().catch(() => 0)) > 0) return named
+      return cssCount >= 0 ? css : named
+    }
     if (isRegExpLike(target)) return byName(target)
     if (target && typeof target === 'object') {
       const descriptor = target as Record<string, unknown>

@@ -124,14 +124,23 @@ export async function dispatchMouseMove(
   sendJson: SendJson,
   point: BrowserPagePoint,
   modifiers?: BrowserPageInputModifiers,
+  /** A button held down across this move (a drag driven by mouse.down/move/up). */
+  pressedButton?: BrowserPageMouseButton,
 ): Promise<void> {
   await sendJson('Input.dispatchMouseEvent', {
     type: 'mouseMoved',
     x: point.x,
     y: point.y,
-    button: 'none',
+    button: pressedButton ? mouseButtonForCdp(pressedButton) : 'none',
+    ...(pressedButton ? { buttons: mouseButtonsMask(pressedButton) } : {}),
     modifiers: modifierMask(modifiers),
   })
+}
+
+/** CDP `buttons` bitmask for a held button (1 left, 2 right, 4 middle). */
+function mouseButtonsMask(button: BrowserPageMouseButton): number {
+  const name = mouseButtonForCdp(button)
+  return name === 'right' ? 2 : name === 'middle' ? 4 : 1
 }
 
 export async function dispatchDrag(sendJson: SendJson, input: BrowserPageDragInput): Promise<void> {

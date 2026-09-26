@@ -76,6 +76,12 @@ import {
   warnHarnessRuntime,
 } from '@main/lib/agent-runtime/harness-debug-log.ts'
 
+// Codex app-server stderr carries the provider SSE stream at trace level as
+// "SSE event: {json}". Only its type/size are logged unless raw logging is
+// requested for a debugging session (INSPECTOR_CODEX_SSE_RAW_LOG=1).
+const CODEX_SSE_EVENT_MARKER = 'SSE event: '
+const CODEX_SSE_RAW_LOG = process.env.INSPECTOR_CODEX_SSE_RAW_LOG === '1'
+
 export interface CodexBridgeChatSink {
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
   updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
@@ -909,9 +915,21 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       // Tracing span lifecycle lines (enter/exit/new/close) are ~90% of the
       // volume and carry nothing; keep the messages.
       if (!isCodexTracingSpanNoise(line)) {
-        // SSE event JSON carries the model's raw output items; keep more of it.
-        const limit = line.includes('SSE event: ') ? 6000 : 600
-        logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, limit) })
+        // SSE event JSON carries the model's raw output items. The process log
+        // is persisted and copied into eval artifacts, and the redactor does
+        // not cover arbitrary model text, so by default keep only the event
+        // type and size; the raw payload is an explicit debugging opt-in.
+        const sseAt = line.indexOf(CODEX_SSE_EVENT_MARKER)
+        if (sseAt >= 0 && !CODEX_SSE_RAW_LOG) {
+          const payload = line.slice(sseAt + CODEX_SSE_EVENT_MARKER.length)
+          const eventType = /"type"\s*:\s*"([^"]+)"/u.exec(payload)?.[1] ?? 'unknown'
+          logFirstTurnTiming('codex-app-server', 'stderr', {
+            requestId,
+            line: `${line.slice(0, sseAt)}${CODEX_SSE_EVENT_MARKER}${eventType} (${payload.length} bytes)`,
+          })
+        } else {
+          logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, sseAt >= 0 ? 6000 : 600) })
+        }
       }
     })
     client.on('notification', (message) => {

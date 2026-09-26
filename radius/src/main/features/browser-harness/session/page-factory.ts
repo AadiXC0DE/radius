@@ -24,7 +24,12 @@ import type { BrowserHarnessRendererTabIdentity } from './renderer-tab-identity.
  */
 
 export type OwnedPageResolveProviders = {
-  /** Fork-native lookup: BrowserWindow.getBrowserTab(browserTabId).webContents. */
+  /**
+   * Fork-native lookup: BrowserWindow.getBrowserTab(browserTabId).webContents.
+   * Must resolve the id through the fork's browser-tab model (never through
+   * `webContents.fromId`, which indexes a different namespace): its result is
+   * trusted as that tab even when the WebContents exposes no identity.
+   */
   browserTabTarget(browserTabId: number): WebContents | null
   /** Direct Electron lookup for a renderer-reported WebContents id. */
   /** All live tracked WebContents (session/web-contents-tracker). */
@@ -155,6 +160,10 @@ function corroboratesSnapshot(
     // navigation while the claim was in flight).
     return candidateTabId === browserTabId
   }
+  // No exposed identity: only the fork's own browser-tab lookup result gets
+  // here (resolveOnce), and the tracked-candidate scan requires identity, so
+  // the lenient URL rule (initial empty document, same registrable site)
+  // never promotes a WebContents that merely matched by number.
   return !expectedUrl || urlCorroborates(safeUrl(candidate), expectedUrl)
 }
 
@@ -170,10 +179,12 @@ function resolveOnce(
   if (browserTabId !== null) {
     const native = live(providers.browserTabTarget(browserTabId))
     if (native) {
-      // A corroborated native identity remains authoritative across redirects.
-      // Some restored windows can return a numerically colliding WebContents
-      // with no exposed browser identity, so those results must still agree
-      // with the renderer snapshot URL before they are trusted.
+      // The provider resolved the id through the fork's browser-tab model, so
+      // this IS the tab; an exposed identity confirms it across redirects. A
+      // result without an exposed identity (some restored windows) is still
+      // the fork's own answer for the id — the URL check below is a sanity
+      // guard against a stale snapshot, not the source of identity. Nothing
+      // found by WebContents id alone reaches this branch (see wiring).
       const nativeBrowserTabId = candidateBrowserTabId(native)
       if (nativeBrowserTabId === browserTabId) return native
       if (nativeBrowserTabId === null && corroboratesSnapshot(native, browserTabId, expectedUrl)) return native

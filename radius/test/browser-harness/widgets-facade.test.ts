@@ -97,6 +97,39 @@ test('setCombobox returns the observed option list when nothing commits', async 
   assert.match(String(result.error), /not set until an option is selected|No suggestion options/)
 })
 
+test('a plain string target falls back to the accessible name when it matches no CSS selector', async () => {
+  const field = makeInput('')
+  const cssMiss = { ...makeInput(''), count: async () => { throw new Error("'Start date' is not a valid selector") } }
+  const roots = {
+    locator: () => cssMiss,
+    getByRole: (_role: string, options?: { name?: unknown }) => (options?.name === 'Start date' ? field : { ...makeInput(''), count: async () => 0 }),
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    'Start date', '2026-03-15',
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, '2026-03-15')
+})
+
+test('a string that matches a CSS selector is used as that selector', async () => {
+  const field = makeInput('')
+  const named = makeInput('')
+  const roots = {
+    locator: (selector: string) => (selector === '#depart' ? field : { ...makeInput(''), count: async () => 0 }),
+    getByRole: () => named,
+    getByText: () => named,
+  }
+  const { facade } = facadeWith(roots)
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    '#depart', '2026-03-15',
+  )
+  assert.equal(result.ok, true)
+  assert.equal(field.state.value, '2026-03-15')
+  assert.equal(named.state.value, '')
+})
+
 test('setDate uses a direct fill when the input accepts it', async () => {
   const field = makeInput('')
   const roots = { locator: () => field, getByRole: () => field, getByText: () => field }
@@ -323,7 +356,7 @@ test('widget setters reject unusable targets with a message that lists the accep
   const { roots } = recordingRoots(field)
   const { facade } = facadeWith(roots)
   const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
-  await assert.rejects(() => setDate(42, '2026-03-15'), /expects a locator, a CSS selector string, a RegExp or name .* \{ role, name \}/)
+  await assert.rejects(() => setDate(42, '2026-03-15'), /expects a locator, a string \(tried as a CSS selector.* \{ role, name \}/)
 })
 
 test('setCombobox matches the chosen option with a RegExp created in another realm (browser_run vm)', async () => {

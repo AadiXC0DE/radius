@@ -104,19 +104,25 @@ export function describeBrowserTabLookup(browserTabId: number): Record<string, u
  * Authoritative lookup: browserTabId → main-process WebContents.
  *
  * A browser tab id is globally unique (Chromium's SessionID), so, as in
- * Chrome's own tab lookup, the window is not part of the key. `webContents.fromId`
- * resolves the id directly; the per-window scan remains for a tab whose
- * Electron wrapper has not been created yet.
+ * Chrome's own tab lookup, the window is not part of the key. The fork's
+ * `BrowserWindow.getBrowserTab` is the authority for that id: whatever it
+ * returns IS the tab, whether or not the WebContents exposes its identity.
+ * `webContents.fromId` indexes Electron WebContents ids, a namespace the fork
+ * numbers alongside browser tab ids but does not guarantee to align (the
+ * renderer handle id and the SessionID differ by one on some builds), so its
+ * answer is accepted only when the WebContents itself carries this browser
+ * tab identity. A WebContents that matches by number alone is never a tab.
  */
 function forkBrowserTabTarget(browserTabId: number): WebContents | null {
-  const direct = webContents.fromId(browserTabId)
-  if (direct && !direct.isDestroyed()) return direct
-  if (typeof BrowserWindow?.getAllWindows !== 'function') return null
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (window.isDestroyed()) continue
-    const wc = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId)?.webContents
-    if (wc && !wc.isDestroyed()) return wc
+  if (typeof BrowserWindow?.getAllWindows === 'function') {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      const wc = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId)?.webContents
+      if (wc && !wc.isDestroyed()) return wc
+    }
   }
+  const direct = webContents.fromId(browserTabId)
+  if (direct && !direct.isDestroyed() && browserTabIdentityOf(direct) === browserTabId) return direct
   return null
 }
 
