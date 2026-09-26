@@ -12,6 +12,7 @@ import { AgentPage } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
 import type { AgentBrowserSessionDeps, CreateOwnedPageOptions } from './agent-browser-session.ts'
 import {
+  browserTabIdentityOf,
   rendererTabIdentity,
   resolveOwnedPageWebContents,
   type OwnedPageResolveProviders,
@@ -38,8 +39,65 @@ export function resolveSnapshotWebContents(
   return resolveOwnedPageWebContents(snapshot, resolveProviders, options)
 }
 
+type ForkBrowserTabDetails = {
+  webContents?: WebContents | null
+  webContentsHandleId?: number
+  materialized?: boolean
+  discarded?: boolean
+  loading?: boolean
+  url?: string
+}
+
 type BrowserWindowWithBrowserTabs = BrowserWindow & {
-  getBrowserTab?: (tabId: number) => { webContents?: WebContents | null } | null
+  getBrowserTab?: (tabId: number) => ForkBrowserTabDetails | null
+}
+
+/**
+ * Failure-path diagnostic for a browserTabId the session could not resolve:
+ * what each lookup the seed path relies on actually returned, so a
+ * "still materializing" report can be traced to the fork's tab model state
+ * (tab unknown vs. known-but-no-wrapper vs. wrapper on another id) instead
+ * of inferred from timing.
+ */
+export function describeBrowserTabLookup(browserTabId: number): Record<string, unknown> {
+  const direct = webContents.fromId(browserTabId)
+  let directState: Record<string, unknown> | null = null
+  if (direct) {
+    try {
+      directState = {
+        destroyed: direct.isDestroyed(),
+        identity: direct.isDestroyed() ? null : browserTabIdentityOf(direct),
+        url: direct.isDestroyed() ? null : direct.getURL(),
+      }
+    } catch {
+      directState = { destroyed: true }
+    }
+  }
+  const forkTabs: Array<Record<string, unknown>> = []
+  if (typeof BrowserWindow?.getAllWindows === 'function') {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      let details: ForkBrowserTabDetails | null = null
+      try {
+        details = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId) ?? null
+      } catch (error) {
+        forkTabs.push({ windowId: window.id, error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      if (!details) continue
+      const wc = details.webContents ?? null
+      forkTabs.push({
+        windowId: window.id,
+        webContentsHandleId: details.webContentsHandleId ?? null,
+        materialized: details.materialized ?? null,
+        discarded: details.discarded ?? null,
+        loading: details.loading ?? null,
+        url: details.url ?? null,
+        webContents: wc ? (wc.isDestroyed() ? 'destroyed' : `id:${wc.id}`) : null,
+      })
+    }
+  }
+  return { fromId: directState, forkTabs, trackedCandidates: getAllTrackedWebContents().length }
 }
 
 /**
@@ -152,6 +210,8 @@ function createSessionDeps(): AgentBrowserSessionDeps {
     findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id),
 
     candidates: getAllTrackedWebContents,
+
+    describeLookup: describeBrowserTabLookup,
 
     async describeClaimableTabs(context) {
       const live = await agentTabsController.list(context)

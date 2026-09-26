@@ -28,8 +28,8 @@ export type CreateOwnedPageOptions = {
 // showed a freshly opened native tab materializing its WebContents up to ~3 s
 // after the renderer reports it, and the eval's first-call failures all sat
 // between the old 1.8 s window and browser_claim_tab succeeding a turn later.
-const SEED_RETRY_ATTEMPTS = 30
-const SEED_RETRY_DELAY_MS = 100
+const SEED_RETRY_ATTEMPTS = 12
+const SEED_RETRY_DELAY_MS = 150
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -71,6 +71,8 @@ export type AgentBrowserSessionDeps = {
    * (still registering) can already be found here by its fork identity.
    */
   candidates?(): WebContents[]
+  /** Diagnostic snapshot of every lookup for a browserTabId that did not resolve (logged, never parsed). */
+  describeLookup?(id: number): Record<string, unknown> | null
   /**
    * Optional: one-line description of the tabs the agent could claim right
    * now, appended to the no-target error so the agent can go straight to
@@ -201,19 +203,31 @@ export class AgentBrowserSession {
     this.activePage = null
 
     let seeded = this.seedFromContext(context)
+    let seedRetries = 0
+    let firstMiss: { miss: SeedMiss | null; probe: Record<string, unknown> | null } | null = null
+    const seedStartedAt = Date.now()
     if (!seeded && !allowCreate && contextNamesTab(context)) {
       // A tab the renderer already reports (fresh `radius tab open`, a tab
       // still attaching) lags the fork/WebContents lookups while it
       // materializes. When we would otherwise refuse, give the lookup the same
       // window the owned-page resolver has instead of failing the agent's
       // first call and forcing a browser_claim_tab turn.
+      firstMiss = { miss: this.lastSeedMiss, probe: this.probeLookup(this.lastSeedMiss) }
       for (let attempt = 0; attempt < SEED_RETRY_ATTEMPTS && !seeded; attempt += 1) {
         await sleep(SEED_RETRY_DELAY_MS)
         if (this.disposed) break
+        seedRetries += 1
         seeded = this.seedFromContext(context)
       }
     }
     if (seeded) {
+      if (seedRetries > 0) {
+        console.info('[browser-harness:session] seeded after retry', JSON.stringify({
+          retries: seedRetries,
+          elapsedMs: Date.now() - seedStartedAt,
+          firstMiss,
+        }))
+      }
       this.lostActivePage = null
       return { page: seeded, created: false }
     }
@@ -239,6 +253,10 @@ export class AgentBrowserSession {
         visibleBrowserTabs: (context?.visibleBrowserTabs ?? []).map((tab) => `${tab.tabId}/${tab.browserTabId ?? '-'}`),
         surfaceMode: context?.surfaceMode ?? null,
         seedMiss: miss,
+        seedRetries,
+        elapsedMs: Date.now() - seedStartedAt,
+        firstMiss,
+        finalProbe: this.probeLookup(miss),
       }))
       // The context names a tab: say what is actually wrong with it instead
       // of the full-screen-chat instructions, which do not apply.
@@ -489,6 +507,15 @@ export class AgentBrowserSession {
 
   /** Why the last seedFromContext() returned null, for the failure path's message and log. */
   private lastSeedMiss: SeedMiss | null = null
+
+  private probeLookup(miss: SeedMiss | null): Record<string, unknown> | null {
+    if (!miss || miss.browserTabId === undefined || !this.deps.describeLookup) return null
+    try {
+      return this.deps.describeLookup(miss.browserTabId)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  }
 
   private seedFromContext(context: RadiusAgentHostBrowserHarnessContext | undefined): AgentPage | null {
     this.lastSeedMiss = null

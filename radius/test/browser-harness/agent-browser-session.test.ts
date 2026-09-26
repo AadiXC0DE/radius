@@ -655,12 +655,14 @@ test('seeding never guesses from the renderer handle or the chat host identity',
 
 // --- first-call seeding: a fresh `radius tab open` tab that is still materializing or has redirected ---
 
-test('seeding waits past the old 1.8 s window for a tab that materializes late', async () => {
+test('seeding retries briefly for a tab whose main-process lookups lag the renderer reply', async () => {
   const harness = makeHarness()
   const late = new FakeWebContents(9, 'https://example.com/start')
-  // The browser-tab map learns about the tab 2.2 s after the context named it
-  // (inside the 3 s owned-page budget, beyond the previous 12 × 150 ms).
-  setTimeout(() => { harness.addTracked(late); harness.mapBrowserTab(9, late) }, 2200)
+  // The browser-tab map learns about the tab 1 s after the context named it,
+  // inside the 12 × 150 ms seed window. The window only absorbs lookup
+  // latency: a CLI-opened tab is registered synchronously by the fork
+  // (attach-probe-fresh measured 6–8 ms first calls with zero retries).
+  setTimeout(() => { harness.addTracked(late); harness.mapBrowserTab(9, late) }, 1000)
   const started = Date.now()
   const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
     currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
@@ -668,7 +670,7 @@ test('seeding waits past the old 1.8 s window for a tab that materializes late',
   assert.equal(created, false)
   assert.equal(page.kind, 'borrowed')
   assert.equal(page.wc.id, 9)
-  assert.ok(Date.now() - started >= 2000, 'waited for the late tab instead of failing')
+  assert.ok(Date.now() - started >= 900, 'waited for the late tab instead of failing')
 })
 
 test('seeding finds a tab by fork identity before the browser-tab map registers it', async () => {
@@ -725,6 +727,6 @@ test('first-call failure on a tab that never materializes names the tab instead 
     () => harness.session.ensureActivePageWithInfo(makeHarnessContext({
       currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
     }), { allowCreate: false }),
-    /browserTabId 9, https:\/\/example\.com\/start\) is still materializing in the main process after 3000 ms\. Retry in a moment, or call browser_claim_tab with browserTabId 9/,
+    /browserTabId 9, https:\/\/example\.com\/start\) is still materializing in the main process after 1800 ms\. Retry in a moment, or call browser_claim_tab with browserTabId 9/,
   )
 })
