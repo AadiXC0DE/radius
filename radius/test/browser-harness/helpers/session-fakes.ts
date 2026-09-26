@@ -105,6 +105,7 @@ export function makeHarnessContext(overrides: {
   profileId?: string | null
   browserTabId?: number
   currentBrowserTab?: { tabId: string; title: string; url: string; browserTabId?: string }
+  browserUrl?: string
   turnId?: string
 } = {}): RadiusAgentHostBrowserHarnessContext {
   return {
@@ -117,6 +118,7 @@ export function makeHarnessContext(overrides: {
       persistenceRootPath: '/tmp/profile',
     },
     currentBrowserTab: overrides.currentBrowserTab,
+    ...(overrides.browserUrl !== undefined ? { browserUrl: overrides.browserUrl } : {}),
     openBrowserTabs: overrides.currentBrowserTab ? [overrides.currentBrowserTab] : [],
     controlLease: {
       requestId: 'req-1',

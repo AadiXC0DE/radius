@@ -721,6 +721,38 @@ test('seeding still refuses a tab whose live page is on another site', async () 
   )
 })
 
+test('seeding corroborates against the live browserUrl when the card URL lags a cross-path redirect', async () => {
+  const harness = makeHarness()
+  // Fork identity unavailable (restored WebContents without an exposed id):
+  // the URL guard applies. The card says the start URL, the live tab has
+  // redirected to another site entirely, and `browserUrl` (which follows the
+  // live tab) names where it really is.
+  const moved = new FakeWebContents(9, 'https://shop.partner.example/landing')
+  harness.addTracked(moved)
+  harness.mapBrowserTab(9, moved)
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
+    browserUrl: 'https://shop.partner.example/landing',
+  }), { allowCreate: false })
+  assert.equal(created, false)
+  assert.equal(page.wc.id, 9)
+})
+
+test('first-call failure names the tab even when its id cannot be resolved into a lookup', async () => {
+  const harness = makeHarness()
+  await assert.rejects(
+    () => harness.session.ensureActivePageWithInfo(makeHarnessContext({
+      currentBrowserTab: { tabId: 'tab_9', browserTabId: 'not-a-number', title: 'Example', url: 'https://example.com/start' },
+    }), { allowCreate: false }),
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      assert.match(message, /The current browser tab \(browserTabId not-a-number, https:\/\/example\.com\/start\) is still materializing/)
+      assert.doesNotMatch(message, /full-screen chat|From a full-screen/)
+      return true
+    },
+  )
+})
+
 test('first-call failure on a tab that never materializes names the tab instead of the full-screen-chat instructions', async () => {
   const harness = makeHarness()
   await assert.rejects(

@@ -35,12 +35,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function contextNamesTab(context: RadiusAgentHostBrowserHarnessContext | undefined): boolean {
+/**
+ * Does the context name a real browser tab to seed from — a browser tab id
+ * on a non-chat URL — rather than only the chat page hosting the conversation?
+ * Gates the seed retry window and the tab-specific failure text; a fullscreen
+ * chat whose only "current tab" is itself keeps the CLI-policy guidance.
+ */
+function contextNamesBrowserTab(context: RadiusAgentHostBrowserHarnessContext | undefined): boolean {
   const current = context?.currentBrowserTab
-  return Boolean(
-    (current && (current.browserTabId !== undefined || current.tabId)) ||
-    (context?.visibleBrowserTabs ?? []).length > 0,
-  )
+  const twin = current && current.browserTabId === undefined
+    ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
+    : undefined
+  const browserTabId = current?.browserTabId ?? twin?.browserTabId
+  return browserTabId !== undefined && browserTabId !== null && !isChatSurfaceUrl(current?.url ?? '')
 }
 
 export const NO_TARGET_SELECTED_ERROR =
@@ -206,7 +213,10 @@ export class AgentBrowserSession {
     let seedRetries = 0
     let firstMiss: { miss: SeedMiss | null; probe: Record<string, unknown> | null } | null = null
     const seedStartedAt = Date.now()
-    if (!seeded && !allowCreate && contextNamesTab(context)) {
+    // The context names a browser tab (not merely the chat page hosting the
+    // conversation) when it carries a browser tab id for a non-chat URL.
+    const namesBrowserTab = contextNamesBrowserTab(context)
+    if (!seeded && !allowCreate && namesBrowserTab) {
       // A tab the renderer already reports (fresh `radius tab open`, a tab
       // still attaching) lags the fork/WebContents lookups while it
       // materializes. When we would otherwise refuse, give the lookup the same
@@ -259,12 +269,14 @@ export class AgentBrowserSession {
         finalProbe: this.probeLookup(miss),
       }))
       // The context names a tab: say what is actually wrong with it instead
-      // of the full-screen-chat instructions, which do not apply.
-      if (miss && contextNamesTab(context)) {
-        const named = miss.browserTabId ?? current?.browserTabId ?? '?'
-        const detail = miss.reason === 'url-mismatch'
+      // of the full-screen-chat instructions, which never apply here. With no
+      // recorded miss (the id did not parse, or the lookups threw) the tab is
+      // reported as unresolved rather than absent.
+      if (miss || namesBrowserTab) {
+        const named = miss?.browserTabId ?? current?.browserTabId ?? '?'
+        const detail = miss?.reason === 'url-mismatch'
           ? `The current browser tab (browserTabId ${named}) is on ${miss.liveUrl || 'an unknown URL'} while the chat context describes ${current?.url ?? 'another URL'}, so it was not bound automatically.`
-          : miss.reason === 'chat-surface'
+          : miss?.reason === 'chat-surface'
             ? `The current browser tab (browserTabId ${named}) is the chat page, which cannot be driven.`
             : `The current browser tab (browserTabId ${named}${current?.url ? `, ${current.url}` : ''}) is still materializing in the main process after ${SEED_RETRY_ATTEMPTS * SEED_RETRY_DELAY_MS} ms.`
         throw new Error(`${detail} Retry in a moment, or call browser_claim_tab with browserTabId ${named} to bind it explicitly.${await this.claimableTabsHint(context)}`)
@@ -520,7 +532,11 @@ export class AgentBrowserSession {
   private seedFromContext(context: RadiusAgentHostBrowserHarnessContext | undefined): AgentPage | null {
     this.lastSeedMiss = null
     const current = context?.currentBrowserTab
-    const expectedUrl = current?.url?.trim() ?? ''
+    // The card URL the context carries can lag the tab (redirect, uncommitted
+    // start page); `browserUrl` follows the live tab. Either corroborates.
+    const expectedUrls = [current?.url, context?.browserUrl]
+      .map((url) => url?.trim() ?? '')
+      .filter((url, index, all) => url && all.indexOf(url) === index)
     // Some renderer paths (the displayed-card snapshot) rebuild the current
     // tab with only its renderer handle. The visible-tab list for the same
     // handle still carries the browser tab id, so borrow it.
@@ -579,7 +595,7 @@ export class AgentBrowserSession {
           miss = { reason: 'wrong-tab', browserTabId: id, liveUrl }
           continue
         }
-        if (identity !== id && expectedUrl && !urlCorroborates(liveUrl, expectedUrl)) {
+        if (identity !== id && expectedUrls.length > 0 && !expectedUrls.some((expected) => urlCorroborates(liveUrl, expected))) {
           miss = { reason: 'url-mismatch', browserTabId: id, liveUrl }
           continue
         }
