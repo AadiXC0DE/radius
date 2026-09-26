@@ -87,7 +87,7 @@ export function createBrowserRunQueryFacade(options: BrowserRunQueryFacadeOption
       const parsed = parseBrowserFindElementsInput(input)
       const result = await evaluateFindElementsInWebContents(options.wc, parsed)
       await recordQuery('findElements', parsed.selector)
-      return elementsResult(result as unknown as Record<string, unknown>)
+      return elementsResult(result)
     },
   }
 }
