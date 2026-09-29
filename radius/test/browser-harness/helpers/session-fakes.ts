@@ -69,6 +69,19 @@ export class FakeCdp implements AgentPageCdp {
     return {}
   }
 
+  /** Recorded like the raw CDP call so existing `sent` assertions keep working. */
+  inputScales: number[] = []
+
+  async applyViewportEmulation(params: Record<string, unknown>, inputScale = 1): Promise<void> {
+    this.sent.push({ method: 'Emulation.setDeviceMetricsOverride', params })
+    this.inputScales.push(inputScale)
+  }
+
+  async clearViewportEmulation(): Promise<void> {
+    this.sent.push({ method: 'Emulation.clearDeviceMetricsOverride', params: {} })
+    this.inputScales.push(1)
+  }
+
   async evaluatePageFunction(
     source: string | ((...args: never[]) => unknown),
     args?: unknown[],

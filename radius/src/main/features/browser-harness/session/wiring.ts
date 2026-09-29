@@ -10,6 +10,7 @@ import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 
 import { AgentPage } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
+import { onBrowserHarnessPaneResized } from './pane-resize-events.ts'
 import type { AgentBrowserSessionDeps, CreateOwnedPageOptions } from './agent-browser-session.ts'
 import {
   browserTabIdentityOf,
@@ -205,6 +206,28 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         kind: 'borrowed',
         presentation: 'projected',
         cdp: getBrowserPageSession(wc),
+        onPaneResize: (listener) => {
+          // Two signals. The shell reports the pane's real size whenever its
+          // ContentView box changes (docked chat toggled, divider dragged):
+          // that carries the size, so the page re-plans without re-measuring.
+          const unsubscribePane = onBrowserHarnessPaneResized(wc.id, (pane) => listener(pane))
+          // A window resize also moves the pane; without a size attached the
+          // page re-measures it in its real layout.
+          const window = BrowserWindow.fromWebContents(wc)
+            ?? (lastShellWebContents && !lastShellWebContents.isDestroyed()
+              ? BrowserWindow.fromWebContents(lastShellWebContents)
+              : null)
+          const onWindowResize = () => listener()
+          if (window && !window.isDestroyed()) window.on('resize', onWindowResize)
+          return () => {
+            unsubscribePane()
+            try {
+              window?.removeListener('resize', onWindowResize)
+            } catch {
+              // A destroyed window already dropped its listeners.
+            }
+          }
+        },
       })
       wireVisibilityEmulation(page)
       page.markReady()

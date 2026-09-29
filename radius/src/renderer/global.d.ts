@@ -2480,6 +2480,11 @@ declare global {
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
       }
 
+      /** Shell reports a bound ContentView's on-screen pane size; see pane-contracts. */
+      browserHarnessPane?: {
+        notifyResized: (event: { webContentsId: number; width: number; height: number }) => void
+      }
+
       /** Main announces CDP-injected keyboard input per target WebContents; see synthetic-input-contracts. */
       browserHarnessSyntheticInput?: {
         onEvent: (

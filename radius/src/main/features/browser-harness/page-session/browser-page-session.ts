@@ -21,6 +21,7 @@ import {
   dispatchWheel,
   insertText,
 } from './input-dispatch.ts'
+import { scaleInputParams, type ViewportEmulationParams } from './viewport-emulation.ts'
 import type {
   BrowserPageAxSnapshot,
   BrowserPageClickInput,
@@ -29,12 +30,44 @@ import type {
   BrowserPageInspectOptions,
   BrowserPageKeypressInput,
   BrowserPageLocatorDescriptor,
+  BrowserPageMouseButton,
   BrowserPagePoint,
   BrowserPageScreenshotOptions,
   BrowserPageScreenshotResult,
   BrowserPageScrollInput,
   BrowserPageViewport,
 } from './types.ts'
+
+/** How long check()/uncheck() waits for the control's state to flip after the click. */
+const CHECK_STATE_SETTLE_MS = 500
+const CHECK_STATE_POLL_MS = 50
+/** How long a frame action waits for an out-of-process frame's session to register after attach. */
+const OOPIF_ATTACH_WAIT_MS = 3_000
+/** Frame-scoped misses on a still-loading / not-yet-attached frame are retried within this budget. */
+const FRAME_SETTLE_DEFAULT_MS = 5_000
+const FRAME_SETTLE_POLL_MS = 150
+
+/**
+ * Every device-metrics override this session sends keeps the native view at
+ * its real size. Chromium's browser-side handler otherwise resizes the
+ * RenderWidgetHostView to width×height (WebContentsImpl::SetDeviceEmulationSize),
+ * and a borrowed tab's view sits beside the docked chat view: the letterbox
+ * override made the chat transcript go blank, and the 1280×900 screenshot
+ * override flashed the page across the whole window (dev, Sep 29 2026).
+ * Blink still applies the layout viewport and scale; `captureBeyondViewport`
+ * screenshots still render the full emulated layout. Callers may opt out.
+ */
+function withViewportOverrideDefaults(params: ViewportEmulationParams): ViewportEmulationParams {
+  return { dontSetVisibleSize: true, ...params }
+}
+
+function isFrameScopedMiss(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return false
+  const record = result as { ok?: unknown; error?: unknown; matchCount?: unknown }
+  if (record.ok !== false) return false
+  const error = typeof record.error === 'string' ? record.error : ''
+  return error.indexOf('element not found') === 0 || record.matchCount === 0
+}
 
 /**
  * Orchestrates the page-level API the rest of browser-harness depends on.
@@ -52,6 +85,13 @@ export class BrowserPageSession {
   private readonly transport: CdpTransport
   private readonly helper: HelperWorld
   private readonly wc: WebContents
+  /**
+   * The device-metrics override currently owned by the harness (background
+   * 1440×900 for hidden pages, or the scaled desktop letterbox for narrow
+   * panes). Kept here so temporary overrides (screenshots) can restore it and
+   * so input dispatch knows the CSS→widget scale.
+   */
+  private viewportEmulation: { params: ViewportEmulationParams; inputScale: number } | null = null
 
   constructor(wc: WebContents) {
     this.wc = wc
@@ -188,6 +228,37 @@ export class BrowserPageSession {
     action: string,
     payload: Record<string, unknown> = {},
   ): Promise<unknown> {
+    if (!descriptor.frameSelectors?.length) return this.performLocatorActionOnce(descriptor, action, payload)
+    // Frame-scoped locators: a miss while the frame's document is still the
+    // initial about:blank / loading, or while its cross-site document has not
+    // yet attached as an out-of-process session, is not final. Re-resolve the
+    // frame chain and retry within the settle budget; a genuine miss in a
+    // settled frame still fails fast.
+    const budgetMs = Math.max(0, Number(payload.settleTimeoutMs) || 0) || FRAME_SETTLE_DEFAULT_MS
+    const deadline = Date.now() + budgetMs
+    while (true) {
+      const result = await this.performLocatorActionOnce(descriptor, action, payload)
+      if (!isFrameScopedMiss(result) || Date.now() >= deadline) return result
+      // `frameScopeState` is an action of the in-page performLocatorAction
+      // dispatcher (same entry point as the locator actions), not a top-level
+      // helper method.
+      const state = valueRecord(
+        await this.helper
+          .callHelper('performLocatorAction', [descriptor, 'frameScopeState', { frameSelectors: descriptor.frameSelectors }])
+          .catch(() => null),
+      )
+      const pending = Number(state.pending) || 0
+      const opaque = Number(state.opaque) || 0
+      if (pending === 0 && opaque === 0) return result
+      await new Promise((resolve) => setTimeout(resolve, FRAME_SETTLE_POLL_MS))
+    }
+  }
+
+  private async performLocatorActionOnce(
+    descriptor: BrowserPageLocatorDescriptor,
+    action: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<unknown> {
     // A cross-origin iframe's DOM lives in its own CDP session, invisible to the
     // main isolated world. When the locator crosses such a boundary, resolve the
     // frame chain over CDP and run the in-page helper inside the deepest frame's
@@ -209,9 +280,15 @@ export class BrowserPageSession {
     const offsetX = target?.offsetX ?? 0
     const offsetY = target?.offsetY ?? 0
 
+    if (action === 'check' || action === 'uncheck') {
+      return this.performCheckAction(action === 'check', runHelper, offsetX, offsetY)
+    }
     if (action === 'click' || action === 'dblclick' || action === 'hover') {
       const prep = valueRecord(await runHelper(action === 'dblclick' ? 'dblclickPrep' : action === 'hover' ? 'hoverPrep' : 'clickPrep'))
       if (prep.ok !== true) return prep
+      // `{ force: true }` on a covered/hidden target already acted in-page
+      // (element.click()); a real click here would only hit the cover.
+      if (prep.dispatched === true) return prep
       const point = valueRecord(prep.point)
       const x = offsetX + Number(point.x)
       const y = offsetY + Number(point.y)
@@ -251,7 +328,8 @@ export class BrowserPageSession {
       // Use native input for replacement so Slate/ProseMirror/Discord-style
       // editors observe real focus, selection, beforeinput/input, and text
       // insertion instead of an unsafe DOM textContent/value assignment.
-      await this.dispatchMouseClick({ x, y })
+      // (A forced prep on a covered field already focused it in-page.)
+      if (prep.dispatched !== true) await this.dispatchMouseClick({ x, y })
       await this.dispatchKeypress({
         key: 'A',
         modifiers: [process.platform === 'darwin' ? 'meta' : 'control'],
@@ -269,7 +347,7 @@ export class BrowserPageSession {
       if (prep.ok !== true) return prep
       // Cross-origin input must be focused via a real top-level click first;
       // `insertText`/keypress dispatch to whatever frame currently holds focus.
-      if (target) {
+      if (target && prep.dispatched !== true) {
         const point = valueRecord(prep.point)
         const x = offsetX + Number(point.x)
         const y = offsetY + Number(point.y)
@@ -294,6 +372,51 @@ export class BrowserPageSession {
       return prep
     }
     return runHelper(action)
+  }
+
+  /**
+   * check()/uncheck() with Playwright's contract: read the state, drive a real
+   * click through the normal actionability path (which may land on the
+   * control's label when the native input is visually hidden), then re-read
+   * the state AFTER the input round trip so frameworks that flush
+   * `aria-checked`/`checked` asynchronously are observed correctly. The old
+   * in-page synthetic `click()` re-read synchronously and reported "element
+   * is not checked" on widgets that had in fact toggled.
+   */
+  private async performCheckAction(
+    want: boolean,
+    runHelper: (helperAction: string) => Promise<unknown>,
+    offsetX: number,
+    offsetY: number,
+  ): Promise<unknown> {
+    const wanted = want ? 'checked' : 'unchecked'
+    const before = valueRecord(await runHelper('checkedStateInfo'))
+    if (before.ok !== true) return before
+    if (before.state === wanted) return runHelper('describeTarget')
+    if (!want && before.isRadio === true) {
+      return { ok: false, error: 'Cannot uncheck radio button. Radio buttons can only be unchecked by selecting another radio button in the same group.' }
+    }
+    const prep = valueRecord(await runHelper('clickPrep'))
+    if (prep.ok !== true) return prep
+    if (prep.dispatched !== true) {
+      const point = valueRecord(prep.point)
+      const x = offsetX + Number(point.x)
+      const y = offsetY + Number(point.y)
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return { ...prep, ok: false, error: 'element does not have a clickable bounding box' }
+      }
+      await this.dispatchMouseClick({ x, y })
+    }
+    const deadline = Date.now() + CHECK_STATE_SETTLE_MS
+    while (true) {
+      const after = valueRecord(await runHelper('checkedStateInfo'))
+      // 'error' = the widget exposes no checked state to verify; trust the click.
+      if (after.state === wanted || after.state === 'error') return prep
+      if (Date.now() >= deadline) {
+        return { ...prep, ok: false, error: want ? 'element is not checked' : 'element is still checked' }
+      }
+      await new Promise((resolve) => setTimeout(resolve, CHECK_STATE_POLL_MS))
+    }
   }
 
   async selectModernControlOption(controlMatcher: unknown, optionMatcher: unknown): Promise<Record<string, unknown>> {
@@ -377,7 +500,57 @@ export class BrowserPageSession {
   }
 
   private readonly sendJsonForInput = (method: string, params?: Record<string, unknown>): Promise<CdpResult> => {
-    return this.transport.sendJson(method, params ?? {})
+    // Under a scaled device-metrics override CDP input coordinates are widget
+    // pixels while every point the harness computes is in CSS pixels.
+    return this.transport.sendJson(method, scaleInputParams(method, params ?? {}, this.inputScale))
+  }
+
+  /** CSS→widget factor for CDP input while a scaled override is active; 1 otherwise. */
+  get inputScale(): number {
+    return this.viewportEmulation?.inputScale ?? 1
+  }
+
+  hasViewportEmulation(): boolean {
+    return this.viewportEmulation !== null
+  }
+
+  get viewportEmulationParams(): ViewportEmulationParams | null {
+    return this.viewportEmulation?.params ?? null
+  }
+
+  /** Applies and remembers a device-metrics override owned by the harness. */
+  async applyViewportEmulation(params: ViewportEmulationParams, inputScale = 1): Promise<void> {
+    const sent = withViewportOverrideDefaults(params)
+    await this.transport.sendJson('Emulation.setDeviceMetricsOverride', sent)
+    this.viewportEmulation = { params: sent, inputScale }
+  }
+
+  /** Drops the harness-owned override and restores the page's real layout. */
+  async clearViewportEmulation(): Promise<void> {
+    this.viewportEmulation = null
+    await this.transport.sendJson('Emulation.clearDeviceMetricsOverride', {})
+  }
+
+  /**
+   * Runs `fn` under a one-off device-metrics override (screenshots of pages
+   * with no laid-out surface) and then restores whatever override the harness
+   * owned before — clearing outright would silently drop the background or
+   * desktop-letterbox emulation for the rest of the turn.
+   */
+  async withTemporaryViewportOverride<T>(params: ViewportEmulationParams, fn: () => Promise<T>): Promise<T> {
+    await this.transport.sendJson('Emulation.setDeviceMetricsOverride', withViewportOverrideDefaults(params))
+    try {
+      return await fn()
+    } finally {
+      const owned = this.viewportEmulation
+      if (owned) {
+        await this.transport
+          .sendJson('Emulation.setDeviceMetricsOverride', owned.params)
+          .catch(() => undefined)
+      } else {
+        await this.transport.sendJson('Emulation.clearDeviceMetricsOverride', {}).catch(() => undefined)
+      }
+    }
   }
 
   /**
@@ -438,17 +611,48 @@ export class BrowserPageSession {
     let offsetX = 0
     let offsetY = 0
     let crossedBoundary = false
+    const startedAt = Date.now()
+    const note = (step: string, details: Record<string, unknown> = {}): void => {
+      console.info('[browser-harness:oopif] frame resolve', JSON.stringify({ step, elapsedMs: Date.now() - startedAt, sessionId: sessionId ?? 'top', ...details }))
+    }
     for (const selector of frameSelectors) {
       const rootNodeId = await this.documentRootNodeId(sessionId)
-      if (rootNodeId === null) return null
+      if (rootNodeId === null) {
+        note('no-document-root', { selector })
+        return null
+      }
       const iframeNodeId = await this.querySelectorNodeId(rootNodeId, selector, sessionId)
-      if (iframeNodeId === null) return null
+      if (iframeNodeId === null) {
+        note('frame-element-not-found', { selector })
+        return null
+      }
       const contentFrameId = await this.contentFrameId(iframeNodeId, sessionId)
-      if (!contentFrameId) return null
-      const childSession = this.transport.getSessionForFrame(contentFrameId)
+      if (!contentFrameId) {
+        note('no-content-frame-id', { selector, iframeNodeId })
+        return null
+      }
+      let childSession = this.transport.getSessionForFrame(contentFrameId)
+      if (!childSession) {
+        // A frame missing from this session's own frame tree lives in another
+        // process. Its session is registered asynchronously after
+        // Target.attachedToTarget, so an action issued right after attach
+        // (the first cell after a claim) must wait for it briefly rather than
+        // fall through to the in-page path, which cannot see a cross-origin
+        // document and reports "element not found" instantly.
+        const sameProcess = await this.transport.frameBelongsToSession(contentFrameId, sessionId)
+        if (!sameProcess) childSession = await this.transport.waitForFrameSession(contentFrameId, OOPIF_ATTACH_WAIT_MS)
+        note(childSession ? 'attached-after-wait' : sameProcess ? 'same-process' : 'no-session-after-wait', { selector, contentFrameId })
+      }
       // No child session means the iframe shares this process (same-origin);
       // the in-page helper resolves those, so defer to it.
       if (!childSession) return null
+      // An in-page scrollIntoView inside a cross-origin frame cannot move the
+      // parent, so a frame below the fold yields "no element is hit". Scroll
+      // the frame element into view from its own (parent) session first; the
+      // offsets below are measured after the scroll.
+      await this.transport
+        .sendJson('DOM.scrollIntoViewIfNeeded', { nodeId: iframeNodeId }, sessionId)
+        .catch(() => undefined)
       const topLeft = await this.contentBoxTopLeft(iframeNodeId, sessionId)
       if (topLeft) {
         offsetX += topLeft.x

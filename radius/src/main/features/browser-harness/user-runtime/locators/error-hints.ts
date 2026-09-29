@@ -41,6 +41,21 @@ export function obstructionHint(value: unknown): string | null {
 }
 
 /**
+ * When the target is hidden because it sits in a collapsed container, the
+ * engine attaches `hiddenTarget` with the control that reveals it. Fold that
+ * into the error so the model opens the parent instead of polling the hidden
+ * element (the hidden-target anti-pattern observed in evals: 5 s waits on
+ * menu items, filter checkboxes and search boxes behind a toggle).
+ */
+export function hiddenHint(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null
+  const recovery = (value as { recovery?: { kind?: unknown; cssPath?: unknown; elementHtml?: unknown } | null }).recovery
+  if (!recovery || recovery.kind !== 'expand' || typeof recovery.cssPath !== 'string' || !recovery.cssPath) return null
+  const html = typeof recovery.elementHtml === 'string' && recovery.elementHtml ? ` (${recovery.elementHtml})` : ''
+  return `The target is hidden inside a collapsed container. Open it first: locator(${JSON.stringify(recovery.cssPath)}).click()${html}, then retry the original action.`
+}
+
+/**
  * When a locator matches nothing, the engine attaches `candidates`: the closest
  * visible interactive elements by role/name. Fold them into the error so the
  * model retargets an element that actually exists instead of re-guessing the

@@ -318,6 +318,25 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       element.setFirstMouseBehavior?.('focus-and-forward')
     }, [element])
 
+    // Report the pane's on-screen size to main whenever it changes without a
+    // window resize (docked chat opened/closed, split divider dragged). The
+    // browser harness re-plans its desktop-viewport letterbox from it; a page
+    // under that override cannot observe its own pane (every metric it can read
+    // is the emulated one). Cheap: one ResizeObserver per bound view, and main
+    // ignores ids no agent page is listening for.
+    useEffect(() => {
+      if (!element) return
+      const api = window.browserShell?.browserHarnessPane
+      if (!api || typeof ResizeObserver === 'undefined') return
+      const webContentsId = webContents.id
+      const observer = new ResizeObserver(() => {
+        const rect = element.getBoundingClientRect()
+        api.notifyResized({ webContentsId, width: Math.round(rect.width), height: Math.round(rect.height) })
+      })
+      observer.observe(element)
+      return () => observer.disconnect()
+    }, [element, webContents.id])
+
     useImperativeHandle(forwardedRef, () => ({
       get element() {
         return elementRef.current

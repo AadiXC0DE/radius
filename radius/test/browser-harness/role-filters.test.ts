@@ -107,8 +107,25 @@ test('filter({ visible }) excludes hidden matches (box patched)', async () => {
     <button id="v">visible</button>
     <button id="h" style="visibility:hidden">hidden</button>
   `, async (h) => {
-    assert.equal(await count(h, { kind: 'role', value: 'button' }), 2)
-    assert.equal(await count(h, { kind: 'role', value: 'button', visible: true }), 1)
-    assert.equal(await count(h, { kind: 'role', value: 'button', visible: false }), 1)
+    // getByRole skips ARIA-hidden elements by default (Playwright parity);
+    // includeHidden restores them, and filter({ visible }) still works on top.
+    assert.equal(await count(h, { kind: 'role', value: 'button' }), 1)
+    assert.equal(await count(h, { kind: 'role', value: 'button', includeHidden: true }), 2)
+    assert.equal(await count(h, { kind: 'role', value: 'button', includeHidden: true, visible: true }), 1)
+    assert.equal(await count(h, { kind: 'role', value: 'button', includeHidden: true, visible: false }), 1)
+  }, { patchBox: true })
+})
+
+test('getByRole excludes display:none, aria-hidden and closed-details elements but keeps visually hidden inputs', async () => {
+  await withHelper(`
+    <button id="a">A</button>
+    <button id="b" style="display:none">B</button>
+    <div aria-hidden="true"><button id="c">C</button></div>
+    <details><summary>More</summary><button id="d">D</button></details>
+    <label><input type="checkbox" id="e" style="position:absolute;width:1px;height:1px;clip:rect(0 0 0 0)"> E</label>
+  `, async (h) => {
+    assert.equal(await count(h, { kind: 'role', value: 'button' }), 1)
+    assert.equal(await count(h, { kind: 'role', value: 'button', includeHidden: true }), 4)
+    assert.equal(await count(h, { kind: 'role', value: 'checkbox' }), 1, 'a 1px clipped input is still in the tree')
   }, { patchBox: true })
 })

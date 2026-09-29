@@ -29,9 +29,11 @@ import {
   normalizeLocatorNamePattern,
   normalizeLocatorValue,
   parseBrowserRunLocatorSelector,
+  roleStateFromOptions,
   type BrowserRunLocatorOptions,
 } from '../locators/descriptors.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
+import type { CellGuard } from '../cell-guard.ts'
 import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 import { isRegExpLike } from '../locators/descriptors.ts'
 
@@ -40,6 +42,55 @@ export type PlaywrightFacadeOptions = {
   cursor?: { move: BrowserRunCursorMove }
   getVisibleDom: (maxChars: number) => Promise<Record<string, unknown>>
   recordAction?: BrowserRunActionTraceRecorder
+  // The issuing cell's guard; waits clamp to its remaining budget so a wait
+  // can never run past the cell that issued it.
+  cellGuard?: Pick<CellGuard, 'remainingMs'>
+}
+
+export type NormalizedLoadStateWait = {
+  state: 'load' | 'domcontentloaded'
+  requestedState: string
+  requestedTimeoutMs: number | undefined
+}
+
+/**
+ * Accepts both call shapes the model produces for waitForLoadState:
+ *   waitForLoadState('domcontentloaded', { timeout: 7000 })   (Playwright's)
+ *   waitForLoadState({ state: 'domcontentloaded', timeout: 7000 })
+ * The object form was 91% of calls in fork2-250 / dck-0928 and used to fall
+ * through as `state = [object]`: the session then waited for `load` with the
+ * 30 s default, the model's `.catch(() => {})` hid it, and the cell died on
+ * its own budget while the page had been ready all along.
+ * `networkidle` maps to `load` (polling/analytics sites never go idle);
+ * `commit` maps to `domcontentloaded` (the earliest state the session tracks).
+ */
+export function normalizeWaitForLoadStateArgs(stateOrOptions: unknown, waitOptions: unknown): NormalizedLoadStateWait {
+  let requestedState: unknown = stateOrOptions
+  let timeout: unknown
+  if (stateOrOptions && typeof stateOrOptions === 'object') {
+    const record = stateOrOptions as Record<string, unknown>
+    requestedState = record.state ?? record.waitUntil
+    timeout = record.timeoutMs ?? record.timeout
+  }
+  if (waitOptions && typeof waitOptions === 'object') {
+    const record = waitOptions as Record<string, unknown>
+    timeout = timeout ?? record.timeoutMs ?? record.timeout
+  }
+  const name = typeof requestedState === 'string' && requestedState.trim() ? requestedState.trim().toLowerCase() : 'load'
+  const state: 'load' | 'domcontentloaded' = name === 'domcontentloaded' || name === 'commit' ? 'domcontentloaded' : 'load'
+  const parsed = Number(timeout)
+  return { state, requestedState: name, requestedTimeoutMs: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined }
+}
+
+// Left for the caller to observe the wait's outcome (return value, action
+// trace) before the cell deadline fires.
+export const WAIT_CELL_BUDGET_MARGIN_MS = 250
+
+/** Clamp a wait so it ends before the issuing cell does. */
+export function clampWaitToCellBudget(timeoutMs: number, remainingCellMs: number | undefined): { timeoutMs: number; clamped: boolean } {
+  if (remainingCellMs === undefined || !Number.isFinite(remainingCellMs)) return { timeoutMs, clamped: false }
+  const allowed = Math.max(0, Math.floor(remainingCellMs) - WAIT_CELL_BUDGET_MARGIN_MS)
+  return allowed < timeoutMs ? { timeoutMs: allowed, clamped: true } : { timeoutMs, clamped: false }
 }
 
 const PLAYWRIGHT_API_HINT =
@@ -227,13 +278,29 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
   const { wc } = options
   const trace = { source: 'tab.playwright', recordAction: options.recordAction }
   const locator = (selector: string) => createBrowserRunLocator(wc, parseBrowserRunLocatorSelector(selector), trace)
-  const waitForLoadState = async (state: 'load' | 'domcontentloaded' = 'load', waitOptions: { timeout?: number; timeoutMs?: number } = {}) => {
-    const timeoutMs = clampTimeout(waitOptions.timeoutMs ?? waitOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS)
-    await withTimeout(
-      getBrowserPageSession(wc).waitForLoadState(state, timeoutMs),
+  // Every wait below is bounded twice: by what the model asked for (capped at
+  // BROWSER_RUN_WAIT_TIMEOUT_MS) and by the issuing cell's remaining budget.
+  const waitBudget = (requestedMs: number | undefined, label: string): { timeoutMs: number; label: string } => {
+    const base = clampTimeout(requestedMs, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS)
+    const { timeoutMs, clamped } = clampWaitToCellBudget(base, options.cellGuard?.remainingMs())
+    return {
       timeoutMs,
-      'tab.playwright.waitForLoadState',
-    )
+      label: clamped ? `${label} (clamped to the cell's remaining budget; asked for ${base}ms)` : label,
+    }
+  }
+  const waitForLoadState = async (stateOrOptions?: unknown, waitOptions?: unknown) => {
+    const { state, requestedTimeoutMs } = normalizeWaitForLoadStateArgs(stateOrOptions, waitOptions)
+    const { timeoutMs, label } = waitBudget(requestedTimeoutMs, 'tab.playwright.waitForLoadState')
+    // The session enforces the deadline itself; relabel its timeout so the
+    // model sees which wait ran out and whether the cell budget clamped it.
+    try {
+      await getBrowserPageSession(wc).waitForLoadState(state, timeoutMs)
+    } catch (error) {
+      if (error instanceof Error && /timed out/i.test(error.message)) {
+        throw new Error(`${label} timed out after ${timeoutMs}ms.`)
+      }
+      throw error
+    }
   }
 
   return wrapLimitedPlaywrightFacade({
@@ -255,6 +322,8 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
       exact: locatorOptions.exact,
       name: normalizeLocatorName(locatorOptions.name),
       namePattern: normalizeLocatorNamePattern(locatorOptions.name),
+      // checked/pressed/expanded/selected/disabled/level/includeHidden, as in Playwright.
+      ...roleStateFromOptions(locatorOptions),
     }, trace),
     getByText: (text: string | RegExp, locatorOptions: BrowserRunLocatorOptions = {}) => createBrowserRunLocator(wc, {
       kind: 'text',
@@ -273,17 +342,32 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
     }, trace),
     getByTestId: (testId: string) => createBrowserRunLocator(wc, { kind: 'testid', value: testId }, trace),
     waitForLoadState,
-    waitForURL: async (pattern: string | RegExp, waitOptions: { timeout?: number; timeoutMs?: number } = {}) => {
-      const timeoutMs = clampTimeout(waitOptions.timeoutMs ?? waitOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS)
+    waitForURL: async (patternOrOptions: unknown, waitOptions: { timeout?: number; timeoutMs?: number } = {}) => {
+      // Playwright shape is (pattern, { timeout }); also accept { url, timeout }.
+      let pattern: unknown = patternOrOptions
+      let requested: unknown = waitOptions?.timeoutMs ?? waitOptions?.timeout
+      if (patternOrOptions && typeof patternOrOptions === 'object' && !isRegExpLike(patternOrOptions)) {
+        const record = patternOrOptions as Record<string, unknown>
+        pattern = record.url ?? record.pattern
+        requested = record.timeoutMs ?? record.timeout ?? requested
+      }
+      if (pattern === undefined || pattern === null) {
+        throw new Error('tab.playwright.waitForURL requires a URL pattern: waitForURL(/results/, { timeout }) or waitForURL("**/results*").')
+      }
+      const parsed = Number(requested)
+      const { timeoutMs, label } = waitBudget(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined, 'tab.playwright.waitForURL')
       await withTimeout((async () => {
         while (true) {
           const url = wc.getURL()
           if (isRegExpLike(pattern) ? pattern.test(url) : urlMatchesPattern(url, String(pattern))) return
           await sleep(100)
         }
-      })(), timeoutMs, 'tab.playwright.waitForURL')
+      })(), timeoutMs, label)
     },
-    waitForTimeout: (timeoutMs = 0) => sleep(Math.max(0, Math.min(Number(timeoutMs) || 0, BROWSER_RUN_WAIT_TIMEOUT_MS))),
+    waitForTimeout: (timeoutMs = 0) => {
+      const requested = Math.max(0, Math.min(Number(timeoutMs) || 0, BROWSER_RUN_WAIT_TIMEOUT_MS))
+      return sleep(clampWaitToCellBudget(requested, options.cellGuard?.remainingMs()).timeoutMs)
+    },
     domSnapshot: async (snapshotOptions: { maxChars?: number } = {}) => options.getVisibleDom(snapshotOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
   })
 }

@@ -72,6 +72,11 @@ export class CdpTransport {
   // locator engine can route resolution + coordinate translation into the
   // out-of-process iframe. Populated from each attached session's frame tree.
   private readonly frameSessions = new Map<string, string>()
+  // In-flight `initializeAttachedTarget` runs. An OOPIF's frame→session
+  // mapping lands asynchronously after Target.attachedToTarget; a locator
+  // action issued right after attach (first cell after claim) must be able to
+  // wait for it instead of silently taking the in-page path.
+  private readonly pendingAttachInits = new Set<Promise<void>>()
   private readonly lifecycleEvents = new Set<LifecycleState>()
   private readonly lifecycleWaiters = new Set<LifecycleWaiter>()
   private readonly debugger: ElectronDebuggerLike
@@ -170,6 +175,40 @@ export class CdpTransport {
     return Array.from(this.frameSessions.keys())
   }
 
+  /** True when `frameId` is part of the given session's own (same-process) frame tree. */
+  async frameBelongsToSession(frameId: string, sessionId?: string): Promise<boolean> {
+    const result = await this.sendBestEffort('Page.getFrameTree', {}, sessionId)
+    const found = { value: false }
+    const visit = (node: Record<string, unknown>): void => {
+      const frame = valueRecord(node.frame)
+      if (frame.id === frameId) found.value = true
+      const children = Array.isArray(node.childFrames) ? node.childFrames : []
+      for (const child of children) visit(valueRecord(child))
+    }
+    visit(valueRecord(result.frameTree))
+    return found.value
+  }
+
+  /**
+   * Waits (bounded) for the session owning an out-of-process frame. Resolves as
+   * soon as the mapping exists, after each in-flight attach initialization
+   * settles, or at the deadline with whatever is known by then.
+   */
+  async waitForFrameSession(frameId: string, timeoutMs: number): Promise<string | undefined> {
+    const deadline = Date.now() + Math.max(0, timeoutMs)
+    while (true) {
+      const known = this.frameSessions.get(frameId)
+      if (known) return known
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return undefined
+      const pending = Array.from(this.pendingAttachInits)
+      await Promise.race([
+        pending.length ? Promise.allSettled(pending) : new Promise<void>(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remaining))),
+      ])
+    }
+  }
+
   hasLifecycleState(state: LifecycleState): boolean {
     return this.lifecycleEvents.has(state) || (state === 'domcontentloaded' && this.lifecycleEvents.has('load'))
   }
@@ -237,7 +276,9 @@ export class CdpTransport {
       const targetId = typeof targetInfo.targetId === 'string' ? targetInfo.targetId : null
       if (attachedSessionId && targetId) {
         this.oopifSessions.set(targetId, attachedSessionId)
-        void this.initializeAttachedTarget(attachedSessionId).catch(() => undefined)
+        const init = this.initializeAttachedTarget(attachedSessionId).catch(() => undefined)
+        this.pendingAttachInits.add(init)
+        void init.finally(() => this.pendingAttachInits.delete(init))
       }
       return
     }

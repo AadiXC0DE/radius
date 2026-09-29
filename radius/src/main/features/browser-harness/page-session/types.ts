@@ -70,6 +70,8 @@ export type BrowserPageLocatorDescriptor = {
   // Post-match filters (any kind).
   visible?: boolean
   has?: BrowserPageLocatorDescriptor
+  /** getByRole only: also match elements hidden for ARIA (Playwright's includeHidden). */
+  includeHidden?: boolean
 }
 
 export type BrowserPageMouseButton = 'left' | 'middle' | 'right' | 'none'
