@@ -2467,6 +2467,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const implicitVisibleBrowserTabs = dismissedGroup
         ? undefined
         : eligibleVisibleTabs
+      // `currentBrowserTab.url` mirrors the visible card, which deliberately
+      // lags navigation (sticky snapshot until the new page's title lands).
+      // `browserUrl` is the harness-facing URL and follows the live tab, so a
+      // start page that redirected or has not committed yet still corroborates
+      // the tab the context names (Mind2Web first-call misses: ups.com →
+      // /us/en/home, craigslist.org → geo subdomain, Cloudflare interstitials).
+      const liveCurrentTab = currentBrowserTab
+        ? openBrowserTabs.find((tab) => tab.tabId === currentBrowserTab.tabId)
+        : undefined
       const runtime = getRuntimeSelection(identity.conversation.id)
       const agentExecutionMode = project ? 'project' : runtime.agentExecutionMode
       const surfaceMode = surfaceModeForIdentity(stateRef.current, identity)
@@ -2497,7 +2506,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         visibleBrowserTabs: implicitVisibleBrowserTabs,
         browserViewContext,
         openBrowserTabs,
-        browserUrl: currentBrowserTab?.url,
+        browserUrl: liveCurrentTab?.url || currentBrowserTab?.url,
         capabilities: capabilitiesForRuntimeProvider(runtime.provider),
       }
     },

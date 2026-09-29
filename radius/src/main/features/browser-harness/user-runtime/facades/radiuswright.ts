@@ -234,6 +234,10 @@ export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Re
         rootLocator.getByRole(role, roleOptions ?? {}) as never,
       getByText: (text: string | RegExp, textOptions?: { exact?: boolean }) =>
         rootLocator.getByText(text, textOptions ?? {}) as never,
+      getByLabel: (text: string | RegExp, labelOptions?: { exact?: boolean }) =>
+        rootLocator.getByLabel(text, labelOptions ?? {}) as never,
+      getByPlaceholder: (text: string | RegExp, placeholderOptions?: { exact?: boolean }) =>
+        rootLocator.getByPlaceholder(text, placeholderOptions ?? {}) as never,
     },
     getObservation: options.getObservation,
     recordAction: options.recordAction,

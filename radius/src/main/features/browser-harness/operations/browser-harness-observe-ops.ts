@@ -75,6 +75,7 @@ export async function captureBrowserScreenshot(
   context: RadiusAgentHostBrowserHarnessContext | undefined,
   input: unknown,
   label: string,
+  observationOptions: { preserveAxBaseline?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   const { crop, format, quality, timeoutMs } = parseBrowserScreenshotInput(input)
   const viewport = await getBrowserHarnessViewportInfo(wc)
@@ -124,6 +125,7 @@ export async function captureBrowserScreenshot(
   const observation = await buildBrowserHarnessObservation(wc, context, {
     maxTextChars: BROWSER_VISIBLE_DOM_TEXT_LIMIT,
     screenshot,
+    preserveAxBaseline: observationOptions.preserveAxBaseline,
   })
   return {
     ok: true,

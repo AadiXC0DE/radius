@@ -95,6 +95,18 @@ test('falls back to a unique fork-identity candidate', async () => {
   assert.equal(byIdentity.id, 7)
 })
 
+test('a tracked candidate without an exposed identity is never bound by URL alone', async () => {
+  // Same-site URL, right number, but no fork identity: the lenient URL rule
+  // applies only to the fork's own browser-tab lookup result.
+  const lookalike = new FakeWebContents(42, 'https://linear.app/acme/issues')
+  const resolved = resolveOwnedPageWebContents(
+    snapshot(),
+    providers({ candidates: () => [lookalike] }),
+    { attempts: 2, delayMs: 0 },
+  )
+  await assert.rejects(resolved, /no matching WebContents appeared/)
+})
+
 test('a candidate is never resolved by a bare WebContents id', async () => {
   // A tab has one id, so a WebContents whose id merely equals the renderer
   // tab handle but carries no matching browser tab identity is not the tab.
@@ -187,4 +199,57 @@ test('rendererTabIdentity prefers the identity block', () => {
     browserTabId: '42',
     favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
   })
+})
+
+// --- corroboration: identity beats URL; same-site redirects and the initial blank document pass; other sites do not ---
+
+test('resolves a tab whose fork identity matches even though the page redirected off the snapshot URL', async () => {
+  const redirected = new FakeWebContents(99, 'https://sfbay.craigslist.org/search/sss')
+  Object.assign(redirected, { browserTabId: 42 })
+  const p = providers({ browserTabTarget: () => redirected.asWebContents() })
+  const resolved = await resolveOwnedPageWebContents(snapshot({ url: 'https://craigslist.org/' }), p, { attempts: 1 })
+  assert.equal(resolved.id, 99)
+})
+
+test('resolves a same-site redirect when the candidate carries no fork identity', async () => {
+  const redirected = new FakeWebContents(99, 'https://www.ups.com/us/en/home')
+  const p = providers({ browserTabTarget: () => redirected.asWebContents() })
+  const resolved = await resolveOwnedPageWebContents(snapshot({ url: 'https://ups.com/' }), p, { attempts: 1 })
+  assert.equal(resolved.id, 99)
+})
+
+test('resolves a fresh tab still on its initial empty document', async () => {
+  const blank = new FakeWebContents(99, 'about:blank')
+  const p = providers({ browserTabTarget: () => blank.asWebContents() })
+  const resolved = await resolveOwnedPageWebContents(snapshot({ url: 'https://example.com/start' }), p, { attempts: 1 })
+  assert.equal(resolved.id, 99)
+})
+
+test('refuses a candidate on another site when it carries no fork identity', async () => {
+  const other = new FakeWebContents(99, 'https://unrelated.example/')
+  const p = providers({ browserTabTarget: () => other.asWebContents() })
+  await assert.rejects(
+    () => resolveOwnedPageWebContents(snapshot({ url: 'https://example.com/start' }), p, { attempts: 2, delayMs: 0 }),
+    /no matching WebContents appeared/,
+  )
+})
+
+test('refuses a candidate whose fork identity names a different tab even when the URL matches', async () => {
+  const impostor = new FakeWebContents(99, 'https://linear.app/acme')
+  Object.assign(impostor, { browserTabId: 7 })
+  const p = providers({ browserTabTarget: () => impostor.asWebContents() })
+  await assert.rejects(
+    () => resolveOwnedPageWebContents(snapshot(), p, { attempts: 2, delayMs: 0 }),
+    /no matching WebContents appeared/,
+  )
+})
+
+test('registrableSite folds subdomains and handles two-level ccTLD registries', async () => {
+  const { registrableSite, urlCorroborates } = await import('../../src/main/features/browser-harness/session/page-factory.ts')
+  assert.equal(registrableSite('https://sfbay.craigslist.org/search'), 'craigslist.org')
+  assert.equal(registrableSite('https://www.ups.com/us/en/home'), 'ups.com')
+  assert.equal(registrableSite('https://shop.example.co.uk/x'), 'example.co.uk')
+  assert.equal(registrableSite('http://127.0.0.1:5000/plain'), '127.0.0.1')
+  assert.equal(urlCorroborates('http://127.0.0.1:5000/plain?from=redirect', 'http://127.0.0.1:5000/redirect'), true)
+  assert.equal(urlCorroborates('https://unrelated.example/', 'https://example.com/'), false)
 })

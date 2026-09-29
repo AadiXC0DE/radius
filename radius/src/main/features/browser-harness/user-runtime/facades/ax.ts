@@ -62,6 +62,8 @@ export function createAxFacade(options: AxFacadeOptions): Record<string, unknown
     /** Tree plus metadata: { text, mode, changed, truncated, nodeCount, refCount }. */
     snapshot: (snapshotOptions: SnapshotOptions = {}) => snapshot(snapshotOptions),
     locator: (ref: unknown) => locatorFor(ref, 'tab.ax.locator'),
+    /** Alias of locator(ref): models write `tab.ax.ref("e12")` to get a locator for a ref. */
+    ref: (ref: unknown) => locatorFor(ref, 'tab.ax.ref'),
     click: (ref: unknown, clickOptions?: unknown) => locatorFor(ref, 'tab.ax.click').click(clickOptions),
     dblclick: (ref: unknown, clickOptions?: unknown) => locatorFor(ref, 'tab.ax.dblclick').dblclick(clickOptions),
     hover: (ref: unknown) => locatorFor(ref, 'tab.ax.hover').hover(),
@@ -80,6 +82,12 @@ export function createAxFacade(options: AxFacadeOptions): Record<string, unknown
     getAttribute: (ref: unknown, name: unknown) => locatorFor(ref, 'tab.ax.getAttribute').getAttribute(name),
     isVisible: (ref: unknown) => locatorFor(ref, 'tab.ax.isVisible').isVisible(),
     isEnabled: (ref: unknown) => locatorFor(ref, 'tab.ax.isEnabled').isEnabled(),
+    isChecked: (ref: unknown) => locatorFor(ref, 'tab.ax.isChecked').isChecked(),
+    isHidden: (ref: unknown) => locatorFor(ref, 'tab.ax.isHidden').isHidden(),
+    isDisabled: (ref: unknown) => locatorFor(ref, 'tab.ax.isDisabled').isDisabled(),
+    isEditable: (ref: unknown) => locatorFor(ref, 'tab.ax.isEditable').isEditable(),
+    inputValue: (ref: unknown) => locatorFor(ref, 'tab.ax.inputValue').inputValue(),
+    count: (ref: unknown) => locatorFor(ref, 'tab.ax.count').count(),
     boundingBox: (ref: unknown) => locatorFor(ref, 'tab.ax.boundingBox').boundingBox(),
   }
 }

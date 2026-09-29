@@ -219,9 +219,13 @@ test('BrowserPageSession attaches once, enables CDP domains, and preserves cdp.s
 
   assert.equal(fakeDebugger.attachCount, 1)
   assert.deepEqual(
-    fakeDebugger.commands.slice(0, 5).map((command) => command.method),
-    ['Page.enable', 'Runtime.enable', 'DOM.enable', 'Network.enable', 'Target.setAutoAttach'],
+    fakeDebugger.commands.slice(0, 4).map((command) => command.method),
+    ['Page.enable', 'Runtime.enable', 'DOM.enable', 'Target.setAutoAttach'],
   )
+  // Network has no consumer in the harness yet and is enabled lazily (see
+  // CdpTransport.ensureNetworkDomain) rather than streaming every request of
+  // every page into main.
+  assert.equal(fakeDebugger.commands.some((command) => command.method === 'Network.enable'), false)
   assert.ok(fakeDebugger.commands.some((command) => command.method === 'Page.setLifecycleEventsEnabled'))
   assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Runtime.evaluate').length, 2)
 
@@ -279,7 +283,6 @@ test('BrowserPageSession initializes attached CDP target sessions for OOPIFs', a
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
-      'Network.enable',
       'Page.setLifecycleEventsEnabled',
       'Page.getFrameTree',
       'Page.addScriptToEvaluateOnNewDocument',

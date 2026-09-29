@@ -58,6 +58,8 @@ export type CdpTransportHooks = {
  */
 export class CdpTransport {
   private domainsEnabled = false
+  // Sessions ('' = top-level) on which the Network domain has been enabled.
+  private readonly networkDomainSessions = new Set<string>()
   private listenersInstalled = false
   // Tracks attached out-of-process iframe sessions (targetId -> sessionId).
   // The map is populated on Target.attachedToTarget and cleared on
@@ -214,6 +216,7 @@ export class CdpTransport {
 
   private resetTransportState(): void {
     this.domainsEnabled = false
+    this.networkDomainSessions.clear()
     this.mainFrameId = null
     this.oopifSessions.clear()
     this.frameSessions.clear()
@@ -318,11 +321,13 @@ export class CdpTransport {
   }
 
   private async enableDomains(): Promise<void> {
+    // Network is deliberately not enabled here: nothing in the harness consumes
+    // its events yet, and enabling it streams every request/response of every
+    // page and frame into the main process. See ensureNetworkDomain.
     for (const method of [
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
-      'Network.enable',
     ]) {
       await this.sendBestEffort(method)
     }
@@ -336,6 +341,21 @@ export class CdpTransport {
   }
 
   /**
+   * Enable the CDP Network domain on demand. Nothing calls this yet; it is the
+   * hook for future consumers — TODO(browser-harness): investigate whether
+   * Network events (requestWillBeSent / loadingFinished, or a network-idle
+   * signal derived from them) give the agent a better "page is done loading"
+   * signal than the `load` event that `goto` waits on today, and whether
+   * `tab.network.captureResponses` should move from in-page fetch/XHR patching
+   * to Network events for iframe/service-worker coverage.
+   */
+  async ensureNetworkDomain(sessionId = ''): Promise<void> {
+    if (this.networkDomainSessions.has(sessionId)) return
+    this.networkDomainSessions.add(sessionId)
+    await this.sendBestEffort('Network.enable', {}, sessionId || undefined)
+  }
+
+  /**
    * Initializes a newly-attached subordinate session (typically an OOPIF) so
    * it emits the same Page/Runtime/DOM/Network events as the top-level
    * session, then defers to the consumer hook for any additional install
@@ -346,10 +366,10 @@ export class CdpTransport {
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
-      'Network.enable',
     ]) {
       await this.sendBestEffort(method, {}, sessionId)
     }
+    if (this.networkDomainSessions.has('')) await this.ensureNetworkDomain(sessionId)
     await this.sendBestEffort('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId)
     await this.recordSessionFrames(sessionId)
     if (this.hooks.onAttachedTarget) {

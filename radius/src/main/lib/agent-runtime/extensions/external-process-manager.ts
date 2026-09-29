@@ -1,3 +1,5 @@
+import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
+import { parseHarnessDiagnosticLine } from '@main/lib/agent-runtime/harness-diagnostics.ts'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -365,6 +367,7 @@ export class ExternalAgentHarnessProcessManager {
     if (now < this.restartAfter) {
       await new Promise((resolve) => setTimeout(resolve, this.restartAfter - now))
     }
+    const mark = firstTurnPhaseTimer('external-harness', { extensionId: this.descriptor.manifest.id })
     const platform = platformActivation(this.descriptor)
     const rawCommand = platform.command ?? activation.command
     let runtime: NodeRuntimeCommand | undefined
@@ -386,6 +389,7 @@ export class ExternalAgentHarnessProcessManager {
       }
     }
     const command = resolveExternalProcessCommand(this.descriptor, activation, runtime, hostEnv)
+    mark('command-resolved')
     debugHarnessRuntime('external-harness:spawn', {
       extensionId: this.descriptor.manifest.id,
       provider: this.descriptor.manifest.runtime.provider,
@@ -403,13 +407,40 @@ export class ExternalAgentHarnessProcessManager {
     })
     this.child = child
     this.stdoutBuffer = ''
+    mark('spawned', { childPid: child.pid ?? null })
 
     child.stdout.on('data', (chunk) => {
       this.handleStdout(chunk.toString('utf8'))
     })
     child.stderr.on('data', (chunk) => {
       const text = chunk.toString('utf8').trim()
-      if (text) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(text))
+      if (!text) return
+      // Structured diagnostics (provider stream health, bridge phases) become
+      // Sentry breadcrumbs so a stalled-turn event carries them; everything
+      // else is logged as before.
+      const plain: string[] = []
+      for (const line of text.split('\n')) {
+        const diagnostic = parseHarnessDiagnosticLine(line)
+        if (!diagnostic) { plain.push(line); continue }
+        // Debug-level diagnostics (one per SSE event) are breadcrumbs only.
+        if (diagnostic.level !== 'debug') console.info(`[agent-harness:${this.descriptor.manifest.id}] diagnostic`, diagnostic.category, redactHarnessLogText(diagnostic.message))
+        // Dynamic import: the Sentry runtime pulls in electron, which the
+        // node-side tests of this manager do not provide (same pattern as the
+        // process-health adapter below).
+        void import('@main/lib/observability/sentry-runtime')
+          .then(({ withSentryMain }) => {
+            withSentryMain((Sentry) => {
+              Sentry.addBreadcrumb({
+                category: `agent-harness.${diagnostic.source}`,
+                level: diagnostic.level,
+                message: `${diagnostic.category}: ${redactHarnessLogText(diagnostic.message).slice(0, 300)}`,
+                data: { extensionId: this.descriptor.manifest.id, requestId: diagnostic.requestId, at: diagnostic.at, ...diagnostic.data },
+              })
+            })
+          })
+          .catch(() => {})
+      }
+      if (plain.length > 0) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(plain.join('\n')))
     })
     child.once('error', (error) => {
       this.handleTerminated(error instanceof Error ? error : new Error(String(error)))
@@ -443,6 +474,7 @@ export class ExternalAgentHarnessProcessManager {
           version: '1',
         },
       })
+      mark('initialized')
     } finally {
       clearTimeout(timeout)
     }

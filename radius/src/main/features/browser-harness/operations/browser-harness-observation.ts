@@ -111,6 +111,12 @@ export type BrowserHarnessActionDelta = {
 
 type BrowserHarnessObservationOptions = {
   maxTextChars?: number
+  /**
+   * Render the accessibility tree without making it the baseline of the
+   * agent's next `tab.ax.get()` diff. Set by observers that are not the agent
+   * (the eval runner's evidence captures).
+   */
+  preserveAxBaseline?: boolean
   /** Character budget for the accessibility tree (default 16k ≈ 4k tokens). */
   axMaxChars?: number
   screenshot?: BrowserHarnessObservation['screenshot']
@@ -279,7 +285,9 @@ export async function buildBrowserHarnessObservation(
   const tab = normalizeBrowserHarnessTab(context, wc)
   const maxTextChars = Math.max(0, Math.min(options.maxTextChars ?? DEFAULT_TEXT_LIMIT, 20_000))
   const axMaxChars = Math.max(500, Math.min(options.axMaxChars ?? DEFAULT_AX_LIMIT, 60_000))
-  const pageState = await getBrowserPageSession(wc).observe(maxTextChars, axMaxChars)
+  const pageState = await getBrowserPageSession(wc).observe(maxTextChars, axMaxChars, {
+    preserveAxBaseline: options.preserveAxBaseline === true,
+  })
     .catch(async (error) => {
       return {
         error: error instanceof Error ? error.message : String(error),

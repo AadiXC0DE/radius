@@ -101,18 +101,46 @@ export async function dispatchDoubleClick(sendJson: SendJson, input: BrowserPage
   })
 }
 
+export type MouseButtonEventInput = BrowserPagePoint & {
+  type: 'mousePressed' | 'mouseReleased'
+  button?: BrowserPageMouseButton
+  clickCount?: number
+  modifiers?: BrowserPageInputModifiers
+}
+
+/** One half of a click, for drags the agent drives itself (mouse.down / mouse.up). */
+export async function dispatchMouseButton(sendJson: SendJson, input: MouseButtonEventInput): Promise<void> {
+  await sendJson('Input.dispatchMouseEvent', {
+    type: input.type,
+    x: input.x,
+    y: input.y,
+    button: mouseButtonForCdp(input.button),
+    clickCount: Math.max(1, Number(input.clickCount) || 1),
+    modifiers: modifierMask(input.modifiers),
+  })
+}
+
 export async function dispatchMouseMove(
   sendJson: SendJson,
   point: BrowserPagePoint,
   modifiers?: BrowserPageInputModifiers,
+  /** A button held down across this move (a drag driven by mouse.down/move/up). */
+  pressedButton?: BrowserPageMouseButton,
 ): Promise<void> {
   await sendJson('Input.dispatchMouseEvent', {
     type: 'mouseMoved',
     x: point.x,
     y: point.y,
-    button: 'none',
+    button: pressedButton ? mouseButtonForCdp(pressedButton) : 'none',
+    ...(pressedButton ? { buttons: mouseButtonsMask(pressedButton) } : {}),
     modifiers: modifierMask(modifiers),
   })
+}
+
+/** CDP `buttons` bitmask for a held button (1 left, 2 right, 4 middle). */
+function mouseButtonsMask(button: BrowserPageMouseButton): number {
+  const name = mouseButtonForCdp(button)
+  return name === 'right' ? 2 : name === 'middle' ? 4 : 1
 }
 
 export async function dispatchDrag(sendJson: SendJson, input: BrowserPageDragInput): Promise<void> {

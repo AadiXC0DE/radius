@@ -1,3 +1,4 @@
+import { logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import process from 'node:process'
 
 import type {
@@ -214,6 +215,7 @@ function handleSettingsCancel(
 }
 
 function startTurn(params: AgentHarnessProcessTurnStartParams): void {
+  logFirstTurnTiming('agent-harness-worker', 'turn-start-received', { requestId: params.requestId })
   void applyScopedEnv(params.secrets?.env, async () => {
     await extension.turn.start({
       requestId: params.requestId,

@@ -15,7 +15,9 @@ import {
   dispatchDrag,
   dispatchKeypress,
   dispatchMouseClick,
+  dispatchMouseButton,
   dispatchMouseMove,
+  type MouseButtonEventInput,
   dispatchWheel,
   insertText,
 } from './input-dispatch.ts'
@@ -132,8 +134,12 @@ export class BrowserPageSession {
     }
   }
 
-  async observe(maxTextChars = 4_000, axMaxChars = 16_000): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars]))
+  async observe(
+    maxTextChars = 4_000,
+    axMaxChars = 16_000,
+    options: { preserveAxBaseline?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars, options]))
   }
 
   /** Accessibility-tree snapshot with `[ref=eN]` handles; `root` scopes to one ref. */
@@ -319,8 +325,16 @@ export class BrowserPageSession {
     return dispatchDoubleClick(this.sendJsonForInput, input)
   }
 
-  dispatchMouseMove(point: BrowserPagePoint, modifiers?: BrowserPageInputModifiers): Promise<void> {
-    return dispatchMouseMove(this.sendJsonForInput, point, modifiers)
+  dispatchMouseMove(
+    point: BrowserPagePoint,
+    modifiers?: BrowserPageInputModifiers,
+    pressedButton?: BrowserPageMouseButton,
+  ): Promise<void> {
+    return dispatchMouseMove(this.sendJsonForInput, point, modifiers, pressedButton)
+  }
+
+  dispatchMouseButton(input: MouseButtonEventInput): Promise<void> {
+    return dispatchMouseButton(this.sendJsonForInput, input)
   }
 
   dispatchDrag(input: BrowserPageDragInput): Promise<void> {

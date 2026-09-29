@@ -17,6 +17,8 @@ import test from 'node:test'
 
 import {
   ensureAgentRuntimeExecutable,
+  getAgentRuntimeValidationStats,
+  resetAgentRuntimeValidationCache,
   resolveAgentRuntimeInstallMetadata,
   resolveInstalledAgentRuntimeExecutable,
 } from '../../src/main/lib/agent-runtime/binary-installer.ts'
@@ -259,4 +261,74 @@ test('agent runtime installer immediately recovers a lock owned by a dead proces
   const startedAt = Date.now()
   assert.equal(await ensureAgentRuntimeExecutable(options), metadata.executablePath)
   assert.ok(Date.now() - startedAt < 5_000)
+})
+
+test('agent runtime installer validates a cached runtime once per process until a pinned file changes', async () => {
+  resetAgentRuntimeValidationCache()
+  const fixture = fixtureArchive()
+  const runtimeRoot = path.join(fixture.root, 'cache')
+  const manifestPath = writeManifest(
+    fixture.root,
+    fixture.integrity,
+    fixture.executableIntegrity,
+    fixture.helperIntegrity,
+  )
+  const fetchImpl: typeof fetch = async () => new Response(readFileSync(fixture.archivePath), { status: 200 })
+  const options = {
+    agentId: 'codex' as const,
+    platform: 'linux' as const,
+    arch: 'x64',
+    manifestPath,
+    runtimeRoot,
+    fetchImpl,
+  }
+
+  const executable = await ensureAgentRuntimeExecutable(options)
+  const afterInstall = getAgentRuntimeValidationStats()
+
+  // The turn-start path asks main and the worker the same question repeatedly;
+  // with the files untouched every later call is a stat-only cache hit.
+  for (let index = 0; index < 5; index += 1) {
+    assert.equal(await resolveInstalledAgentRuntimeExecutable(options), executable)
+  }
+  assert.equal(await ensureAgentRuntimeExecutable(options), executable)
+  const afterRepeats = getAgentRuntimeValidationStats()
+  assert.equal(afterRepeats.fullValidations, afterInstall.fullValidations)
+  assert.equal(afterRepeats.cacheHits, afterInstall.cacheHits + 6)
+
+  // Rewriting a pinned helper changes its size/ctime: the cache must not mask it.
+  const helper = path.join(path.dirname(path.dirname(path.dirname(executable))), 'package', 'bin', 'helper')
+  writeFileSync(helper, `#!/bin/sh\n${'# modified helper\n'.repeat(200)}`)
+  chmodSync(helper, 0o755)
+  assert.equal(await resolveInstalledAgentRuntimeExecutable(options), null)
+  assert.equal(getAgentRuntimeValidationStats().fullValidations, afterRepeats.fullValidations + 1)
+
+  // Repairing reinstalls; the fresh install is validated once and cached again.
+  assert.equal(await ensureAgentRuntimeExecutable(options), executable)
+  const afterRepair = getAgentRuntimeValidationStats()
+  assert.equal(await resolveInstalledAgentRuntimeExecutable(options), executable)
+  assert.equal(getAgentRuntimeValidationStats().fullValidations, afterRepair.fullValidations)
+  assert.equal(getAgentRuntimeValidationStats().cacheHits, afterRepair.cacheHits + 1)
+  rmSync(fixture.root, { recursive: true, force: true })
+})
+
+test('agent runtime installer shares one in-flight validation between concurrent callers', async () => {
+  resetAgentRuntimeValidationCache()
+  const fixture = fixtureArchive()
+  const runtimeRoot = path.join(fixture.root, 'cache')
+  const manifestPath = writeManifest(fixture.root, fixture.integrity, fixture.executableIntegrity, fixture.helperIntegrity)
+  const fetchImpl: typeof fetch = async () => new Response(readFileSync(fixture.archivePath), { status: 200 })
+  const options = { agentId: 'codex' as const, platform: 'linux' as const, arch: 'x64', manifestPath, runtimeRoot, fetchImpl }
+  const executable = await ensureAgentRuntimeExecutable(options)
+  resetAgentRuntimeValidationCache()
+
+  // Startup provisioning and the first turn ask about the same install at once.
+  const results = await Promise.all([
+    resolveInstalledAgentRuntimeExecutable(options),
+    resolveInstalledAgentRuntimeExecutable(options),
+    resolveInstalledAgentRuntimeExecutable(options),
+  ])
+  assert.deepEqual(results, [executable, executable, executable])
+  assert.equal(getAgentRuntimeValidationStats().fullValidations, 1)
+  rmSync(fixture.root, { recursive: true, force: true })
 })

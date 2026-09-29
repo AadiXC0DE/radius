@@ -211,3 +211,33 @@ test('auto mode returns the full tree first, then only added and removed lines w
     assert.equal(api.axSnapshot({ root: listRef, mode: 'auto' }).changed, 0)
   })
 })
+
+test('a snapshot taken with updateBaseline: false does not move the agent\'s diff baseline', () => {
+  withAx(`
+    <main>
+      <h1>Cart</h1>
+      <button>Checkout</button>
+    </main>
+  `, (api, doc) => {
+    const snapshot = api.axSnapshot as (options: { mode?: 'full' | 'diff' | 'auto'; updateBaseline?: boolean }) => { text: string; mode: string; changed: number | null }
+    // The agent reads the tree once (full), then the page changes.
+    assert.equal(snapshot({ mode: 'auto' }).mode, 'full')
+    const extra = doc.createElement('button')
+    extra.textContent = 'Apply coupon'
+    doc.querySelector('main')!.appendChild(extra)
+
+    // An evidence capture (observe with preserveAxBaseline) renders the current
+    // tree but must not become the baseline the agent diffs against.
+    const evidence = snapshot({ mode: 'full', updateBaseline: false })
+    assert.match(evidence.text, /Apply coupon/)
+    const diff = snapshot({ mode: 'auto' })
+    assert.equal(diff.mode, 'diff')
+    assert.equal((diff.changed ?? 0) > 0, true)
+    assert.match(diff.text, /\+.*Apply coupon/)
+
+    // The agent's own full read does move the baseline: the next diff is empty.
+    doc.querySelector('main')!.appendChild(doc.createElement('hr'))
+    snapshot({ mode: 'full' })
+    assert.match(snapshot({ mode: 'auto' }).text, /no accessibility-tree changes/)
+  })
+})
