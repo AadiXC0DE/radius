@@ -106,7 +106,8 @@ export const CodexLsTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, 
   const command = result?.command ?? args?.command ?? ''
   const cwd = args?.cwd ?? ''
 
-  const rawOutput = streamingOutput || result?.stdout || ''
+  // Completion can restore an early prefix omitted from output deltas.
+  const rawOutput = active ? streamingOutput : (result?.stdout ?? streamingOutput)
   const output = filterSandboxNoise(rawOutput)
   const path = extractPathFromCommand(command, cwd)
   const directoryName = getDirectoryName(path)

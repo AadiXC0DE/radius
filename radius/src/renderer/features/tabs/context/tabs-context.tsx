@@ -2513,6 +2513,7 @@ export function TabsContextProvider({
     activeTabExtras,
     activeTabGroup?.id ?? null,
     agentAuthStatuses,
+    runtimeGetWebContentsById,
   )
 
   useTabSwitcher({

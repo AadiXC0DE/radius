@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolItem } from '@inspector/chat-core'
 
-import { QuestionPromptCard } from '../QuestionPrompt'
+import { QuestionPromptCard, QuestionPrompt } from '../QuestionPrompt'
+import { QuestionHistory } from '../QuestionHistory'
 import { ToolHostProvider } from '../ToolHostContext'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -74,6 +75,32 @@ describe('QuestionPromptCard', () => {
     onPermissionReply.mockReset()
   })
 
+  it('keeps completed questions and answers in an expandable history row', async () => {
+    const item: ToolItem = {
+      ...QUESTION_ITEM,
+      status: 'completed',
+      label: 'Asked 2 questions',
+      permissionRequest: undefined,
+      questionResponse: {
+        questions: [QUESTION_ITEM.permissionRequest!.questions![0], SECRET_QUESTION_ITEM.permissionRequest!.questions![0]],
+        answers: { 'How should this work?': 'Use the default', token: 'must-not-render' },
+      },
+    }
+    await act(async () => root.render(<QuestionHistory item={item} />))
+    expect(container.textContent).toBe('Asked 2 questions')
+    const toggle = container.querySelector('button')!
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('How should this work?')
+    expect(container.textContent).toContain('Use the default')
+    expect(container.textContent).toContain('Answer provided')
+    expect(container.textContent).not.toContain('must-not-render')
+    expect(container.querySelector('[data-question-prompt-card]')).toBeNull()
+    expect(onPermissionReply).not.toHaveBeenCalled()
+    await act(async () => toggle.click())
+    expect(container.textContent).toBe('Asked 2 questions')
+  })
+
   async function renderCard(item: ToolItem = QUESTION_ITEM) {
     await act(async () => {
       root.render(
@@ -125,11 +152,14 @@ describe('QuestionPromptCard', () => {
     expect(textarea.style.overflowY).toBe('auto')
   })
 
-  it('uses the compact shared action-card surface', async () => {
+  it('uses the reference question surface with light and dark styling', async () => {
     await renderCard()
     const card = container.querySelector<HTMLElement>('[data-question-prompt-card]')
 
-    expect(card?.classList.contains('rounded-2xl')).toBe(true)
+    expect(card?.classList.contains('rounded-[22px]')).toBe(true)
+    expect(card?.className).toContain('dark:bg-[#2d2d2d]')
+    expect(card?.className).toContain('bg-white')
+    expect(container.querySelector('[aria-label="Dismiss question"]')).not.toBeNull()
     expect(card?.classList.contains('p-2')).toBe(true)
     expect(card?.className).not.toContain('rounded-[1.35rem]')
   })
@@ -274,7 +304,7 @@ describe('QuestionPromptCard', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     const submit = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent === 'Submit')
+      .find((button) => button.textContent === 'Send')
     expect(submit).not.toBeNull()
     await act(async () => {
       submit?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
@@ -300,7 +330,7 @@ describe('QuestionPromptCard', () => {
       option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     })
     const submit = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent === 'Submit')
+      .find((button) => button.textContent === 'Send')
 
     await act(async () => {
       submit()?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
@@ -318,4 +348,58 @@ describe('QuestionPromptCard', () => {
     expect(onPermissionReply).toHaveBeenCalledTimes(2)
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
+  it('does not steal composer focus or keyboard events for nonblocking questions', async () => {
+    const composer = document.createElement('textarea')
+    document.body.appendChild(composer)
+    composer.focus()
+    const onReply = vi.fn()
+    await act(async () => root.render(<QuestionPrompt promptId="async-1" questions={QUESTION_ITEM.permissionRequest!.questions!} autoFocus={false} onReply={onReply} />))
+    expect(document.activeElement).toBe(composer)
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    await act(async () => composer.dispatchEvent(enter))
+    expect(enter.defaultPrevented).toBe(false)
+    expect(onReply).not.toHaveBeenCalled()
+    await act(async () => window.dispatchEvent(new FocusEvent('focus')))
+    expect(document.activeElement).toBe(composer)
+    composer.remove()
+  })
+
+  it('requires an answer, sends the selected choice, and does not treat it as permission', async () => {
+    const onReply = vi.fn()
+    await act(async () => root.render(<QuestionPrompt promptId="async-1" questions={QUESTION_ITEM.permissionRequest!.questions!} autoFocus={false} onReply={onReply} />))
+    const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+    expect(buttons().find((button) => button.textContent === 'Send')?.disabled).toBe(true)
+    await act(async () => buttons().find((button) => button.textContent?.includes('Use the default'))?.click())
+    await act(async () => buttons().find((button) => button.textContent === 'Send')?.click())
+    expect(onReply).toHaveBeenCalledWith({ 'How should this work?': 'Use the default' })
+    expect(onPermissionReply).not.toHaveBeenCalled()
+  })
+
+  it('keeps keyboard navigation inside an async card after leaving its Other answer', async () => {
+    const onReply = vi.fn()
+    await act(async () => root.render(<QuestionPrompt promptId="async-1" questions={QUESTION_ITEM.permissionRequest!.questions!} autoFocus={false} onReply={onReply} />))
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Other answer"]')!
+    await act(async () => {
+      textarea.focus()
+      replaceTextareaValue(textarea, 'Use something custom')
+    })
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(onReply).toHaveBeenCalledExactlyOnceWith({ 'How should this work?': 'Use the default' })
+  })
+
+  it('skips or dismisses without fabricating an answer', async () => {
+    const onReply = vi.fn()
+    await act(async () => root.render(<QuestionPrompt promptId="async-1" questions={QUESTION_ITEM.permissionRequest!.questions!} autoFocus={false} onReply={onReply} />))
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Dismiss question"]')?.click())
+    expect(onReply).toHaveBeenCalledWith(null)
+  })
+
 })

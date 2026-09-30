@@ -1,3 +1,4 @@
+import { useAsyncQuestionFlow } from './use-async-question-flow'
 import * as React from 'react'
 import {
   getBrowserFocusIntent,
@@ -30,7 +31,7 @@ import {
   type ChatInputQueuedMessage,
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import { AsyncQuestionProvider, PermissionApprovalCard, PlanReplyCard, QuestionPromptCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 import {
   BackgroundTasksStrip,
   type BackgroundTaskStripEntry,
@@ -960,6 +961,19 @@ function ShellChatSurfaceControllerHost({
         },
     [agentRuns, isDocumentVisible],
   )
+  const { steerMessage: steerQuestionAnswer } = session
+  const sendAsyncQuestionAnswer = React.useCallback(async (text: string, expectedTurnId: string) => {
+    if (!await steerQuestionAnswer({ text }, { expectedTurnId })) {
+      throw new Error('This question is no longer accepting answers.')
+    }
+  }, [steerQuestionAnswer])
+  const asyncQuestion = useAsyncQuestionFlow({
+    conversationId: activeConversation.conversation.id,
+    isStreaming,
+    activeTurnId: session.activeTurnId,
+    agentRuns,
+    onSend: sendAsyncQuestionAnswer,
+  })
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const { activePlanReply, handlePlanReply } = usePlanReplyFlow({
     activeConversation,
@@ -1261,7 +1275,7 @@ function ShellChatSurfaceControllerHost({
   const isSyntheticMarkdownStreaming = Boolean(syntheticMarkdownStream.agentRuns)
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
   const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
-  const activePlanTurn = displayedIsStreaming && pendingPermissionSurface.pendingPermissionItem === null
+  const activePlanTurn = displayedIsStreaming && (!pendingPermissionSurface.pendingPermissionItem || pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question')
     ? {
         turnId: session.activeTurnId,
         turnIndex: session.activeTurnIndex,
@@ -1347,6 +1361,7 @@ function ShellChatSurfaceControllerHost({
     : { placeholderMinHeight: BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT }
 
   const messagesContent = (
+    <AsyncQuestionProvider value={asyncQuestion.controls}>
     <CitationSourceProvider sources={citationSources}>
       <ChatScrollableTranscript<(typeof userMessageEntries)[number]>
         userMessageEntries={displayedUserMessageEntries}
@@ -1377,6 +1392,7 @@ function ShellChatSurfaceControllerHost({
         suspendAgentContent={suspendAgentContent}
       />
     </CitationSourceProvider>
+    </AsyncQuestionProvider>
   )
 
   const fileInput = (
@@ -1428,26 +1444,8 @@ function ShellChatSurfaceControllerHost({
           onAddToChat: handleAddSelectionToChat,
           onAskInSideChat: handleAskSelectionInSideChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
-            ? (
-                <QuestionPromptCard
-                  // Remount on a new prompt so local card state resets
-                  // without a prop-into-state useEffect inside the card.
-                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                  item={pendingPermissionSurface.pendingPermissionItem}
-                />
-              )
-            : (
-                <PermissionApprovalCard
-                  // Remount on a new prompt so local card state
-                  // (selected option, guidance text, submitting flag)
-                  // resets without a prop-into-state useEffect inside
-                  // the card.
-                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                  item={pendingPermissionSurface.pendingPermissionItem}
-                />
-              )
+        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
+          ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
           : null,
         authFallbackBanner: (
           <AuthFallbackBanner
@@ -1477,7 +1475,7 @@ function ShellChatSurfaceControllerHost({
           : undefined,
         fileInput,
         fadeOutContent,
-        inputContent: activePlanReply
+        inputContent: activePlanReply && !asyncQuestion.pending && pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind !== 'question'
           ? (
               <PlanReplyCard
                 key={activePlanReply.item.key}
@@ -1489,6 +1487,9 @@ function ShellChatSurfaceControllerHost({
               <ShellChatComposerControllerHost
                 activeConversation={activeConversation}
                 activityContent={composerActivityContent}
+                questionContent={pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
+                  ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+                  : asyncQuestion.content}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
@@ -1535,6 +1536,7 @@ type ChatInputProps = React.ComponentProps<typeof ChatInput>
 interface ShellChatComposerControllerHostProps {
   activeConversation: ActiveConversationIdentity
   activityContent?: React.ReactNode
+  questionContent?: React.ReactNode
   attachments: ReturnType<typeof useBrowserShellImageAttachments>
   capabilities: BrowserShellChatSession['chatContext']['capabilities']
   chatContext: BrowserShellChatSession['chatContext']
@@ -1565,6 +1567,7 @@ interface ShellChatComposerControllerHostProps {
 
 export interface ChatComposerController {
   activityContent?: React.ReactNode
+  questionContent?: React.ReactNode
   input: string
   setInput: ChatInputProps['onChange']
   placeholder?: string
@@ -1601,6 +1604,7 @@ export interface ChatComposerCoreProps {
 function ShellChatComposerControllerHost({
   activeConversation,
   activityContent,
+  questionContent,
   attachments,
   capabilities,
   chatContext,
@@ -2631,6 +2635,7 @@ function ShellChatComposerControllerHost({
   const composerController = React.useMemo<ChatComposerController>(
     () => ({
       activityContent,
+      questionContent,
       input,
       setInput,
       isStreaming,
@@ -2656,6 +2661,7 @@ function ShellChatComposerControllerHost({
     [
       activeConversation.browserTabId,
       activityContent,
+      questionContent,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
@@ -2695,6 +2701,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         value={controller.input}
         onChange={controller.setInput}
         activityContent={controller.activityContent}
+        questionContent={controller.questionContent}
         placeholder={controller.placeholder}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}

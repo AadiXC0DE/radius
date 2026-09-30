@@ -250,6 +250,7 @@ import type {
   BrowserShellPermissionReplyPayload,
   BrowserShellPermissionReplyResponse,
   BrowserShellPlanReplyPayload,
+  BrowserShellQuestionResolvePayload,
   BrowserShellPlanReplyResponse,
   BrowserShellSaveTextFileRequest,
   BrowserShellSaveTextFileResponse,
@@ -2646,6 +2647,7 @@ declare global {
       chatPermissionReply: (
         payload: BrowserShellPermissionReplyPayload,
       ) => Promise<BrowserShellPermissionReplyResponse>
+      chatQuestionResolve: (payload: BrowserShellQuestionResolvePayload) => Promise<BrowserShellPermissionReplyResponse>
       chatPlanReply: (payload: BrowserShellPlanReplyPayload) => Promise<BrowserShellPlanReplyResponse>
       onChatAuthFallback: (
         callback: (payload: BrowserShellChatAuthFallbackPayload) => void,

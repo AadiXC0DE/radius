@@ -43,6 +43,7 @@ import {
 import { normalizeLanguage } from '../helpers/diffUtils'
 import { getSetiIconData } from './setiFileIcon'
 import { useToolHostContext } from '../tools/ToolHostContext'
+import { AsyncQuestionChip } from '../tools/AsyncQuestionChip'
 
 export interface SharedAgentItemRendererProps {
   item: AgentEventItem
@@ -72,10 +73,13 @@ function SharedAgentItemRendererImpl({
   )
   const renderDefault = (): React.ReactNode => {
     switch (item.kind) {
-    case 'assistant':
-      return (
+    case 'assistant': {
+      const text = item.asyncQuestions?.length
+        ? item.asyncQuestions.map((question) => question.question).join('\n\n')
+        : item.text
+      const content = (
         <SharedAssistantTextView
-          text={item.text}
+          text={text}
           segmentId={item.segmentId}
           runId={item.runId}
           isFinal={item.isFinal || !isStreaming}
@@ -83,6 +87,8 @@ function SharedAgentItemRendererImpl({
           components={assistantMarkdownComponents}
         />
       )
+      return item.asyncQuestions?.length ? <AsyncQuestionChip item={item}>{content}</AsyncQuestionChip> : content
+    }
     case 'thinking':
       if (!item.text) return null
       return (
@@ -99,6 +105,7 @@ function SharedAgentItemRendererImpl({
     case 'tool':
       return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading} />
     case 'system':
+      if (item.display === 'status' && (item.presentation === 'steering' || item.message.trim() === 'Steered conversation')) return null
       return <SystemNoticeView item={item as unknown as SharedSystemItem} isStreaming={isStreaming} />
     case 'error':
       return <SharedErrorNoticeView item={item} />

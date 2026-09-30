@@ -47,6 +47,7 @@ import {
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPlanReplyPayload,
+  type BrowserShellQuestionResolvePayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellRuntimeProvider,
   PI_RUNTIME_PROVIDER_ID,
@@ -1496,6 +1497,36 @@ export class ChatTurnService {
       tool: pending.tool,
       request: pending.request,
     }, 'completed')
+    return true
+  }
+
+  /** Acceptance can race turn completion; persist an accepted answer even after execution ends. */
+  resolveAsyncQuestion(payload: BrowserShellQuestionResolvePayload): boolean {
+    if (!payload || typeof payload.conversationId !== 'string' || typeof payload.turnId !== 'string'
+      || typeof payload.itemId !== 'string' || !['answered', 'dismissed'].includes(payload.resolution)) return false
+    if (this.journal.getTurnConversationId(payload.turnId) !== payload.conversationId) return false
+    const events = this.journal.getEventsAfter(payload.turnId, 0)
+    const question = events.find((event) => event.kind === 'message.completed'
+      && event.payload.itemId === payload.itemId && Array.isArray(event.payload.asyncQuestions)
+      && event.payload.asyncQuestions.length > 0)
+    if (!question) return false
+    const resolution = events.findLast((event) => event.kind === 'question.resolved' && event.payload.itemId === payload.itemId)
+    // Dismissal only hides the card; an answer accepted during that turn can replace it.
+    // An accepted answer is final and must never be downgraded or duplicated.
+    if (resolution?.payload.resolution === 'answered' || resolution?.payload.resolution === payload.resolution) return true
+    const active = this.activeByTurnId.get(payload.turnId)
+    const event = createCanonicalRadiusAgentEvent({
+      conversationId: payload.conversationId,
+      turnId: payload.turnId,
+      seq: active ? active.nextSeq++ : events.reduce((last, entry) => Math.max(last, entry.seq), 0) + 1,
+      kind: 'question.resolved',
+      source: question.source,
+      runId: question.runId,
+      payload: { itemId: payload.itemId, resolution: payload.resolution },
+    })
+    if (active) this.persistAndBroadcast(active, [event])
+    else this.journal.appendEvents([event])
+    this.journal.flushTurn(payload.turnId)
     return true
   }
 

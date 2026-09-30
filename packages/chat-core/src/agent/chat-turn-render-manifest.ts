@@ -214,6 +214,7 @@ function isRenderable(item: AgentEventItem): boolean {
   if (isTurnDiffSurface(item)) return false
   switch (item.kind) {
     case 'assistant':
+      return Boolean(item.asyncQuestions?.length) || item.text.trim().length > 0
     case 'thinking':
       return item.text.trim().length > 0 || (item.kind === 'thinking' && Boolean(item.children?.some(isRenderable)))
     case 'system':
@@ -318,7 +319,7 @@ function collectExpandedWorkSource(item: AgentEventItem, block: ChatWorkBlockRen
     return
   }
   const text = item.kind === 'assistant'
-    ? item.text
+    ? item.asyncQuestions?.length ? item.asyncQuestions.map((question) => question.question).join('\n\n') : item.text
     : item.kind === 'error'
       ? item.message
       : item.kind === 'log'
@@ -394,7 +395,7 @@ function appendRunSource(
   let runHasFinalAssistant = false
   let runHasError = false
   const flushWork = () => {
-    if (!pendingWork || pendingWork.itemCount === 0) {
+    if (!pendingWork || pendingWork.segments.length === 0) {
       pendingWork = null
       return
     }
@@ -484,6 +485,7 @@ function appendRunSource(
     }
 
     if (item.kind === 'assistant'
+      && !item.asyncQuestions?.length
       && item.text.trim().length > 0
       && (item.isFinal || index === lastAssistantIndex)
       && !hasLaterWork(items, index)) {
@@ -499,13 +501,14 @@ function appendRunSource(
 
     if (item.kind === 'system' && (isSteeringStatus(item) || isReconnectStatus(item))) {
       const block = workBlock()
-      block.itemCount += 1
       const status = item.message
-      boundedPush(block.pinnedStatusBlocks, status, MAX_TEXT_BLOCKS)
       if (isSteeringStatus(item)) {
-        block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status })
+        // Keep the reply position, without reserving a visible status row.
+        block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: '' })
         state.nextSteerOrdinal += 1
       } else {
+        block.itemCount += 1
+        boundedPush(block.pinnedStatusBlocks, status, MAX_TEXT_BLOCKS)
         block.segments.push({ kind: 'reconnecting', status })
       }
       recordWorkTiming(item)

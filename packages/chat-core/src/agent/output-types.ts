@@ -50,6 +50,8 @@ export type AssistantItem = {
   /** When the first text of this segment arrived; anchors work-header timing for turns that open with text. */
   startedAtMs?: number
   memoryCitation?: AgentMemoryCitation
+  asyncQuestions?: import('./types').AgentQuestion[]
+  questionResolution?: 'answered' | 'dismissed'
 }
 
 /**
@@ -78,6 +80,7 @@ export type ToolItem = {
    * (`started` / `cancelled`).
    */
   permissionRequest?: import('./types').AgentPermissionRequest
+  questionResponse?: import('./types').AgentQuestionResponse
   /** Native plan review state declared by the originating harness. */
   planProposal?: import('./types').AgentPlanProposal
   /** Structured payload with args, result, and streaming output */

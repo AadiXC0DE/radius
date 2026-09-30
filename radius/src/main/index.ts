@@ -895,6 +895,7 @@ import {
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
   CHAT_PLAN_REPLY_CHANNEL,
+  CHAT_QUESTION_RESOLVE_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -932,6 +933,7 @@ import {
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
   type BrowserShellPlanReplyPayload,
+  type BrowserShellQuestionResolvePayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -6788,6 +6790,11 @@ app.whenReady().then(async () => {
       }
     },
   )
+  ipcMain.handle(CHAT_QUESTION_RESOLVE_CHANNEL, (_event, payload: BrowserShellQuestionResolvePayload) => {
+    return chatTurnService.resolveAsyncQuestion(payload)
+      ? { ok: true }
+      : { ok: false, error: 'This question is no longer available.' }
+  })
   ipcMain.handle(
     CHAT_PLAN_REPLY_CHANNEL,
     async (_event, payload: BrowserShellPlanReplyPayload): Promise<BrowserShellPlanReplyResponse> => {

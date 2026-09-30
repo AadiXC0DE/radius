@@ -92,6 +92,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.stopBackgroundTask',
   'agent.replyToPermission',
   'agent.replyToPlan',
+  'agent.resolveQuestion',
 ])
 
 const currentWindowGroupKeys = new Map<string, number>()
@@ -741,6 +742,11 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
   if (path === 'agent.replyToPermission') {
     return await browserShell.chatPermissionReply(
       scopedArgs[0] as Parameters<typeof browserShell.chatPermissionReply>[0],
+    )
+  }
+  if (path === 'agent.resolveQuestion') {
+    return await browserShell.chatQuestionResolve(
+      scopedArgs[0] as Parameters<typeof browserShell.chatQuestionResolve>[0],
     )
   }
   if (path === 'agent.replyToPlan') {

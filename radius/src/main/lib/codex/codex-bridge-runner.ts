@@ -979,12 +979,15 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       }
       if (method === 'turn/completed') {
         // The current app-server protocol has no turn/failed notification:
-        // failures arrive as turn/completed with turn.status === 'failed'.
+        // failures and interruptions both arrive as turn/completed. An
+        // interruption can carry an error (for example, tooManyDenials).
         const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
-        if (params?.turn?.status === 'failed') {
+        if (params?.turn?.status === 'failed' || params?.turn?.status === 'interrupted') {
           finish({
             ok: false,
-            reason: active.aborted ? 'aborted' : 'error',
+            reason: active.aborted || (params.turn.status === 'interrupted' && !params.turn.error)
+              ? 'aborted'
+              : 'error',
             message: params.turn.error?.message,
           })
         } else {

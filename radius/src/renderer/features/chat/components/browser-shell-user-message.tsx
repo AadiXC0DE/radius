@@ -1,6 +1,7 @@
 import * as React from 'react'
 import {
   UserMessage,
+  MarkdownMessage,
 } from '@inspector/chat-ui'
 import type {
   AttachedImageLike,
@@ -155,6 +156,13 @@ function BrowserShellUserMessageImpl({
     <UserMessage
       text={entry.htmlContent ?? entry.text ?? ''}
       contentAsHTML={Boolean(entry.htmlContent)}
+      enableEditing={!entry.questionReplies}
+      readOnlyContent={entry.questionReplies ? <div className="flex min-w-0 flex-col gap-3 text-[15px] leading-6" data-question-replies>
+        {entry.questionReplies.map(({ questionItemId, question, answer }) => <div key={questionItemId} className="flex min-w-0 flex-col gap-1">
+          <span className="truncate opacity-70" title={question}>{question}</span>
+          <MarkdownMessage text={answer} />
+        </div>)}
+      </div> : undefined}
       messageKey={`user-${entry.key}`}
       messageIndex={args.index}
       historyIndex={entry.messageIndex}

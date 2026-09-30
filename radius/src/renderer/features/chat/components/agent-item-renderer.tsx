@@ -172,6 +172,7 @@ function maybeRenderWithCitations(
   item: AgentEventItem,
 ): React.ReactNode | null {
   if (item.kind !== 'assistant') return null
+  if (item.asyncQuestions?.length) return null
   // Only intercept when there's at least one `[src:N]` marker — otherwise
   // we'd lose the chat-ui markdown formatting for plain replies.
   if (!/\[src:\d+\]/.test(item.text ?? '')) return null

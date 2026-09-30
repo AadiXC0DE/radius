@@ -11,7 +11,6 @@ import {
   codexCredentialSourceForPreferences,
 } from '@shared/codex/codex-bridge-model-catalog.ts'
 import {
-  CODEX_BRIDGE_ASTRA_MODEL_ID,
   codexBridgeRuntimeModelId,
   normalizeCodexBridgeModelDisplayLabel,
   type CodexBridgeCredentialSource,
@@ -132,7 +131,7 @@ export async function fetchCodexBridgeModelCatalog(
   const configContents = await readFile(providerConfig.configPath, 'utf8').catch(() => '')
   const cacheFingerprint = createAgentHarnessModelCatalogFingerprint({
     schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
-    runtime: '@openai/codex@0.152.1',
+    runtime: '@openai/codex@0.159.2',
     credentialSource,
     setupLaneId: input.setupLaneId,
     configContents,
@@ -167,19 +166,9 @@ export async function fetchCodexBridgeModelCatalog(
       }
     } while (cursor)
 
-    // Keep Astra selectable while the pinned app-server's model catalog catches up.
-    const astraRuntimeModelId = codexBridgeRuntimeModelId(CODEX_BRIDGE_ASTRA_MODEL_ID)
-    if (!modelsById.has(astraRuntimeModelId)) {
-      const fallbackAstraModel = fallback.models.find((model) => model.id === astraRuntimeModelId)
-      if (fallbackAstraModel) {
-        modelsById.set(astraRuntimeModelId, { ...fallbackAstraModel, isDefault: false })
-      }
-    }
-    const discoveredModels = [...modelsById.values()]
-    const astraModel = modelsById.get(astraRuntimeModelId)
-    const models = astraModel
-      ? [astraModel, ...discoveredModels.filter((model) => model.id !== astraRuntimeModelId)]
-      : discoveredModels
+    // Successful discovery is authoritative for availability and ordering.
+    // Static models are only a fallback when discovery itself fails.
+    const models = [...modelsById.values()]
     const availableModels = models.filter((model) => model.hidden !== true && model.available !== false)
     if (availableModels.length === 0) throw new Error('Codex app-server returned no visible models.')
     const configuredRuntimeModel = configuredModel

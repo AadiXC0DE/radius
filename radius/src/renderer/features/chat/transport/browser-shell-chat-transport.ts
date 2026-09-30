@@ -187,15 +187,17 @@ export async function steerActiveBrowserShellChatTurn({
   text,
   message,
   imageAttachments,
+  expectedTurnId,
 }: {
   scopeId: string
   sessionId: string
   text: string
   message: ChatMessage
   imageAttachments?: ChatAttachment[]
+  expectedTurnId?: string
 }): Promise<boolean> {
   const control = activeTurnControls.get(activeTurnControlKey(scopeId, sessionId))
-  if (!control) return false
+  if (!control || (expectedTurnId !== undefined && control.turnId !== expectedTurnId)) return false
   const images = imageAttachments
     ?.map(imageAttachmentToSteerImage)
     .filter((image): image is RadiusSteerImage => Boolean(image))

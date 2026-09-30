@@ -2573,9 +2573,14 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
   }
 })
 
-test('codex bridge reports failed turns from turn/completed status', async () => {
-  // The current app-server protocol has no turn/failed notification; failures
-  // arrive as turn/completed with turn.status === 'failed' and turn.error.
+for (const { status, error, reason } of [
+  { status: 'failed', error: { message: 'model overloaded' }, reason: 'error' },
+  { status: 'interrupted', error: { message: 'Approval review stopped this turn', codexErrorInfo: 'tooManyDenials' }, reason: 'error' },
+  { status: 'interrupted', error: null, reason: 'aborted' },
+] as const) {
+test(`codex bridge reports ${status} turns (${reason}) from turn/completed`, async () => {
+  // 0.159 also carries errors on interrupted turns. Neither interruption
+  // nor failure may be presented as successful completion.
   const dir = await mkdtemp(join(tmpdir(), 'radius-codex-turn-failed-'))
   const serverPath = join(dir, 'fake-codex-turn-failed-server.mjs')
   const codexHome = join(dir, 'codex-home')
@@ -2602,7 +2607,7 @@ test('codex bridge reports failed turns from turn/completed status', async () =>
             method: 'turn/completed',
             params: {
               threadId: 'thread-turn-failed',
-              turn: { id: 'turn-failed', items: [], status: 'failed', error: { message: 'model overloaded' } },
+              turn: { id: 'turn-failed', items: [], status: ${JSON.stringify(status)}, error: ${JSON.stringify(error)} },
             },
           }) + '\\n')
         }, 0)
@@ -2662,7 +2667,7 @@ test('codex bridge reports failed turns from turn/completed status', async () =>
       },
     })
 
-    assert.deepEqual(endPayloads, [{ ok: false, reason: 'error', message: 'model overloaded' }])
+    assert.deepEqual(endPayloads, [{ ok: false, reason, message: error?.message }])
   } finally {
     restoreResourcesPath()
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME
@@ -2670,6 +2675,7 @@ test('codex bridge reports failed turns from turn/completed status', async () =>
     await rm(dir, { recursive: true, force: true })
   }
 })
+}
 
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.

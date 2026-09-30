@@ -121,7 +121,7 @@ describe('canonical Radius agent events', () => {
         type: 'tool_call',
         subtype: 'completed',
         callId: 'question-tool-1',
-        toolLabel: 'Answered 2 questions',
+        toolLabel: 'Asked 2 questions',
         labelAuthoritative: true,
         tool: { kind: 'question', protocol: 'native' },
       },
@@ -131,11 +131,15 @@ describe('canonical Radius agent events', () => {
     const item = state.agentItems.find((candidate): candidate is ToolItem => candidate.kind === 'tool')
     expect(item).toMatchObject({
       callId: 'question-tool-1',
-      label: 'Answered 2 questions',
+      label: 'Asked 2 questions',
       status: 'completed',
       tool: { kind: 'question', protocol: 'native' },
     })
     expect(item?.permissionRequest).toBeUndefined()
+    expect(item?.questionResponse).toEqual({ questions: request.questions, answers: { layout: 'Editorial', audience: 'Teams' } })
+    // Replaying persisted events reconstructs the same answer history.
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify(events)))
+    expect(findToolItem(replay.agentItems, 'question-tool-1')?.questionResponse).toEqual(item?.questionResponse)
   })
 
   it('preserves project identity through canonical tool projection and reduction', () => {

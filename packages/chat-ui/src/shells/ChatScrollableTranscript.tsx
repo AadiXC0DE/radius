@@ -31,7 +31,8 @@ import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrappe
 import { RollingDiffStats } from '../components/RollingDiffStats'
 import { ProjectionTextSkeleton } from '../components/ProjectionTextSkeleton'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
-import { isCompactionTool } from '../tools/helpers'
+import { isCompactionTool, isQuestionTool } from '../tools/helpers'
+import { useAsyncQuestionControls } from '../tools/AsyncQuestionChip'
 import { ChatEmptyState } from './ChatEmptyState'
 import { CopyAgentResponseButton } from './CopyAgentResponseButton'
 import { PlanningTransition } from '../agent-items/PlanningTransition'
@@ -495,6 +496,7 @@ function estimateAgentItemHeight(
 ): number {
   switch (item.kind) {
     case 'assistant':
+      if (item.asyncQuestions?.length) return 40
       return 24 + estimateWrappedTextLineCount(item.text, charactersPerLine) * 24
     case 'thinking':
       return item.isComplete ? 44 : 52 + Math.min(8, estimateWrappedTextLineCount(item.text, charactersPerLine)) * 20
@@ -1094,7 +1096,7 @@ function hasRenderableAgentItemSurface(item: AgentEventItem): boolean {
 
   switch (item.kind) {
     case 'assistant':
-      return item.text.trim().length > 0
+      return Boolean(item.asyncQuestions?.length) || item.text.trim().length > 0
     case 'thinking':
       return item.text.trim().length > 0 || Boolean(item.children?.some(hasRenderableAgentItemSurface))
     case 'interleaved-explore':
@@ -1858,9 +1860,7 @@ const WorkedActivityDisclosure: React.FC<{
       )}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
-          (shared toggle); pinned segments — steer bubbles and their steering
-          boundary labels — stay visible, so the boundary always sits between
-          the user message and the disclosure's footer divider. */}
+          (shared toggle); pinned reply bubbles stay visible in arrival order. */}
       {segments.map((segment) =>
         segment.kind === 'pinned' ? (
           <div
@@ -2152,6 +2152,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   suppressCopyResponseButton?: boolean
 }) {
   const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext)
+  const asyncQuestionControls = useAsyncQuestionControls()
 
   const itemCount = item.entry.items.length
   const itemKey = `agent-${item.entry.key}`
@@ -2233,12 +2234,17 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       // out below the collapsed "Worked" block once the turn ends.
       const isFinalAssistantText =
         orderedAgentItem.kind === 'assistant' &&
+        !orderedAgentItem.asyncQuestions?.length &&
         orderedAgentItem.text.trim().length > 0 &&
         (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
         !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
         !(isStreaming && isLastAgentRun)
       const isWorkItem =
         !isFinalAssistantText &&
+        // Only the recovery action stays outside work. Open and answered
+        // questions are normal activity, not permanent transcript badges.
+        !(orderedAgentItem.kind === 'assistant' && orderedAgentItem.asyncQuestions?.length
+          && asyncQuestionControls?.state(orderedAgentItem) === 'pending') &&
         !isPlanDocumentItem(orderedAgentItem) &&
         !isCompactionToolItem(orderedAgentItem) &&
         // Steering and reconnect notices belong to the active work region;
@@ -2269,11 +2275,11 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     }
   }
 
-  const workEntries = renderedEntries.filter((entry) => entry.isWorkItem)
+  const workEntries = renderedEntries.filter((entry) => entry.isWorkItem && !isSteeringTranscriptStatusItem(entry.agentItem))
   const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem)
   const finalAgentResponseParts: string[] = []
   for (const entry of finalEntries) {
-    if (entry.agentItem.kind !== 'assistant') continue
+    if (entry.agentItem.kind !== 'assistant' || entry.agentItem.asyncQuestions?.length) continue
     const responsePart = entry.agentItem.text.trim()
     if (responsePart) finalAgentResponseParts.push(responsePart)
   }
@@ -2491,7 +2497,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: renderIntraTurnUserEntry(bubble),
           })
         }
-        pendingSegments.push({ kind: 'boundary', entry })
+        // The marker orders the reply but has no visible row or divider.
         continue
       }
       if (isReconnectTranscriptStatusItem(entry.agentItem)) {
@@ -2597,7 +2603,9 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     )
   }
 
-  const showPlanningDuringGap = isLastAgentRun && (isAwaitingAgentEvent || isCompacting) && !hasCompactionBoundary
+  const hasPendingQuestion = workEntries.some(({ agentItem }) =>
+    agentItem.kind === 'tool' && agentItem.status === 'pending' && isQuestionTool(agentItem))
+  const showPlanningDuringGap = isLastAgentRun && (isAwaitingAgentEvent || isCompacting) && !hasCompactionBoundary && !hasPendingQuestion
 
   return (
     <AgentRunContent

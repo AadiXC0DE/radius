@@ -1,6 +1,7 @@
 export { ToolEventRenderer } from './ToolEventRenderer';
 export { PermissionApprovalCard } from './PermissionApproval';
-export { QuestionPromptCard } from './QuestionPrompt';
+export { QuestionPromptCard, QuestionPrompt } from './QuestionPrompt';
+export { AsyncQuestionChip, AsyncQuestionProvider } from './AsyncQuestionChip';
 export { ToolHostProvider, useDefaultInspectorScreenshotData, useToolHostContext, } from './ToolHostContext';
 export { BashExploreTool, BashExploreView, BashExploreToolPresentation, BashExploreToolView, } from './BashExplore';
 export { BashLsTool, BashLsView } from './BashLs';

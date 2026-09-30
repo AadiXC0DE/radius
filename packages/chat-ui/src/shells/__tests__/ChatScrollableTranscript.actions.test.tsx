@@ -18,6 +18,8 @@ import {
 import { SystemNoticeView } from '../../components/SystemNoticeView'
 import { getCachedChatTurnLayoutPlanFromSource, getCachedChatUserMessageHeight } from '../chatTurnDeterministicLayout'
 import { SharedInterleavedExploreView } from '../../agent-items/SharedInterleavedExploreView'
+import { SharedAgentItemRenderer } from '../../agent-items/SharedAgentItemRenderer'
+import { AsyncQuestionProvider } from '../../tools/AsyncQuestionChip'
 import {
   agentItemMeasurementIdentity,
   ChatScrollableTranscript,
@@ -652,6 +654,63 @@ describe('ChatScrollableTranscript assistant actions', () => {
   let container: HTMLDivElement
   let root: Root
 
+  it.each(['Which format?', ''])('keeps the question chip accessible outside collapsed work (text: %s)', async (text) => {
+    const run = assistantRun('question-run', 0)
+    const question = { ...run.items[0], kind: 'assistant' as const, key: 'question', runId: run.runId,
+      segmentId: 'question', text, isFinal: true,
+      asyncQuestions: [{ question: 'Which format?', header: 'Format', options: [{ label: 'Markdown' }] }] }
+    run.items.unshift({ kind: 'tool', key: 'read', runId: run.runId, callId: 'read', status: 'completed', toolName: 'Read', label: 'Read' }, question)
+    const open = vi.fn()
+    await act(async () => root.render(
+      <AsyncQuestionProvider value={{ open, state: () => 'pending' }}>
+        <ChatScrollableTranscript
+          userMessageEntries={[userEntry('user', 0, 1)]}
+          agentRunEntries={[run]}
+          renderUserMessage={() => <div>Prompt</div>}
+          renderAgentItem={(item) => <SharedAgentItemRenderer item={item} />}
+          isStreaming={false}
+        />
+      </AsyncQuestionProvider>,
+    ))
+    const chip = container.querySelector<HTMLButtonElement>('button[data-async-question-chip]')
+    expect(chip).not.toBeNull()
+    expect(chip!.closest('[data-streaming-style-part="worked-disclosure"]')).toBeNull()
+    expect(container.querySelector('[data-streaming-style-part="worked-disclosure-button"]')?.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => chip!.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith(question)
+  })
+
+  it.each(['open', 'answered', 'unavailable'] as const)('keeps %s questions inside work without a permanent pill', async (state) => {
+    const run = assistantRun('question-run', 0)
+    const question = { kind: 'assistant' as const, key: 'question', runId: run.runId,
+      segmentId: 'question', text: 'Which format?', isFinal: true,
+      questionResolution: state === 'answered' ? 'answered' as const : undefined,
+      asyncQuestions: [{ question: 'Which format?', options: [{ label: 'Markdown' }] }] }
+    run.items.unshift(question)
+    const render = (current: 'open' | 'answered' | 'unavailable') => (
+      <AsyncQuestionProvider value={{ open: vi.fn(), state: () => current }}>
+        <ChatScrollableTranscript
+          userMessageEntries={[userEntry('user', 0, 1)]}
+          agentRunEntries={[run]}
+          renderUserMessage={() => <div>Prompt</div>}
+          renderAgentItem={(item) => <SharedAgentItemRenderer item={item} />}
+          isStreaming={current === 'open'}
+        />
+      </AsyncQuestionProvider>
+    )
+    await act(async () => root.render(render(state)))
+    expect(container.querySelector('[data-async-question-chip]')).toBeNull()
+    if (state !== 'open') {
+      const disclosure = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')
+      expect(disclosure?.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => disclosure!.click())
+    }
+    const questionRow = container.querySelector(`[data-async-question-state="${state}"]`)
+    expect(questionRow?.textContent).toContain('Which format?')
+    expect(questionRow?.closest('[data-streaming-style-part="worked-disclosure"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Question 1 Answered')
+  })
+
   beforeEach(() => {
     window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
       void callback
@@ -963,7 +1022,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(row?.className).toContain('pointer-events-none')
   })
 
-  it('keeps the steering boundary below its message when Worked is collapsed or expanded', async () => {
+  it('keeps steering replies ordered without visible boundaries when Worked is collapsed or expanded', async () => {
     const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
       if (item.kind === 'assistant') return <p>{item.text}</p>
       if (item.kind === 'system') return <span>{item.message}</span>
@@ -1006,10 +1065,10 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(disclosureButton?.getAttribute('aria-expanded')).toBe('false')
     expect(Array.from(pinnedSegments ?? []).map((segment) => segment.textContent)).toEqual([
       'Please steer this turn',
-      'Steered conversation',
     ])
     expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
-    expect(pinnedSegments?.[1]?.className).toContain('-ml-3.5')
+    expect(container.textContent).not.toContain('Steered conversation')
+    expect(pinnedSegments).toHaveLength(1)
 
     await act(async () => {
       disclosureButton?.click()
@@ -1020,8 +1079,51 @@ describe('ChatScrollableTranscript assistant actions', () => {
       '[data-streaming-style-part="worked-disclosure-pinned"]',
     ) ?? []).map((segment) => segment.textContent)).toEqual([
       'Please steer this turn',
-      'Steered conversation',
     ])
+  })
+
+  it('does not create an empty Worked disclosure or divider for steering alone', async () => {
+    const run = steeringBoundaryRun('run-only-steer', 0)
+    run.items = run.items.filter((item) => item.kind === 'system' || item.kind === 'assistant')
+    const entries = [userEntry('user-1', 0, 1_000), {
+      ...userEntry('steer-1', 0, 2_000), messageIndex: 1, text: 'Ordered reply', delivery: 'steer' as const,
+    }]
+    const render = (agentRun: AgentRunEntry) => <ChatScrollableTranscript
+      userMessageEntries={entries}
+      agentRunEntries={[agentRun]}
+      renderUserMessage={(entry) => <div>{entry.text}</div>}
+      renderAgentItem={(item) => item.kind === 'assistant' ? <p>{item.text}</p> : null}
+      suppressEmptyState
+    />
+    await act(async () => root.render(render(run)))
+    expect(container.textContent).toContain('Ordered reply')
+    expect(container.textContent).not.toContain('Steered conversation')
+    expect(container.querySelector('[data-streaming-style-part="worked-disclosure"]')).toBeNull()
+    expect(container.textContent!.indexOf('Ordered reply')).toBeLessThan(container.textContent!.indexOf('Reply after steer'))
+    await act(async () => root.render(render({ ...run, items: [{
+      kind: 'system', key: 'pending', runId: run.runId, level: 'info', message: 'Loading', display: 'status',
+      details: { projectionPending: true, projectionPendingRenderManifest: buildChatTurnRenderManifest([run]) },
+    }] })))
+    expect(container.textContent).toContain('Ordered reply')
+    expect(container.querySelector('[data-streaming-style-part="worked-disclosure"]')).toBeNull()
+  })
+
+  it('shows pending question activity without dimming it behind a Thinking placeholder', async () => {
+    await act(async () => root.render(<ChatScrollableTranscript
+      userMessageEntries={[userEntry('user', 0, 1_000)]}
+      agentRunEntries={[{ key: 'run', runId: 'run', turnIndex: 0, items: [{
+        kind: 'tool', key: 'question', runId: 'run', callId: 'question',
+        toolName: 'CodexRequestUserInput', label: 'Asking question', status: 'pending',
+        tool: { kind: 'question', protocol: 'native', isExploreLike: false },
+      }] }]}
+      isStreaming
+      isAwaitingAgentEvent
+      renderUserMessage={(entry) => <div>{entry.text}</div>}
+      renderAgentItem={(item) => item.kind === 'tool' ? <span>{item.label}</span> : null}
+      suppressEmptyState
+    />))
+    expect(container.textContent).toContain('Asking question')
+    expect(container.textContent).not.toContain('Thinking')
   })
 
   it('preserves steering bubbles between pending skeletons without showing work controls', async () => {

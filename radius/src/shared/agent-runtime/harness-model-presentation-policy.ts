@@ -1,6 +1,5 @@
 import type { BrowserShellRuntimeProvider } from '../chat/contracts.ts'
 import {
-  CODEX_BRIDGE_ASTRA_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
   normalizeCodexBridgeModelDisplayLabel,
 } from '../codex/codex-bridge-runtime.ts'
@@ -12,11 +11,9 @@ import type {
 const MODEL_PRESENTATION_POLICIES: Partial<Record<BrowserShellRuntimeProvider, AgentHarnessModelPresentationPolicy>> = {
   'codex-bridge': {
     maxPrimaryModels: 3,
-    primaryCanonicalModelIds: [
-      CODEX_BRIDGE_ASTRA_MODEL_ID,
-      'gpt-5.6-sol',
-      'gpt-5.6-terra',
-    ],
+    // Codex orders its live catalog. Pinning model generations here hides new
+    // releases behind older models; remaining entries stay in More Models.
+    primaryCanonicalModelIds: [],
   },
   'claude-code': {
     maxPrimaryModels: 3,

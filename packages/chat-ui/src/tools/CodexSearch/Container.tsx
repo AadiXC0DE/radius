@@ -50,14 +50,14 @@ export const CodexSearchTool: React.FC<{ item: ToolItem; payload: CodexSearchPay
 
   const output = React.useMemo(() => {
     const streamingOutput = payload?.streamingOutput ?? ''
-    const stdout = success?.stdout ?? ''
-    const cleanedStreaming = streamingOutput
+    // The completed aggregate is authoritative, even when it is empty.
+    const rawOutput = active ? streamingOutput : (success?.stdout ?? streamingOutput)
+    return rawOutput
       .split('\n')
       .filter((line) => !line.includes('Operation not permitted') && !line.includes('shellenv.sh'))
       .join('\n')
       .trim()
-    return cleanedStreaming || stdout
-  }, [payload?.streamingOutput, success?.stdout])
+  }, [active, payload?.streamingOutput, success?.stdout])
 
   const matches = React.useMemo(() => parseSearchOutput(output), [output])
   const fileGroups = React.useMemo(() => groupMatchesByFile(matches), [matches])

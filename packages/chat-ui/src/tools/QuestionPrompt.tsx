@@ -1,38 +1,51 @@
 /**
- * Question card for agent question prompts (`AgentPermissionRequest`
- * with `kind: 'question'`, e.g. Claude Code's AskUserQuestion tool).
- *
- * Renders in the same slots as `PermissionApprovalCard` whenever the
- * pending request carries questions. The user answers each question by
- * picking a provider-supplied option or typing a free-text "Other"
- * answer, then submits all answers at once (`allow_once` + `answers`
- * keyed by the provider's stable key or question text, multi-select joined
- * with `', '`).
- * "Chat about it instead" mirrors the CLI's dismiss affordance: it
- * declines the prompt (bare `deny`) so the card dispels and the user
- * continues in the conversation.
- *
- * Like the approval card, local state deliberately has no
- * reset-on-prop-change effects: hosts pass `key={permissionId}` so a
- * fresh prompt remounts the card.
+ * Shared question card, anchored in the composer stack. The blocking adapter
+ * preserves native permission replies; nonblocking hosts provide onReply and
+ * keep focus in the composer. Local drafts remount with the prompt identity.
  */
 
 import * as React from 'react'
-import { Check, CornerDownLeft } from 'lucide-react'
+import { ArrowRight, Check, MessageCircleQuestion, Pencil, X } from 'lucide-react'
 
 import type { AgentQuestion, ToolItem } from '@inspector/chat-core'
 
-import {
-  actionCardHeadingClassName,
-  actionCardPrimaryButtonClassName,
-  actionCardSecondaryButtonClassName,
-  actionCardSurfaceClassName,
-} from '../components/actionCardStyles'
-import { providerDisplayName } from './PermissionApproval'
 import { useToolHostContext } from './ToolHostContext'
 
 export interface QuestionPromptCardProps {
   item: ToolItem
+}
+
+export interface QuestionPromptProps {
+  promptId: string
+  questions: AgentQuestion[]
+  /** Async questions must not take focus from an active composer. */
+  autoFocus?: boolean
+  /** Explicit transcript-chip activation focuses the card without global key capture. */
+  focusRequest?: number
+  initialDrafts?: QuestionPromptDrafts
+  onDraftsChange?: (drafts: QuestionPromptDrafts) => void
+  onInteract?: () => void
+  onPointerEnter?: () => void
+  onReply?: (answers: Record<string, string> | null) => void | Promise<void | { ok: boolean; error?: string }>
+}
+
+/** Blocking providers keep their existing reply protocol; async hosts send native chat input. */
+export function QuestionPromptCard({ item }: QuestionPromptCardProps) {
+  const { onPermissionReply } = useToolHostContext()
+  const request = item.permissionRequest
+  if (!request) return null
+  return (
+    <QuestionPrompt
+      promptId={request.permissionId}
+      questions={request.questions ?? []}
+      onReply={onPermissionReply ? (answers) => onPermissionReply({
+        permissionId: request.permissionId,
+        requestId: request.requestId,
+        decision: answers ? 'allow_once' : 'deny',
+        ...(answers ? { answers } : {}),
+      }) : undefined}
+    />
+  )
 }
 
 /** Per-question draft: chosen option labels plus optional free text. */
@@ -40,6 +53,8 @@ interface QuestionDraft {
   chosen: string[]
   other: string
 }
+
+export type QuestionPromptDrafts = Record<number, QuestionDraft>
 
 const EMPTY_DRAFT: QuestionDraft = { chosen: [], other: '' }
 const OTHER_ANSWER_MIN_HEIGHT_PX = 20
@@ -89,22 +104,15 @@ function targetIsEditable(target: EventTarget | null): boolean {
 
 /** Answer rows share one shell; `lit` is the highlight/chosen background. */
 function answerRowClassName(lit: boolean, disabled: boolean, cursorClass: string): string {
-  return `group flex min-h-8 w-full min-w-0 items-start gap-2 rounded-md px-2 py-1 text-left transition-colors ${
-    lit
-      ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-      : 'text-neutral-500 dark:text-neutral-500'
+  return `group flex min-h-10 w-full min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 text-left text-neutral-800 transition-colors dark:text-neutral-200 ${
+    lit ? 'bg-black/[0.04] dark:bg-white/[0.045]' : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.025]'
   } ${disabled ? 'cursor-not-allowed opacity-60' : cursorClass}`
 }
 
-/** Row gutter: the option number, swapped for a check once chosen. */
-function RowMarker({ lit, chosen, number }: { lit: boolean; chosen: boolean; number: number }) {
+function RowMarker({ chosen, number }: { lit: boolean; chosen: boolean; number?: number }) {
   return (
-    <span
-      className={`flex h-5 w-4 shrink-0 items-center text-sm tabular-nums ${
-        lit ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600'
-      }`}
-    >
-      {chosen ? <Check className="size-3.5" /> : `${number}.`}
+    <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full border border-black/10 bg-black/[0.025] text-sm tabular-nums text-neutral-500 dark:border-white/10 dark:bg-white/[0.035] dark:text-neutral-400">
+      {chosen ? <Check className="size-3.5" /> : number == null ? <Pencil className="size-3.5" /> : number}
     </span>
   )
 }
@@ -126,6 +134,7 @@ interface QuestionPanelProps {
   onPickRow: (row: number) => void
   onHighlightRow: (row: number) => void
   onOtherTextChange: (value: string) => void
+  actions: React.ReactNode
   registerOtherInput: (element: HTMLInputElement | HTMLTextAreaElement | null) => void
 }
 
@@ -140,6 +149,7 @@ function QuestionPanel({
   onHighlightRow,
   onOtherTextChange,
   registerOtherInput,
+  actions,
 }: QuestionPanelProps) {
   const otherInputRef = React.useRef<HTMLInputElement | HTMLTextAreaElement | null>(null)
   const otherRow = question.options.length
@@ -153,8 +163,8 @@ function QuestionPanel({
 
   return (
     <div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
-      <div className="px-1 pb-1.5 pt-1">
-        <div className={actionCardHeadingClassName}>
+      <div className="px-2 pb-3 pt-2">
+        <div className="text-sm leading-5 text-neutral-800 dark:text-neutral-200 [overflow-wrap:anywhere]">
           {question.question}
         </div>
         {question.multiSelect ? (
@@ -174,26 +184,29 @@ function QuestionPanel({
               onClick={() => onPickRow(index)}
               onMouseEnter={() => onHighlightRow(index)}
               disabled={disabled}
+              aria-pressed={draft.chosen.includes(option.label)}
               className={answerRowClassName(lit, disabled, 'cursor-pointer')}
             >
               <RowMarker lit={lit} chosen={draft.chosen.includes(option.label)} number={index + 1} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm leading-5">{option.label}</span>
+                <span className="block text-sm leading-5 [overflow-wrap:anywhere]">{option.label}</span>
                 {option.description ? (
-                  <span className="block text-xs leading-4 text-neutral-400 dark:text-neutral-600">
+                  <span className="block text-xs leading-4 text-neutral-500 dark:text-neutral-400">
                     {option.description}
                   </span>
                 ) : null}
               </span>
+              <ArrowRight aria-hidden="true" className={`size-4 shrink-0 text-neutral-500 dark:text-neutral-400 ${lit ? "" : "invisible"}`} />
             </button>
           )
         })}
 
+        <div className="flex flex-wrap items-end gap-x-2 pt-2">
         <label
           onMouseEnter={() => onHighlightRow(otherRow)}
-          className={answerRowClassName(otherLit, disabled, 'cursor-text')}
+          className={`${answerRowClassName(false, disabled, 'cursor-text')} flex-1 basis-40`}
         >
-          <RowMarker lit={otherLit} chosen={otherHasText} number={otherRow + 1} />
+          <RowMarker lit={otherLit} chosen={false} />
           {question.isSecret ? (
             <input
               ref={(element) => {
@@ -212,7 +225,7 @@ function QuestionPanel({
               disabled={disabled}
               placeholder="Enter securely…"
               data-permission-guidance-input=""
-              className="min-h-5 w-full border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+              className="min-h-5 w-full border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-500"
             />
           ) : (
             <textarea
@@ -229,37 +242,37 @@ function QuestionPanel({
               }}
               disabled={disabled}
               rows={1}
-              placeholder="Other…"
+              placeholder="Or write your own response"
               data-permission-guidance-input=""
-              className="min-h-5 max-h-30 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+              className="min-h-5 max-h-30 w-full resize-none overflow-x-hidden border-0 bg-transparent p-0 text-sm leading-5 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-500"
             />
           )}
         </label>
+        <div className="ml-auto flex shrink-0 items-center gap-2 py-1.5 pr-2">{actions}</div>
+        </div>
       </div>
     </div>
   )
 }
 
-export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) => {
-  const { onPermissionReply } = useToolHostContext()
-  const request = item.permissionRequest
-  const questions = React.useMemo<AgentQuestion[]>(
-    () => request?.questions ?? [],
-    [request],
-  )
+export function QuestionPrompt({ promptId, questions, onReply, autoFocus = true, focusRequest, initialDrafts, onDraftsChange, onInteract, onPointerEnter }: QuestionPromptProps) {
 
   const [currentIndex, setCurrentIndex] = React.useState(0)
-  const [drafts, setDrafts] = React.useState<Record<number, QuestionDraft>>({})
+  const [drafts, setDrafts] = React.useState<QuestionPromptDrafts>(() => initialDrafts ?? {})
   // Highlighted row within the current question: option index, or
   // options.length for the "Other" row (the Enter target).
   const [highlight, setHighlight] = React.useState(0)
   const [pending, setPending] = React.useState(false)
   const [submitError, setSubmitError] = React.useState<string | null>(null)
   const cardRef = React.useRef<HTMLDivElement | null>(null)
+  React.useLayoutEffect(() => { onDraftsChange?.(drafts) }, [drafts, onDraftsChange])
+  React.useLayoutEffect(() => {
+    if (focusRequest) cardRef.current?.focus({ preventScroll: true })
+  }, [focusRequest, promptId])
   // One "Other" textarea per question panel (all panels stay mounted).
   const otherInputRefs = React.useRef<Record<number, HTMLInputElement | HTMLTextAreaElement | null>>({})
 
-  const disabled = pending || onPermissionReply == null
+  const disabled = pending || onReply == null
   const question = questions[currentIndex] ?? null
   const draftFor = (index: number): QuestionDraft => drafts[index] ?? EMPTY_DRAFT
   const answerFor = (index: number): string | null => {
@@ -270,22 +283,22 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
     && questions.every((_, index) => answerFor(index) != null)
 
   const sendReply = React.useCallback(async (
-    payload: Parameters<NonNullable<typeof onPermissionReply>>[0],
+    answers: Record<string, string> | null,
   ) => {
-    if (!onPermissionReply) return
+    if (!onReply) return
     setPending(true)
     setSubmitError(null)
     try {
-      const response = await onPermissionReply(payload)
+      const response = await onReply(answers)
       if (response?.ok === false) {
         setPending(false)
-        setSubmitError(response.error)
+        setSubmitError(response.error ?? 'Failed to send your answers. Please try again.')
       }
     } catch (error) {
       setPending(false)
       setSubmitError(error instanceof Error ? error.message : 'Failed to send your answers. Please try again.')
     }
-  }, [onPermissionReply])
+  }, [onReply])
 
   /** Move to the next unanswered question after `fromIndex`, if any. */
   const advanceFrom = React.useCallback((fromIndex: number, nextDrafts: Record<number, QuestionDraft>) => {
@@ -340,7 +353,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
   }, [currentIndex, question])
 
   const submitAnswers = React.useCallback(() => {
-    if (!request || pending) return
+    if (pending) return
     const answers: Record<string, string> = {}
     for (let index = 0; index < questions.length; index += 1) {
       const answer = answerFor(index)
@@ -348,23 +361,14 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
       if (!entry || answer == null) return
       answers[questionAnswerKey(entry)] = answer
     }
-    void sendReply({
-      permissionId: request.permissionId,
-      requestId: request.requestId,
-      decision: 'allow_once',
-      answers,
-    })
-  }, [drafts, pending, questions, request, sendReply])
+    void sendReply(answers)
+  }, [drafts, pending, questions, sendReply])
 
   /** Dismiss the questions and punt back to the conversation. */
   const chatInstead = React.useCallback(() => {
-    if (!request || pending) return
-    void sendReply({
-      permissionId: request.permissionId,
-      requestId: request.requestId,
-      decision: 'deny',
-    })
-  }, [pending, request, sendReply])
+    if (pending) return
+    void sendReply(null)
+  }, [pending, sendReply])
 
   /** Primary submit: send answers, or jump to the first gap. */
   const submit = React.useCallback(() => {
@@ -418,12 +422,13 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
   handlersRef.current = { handleEnter, pickRow }
   const rowCountRef = React.useRef(0)
   rowCountRef.current = question ? question.options.length + 1 : 0
-  const permissionId = request?.permissionId
+  const permissionId = promptId
 
   React.useEffect(() => {
     if (!permissionId || disabled) return
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (!autoFocus && (!(event.target instanceof Node) || !cardRef.current?.contains(event.target))) return
       if (
         event.defaultPrevented ||
         event.isComposing ||
@@ -442,7 +447,9 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         if (rowCount <= 1) return
         event.preventDefault()
         event.stopPropagation()
-        if (movingFromOther && event.target instanceof HTMLElement) event.target.blur()
+        // Async cards only handle keys originating inside the card. Keep
+        // focus there when leaving Other so subsequent arrow/Enter keys work.
+        if (movingFromOther) cardRef.current?.focus({ preventScroll: true })
         const offset = event.key === 'ArrowDown' ? 1 : -1
         setHighlight((current) => (current + offset + rowCount) % rowCount)
         return
@@ -470,13 +477,13 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [disabled, permissionId])
+  }, [autoFocus, disabled, permissionId])
 
   const focusQuestionCard = React.useCallback(() => {
     const card = cardRef.current
-    if (!card || card.contains(document.activeElement)) return
+    if (!autoFocus || !card || card.contains(document.activeElement)) return
     card.focus({ preventScroll: true })
-  }, [])
+  }, [autoFocus])
 
   React.useLayoutEffect(() => {
     focusQuestionCard()
@@ -500,22 +507,28 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
     }
   }, [focusQuestionCard, permissionId])
 
-  if (!request || !question) return null
+  if (!question) return null
 
-  const providerName = providerDisplayName(request.provider)
-  const submitLabel = pending ? 'Submitting…' : allAnswered ? 'Submit' : 'Answer'
+  const submitLabel = pending ? 'Sending…' : 'Send'
   const submitBlocked = !allAnswered
 
   return (
     <div
       ref={cardRef}
-      className={`pointer-events-auto my-1.5 focus:outline-none ${actionCardSurfaceClassName}`}
+      className="pointer-events-auto my-2 min-w-0 rounded-[22px] border border-black/10 bg-white p-2 shadow-sm focus:outline-none dark:border-white/10 dark:bg-[#2d2d2d]"
       data-question-prompt-card=""
-      data-provider={request.provider}
+      onPointerEnter={onPointerEnter}
+      onPointerDownCapture={onInteract}
+      onFocusCapture={onInteract}
+      onKeyDownCapture={onInteract}
       role="group"
       aria-label={`Question: ${question.question}`}
       tabIndex={-1}
     >
+      <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1.5 text-sm text-neutral-500 dark:text-neutral-400">
+        <span className="flex items-center gap-2"><MessageCircleQuestion aria-hidden="true" className="size-4" />Question</span>
+        <button type="button" onClick={chatInstead} disabled={disabled} aria-label="Dismiss question" className="flex size-6 items-center justify-center rounded-full hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:hover:bg-white/5 disabled:opacity-50"><X className="size-4" /></button>
+      </div>
       {questions.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1 px-1 pb-2.5">
           {questions.map((entry, index) => {
@@ -566,6 +579,12 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
             onPickRow={pickRow}
             onHighlightRow={setHighlight}
             onOtherTextChange={setOtherText}
+            actions={(
+              <>
+                <button type="button" onClick={chatInstead} disabled={disabled} className="h-7 rounded-full border border-black/10 px-2.5 text-sm text-neutral-700 hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-white/10 dark:text-neutral-200 dark:hover:bg-white/5 disabled:opacity-50">Skip</button>
+                <button type="button" onClick={submit} disabled={disabled || submitBlocked} title={submitBlocked ? 'Answer every question to send' : undefined} className="h-7 rounded-full bg-neutral-900 px-2.5 text-sm text-white hover:bg-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40 dark:bg-neutral-200 dark:text-neutral-900 dark:hover:bg-white">{submitLabel}</button>
+              </>
+            )}
             registerOtherInput={(element) => {
               otherInputRefs.current[questionIndex] = element
             }}
@@ -579,30 +598,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         </p>
       ) : null}
 
-      <div className="flex min-h-8 items-center justify-end gap-1.5 pt-1">
-        <button
-          type="button"
-          onClick={chatInstead}
-          disabled={disabled}
-          title={`Dismiss the questions and reply to ${providerName} in chat`}
-          className={actionCardSecondaryButtonClassName}
-        >
-          Chat about it instead
-        </button>
-        <button
-          type="button"
-          onClick={submit}
-          disabled={disabled}
-          aria-disabled={submitBlocked || undefined}
-          title={submitBlocked ? 'Answer every question to submit' : undefined}
-          className={`${actionCardPrimaryButtonClassName} ${
-            submitBlocked ? 'opacity-70' : ''
-          }`}
-        >
-          <span>{submitLabel}</span>
-          <CornerDownLeft className="size-3.5 opacity-70" />
-        </button>
-      </div>
+
     </div>
   )
 }

@@ -269,6 +269,8 @@ export type ChatPageCommand =
       type: 'send'
       chatId: string
       clientMessageId?: string
+      /** Card replies preserve the independent composer draft and request a delivery acknowledgement. */
+      preserveDraft?: boolean
       runtime?: Partial<BrowserShellRuntimeSelection>
       text: string
       htmlContent?: string
@@ -284,6 +286,10 @@ export type ChatPageCommand =
       type: 'steer'
       chatId: string
       clientMessageId?: string
+      /** Card replies preserve the independent composer draft and request a delivery acknowledgement. */
+      preserveDraft?: boolean
+      /** Reject delivery if the originating question turn has ended or changed. */
+      expectedTurnId?: string
       runtime?: Partial<BrowserShellRuntimeSelection>
       text: string
       htmlContent?: string

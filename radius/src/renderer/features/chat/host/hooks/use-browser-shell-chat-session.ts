@@ -50,7 +50,7 @@ export type BrowserShellUseChatSessionReturn =
     activeTurnIndex: number | null
     planProgress: RadiusReducedPlanProgress[]
     lastTurnEnd: BrowserShellChatEndPayload | null
-    steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
+    steerMessage: (input: MessageInput, options?: BrowserShellSteerMessageOptions) => Promise<boolean>
     sendMessageWithPreflight: (
       input: MessageInput,
       options?: BrowserShellSendMessageWithPreflightOptions,
@@ -59,6 +59,8 @@ export type BrowserShellUseChatSessionReturn =
     /** Widen the hydrated turn window for this conversation (older turns on demand). */
     expandHydration: () => void
   }
+
+type BrowserShellSteerMessageOptions = SendMessageOptions & { expectedTurnId?: string }
 
 // chat-core types `sendMessage` options on ChatMessageLike but the preflight
 // path on ChatMessage; the host merge keeps whichever the caller passed.
@@ -311,17 +313,19 @@ function useBoundChatSession(
   }, [chatContext.identity.cwdPath, scopeId, sessionId])
 
   const steerMessage = React.useCallback(
-    async (input: MessageInput, options?: SendMessageOptions) => {
+    async (input: MessageInput, options?: BrowserShellSteerMessageOptions) => {
       const merged = mergeOptionsWithHostBody(options, chatContext)
       // Stamp the active turn onto the steer message so the transcript can
       // anchor this bubble to its run by turnId instead of re-deriving turn
       // membership from a fragile non-steer message counter.
       const steerSnapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+      if (options?.expectedTurnId !== undefined
+        && (!steerSnapshot.isStreaming || steerSnapshot.activeTurnId !== options.expectedTurnId)) return false
       const baseMetadata = (input.metadata as ChatMessageMetadata | undefined) ?? undefined
       const userMessage = webMessageBuilder.createUserMessage({
         text: input.text,
         metadata: steerSnapshot.activeTurnId
-          ? ({ ...baseMetadata, turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
+          ? ({ ...baseMetadata, delivery: 'steer', turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
           : baseMetadata,
       })
       let steered = false
@@ -333,6 +337,7 @@ function useBoundChatSession(
           text: input.text,
           message: userMessage,
           imageAttachments,
+          expectedTurnId: options?.expectedTurnId,
         })
       } catch {
         // The service reported the steer as not delivered (turn.steer
@@ -345,6 +350,8 @@ function useBoundChatSession(
 
       const { activeTurnId, activeRequestId, isStreaming } =
         browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+      // Hydrated sessions may have no live transport, but must keep the same target.
+      if (options?.expectedTurnId !== undefined && activeTurnId !== options.expectedTurnId) return false
       if (!isStreaming || !activeTurnId || !activeRequestId) {
         return false
       }
@@ -358,11 +365,14 @@ function useBoundChatSession(
         ...(images?.length ? { images } : {}),
       })
       if (response.ok) {
-        baseSession.setMessages([...baseSession.messages, userMessage])
+        BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
+          text: input.text,
+          metadata: userMessage.metadata,
+        })
       }
       return response.ok
     },
-    [baseSession, chatContext, scopeId, sessionId],
+    [chatContext, scopeId, sessionId],
   )
 
   const sendMessageWithPreflight = React.useCallback(

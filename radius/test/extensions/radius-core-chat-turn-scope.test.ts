@@ -79,3 +79,12 @@ test('a conversation-scoped chat path without a bound surface is rejected', () =
     /requires a bound conversation surface/,
   )
 })
+
+
+test('async question resolution is forced to its owning surface conversation', () => {
+  const [scoped] = scopeChatRequestArgs('agent.resolveQuestion', [{ conversationId: 'other', turnId: 'turn-1', itemId: 'q-1', resolution: 'dismissed' }], ownScope) as [{ conversationId: string; turnId: string; itemId: string }]
+  assert.equal(scoped.conversationId, 'conversation-own')
+  assert.equal(scoped.turnId, 'turn-1')
+  assert.equal(scoped.itemId, 'q-1')
+  assert.throws(() => scopeChatRequestArgs('agent.resolveQuestion', [{}], { chatConversationId: null }))
+})
