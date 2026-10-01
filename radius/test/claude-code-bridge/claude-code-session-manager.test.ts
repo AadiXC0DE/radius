@@ -16,6 +16,8 @@ import {
   type ClaudeCodeSessionManagerHooks,
 } from '../../src/main/lib/claude-code/session-manager.ts'
 import { FakeSdkClient } from './fake-sdk-client.ts'
+import { ClaudeCodeSessionStore } from '../../src/main/lib/claude-code/session-map.ts'
+import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 
 interface SinkRecorder {
   sink: RuntimeAgentTurnSink
@@ -94,6 +96,10 @@ function managerWithFakes(overrides: Partial<ClaudeCodeSessionManagerHooks> = {}
       setClaudeSessionId: (conversationId: string, claudeSessionId: string) => {
         sessionIds.set(conversationId, claudeSessionId)
       },
+      commitRefusalRetry: (conversationId, { sessionId }) => {
+        if (sessionId === null) sessionIds.delete(conversationId)
+        else sessionIds.set(conversationId, sessionId)
+      },
     }),
     ...overrides,
   })
@@ -117,6 +123,120 @@ function turnOpts(request: BrowserShellChatStartRequest, sink: RuntimeAgentTurnS
     sink,
   }
 }
+
+for (const snapshotFirst of [false, true]) {
+  test(`new agent holds its turn across task/snapshot ordering (snapshotFirst=${snapshotFirst})`, async (t) => {
+    const { manager, clients } = managerWithFakes()
+    t.after(() => manager.closeAll())
+    const recorder = recordingSink()
+    const conversationId = `new-agent-${snapshotFirst}`
+    const done = manager.startTurn(turnOpts(startRequest({ conversationId }), recorder.sink))
+    await waitUntil(() => clients[0]?.sent.length === 1)
+    const client = clients[0]
+    const task = { task_id: 'new-agent', task_type: 'local_agent', description: 'Audit' }
+    client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    if (snapshotFirst) client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] })
+    client.push({ type: 'system', subtype: 'task_started', ...task })
+    client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Working', num_turns: 1 })
+    await waitUntil(() => recorder.ends.length > 0 || recorder.events.some((event) => String(event.payload?.label).startsWith('Waiting on background')))
+    assert.deepEqual(recorder.ends, [], 'the agent holds the turn even before its snapshot arrives')
+    assert.equal(manager.getBackgroundTasks(conversationId).length, 1)
+    assert.ok(recorder.events.some((event) => event.payload?.toolId === 'claude-task-new-agent'))
+    if (!snapshotFirst) client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] })
+    client.push({ type: 'system', subtype: 'task_notification', task_id: task.task_id, status: 'completed' })
+    client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+    await done
+    assert.equal(recorder.ends.length, 1)
+    assert.deepEqual(manager.getBackgroundTasks(conversationId), [])
+  })
+}
+
+for (const retrySessionId of ['forked-session', null]) {
+  for (const failureStage of ['config', 'client'] as const) {
+    test(`prepared retry survives ${failureStage} startup failure and manager recreation (${retrySessionId ?? 'first prompt'})`, async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'radius-retry-recovery-'))
+      const db = openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') })
+      const store = new ClaudeCodeSessionStore(db)
+      const clients: FakeSdkClient[] = []
+      let failReplacement = false
+      const { manager } = managerWithFakes({
+        sessionStore: () => store,
+        forkBeforePrompt: async () => ({ sessionId: retrySessionId, ...(retrySessionId ? { uuidMap: { 'kept-native': 'forked-kept' } } : {}) }),
+        resolveNativeConfig: async () => {
+          if (failReplacement && failureStage === 'config') throw new Error('Injected replacement config failure')
+          return { connected: true, mode: 'claude-config', env: {} } as never
+        },
+        createClient: () => {
+          if (failReplacement && failureStage === 'client') throw new Error('Injected replacement client failure')
+          const client = new FakeSdkClient()
+          clients.push(client)
+          return client
+        },
+      })
+      const managers = [manager]
+      t.after(async () => {
+        for (const instance of managers) await instance.closeAll()
+        await rm(root, { recursive: true, force: true })
+      })
+      const conversationId = 'retry-recovery'
+      const original = startRequest({ conversationId })
+      original.request.messages[0].id = 'refused-user'
+      const done = manager.startTurn(turnOpts(original, recordingSink().sink))
+      await waitUntil(() => clients[0]?.sent.length === 1)
+      clients[0].push({ type: 'system', subtype: 'init', session_id: 'native-original' })
+      clients[0].push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: clients[0].sent[0].uuid })
+      clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 1 })
+      await done
+      if (retrySessionId) store.savePrompt({ conversationId, messageId: 'kept-user', messageIndex: 0, uuid: 'kept-native', cwd: root, homePath: root, refused: false })
+      const retry = startRequest({ conversationId, text: 'Revised question' })
+      retry.request.restartPolicy = 'replace-active'
+      retry.request.replacesMessageId = 'refused-user'
+      await manager.prepareRefusalRetry(retry)
+      failReplacement = true
+      const failed = recordingSink()
+      await manager.startTurn(turnOpts(retry, failed.sink))
+      assert.deepEqual(failed.ends, [{ ok: false, reason: 'error' }])
+      await manager.closeAll()
+
+      const reopenedStore = new ClaudeCodeSessionStore(db)
+      const recovery = managerWithFakes({ sessionStore: () => reopenedStore })
+      managers.push(recovery.manager)
+      const next = recovery.manager.startTurn(turnOpts(startRequest({ conversationId, text: 'Continue' }), recordingSink().sink))
+      await waitUntil(() => recovery.clients[0]?.sent.length === 1)
+      assert.equal((recovery.clientOptions[0].sdkOptions as { resume?: string }).resume, retrySessionId ?? undefined)
+      assert.equal(reopenedStore.getClaudeSessionId(conversationId), retrySessionId)
+      if (retrySessionId) {
+        assert.equal(reopenedStore.getPrompt(conversationId, 'kept-user')?.uuid, 'forked-kept')
+        assert.equal(reopenedStore.getPrompt(conversationId, 'kept-native'), null)
+      }
+      recovery.clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+      await next
+    })
+  }
+}
+
+test('starts after a snapshot keep ambient watchers and snapshot-removed tasks inactive', async (t) => {
+  const { manager, clients } = managerWithFakes()
+  t.after(() => manager.closeAll())
+  const recorder = recordingSink()
+  const conversationId = 'inactive-starts'
+  const done = manager.startTurn(turnOpts(startRequest({ conversationId }), recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  const client = clients[0]
+  const task = { task_id: 'removed-agent', task_type: 'local_agent', description: 'Audit' }
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] })
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  client.push({ type: 'system', subtype: 'task_started', ...task })
+  client.push({ type: 'system', subtype: 'task_started', task_id: 'watcher', task_type: 'local_agent', description: 'Watcher', ambient: true })
+  client.push({ type: 'system', subtype: 'task_started', task_id: 'hidden', task_type: 'local_agent', description: 'Housekeeping', skip_transcript: true })
+  client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+  await waitUntil(() => recorder.ends.length > 0 || recorder.events.some((event) => /Waiting on background|Finishing background work/.test(String(event.payload?.label))))
+  assert.deepEqual(manager.getBackgroundTasks(conversationId), [])
+  // A removed agent may briefly await a missing follow-up, but no task becomes live again.
+  client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+  await done
+  assert.equal(recorder.events.filter((event) => event.payload?.toolId === 'claude-task-watcher' || event.payload?.toolId === 'claude-task-hidden').length, 0)
+})
 
 test('empty level snapshot releases a leaked task hold without inventing a successful task outcome', async () => {
   const { manager, clients } = managerWithFakes({ holdReleaseGraceMs: 15 })
@@ -1590,6 +1710,7 @@ test('subagent permission prompts surface with attribution and fail closed on ti
     sessionStore: () => ({
       getClaudeSessionId: () => null,
       setClaudeSessionId: () => {},
+      commitRefusalRetry: () => {},
     }),
     subagentPermissionTimeoutMs: 50,
   })

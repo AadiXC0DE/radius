@@ -159,7 +159,6 @@ interface ClaudeCodeSession {
   liveTaskIds?: Set<string>
   snapshotPendingTaskIds?: Set<string>
   lastBackgroundSnapshot?: SDKMessage
-  pendingPromptUuidMap?: Record<string, string>
   /**
    * Set on user stop: task traffic already queued in the pump (including a
    * genuine completed-notification) must not mint agent-initiated turns.
@@ -205,8 +204,8 @@ export interface ClaudeCodeSessionManagerHooks {
   resolveNativeConfig?: typeof resolveClaudeCodeNativeConfigForRequest
   sessionStore?: () => Pick<
     ReturnType<typeof getClaudeCodeSessionStore>,
-    'getClaudeSessionId' | 'setClaudeSessionId'
-  > & Partial<Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'savePrompt' | 'getPrompt' | 'remapPromptUuids'>>
+    'getClaudeSessionId' | 'setClaudeSessionId' | 'commitRefusalRetry'
+  > & Partial<Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'savePrompt' | 'getPrompt'>>
   forkBeforePrompt?: typeof forkClaudeSessionBeforePrompt
   startAgentTurn?: (args: {
     conversationId: string
@@ -558,7 +557,6 @@ export class ClaudeCodeSessionManager {
   private readonly sessions = new Map<string, ClaudeCodeSession>()
   private readonly backgroundTaskListeners = new Set<(snapshot: BrowserShellChatBackgroundTasksSnapshot) => void>()
   private readonly prompts = new Map<string, ClaudeCodePromptRecord>()
-  private readonly preparedRetries = new Map<string, Awaited<ReturnType<typeof forkClaudeSessionBeforePrompt>>>()
   /** Changes on accepted input/turns, even when the native session is reused. */
   private readonly conversationActivityVersions = new Map<string, number>()
 
@@ -603,7 +601,7 @@ export class ClaudeCodeSessionManager {
     }
   }
 
-  private store(): Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'getClaudeSessionId' | 'setClaudeSessionId'> & Partial<Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'savePrompt' | 'getPrompt' | 'remapPromptUuids'>> {
+  private store(): ReturnType<NonNullable<ClaudeCodeSessionManagerHooks['sessionStore']>> {
     return this.hooks.sessionStore ? this.hooks.sessionStore() : getClaudeCodeSessionStore()
   }
 
@@ -650,7 +648,18 @@ export class ClaudeCodeSessionManager {
     if (this.conversationActivityVersions.get(request.conversationId) !== activityVersion) {
       throw new Error('The Claude session changed while preparing the retry. Please try again.')
     }
-    this.preparedRetries.set(request.requestId, fork)
+    // The host will now replace the visible turn. Make its native history
+    // durable first: config/MCP/client startup can fail, and a later request
+    // (or app restart) must resume the rewind rather than the refused history.
+    this.store().commitRefusalRetry(request.conversationId, fork)
+    for (const [oldUuid, uuid] of Object.entries(fork.uuidMap ?? {})) {
+      const prompt = this.prompts.get(`${request.conversationId}:${oldUuid}`)
+      if (!prompt) continue
+      const remapped = { ...prompt, uuid }
+      this.prompts.delete(`${request.conversationId}:${oldUuid}`)
+      this.prompts.set(`${request.conversationId}:${prompt.messageId}`, remapped)
+      this.prompts.set(`${request.conversationId}:${uuid}`, remapped)
+    }
   }
 
   async startTurn(opts: StartTurnOptions): Promise<void> {
@@ -1225,10 +1234,7 @@ export class ClaudeCodeSessionManager {
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }, fingerprint: string): Promise<ClaudeCodeSession> {
-    const isRetry = this.preparedRetries.has(args.request.requestId)
-    const preparedRetry = this.preparedRetries.get(args.request.requestId)
-    const retrySessionId = preparedRetry?.sessionId
-    const existingSessionId = isRetry ? retrySessionId : this.store().getClaudeSessionId(args.conversationId)
+    const existingSessionId = this.store().getClaudeSessionId(args.conversationId)
     debugHarnessRuntime('claude-code:session-create', {
       conversationId: args.conversationId,
       sessionState: existingSessionId ? 'resume' : 'create',
@@ -1303,12 +1309,10 @@ export class ClaudeCodeSessionManager {
         ...(existingSessionId ? { resume: existingSessionId } : {}),
       },
     })
-    this.preparedRetries.delete(args.request.requestId)
 
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
     const created: ClaudeCodeSession = {
       conversationId: args.conversationId,
-      pendingPromptUuidMap: preparedRetry?.uuidMap,
       cwd: args.cwd,
       fingerprint,
       client,
@@ -1482,17 +1486,6 @@ export class ClaudeCodeSessionManager {
     const claudeSessionId = claudeSessionIdFromMessage(message)
     if (claudeSessionId) {
       this.store().setClaudeSessionId(session.conversationId, claudeSessionId)
-      const uuidMap = session.pendingPromptUuidMap
-      if (uuidMap) {
-        session.pendingPromptUuidMap = undefined
-        this.store().remapPromptUuids?.(session.conversationId, uuidMap)
-        for (const [oldUuid, uuid] of Object.entries(uuidMap)) {
-          const prompt = this.prompts.get(`${session.conversationId}:${oldUuid}`)
-          if (!prompt) continue
-          this.prompts.delete(`${session.conversationId}:${oldUuid}`)
-          this.savePrompt({ ...prompt, uuid })
-        }
-      }
     }
 
     this.updateTaskRegistry(session, message)
@@ -1721,7 +1714,11 @@ export class ClaudeCodeSessionManager {
     if (task.subtype === 'task_started') {
       const existing = session.backgroundTasks.get(task.taskId)
       if (existing && existing.status !== 'running') return
-      const ambient = session.liveTaskIds && existing ? existing.ambient : task.ambient === true
+      // Starts and snapshots have no guaranteed ordering. Admit a genuinely
+      // new task immediately; the next snapshot still replaces membership.
+      // Known tasks omitted by a snapshot must not revive on a delayed start.
+      if (!existing) session.liveTaskIds?.add(task.taskId)
+      const ambient = session.liveTaskIds && existing ? existing.ambient : task.skipTranscript === true
       session.backgroundTasks.set(task.taskId, {
         taskId: task.taskId,
         status: 'running',

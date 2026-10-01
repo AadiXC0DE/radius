@@ -24,6 +24,33 @@ function systemMessage(fields: Record<string, unknown>): SDKMessage {
   return { type: 'system', ...fields } as unknown as SDKMessage
 }
 
+for (const snapshotFirst of [false, true]) {
+  test(`new task start survives an older empty snapshot (snapshotFirst=${snapshotFirst})`, () => {
+    const normalizer = new ClaudeCodeCanonicalEventNormalizer('run')
+    const task = { task_id: 'new-agent', task_type: 'local_agent', description: 'Audit' }
+    const snapshot = systemMessage({ subtype: 'background_tasks_changed', tasks: [task] })
+    normalizer.normalize(systemMessage({ subtype: 'background_tasks_changed', tasks: [] }))
+    if (snapshotFirst) normalizer.normalize(snapshot)
+    const started = normalizer.normalize(systemMessage({ subtype: 'task_started', ...task }))
+    assert.ok(started.some((event) => event.kind === 'tool.started' && event.payload?.toolId === 'claude-task-new-agent'))
+    if (!snapshotFirst) normalizer.normalize(snapshot)
+    const progress = normalizer.normalize(systemMessage({ subtype: 'task_progress', ...task, summary: 'Reading files' }))
+    assert.ok(progress.some((event) => event.payload?.label === 'Reading files'))
+    normalizer.normalize(systemMessage({ subtype: 'background_tasks_changed', tasks: [] }))
+    assert.deepEqual(normalizer.normalize(systemMessage({ subtype: 'task_started', ...task })), [], 'a duplicate start cannot undo a later empty snapshot')
+  })
+}
+
+test('late starts cannot revive snapshot-only removed or ambient tasks', () => {
+  for (const ambient of [false, true]) {
+    const normalizer = new ClaudeCodeCanonicalEventNormalizer('run')
+    const task = { task_id: 'known-agent', task_type: 'local_agent', description: 'Audit', ambient }
+    normalizer.normalize(systemMessage({ subtype: 'background_tasks_changed', tasks: [task] }))
+    if (!ambient) normalizer.normalize(systemMessage({ subtype: 'background_tasks_changed', tasks: [] }))
+    assert.deepEqual(normalizer.normalize(systemMessage({ subtype: 'task_started', ...task, ambient: false })), [])
+  }
+})
+
 test('normalizer maps refreshed tool names to non-generic labels', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   const cases: Array<[string, string]> = [

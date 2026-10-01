@@ -65,6 +65,18 @@ export class ClaudeCodeSessionStore {
     }
   }
 
+  /** Commit the rewind before starting a replacement process, including a fresh first turn. */
+  commitRefusalRetry(conversationId: string, retry: { sessionId: string | null; uuidMap?: Record<string, string> }): void {
+    this.db.transaction(() => {
+      if (retry.sessionId === null) {
+        this.db.prepare('DELETE FROM claude_code_sessions WHERE conversation_id = ?').run(conversationId)
+      } else {
+        this.setClaudeSessionId(conversationId, retry.sessionId)
+      }
+      if (retry.uuidMap) this.remapPromptUuids(conversationId, retry.uuidMap)
+    })()
+  }
+
   setClaudeSessionId(conversationId: string, claudeSessionId: string, now = Date.now()): void {
     this.db.prepare(`
       INSERT INTO claude_code_sessions (

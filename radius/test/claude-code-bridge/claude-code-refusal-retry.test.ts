@@ -8,6 +8,31 @@ import { forkClaudeSessionBeforePrompt } from '../../src/main/lib/claude-code/re
 import { ClaudeCodeSessionStore } from '../../src/main/lib/claude-code/session-map.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 
+test('retry history and prompt UUIDs commit atomically and first-prompt retry clears only its session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-refusal-commit-'))
+  const db = openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') })
+  try {
+    const store = new ClaudeCodeSessionStore(db)
+    store.setClaudeSessionId('c', 'original')
+    store.setClaudeSessionId('other', 'unrelated')
+    store.savePrompt({ conversationId: 'c', messageId: 'kept', messageIndex: 0, uuid: 'old-uuid', cwd: root, homePath: root, refused: false })
+    db.exec(`CREATE TRIGGER fail_retry_remap BEFORE INSERT ON claude_code_prompts
+      WHEN NEW.uuid = 'failed-remap' BEGIN SELECT RAISE(ABORT, 'Injected remap failure'); END`)
+    assert.throws(() => store.commitRefusalRetry('c', { sessionId: 'fork', uuidMap: { 'old-uuid': 'failed-remap' } }), /Injected remap failure/)
+    assert.equal(store.getClaudeSessionId('c'), 'original')
+    assert.equal(store.getPrompt('c', 'kept')?.uuid, 'old-uuid')
+    store.commitRefusalRetry('c', { sessionId: 'fork', uuidMap: { 'old-uuid': 'fork-uuid' } })
+    const reopened = new ClaudeCodeSessionStore(db)
+    assert.equal(reopened.getClaudeSessionId('c'), 'fork')
+    assert.equal(reopened.getPrompt('c', 'kept')?.uuid, 'fork-uuid')
+    reopened.commitRefusalRetry('c', { sessionId: null })
+    assert.equal(new ClaudeCodeSessionStore(db).getClaudeSessionId('c'), null)
+    assert.equal(reopened.getClaudeSessionId('other'), 'unrelated')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('refusal prompt identity survives store recreation and native fork UUID remapping', async () => {
   const root = await mkdtemp(join(tmpdir(), 'radius-refusal-store-'))
   const db = openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') })

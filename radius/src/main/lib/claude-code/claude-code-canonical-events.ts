@@ -743,6 +743,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
    */
   private readonly cancelledTaskIds = new Set<string>()
   private liveTaskIds: Set<string> | undefined
+  private readonly snapshotKnownTaskIds = new Set<string>()
   private readonly snapshotSettledTaskIds = new Set<string>()
   private readonly terminalTaskIds = new Set<string>()
   /**
@@ -873,6 +874,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      for (const task of message.tasks) this.snapshotKnownTaskIds.add(task.task_id)
       const ambientTaskIds = new Set(message.tasks.filter((task) => task.ambient).map((task) => task.task_id))
       this.liveTaskIds = new Set(message.tasks.filter((task) => !task.ambient && !this.terminalTaskIds.has(task.task_id)).map((task) => task.task_id))
       const events: RuntimeAgentCanonicalEventInput[] = []
@@ -1841,8 +1843,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   private normalizeTaskStarted(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
-    if (evt.task_id && this.terminalTaskIds.has(evt.task_id)) return []
-    if (evt.task_id && this.liveTaskIds && !this.liveTaskIds.has(evt.task_id)) return []
+    if (evt.task_id && (this.terminalTaskIds.has(evt.task_id) || this.cancelledTaskIds.has(evt.task_id))) return []
+    if (evt.task_id && this.liveTaskIds && !this.liveTaskIds.has(evt.task_id)) {
+      // A new start may precede its level update. An older snapshot cannot
+      // veto it, but a late start for an already-known task must not undo a
+      // snapshot that removed that task or classified it as ambient.
+      if (this.snapshotKnownTaskIds.has(evt.task_id) || this.taskInfoByTaskId.has(evt.task_id)) return []
+      if (!evt.ambient && !evt.skip_transcript) this.liveTaskIds.add(evt.task_id)
+    }
     const info = this.ensureTaskInfo(evt)
     if (!info) return []
     // The spawning tool's launch result must not complete the row (see

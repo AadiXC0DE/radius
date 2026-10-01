@@ -92,6 +92,7 @@ function promptingHarness(): {
     sessionStore: () => ({
       getClaudeSessionId: () => null,
       setClaudeSessionId: () => {},
+      commitRefusalRetry: () => {},
     }),
   })
   return { manager, clients, capturedOptions }
