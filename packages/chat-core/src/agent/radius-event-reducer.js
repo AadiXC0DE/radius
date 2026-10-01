@@ -1,5 +1,5 @@
 import { IncrementalAgentProcessor } from '../IncrementalAgentProcessor';
-import { projectCanonicalRadiusEventToAgentEvents, } from './canonical-radius-events';
+import { projectCanonicalRadiusEventToAgentEvents, visibleCanonicalRadiusEvents, } from './canonical-radius-events';
 export function createRadiusAgentEventReducerState() {
     return {
         turnId: null,
@@ -52,6 +52,7 @@ export class RadiusAgentEventReducer {
      */
     interleavedToolGroupingByRunId = new Map();
     state = createRadiusAgentEventReducerState();
+    retractionEvents = [];
     getState() {
         return {
             ...this.state,
@@ -74,6 +75,7 @@ export class RadiusAgentEventReducer {
     }
     reset() {
         this.eventsById.clear();
+        this.retractionEvents.length = 0;
         this.orderedEvents = [];
         this.agentEvents = [];
         this.processor.reset();
@@ -110,10 +112,15 @@ export class RadiusAgentEventReducer {
                 const previous = index === 0 ? lastOrderedEvent : orderedNewEvents[index - 1];
                 return compareCanonicalEvents(previous, event) <= 0;
             });
-        if (canAppend) {
+        const newRetractions = orderedNewEvents.filter((event) => event.kind === 'transcript.retracted');
+        this.retractionEvents.push(...newRetractions);
+        if (canAppend && newRetractions.length === 0) {
             this.orderedEvents.push(...orderedNewEvents);
-            this.agentEvents.push(...orderedNewEvents.flatMap((event) => projectCanonicalRadiusEventToAgentEvents(event)));
-            for (const event of orderedNewEvents)
+            const visible = this.retractionEvents.length
+                ? visibleCanonicalRadiusEvents([...this.retractionEvents, ...orderedNewEvents]).filter((event) => event.kind !== 'transcript.retracted')
+                : orderedNewEvents;
+            this.agentEvents.push(...visible.flatMap((event) => projectCanonicalRadiusEventToAgentEvents(event)));
+            for (const event of visible)
                 this.applyReducedEvent(event);
         }
         else {
@@ -122,11 +129,16 @@ export class RadiusAgentEventReducer {
             // backfill delivers the earlier events after it). Rebuild from scratch —
             // processor.reset() must leave no residue or re-fed events duplicate.
             this.orderedEvents = Array.from(this.eventsById.values()).sort(compareCanonicalEvents);
-            this.agentEvents = this.orderedEvents.flatMap((event) => projectCanonicalRadiusEventToAgentEvents(event));
+            const visible = visibleCanonicalRadiusEvents(this.orderedEvents);
+            this.agentEvents = visible.flatMap((event) => projectCanonicalRadiusEventToAgentEvents(event));
             this.processor.reset();
             this.resetReducedState();
-            for (const event of this.orderedEvents)
+            for (const event of visible)
                 this.applyReducedEvent(event);
+        }
+        // Tombstoned events still advance the durable stream cursor.
+        for (const event of orderedNewEvents) {
+            this.lastSeqByTurnId.set(event.turnId, Math.max(this.lastSeqByTurnId.get(event.turnId) ?? 0, event.seq));
         }
         const ordered = this.orderedEvents;
         const processed = this.processor.processEvents(this.agentEvents, {
@@ -195,6 +207,7 @@ export class RadiusAgentEventReducer {
         // silently dropped from the reduced state.
         switch (event.kind) {
             case 'question.resolved':
+            case 'transcript.retracted':
                 // The item processor carries the durable question resolution.
                 return;
             case 'message.delta':

@@ -70,7 +70,7 @@ agents:
   claude-code:
     source: npm
     package: "@anthropic-ai/claude-agent-sdk"
-    version: "0.3.257"
+    version: "0.3.286"
     outputResource: claude-code
     platforms:
       darwin-arm64:
@@ -78,12 +78,12 @@ agents:
         slug: darwin-arm64
         binaryPath: claude
         download:
-          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.257.tgz
-          integrity: sha512-ITjFPYB8riu9tbxbrWArokiZ/90w/NDrYbtEvyr3ScilVtu1iupkComxkhvbUxoyT4JRDpKsdw/ZOfwSl/pkpA==
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.286.tgz
+          integrity: sha512-gkxWcJ+Z23UxwghI1V3dL09PkELIZmB2vPelR8XsdfhS+yP1KvoW7FThvRLojcxXb3fj0ddYawjQSQYIkXFbxw==
           executablePath: package/claude
           teamIdentifier: Q6L2SF6YDW
           fileIntegrities:
-            package/claude: sha512-hDTsYM0VyKKmvQYTlrUaoKltT/3hkmDkZWGyTsoPazpAaTSuVmovDwnu1Al1AU/a0PEcCPdNSV6SzKmGRiuKWg==
+            package/claude: sha512-/MYaRBf202o5qpigEQ3xPJKVzbD+qrA34Q3z7dYJGaGGfUj48TI5WWJAA0f8zDkqlXFxNbdRqbUo5/2l/amsiA==
         chmod:
           - claude
       darwin-x64:
@@ -91,12 +91,12 @@ agents:
         slug: darwin-x64
         binaryPath: claude
         download:
-          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.257.tgz
-          integrity: sha512-0s7QoLRnopbMvCqVpgCnvBWg4UNxPUybMZTknkn3HLBMvUjUdHs1QXb77c/yrT1WAPqDTw1Ju+H0esXwWa8/Kg==
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.286.tgz
+          integrity: sha512-eMdni7sy1ud2IISI4QSsfVBCxotzSe62zCGdXISejL9MxDIwcRgEGZpO5OV+j7t8mNGMTe6Opl1t/3Z/1RUJaQ==
           executablePath: package/claude
           teamIdentifier: Q6L2SF6YDW
           fileIntegrities:
-            package/claude: sha512-4XTnhOeHIuzUWLNpefD/IT+Uh6DgpWieFLS/nANvc4z8TAayftm/mnTRN1iV6CsDFa5j4ff8RWiHnQN8B2qZ6w==
+            package/claude: sha512-kJ0sgnFps3cY34/GPqonKp0eWjM7zEW2JhC7e0NQBRwKBM5Dwm4p1HVA2TtNwUjqTku9P8KkAyVPjqOWLh4QHw==
         chmod:
           - claude
       linux-arm64:

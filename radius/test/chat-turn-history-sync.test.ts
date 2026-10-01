@@ -91,6 +91,25 @@ test('turn history sync persists started user history', async () => {
   })
 })
 
+test('saved history omits retracted partials and tools while preserving retry actions and unrelated work', async () => {
+  await withStore(async (store) => {
+    const started = request([{ id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Question' }] }])
+    await persistChatTurnCompletedHistory(started, [
+      event(1, 'message.completed', { itemId: 'kept', text: 'Keep this answer.' }),
+      event(2, 'tool.completed', { toolId: 'kept-tool', toolName: 'Read', result: { success: 'keep file' } }),
+      event(3, 'message.delta', { itemId: 'withdrawn', text: 'withdrawn partial' }),
+      event(4, 'tool.completed', { toolId: 'withdrawn-tool', toolName: 'Read', result: { success: 'withdrawn result' } }),
+      event(5, 'transcript.retracted', { targets: [{ kind: 'message', id: 'withdrawn' }, { kind: 'tool', id: 'withdrawn-tool' }] }),
+      event(6, 'system.notice', { message: 'Fallback', details: { refusedMessageId: 'user-1' } }),
+    ], { ok: true }, store)
+    const loaded = await store.load({ scopeId: started.context.identity.scopeId, sessionId: started.context.identity.sessionId, persistenceRootPath: started.context.identity.persistenceRootPath })
+    const saved = JSON.stringify(loaded.messages)
+    assert.doesNotMatch(saved, /withdrawn/)
+    assert.match(saved, /Keep this answer|keep file/)
+    assert.match(saved, /refusedMessageId/)
+  })
+})
+
 test('turn history sync appends assistant text and drops reasoning payloads', async () => {
   await withStore(async (store) => {
     const started = request([

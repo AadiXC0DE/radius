@@ -16,6 +16,7 @@ import {
 } from '@inspector/chat-core'
 
 import { SystemNoticeView } from '../../components/SystemNoticeView'
+import { UserMessage } from '../../UserMessage/UserMessage'
 import { getCachedChatTurnLayoutPlanFromSource, getCachedChatUserMessageHeight } from '../chatTurnDeterministicLayout'
 import { SharedInterleavedExploreView } from '../../agent-items/SharedInterleavedExploreView'
 import { SharedAgentItemRenderer } from '../../agent-items/SharedAgentItemRenderer'
@@ -764,6 +765,50 @@ describe('ChatScrollableTranscript assistant actions', () => {
     Reflect.deleteProperty(window, 'browserShell')
     vi.useRealTimers()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['original', 'user-original'])('opens only the refused prompt editor from its transcript notice (%s)', async (key) => {
+    // jsdom lacks the browser APIs used by the real editor and scroll target.
+    vi.stubGlobal('CSS', { escape: (value: string) => value })
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    const entries = [userEntry(key, 0, 1), userEntry('unrelated', 1, 2)]
+    const refused: AgentRunEntry = {
+      ...assistantRun('refused', 0),
+      items: [{ kind: 'system', key: 'refusal', level: 'warning', display: 'status',
+        message: 'Cannot answer.', details: { refusedMessageId: key } }],
+    }
+    await act(async () => {
+      root.render(<ChatScrollableTranscript
+        userMessageEntries={entries}
+        agentRunEntries={[refused, assistantRun('unrelated-answer', 1)]}
+        renderUserMessage={(entry, args) => <UserMessage
+          text={entry.text}
+          messageKey={`user-${entry.key}`}
+          messageIndex={args.index}
+          historyIndex={entry.messageIndex}
+          turnIndex={entry.turnIndex}
+          providerOptions={[]}
+          modelOptions={[]}
+          enableEditing
+        />}
+        renderAgentItem={(item) => item.kind === 'system' ? <SystemNoticeView item={item} /> : null}
+      />)
+    })
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    const target = container.querySelector<HTMLElement>(`[data-message-key="user-${key}"]`)!
+    target.scrollIntoView = vi.fn()
+    const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Edit and retry')
+    expect(retry).toBeDefined()
+    await act(async () => retry!.click())
+    expect(target.scrollIntoView).toHaveBeenCalled()
+    expect(target.querySelector('[contenteditable="true"]')?.textContent).toContain('Prompt 0')
+    expect(container.querySelector('[data-message-key="user-unrelated"] [contenteditable="true"]')).toBeNull()
+    expect(container.querySelectorAll('[contenteditable="true"]')).toHaveLength(1)
   })
 
   it.each([false, true])('reserves fallback shell and actions without adding them to skeleton ink (actions suppressed: %s)', async (suppressActions) => {

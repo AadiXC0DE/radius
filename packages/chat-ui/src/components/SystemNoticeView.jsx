@@ -3,9 +3,12 @@ import { WifiOff } from 'lucide-react';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { ProjectionTextSkeleton } from './ProjectionTextSkeleton';
 import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext';
+import { ChatMessageEditingContext } from '../contexts/ChatMessageEditingContext';
 export function SystemNoticeView({ item, isStreaming = false, }) {
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
-    if (item.display === 'status') {
+    const editing = React.useContext(ChatMessageEditingContext);
+    const refusedMessageId = typeof item.details?.refusedMessageId === 'string' ? item.details.refusedMessageId : undefined;
+    if (item.display === 'status' && !refusedMessageId) {
         if (item.details?.projectionPending === true) {
             const requestedHeight = Number(virtualRowGeometry?.projectionPlaceholderContentHeight
                 ?? virtualRowGeometry?.projectionPlaceholderHeight
@@ -44,5 +47,8 @@ export function SystemNoticeView({ item, isStreaming = false, }) {
     // debug output next to the polished tool rows.
     return (<div className={`text-xs ${tone}`}>
       {item.message}
+      {refusedMessageId && editing?.requestEditMessage && editing.canEditMessage?.(refusedMessageId) && (<button type="button" className="ml-2 rounded px-1 underline underline-offset-2 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 dark:hover:text-neutral-100" onClick={() => editing.requestEditMessage?.(refusedMessageId)}>
+          Edit and retry
+        </button>)}
     </div>);
 }

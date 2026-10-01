@@ -118,6 +118,346 @@ function turnOpts(request: BrowserShellChatStartRequest, sink: RuntimeAgentTurnS
   }
 }
 
+test('empty level snapshot releases a leaked task hold without inventing a successful task outcome', async () => {
+  const { manager, clients } = managerWithFakes({ holdReleaseGraceMs: 15 })
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'snapshot-hold' })
+  const done = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  const client = clients[0]
+  client.push({ type: 'system', subtype: 'task_started', task_id: 'agent', task_type: 'local_agent', description: 'Audit' })
+  client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Waiting', num_turns: 1 })
+  await waitUntil(() => recorder.events.some((event) => String(event.payload?.label).startsWith('Waiting on background')))
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  await done
+  assert.deepEqual(manager.getBackgroundTasks('snapshot-hold'), [])
+  assert.ok(recorder.events.some((event) => event.kind === 'tool.completed' && event.status === 'expired'))
+  assert.ok(!recorder.events.some((event) => event.payload?.label === 'Ran subagent: Audit'))
+  await manager.closeAll()
+})
+
+test('snapshot recovery releases on a real follow-up even when the completion notification is missing', async () => {
+  const { manager, clients } = managerWithFakes({ holdReleaseGraceMs: 10_000 })
+  const recorder = recordingSink()
+  const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'snapshot-followup' }), recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'agent', task_type: 'local_agent', description: 'Audit' })
+  clients[0].push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'Waiting', num_turns: 1 })
+  await waitUntil(() => recorder.events.some((event) => event.payload?.label === 'Finishing background work'))
+  clients[0].push({ type: 'assistant', uuid: 'followup', message: { id: 'followup-api', content: [{ type: 'text', text: 'Audit finished' }] } })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'Audit finished', num_turns: 1 })
+  await waitUntil(() => recorder.ends.length === 1)
+  await done
+  await manager.closeAll()
+})
+
+test('detached snapshots persist finite task updates and let an empty session idle out', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    idleReapMs: 100,
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return { requestId: `snapshot-${agentTurns.length}`, runId: `snapshot-run-${agentTurns.length}`, sink: recorder.sink }
+    },
+  })
+  const human = recordingSink()
+  const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'snapshot-detached' }), human.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'shell', task_type: 'local_bash', description: 'Build' })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'Building', num_turns: 1 })
+  await done
+  clients[0].push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  await waitUntil(() => agentTurns[0]?.ends.length === 1)
+  assert.equal(agentTurns[0].events.filter((event) => event.kind === 'tool.completed' && event.status === 'expired').length, 1)
+  assert.deepEqual(manager.getBackgroundTasks('snapshot-detached'), [])
+  clients[0].push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  await waitUntil(() => clients[0].closed)
+  assert.equal(agentTurns.length, 1, 'repeated empty snapshots do not create transcript turns')
+  await manager.closeAll()
+})
+
+test('level snapshots recover missed starts, ambient flips, and never resurrect completed tasks', async () => {
+  const { manager, clients } = managerWithFakes()
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'snapshot-membership' })
+  const done = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  const client = clients[0]
+  const task = { task_id: 'agent', task_type: 'local_agent', description: 'Audit' }
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] })
+  await waitUntil(() => manager.getBackgroundTasks('snapshot-membership').length === 1)
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ ...task, ambient: true }] })
+  await waitUntil(() => manager.getBackgroundTasks('snapshot-membership').length === 0)
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] })
+  await waitUntil(() => manager.getBackgroundTasks('snapshot-membership').length === 1)
+  client.push({ type: 'system', subtype: 'task_notification', task_id: 'agent', status: 'completed' })
+  client.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [task] })
+  client.push({ type: 'system', subtype: 'task_started', ...task })
+  client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+  await done
+  assert.deepEqual(manager.getBackgroundTasks('snapshot-membership'), [])
+  await manager.closeAll()
+})
+
+test('snapshot preceding the main result retains the follow-up grace without leaking the turn', async () => {
+  const { manager, clients } = managerWithFakes({ holdReleaseGraceMs: 35 })
+  const recorder = recordingSink()
+  const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'snapshot-before-result' }), recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'agent', task_type: 'local_agent', description: 'Audit' })
+  clients[0].push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'Main result', num_turns: 1 })
+  await waitUntil(() => recorder.events.some((event) => event.payload?.label === 'Finishing background work'))
+  assert.equal(recorder.ends.length, 0)
+  assert.deepEqual(manager.getBackgroundTasks('snapshot-before-result'), [])
+  await done
+  assert.equal(recorder.ends.length, 1)
+  await manager.closeAll()
+})
+
+test('refusal action binds the original prompt and edited retry starts from the prepared native fork', async () => {
+  const forks: unknown[] = []
+  const { manager, clients, clientOptions } = managerWithFakes({
+    forkBeforePrompt: async (input) => {
+      assert.equal(clients[0].closed, false, 'the original session stays alive during preparation')
+      forks.push(input)
+      return { sessionId: 'forked-session' }
+    },
+  })
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'refusal-edit' })
+  request.request.messages[0].id = 'original-user'
+  const done = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'init', session_id: 'native-original' })
+  const uuid = clients[0].sent[0].uuid
+  assert.ok(uuid)
+  clients[0].push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: uuid })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 1 })
+  await done
+  assert.ok(recorder.events.some((event) => (event.payload?.details as { refusedMessageId?: string })?.refusedMessageId === 'original-user'))
+  const retry = startRequest({ conversationId: 'refusal-edit', text: 'Revised question' })
+  retry.request.restartPolicy = 'replace-active'
+  retry.request.replacesMessageId = 'original-user'
+  await manager.prepareRefusalRetry(retry)
+  assert.equal(clients[0].closed, true, 'the original session closes only after preparation succeeds')
+  const retried = manager.startTurn(turnOpts(retry, recordingSink().sink))
+  await waitUntil(() => clients[1]?.sent.length === 1)
+  assert.equal((clientOptions[1].sdkOptions as { resume: string }).resume, 'forked-session')
+  assert.equal(clients[1].sent[0].text, 'Revised question')
+  assert.equal(forks.length, 1)
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+  await retried
+  await manager.closeAll()
+})
+
+for (const humanTurnFinished of [false, true]) {
+  test(`failed refusal retry preserves the original session and background work (human turn finished: ${humanTurnFinished})`, async (t) => {
+    const { manager, clients } = managerWithFakes({
+      forkBeforePrompt: async () => { throw new Error('Invalid rewind point') },
+    })
+    t.after(() => manager.closeAll())
+    const recorder = recordingSink()
+    const request = startRequest({ conversationId: 'failed-refusal-edit' })
+    request.request.messages[0].id = 'original-user'
+    const done = manager.startTurn(turnOpts(request, recorder.sink))
+    await waitUntil(() => clients[0]?.sent.length === 1)
+    const client = clients[0]
+    client.push({ type: 'system', subtype: 'init', session_id: 'native-original' })
+    client.push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: client.sent[0].uuid })
+    client.push({ type: 'system', subtype: 'task_started', task_id: 'shell', task_type: 'local_bash', description: 'Background command' })
+    await waitUntil(() => manager.getBackgroundTasks(request.conversationId).length === 1)
+    if (humanTurnFinished) {
+      client.push({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 1 })
+      await done
+    }
+    const tasksBeforeRetry = manager.getBackgroundTasks(request.conversationId)
+    const retry = startRequest({ conversationId: request.conversationId, text: 'Revised question' })
+    retry.request.restartPolicy = 'replace-active'
+    retry.request.replacesMessageId = 'original-user'
+    await assert.rejects(manager.prepareRefusalRetry(retry), /Invalid rewind point/)
+    assert.equal(client.closed, false)
+    assert.equal(client.interrupts, 0)
+    assert.equal(recorder.ends.length, humanTurnFinished ? 1 : 0)
+    assert.deepEqual(manager.getBackgroundTasks(request.conversationId), tasksBeforeRetry)
+
+    const followup = humanTurnFinished ? recordingSink() : recorder
+    const resumed = humanTurnFinished
+      ? manager.startTurn(turnOpts(startRequest({ conversationId: request.conversationId, text: 'Continue' }), followup.sink))
+      : done
+    await waitUntil(() => client.sent.length === (humanTurnFinished ? 2 : 1))
+    client.push({ type: 'assistant', message: { id: 'continued', content: [{ type: 'text', text: 'Original session continued.' }] } })
+    client.push({ type: 'result', subtype: 'success', is_error: false, result: 'Original session continued.', num_turns: 1 })
+    await resumed
+    assert.equal(clients.length, 1)
+    assert.ok(followup.events.some((event) => event.payload.text === 'Original session continued.'))
+  })
+}
+
+test('delayed retry preparation cannot stop a replacement session', async (t) => {
+  let completeFork!: (result: { sessionId: string }) => void
+  const { manager, clients } = managerWithFakes({
+    forkBeforePrompt: () => new Promise((resolve) => { completeFork = resolve }),
+  })
+  t.after(() => manager.closeAll())
+  const request = startRequest({ conversationId: 'refusal-replaced' })
+  request.request.messages[0].id = 'original-user'
+  const done = manager.startTurn(turnOpts(request, recordingSink().sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'init', session_id: 'native-original' })
+  clients[0].push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: clients[0].sent[0].uuid })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 1 })
+  await done
+  const retry = startRequest({ conversationId: request.conversationId, text: 'Revised question' })
+  retry.request.restartPolicy = 'replace-active'
+  retry.request.replacesMessageId = 'original-user'
+  const prepared = manager.prepareRefusalRetry(retry)
+  const rejected = assert.rejects(prepared, /session changed while preparing the retry/)
+  await waitUntil(() => Boolean(completeFork))
+  await manager.stopSession(request.conversationId, 'restart')
+  const replacement = recordingSink()
+  const continued = manager.startTurn(turnOpts(startRequest({ conversationId: request.conversationId }), replacement.sink))
+  await waitUntil(() => clients[1]?.sent.length === 1)
+  completeFork({ sessionId: 'obsolete-fork' })
+  await rejected
+  assert.equal(clients[1].closed, false)
+  assert.deepEqual(replacement.ends, [])
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false, result: 'Done', num_turns: 1 })
+  await continued
+})
+
+for (const newerWork of ['running', 'completed', 'queued', 'config-pending', 'registered', 'steer', 'agent'] as const) {
+  test(`delayed retry preserves newer work on the same session (${newerWork})`, async (t) => {
+    let completeFork!: (result: { sessionId: string }) => void
+    let releaseConfig!: () => void
+    let deferConfig = false
+    const configGate = new Promise<void>((resolve) => { releaseConfig = resolve })
+    const followup = recordingSink()
+    const { manager, clients } = managerWithFakes({
+      forkBeforePrompt: () => new Promise((resolve) => { completeFork = resolve }),
+      resolveNativeConfig: async () => {
+        if (deferConfig) await configGate
+        return { connected: true, mode: 'claude-config', env: {} } as never
+      },
+      startAgentTurn: () => ({ requestId: 'new-agent-turn', runId: 'new-agent-run', sink: followup.sink }),
+    })
+    t.after(async () => { releaseConfig(); await manager.closeAll() })
+    const request = startRequest({ conversationId: `refusal-same-session-${newerWork}` })
+    request.request.messages[0].id = 'original-user'
+    const original = manager.startTurn(turnOpts(request, recordingSink().sink))
+    await waitUntil(() => clients[0]?.sent.length === 1)
+    const client = clients[0]
+    client.push({ type: 'system', subtype: 'init', session_id: 'native-original' })
+    client.push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: client.sent[0].uuid })
+    client.push({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 1 })
+    await original
+
+    const active = recordingSink()
+    const activeRequest = startRequest({ conversationId: request.conversationId, text: 'Existing active turn' })
+    let activeDone: Promise<void> | undefined
+    if (newerWork === 'queued' || newerWork === 'steer') {
+      activeDone = manager.startTurn(turnOpts(activeRequest, active.sink))
+      await waitUntil(() => client.sent.length === 2)
+    }
+    const retry = startRequest({ conversationId: request.conversationId, text: 'Revised question' })
+    retry.request.restartPolicy = 'replace-active'
+    retry.request.replacesMessageId = 'original-user'
+    const rejected = assert.rejects(manager.prepareRefusalRetry(retry), /session changed while preparing the retry/)
+    await waitUntil(() => Boolean(completeFork))
+
+    const newer = recordingSink()
+    let newerDone: Promise<void> | undefined
+    if (newerWork === 'registered') {
+      // The host registers the send before a surface subscription launches it.
+      manager.recordConversationActivity(request.conversationId)
+    } else if (newerWork === 'steer') {
+      manager.steerTurn(activeRequest.requestId, 'New steering instruction')
+    } else if (newerWork === 'agent') {
+      client.push({ type: 'assistant', message: { id: 'agent-followup', content: [{ type: 'text', text: 'New background follow-up' }] } })
+      await waitUntil(() => followup.events.some((event) => event.payload.text === 'New background follow-up'))
+    } else {
+      deferConfig = newerWork === 'config-pending'
+      newerDone = manager.startTurn(turnOpts(startRequest({ conversationId: request.conversationId, text: 'New instruction' }), newer.sink))
+      if (newerWork === 'running' || newerWork === 'completed') {
+        await waitUntil(() => client.sent.length === 2)
+      }
+      if (newerWork === 'completed') {
+        client.push({ type: 'result', subtype: 'success', is_error: false, result: 'New instruction completed', num_turns: 1 })
+        await newerDone
+      }
+    }
+    client.push({ type: 'system', subtype: 'task_started', task_id: 'new-task', task_type: 'local_bash', description: 'New background work' })
+    await waitUntil(() => manager.getBackgroundTasks(request.conversationId).length === 1)
+    completeFork({ sessionId: 'obsolete-fork' })
+    await rejected
+    assert.equal(client.closed, false)
+    assert.equal(clients.length, 1)
+    assert.equal(client.interrupts, 0)
+    assert.equal(manager.getBackgroundTasks(request.conversationId).length, 1)
+    assert.deepEqual(active.ends, [])
+    assert.deepEqual(followup.ends, [])
+    assert.deepEqual(newer.ends, newerWork === 'completed' ? [{ ok: true, reason: undefined }] : [])
+
+    releaseConfig()
+    if (activeDone) {
+      client.push({ type: 'result', subtype: 'success', is_error: false, num_turns: 1 })
+      await activeDone
+    }
+    if (newerDone && newerWork !== 'completed') {
+      await waitUntil(() => client.sent.some((input) => input.text === 'New instruction'))
+      client.push({ type: 'result', subtype: 'success', is_error: false, num_turns: 1 })
+      await newerDone
+    }
+    if (newerWork === 'agent') {
+      client.push({ type: 'result', subtype: 'success', is_error: false, num_turns: 1 })
+      await waitUntil(() => followup.ends.length === 1)
+    }
+  })
+}
+
+test('a new request during retry shutdown supersedes the prepared retry', async (t) => {
+  let finishShutdown!: () => void
+  const shutdownGate = new Promise<void>((resolve) => { finishShutdown = resolve })
+  const clients: FakeSdkClient[] = []
+  const { manager } = managerWithFakes({
+    createClient: () => {
+      const client = new FakeSdkClient()
+      if (clients.length === 0) {
+        const start = client.start.bind(client)
+        client.start = async function* () { yield* start(); await shutdownGate }
+      }
+      clients.push(client)
+      return client
+    },
+    forkBeforePrompt: async () => ({ sessionId: 'prepared-fork' }),
+  })
+  t.after(async () => { finishShutdown(); await manager.closeAll() })
+  const request = startRequest({ conversationId: 'refusal-shutdown-race' })
+  request.request.messages[0].id = 'original-user'
+  const original = manager.startTurn(turnOpts(request, recordingSink().sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'init', session_id: 'native-original' })
+  clients[0].push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: clients[0].sent[0].uuid })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, num_turns: 1 })
+  await original
+  const retry = startRequest({ conversationId: request.conversationId, text: 'Revised question' })
+  retry.request.restartPolicy = 'replace-active'
+  retry.request.replacesMessageId = 'original-user'
+  const rejected = assert.rejects(manager.prepareRefusalRetry(retry), /session changed while preparing the retry/)
+  await waitUntil(() => clients[0].closed)
+  const newer = recordingSink()
+  const newerDone = manager.startTurn(turnOpts(startRequest({ conversationId: request.conversationId, text: 'New instruction' }), newer.sink))
+  await waitUntil(() => clients[1]?.sent.length === 1)
+  finishShutdown()
+  await rejected
+  assert.equal(clients[1].closed, false)
+  assert.deepEqual(newer.ends, [])
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false, num_turns: 1 })
+  await newerDone
+})
+
 test('turn input materializes pasted text attachments into readable reference paths', async () => {
   const pastedText = [
     'out/main/chunks/browser-shell.js',
@@ -228,10 +568,9 @@ test('steering forwards image blocks and rejects a closed input stream', async (
     /input stream rejected/,
   )
   clients[0].closed = false
-  // Claude emits a result for the interrupted query before it starts the
-  // replacement answer. That boundary must not finish the visible Radius turn.
-  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
-  await new Promise((resolve) => setTimeout(resolve, 10))
+  // Since 2.1.286 immediate inputs join the current turn, even when there
+  // are several steers. There is only one final result for that turn.
+  manager.steerTurn(request.requestId, 'Describe the colors too.')
   assert.deepEqual(recorder.ends, [])
 
   clients[0].push({
@@ -241,6 +580,7 @@ test('steering forwards image blocks and rejects a closed input stream', async (
   })
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await turn
+  assert.deepEqual(recorder.ends, [{ ok: true, reason: undefined }])
   assert.ok(recorder.events.some((event) =>
     event.kind === 'message.completed' && String(event.payload.text).includes('screenshot')))
   await manager.closeAll()
@@ -1396,5 +1736,71 @@ test('user stop while holding cancels the wait row with the task rows', async ()
   assert.ok(waitCancelled)
   assert.equal(waitCancelled?.status, 'cancelled')
   assert.equal(waitCancelled?.payload.label, 'Stopped background tasks')
+  await manager.closeAll()
+})
+
+test('late steers keep the sink attached only while the CLI reports queued input', async () => {
+  const { manager, clients } = managerWithFakes()
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'conv-late-steer' })
+  const turn = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  manager.steerTurn(request.requestId, 'A late instruction.')
+  manager.steerTurn(request.requestId, 'Another late instruction.')
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, queued_turn_count: 2 })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(recorder.ends, [])
+  // Both queued sends can be consumed by this one answer/result.
+  clients[0].push({ type: 'assistant', parent_tool_use_id: null, message: { id: 'late-answer', content: [{ type: 'text', text: 'Both instructions received.' }] } })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, queued_turn_count: 0 })
+  await turn
+  assert.deepEqual(recorder.ends, [{ ok: true, reason: undefined }])
+  assert.ok(recorder.events.some((event) => event.kind === 'message.completed' && event.payload.text === 'Both instructions received.'))
+  await manager.closeAll()
+})
+
+test('an error ends its turn despite queued input and subsequent output gets a new turn', async (t) => {
+  const continuation = recordingSink()
+  let continuationCount = 0
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      continuationCount += 1
+      return { requestId: 'queued-continuation', runId: 'queued-continuation-run', sink: continuation.sink }
+    },
+  })
+  t.after(() => manager.closeAll())
+  const failed = recordingSink()
+  const request = startRequest({ conversationId: 'queued-error' })
+  const done = manager.startTurn(turnOpts(request, failed.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  manager.steerTurn(request.requestId, 'Queued instruction')
+  clients[0].push({ type: 'result', subtype: 'error_during_execution', is_error: true, queued_turn_count: 1, errors: ['Execution failed'] })
+  await waitUntil(() => failed.ends.length === 1)
+  await done
+  assert.deepEqual(failed.ends, [{ ok: false, reason: 'error' }])
+  assert.ok(failed.events.some((event) => event.kind === 'turn.error'))
+  const failedEvents = [...failed.events]
+  clients[0].push({ type: 'assistant', message: { id: 'queued-answer', content: [{ type: 'text', text: 'Queued answer' }] } })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, queued_turn_count: 0, result: 'Queued answer', num_turns: 1 })
+  await waitUntil(() => continuation.ends.length === 1)
+  assert.equal(continuationCount, 1)
+  assert.deepEqual(failed.events, failedEvents)
+  assert.deepEqual(failed.ends, [{ ok: false, reason: 'error' }])
+  assert.ok(continuation.events.some((event) => event.payload.text === 'Queued answer'))
+  assert.deepEqual(continuation.ends, [{ ok: true, reason: undefined }])
+})
+
+test('coalesced background acknowledgements cannot complete the attached turn early', async () => {
+  const { manager, clients } = managerWithFakes()
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'conv-background-ack' })
+  const turn = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', origin: { kind: 'task-notification' } })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(recorder.ends, [])
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'Done.' })
+  await turn
+  assert.equal(recorder.ends.length, 1)
   await manager.closeAll()
 })

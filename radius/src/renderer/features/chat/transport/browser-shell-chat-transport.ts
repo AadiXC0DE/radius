@@ -352,6 +352,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     const seenEventIds = new Set<string>()
     const startedTextSegments = new Set<string>()
     const deltaTextBySegment = new Map<string, string>()
+    const retractedTextSegments = new Set<string>()
     let offEvents: (() => void) | undefined
     let offEnd: (() => void) | undefined
     let stopResumePoll: (() => void) | undefined
@@ -385,11 +386,18 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     })
 
     const pushAssistantTextCompatibilityChunk = (event: CanonicalRadiusAgentEvent) => {
+      if (event.kind === 'transcript.retracted' && Array.isArray(event.payload.targets)) {
+        const ids = event.payload.targets.filter((target) => target?.kind === 'message' && typeof target.id === 'string').map((target) => target.id as string)
+        for (const id of ids) retractedTextSegments.add(id)
+        if (ids.length) queue.push({ type: 'data-retractedTextSegments', data: { ids } })
+        return
+      }
       if (event.kind !== 'message.delta' && event.kind !== 'message.completed') return
       const id = typeof event.payload.itemId === 'string'
         ? event.payload.itemId
         : event.parentId ?? event.eventId
       const text = typeof event.payload.text === 'string' ? event.payload.text : ''
+      if (retractedTextSegments.has(id)) return
       if (!startedTextSegments.has(id)) {
         startedTextSegments.add(id)
         queue.push({ type: 'text-start', id })

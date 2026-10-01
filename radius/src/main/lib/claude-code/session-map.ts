@@ -11,12 +11,27 @@ export interface ClaudeCodeSessionRecord {
   updatedAt: number
 }
 
+export interface ClaudeCodePromptRecord {
+  conversationId: string
+  messageId: string
+  messageIndex: number
+  uuid: string
+  cwd: string
+  homePath: string
+  refused: boolean
+}
+
 export class ClaudeCodeSessionStore {
   private readonly db: AgentChatDatabase
 
   constructor(db: AgentChatDatabase = openAgentChatDatabase()) {
     this.db = db
     ensureAgentChatSchema(this.db)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS claude_code_prompts (
+      conversation_id TEXT NOT NULL, message_id TEXT NOT NULL, uuid TEXT NOT NULL,
+      record_json TEXT NOT NULL, PRIMARY KEY(conversation_id, message_id)
+    )`)
+    this.db.exec('CREATE INDEX IF NOT EXISTS claude_code_prompts_uuid ON claude_code_prompts(conversation_id, uuid)')
   }
 
   getClaudeSessionId(conversationId: string): string | null {
@@ -28,6 +43,26 @@ export class ClaudeCodeSessionStore {
     return typeof row?.claudeSessionId === 'string' && row.claudeSessionId.trim()
       ? row.claudeSessionId
       : null
+  }
+
+  savePrompt(prompt: ClaudeCodePromptRecord): void {
+    this.db.prepare(`INSERT OR REPLACE INTO claude_code_prompts
+      (conversation_id, message_id, uuid, record_json) VALUES (?, ?, ?, ?)`)
+      .run(prompt.conversationId, prompt.messageId, prompt.uuid, JSON.stringify(prompt))
+  }
+
+  getPrompt(conversationId: string, id: string): ClaudeCodePromptRecord | null {
+    const row = this.db.prepare(`SELECT record_json FROM claude_code_prompts
+      WHERE conversation_id = ? AND (message_id = ? OR uuid = ?) LIMIT 1`)
+      .get(conversationId, id, id) as { record_json?: string } | undefined
+    return row?.record_json ? JSON.parse(row.record_json) as ClaudeCodePromptRecord : null
+  }
+
+  remapPromptUuids(conversationId: string, uuidMap: Record<string, string>): void {
+    for (const [oldUuid, uuid] of Object.entries(uuidMap)) {
+      const prompt = this.getPrompt(conversationId, oldUuid)
+      if (prompt) this.savePrompt({ ...prompt, uuid })
+    }
   }
 
   setClaudeSessionId(conversationId: string, claudeSessionId: string, now = Date.now()): void {

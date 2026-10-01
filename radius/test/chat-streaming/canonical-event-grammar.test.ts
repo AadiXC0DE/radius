@@ -37,6 +37,14 @@ test('legal turn stream produces no violations', () => {
   ]), [])
 })
 
+test('withdrawn tools are not reported as dangling at turn completion', () => {
+  assert.deepEqual(rules([
+    { kind: 'tool.started', payload: { toolId: 'withdrawn-tool' } },
+    { kind: 'transcript.retracted', payload: { targets: [{ kind: 'tool', id: 'withdrawn-tool' }] } },
+    { kind: 'turn.completed' },
+  ]), [])
+})
+
 test('adapter input streams without turnId or seq validate as one turn scope', () => {
   assert.deepEqual(rules([
     { kind: 'message.delta', payload: { itemId: 'm1' } },

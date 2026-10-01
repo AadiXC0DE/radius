@@ -16,6 +16,7 @@ export class FakeSdkClient implements ClaudeCodeSdkClientLike {
     text: string
     images: readonly ClaudeCodeUserInputImage[]
     priority?: ClaudeCodeUserMessagePriority
+    uuid?: string
   }> = []
   interrupts = 0
   closed = false
@@ -62,9 +63,10 @@ export class FakeSdkClient implements ClaudeCodeSdkClientLike {
     text: string,
     images: readonly ClaudeCodeUserInputImage[] = [],
     priority?: ClaudeCodeUserMessagePriority,
+    uuid?: string,
   ): boolean {
     if (this.closed) return false
-    this.sent.push({ text, images, ...(priority ? { priority } : {}) })
+    this.sent.push({ text, images, ...(priority ? { priority } : {}), ...(uuid ? { uuid } : {}) })
     return true
   }
 

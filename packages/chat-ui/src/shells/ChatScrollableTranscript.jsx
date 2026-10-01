@@ -3340,6 +3340,30 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         key: null,
         index: null,
     });
+    const [requestedEdit, setRequestedEdit] = React.useState();
+    const editRequestSequence = React.useRef(0);
+    const acknowledgeEditRequest = React.useCallback((nonce) => {
+        setRequestedEdit((current) => current?.nonce === nonce ? undefined : current);
+    }, []);
+    const requestEditMessage = React.useCallback((key) => {
+        const entry = userMessageEntries.find((candidate) => candidate.key === key);
+        if (!entry)
+            return;
+        // Requests address transcript entries; the editor uses the rendered row key.
+        setRequestedEdit({ key: `user-${key}`, nonce: ++editRequestSequence.current });
+        const container = scrollContainerRef.current;
+        if (container) {
+            const index = renderedTurnGroups.findIndex((group) => group.userEntry.turnIndex === entry.turnIndex);
+            if (index >= 0 && virtualizeTurnGroupsEnabled) {
+                container.scrollTop = (virtualRowOffsets[index] ?? 0) + virtualHistorySentinelHeight;
+            }
+            else {
+                const element = container.querySelector(`[data-message-key="user-${CSS.escape(key)}"]`);
+                element?.scrollIntoView({ block: 'center' });
+            }
+            container.dispatchEvent(new Event('scroll'));
+        }
+    }, [userMessageEntries, renderedTurnGroups, virtualizeTurnGroupsEnabled, virtualRowOffsets, virtualHistorySentinelHeight]);
     const setEditingStateStable = React.useCallback((state) => {
         setEditingState((prev) => {
             if (prev.key === state.key && prev.index === state.index) {
@@ -3352,7 +3376,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         editingKey: editingState.key,
         editingIndex: editingState.index,
         setEditingState: setEditingStateStable,
-    }), [editingState, setEditingStateStable]);
+        requestedEdit,
+        requestEditMessage,
+        acknowledgeEditRequest,
+        canEditMessage: (key) => userMessageEntries.some((entry) => entry.key === key),
+    }), [editingState, setEditingStateStable, requestedEdit, requestEditMessage, acknowledgeEditRequest, userMessageEntries]);
     React.useEffect(() => {
         onEditingStateChange?.(editingState.key !== null);
     }, [editingState.key, onEditingStateChange]);
