@@ -34,6 +34,7 @@
 // See CONTENTVIEW-EMBEDDER-PROMPTS.md §2 for the upstream contract.
 
 import * as React from 'react'
+import { sitePatternFromOrigin } from './site-permission-pattern'
 
 import {
   PERMISSION_POPOVER_KINDS,
@@ -189,15 +190,6 @@ function normalizedOrigin(value: string): string {
     return url.origin
   } catch {
     return ''
-  }
-}
-
-function sitePatternFromOrigin(origin: string): string {
-  try {
-    const url = new URL(origin)
-    return url.hostname ? `[*.]${url.hostname}` : origin
-  } catch {
-    return origin
   }
 }
 

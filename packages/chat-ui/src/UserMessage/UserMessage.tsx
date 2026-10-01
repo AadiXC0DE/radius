@@ -274,6 +274,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     visualStyle = 'default',
     enableEditing = true,
     contentAsHTML = false,
+    readOnlyContent,
     workspacePath,
     onRequestElementSelector,
     isElementSelectorActive,
@@ -640,7 +641,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               </div>
             )}
 
-            <TipTapEditor
+            {!isEditing && readOnlyContent != null ? readOnlyContent : <TipTapEditor
               value={isEditing ? draftText : contentAsHTML ? '' : text}
               htmlValue={isEditing ? draftHTML : contentAsHTML ? text : undefined}
               onChange={(value) => {
@@ -676,7 +677,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
                     )
                   : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)',
               )}
-            />
+            />}
 
             {isInlineReadOnly && canExpandSentMessage ? (
               <button

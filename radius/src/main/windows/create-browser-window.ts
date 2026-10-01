@@ -193,6 +193,7 @@ function requestRendererLoad(
   attempt: 'initial' | 'retry',
 ): Promise<void> {
   const startedAt = Date.now()
+  const webContents = window.webContents
   startupDebug('renderer-load:start', {
     traceId,
     windowId: window.id,
@@ -213,7 +214,7 @@ function requestRendererLoad(
         windowId: window.id,
         attempt,
         elapsedMs: Date.now() - startedAt,
-        currentUrl: window.webContents.getURL(),
+        currentUrl: readWebContentsDiagnostic(() => webContents.getURL()),
       })
     })
     .catch((error) => {
@@ -222,7 +223,7 @@ function requestRendererLoad(
         windowId: window.id,
         attempt,
         elapsedMs: Date.now() - startedAt,
-        currentUrl: window.webContents.getURL(),
+        currentUrl: readWebContentsDiagnostic(() => webContents.getURL()),
         error: describeStartupError(error),
       })
     })

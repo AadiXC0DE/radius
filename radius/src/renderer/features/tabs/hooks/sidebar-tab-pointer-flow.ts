@@ -2273,7 +2273,6 @@ export async function handleSidebarTabPointerEnd(
     commitPendingGroupDrop,
     commitTabTearOut,
     computePinnedGroupSlotDropTarget,
-    discardTabTearOutPrime,
     dragGestureGenerationRef,
     dragSessionRef,
     pendingGroupDropRef,
@@ -2924,9 +2923,6 @@ export async function handleSidebarTabPointerEnd(
 
   if (!current.previewSessionId) {
     sourceHoverActiveRef.current = false
-    if (stageAtRelease === 'pressed') {
-      void discardTabTearOutPrime()
-    }
     return
   }
 

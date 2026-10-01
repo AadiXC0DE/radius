@@ -14,6 +14,7 @@ import {
 import { parseBrowserScreenshotInput } from './browser-harness-inputs.ts'
 import { withTimeout } from './browser-harness-utils.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
+import { letterboxScreenshotClip } from '../page-session/viewport-emulation.ts'
 
 type BrowserHarnessDomSummary = {
   url: string
@@ -46,13 +47,14 @@ async function captureWithViewportOverride(
   label: string,
 ): Promise<Buffer> {
   const session = getBrowserPageSession(wc)
-  await session.send('Emulation.setDeviceMetricsOverride', {
+  // Restores the harness-owned override (background or desktop letterbox)
+  // afterwards instead of clearing it for the rest of the turn.
+  return session.withTemporaryViewportOverride({
     width: 1280,
     height: 900,
     deviceScaleFactor: 1,
     mobile: false,
-  })
-  try {
+  }, async () => {
     const shot = await withTimeout(
       session.captureScreenshot({
         format: options.format,
@@ -65,9 +67,7 @@ async function captureWithViewportOverride(
       label,
     )
     return Buffer.from(shot.data, 'base64')
-  } finally {
-    await session.send('Emulation.clearDeviceMetricsOverride', {}).catch(() => {})
-  }
+  })
 }
 
 export async function captureBrowserScreenshot(
@@ -75,17 +75,24 @@ export async function captureBrowserScreenshot(
   context: RadiusAgentHostBrowserHarnessContext | undefined,
   input: unknown,
   label: string,
+  observationOptions: { preserveAxBaseline?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   const { crop, format, quality, timeoutMs } = parseBrowserScreenshotInput(input)
   const viewport = await getBrowserHarnessViewportInfo(wc)
+  const session = getBrowserPageSession(wc)
+  // A letterboxed borrowed tab is captured as a clip scaled to its pane so the
+  // capture never resizes the native view past the pane (see
+  // letterboxScreenshotClip); otherwise a crop keeps CSS-pixel scale.
+  const letterboxClip = letterboxScreenshotClip(session.viewportEmulationParams, session.inputScale, crop)
+  const clip = letterboxClip ?? (crop ? { ...crop, scale: 1 } : undefined)
   let image: NativeImage
   let buffer: Buffer
   try {
     const cdpScreenshot = await withTimeout(
-      getBrowserPageSession(wc).captureScreenshot({
+      session.captureScreenshot({
         format,
         ...(format === 'jpeg' ? { quality } : {}),
-        ...(crop ? { clip: { ...crop, scale: 1 } } : {}),
+        ...(clip ? { clip } : {}),
         captureBeyondViewport: false,
         fromSurface: true,
       }),
@@ -117,13 +124,17 @@ export async function captureBrowserScreenshot(
   const screenshot = {
     width: size.width,
     height: size.height,
-    deviceScaleFactor: viewport.deviceScaleFactor,
+    // Image pixels per CSS pixel. A letterbox clip renders the emulated
+    // viewport at pane resolution, so the ratio is pane/emulated × display DSF
+    // rather than the display's factor alone.
+    deviceScaleFactor: letterboxClip && size.width > 0 ? size.width / letterboxClip.width : viewport.deviceScaleFactor,
     mimeType,
     dataBytes: buffer.byteLength,
   }
   const observation = await buildBrowserHarnessObservation(wc, context, {
     maxTextChars: BROWSER_VISIBLE_DOM_TEXT_LIMIT,
     screenshot,
+    preserveAxBaseline: observationOptions.preserveAxBaseline,
   })
   return {
     ok: true,

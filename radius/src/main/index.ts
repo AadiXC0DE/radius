@@ -19,7 +19,8 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { electronClipboard } from '@main/lib/electron-clipboard'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
   registerFilePreviewProtocolForProfile,
@@ -783,6 +784,8 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerLiveBrowserTabIdsHandler } from '@main/windows/live-browser-tab-ids'
+import { flushSessionsStorage, liveWindowSessions, registerDurableStateFlushHandler } from '@main/lib/storage/durable-state-flush'
 import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import {
@@ -892,6 +895,7 @@ import {
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
   CHAT_PLAN_REPLY_CHANNEL,
+  CHAT_QUESTION_RESOLVE_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -903,6 +907,8 @@ import {
   CHAT_TURN_RESUME_CHANNEL,
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+  CHAT_TURN_CONTROL_DETACH_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
@@ -921,10 +927,13 @@ import {
   type BrowserShellChatResumeWarningDismissRequest,
   type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
   type BrowserShellPlanReplyPayload,
+  type BrowserShellQuestionResolvePayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -973,6 +982,7 @@ import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
+import { registerWebAuthnAccountSelectionForAllProfiles } from '@main/features/profiles/session/webauthn-accounts'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
@@ -2507,6 +2517,54 @@ function applyNativeNuxContentBlockingChoice(enabled: boolean): void {
     browserSession.setContentBlockingPrefs?.(prefs)
   }
   reloadActiveTabsForNativeNuxContentBlockingChoice()
+}
+
+// Eval workers run fresh profiles that never went through onboarding, so the
+// fork's ad/tracker blocker is off and every ad request competes with the
+// agent for the page and the machine. The harness runner opts each worker in;
+// the flag is only honoured in harness mode so a normal session is unaffected.
+function applyHarnessContentBlockingIfRequested(): void {
+  if (process.env.INSPECTOR_AGENT_HARNESS !== '1' || process.env.INSPECTOR_HARNESS_CONTENT_BLOCKING !== '1') return
+  applyNativeNuxContentBlockingChoice(true)
+  console.info('[agent-harness] content blocking enabled for this profile (ads + trackers)')
+}
+
+// EXPERIMENT (Sep 25 2026): Chrome sends the low-entropy UA client hints on every
+// request; Electron does not (ElectronBrowserContext::GetClientHintsControllerDelegate
+// returns nullptr), which leaves a "Chrome UA without Sec-CH-UA" fingerprint that
+// AWS WAF / Cloudflare challenged on fresh profiles. Inject headers consistent with
+// navigator.userAgentData so the effect can be measured before the fork fix lands.
+function applyClientHintHeaderExperimentIfRequested(): void {
+  if (process.env.RADIUS_EXPERIMENT_UA_CH_HEADERS !== '1') return
+  const major = (process.versions.chrome ?? '').split('.')[0] || '152'
+  const brands = `"Chromium";v="${major}", "Not?A_Brand";v="24", "Google Chrome";v="${major}"`
+  const platform = process.platform === 'darwin' ? '"macOS"' : process.platform === 'win32' ? '"Windows"' : '"Linux"'
+  const sessions = new Map<string, Electron.Session>()
+  sessions.set('default', session.defaultSession)
+  for (const profile of profileRegistry.listProfiles()) {
+    if (profile.partition) sessions.set(profile.partition, session.fromPartition(profile.partition))
+  }
+  for (const browserSession of sessions.values()) {
+    // Chrome expands the UI locale into "en-US,en;q=0.9" for Accept-Language and
+    // navigator.languages; Electron sends the bare locale ("en-US"), a
+    // single-entry language list being another Electron tell.
+    if (process.env.RADIUS_EXPERIMENT_ACCEPT_LANGUAGE !== '0') {
+      const locale = app.getLocale() || 'en-US'
+      const base = locale.split('-')[0]
+      browserSession.setUserAgent(browserSession.getUserAgent(), base && base !== locale ? `${locale},${base};q=0.9` : locale)
+    }
+    browserSession.webRequest.onBeforeSendHeaders((details, callback) => {
+      const headers = { ...details.requestHeaders }
+      const has = (name: string) => Object.keys(headers).some((key) => key.toLowerCase() === name)
+      if (/^https?:/.test(details.url)) {
+        if (!has('sec-ch-ua')) headers['sec-ch-ua'] = brands
+        if (!has('sec-ch-ua-mobile')) headers['sec-ch-ua-mobile'] = '?0'
+        if (!has('sec-ch-ua-platform')) headers['sec-ch-ua-platform'] = platform
+      }
+      callback({ requestHeaders: headers })
+    })
+  }
+  console.info('[experiment] UA client-hint headers injected on', sessions.size, 'sessions')
 }
 
 type NativeNuxStampImagePaths = Pick<
@@ -6057,6 +6115,8 @@ app.whenReady().then(async () => {
     return
   }
   enableChromeInternalPagesForAllProfiles(profileRegistry)
+  applyHarnessContentBlockingIfRequested()
+  applyClientHintHeaderExperimentIfRequested()
   startupDebug('main:profiles-and-internal-pages-prep', {
     hasStoredProfilesBeforeBootstrap,
     profileCount: profileRegistry.listProfiles().length,
@@ -6064,6 +6124,7 @@ app.whenReady().then(async () => {
   await registerDownloadsForAllProfiles(profileRegistry)
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
+  await registerWebAuthnAccountSelectionForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
   await registerFilePreviewProtocolForProfiles(profileRegistry.listProfiles())
   startupDebug('main:file-preview-protocol-registered')
@@ -6214,7 +6275,15 @@ app.whenReady().then(async () => {
   )
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
-  await startRadiusAutomationServer()
+  try {
+    await startRadiusAutomationServer()
+  } catch (error) {
+    // The CLI/automation socket is optional for the browser itself: log and
+    // keep starting so a bad TMPDIR or stale socket never costs the window.
+    const message = error instanceof Error ? error.message : String(error)
+    startupDebug('main:automation-server-failed', { message })
+    console.error('[browser-shell:automation] failed to start the automation server:', message)
+  }
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
   })
@@ -6275,6 +6344,8 @@ app.whenReady().then(async () => {
     },
   )
   registerChatTitleHandlers()
+  registerLiveBrowserTabIdsHandler()
+  registerDurableStateFlushHandler()
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
@@ -6300,9 +6371,9 @@ app.whenReady().then(async () => {
   // requiring a manual refresh.
   getReplayController().onStateChanged(() => refreshApplicationMenu())
   await applyReplayEnvAtStartup()
-  ipcMain.handle('browser-shell:clipboard:read-text', () => clipboard.readText())
-  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, (_event, text: string) => {
-    clipboard.writeText(String(text ?? ''))
+  ipcMain.handle('browser-shell:clipboard:read-text', () => electronClipboard.readText())
+  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, async (_event, text: string) => {
+    await electronClipboard.writeText(String(text ?? ''))
     return true
   })
   ipcMain.handle(
@@ -6459,9 +6530,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_TURN_RESUME_CHANNEL,
-    (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
+    (event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
       try {
-        const response = chatTurnService.resumeTurn(request)
+        const response = chatTurnService.resumeTurn(request, event.sender)
         if (!response.ok || response.events.length > 0 || response.end) {
           recordChatSendDebugEvent('main-ipc:chat-turn-resume-response', {
             turnId: request.turnId,
@@ -6501,6 +6572,22 @@ app.whenReady().then(async () => {
     CHAT_TURN_UNSUBSCRIBE_CHANNEL,
     (event, request: BrowserShellChatTurnSubscribeRequest) => {
       chatTurnService.unsubscribeTurn(request, event.sender)
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+    (event, request: BrowserShellChatTurnControlAttachRequest) => {
+      try {
+        return chatTurnService.attachBrowserControl(request, event.sender)
+      } catch (err) {
+        return { ok: false, active: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_TURN_CONTROL_DETACH_CHANNEL,
+    (event, request: BrowserShellChatTurnControlDetachRequest) => {
+      chatTurnService.detachBrowserControl(request, event.sender)
     },
   )
   ipcMain.handle(
@@ -6703,6 +6790,11 @@ app.whenReady().then(async () => {
       }
     },
   )
+  ipcMain.handle(CHAT_QUESTION_RESOLVE_CHANNEL, (_event, payload: BrowserShellQuestionResolvePayload) => {
+    return chatTurnService.resolveAsyncQuestion(payload)
+      ? { ok: true }
+      : { ok: false, error: 'This question is no longer available.' }
+  })
   ipcMain.handle(
     CHAT_PLAN_REPLY_CHANNEL,
     async (_event, payload: BrowserShellPlanReplyPayload): Promise<BrowserShellPlanReplyResponse> => {
@@ -6831,6 +6923,9 @@ app.on('window-all-closed', () => {
 })
 
 async function runAppQuitCleanup(): Promise<void> {
+  // Renderer localStorage commits are batched for seconds; a quit that later
+  // falls through to app.exit() would drop them. Flush first, synchronously.
+  flushSessionsStorage(liveWindowSessions())
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),

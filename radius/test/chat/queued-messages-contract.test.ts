@@ -100,7 +100,7 @@ test('host composers enqueue with interactive extras and render chips from the s
 
   // Interactive extras run at enqueue time; the drain itself is store-owned
   // and headless, so the composer must NOT run its own drain loop.
-  assert.match(surfaceSource, /markConversationMessageActivity\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
+  assert.match(surfaceSource, /hostActions\.beginConversationTurn\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
   assert.match(surfaceSource, /quoteAttachments: \[\.\.\.quoteAttachments\]/)
   assert.match(surfaceSource, /onRestoreQuoteAttachments\(queuedMessage\.quoteAttachments\)/)
   assert.doesNotMatch(surfaceSource, /browserShellQueuedMessagesStore\.beginDrain/)

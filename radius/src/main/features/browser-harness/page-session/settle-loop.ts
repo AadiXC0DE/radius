@@ -22,6 +22,12 @@ export type SettleLoopOptions = {
   pollMs: number
   now: () => number
   wait: (ms: number) => Promise<void>
+  /**
+   * Give up on an `element is not visible` cause after this many ms instead
+   * of the full budget: a hidden target sits in a collapsed panel or closed
+   * menu and rarely appears by waiting. 0/undefined = wait the full budget.
+   */
+  hiddenGraceMs?: number
 }
 
 // Causes that will never improve by waiting: no element matched, an ambiguous
@@ -41,6 +47,8 @@ export function isFatalPrepError(result: PrepResult | null | undefined): boolean
 
 export async function runSettleLoop(options: SettleLoopOptions): Promise<PrepResult> {
   const { probe, timeoutMs, pollMs, now, wait } = options
+  const hiddenGraceMs = typeof options.hiddenGraceMs === 'number' && options.hiddenGraceMs > 0 ? options.hiddenGraceMs : 0
+  const startedAt = now()
   let last = await probe()
   if (last && last.ok === true) return last
   if (isFatalPrepError(last)) return last
@@ -48,12 +56,20 @@ export async function runSettleLoop(options: SettleLoopOptions): Promise<PrepRes
   // budget <= 0 → single-shot: return the original cause unchanged so the
   // gated-off default (timeoutMs = 0) is byte-for-byte legacy behaviour.
   if (budget <= 0) return last
-  const deadline = now() + budget
+  const deadline = startedAt + budget
   while (now() < deadline) {
     await wait(pollMs > 0 ? pollMs : 0)
     last = await probe()
     if (last && last.ok === true) return last
     if (isFatalPrepError(last)) return last
+    // A target that is still not visible after the grace almost never appears
+    // by waiting longer: in 3,248 successful actions across two full-budget
+    // eval runs (Sep 26–27 2026) none became visible between 2.5 s and 5 s, and
+    // 91% of full-budget hidden timeouts stayed hidden. Give up with the reveal
+    // hint instead of burning the rest of the budget.
+    if (hiddenGraceMs > 0 && typeof last.error === 'string' && last.error.indexOf('element is not visible') === 0 && now() - startedAt >= hiddenGraceMs) {
+      return { ...last, ok: false, error: `Timed out after ${now() - startedAt}ms waiting for element to be actionable: ${last.error}` }
+    }
   }
   const cause = last && typeof last.error === 'string' ? last.error : 'element not actionable'
   return { ...last, ok: false, error: `Timed out after ${budget}ms waiting for element to be actionable: ${cause}` }

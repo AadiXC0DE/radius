@@ -56,6 +56,7 @@ import {
 } from './helpers'
 import { PermissionApprovalCard } from './PermissionApproval'
 import { QuestionPromptCard } from './QuestionPrompt'
+import { QuestionHistory } from './QuestionHistory'
 import { useToolHostContext } from './ToolHostContext'
 
 export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading?: boolean }> = ({
@@ -84,6 +85,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   // stamps bash/terminal metadata on AskUserQuestion items, which would
   // otherwise route them to the command view below.
   if (isQuestionTool(item)) {
+    if (item.questionResponse) return <QuestionHistory item={item} />
     const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming'
     return (
       <SubagentToolPresentation

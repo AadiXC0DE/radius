@@ -206,6 +206,7 @@
         "agent.stopBackgroundTask",
         "agent.replyToPermission",
         "agent.replyToPlan",
+        "agent.resolveQuestion",
         "agent.resolveApplicationIcon"
       ],
       "projectGit": [

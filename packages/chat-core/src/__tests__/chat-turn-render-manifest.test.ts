@@ -28,6 +28,36 @@ describe('chat turn render manifest', () => {
     if (answer.kind === 'assistant') answer.text = 'Large answer '.repeat(10_000)
     expect(buildChatTurnRestorationSource([run])).toBeNull()
   })
+
+  it('keeps expired historical questions in work and out of the final answer', () => {
+    const runs: AgentRunEntry[] = [{
+      key: 'r', runId: 'r', turnIndex: 0, items: [
+        { kind: 'tool', key: 't', runId: 'r', callId: 't', label: 'Read', toolName: 'Read', status: 'completed' },
+        { kind: 'assistant', key: 'q', runId: 'r', segmentId: 'q', text: '', isFinal: true,
+          asyncQuestions: [{ question: 'Which format?', header: 'Format', options: [] }] },
+        { kind: 'assistant', key: 'a', runId: 'r', segmentId: 'a', text: 'Finished', isFinal: true },
+      ],
+    }]
+    const source = buildChatTurnRenderSource(runs)
+    expect(source.orderedBlocks.map((block) => block.kind)).toEqual(['work', 'final-assistant'])
+    expect(source.topLevelStatusBlocks).toEqual([])
+    expect(source.workBlocks[0].expandedTextBlocks).toContain('Which format?')
+    expect(source.finalAssistantBlocks).toEqual(['Finished'])
+  })
+
+  it('collapses an answered question into work without treating it as a final answer', () => {
+    const source = buildChatTurnRenderSource([{
+      key: 'r', runId: 'r', turnIndex: 0, items: [{
+        kind: 'assistant', key: 'q', runId: 'r', segmentId: 'q', text: '', isFinal: true,
+        questionResolution: 'answered', asyncQuestions: [{ question: 'Which format?', options: [] }],
+      }],
+    }])
+    expect(source.orderedBlocks.map((block) => block.kind)).toEqual(['work'])
+    expect(source.finalAssistantBlocks).toEqual([])
+    expect(source.topLevelStatusBlocks).toEqual([])
+    expect(source.workBlocks[0].expandedTextBlocks).toEqual(['Which format?'])
+  })
+
   it('separates wrapping prose from capped code-block geometry', () => {
     expect(buildChatTextRenderManifest('Before\n```ts\nconst a = 1\nconst b = 2\n```\nAfter')).toEqual({
       proseCharacterCount: 12,
@@ -125,23 +155,23 @@ describe('chat turn render manifest', () => {
     expect(source.finalAssistantBlocks).toEqual(['Done.\n```ts\nconst answer = 42\n```'])
     expect(source.workBlocks[0]?.segments).toEqual([
       { kind: 'work' },
-      { kind: 'steering', steerOrdinal: 0, status: 'Steered conversation' },
+      { kind: 'steering', steerOrdinal: 0, status: '' },
     ])
     expect(manifest.version).toBe(2)
     expect(manifest.workBlocks).toHaveLength(1)
     expect(manifest.workBlocks[0]).toMatchObject({
-      itemCount: 3,
+      itemCount: 2,
       toolRowCount: 1,
       hasError: false,
       durationMs: 4_000,
     })
-    expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(1)
+    expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(0)
     expect(manifest.workBlocks[0].segments).toEqual([
       { kind: 'work' },
       {
         kind: 'steering',
         steerOrdinal: 0,
-        status: manifest.workBlocks[0].pinnedStatusBlocks[0],
+        status: buildChatTextRenderManifest(''),
       },
     ])
     expect(manifest.finalAssistantBlocks[0].codeBlockLineCounts).toEqual([1])

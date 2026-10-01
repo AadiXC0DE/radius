@@ -1204,7 +1204,6 @@ export const TabsBar = memo(function TabsBar() {
     beginTabTearOutPreview,
     cancelTabTearOutPreview,
     commitTabTearOut,
-    discardTabTearOutPrime,
     reorderTab,
     reorderTabBlock,
     reorderTabGroup,
@@ -1552,7 +1551,6 @@ export const TabsBar = memo(function TabsBar() {
     commitTabTearOut,
     createGroupWithTab,
     deleteTabGroup,
-    discardTabTearOutPrime,
     duplicateTab,
     draggingGroupId,
     draggingTabId,
@@ -2337,7 +2335,6 @@ export const TabsBar = memo(function TabsBar() {
     updatePendingGroupDrop(null)
     if (!current?.previewSessionId) {
       // No tear-out happened. A plain click should not touch native tear-out state.
-      void discardTabTearOutPrime()
       return
     }
     await cancelTabTearOutPreview(current.previewSessionId)
@@ -2346,7 +2343,6 @@ export const TabsBar = memo(function TabsBar() {
     clearHorizontalReorderPreview,
     clearHorizontalDragGhost,
     clearHorizontalPinnedDragGhost,
-    discardTabTearOutPrime,
     updatePendingGroupDrop,
   ])
 
@@ -3784,8 +3780,6 @@ export const TabsBar = memo(function TabsBar() {
         sourceHoverActiveRef.current = false
         if (current.previewSessionId) {
           void cancelTabTearOutPreview(current.previewSessionId, { mode: 'discard' })
-        } else {
-          void discardTabTearOutPrime()
         }
         if (shouldUnpinTab) {
           await settleHorizontalDragGhostToSlot(current.tabId)
@@ -3807,7 +3801,6 @@ export const TabsBar = memo(function TabsBar() {
           }
           setTornOutTabId(null)
           sourceHoverActiveRef.current = false
-          void discardTabTearOutPrime()
           await settleHorizontalDragGhostToSlot(current.tabId)
           return
         } else {
@@ -3818,7 +3811,6 @@ export const TabsBar = memo(function TabsBar() {
         clearHorizontalDragGhost()
         clearHorizontalPinnedDragGhost()
         sourceHoverActiveRef.current = false
-        void discardTabTearOutPrime()
         return
       }
 
@@ -3913,7 +3905,6 @@ export const TabsBar = memo(function TabsBar() {
       commitPendingGroupDrop,
       commitTabGroupTearOut,
       commitTabTearOut,
-      discardTabTearOutPrime,
       pendingGroupDropRef,
       pinnedTabSlotEntries,
       readPinnedDropInsertionIndex,

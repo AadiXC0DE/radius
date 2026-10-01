@@ -1,5 +1,6 @@
 import {
   type AgentPlanProposal,
+  type AgentQuestion,
   type AgentPermissionRequest,
   type ToolKind,
   type ToolMetadata,
@@ -28,6 +29,8 @@ type CodexItem = {
   id?: string
   type?: string
   text?: string
+  delivery?: string | null
+  questions?: unknown
   status?: string
   command?: string
   commandActions?: unknown[]
@@ -49,6 +52,23 @@ type CodexCommandAction = {
   path?: string
   query?: string
   name?: string
+}
+
+/** Native async questions are messages, never permission requests. */
+function asyncQuestionsForItem(item: CodexItem): AgentQuestion[] | undefined {
+  if (item.delivery !== 'async' || !Array.isArray(item.questions)) return undefined
+  const questions: AgentQuestion[] = []
+  for (const [index, raw] of item.questions.entries()) {
+    if (!raw || typeof raw !== 'object' || typeof raw.title !== 'string' || !raw.title.trim()) return undefined
+    if (raw.options != null && (!Array.isArray(raw.options) || raw.options.some((option: unknown) => typeof option !== 'string'))) return undefined
+    questions.push({
+      question: raw.title,
+      answerKey: String(index),
+      header: `Question ${index + 1}`,
+      options: (raw.options ?? []).map((label: string) => ({ label })),
+    })
+  }
+  return questions.length ? questions : undefined
 }
 
 type CodexNotification = CodexJsonRpcMessage & {
@@ -161,6 +181,8 @@ function stripCodexCitationBlocks(text: string): string {
 // item branch first — listing them records that they have no dedicated
 // handling, not that they are filtered out.
 const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
+  // Account setup and thread attachment metadata do not alter chat items.
+  'account/gatewayOAuth/changed',
   'account/login/completed',
   'account/rateLimits/updated',
   'account/updated',
@@ -202,6 +224,7 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'serverRequest/resolved',
   'skills/changed',
   'thread/archived',
+  'thread/attachment/updated',
   'thread/closed',
   'thread/compacted',
   'thread/created',
@@ -227,7 +250,6 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/settings/updated',
   'thread/started',
   'thread/status/changed',
-  'thread/tokenUsage/updated',
   'thread/unarchived',
   'thread/updated',
   'thread/reverted',
@@ -241,6 +263,10 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
 
 function stringField(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 function recordField(value: unknown): Record<string, unknown> | undefined {
@@ -1010,6 +1036,33 @@ export class CodexCanonicalEventNormalizer {
       return messageText ? [this.turnError(raw, messageText)] : []
     }
 
+    // thread/tokenUsage/updated -> context.updated. `last` is the most recent
+    // provider call: its total (prompt incl. cached + output) is what currently
+    // occupies the context window, so it is `usedTokens`; `total` is the thread's
+    // cumulative usage and is deliberately not reported as occupancy. Cached
+    // tokens cover both cache reads and cache writes, per the shared contract.
+    if (method === 'thread/tokenUsage/updated') {
+      const usage = recordField(params.tokenUsage)
+      if (!usage) return []
+      const last = recordField(usage.last)
+      const cacheRead = finiteNumber(last?.cachedInputTokens)
+      const cacheWrite = finiteNumber(last?.cacheWriteInputTokens)
+      const cached = cacheRead === undefined && cacheWrite === undefined ? undefined : (cacheRead ?? 0) + (cacheWrite ?? 0)
+      return [{
+        kind: 'context.updated',
+        status: 'completed',
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        payload: {
+          ...(finiteNumber(last?.totalTokens) !== undefined ? { usedTokens: finiteNumber(last?.totalTokens) } : {}),
+          ...(finiteNumber(usage.modelContextWindow) !== undefined ? { maxTokens: finiteNumber(usage.modelContextWindow) } : {}),
+          ...(finiteNumber(last?.inputTokens) !== undefined ? { inputTokens: finiteNumber(last?.inputTokens) } : {}),
+          ...(finiteNumber(last?.outputTokens) !== undefined ? { outputTokens: finiteNumber(last?.outputTokens) } : {}),
+          ...(cached !== undefined ? { cachedTokens: cached } : {}),
+        },
+        raw,
+      }]
+    }
+
     if (method === 'turn/completed' || method === 'turn/failed') {
       this.clearPlanDeltaText()
       this.commandActionsByItemId.clear()
@@ -1166,7 +1219,12 @@ export class CodexCanonicalEventNormalizer {
     switch (item.type) {
       case 'agentMessage':
       case 'agent_message': {
-        const text = stripCodexCitationBlocks(item.text ?? '')
+        // Async questions carry their full text on both start and completion.
+        // Only the completion is authoritative; finalizing a start also makes
+        // reducers ignore later deltas for that item.
+        if (method !== 'item/completed') return []
+        const asyncQuestions = asyncQuestionsForItem(item)
+        const text = stripCodexCitationBlocks(item.text ?? asyncQuestions?.map((question) => question.question).join('\n\n') ?? '')
         if (item.id) this.citationStateByItemId.delete(item.id)
         else this.citationStateByItemId.clear()
         if (text.trim().toLowerCase() === 'none') return []
@@ -1178,6 +1236,7 @@ export class CodexCanonicalEventNormalizer {
             itemId: item.id,
             text,
             role: 'assistant',
+            ...(asyncQuestions ? { asyncQuestions } : {}),
           },
           raw,
         }]

@@ -42,7 +42,7 @@ export interface TabPreviewIdentity {
 }
 
 type TabPreviewTab = Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'> &
-  Partial<Pick<BrowserTab, 'displayTitle' | 'webContentsId'>>
+  Partial<Pick<BrowserTab, 'displayTitle'>>
 
 interface EnsureTabPreviewSourceOptions {
   isCurrentIdentity?: (identity: TabPreviewIdentity) => boolean
@@ -56,9 +56,10 @@ const SYNTHETIC_PREVIEW_DATA_URI =
 const cache = new Map<string, TabPreviewSource>()
 const inflight = new Map<string, Promise<TabPreviewSource | null>>()
 
-function tabPreviewIdentity(tab: Pick<TabPreviewTab, 'tabId' | 'url'> & { webContentsId?: number }): TabPreviewIdentity {
+function tabPreviewIdentity(tab: Pick<TabPreviewTab, 'tabId' | 'url'>): TabPreviewIdentity {
   const tabId = Number(tab.tabId)
-  const webContentsId = typeof tab.webContentsId === 'number' ? tab.webContentsId : tabId
+  // One id per tab: the preview's WebContents id is the tab id.
+  const webContentsId = tabId
   return {
     tabId,
     webContentsId,

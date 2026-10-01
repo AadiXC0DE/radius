@@ -1515,7 +1515,17 @@ export class SurfaceChatTurnRuntime {
       offEvents()
       eventFlushSchedule?.cancel()
       eventFlushSchedule = null
-      pendingLiveEvents = []
+      // Events already received for this turn are journaled facts; a teardown
+      // (hint change, end, conversation switch) must not throw them away just
+      // because the coalesced flush had not run yet. In a hidden document the
+      // flush could trail receipt by up to a second, and dropping that batch is
+      // how a completed reply ended up missing its last sentences on return.
+      if (pendingLiveEvents.length > 0) {
+        const events = pendingLiveEvents
+        pendingLiveEvents = []
+        const state = reducer.applyRetained(events, { isStreaming: true })
+        this.updateAgentRunsFromReducer(state)
+      }
     }
     this.offEnd = api.onTurnEnd(turnId, (payload) => {
       const parsed = asEndPayload(payload)

@@ -1,5 +1,6 @@
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import type { AgentPage } from '../session/agent-page.ts'
@@ -45,6 +46,9 @@ export async function bindSnapshotToSession(
     expectedUrl: snapshot.url,
   })
   page.rendererTab = rendererTabIdentity(snapshot)
+  page.rendererOwnerId = agentTabOwnerId(context?.controlLease)
+  // A claimed tab that is not the visible one must keep answering input.
+  if (!snapshot.active) await page.applyBackgroundInputEmulation()
   return page
 }
 
@@ -179,7 +183,6 @@ export function agentTabSnapshotForPage(page: AgentPage, agentSelected: boolean)
       tabId: fields.tabId,
       browserTabId: fields.browserTabId,
       browserWindowId: null,
-      rendererWebContentsId: page.wc.id,
       targetId: page.targetId,
       targetWebContentsId: page.wc.id,
     },

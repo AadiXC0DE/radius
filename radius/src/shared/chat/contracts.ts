@@ -25,6 +25,7 @@ export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
 export const CHAT_PICK_FILES_CHANNEL = 'browser-shell:agent-chat:pick-files'
 export const CHAT_PERMISSION_REPLY_CHANNEL = 'browser-shell:agent-chat:permission-reply'
+export const CHAT_QUESTION_RESOLVE_CHANNEL = 'browser-shell:agent-chat:question-resolve'
 export const CHAT_PLAN_REPLY_CHANNEL = 'browser-shell:agent-chat:plan-reply'
 export const CHAT_AUTH_FALLBACK_EVENT = 'browser-shell:agent-chat:auth-fallback'
 export const BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL = 'browser-shell:clipboard:write-text'
@@ -40,6 +41,8 @@ export const CHAT_CONVERSATION_CANCEL_CHANNEL = 'browser-shell:chat.conversation
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
+export const CHAT_TURN_CONTROL_ATTACH_CHANNEL = 'browser-shell:chat.turn.control-attach'
+export const CHAT_TURN_CONTROL_DETACH_CHANNEL = 'browser-shell:chat.turn.control-detach'
 export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
@@ -153,6 +156,14 @@ export interface BrowserShellPermissionReplyPayload {
 export type BrowserShellPermissionReplyResponse =
   | { ok: true }
   | { ok: false; error: string }
+
+/** Resolves a nonblocking assistant question after native input delivery or dismissal. */
+export interface BrowserShellQuestionResolvePayload {
+  conversationId: string
+  turnId: string
+  itemId: string
+  resolution: 'answered' | 'dismissed'
+}
 
 /** Provider-neutral plan reply relayed to the proposal's originating harness. */
 export interface BrowserShellPlanReplyPayload {
@@ -325,12 +336,37 @@ export interface BrowserShellChatTurnSubscribeRequest {
    * the subscriber if the turn belongs to that conversation.
    */
   conversationId?: string
+  /** Exact attachment granted by main; required when releasing that attachment. */
+  subscriptionId?: string
 }
 
 export interface BrowserShellChatTurnSubscribeResponse {
   ok: boolean
   /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
   active: boolean
+  /** Opaque attachment id returned for an active subscription. */
+  subscriptionId?: string
+  error?: string
+}
+
+export interface BrowserShellChatTurnControlAttachRequest {
+  turnId: string
+  /** Host-stamped conversation identity used to authorize the attachment. */
+  conversationId: string
+  /** Stable identity of the mounted chat surface requesting browser control. */
+  surfaceId: string
+}
+
+export interface BrowserShellChatTurnControlDetachRequest extends BrowserShellChatTurnControlAttachRequest {
+  /** Exact control attachment granted by main. */
+  attachmentId: string
+}
+
+export interface BrowserShellChatTurnControlAttachResponse {
+  ok: boolean
+  /** True when the turn is still live in main; false when it already ended. */
+  active: boolean
+  attachmentId?: string
   error?: string
 }
 

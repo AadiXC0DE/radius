@@ -1,5 +1,14 @@
 import { RADIUS_AGENT_EVENT_PROTOCOL, RADIUS_AGENT_EVENT_VERSION, } from './radius-events';
 import { upgradeLegacyToolMetadata } from './legacy-harness-compat';
+function isAsyncQuestions(value) {
+    return Array.isArray(value) && value.length > 0 && value.every((question) => question && typeof question === 'object'
+        && typeof question.question === 'string' && question.question.trim().length > 0
+        && typeof question.header === 'string'
+        && (question.answerKey === undefined || typeof question.answerKey === 'string')
+        && Array.isArray(question.options)
+        && question.options.every((option) => option && typeof option === 'object'
+            && typeof option.label === 'string'));
+}
 export function createCanonicalRadiusAgentEvent(input) {
     return {
         protocol: RADIUS_AGENT_EVENT_PROTOCOL,
@@ -499,6 +508,10 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
             };
             return [error];
         }
+        case 'question.resolved':
+            return event.payload.resolution === 'answered' || event.payload.resolution === 'dismissed'
+                ? [{ ...base, type: 'question_resolved', itemId: stringPayload(event.payload.itemId), resolution: event.payload.resolution }]
+                : [];
         case 'message.delta':
         case 'message.completed': {
             const assistant = {
@@ -507,6 +520,7 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
                 text: stringPayload(event.payload.text),
                 modelCallId: stringPayload(event.payload.itemId, event.parentId ?? event.eventId),
                 isFinal: event.kind === 'message.completed',
+                ...(isAsyncQuestions(event.payload.asyncQuestions) ? { asyncQuestions: event.payload.asyncQuestions } : {}),
                 ...(isMemoryCitationPayload(event.payload.memoryCitation)
                     ? { memoryCitation: event.payload.memoryCitation }
                     : {}),
@@ -601,7 +615,7 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
             const questionLabel = event.kind === 'permission.resolved'
                 ? decision === 'deny'
                     ? `Skipped ${questionCount} ${questionNoun}`
-                    : `Answered ${questionCount} ${questionNoun}`
+                    : `Asked ${questionCount} ${questionNoun}`
                 : event.kind === 'permission.expired'
                     ? `${questionCount === 1 ? 'Question' : 'Questions'} timed out`
                     : `${questionCount === 1 ? 'Question' : 'Questions'} cancelled`;
@@ -619,6 +633,12 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
                 toolName,
                 toolLabel: isQuestion ? questionLabel : request?.summary ?? 'Permission request',
                 labelAuthoritative: isQuestion,
+                ...(isQuestion ? {
+                    questionResponse: {
+                        questions: request.questions ?? [],
+                        answers: Object.fromEntries(Object.entries(event.payload.answers && typeof event.payload.answers === 'object' ? event.payload.answers : {}).filter((entry) => typeof entry[1] === 'string')),
+                    },
+                } : {}),
                 args: request ? { permissionRequest: request } : undefined,
                 tool: upgradeLegacyToolMetadata(toolName, payloadToolMetadata(event.payload) ?? fallbackTool, event.source),
             };
@@ -702,12 +722,15 @@ export function agentEventToCanonicalRadiusEvents(event, context) {
                     : event.subtype === 'completed'
                         ? 'reasoning.completed'
                         : 'reasoning.delta', { text: event.text })];
+        case 'question_resolved':
+            return [mk('question.resolved', { itemId: event.itemId, resolution: event.resolution })];
         case 'assistant':
             return [mk(event.isFinal ? 'message.completed' : 'message.delta', {
                     itemId: event.modelCallId,
                     text: event.text,
                     role: 'assistant',
                     ...(event.memoryCitation ? { memoryCitation: event.memoryCitation } : {}),
+                    ...(event.asyncQuestions ? { asyncQuestions: event.asyncQuestions } : {}),
                 })];
         case 'tool_call': {
             if (event.permissionRequest) {

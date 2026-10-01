@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
+import { registerWebAuthnAccountSelectionForSession } from '@main/features/profiles/session/webauthn-accounts'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { PRIVATE_EXTENSION_ACCESS_POLICY } from '@shared/profiles/extension-access'
 import {
@@ -69,6 +70,7 @@ function enablePrivateBrowsingSession(profile: BrowserShellProfileRecord): void 
   privateSession.setChromeSettingsEnabled?.(true)
   privateSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(privateSession)
+  registerWebAuthnAccountSelectionForSession(privateSession)
   registerDownloadsForSession(privateSession, profile.partition)
 }
 

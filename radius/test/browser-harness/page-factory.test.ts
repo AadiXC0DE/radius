@@ -15,14 +15,12 @@ function snapshot(overrides: Partial<AgentTabSnapshot> = {}): AgentTabSnapshot {
       tabId: '3',
       browserTabId: '42',
       browserWindowId: '1',
-      rendererWebContentsId: 3,
       targetId: null,
       targetWebContentsId: null,
     },
     tabId: '3',
     browserTabId: '42',
     browserWindowId: '1',
-    webContentsId: 3,
     targetId: null,
     title: 'New Tab',
     url: 'https://linear.app/acme',
@@ -38,7 +36,6 @@ function providers(overrides: Partial<OwnedPageResolveProviders> = {}): OwnedPag
   const slept: number[] = []
   return {
     browserTabTarget: () => null,
-    rendererTarget: () => null,
     candidates: () => [],
     sleep: async (ms: number) => {
       slept.push(ms)
@@ -50,10 +47,10 @@ function providers(overrides: Partial<OwnedPageResolveProviders> = {}): OwnedPag
 
 test('resolves via the fork-native browserTabId lookup first', async () => {
   const native = new FakeWebContents(99, 'https://linear.app/acme')
-  const seen: Array<{ browserTabId: number; browserWindowId: number | null }> = []
+  const seen: number[] = []
   const p = providers({
-    browserTabTarget: (browserTabId, browserWindowId) => {
-      seen.push({ browserTabId, browserWindowId })
+    browserTabTarget: (browserTabId) => {
+      seen.push(browserTabId)
       return native.asWebContents()
     },
     candidates: () => [new FakeWebContents(3).asWebContents()],
@@ -61,7 +58,7 @@ test('resolves via the fork-native browserTabId lookup first', async () => {
 
   const resolved = await resolveOwnedPageWebContents(snapshot(), p)
   assert.equal(resolved.id, 99)
-  assert.deepEqual(seen, [{ browserTabId: 42, browserWindowId: 1 }])
+  assert.deepEqual(seen, [42])
   assert.deepEqual(p.slept, [])
 })
 
@@ -88,7 +85,7 @@ test('rejects an uncorroborated native lookup collision with no browser identity
   )
 })
 
-test('falls back to a unique fork-identity candidate, then the renderer id', async () => {
+test('falls back to a unique fork-identity candidate', async () => {
   const carrier = new FakeWebContents(7, 'https://linear.app/acme') as FakeWebContents & { browserTabId?: number }
   carrier.browserTabId = 42
   const byIdentity = await resolveOwnedPageWebContents(
@@ -96,33 +93,32 @@ test('falls back to a unique fork-identity candidate, then the renderer id', asy
     providers({ candidates: () => [carrier.asWebContents(), new FakeWebContents(8).asWebContents()] }),
   )
   assert.equal(byIdentity.id, 7)
-
-  const rendererMatch = new FakeWebContents(3, 'https://linear.app/acme')
-  const byRendererId = await resolveOwnedPageWebContents(
-    snapshot(),
-    providers({ candidates: () => [rendererMatch.asWebContents()] }),
-  )
-  assert.equal(byRendererId.id, 3)
 })
 
-test('resolves a cold materialized background tab directly by renderer WebContents id', async () => {
-  const cold = new FakeWebContents(3, 'https://linear.app/acme')
-  const resolved = await resolveOwnedPageWebContents(
+test('a tracked candidate without an exposed identity is never bound by URL alone', async () => {
+  // Same-site URL, right number, but no fork identity: the lenient URL rule
+  // applies only to the fork's own browser-tab lookup result.
+  const lookalike = new FakeWebContents(42, 'https://linear.app/acme/issues')
+  const resolved = resolveOwnedPageWebContents(
     snapshot(),
-    providers({ rendererTarget: (id) => id === 3 ? cold.asWebContents() : null }),
-    { attempts: 1 },
+    providers({ candidates: () => [lookalike] }),
+    { attempts: 2, delayMs: 0 },
   )
-  assert.equal(resolved.id, 3)
+  await assert.rejects(resolved, /no matching WebContents appeared/)
 })
 
-test('exact renderer WebContents identity tolerates a redirect before native registration', async () => {
-  const redirected = new FakeWebContents(3, 'https://linear.app/login')
-  const resolved = await resolveOwnedPageWebContents(
-    snapshot({ url: 'https://linear.app/acme' }),
-    providers({ rendererTarget: (id) => id === 3 ? redirected.asWebContents() : null }),
-    { attempts: 1 },
+test('a candidate is never resolved by a bare WebContents id', async () => {
+  // A tab has one id, so a WebContents whose id merely equals the renderer
+  // tab handle but carries no matching browser tab identity is not the tab.
+  const sameNumber = new FakeWebContents(3, 'https://linear.app/acme')
+  await assert.rejects(
+    resolveOwnedPageWebContents(
+      snapshot(),
+      providers({ candidates: () => [sameNumber.asWebContents()] }),
+      { attempts: 1 },
+    ),
+    /no matching WebContents appeared/,
   )
-  assert.equal(resolved.id, 3)
 })
 
 test('retries the registration race and resolves once the WebContents appears', async () => {
@@ -169,23 +165,8 @@ test('ambiguous fork-identity matches are not trusted', async () => {
   b.browserTabId = 42
   await assert.rejects(
     resolveOwnedPageWebContents(
-      snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null }, webContentsId: 0 }),
+      snapshot(),
       providers({ candidates: () => [a.asWebContents(), b.asWebContents()] }),
-      { attempts: 1 },
-    ),
-    /no matching WebContents appeared/,
-  )
-})
-
-test('rejects a renderer-id collision whose live URL belongs to another WebContents', async () => {
-  const extensionPage = new FakeWebContents(3, 'chrome-extension://example/offscreen.html')
-  await assert.rejects(
-    resolveOwnedPageWebContents(
-      snapshot({ identity: { ...snapshot().identity, rendererWebContentsId: null } }),
-      providers({
-        rendererTarget: () => extensionPage.asWebContents(),
-        candidates: () => [extensionPage.asWebContents()],
-      }),
       { attempts: 1 },
     ),
     /no matching WebContents appeared/,
@@ -218,4 +199,57 @@ test('rendererTabIdentity prefers the identity block', () => {
     browserTabId: '42',
     favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
   })
+})
+
+// --- corroboration: identity beats URL; same-site redirects and the initial blank document pass; other sites do not ---
+
+test('resolves a tab whose fork identity matches even though the page redirected off the snapshot URL', async () => {
+  const redirected = new FakeWebContents(99, 'https://sfbay.craigslist.org/search/sss')
+  Object.assign(redirected, { browserTabId: 42 })
+  const p = providers({ browserTabTarget: () => redirected.asWebContents() })
+  const resolved = await resolveOwnedPageWebContents(snapshot({ url: 'https://craigslist.org/' }), p, { attempts: 1 })
+  assert.equal(resolved.id, 99)
+})
+
+test('resolves a same-site redirect when the candidate carries no fork identity', async () => {
+  const redirected = new FakeWebContents(99, 'https://www.ups.com/us/en/home')
+  const p = providers({ browserTabTarget: () => redirected.asWebContents() })
+  const resolved = await resolveOwnedPageWebContents(snapshot({ url: 'https://ups.com/' }), p, { attempts: 1 })
+  assert.equal(resolved.id, 99)
+})
+
+test('resolves a fresh tab still on its initial empty document', async () => {
+  const blank = new FakeWebContents(99, 'about:blank')
+  const p = providers({ browserTabTarget: () => blank.asWebContents() })
+  const resolved = await resolveOwnedPageWebContents(snapshot({ url: 'https://example.com/start' }), p, { attempts: 1 })
+  assert.equal(resolved.id, 99)
+})
+
+test('refuses a candidate on another site when it carries no fork identity', async () => {
+  const other = new FakeWebContents(99, 'https://unrelated.example/')
+  const p = providers({ browserTabTarget: () => other.asWebContents() })
+  await assert.rejects(
+    () => resolveOwnedPageWebContents(snapshot({ url: 'https://example.com/start' }), p, { attempts: 2, delayMs: 0 }),
+    /no matching WebContents appeared/,
+  )
+})
+
+test('refuses a candidate whose fork identity names a different tab even when the URL matches', async () => {
+  const impostor = new FakeWebContents(99, 'https://linear.app/acme')
+  Object.assign(impostor, { browserTabId: 7 })
+  const p = providers({ browserTabTarget: () => impostor.asWebContents() })
+  await assert.rejects(
+    () => resolveOwnedPageWebContents(snapshot(), p, { attempts: 2, delayMs: 0 }),
+    /no matching WebContents appeared/,
+  )
+})
+
+test('registrableSite folds subdomains and handles two-level ccTLD registries', async () => {
+  const { registrableSite, urlCorroborates } = await import('../../src/main/features/browser-harness/session/page-factory.ts')
+  assert.equal(registrableSite('https://sfbay.craigslist.org/search'), 'craigslist.org')
+  assert.equal(registrableSite('https://www.ups.com/us/en/home'), 'ups.com')
+  assert.equal(registrableSite('https://shop.example.co.uk/x'), 'example.co.uk')
+  assert.equal(registrableSite('http://127.0.0.1:5000/plain'), '127.0.0.1')
+  assert.equal(urlCorroborates('http://127.0.0.1:5000/plain?from=redirect', 'http://127.0.0.1:5000/redirect'), true)
+  assert.equal(urlCorroborates('https://unrelated.example/', 'https://example.com/'), false)
 })

@@ -50,39 +50,39 @@ test('agent tab ids accept the public Radius CLI tab format', () => {
   assert.equal(parseTabId('42'), 42)
 })
 
-test('cold native tabs do not report the browser tab id as a renderer WebContents id', () => {
+test('a tab snapshot publishes one id and no WebContents id of its own', () => {
   const tab = {
-    tabId: 9,
-    browserTabId: 9,
-    browserWindowId: 1,
-    webContentsId: 9,
-    rendererWebContentsId: null,
+    tabId: 1289607531,
+    browserTabId: 1289607531,
+    browserWindowId: 1289607001,
     title: 'Linear',
     url: 'https://linear.app/acme',
     active: false,
   } as BrowserTab
 
   const snapshot = snapshotTab(tab, 'pinned-project', null)
-  assert.equal(snapshot.identity.rendererWebContentsId, null)
-  assert.equal(snapshot.webContentsId, 0)
-  assert.equal(snapshot.identity.browserTabId, '9')
+  assert.deepEqual(snapshot.identity, {
+    tabId: '1289607531',
+    browserTabId: '1289607531',
+    browserWindowId: '1289607001',
+    targetId: null,
+    targetWebContentsId: null,
+  })
+  assert.equal('webContentsId' in snapshot, false)
+  assert.equal('rendererWebContentsId' in snapshot.identity, false)
 })
 
-test('restored X and Reddit tabs retain favicons across distinct identity namespaces', () => {
+test('restored X and Reddit tabs retain favicons', () => {
   const x = snapshotTab(fakeBrowserTab({
     tabId: 25,
-    rendererWebContentsId: 125,
-    webContentsId: 125,
-    browserTabId: 81,
+    browserTabId: 25,
     title: 'Home / X',
     url: 'https://x.com/home',
     favicons: ['https://abs.twimg.com/favicons/twitter.3.ico'],
   }), null, null)
   const reddit = snapshotTab(fakeBrowserTab({
     tabId: 32,
-    rendererWebContentsId: 132,
-    webContentsId: 132,
-    browserTabId: 96,
+    browserTabId: 32,
     title: 'programming - Reddit',
     url: 'https://www.reddit.com/r/programming/',
     favicons: ['https://www.redditstatic.com/shreddit/assets/favicon/64x64.png'],
@@ -91,12 +91,10 @@ test('restored X and Reddit tabs retain favicons across distinct identity namesp
   assert.deepEqual({
     tabId: x.tabId,
     browserTabId: x.browserTabId,
-    rendererWebContentsId: x.identity.rendererWebContentsId,
     favicon: x.favicon,
   }, {
     tabId: '25',
-    browserTabId: '81',
-    rendererWebContentsId: 125,
+    browserTabId: '25',
     favicon: 'https://abs.twimg.com/favicons/twitter.3.ico',
   })
   assert.equal(reddit.favicon, 'https://www.redditstatic.com/shreddit/assets/favicon/64x64.png')
@@ -138,6 +136,38 @@ test('workspace closure prunes native-absent agent claims in one publication', (
   unsubscribe()
 })
 
+test('owner-scoped stale state cannot clear another active agent owner', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' }, 'owner-a')
+  store.set(10, { ownership: 'borrowed' }, 'owner-b')
+  store.setOwnerControlState('owner-a', 'stale')
+
+  assert.deepEqual([...store.claimedTabIds()], [10])
+  assert.deepEqual([...store.ownedTabIds()], [10])
+  assert.equal(store.get(10, 'owner-a')?.controlState, 'stale')
+  assert.equal(store.get(10, 'owner-b')?.controlState, 'active')
+
+  store.setOwnerControlState('owner-b', 'stale')
+  assert.deepEqual([...store.claimedTabIds()], [])
+  assert.deepEqual([...store.ownedTabIds()], [10])
+})
+
+test('owner release and popup inheritance preserve unrelated ownership records', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' }, 'owner-a')
+  store.set(10, { ownership: 'borrowed' }, 'owner-b')
+  store.copyOwners(10, 20)
+  store.deleteOwner('owner-a')
+
+  assert.equal(store.get(10, 'owner-a'), undefined)
+  assert.equal(store.get(20, 'owner-a'), undefined)
+  assert.equal(store.get(10, 'owner-b')?.ownership, 'borrowed')
+  assert.equal(store.get(20, 'owner-b')?.ownership, 'borrowed')
+  assert.deepEqual([...store.claimedTabIds()], [10, 20])
+})
+
 test('turn registry cleanup leaves browser target lifetime to the session layer', async () => {
   const turnRegistry = await source('radius/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const sessionRegistry = await source('radius/src/main/features/browser-harness/session/session-registry.ts')
@@ -173,6 +203,12 @@ test('agent tabs controller routes through the browser harness turn registry', a
   assert.doesNotMatch(controller, /browserTabRegistry/)
   assert.doesNotMatch(controller, /rememberAgentSelectedTargetWebContents/)
   assert.match(controller, /sendTo\(webContents: WebContents/)
+  assert.match(controller, /rendererHostsByOwner/)
+  assert.match(controller, /controlStateByOwner/)
+  assert.match(controller, /pendingMutationsByOwner/)
+  assert.match(controller, /state === 'revoked'/)
+  assert.match(controller, /sendTo\(webContents, \{ kind: 'setControlState', state, ownerId \}\)/)
+  assert.match(controller, /sendTo\(webContents, \{ kind: 'releaseOwner', ownerId \}\)/)
   assert.match(controller, /openOwnedTab/)
   assert.match(factory, /\.getBrowserTab\?\.\(browserTabId\)/)
   assert.match(factory, /resolveOwnedPageWebContents/)
@@ -192,6 +228,10 @@ test('browser_claim_tab may start from a chat context while claiming a browser t
 
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
   assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
+  // The renderer can commit the chat page itself when a renderer handle collides
+  // with the chat tab's native id; the claim path must refuse it before binding.
+  assert.match(claimTab, /isChatSurfaceUrl\(live\.tab\.url\)/)
+  assert.match(claimTab, /cannot claim the chat page target/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
   assert.match(claimTab, /statePart\('browser_claim_tab observation', observe\(webContents, context\)\)/)
   // Claiming never asserts on the STARTING context (the chat page is a legal
@@ -350,7 +390,6 @@ test('renderer claim materializes a cold background tab without focusing it', as
     fakeBrowserTab({
       tabId: 11,
       webContentsId: 11,
-      rendererWebContentsId: null,
       browserTabId: 11,
       title: 'Linear',
       url: 'https://linear.app/',
@@ -407,7 +446,7 @@ test('renderer claim materializes a cold background tab without focusing it', as
   } as never)
 
   assert.equal(committed.ok, true)
-  assert.equal(committed.ok ? committed.tab?.identity.rendererWebContentsId : null, 44)
+  assert.equal(committed.ok ? committed.tab?.identity.tabId : null, '11')
   assert.equal(committed.ok ? committed.tab?.identity.browserTabId : null, '11')
   assert.equal(committed.ok ? committed.tab?.identity.browserWindowId : null, '1')
   assert.equal(committed.ok ? committed.tab?.active : null, false)

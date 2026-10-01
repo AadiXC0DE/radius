@@ -106,6 +106,7 @@ import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/stat
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import { postAppearanceToInternalPage } from '@renderer/shared/appearance/internal-page-appearance-registry'
+import { dispatchNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
 import {
   settingsPreferencesRuntimeSignature,
   settingsPreferencesStore,
@@ -430,6 +431,8 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     return {
       type,
       chatId: message.chatId,
+      ...(type === 'steer' && typeof message.expectedTurnId === 'string' ? { expectedTurnId: message.expectedTurnId } : {}),
+      ...(message.preserveDraft === true ? { preserveDraft: true } : {}),
       ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
       ...(runtime ? { runtime } : {}),
       text,
@@ -649,9 +652,6 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   return {
     tabId: String(tab.tabId),
     ...(tab.browserTabId !== undefined ? { browserTabId: String(tab.browserTabId) } : {}),
-    ...(tab.rendererWebContentsId !== undefined && tab.rendererWebContentsId !== null
-      ? { rendererWebContentsId: tab.rendererWebContentsId }
-      : {}),
     title: tab.title || 'Untitled',
     url: tab.url || '',
     ...(tab.favicon ? { favicon: tab.favicon } : {}),
@@ -1241,6 +1241,7 @@ export function installChatCommandBridge(
     unsubscribeHydratedActiveTurn = subscribeHydratedBrowserShellActiveTurn({
       scopeId: context.identity.scopeId,
       sessionId: context.identity.sessionId,
+      conversationId: context.identity.conversationId,
     })
   }
 
@@ -1469,6 +1470,10 @@ export function installChatCommandBridge(
   const handleReady = (chatId: string | null, refreshHistory = true) => {
     const activeTab = getTab()
     if (!activeTab) return
+    // The chat ready path also needs the cached composer catalog. A reload
+    // does not change the active webContents, so the global snapshot effect
+    // alone will not resend it until some unrelated settings change.
+    dispatchNewtabReady({ browserTabId: activeTab.tabId })
     const { getBrowserTabExtras, appearanceSnapshot, profilePayload, selectConversationForTab } = getDeps()
     const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
     // A page (re)ready means a possibly-fresh chat surface is asking for current
@@ -1612,6 +1617,12 @@ export function installChatCommandBridge(
     command: Extract<ChatPageCommand, { type: 'steer' }>,
     fallbackQueuedMessage?: QueuedConversationMessage,
   ): CommandOutcome => {
+    let resultSettled = false
+    const settleQuestionReply = (ok: boolean, error?: string) => {
+      if (!command.preserveDraft || !command.clientMessageId || resultSettled) return
+      resultSettled = true
+      fanOutInternalPageMessage(wc, 'chat:command-result', { clientMessageId: command.clientMessageId, ok, ...(error ? { error } : {}) } satisfies ChatPageCommandResult)
+    }
     let queueSteerReservationSettled = false
     const settleQueueSteerReservation = (): void => {
       if (!fallbackQueuedMessage || queueSteerReservationSettled) return
@@ -1647,11 +1658,13 @@ export function installChatCommandBridge(
     const session = ensureCommandSession(command.chatId, command.runtime, 'steer')
     if (!session) {
       restoreFallbackQueuedMessage()
+      settleQuestionReply(false, 'No chat session is available.')
       return { handled: false, reason: 'steer: no session for chat' }
     }
     const trimmed = command.text.trim()
     if (!trimmed) {
       restoreFallbackQueuedMessage()
+      settleQuestionReply(false, 'Your answer is empty.')
       return { handled: false, reason: 'steer: empty text' }
     }
     getDeps().beginConversationTurn(
@@ -1663,6 +1676,10 @@ export function installChatCommandBridge(
     // settles. Sending it immediately would route through startTurn's
     // send-while-active shortcut and attempt the same rejected steer again.
     const fallBackToQueue = (reason: string): CommandOutcome => {
+      if (command.preserveDraft || command.expectedTurnId !== undefined) {
+        settleQuestionReply(false, 'This question is no longer accepting answers.')
+        return { handled: true }
+      }
       logChatSendDebug('chat-bridge:steer-fallback-queue', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
@@ -1695,6 +1712,9 @@ export function installChatCommandBridge(
     const { scopeId, sessionId } = session.context.identity
     const { activeTurnId, activeRequestId, isStreaming } =
       browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+    if (command.expectedTurnId !== undefined && command.expectedTurnId !== activeTurnId) {
+      return fallBackToQueue('the originating question turn is no longer active')
+    }
     if (!isStreaming || !activeTurnId || !activeRequestId) {
       return fallBackToQueue('no active turn to steer')
     }
@@ -1746,6 +1766,7 @@ export function installChatCommandBridge(
         },
       })
       settleQueueSteerReservation()
+      settleQuestionReply(true)
     }).catch((error) => {
       warnChatSendDebug('chat-bridge:steer-failed', {
         chatId: command.chatId,
@@ -1761,7 +1782,7 @@ export function installChatCommandBridge(
     const { beginConversationTurn, updateConversationInputState, clearPendingSeedForBrowserTab } = getDeps()
     let resubmitResultSettled = false
     const settleResubmitResult = (result: Omit<ChatPageCommandResult, 'clientMessageId'>): void => {
-      if (resubmitResultSettled || !command.resubmit || !command.clientMessageId) return
+      if (resubmitResultSettled || (!command.resubmit && !command.preserveDraft) || !command.clientMessageId) return
       resubmitResultSettled = true
       fanOutInternalPageMessage(wc, 'chat:command-result', {
         clientMessageId: command.clientMessageId,
@@ -1827,8 +1848,10 @@ export function installChatCommandBridge(
       quoteAttachmentCount: command.quoteAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
     })
-    updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, { inputValue: '' })
-    clearPendingSeedForBrowserTab(session.identity.browserTabId)
+    if (!command.preserveDraft) {
+      updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, { inputValue: '' })
+      clearPendingSeedForBrowserTab(session.identity.browserTabId)
+    }
     syncConversationFaviconStatus(session.identity.conversation.id, true)
     const input = {
       text: trimmed,
@@ -1842,6 +1865,7 @@ export function installChatCommandBridge(
       },
     }
     const options = {
+      ...(command.preserveDraft ? { onAccepted: () => settleResubmitResult({ ok: true }) } : {}),
       body: {
         model: session.context.runtime.model,
         provider: session.context.runtime.provider,
@@ -1902,7 +1926,15 @@ export function installChatCommandBridge(
             session.context.identity.cwdPath,
           )
         })()
-      : BrowserShellStreamingSessionService.sendMessage(
+      : command.preserveDraft
+        ? BrowserShellStreamingSessionService.sendMessageWithPreflight(
+          session.context.identity.scopeId,
+          session.context.identity.sessionId,
+          input,
+          options,
+          session.context.identity.cwdPath,
+        )
+        : BrowserShellStreamingSessionService.sendMessage(
       session.context.identity.scopeId,
       session.context.identity.sessionId,
       input,
@@ -1912,7 +1944,9 @@ export function installChatCommandBridge(
     void sendPromise.then(() => {
       settleResubmitResult({
         ok: false,
-        error: 'The edited message ended before the host accepted it.',
+        error: command.preserveDraft
+          ? 'Your answer was not accepted. Please try again.'
+          : 'The edited message ended before the host accepted it.',
       })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,

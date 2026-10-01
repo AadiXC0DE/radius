@@ -1,9 +1,11 @@
 import type { WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import type { AgentPage, AgentPagePresentation } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
+import { browserTabIdentityOf, urlCorroborates } from './page-factory.ts'
 
 export type AgentBrowserSessionDisposeReason =
   | 'conversation-closed'
@@ -22,6 +24,35 @@ export type CreateOwnedPageOptions = {
  * session itself stays free of Electron value imports so it can be driven
  * behaviorally under `tsx --test`.
  */
+// Same budget as the owned-page resolver (page-factory.ts): production traces
+// showed a freshly opened native tab materializing its WebContents up to ~3 s
+// after the renderer reports it, and the eval's first-call failures all sat
+// between the old 1.8 s window and browser_claim_tab succeeding a turn later.
+const SEED_RETRY_ATTEMPTS = 12
+const SEED_RETRY_DELAY_MS = 150
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Does the context name a real browser tab to seed from — a browser tab id
+ * on a non-chat URL — rather than only the chat page hosting the conversation?
+ * Gates the seed retry window and the tab-specific failure text; a fullscreen
+ * chat whose only "current tab" is itself keeps the CLI-policy guidance.
+ */
+function contextNamesBrowserTab(context: RadiusAgentHostBrowserHarnessContext | undefined): boolean {
+  const current = context?.currentBrowserTab
+  const twin = current && current.browserTabId === undefined
+    ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
+    : undefined
+  const browserTabId = current?.browserTabId ?? twin?.browserTabId
+  return browserTabId !== undefined && browserTabId !== null && !isChatSurfaceUrl(current?.url ?? '')
+}
+
+export const NO_TARGET_SELECTED_ERROR =
+  'No browser target is selected. From a full-screen chat, open a background tab with the Radius CLI policy, then call browser_claim_tab with the returned tab_... id before using browser_navigate or browser_run.'
+
 export type AgentBrowserSessionDeps = {
   /**
    * Main-owned page creation (page factory). Receives the triggering call's
@@ -36,13 +67,25 @@ export type AgentBrowserSessionDeps = {
   /** Live, non-destroyed WebContents lookup by id. */
   findWebContentsById(id: number): WebContents | null
   /**
-   * Fork-native lookup: browser tab id → live WebContents. Context tab ids
-   * (`currentBrowserTab.tabId`, `identity.browserTabId`) are browser tab ids,
-   * NOT WebContents ids — the chat host sends `String(identity.browserTabId)`
-   * — so seeding must resolve through this before falling back to a raw
-   * WebContents-id lookup.
+   * Browser tab id → live WebContents. Seeding resolves only the explicit
+   * `currentBrowserTab.browserTabId` a context carries; it never guesses from
+   * `currentBrowserTab.tabId` or `identity.browserTabId`, which name the chat
+   * host's own tab.
    */
   findWebContentsByBrowserTabId(id: number): WebContents | null
+  /**
+   * All live tracked WebContents. A tab the browser-tab map does not know yet
+   * (still registering) can already be found here by its fork identity.
+   */
+  candidates?(): WebContents[]
+  /** Diagnostic snapshot of every lookup for a browserTabId that did not resolve (logged, never parsed). */
+  describeLookup?(id: number): Record<string, unknown> | null
+  /**
+   * Optional: one-line description of the tabs the agent could claim right
+   * now, appended to the no-target error so the agent can go straight to
+   * `browser_claim_tab` instead of spending a `browser_tabs` round trip.
+   */
+  describeClaimableTabs?(context: RadiusAgentHostBrowserHarnessContext | undefined): Promise<string | null>
   /**
    * Record the renderer shell behind the current leased call. Disposal runs
    * after the turn's lease is gone, so the wiring needs a shell noted on
@@ -60,6 +103,12 @@ export type AgentBrowserSessionDeps = {
     options: { closeOwned: boolean },
     context?: RadiusAgentHostBrowserHarnessContext,
   ): Promise<void>
+}
+
+type SeedMiss = {
+  reason: 'lookup-miss' | 'url-mismatch' | 'chat-surface' | 'wrong-tab'
+  browserTabId?: number
+  liveUrl?: string
 }
 
 function parseWebContentsId(value: unknown): number | null {
@@ -147,6 +196,7 @@ export class AgentBrowserSession {
     this.touch()
     this.deps.noteShell(context)
     if (this.activePage?.isLive()) {
+      await this.prepareBorrowedViewport(this.activePage)
       return { page: this.activePage, created: false }
     }
     if (this.activePage) {
@@ -160,9 +210,37 @@ export class AgentBrowserSession {
     }
     this.activePage = null
 
-    const seeded = this.seedFromContext(context)
+    let seeded = this.seedFromContext(context)
+    let seedRetries = 0
+    let firstMiss: { miss: SeedMiss | null; probe: Record<string, unknown> | null } | null = null
+    const seedStartedAt = Date.now()
+    // The context names a browser tab (not merely the chat page hosting the
+    // conversation) when it carries a browser tab id for a non-chat URL.
+    const namesBrowserTab = contextNamesBrowserTab(context)
+    if (!seeded && !allowCreate && namesBrowserTab) {
+      // A tab the renderer already reports (fresh `radius tab open`, a tab
+      // still attaching) lags the fork/WebContents lookups while it
+      // materializes. When we would otherwise refuse, give the lookup the same
+      // window the owned-page resolver has instead of failing the agent's
+      // first call and forcing a browser_claim_tab turn.
+      firstMiss = { miss: this.lastSeedMiss, probe: this.probeLookup(this.lastSeedMiss) }
+      for (let attempt = 0; attempt < SEED_RETRY_ATTEMPTS && !seeded; attempt += 1) {
+        await sleep(SEED_RETRY_DELAY_MS)
+        if (this.disposed) break
+        seedRetries += 1
+        seeded = this.seedFromContext(context)
+      }
+    }
     if (seeded) {
+      if (seedRetries > 0) {
+        console.info('[browser-harness:session] seeded after retry', JSON.stringify({
+          retries: seedRetries,
+          elapsedMs: Date.now() - seedStartedAt,
+          firstMiss,
+        }))
+      }
       this.lostActivePage = null
+      await this.prepareBorrowedViewport(seeded)
       return { page: seeded, created: false }
     }
 
@@ -174,9 +252,38 @@ export class AgentBrowserSession {
     }
 
     if (!allowCreate) {
-      throw new Error(
-        'No browser target is selected. From a full-screen chat, open a background tab with the Radius CLI policy, then call browser_claim_tab with the returned tab_... id before using browser_navigate or browser_run.',
-      )
+      // Failure-path diagnostic: which tab ids (and namespaces) the context
+      // offered, so a "no target" report can be traced to a missing or
+      // mismatched id instead of guessed at from the transcript.
+      const current = context?.currentBrowserTab
+      const miss = this.lastSeedMiss
+      console.info('[browser-harness:session] no target to seed', JSON.stringify({
+        identityBrowserTabId: context?.identity?.browserTabId ?? null,
+        currentTabId: current?.tabId ?? null,
+        currentBrowserTabId: current?.browserTabId ?? null,
+        currentUrl: current?.url ?? null,
+        visibleBrowserTabs: (context?.visibleBrowserTabs ?? []).map((tab) => `${tab.tabId}/${tab.browserTabId ?? '-'}`),
+        surfaceMode: context?.surfaceMode ?? null,
+        seedMiss: miss,
+        seedRetries,
+        elapsedMs: Date.now() - seedStartedAt,
+        firstMiss,
+        finalProbe: this.probeLookup(miss),
+      }))
+      // The context names a tab: say what is actually wrong with it instead
+      // of the full-screen-chat instructions, which never apply here. With no
+      // recorded miss (the id did not parse, or the lookups threw) the tab is
+      // reported as unresolved rather than absent.
+      if (miss || namesBrowserTab) {
+        const named = miss?.browserTabId ?? current?.browserTabId ?? '?'
+        const detail = miss?.reason === 'url-mismatch'
+          ? `The current browser tab (browserTabId ${named}) is on ${miss.liveUrl || 'an unknown URL'} while the chat context describes ${current?.url ?? 'another URL'}, so it was not bound automatically.`
+          : miss?.reason === 'chat-surface'
+            ? `The current browser tab (browserTabId ${named}) is the chat page, which cannot be driven.`
+            : `The current browser tab (browserTabId ${named}${current?.url ? `, ${current.url}` : ''}) is still materializing in the main process after ${SEED_RETRY_ATTEMPTS * SEED_RETRY_DELAY_MS} ms.`
+        throw new Error(`${detail} Retry in a moment, or call browser_claim_tab with browserTabId ${named} to bind it explicitly.${await this.claimableTabsHint(context)}`)
+      }
+      throw new Error(`${NO_TARGET_SELECTED_ERROR}${await this.claimableTabsHint(context)}`)
     }
 
     const created = await this.deps.createOwnedPage(createOptions, context)
@@ -220,13 +327,17 @@ export class AgentBrowserSession {
     this.deps.noteShell(options.context)
     const existing = this.pages.get(wc.id)
     if (existing?.isLive()) {
-      if (options.rendererManaged) existing.rendererManaged = true
+      if (options.rendererManaged) {
+        existing.rendererManaged = true
+        existing.rendererOwnerId = agentTabOwnerId(options.context?.controlLease)
+      }
       this.lostActivePage = null
       this.bind(existing)
       return existing
     }
     const page = this.deps.wrapBorrowedPage(wc)
     if (options.rendererManaged) page.rendererManaged = true
+    if (options.rendererManaged) page.rendererOwnerId = agentTabOwnerId(options.context?.controlLease)
     this.lostActivePage = null
     this.adoptPage(page)
     this.bind(page)
@@ -314,6 +425,8 @@ export class AgentBrowserSession {
   ): Promise<void> {
     this.pages.delete(page.wc.id)
     if (this.activePage === page) this.activePage = null
+    // The user gets their real layout back the moment the agent lets go.
+    await page.clearDesktopViewport()
     if (page.rendererManaged) {
       await this.deps.releaseRendererPage(page, {
         closeOwned: options.closeOwned === true && page.kind === 'owned',
@@ -356,6 +469,7 @@ export class AgentBrowserSession {
         await page.detachCdp()
         continue
       }
+      await page.clearDesktopViewport()
       if (page.rendererManaged) {
         await this.deps
           .releaseRendererPage(page, {
@@ -365,6 +479,16 @@ export class AgentBrowserSession {
       }
       await page.detachCdp()
     }
+  }
+
+  /**
+   * Borrowed pages are the user's own visible tabs, usually beside a docked
+   * chat that leaves them phone-width. Give them a desktop layout while the
+   * agent drives (owned pages already run under background emulation).
+   */
+  private async prepareBorrowedViewport(page: AgentPage): Promise<void> {
+    if (page.kind !== 'borrowed') return
+    await page.ensureDesktopViewport().catch(() => undefined)
   }
 
   private adoptPage(page: AgentPage): void {
@@ -398,34 +522,101 @@ export class AgentBrowserSession {
     await page.detachCdp()
   }
 
+  private async claimableTabsHint(context: RadiusAgentHostBrowserHarnessContext | undefined): Promise<string> {
+    if (!this.deps.describeClaimableTabs) return ''
+    try {
+      const described = await this.deps.describeClaimableTabs(context)
+      return described ? ` ${described}` : ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** Why the last seedFromContext() returned null, for the failure path's message and log. */
+  private lastSeedMiss: SeedMiss | null = null
+
+  private probeLookup(miss: SeedMiss | null): Record<string, unknown> | null {
+    if (!miss || miss.browserTabId === undefined || !this.deps.describeLookup) return null
+    try {
+      return this.deps.describeLookup(miss.browserTabId)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
   private seedFromContext(context: RadiusAgentHostBrowserHarnessContext | undefined): AgentPage | null {
-    const expectedUrl = context?.currentBrowserTab?.url?.trim() ?? ''
-    const candidates = [
-      parseWebContentsId(context?.currentBrowserTab?.tabId),
-      parseWebContentsId(context?.identity?.browserTabId),
+    this.lastSeedMiss = null
+    const current = context?.currentBrowserTab
+    // The card URL the context carries can lag the tab (redirect, uncommitted
+    // start page); `browserUrl` follows the live tab. Either corroborates.
+    const expectedUrls = [current?.url, context?.browserUrl]
+      .map((url) => url?.trim() ?? '')
+      .filter((url, index, all) => url && all.indexOf(url) === index)
+    // Some renderer paths (the displayed-card snapshot) rebuild the current
+    // tab with only its renderer handle. The visible-tab list for the same
+    // handle still carries the browser tab id, so borrow it.
+    const visibleTwin = current && current.browserTabId === undefined
+      ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
+      : undefined
+    const nativeBrowserTabId = current?.browserTabId ?? visibleTwin?.browserTabId
+    const byBrowserTab = (id: number) => this.deps.findWebContentsByBrowserTabId(id)
+    // A tab the fork's browser-tab map has not registered yet can already be
+    // tracked by the session layer; its fork identity names it just as
+    // authoritatively (this is how the owned-page resolver finds new tabs).
+    const byIdentity = (id: number): WebContents | null => {
+      for (const candidate of this.deps.candidates?.() ?? []) {
+        try {
+          if (candidate.isDestroyed()) continue
+        } catch {
+          continue
+        }
+        if (browserTabIdentityOf(candidate) === id) return candidate
+      }
+      return null
+    }
+    // Only the id the context states explicitly is resolved. A tab has one id
+    // on the fork, so there is no second WebContents id to try, and
+    // `currentBrowserTab.tabId` / `identity.browserTabId` are not candidates:
+    // they are the renderer's tab handle and the chat host's own tab, and
+    // treating either as a browser tab id is how a stale or unrelated page used
+    // to get bound. Resolving the explicit id is what lets a docked side chat
+    // browse its own tab without a `browser_tabs` + `browser_claim_tab` detour.
+    const candidates: Array<{ id: number | null; lookups: Array<(id: number) => WebContents | null> }> = [
+      { id: parseWebContentsId(nativeBrowserTabId), lookups: [byBrowserTab, byIdentity] },
     ]
-    for (const id of candidates) {
+    for (const { id, lookups } of candidates) {
       if (id === null) continue
-      // Context tab ids are fork-native browser tab ids, so that lookup is
-      // authoritative; the WebContents-id lookup stays as a fallback for
-      // harness-driven contexts that address WebContents directly.
-      const resolved = [
-        this.deps.findWebContentsByBrowserTabId(id),
-        this.deps.findWebContentsById(id),
-      ]
-      for (const wc of resolved) {
+      let miss: SeedMiss = { reason: 'lookup-miss', browserTabId: id }
+      for (const lookup of lookups) {
+        const wc = lookup(id)
         if (!wc) continue
         const liveUrl = safeUrl(wc)
-        if (isChatSurfaceUrl(liveUrl)) continue
-        // Either lookup can go stale and point at a different page than the
+        if (isChatSurfaceUrl(liveUrl)) {
+          miss = { reason: 'chat-surface', browserTabId: id, liveUrl }
+          continue
+        }
+        // A lookup can go stale and point at a different page than the
         // context describes. Seeding is the one place identity is inferred
-        // from the context rather than bound by an explicit claim, so when
-        // the context names a URL the live page must corroborate it; on
-        // mismatch, fall through to an owned page instead of durably binding
-        // the wrong tab.
-        if (expectedUrl && !urlsMatch(liveUrl, expectedUrl)) continue
+        // from the context rather than bound by an explicit claim, so the
+        // live page must corroborate it. The WebContents' own fork identity is
+        // authoritative when present; otherwise the URL is the guard — with
+        // room for what a freshly opened tab legitimately looks like: still on
+        // its initial empty document, or already redirected within the same
+        // site (craigslist.org → sfbay.craigslist.org, ups.com → /us/en/home).
+        // Anything on another site falls through to an owned page instead of
+        // durably binding the wrong tab.
+        const identity = browserTabIdentityOf(wc)
+        if (identity !== null && identity !== id) {
+          miss = { reason: 'wrong-tab', browserTabId: id, liveUrl }
+          continue
+        }
+        if (identity !== id && expectedUrls.length > 0 && !expectedUrls.some((expected) => urlCorroborates(liveUrl, expected))) {
+          miss = { reason: 'url-mismatch', browserTabId: id, liveUrl }
+          continue
+        }
         return this.bindWebContents(wc, { context })
       }
+      this.lastSeedMiss = miss
     }
     return null
   }
@@ -439,17 +630,3 @@ function safeUrl(wc: WebContents): string {
   }
 }
 
-function normalizeUrlForMatch(raw: string): string {
-  try {
-    const url = new URL(raw)
-    url.hash = ''
-    return `${url.origin}${url.pathname}${url.search}`
-  } catch {
-    return raw
-  }
-}
-
-function urlsMatch(left: string, right: string): boolean {
-  if (!left || !right) return false
-  return left === right || normalizeUrlForMatch(left) === normalizeUrlForMatch(right)
-}

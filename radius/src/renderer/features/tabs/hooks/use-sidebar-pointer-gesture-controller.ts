@@ -100,7 +100,6 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     context.setReorderingTabId(null)
     endSidebarDragPerformanceSession('finish-drag-session')
     if (!current?.previewSessionId) {
-      void context.discardTabTearOutPrime()
       return
     }
     await context.cancelTabTearOutPreview(current.previewSessionId)

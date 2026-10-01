@@ -874,6 +874,52 @@ test('codex dynamic tools convert definitions and tool results to app-server con
   }])
 })
 
+test('codex dynamic tool results carry the verification ledger and action trace to the transcript, not the model', async () => {
+  const capturedResults: Array<{ details?: unknown }> = []
+  const ledger = [{
+    claim: 'Cart shows one item',
+    ok: true,
+    decisive: true,
+    url: 'https://shop.example/cart',
+    assertions: [{ matcher: 'toHaveText', target: 'role "status"', expected: '1 item', actual: '1 item', ok: true }],
+    image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  }]
+  const definition: ToolDefinition = {
+    name: 'browser_run',
+    label: 'Browser run',
+    description: 'Run code',
+    parameters: { type: 'object', properties: {} },
+    prepareArguments: () => ({}),
+    execute: async () => ({
+      content: [{ type: 'text', text: '{"ok":true,"result":"done","verificationLedger":"[redacted for model]"}' }],
+      details: {
+        ok: true,
+        result: 'done',
+        tab: { id: 3, url: 'https://shop.example/cart', title: 'Cart' },
+        observation: { url: 'https://shop.example/cart', title: 'Cart', text: 'FULL PAGE TEXT', visibleDom: { nodes: [1, 2, 3] } },
+        actionTrace: [{ action: 'CLICK', source: 'tab.radiuswright.locator.click', ok: true, url: 'https://shop.example/cart' }],
+        verificationLedger: ledger,
+      },
+    }),
+  }
+
+  const response = await handleCodexDynamicToolCall({
+    params: { tool: 'browser_run', callId: 'call-2', arguments: { code: 'return 1' } },
+    definitions: [definition],
+    planMode: false,
+    onResult: (metadata) => capturedResults.push(metadata),
+  })
+  // The model sees only the tool's own text rendering.
+  assert.deepEqual(response.contentItems, [{ type: 'inputText', text: '{"ok":true,"result":"done","verificationLedger":"[redacted for model]"}' }])
+  const details = capturedResults[0]?.details as Record<string, unknown>
+  assert.deepEqual(details.tab, { id: 3, url: 'https://shop.example/cart', title: 'Cart' })
+  assert.deepEqual(details.verificationLedger, ledger)
+  assert.equal((details.actionTrace as unknown[]).length, 1)
+  // Identity-only observation; the DOM never rides the transcript.
+  assert.deepEqual(details.observation, { url: 'https://shop.example/cart', title: 'Cart' })
+  assert.doesNotMatch(JSON.stringify(details), /FULL PAGE TEXT|nodes/)
+})
+
 test('codex dynamic tools report unsupported and plan-mode calls as failed tool output', async () => {
   const definition: ToolDefinition = {
     name: 'browser_tabs',
@@ -2527,9 +2573,14 @@ test('codex bridge ignores legacy Radius network settings and enables network ac
   }
 })
 
-test('codex bridge reports failed turns from turn/completed status', async () => {
-  // The current app-server protocol has no turn/failed notification; failures
-  // arrive as turn/completed with turn.status === 'failed' and turn.error.
+for (const { status, error, reason } of [
+  { status: 'failed', error: { message: 'model overloaded' }, reason: 'error' },
+  { status: 'interrupted', error: { message: 'Approval review stopped this turn', codexErrorInfo: 'tooManyDenials' }, reason: 'error' },
+  { status: 'interrupted', error: null, reason: 'aborted' },
+] as const) {
+test(`codex bridge reports ${status} turns (${reason}) from turn/completed`, async () => {
+  // 0.159 also carries errors on interrupted turns. Neither interruption
+  // nor failure may be presented as successful completion.
   const dir = await mkdtemp(join(tmpdir(), 'radius-codex-turn-failed-'))
   const serverPath = join(dir, 'fake-codex-turn-failed-server.mjs')
   const codexHome = join(dir, 'codex-home')
@@ -2556,7 +2607,7 @@ test('codex bridge reports failed turns from turn/completed status', async () =>
             method: 'turn/completed',
             params: {
               threadId: 'thread-turn-failed',
-              turn: { id: 'turn-failed', items: [], status: 'failed', error: { message: 'model overloaded' } },
+              turn: { id: 'turn-failed', items: [], status: ${JSON.stringify(status)}, error: ${JSON.stringify(error)} },
             },
           }) + '\\n')
         }, 0)
@@ -2616,7 +2667,7 @@ test('codex bridge reports failed turns from turn/completed status', async () =>
       },
     })
 
-    assert.deepEqual(endPayloads, [{ ok: false, reason: 'error', message: 'model overloaded' }])
+    assert.deepEqual(endPayloads, [{ ok: false, reason, message: error?.message }])
   } finally {
     restoreResourcesPath()
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME
@@ -2624,6 +2675,7 @@ test('codex bridge reports failed turns from turn/completed status', async () =>
     await rm(dir, { recursive: true, force: true })
   }
 })
+}
 
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.

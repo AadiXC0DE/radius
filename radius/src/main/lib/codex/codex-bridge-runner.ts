@@ -1,3 +1,5 @@
+import { firstTurnPhaseTimer, logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
+import { classifyCodexAppServerLogLine, emitHarnessDiagnostic, isCodexTracingSpanNoise } from '@main/lib/agent-runtime/harness-diagnostics.ts'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, resolve } from 'node:path'
 
@@ -73,6 +75,12 @@ import {
   redactHarnessLogText,
   warnHarnessRuntime,
 } from '@main/lib/agent-runtime/harness-debug-log.ts'
+
+// Codex app-server stderr carries the provider SSE stream at trace level as
+// "SSE event: {json}". Only its type/size are logged unless raw logging is
+// requested for a debugging session (INSPECTOR_CODEX_SSE_RAW_LOG=1).
+const CODEX_SSE_EVENT_MARKER = 'SSE event: '
+const CODEX_SSE_RAW_LOG = process.env.INSPECTOR_CODEX_SSE_RAW_LOG === '1'
 
 export interface CodexBridgeChatSink {
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
@@ -755,6 +763,11 @@ async function ensureCodexThread(args: {
     extraWorkspaceRoots: args.extraWorkspaceRoots,
   }).thread
   const existingThreadId = store.getCodexThreadId(args.request.conversationId)
+  logFirstTurnTiming('codex-bridge', 'thread-settings', {
+    conversationId: args.request.conversationId,
+    existingThread: Boolean(existingThreadId),
+    developerInstructionsChars: typeof settings.developerInstructions === 'string' ? settings.developerInstructions.length : 0,
+  })
   if (existingThreadId) {
     try {
       const response = await args.client.request<CodexThreadResponse>('thread/resume', {
@@ -801,9 +814,28 @@ async function ensureCodexThread(args: {
   }
 }
 
+/**
+ * Under the eval harness (or on request) let the Codex app-server log its
+ * request lifecycle at info level; the runner forwards those stderr lines into
+ * the Radius process log as `[first-turn:timing]` entries.
+ */
+function codexAppServerEnvWithDiagnostics(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const wanted = process.env.INSPECTOR_AGENT_HARNESS === '1' || process.env.RADIUS_CODEX_APP_SERVER_LOG === '1'
+  if (!wanted || env.RUST_LOG) return env
+  // codex_api at debug exposes the SSE event spans (codex.sse_event) so a
+  // silent turn can be told apart from a stalled stream; codex_core::client
+  // at debug logs request start/retry decisions.
+  // codex_api::sse at trace logs every provider SSE event with its JSON
+  // (`SSE event: {"type":…}`): the only place the raw model output and the
+  // exact moment a stream went quiet are visible.
+  return { ...env, RUST_LOG: process.env.RADIUS_CODEX_APP_SERVER_RUST_LOG ?? 'codex_core=info,codex_core::client=debug,codex_app_server=info,codex_api::sse=trace' }
+}
+
 export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const { requestId, cwd, request, sink } = opts
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
+  const mark = firstTurnPhaseTimer('codex-bridge', { requestId, conversationId: request.conversationId })
+  mark('runner-entered')
   let nativeConfig: CodexBridgeResolvedNativeConfig
   try {
     nativeConfig = await resolveCodexBridgeNativeConfigForRequest(request, {
@@ -836,7 +868,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     model: request.context.runtime.model,
     environment: Object.fromEntries(Object.keys(opts.environment ?? {}).map((name) => [name, true])),
   })
-  const client = new CodexAppServerClient({ cwd, env: nativeConfig.env })
+  mark('native-config-resolved', {
+    setupLane: nativeConfig.configMode,
+    credentialSource: nativeConfig.credentialSource,
+    providerId: nativeConfig.providerId,
+  })
+  const client = new CodexAppServerClient({ cwd, env: codexAppServerEnvWithDiagnostics(nativeConfig.env) })
   const active: ActiveCodexRun = {
     requestId,
     client,
@@ -846,6 +883,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
   const browserHarness = toRadiusBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const initialBrowserTarget = await resolveInitialBrowserTarget(browserHarness, opts.browserHarnessRpc)
+  mark('initial-browser-target-resolved', { hasTarget: Boolean(initialBrowserTarget) })
   const normalizer = new CodexCanonicalEventNormalizer(runId, requestId, initialBrowserTarget)
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.
@@ -858,6 +896,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   ) ?? 'codex'
   let turnFinished = false
   let turnCompleted = false
+  let sawFirstNotification = false
+  let sawFirstItemStarted = false
+  let sawFirstDelta = false
 
   const finish = (payload: BrowserShellChatEndPayload): void => {
     if (turnFinished) return
@@ -868,12 +909,48 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   }
 
   const done = new Promise<void>((resolve) => {
+    client.on('stderr', (line) => {
+      const diagnostic = classifyCodexAppServerLogLine(line)
+      if (diagnostic) emitHarnessDiagnostic({ source: 'codex-app-server', requestId, ...diagnostic })
+      // Tracing span lifecycle lines (enter/exit/new/close) are ~90% of the
+      // volume and carry nothing; keep the messages.
+      if (!isCodexTracingSpanNoise(line)) {
+        // SSE event JSON carries the model's raw output items. The process log
+        // is persisted and copied into eval artifacts, and the redactor does
+        // not cover arbitrary model text, so by default keep only the event
+        // type and size; the raw payload is an explicit debugging opt-in.
+        const sseAt = line.indexOf(CODEX_SSE_EVENT_MARKER)
+        if (sseAt >= 0 && !CODEX_SSE_RAW_LOG) {
+          const payload = line.slice(sseAt + CODEX_SSE_EVENT_MARKER.length)
+          const eventType = /"type"\s*:\s*"([^"]+)"/u.exec(payload)?.[1] ?? 'unknown'
+          logFirstTurnTiming('codex-app-server', 'stderr', {
+            requestId,
+            line: `${line.slice(0, sseAt)}${CODEX_SSE_EVENT_MARKER}${eventType} (${payload.length} bytes)`,
+          })
+        } else {
+          logFirstTurnTiming('codex-app-server', 'stderr', { requestId, line: line.slice(0, sseAt >= 0 ? 6000 : 600) })
+        }
+      }
+    })
     client.on('notification', (message) => {
       const method = message.method ?? ''
       const threadId = notificationThreadId(message)
       const turnId = notificationTurnId(message)
       if (threadId && active.threadId && threadId !== active.threadId) return
       if (turnId && active.turnId && turnId !== active.turnId) return
+      if (!sawFirstNotification) {
+        sawFirstNotification = true
+        mark('first-notification', { method })
+      }
+      if (!sawFirstItemStarted && method === 'item/started') {
+        sawFirstItemStarted = true
+        const item = (message.params as { item?: { type?: unknown } } | undefined)?.item
+        mark('first-item-started', { itemType: typeof item?.type === 'string' ? item.type : null })
+      }
+      if (!sawFirstDelta && /delta$/u.test(method)) {
+        sawFirstDelta = true
+        mark('first-model-delta', { method })
+      }
 
       emitCanonicalEvents(sink, normalizer.normalize(message), modelId)
 
@@ -902,12 +979,15 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       }
       if (method === 'turn/completed') {
         // The current app-server protocol has no turn/failed notification:
-        // failures arrive as turn/completed with turn.status === 'failed'.
+        // failures and interruptions both arrive as turn/completed. An
+        // interruption can carry an error (for example, tooManyDenials).
         const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
-        if (params?.turn?.status === 'failed') {
+        if (params?.turn?.status === 'failed' || params?.turn?.status === 'interrupted') {
           finish({
             ok: false,
-            reason: active.aborted ? 'aborted' : 'error',
+            reason: active.aborted || (params.turn.status === 'interrupted' && !params.turn.error)
+              ? 'aborted'
+              : 'error',
             message: params.turn.error?.message,
           })
         } else {
@@ -985,11 +1065,14 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     registerCodexBridgeNativeConfigHandlers(client, nativeConfig)
 
     await client.initialize()
+    mark('app-server-initialized')
     const skillExtraRoots = codexSkillExtraRoots(opts.radiusProductSkillPaths)
     if (skillExtraRoots.length > 0) {
       await client.request('skills/extraRoots/set', { extraRoots: skillExtraRoots })
     }
+    mark('skills-extra-roots-set', { extraRoots: skillExtraRoots.length })
     const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig)
+    mark('native-config-prepared', { ok: prepared.ok })
     if (!prepared.ok) {
       warnHarnessRuntime('codex:turn-start-failed', {
         failureStage: 'native-config-prepare',
@@ -1007,6 +1090,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     }
 
     const turnInput = await buildCodexTurnInput({ request })
+    mark('turn-input-built', {
+      inputItems: turnInput.input.length,
+      inputChars: JSON.stringify(turnInput.input).length,
+      dynamicTools: dynamicTools.length,
+      dynamicToolsChars: JSON.stringify(dynamicTools).length,
+    })
     if (turnInput.input.length === 0) {
       finish({
         ok: false,
@@ -1026,6 +1115,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
+    mark('thread-ensured', { sessionState: thread.sessionState, modelId })
     debugHarnessRuntime('codex:session-ready', {
       requestId,
       conversationId: request.conversationId,
@@ -1054,7 +1144,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       ...codexConfiguration.turn,
     })
     active.turnId = turnIdFromResponse(response) ?? active.turnId
+    mark('turn-start-acked', { hasTurnId: Boolean(active.turnId) })
     await done
+    mark('turn-done', { turnCompleted, aborted: active.aborted })
     if (turnCompleted && !turnFinished && !active.aborted) {
       if (active.threadId && sink.updateConversationTitle) {
         logCodexTitleDebug('codex:thread-title-final-read-before-end', {

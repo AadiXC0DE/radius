@@ -55,6 +55,13 @@ function serializeEvaluationArgs(args: unknown[], context: string): string {
  * and recovering from stale execution contexts. It piggybacks on a
  * `CdpTransport` for raw protocol access.
  */
+// A navigation the harness did not start destroys the cached isolated world.
+// Retry a bounded number of times, each after the new document has (or has
+// had a chance to) reach DOMContentLoaded, so the retry binds to the real
+// document rather than the transient initial one.
+const STALE_CONTEXT_RETRIES = 4
+const STALE_CONTEXT_SETTLE_MS = 1500
+
 export class HelperWorld {
   private helperRegistered = false
   private mainWorldContextId: number | null = null
@@ -222,22 +229,19 @@ export class HelperWorld {
     args: unknown[],
   ): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
-    const expression = `
-      (async () => {
-        const root = globalThis;
-        const helper = root.${RADIUS_HELPER_KEY} || (root.${RADIUS_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})());
-        return await helper[${JSON.stringify(method)}](...${serializedArgs});
-      })()
-    `
     const key = `${sessionId}:${frameId}`
-    try {
+    const callInFrame = async (): Promise<unknown> => {
       const contextId = await this.ensureFrameContext(sessionId, frameId)
-      return await this.evaluateInContext(expression, contextId, sessionId)
+      const result = await this.evaluateInContext(helperCallExpression(method, serializedArgs, false), contextId, sessionId)
+      if (!isHelperMissingSentinel(result)) return result
+      return await this.evaluateInContext(helperCallExpression(method, serializedArgs, true), contextId, sessionId)
+    }
+    try {
+      return await callInFrame()
     } catch (error) {
       if (!isStaleContextError(error)) throw error
       this.frameContexts.delete(key)
-      const contextId = await this.ensureFrameContext(sessionId, frameId)
-      return await this.evaluateInContext(expression, contextId, sessionId)
+      return await callInFrame()
     }
   }
 
@@ -269,14 +273,33 @@ export class HelperWorld {
         ? `(${sourceText})(...${serializedArgs})`
         : sourceText
     if (world !== 'isolated') return this.evaluate(expression, { world })
-    try {
-      return await this.evaluate(expression, { world: 'isolated' })
-    } catch (error) {
-      if (!isStaleContextError(error)) throw error
-      this.transport.invalidateMainFrameId()
-      this.mainWorldContextId = null
-      return this.evaluate(expression, { world: 'isolated' })
+    return this.evaluateIsolatedAcrossNavigation(expression)
+  }
+
+  /**
+   * Isolated-world evaluation that survives a navigation the harness did not
+   * initiate (page JS setting `location`, meta refresh, a form submit). A
+   * destroyed context is not an error to surface: the document moved on. Wait
+   * for the new document to reach DOMContentLoaded (bounded) so the retry does
+   * not bind to the transient initial document, rebuild the isolated world,
+   * and try again — a few times, not once.
+   */
+  private async evaluateIsolatedAcrossNavigation(expression: string): Promise<unknown> {
+    let lastError: unknown
+    for (let attempt = 0; attempt < STALE_CONTEXT_RETRIES; attempt += 1) {
+      try {
+        return await this.evaluate(expression, { world: 'isolated' })
+      } catch (error) {
+        if (!isStaleContextError(error)) throw error
+        lastError = error
+        this.transport.invalidateMainFrameId()
+        this.mainWorldContextId = null
+        if (attempt + 1 < STALE_CONTEXT_RETRIES) {
+          await this.transport.waitForLifecycleOrDelay('domcontentloaded', STALE_CONTEXT_SETTLE_MS)
+        }
+      }
     }
+    throw lastError
   }
 
   /**
@@ -286,22 +309,41 @@ export class HelperWorld {
    */
   async callHelper(method: string, args: unknown[]): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
-    const expression = `
+    const result = await this.evaluateIsolatedAcrossNavigation(helperCallExpression(method, serializedArgs, false))
+    if (!isHelperMissingSentinel(result)) return result
+    return this.evaluateIsolatedAcrossNavigation(helperCallExpression(method, serializedArgs, true))
+  }
+}
+
+const HELPER_MISSING_SENTINEL_KEY = '__radiusHelperMissing__'
+
+/**
+ * The helper is installed once per document (addScriptToEvaluateOnNewDocument
+ * plus the isolated-world install hook) and then lives on the world's global.
+ * Every call used to embed the whole ~106 KB factory source "just in case",
+ * which crossed CDP and was parsed by V8 on each of the dozens of helper calls
+ * a single locator action makes. Call the installed helper first with a short
+ * expression; only when the world reports it missing (a document the install
+ * hook did not reach) send the factory and install it.
+ */
+function helperCallExpression(method: string, serializedArgs: string, install: boolean): string {
+  const resolveHelper = install
+    ? `root.${RADIUS_HELPER_KEY} || (root.${RADIUS_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})())`
+    : `root.${RADIUS_HELPER_KEY}`
+  return `
       (async () => {
         const root = globalThis;
-        const helper = root.${RADIUS_HELPER_KEY} || (root.${RADIUS_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})());
+        const helper = ${resolveHelper};
+        if (!helper) return { ${HELPER_MISSING_SENTINEL_KEY}: true };
         return await helper[${JSON.stringify(method)}](...${serializedArgs});
       })()
     `
-    try {
-      return await this.evaluate(expression, { world: 'isolated' })
-    } catch (error) {
-      if (!isStaleContextError(error)) throw error
-      this.transport.invalidateMainFrameId()
-      this.mainWorldContextId = null
-      return this.evaluate(expression, { world: 'isolated' })
-    }
-  }
+}
+
+function isHelperMissingSentinel(value: unknown): boolean {
+  return typeof value === 'object'
+    && value !== null
+    && (value as Record<string, unknown>)[HELPER_MISSING_SENTINEL_KEY] === true
 }
 
 export type { LifecycleState } from './cdp-transport.ts'

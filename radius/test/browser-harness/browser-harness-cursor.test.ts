@@ -82,7 +82,8 @@ test('browser harness cursor coordinator scopes moves by explicit target id and 
     /const cleanupWindow = [\s\S]*?if \(turn\.webContents\.isDestroyed\(\)\) continue[\s\S]*?BrowserWindow\.fromWebContents\(turn\.webContents\)/,
   )
 
-  assert.match(chatTurnService, /registerBrowserHarnessCursorTurn\(controlLease, webContents\)/)
+  assert.match(chatTurnService, /this\.activateBrowserControl\(active, webContents\)/)
+  assert.match(chatTurnService, /registerBrowserHarnessCursorTurn\(active\.controlLease, webContents\)/)
   assert.match(chatTurnService, /hideBrowserHarnessCursorForLease\(active\.controlLease\)/)
   assert.match(chatTurnService, /unregisterBrowserHarnessCursorTurn\(active\.controlLease\)/)
 })

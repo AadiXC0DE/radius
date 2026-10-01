@@ -65,18 +65,16 @@ import type { WebContentsHandle } from '../runtime/tab-manager'
 const PUSH_RETRY_DELAYS_MS = [100, 500, 1_500] as const
 
 /**
- * Schedule the retry triplet around a push for the given (wc, payload)
- * pair. Returns a disposer that cancels every still-pending retry —
+ * Retry delivery using the latest payload, never the snapshot captured when
+ * readiness was announced. Returns a disposer that cancels every pending retry —
  * call it on effect cleanup so a new payload doesn't pile new timers on
  * top of the previous ones.
  */
-function scheduleMountRetries<TPayload>(
-  wc: NewtabHostWebContents,
-  payload: TPayload,
-  push: SnapshotPushFn<TPayload>,
+function scheduleMountRetries(
+  pushLatest: () => void,
 ): () => void {
   const timeoutIds = PUSH_RETRY_DELAYS_MS.map((delay) =>
-    window.setTimeout(() => push(wc, payload), delay),
+    window.setTimeout(pushLatest, delay),
   )
   return () => {
     for (const id of timeoutIds) window.clearTimeout(id)
@@ -93,14 +91,17 @@ type SnapshotPushFn<TPayload> = (wc: NewtabHostWebContents, payload: TPayload) =
  * payload changes against the same webContents push once with no
  * retries — the page is already wired so the retries would just churn.
  */
-function usePushSnapshotOnChange<TPayload>(
+export function usePushSnapshotOnChange<TPayload>(
   activeWebContents: WebContentsHandle | null,
   payload: TPayload | null,
   push: SnapshotPushFn<TPayload>,
+  getWebContentsById?: (id: number) => WebContentsHandle | null,
 ): void {
   const prevWcRef = React.useRef<NewtabHostWebContents | null>(null)
-  const latestRef = React.useRef({ activeWebContents, payload })
-  latestRef.current = { activeWebContents, payload }
+  const latestRef = React.useRef({ activeWebContents, payload, getWebContentsById })
+  React.useLayoutEffect(() => {
+    latestRef.current = { activeWebContents, payload, getWebContentsById }
+  }, [activeWebContents, payload, getWebContentsById])
 
   React.useEffect(() => {
     const wc = activeWebContents as NewtabHostWebContents | null
@@ -111,25 +112,36 @@ function usePushSnapshotOnChange<TPayload>(
     const isMount = prevWcRef.current !== wc
     prevWcRef.current = wc
     push(wc, payload)
-    return isMount ? scheduleMountRetries(wc, payload, push) : undefined
+    return isMount ? scheduleMountRetries(() => {
+      const latest = latestRef.current
+      if (latest.activeWebContents === wc && latest.payload !== null) push(wc, latest.payload)
+    }) : undefined
   }, [activeWebContents, payload, push])
 
   React.useEffect(() => {
-    let cancelPendingRetries: (() => void) | null = null
+    const pendingRetries = new Map<number, () => void>()
     const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
       const latest = latestRef.current
-      const wc = latest.activeWebContents as NewtabHostWebContents | null
-      if (!wc || wc.id !== browserTabId || latest.payload === null) return
-      cancelPendingRetries?.()
+      const wc = (latest.activeWebContents?.id === browserTabId
+        ? latest.activeWebContents
+        : latest.getWebContentsById?.(browserTabId)) as NewtabHostWebContents | null
+      if (!wc || latest.payload === null) return
+      pendingRetries.get(browserTabId)?.()
       push(wc, latest.payload)
       // `newtab:ready` is a mount-like signal (initial load OR reload)
       // so re-arm the retry triplet. Cancel any in-flight retries from
       // a previous ready event so they don't pile up if ready fires
       // twice in rapid succession (e.g. reload-during-reload).
-      cancelPendingRetries = scheduleMountRetries(wc, latest.payload, push)
+      pendingRetries.set(browserTabId, scheduleMountRetries(() => {
+        const current = latestRef.current
+        const target = current.activeWebContents?.id === browserTabId
+          ? current.activeWebContents
+          : current.getWebContentsById?.(browserTabId)
+        if (target && current.payload !== null) push(target as NewtabHostWebContents, current.payload)
+      }))
     })
     return () => {
-      cancelPendingRetries?.()
+      for (const cancel of pendingRetries.values()) cancel()
       unsubscribe()
     }
   }, [push])
@@ -163,7 +175,7 @@ function useGlobalSnapshot(
   )
   const settingsPreferences = useSettingsPreferencesSnapshot()
   return React.useMemo<NewtabGlobalSnapshot | null>(
-    () => active
+    () => active && settingsPreferences.hydrated
       ? {
           skills: [...skillsState.skills],
           recentProjects: recentProjects.map((entry) => ({
@@ -213,6 +225,7 @@ function useGlobalSnapshot(
       archivedProjects,
       recentProjects,
       settingsPreferences.agentHarnessRuntimeCatalogs,
+      settingsPreferences.hydrated,
       settingsPreferences.agentHarnessModelCatalogs,
       settingsPreferences.declaredChatDefaults,
       settingsPreferences.piRuntimeModelOverrides,
@@ -264,11 +277,12 @@ export function useNewtabSnapshotBridge(
   activeTabExtras: BrowserShellTabExtras | null,
   workspaceGroupId: string | null,
   agentAuthStatuses: BrowserShellAgentAuthStatuses | null,
+  getWebContentsById?: (id: number) => WebContentsHandle | null,
 ): void {
   const active = activeWebContents !== null
   const globalSnapshot = useGlobalSnapshot(active, agentAuthStatuses)
   const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras, workspaceGroupId)
 
-  usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage)
+  usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage, getWebContentsById)
   usePushSnapshotOnChange(activeWebContents, tabSnapshot, postTabSnapshotToNewtabPage)
 }

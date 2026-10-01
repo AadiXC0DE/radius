@@ -112,20 +112,39 @@ test('hoverPrep resolves an actionable point without focusing the target', async
   }, { patchBox: true })
 })
 
-test('check toggles a checkbox and verifies the resulting state', async () => {
-  await withHelper('<input type="checkbox" id="cb">', async (helper, doc) => {
-    const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
-    assert.equal(res.ok, true)
-    assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
+// check()/uncheck() now run in the page session (real click, state re-read
+// after the input round trip); the in-page half is the state probe.
+test('checkedStateInfo reports the control state, following a label to its control', async () => {
+  await withHelper('<label id="lbl" for="cb">Terms</label><input type="checkbox" id="cb"><input type="radio" id="r" checked><div id="sw" role="switch" aria-checked="true"></div>', async (helper, doc) => {
+    const unchecked = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.deepEqual({ ok: unchecked.ok, state: unchecked.state, isRadio: unchecked.isRadio }, { ok: true, state: 'unchecked', isRadio: false })
+    const viaLabel = await helper.performLocatorAction({ kind: 'css', value: '#lbl' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(viaLabel.state, 'unchecked')
+    ;(doc.getElementById('cb') as HTMLInputElement).checked = true
+    const checked = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(checked.state, 'checked')
+    const radio = await helper.performLocatorAction({ kind: 'css', value: '#r' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.deepEqual({ state: radio.state, isRadio: radio.isRadio }, { state: 'checked', isRadio: true })
+    const aria = await helper.performLocatorAction({ kind: 'css', value: '#sw' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(aria.state, 'checked')
+    const plain = await helper.performLocatorAction({ kind: 'css', value: 'label' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(plain.state, 'checked', 'label follows to its (now checked) control')
   }, { patchBox: true })
 })
 
-test('check is a no-op when the box is already checked', async () => {
-  await withHelper('<input type="checkbox" id="cb" checked>', async (helper, doc) => {
-    const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
-    assert.equal(res.ok, true)
-    assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
-  }, { patchBox: true })
+test('clickPrep on a visually hidden checkbox uses its label as the pointer surface', async () => {
+  await withHelper(
+    '<label id="lbl"><input type="checkbox" id="cb" style="display:none"><span id="box">☐</span> Terms</label>',
+    async (helper, doc) => {
+      const label = doc.getElementById('lbl')!
+      Object.defineProperty(doc, 'elementFromPoint', { value: () => doc.getElementById('box'), configurable: true })
+      const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'clickPrep') as Record<string, unknown>
+      assert.equal(res.ok, true, JSON.stringify(res))
+      assert.equal(res.nodeId, 'css:#cb', 'the reported target is still the input')
+      assert.ok(label)
+    },
+    { patchBox: true },
+  )
 })
 
 // Obstruction hint: when an overlay intercepts a click, the engine describes
@@ -312,4 +331,79 @@ test('candidateHint lists locators for the suggestions', () => {
 test('candidateHint is null without candidates', () => {
   assert.equal(candidateHint(undefined), null)
   assert.equal(candidateHint([]), null)
+})
+
+test('obstructionHint routes an iframe overlay to frameLocator instead of dismissing or forcing', () => {
+  const hint = obstructionHint({
+    cssPath: '#entriApp',
+    role: 'generic',
+    recovery: { kind: 'frame', cssPath: '#entriApp', elementHtml: '<iframe id="entriApp" src="https://app.goentri.com/">', frameSrc: 'https://app.goentri.com/' },
+  })
+  assert.match(String(hint), /frameLocator\("#entriApp"\)/)
+  assert.match(String(hint), /from https:\/\/app\.goentri\.com\//)
+  assert.doesNotMatch(String(hint), /force: true/)
+})
+
+type HitTargetApi = {
+  describeHitTarget: (target: Element) => { recovery: { kind: string; cssPath?: string; frameSrc?: string } }
+  clickableElementFor: (element: Element) => Element | null
+}
+
+function withHitTargets(html: string, run: (api: HitTargetApi, doc: Document) => void) {
+  const quiet = new VirtualConsole()
+  quiet.on('jsdomError', () => {})
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { virtualConsole: quiet })
+  // jsdom has no layout: give every element a box so visibility checks pass.
+  dom.window.Element.prototype.getBoundingClientRect = function () {
+    return { x: 0, y: 0, width: 100, height: 40, top: 0, left: 0, right: 100, bottom: 40, toJSON() { return {} } } as DOMRect
+  }
+  const g = globalThis as Record<string, unknown>
+  const names = ['window', 'document', 'CSS', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'HTMLIFrameElement', 'getComputedStyle'] as const
+  const prev: Record<string, unknown> = {}
+  for (const name of names) { prev[name] = g[name]; g[name] = (dom.window as unknown as Record<string, unknown>)[name] }
+  try {
+    const helper = browserPageHelperFactory() as unknown as { _hitTargetInternals: HitTargetApi }
+    run(helper._hitTargetInternals, dom.window.document)
+  } finally {
+    for (const name of names) g[name] = prev[name]
+  }
+}
+
+test('describeHitTarget classifies an intercepting iframe as frame recovery with its src', () => {
+  withHitTargets('<button id="under">Continue</button><iframe id="entriApp" src="https://app.goentri.com/"></iframe>', (api, doc) => {
+    const described = api.describeHitTarget(doc.getElementById('entriApp')!)
+    assert.equal(described.recovery.kind, 'frame')
+    assert.equal(described.recovery.cssPath, '#entriApp')
+    assert.equal(described.recovery.frameSrc, 'https://app.goentri.com/')
+  })
+})
+
+test('a dismissable dialog wins over an iframe inside it', () => {
+  withHitTargets('<div role="dialog"><button aria-label="Close">×</button><iframe id="widget" src="https://widget.example/"></iframe></div>', (api, doc) => {
+    const described = api.describeHitTarget(doc.getElementById('widget')!)
+    assert.equal(described.recovery.kind, 'dismiss')
+    assert.match(String(described.recovery.cssPath), /button/)
+  })
+})
+
+test('a Storyline visual layer over an aria-hidden proxy is click-through, not force', () => {
+  withHitTargets('<div class="slide-object slide-object-vectorshape shown" data-acc-text="Giant Yellow Button" aria-hidden="true"><svg><image id="art"></image></svg></div>', (api, doc) => {
+    const image = doc.getElementById('art')!
+    const clickable = api.clickableElementFor(image)
+    assert.ok(clickable && clickable.classList.contains('slide-object'), 'the slide object, not the <image>, is the click-through target')
+    assert.equal(api.describeHitTarget(image).recovery.kind, 'clickThrough')
+  })
+})
+
+test('an inherited pointer cursor climbs to the outermost pointer ancestor', () => {
+  withHitTargets('<div id="card" style="cursor: pointer"><div id="inner" style="cursor: pointer"><span id="label">Open</span></div></div>', (api, doc) => {
+    const clickable = api.clickableElementFor(doc.getElementById('label')!)
+    assert.equal(clickable?.id, 'card')
+  })
+})
+
+test('the pointer climb stops at a real control inside a pointer-styled card', () => {
+  withHitTargets('<div id="card" style="cursor: pointer"><button id="cta" style="cursor: pointer"><span id="glyph" style="cursor: pointer">→</span></button></div>', (api, doc) => {
+    assert.equal(api.clickableElementFor(doc.getElementById('glyph')!)?.id, 'cta')
+  })
 })

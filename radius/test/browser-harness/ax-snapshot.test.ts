@@ -1,0 +1,243 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { JSDOM, VirtualConsole } from 'jsdom'
+
+import { browserPageHelperFactory } from '../../src/main/features/browser-harness/page-session/helper-source.ts'
+import {
+  AX_TREE_PLACEHOLDER,
+  browserHarnessToolResult,
+  collectAxTrees,
+  isModelObservation,
+  redactedBrowserHarnessValue,
+  toolText,
+} from '../../src/main/lib/browser-use/redaction.ts'
+
+const quietConsole = new VirtualConsole()
+quietConsole.on('jsdomError', () => {})
+
+type AxApi = {
+  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null }
+  axNodeForRef: (ref: unknown) => Element | null
+  axRefFor: (node: Element) => string
+  resolve: (scope: ParentNode, descriptor: { kind: string; value: string }) => Element[]
+}
+
+// jsdom has no layout engine: give every element a box so visibility passes,
+// except elements we explicitly mark with data-hidden-box.
+function withAx(html: string, run: (api: AxApi, doc: Document, helper: Record<string, unknown>) => void) {
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { virtualConsole: quietConsole })
+  const g = globalThis as Record<string, unknown>
+  const prev = { window: g.window, document: g.document, CSS: g.CSS, WeakRef: g.WeakRef }
+  g.window = dom.window
+  g.document = dom.window.document
+  g.CSS = dom.window.CSS
+  const proto = dom.window.Element.prototype as Element & { getBoundingClientRect: () => DOMRect }
+  const original = proto.getBoundingClientRect
+  proto.getBoundingClientRect = function (this: Element) {
+    if (this.hasAttribute('data-hidden-box')) return { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 } as DOMRect
+    return { x: 10, y: 10, width: 100, height: 20, top: 10, left: 10, right: 110, bottom: 30 } as DOMRect
+  }
+  try {
+    const helper = browserPageHelperFactory() as unknown as Record<string, unknown> & { _axInternals: AxApi }
+    run(helper._axInternals, dom.window.document, helper)
+  } finally {
+    proto.getBoundingClientRect = original
+    g.window = prev.window
+    g.document = prev.document
+    g.CSS = prev.CSS
+  }
+}
+
+test('ax snapshot renders a nested role tree with refs on interactive elements and text in reading order', () => {
+  withAx(`
+    <nav aria-label="Primary">
+      <a href="/docs">Docs</a>
+      <button aria-expanded="false">Menu</button>
+    </nav>
+    <main>
+      <h1>Welcome</h1>
+      <p>Intro <b>text</b> here.</p>
+      <form>
+        <label for="q">Search</label>
+        <input id="q" type="search" value="radius">
+        <input type="checkbox" id="c" checked><label for="c">Remember</label>
+        <select id="s"><option selected>Blue</option><option>Red</option></select>
+        <button type="submit" disabled>Go</button>
+      </form>
+      <div aria-hidden="true"><button>Hidden</button></div>
+      <div><button data-hidden-box>Zero box</button></div>
+    </main>
+  `, (api, doc) => {
+    const snap = api.axSnapshot({ maxChars: 8000 })
+    const lines = snap.text.split('\n')
+    assert.equal(snap.truncated, false)
+    assert.match(snap.text, /^- navigation "Primary" \[ref=e\d+\]:/m, 'landmark with name and container ref')
+    assert.match(snap.text, /^  - link "Docs" \[ref=e\d+\]:\n    - \/url: /m, 'link nested under nav with url child')
+    assert.match(snap.text, /^  - button "Menu" \[ref=e\d+\]/m)
+    assert.match(snap.text, /^- main \[ref=e\d+\]:/m)
+    assert.match(snap.text, /^  - heading "Welcome" \[level=1\]/m)
+    assert.match(snap.text, /- paragraph: Intro text here\./m, 'inline text runs merge onto the paragraph line')
+    assert.doesNotMatch(snap.text, /- text: Search/, 'label text that names a control is not repeated')
+    assert.match(snap.text, /- searchbox "Search" \[value=6 chars\] \[ref=e\d+\]/m, 'input shows label name and value length, never the value')
+    assert.doesNotMatch(snap.text, /radius/, 'typed value is not leaked')
+    assert.match(snap.text, /- checkbox "Remember" \[checked\] \[ref=e\d+\]/m)
+    assert.match(snap.text, /- combobox \[value="Blue"\] \[ref=e\d+\]/m, 'select shows the selected option')
+    assert.match(snap.text, /- button "Go" \[disabled\] \[ref=e\d+\]/m)
+    assert.doesNotMatch(snap.text, /Hidden/, 'aria-hidden subtree skipped')
+    assert.doesNotMatch(snap.text, /Zero box/, 'zero-size element skipped')
+    assert.ok(lines.every((line) => !/node_id|css:html/.test(line)), 'no CSS paths in the tree')
+    assert.ok(snap.refCount >= 6)
+
+    // Refs resolve back to the live element and are stable across snapshots.
+    const match = snap.text.match(/- button "Menu" \[ref=(e\d+)\]/)
+    assert.ok(match)
+    const ref = match![1]
+    const node = api.axNodeForRef(ref)
+    assert.equal(node?.textContent, 'Menu')
+    assert.deepEqual(api.resolve(doc, { kind: 'ref', value: ref }), [node])
+    assert.deepEqual(api.resolve(doc, { kind: 'ref', value: `[ref=${ref}]` }), [node], 'bracketed form accepted')
+    const again = api.axSnapshot({ maxChars: 8000 })
+    assert.match(again.text, new RegExp(`- button "Menu" \\[ref=${ref}\\]`), 'ref stable across snapshots')
+    assert.deepEqual(api.resolve(doc, { kind: 'ref', value: 'e9999' }), [], 'unknown ref resolves to nothing')
+
+    // Scoping to a container ref.
+    const navRef = snap.text.match(/- navigation "Primary" \[ref=(e\d+)\]/)![1]
+    const scoped = api.axSnapshot({ root: navRef })
+    assert.match(scoped.text, /^- navigation "Primary"/)
+    assert.doesNotMatch(scoped.text, /Welcome/)
+  })
+})
+
+test('ax snapshot truncates at the budget with an actionable marker and marks stale roots', () => {
+  const items = Array.from({ length: 300 }, (_, i) => `<li><a href="/item/${i}">Item number ${i}</a></li>`).join('')
+  withAx(`<ul>${items}</ul>`, (api) => {
+    const snap = api.axSnapshot({ maxChars: 2000 })
+    assert.equal(snap.truncated, true)
+    assert.ok(snap.text.length <= 2000 + 220, `text stays near budget (${snap.text.length})`)
+    assert.match(snap.text, /\[truncated: \d+ more lines; call tab\.ax\.get\(\{ maxChars: 4000 \}\)/)
+    const stale = api.axSnapshot({ root: 'e424242' })
+    assert.match(stale.text, /stale or removed/)
+  })
+})
+
+test('observations render to the model as the accessibility tree, not the control list', () => {
+  const observation = {
+    observedAt: '2026-09-19T00:00:00.000Z',
+    tab: { id: 2, url: 'https://example.com/', title: 'Example' },
+    url: 'https://example.com/',
+    title: 'Example',
+    viewport: { width: 1280, height: 800, deviceScaleFactor: 1, scrollX: 0, scrollY: 0 },
+    ax: { text: '- main [ref=e1]:\n  - link "More" [ref=e2]', truncated: true, nodeCount: 3, refCount: 2 },
+    activeElement: { tag: 'a', role: 'link', name: 'More', ref: 'e2', node_id: 'css:html > body > a', rect: { x: 1, y: 1, width: 1, height: 1 } },
+    focusedElement: null,
+    headings: [{ text: 'H' }],
+    controls: [{ node_id: 'css:html > body > main > a', role: 'link', name: 'More', rect: {} }],
+    dialogs: [{ ref: 'e9', role: 'dialog', name: 'Cookies', node_id: 'css:dialog', text: 'long text' }],
+    popovers: [],
+    toasts: [],
+    text: 'SECRET_TEXT_BLOB',
+    dom: { controls: ['DUP'] },
+    visibleDom: { controls: ['DUP'], text: 'SECRET_TEXT_BLOB' },
+  }
+  assert.equal(isModelObservation(observation), true)
+  const projected = redactedBrowserHarnessValue(observation) as Record<string, unknown>
+  assert.equal(projected.ax, AX_TREE_PLACEHOLDER)
+  assert.equal('controls' in projected, false)
+  assert.equal('visibleDom' in projected, false)
+  assert.equal('text' in projected, false)
+  assert.deepEqual(projected.focus, { ref: 'e2', role: 'link', name: 'More' })
+  assert.deepEqual(projected.dialogs, [{ ref: 'e9', role: 'dialog', name: 'Cookies', text: 'long text' }])
+  assert.match(String(projected.axTruncated), /tab\.ax\.get/)
+
+  const value = { ok: true, tab: observation.tab, observation, dom: observation.dom }
+  const text = toolText(value)
+  assert.doesNotMatch(text, /SECRET_TEXT_BLOB|css:html|DUP/)
+  assert.match(text, /Accessibility tree \(act on refs with tab\.ax\.click\("eN"\) etc\.\):\n- main \[ref=e1\]:\n  - link "More" \[ref=e2\]/)
+  assert.match(text, /dom omitted from model context/)
+  assert.deepEqual(collectAxTrees({ nested: { deeper: [observation] } }), [observation.ax.text])
+
+  const result = browserHarnessToolResult(value)
+  assert.equal((result.details as Record<string, unknown>).observation, observation, 'details keep the full observation for UI and logs')
+  assert.doesNotMatch(String((result.content[0] as { text: string }).text), /SECRET_TEXT_BLOB/)
+})
+
+test('a browser_run result that returns an observation object is projected the same way', () => {
+  const observation = {
+    observedAt: 'x', url: 'u', title: 't', ax: { text: '- button "Save" [ref=e5]', truncated: false, nodeCount: 1, refCount: 1 },
+    activeElement: null, focusedElement: null, headings: [], controls: [{ node_id: 'css:big' }], dialogs: [], popovers: [], toasts: [], text: 'BLOB', dom: {}, visibleDom: { controls: [{ node_id: 'css:big' }] },
+  }
+  const text = toolText({ ok: true, result: { obs: observation, count: 3 } })
+  assert.match(text, /"count": 3/)
+  assert.doesNotMatch(text, /css:big|BLOB/)
+  assert.match(text, /- button "Save" \[ref=e5\]/)
+})
+
+test('auto mode returns the full tree first, then only added and removed lines with ancestor context', () => {
+  withAx(`
+    <main>
+      <h1>Inbox</h1>
+      <ul id="list">${Array.from({ length: 30 }, (_, i) => `<li><a href="/m/${i}">Mail ${i}</a></li>`).join('')}<li><a href="/m/first">First mail</a></li></ul>
+      <button id="open">Open</button>
+    </main>
+  `, (api, doc) => {
+    const first = api.axSnapshot({ mode: 'auto' })
+    assert.equal(first.mode, 'full')
+    assert.match(first.text, /- link "First mail"/)
+
+    const unchanged = api.axSnapshot({ mode: 'auto' })
+    assert.equal(unchanged.mode, 'diff')
+    assert.equal(unchanged.changed, 0)
+    assert.match(unchanged.text, /no accessibility-tree changes/)
+
+    const list = doc.getElementById('list')!
+    const li = doc.createElement('li'); li.innerHTML = '<a href="/m/2">Second mail</a>'; list.appendChild(li)
+    doc.getElementById('open')!.remove()
+    const diff = api.axSnapshot({ mode: 'auto' })
+    assert.equal(diff.mode, 'diff')
+    assert.match(diff.text, /^- \[changes since the previous snapshot: \+\d+ -\d+ lines/)
+    assert.match(diff.text, /\n\+ {2,}- link "Second mail" \[ref=e\d+\]/, 'added link reported with +')
+    assert.match(diff.text, /\n- {2,}- button "Open" \[ref=e\d+\]/, 'removed button reported with -')
+    assert.match(diff.text, /\n {2,}- main \[ref=e\d+\]:/, 'unchanged ancestor kept as context')
+    assert.doesNotMatch(diff.text, /First mail/, 'unchanged sibling not repeated')
+    assert.ok(diff.changed! >= 2)
+
+    const full = api.axSnapshot({ mode: 'full' })
+    assert.equal(full.mode, 'full')
+    assert.match(full.text, /Second mail/)
+    // Scoped snapshots diff against their own root, not the page tree.
+    const listRef = full.text.match(/- list \[ref=(e\d+)\]/)![1]
+    const scoped = api.axSnapshot({ root: listRef, mode: 'auto' })
+    assert.equal(scoped.mode, 'full', 'first scoped snapshot is full')
+    assert.equal(api.axSnapshot({ root: listRef, mode: 'auto' }).changed, 0)
+  })
+})
+
+test('a snapshot taken with updateBaseline: false does not move the agent\'s diff baseline', () => {
+  withAx(`
+    <main>
+      <h1>Cart</h1>
+      <button>Checkout</button>
+    </main>
+  `, (api, doc) => {
+    const snapshot = api.axSnapshot as (options: { mode?: 'full' | 'diff' | 'auto'; updateBaseline?: boolean }) => { text: string; mode: string; changed: number | null }
+    // The agent reads the tree once (full), then the page changes.
+    assert.equal(snapshot({ mode: 'auto' }).mode, 'full')
+    const extra = doc.createElement('button')
+    extra.textContent = 'Apply coupon'
+    doc.querySelector('main')!.appendChild(extra)
+
+    // An evidence capture (observe with preserveAxBaseline) renders the current
+    // tree but must not become the baseline the agent diffs against.
+    const evidence = snapshot({ mode: 'full', updateBaseline: false })
+    assert.match(evidence.text, /Apply coupon/)
+    const diff = snapshot({ mode: 'auto' })
+    assert.equal(diff.mode, 'diff')
+    assert.equal((diff.changed ?? 0) > 0, true)
+    assert.match(diff.text, /\+.*Apply coupon/)
+
+    // The agent's own full read does move the baseline: the next diff is empty.
+    doc.querySelector('main')!.appendChild(doc.createElement('hr'))
+    snapshot({ mode: 'full' })
+    assert.match(snapshot({ mode: 'auto' }).text, /no accessibility-tree changes/)
+  })
+})

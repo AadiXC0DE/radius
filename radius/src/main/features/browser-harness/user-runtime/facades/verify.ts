@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron'
 
+import { isRegExpLike } from '../locators/descriptors.ts'
 import { descriptorTargetSummary } from '../action-trace.ts'
 
 /**
@@ -98,7 +99,15 @@ type LocatorLike = {
   innerText?: () => Promise<unknown>
   isVisible?: () => Promise<unknown>
   isEnabled?: () => Promise<unknown>
+  isEditable?: () => Promise<unknown>
   isChecked?: () => Promise<unknown>
+  isFocused?: () => Promise<unknown>
+  isInViewport?: (options?: { ratio?: number }) => Promise<unknown>
+  inputValue?: () => Promise<unknown>
+  selectedValues?: () => Promise<unknown>
+  innerHTML?: () => Promise<unknown>
+  computedStyle?: (name: string) => Promise<unknown>
+  ariaRole?: () => Promise<unknown>
   getAttribute?: (name: string) => Promise<unknown>
 }
 
@@ -175,85 +184,157 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+// `not.<matcher>` flips the verdict of the positive matcher on every poll, so
+// the negated form also auto-retries until it passes (Playwright semantics)
+// instead of waiting out the positive matcher's whole timeout.
+function negated(result: BrowserRunAssertionResult): BrowserRunAssertionResult {
+  return { ...result, ok: !result.ok, matcher: `not.${result.matcher}` }
+}
+
 async function polled(
   matcher: string,
   target: string,
   evaluate: () => Promise<BrowserRunAssertionResult>,
   timeoutMs: number,
   signal?: AbortSignal,
+  negate = false,
 ): Promise<BrowserRunAssertionResult> {
   const deadline = Date.now() + Math.max(0, timeoutMs)
   let last: BrowserRunAssertionResult
   for (;;) {
     if (signal?.aborted) {
-      return fail(matcher, target, undefined, undefined, 'browser_run cell ended before this assertion settled; polling aborted.')
+      return fail(negate ? `not.${matcher}` : matcher, target, undefined, undefined, 'browser_run cell ended before this assertion settled; polling aborted.')
     }
     try {
       last = await evaluate()
     } catch (error) {
       last = fail(matcher, target, undefined, undefined, error instanceof Error ? error.message : String(error))
     }
+    if (negate) last = negated(last)
     if (last.ok || Date.now() >= deadline || signal?.aborted) return last
     await sleep(EXPECT_POLL_INTERVAL_MS)
   }
 }
 
-function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: number, signal?: AbortSignal) {
+function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: number, signal?: AbortSignal, negate = false) {
   return {
     toBeVisible: () => polled('toBeVisible', target, async () => {
       const visible = Boolean(await locator.isVisible?.())
       return visible ? ok('toBeVisible', target, true) : fail('toBeVisible', target, false)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toBeHidden: () => polled('toBeHidden', target, async () => {
       const visible = Boolean(await locator.isVisible?.())
       return !visible ? ok('toBeHidden', target, false) : fail('toBeHidden', target, true)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toBeEnabled: () => polled('toBeEnabled', target, async () => {
       const enabled = Boolean(await locator.isEnabled?.())
       return enabled ? ok('toBeEnabled', target, true) : fail('toBeEnabled', target, false)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
+    toBeDisabled: () => polled('toBeDisabled', target, async () => {
+      const enabled = Boolean(await locator.isEnabled?.())
+      return !enabled ? ok('toBeDisabled', target, true) : fail('toBeDisabled', target, false)
+    }, timeoutMs, signal, negate),
+    toBeEditable: () => polled('toBeEditable', target, async () => {
+      const editable = Boolean(await locator.isEditable?.())
+      return editable ? ok('toBeEditable', target, true) : fail('toBeEditable', target, false)
+    }, timeoutMs, signal, negate),
+    toHaveValue: (expected: unknown) => polled('toHaveValue', target, async () => {
+      const value = await locator.inputValue?.()
+      const text = value == null ? '' : String(value)
+      return valueMatches(text, expected) ? ok('toHaveValue', target, text, expected) : fail('toHaveValue', target, text, expected)
+    }, timeoutMs, signal, negate),
+    toBeAttached: () => polled('toBeAttached', target, async () => {
+      const count = await readNumber(locator.count)
+      return count > 0 ? ok('toBeAttached', target, count) : fail('toBeAttached', target, count)
+    }, timeoutMs, signal, negate),
+    toBeEmpty: () => polled('toBeEmpty', target, async () => {
+      const text = (await readText(locator)).trim()
+      const value = await locator.inputValue?.()
+      const empty = text.length === 0 && (value == null || String(value).length === 0)
+      return empty ? ok('toBeEmpty', target, '') : fail('toBeEmpty', target, text || value)
+    }, timeoutMs, signal, negate),
+    toBeFocused: () => polled('toBeFocused', target, async () => {
+      const focused = Boolean(await locator.isFocused?.())
+      return focused ? ok('toBeFocused', target, true) : fail('toBeFocused', target, false)
+    }, timeoutMs, signal, negate),
+    toBeInViewport: (options: { ratio?: number } = {}) => polled('toBeInViewport', target, async () => {
+      const inView = Boolean(await locator.isInViewport?.(options))
+      return inView ? ok('toBeInViewport', target, true) : fail('toBeInViewport', target, false)
+    }, timeoutMs, signal, negate),
+    toContainClass: (expected: unknown) => polled('toContainClass', target, async () => {
+      const classes = String((await locator.getAttribute?.('class')) ?? '').split(/\s+/).filter(Boolean)
+      const wanted = String(expected).split(/\s+/).filter(Boolean)
+      const matched = wanted.every((token) => classes.includes(token))
+      return matched ? ok('toContainClass', target, classes.join(' '), expected) : fail('toContainClass', target, classes.join(' '), expected)
+    }, timeoutMs, signal, negate),
+    toHaveId: (expected: unknown) => polled('toHaveId', target, async () => {
+      const id = String((await locator.getAttribute?.('id')) ?? '')
+      return valueMatches(id, expected) ? ok('toHaveId', target, id, expected) : fail('toHaveId', target, id, expected)
+    }, timeoutMs, signal, negate),
+    toHaveCSS: (name: string, expected: unknown) => polled('toHaveCSS', `${target} css:${name}`, async () => {
+      const actual = String((await locator.computedStyle?.(String(name))) ?? '')
+      return valueMatches(actual, expected) ? ok('toHaveCSS', `${target} css:${name}`, actual, expected) : fail('toHaveCSS', `${target} css:${name}`, actual, expected)
+    }, timeoutMs, signal, negate),
+    toHaveRole: (expected: unknown) => polled('toHaveRole', target, async () => {
+      const role = String((await locator.ariaRole?.()) ?? '')
+      return valueMatches(role, expected) ? ok('toHaveRole', target, role, expected) : fail('toHaveRole', target, role, expected)
+    }, timeoutMs, signal, negate),
+    toHaveValues: (expected: unknown) => polled('toHaveValues', target, async () => {
+      const values = await locator.selectedValues?.()
+      const actual = Array.isArray(values) ? values.map(String) : []
+      const wanted = Array.isArray(expected) ? expected : [expected]
+      const matched = actual.length === wanted.length && wanted.every((item, index) => valueMatches(actual[index], item))
+      return matched ? ok('toHaveValues', target, actual, expected) : fail('toHaveValues', target, actual, expected)
+    }, timeoutMs, signal, negate),
+    toHaveClass: (expected: unknown) => polled('toHaveClass', target, async () => {
+      const className = String((await locator.getAttribute?.('class')) ?? '')
+      const matched = isRegExpLike(expected)
+        ? expected.test(className)
+        : className.split(/\s+/).includes(String(expected))
+      return matched ? ok('toHaveClass', target, className, expected) : fail('toHaveClass', target, className, expected)
+    }, timeoutMs, signal, negate),
     toBeChecked: () => polled('toBeChecked', target, async () => {
       const checked = Boolean(await locator.isChecked?.())
       return checked ? ok('toBeChecked', target, true) : fail('toBeChecked', target, false)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toHaveCount: (expected: number) => polled('toHaveCount', target, async () => {
       const count = await readNumber(locator.count)
       return count === Number(expected) ? ok('toHaveCount', target, count, expected) : fail('toHaveCount', target, count, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toHaveCountGreaterThan: (expected: number) => polled('toHaveCountGreaterThan', target, async () => {
       const count = await readNumber(locator.count)
       return count > Number(expected) ? ok('toHaveCountGreaterThan', target, count, expected) : fail('toHaveCountGreaterThan', target, count, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toHaveCountAtLeast: (expected: number) => polled('toHaveCountAtLeast', target, async () => {
       const count = await readNumber(locator.count)
       return count >= Number(expected) ? ok('toHaveCountAtLeast', target, count, expected) : fail('toHaveCountAtLeast', target, count, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toHaveText: (expected: unknown) => polled('toHaveText', target, async () => {
       const text = await readText(locator)
       return valueMatches(text, expected) ? ok('toHaveText', target, text, expected) : fail('toHaveText', target, text, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toContainText: (expected: unknown) => polled('toContainText', target, async () => {
       const text = await readText(locator)
       return valueContains(text, expected) ? ok('toContainText', target, text, expected) : fail('toContainText', target, text, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toHaveAttribute: (name: string, expected: unknown) => polled('toHaveAttribute', `${target}[${name}]`, async () => {
       const actual = await locator.getAttribute?.(String(name))
       const matched = expected === undefined ? actual != null : valueMatches(actual, expected)
       return matched ? ok('toHaveAttribute', `${target}[${name}]`, actual, expected) : fail('toHaveAttribute', `${target}[${name}]`, actual, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
   }
 }
 
-function createPageMatchers(wc: WebContents, target: string, timeoutMs: number, signal?: AbortSignal) {
+function createPageMatchers(wc: WebContents, target: string, timeoutMs: number, signal?: AbortSignal, negate = false) {
   return {
     toHaveURL: (expected: unknown) => polled('toHaveURL', target, async () => {
       const url = wc.getURL()
       return valueContains(url, expected) ? ok('toHaveURL', target, url, expected) : fail('toHaveURL', target, url, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
     toHaveTitle: (expected: unknown) => polled('toHaveTitle', target, async () => {
       const title = wc.getTitle()
       return valueContains(title, expected) ? ok('toHaveTitle', target, title, expected) : fail('toHaveTitle', target, title, expected)
-    }, timeoutMs, signal),
+    }, timeoutMs, signal, negate),
   }
 }
 
@@ -314,9 +395,16 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
       // just "locator" — the judge scores against these records and cannot weigh
       // an assertion it cannot read.
       const described = descriptorTargetSummary((target as Record<string, unknown>).__descriptor)
-      return createLocatorMatchers(target, label ?? described ?? 'locator', timeoutMs, signal)
+      const locatorTarget = label ?? described ?? 'locator'
+      return {
+        ...createLocatorMatchers(target, locatorTarget, timeoutMs, signal),
+        not: createLocatorMatchers(target, locatorTarget, timeoutMs, signal, true),
+      }
     }
-    return createPageMatchers(wc, label ?? 'page', timeoutMs, signal)
+    return {
+      ...createPageMatchers(wc, label ?? 'page', timeoutMs, signal),
+      not: createPageMatchers(wc, label ?? 'page', timeoutMs, signal, true),
+    }
   }
 
   const checkpoint = async (input: CheckpointInput = {}) => {

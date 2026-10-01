@@ -362,6 +362,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       stopBackgroundTask: 'agent.stopBackgroundTask',
       replyToPermission: 'agent.replyToPermission',
       replyToPlan: 'agent.replyToPlan',
+      resolveQuestion: 'agent.resolveQuestion',
       resolveApplicationIcon: 'agent.resolveApplicationIcon',
     },
     subscriptions: {

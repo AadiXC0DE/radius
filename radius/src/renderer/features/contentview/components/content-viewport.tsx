@@ -17,6 +17,7 @@ import {
   shouldLogShortcutAcceleratorDebug,
 } from '@renderer/lib/shortcuts/shortcut-debug'
 import { resolveRadiusWebUiBranding } from '@renderer/shared/browser-branding'
+import { isSyntheticInputActiveFor } from '@renderer/features/contentview/lib/synthetic-input-gate'
 import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
@@ -108,8 +109,20 @@ function shouldLogContentViewportDebug(): boolean {
   }
 }
 
+// Only measure when the verbose log is actually on. These rects are built
+// eagerly as log-call arguments, so without this guard every bind/unbind/focus
+// event on a tab switch paid a forced style+layout of the shell (~5 ms per
+// switch in a CPU profile) to describe an element to a log that was disabled.
+let contentViewportDebugEnabledCache: boolean | null = null
+function contentViewportDebugEnabled(): boolean {
+  if (contentViewportDebugEnabledCache === null) {
+    contentViewportDebugEnabledCache = shouldLogContentViewportDebug()
+  }
+  return contentViewportDebugEnabledCache
+}
+
 function rectForDebug(element: Element | null | undefined) {
-  if (!element) return null
+  if (!element || !contentViewportDebugEnabled()) return null
   const rect = element.getBoundingClientRect()
   return {
     x: Math.round(rect.left),
@@ -304,6 +317,25 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       if (!element) return
       element.setFirstMouseBehavior?.('focus-and-forward')
     }, [element])
+
+    // Report the pane's on-screen size to main whenever it changes without a
+    // window resize (docked chat opened/closed, split divider dragged). The
+    // browser harness re-plans its desktop-viewport letterbox from it; a page
+    // under that override cannot observe its own pane (every metric it can read
+    // is the emulated one). Cheap: one ResizeObserver per bound view, and main
+    // ignores ids no agent page is listening for.
+    useEffect(() => {
+      if (!element) return
+      const api = window.browserShell?.browserHarnessPane
+      if (!api || typeof ResizeObserver === 'undefined') return
+      const webContentsId = webContents.id
+      const observer = new ResizeObserver(() => {
+        const rect = element.getBoundingClientRect()
+        api.notifyResized({ webContentsId, width: Math.round(rect.width), height: Math.round(rect.height) })
+      })
+      observer.observe(element)
+      return () => observer.disconnect()
+    }, [element, webContents.id])
 
     useImperativeHandle(forwardedRef, () => ({
       get element() {
@@ -963,6 +995,17 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           | WebsiteKeybindingEventDetail
           | undefined
         if (!payload?.accelerator) return
+        // The page cannot distinguish a CDP-injected key (browser harness) from
+        // a user keystroke; main announces harness input per target tab, and a
+        // forwarded shortcut inside that hold is the agent's, not the user's.
+        if (isSyntheticInputActiveFor(webContents.id)) {
+          logShortcutDebug('contentview.keybinding-event.synthetic-suppressed', {
+            webContentsId: webContents.id,
+            accelerator: payload.accelerator,
+            defaultPrevented: Boolean(payload.defaultPrevented),
+          })
+          return
+        }
         if (shouldLogShortcutAcceleratorDebug(payload.accelerator)) {
           logShortcutDebug('contentview.keybinding-event', {
             webContentsId: webContents.id,

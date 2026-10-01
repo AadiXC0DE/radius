@@ -192,7 +192,7 @@ function buildSwitcherTabs(
     const tabsById = new Map(tabs.map((entry) => [entry.tabId, entry]))
     return {
       tabId: tab.tabId,
-      webContentsId: tab.webContentsId,
+      webContentsId: tab.tabId,
       slotId: slot.slotId,
       tabIds: tabs.map((entry) => entry.tabId),
       title: slot.split ? buildSlotTitle(slot.root, tabsById) : getTabTitle(tab),

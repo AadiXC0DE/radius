@@ -1,13 +1,37 @@
 import { browserShellRadiusTurnStore } from './browser-shell-radius-turn-store'
+import { setUnthrottledInterval } from '../lib/unthrottled-interval'
 import {
   CHAT_TURN_HYDRATE_MAX_EVENT_COUNT,
   CHAT_TURN_HYDRATE_MAX_PAYLOAD_BYTES,
   CHAT_TURN_HYDRATE_MAX_RECENT_TURNS,
 } from '@shared/chat/contracts'
+import {
+  attachBrowserShellChatTurnControl,
+  observeBrowserShellChatTurn,
+} from '../transport/browser-shell-chat-turn-subscription'
 
 export interface BrowserShellChatTurnSessionRef {
   scopeId: string
   sessionId: string
+  conversationId: string
+}
+
+export function attachVisibleBrowserShellActiveTurnControl({
+  scopeId,
+  sessionId,
+  conversationId,
+  surfaceId,
+}: BrowserShellChatTurnSessionRef & { surfaceId: string }): (() => void) | null {
+  const snapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+  const activeTurnId = snapshot.activeTurnId
+  if (!snapshot.isStreaming || !activeTurnId) return null
+  const attachment = attachBrowserShellChatTurnControl(
+    activeTurnId,
+    conversationId,
+    surfaceId,
+    'visible-surface',
+  )
+  return () => attachment.release()
 }
 
 export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
@@ -21,12 +45,14 @@ export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSe
 export function subscribeHydratedBrowserShellActiveTurn({
   scopeId,
   sessionId,
+  conversationId,
 }: BrowserShellChatTurnSessionRef): (() => void) | null {
   const snapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
   const activeTurnId = snapshot.activeTurnId
   if (!snapshot.activeTurnHydrated || !snapshot.isStreaming || !activeTurnId) return null
 
   let disposed = false
+  const observer = observeBrowserShellChatTurn(activeTurnId, conversationId, 'hydrated-surface')
   const latestSeq = () => {
     const current = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
     return current.state.events.reduce((max, event) => (
@@ -75,7 +101,7 @@ export function subscribeHydratedBrowserShellActiveTurn({
     applyEvents(payload.events)
   })
   const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
-  const poll = window.setInterval(() => {
+  const stopPoll = setUnthrottledInterval(() => {
     void resume()
   }, 2_000)
   void resume()
@@ -84,7 +110,8 @@ export function subscribeHydratedBrowserShellActiveTurn({
     disposed = true
     offEvents()
     offEnd()
-    window.clearInterval(poll)
+    stopPoll()
+    observer.release()
   }
 }
 

@@ -1199,8 +1199,6 @@ interface TabsContextProps {
   ) => Promise<void>
   commitTabTearOut: (previewSessionId: string, tabId: number) => Promise<void>
   commitTabGroupTearOut: (previewSessionId: string, groupId: string) => Promise<void>
-  primeTabTearOutPreview: (options?: { debugRunId?: string }) => Promise<void>
-  discardTabTearOutPrime: () => Promise<void>
   loadAddress: (value: string, options?: { tabId?: number | null }) => Promise<string | null>
   reload: (options?: { bypassCache?: boolean; tabId?: number | null }) => void
   goBack: (options?: { tabId?: number | null }) => void
@@ -1254,7 +1252,6 @@ type TabsBarContextProps = Pick<
   | 'beginTabTearOutPreview'
   | 'cancelTabTearOutPreview'
   | 'commitTabTearOut'
-  | 'discardTabTearOutPrime'
   | 'reorderTab'
   | 'reorderTabBlock'
   | 'reorderTabEntryBlock'
@@ -1295,7 +1292,6 @@ type TabsBarContextProps = Pick<
   | 'deleteTabGroup'
   | 'setEditingTabGroupId'
   | 'updateTabTearOutPreview'
-  | 'primeTabTearOutPreview'
   | 'popoverPreviewTabId'
   | 'setPopoverPreviewTabId'
   | 'tabSwitcherHighlightedTabId'
@@ -1740,7 +1736,9 @@ export function TabsContextProvider({
   React.useEffect(() => {
     const liveTabIds = new Set<number>()
     const persistentGroupIdByTabId = new Map<number, string>()
+    const projectedGroupTabIds = new Set<number>()
     for (const group of runtime.tabGroups) {
+      for (const tabId of group.tabIds) projectedGroupTabIds.add(tabId)
       if (group.pinned !== true) continue
       for (const tabId of group.tabIds) {
         persistentGroupIdByTabId.set(tabId, group.id)
@@ -1784,6 +1782,7 @@ export function TabsContextProvider({
         resolution.effectiveExtras,
         tab.pinned,
         persistentGroupIdByTabId.get(tab.tabId),
+        tab.groupId > 0 && !projectedGroupTabIds.has(tab.tabId),
       )
       if (JSON.stringify(nextMetadata) !== JSON.stringify(currentMetadata ?? {})) {
         const metadataCommit = typeof handle.setMetadataAsync === 'function'
@@ -2514,6 +2513,7 @@ export function TabsContextProvider({
     activeTabExtras,
     activeTabGroup?.id ?? null,
     agentAuthStatuses,
+    runtimeGetWebContentsById,
   )
 
   useTabSwitcher({
@@ -2927,8 +2927,6 @@ export function TabsContextProvider({
     cancelTabTearOutPreview: runtime.cancelTabTearOutPreview,
     commitTabTearOut: runtime.commitTabTearOut,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,
-    primeTabTearOutPreview: runtime.primeTabTearOutPreview,
-    discardTabTearOutPrime: runtime.discardTabTearOutPrime,
     loadAddress: runtime.loadAddress,
     reload: runtime.reload,
     goBack: runtime.goBack,
@@ -2995,7 +2993,6 @@ export function TabsContextProvider({
     runtime.copyCurrentUrl,
     runtime.createGroupWithTab,
     runtime.deleteTabGroup,
-    runtime.discardTabTearOutPrime,
     runtime.duplicateTab,
     runtime.editingTabGroupId,
     runtime.focusSplitCell,
@@ -3012,7 +3009,6 @@ export function TabsContextProvider({
     runtime.moveSplitTab,
     runtime.openAdvancedSettings,
     runtime.openPrintPreview,
-    runtime.primeTabTearOutPreview,
     runtime.reload,
     renameTabGroup,
     runtime.reorderTab,
@@ -3212,7 +3208,6 @@ export function TabsContextProvider({
     beginTabTearOutPreview: runtime.beginTabTearOutPreview,
     cancelTabTearOutPreview: runtime.cancelTabTearOutPreview,
     commitTabTearOut: runtime.commitTabTearOut,
-    discardTabTearOutPrime: runtime.discardTabTearOutPrime,
     reorderTab: runtime.reorderTab,
     reorderTabBlock: runtime.reorderTabBlock,
     reorderTabEntryBlock: runtime.reorderTabEntryBlock,
@@ -3254,7 +3249,6 @@ export function TabsContextProvider({
     deleteTabGroup: runtime.deleteTabGroup,
     setEditingTabGroupId: runtime.setEditingTabGroupId,
     updateTabTearOutPreview: runtime.updateTabTearOutPreview,
-    primeTabTearOutPreview: runtime.primeTabTearOutPreview,
     setPopoverPreviewTabId,
   }
   const tabsBarActions = useMemo<TabsBarContextActionProps>(() => {
@@ -3278,7 +3272,6 @@ export function TabsContextProvider({
       beginTabTearOutPreview: (...args) => currentActions().beginTabTearOutPreview(...args),
       cancelTabTearOutPreview: (...args) => currentActions().cancelTabTearOutPreview(...args),
       commitTabTearOut: (...args) => currentActions().commitTabTearOut(...args),
-      discardTabTearOutPrime: (...args) => currentActions().discardTabTearOutPrime(...args),
       reorderTab: (...args) => currentActions().reorderTab(...args),
       reorderTabBlock: (...args) => currentActions().reorderTabBlock(...args),
       reorderTabEntryBlock: (...args) => currentActions().reorderTabEntryBlock(...args),
@@ -3319,7 +3312,6 @@ export function TabsContextProvider({
       deleteTabGroup: (...args) => currentActions().deleteTabGroup(...args),
       setEditingTabGroupId: (...args) => currentActions().setEditingTabGroupId(...args),
       updateTabTearOutPreview: (...args) => currentActions().updateTabTearOutPreview(...args),
-      primeTabTearOutPreview: (...args) => currentActions().primeTabTearOutPreview(...args),
       setPopoverPreviewTabId: (...args) => currentActions().setPopoverPreviewTabId(...args),
     }
   }, [])

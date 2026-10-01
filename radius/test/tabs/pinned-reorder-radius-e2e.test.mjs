@@ -668,7 +668,19 @@ async function runRapidGroupReorderAndExit(hostClient, {
       .find((state) => state.id === ${sourceId})?.groupId === -1`,
     'grouped tab native exit',
   )
-  await sleep(100)
+  // The native commit lands before the ghost finishes its 180ms landing
+  // animation (finishCommittedSidebarGhostLanding unmounts it only after
+  // animation.finished). Poll for settle like the reorder loop does instead
+  // of racing a fixed sleep against the frame cadence.
+  await waitFor(
+    hostClient,
+    `document.querySelectorAll('.tabs-sidebar__drag-ghost').length === 0 &&
+      document.querySelectorAll(
+        '[data-sidebar-runtime-projection-transform="true"], '
+          + '[data-sidebar-pinned-runtime-transform]'
+      ).length === 0`,
+    'grouped tab exit ghost landing',
+  )
 
   const settled = await hostClient.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll(

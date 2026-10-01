@@ -49,8 +49,8 @@ export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOptio
     label: 'GPT-6 Astra',
     description: 'Use GPT-6 Astra through the Codex app-server.',
     thinking: true,
-    supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-    supportsPrioritySpeed: false,
+    supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    supportsPrioritySpeed: true,
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {

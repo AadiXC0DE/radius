@@ -73,7 +73,8 @@ export const CodexReadTool: React.FC<{ item: ToolItem; payload: any }> = ({ item
 
   const command = result?.command ?? args?.command ?? ''
 
-  const rawOutput = streamingOutput || result?.stdout || ''
+  // Completion can restore an early prefix omitted from output deltas.
+  const rawOutput = active ? streamingOutput : (result?.stdout ?? streamingOutput)
   const output = filterSandboxNoise(rawOutput)
   const filePath = extractFileFromCommand(command)
   const isMemoryRead = isMemoryFilePath(filePath) || isMemoryFilePath(command)

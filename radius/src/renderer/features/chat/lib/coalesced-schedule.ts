@@ -47,6 +47,31 @@ export function scheduleCoalesced(callback: () => void): CoalescedSchedule {
     callback()
   }
 
+  // A hidden document has nothing to coalesce against: no frames are produced,
+  // and Chromium aligns its timers to one-second wake-ups, so the 16 ms
+  // fallback below can hold a batch for up to a second. A MessageChannel
+  // message is a plain macrotask that hidden pages do not throttle, so flush on
+  // the next turn of the event loop instead.
+  if (
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'hidden' &&
+    typeof MessageChannel === 'function'
+  ) {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      run()
+    }
+    channel.port2.postMessage(null)
+    return {
+      cancel() {
+        if (done) return
+        done = true
+        channel.port1.close()
+      },
+    }
+  }
+
   // setTimeout always fires, even when the document is not painting. This is
   // the correctness guarantee.
   timerId = setTimeout(run, FALLBACK_DELAY_MS)

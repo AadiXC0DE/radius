@@ -27,6 +27,13 @@ export type BrowserHarnessTabIdentity = {
  */
 export type BrowserHarnessControl = BrowserHelperControl
 
+export type BrowserHarnessAxSnapshot = {
+  text: string
+  truncated: boolean
+  nodeCount: number
+  refCount: number
+}
+
 export type BrowserHarnessObservation = {
   observedAt: string
   tab: BrowserHarnessTabIdentity
@@ -46,6 +53,12 @@ export type BrowserHarnessObservation = {
     dataBytes?: number
     deviceScaleFactor?: number
   }
+  /**
+   * Model-facing accessibility tree (Playwright aria-snapshot style) with
+   * `[ref=eN]` handles. This is what the model reads; the flat control list,
+   * text blob, and visibleDom below stay available to workbench code and logs.
+   */
+  ax: BrowserHarnessAxSnapshot | null
   activeElement: Record<string, unknown> | null
   focusedElement: Record<string, unknown> | null
   headings: Array<Record<string, unknown>>
@@ -98,8 +111,18 @@ export type BrowserHarnessActionDelta = {
 
 type BrowserHarnessObservationOptions = {
   maxTextChars?: number
+  /**
+   * Render the accessibility tree without making it the baseline of the
+   * agent's next `tab.ax.get()` diff. Set by observers that are not the agent
+   * (the eval runner's evidence captures).
+   */
+  preserveAxBaseline?: boolean
+  /** Character budget for the accessibility tree (default 16k ≈ 4k tokens). */
+  axMaxChars?: number
   screenshot?: BrowserHarnessObservation['screenshot']
 }
+
+const DEFAULT_AX_LIMIT = 16_000
 
 const DEFAULT_TEXT_LIMIT = 4_000
 
@@ -170,13 +193,12 @@ function contextTabMatchesWebContents(
   if (nativeBrowserTabId !== null && contextBrowserTabId !== null) {
     return nativeBrowserTabId === contextBrowserTabId
   }
-  // Renderer contentview handle ids and main-process WebContents ids are
-  // separate sequential namespaces (the same tab was renderer 8 / main 7 in a
-  // real session), so a bare numeric match here is a coincidence unless the
-  // context tab is on the same origin as the page.
-  const rendererWebContentsId = parseWebContentsId(tab.rendererWebContentsId)
-  if (rendererWebContentsId !== null) {
-    return rendererWebContentsId === wc.id && tabOriginMatches(tab.url, url)
+  // One id per tab on the fork: a context tab's browserTabId is the same
+  // number as the live WebContents id. Origin still has to agree so a stale
+  // context can never claim an unrelated page.
+  const browserTabId = parseWebContentsId(tab.browserTabId)
+  if (browserTabId !== null) {
+    return browserTabId === wc.id && tabOriginMatches(tab.url, url)
   }
   const legacyRendererId = parseWebContentsId(tab.tabId)
   if (legacyRendererId !== null) return legacyRendererId === wc.id && tabOriginMatches(tab.url, url)
@@ -262,7 +284,10 @@ export async function buildBrowserHarnessObservation(
 ): Promise<BrowserHarnessObservation> {
   const tab = normalizeBrowserHarnessTab(context, wc)
   const maxTextChars = Math.max(0, Math.min(options.maxTextChars ?? DEFAULT_TEXT_LIMIT, 20_000))
-  const pageState = await getBrowserPageSession(wc).observe(maxTextChars)
+  const axMaxChars = Math.max(500, Math.min(options.axMaxChars ?? DEFAULT_AX_LIMIT, 60_000))
+  const pageState = await getBrowserPageSession(wc).observe(maxTextChars, axMaxChars, {
+    preserveAxBaseline: options.preserveAxBaseline === true,
+  })
     .catch(async (error) => {
       return {
         error: error instanceof Error ? error.message : String(error),
@@ -294,6 +319,15 @@ export async function buildBrowserHarnessObservation(
   const text = typeof pageState.text === 'string' ? pageState.text : ''
   const activeElement = pageState.activeElement && typeof pageState.activeElement === 'object'
     ? pageState.activeElement as Record<string, unknown>
+    : null
+  const axRecord = pageState.ax && typeof pageState.ax === 'object' ? pageState.ax as Record<string, unknown> : null
+  const ax: BrowserHarnessAxSnapshot | null = axRecord && typeof axRecord.text === 'string'
+    ? {
+        text: axRecord.text,
+        truncated: axRecord.truncated === true,
+        nodeCount: Number(axRecord.nodeCount) || 0,
+        refCount: Number(axRecord.refCount) || 0,
+      }
     : null
   const dom = {
     url: typeof pageState.url === 'string' ? pageState.url : tab.url,
@@ -333,6 +367,7 @@ export async function buildBrowserHarnessObservation(
     title: typeof pageState.title === 'string' ? pageState.title : tab.title,
     viewport,
     ...(options.screenshot ? { screenshot: options.screenshot } : {}),
+    ax,
     activeElement,
     focusedElement: activeElement,
     headings,

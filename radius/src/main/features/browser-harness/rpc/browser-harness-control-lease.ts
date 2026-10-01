@@ -2,16 +2,21 @@ import { randomUUID } from 'node:crypto'
 
 import type { RadiusAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
 
-const CONTROL_LEASE_GRACE_MS = 20_000
+export const BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS = 20_000
+
+export type BrowserHarnessControlLeaseState = 'active' | 'stale'
 
 type BrowserHarnessControlLeaseRecord = {
   requestId: string
   turnId: string
   token: string
   lastRefreshAt: number
-  releasedAt?: number
+  state: BrowserHarnessControlLeaseState
 }
 
+// A stale lease remains addressable while its turn is active so an authorized
+// chat subscription can reactivate it. Turn disposal synchronously releases
+// and deletes the record, keeping the map bounded by live turns/sessions.
 const leasesByKey = new Map<string, BrowserHarnessControlLeaseRecord>()
 
 function leaseKey(lease: Pick<RadiusAgentHostBrowserHarnessControlLease, 'requestId' | 'turnId'>): string {
@@ -19,15 +24,7 @@ function leaseKey(lease: Pick<RadiusAgentHostBrowserHarnessControlLease, 'reques
 }
 
 function isLeaseRecordExpired(record: BrowserHarnessControlLeaseRecord, now: number): boolean {
-  return now - record.lastRefreshAt > CONTROL_LEASE_GRACE_MS
-}
-
-function sweepInactiveLeases(now: number): void {
-  for (const [key, record] of leasesByKey) {
-    if (record.releasedAt !== undefined || isLeaseRecordExpired(record, now)) {
-      leasesByKey.delete(key)
-    }
-  }
+  return now - record.lastRefreshAt > BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS
 }
 
 function getLeaseRecord(
@@ -45,7 +42,6 @@ export function createBrowserHarnessControlLease(input: {
   now?: number
 }): RadiusAgentHostBrowserHarnessControlLease {
   const now = input.now ?? Date.now()
-  sweepInactiveLeases(now)
   const lease: RadiusAgentHostBrowserHarnessControlLease = {
     requestId: input.requestId,
     turnId: input.turnId,
@@ -54,6 +50,7 @@ export function createBrowserHarnessControlLease(input: {
   leasesByKey.set(leaseKey(lease), {
     ...lease,
     lastRefreshAt: now,
+    state: 'active',
   })
   return lease
 }
@@ -63,22 +60,43 @@ export function refreshBrowserHarnessControlLease(
   now = Date.now(),
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record || record.releasedAt !== undefined) return false
-  if (isLeaseRecordExpired(record, now)) {
-    leasesByKey.delete(leaseKey(record))
-    return false
-  }
+  if (!record || record.state !== 'active' || isLeaseRecordExpired(record, now)) return false
   record.lastRefreshAt = now
+  return true
+}
+
+/**
+ * Reactivate a stale lease after Radius has authenticated a new chat
+ * subscription for the lease's still-running turn. Browser tool RPC calls must
+ * never call this directly: stale leases remain fail-closed until the chat
+ * surface reconnects through the trusted main-process subscription path.
+ */
+export function reactivateBrowserHarnessControlLease(
+  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
+  now = Date.now(),
+): boolean {
+  const record = getLeaseRecord(lease)
+  if (!record) return false
+  record.state = 'active'
+  record.lastRefreshAt = now
+  return true
+}
+
+export function deactivateBrowserHarnessControlLease(
+  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
+): boolean {
+  const record = getLeaseRecord(lease)
+  if (!record) return false
+  record.state = 'stale'
   return true
 }
 
 export function releaseBrowserHarnessControlLease(
   lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
-  now = Date.now(),
+  _now = Date.now(),
 ): void {
   const record = getLeaseRecord(lease)
   if (!record) return
-  record.releasedAt = now
   leasesByKey.delete(leaseKey(record))
 }
 
@@ -87,19 +105,15 @@ export function isBrowserHarnessControlLeaseActive(
   now = Date.now(),
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record || record.releasedAt !== undefined) return false
-  if (isLeaseRecordExpired(record, now)) {
-    leasesByKey.delete(leaseKey(record))
-    return false
-  }
-  return true
+  return Boolean(record && record.state === 'active' && !isLeaseRecordExpired(record, now))
 }
 
 export function assertBrowserHarnessControlLeaseActive(
   lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
   method: string,
+  now = Date.now(),
 ): void {
-  if (isBrowserHarnessControlLeaseActive(lease)) return
+  if (isBrowserHarnessControlLeaseActive(lease, now)) return
   throw new Error(
     `${method} requires an active visible chat connection. Reopen the chat so Radius can resume the turn before continuing browser actions.`,
   )

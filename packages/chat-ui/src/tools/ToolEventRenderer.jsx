@@ -37,6 +37,7 @@ import { WriteTool } from './Write';
 import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanTool, isQuestionTool, isSkillTool, isSubagentTool, isTaskTool, } from './helpers';
 import { PermissionApprovalCard } from './PermissionApproval';
 import { QuestionPromptCard } from './QuestionPrompt';
+import { QuestionHistory } from './QuestionHistory';
 import { useToolHostContext } from './ToolHostContext';
 export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     const toolType = detectToolTypeForItem(item);
@@ -58,6 +59,8 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     // stamps bash/terminal metadata on AskUserQuestion items, which would
     // otherwise route them to the command view below.
     if (isQuestionTool(item)) {
+        if (item.questionResponse)
+            return <QuestionHistory item={item}/>;
         const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming';
         return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle} brand={resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)}/>);
     }

@@ -13,6 +13,14 @@ import {
   type BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
 import {
+  BROWSER_HARNESS_PANE_RESIZED_CHANNEL,
+  type BrowserHarnessPaneResizedEvent,
+} from '@shared/browser-harness/pane-contracts'
+import {
+  BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT,
+  type BrowserHarnessSyntheticInputEvent,
+} from '@shared/browser-harness/synthetic-input-contracts'
+import {
   AGENT_HARNESS_CREATE_SESSION_CHANNEL,
   AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
   BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL,
@@ -50,6 +58,25 @@ export const browserHarnessCursorApi = {
   },
   hideNative: (request: BrowserHarnessCursorNativeHideRequest) => {
     return ipcRenderer.invoke(BROWSER_HARNESS_CURSOR_NATIVE_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+}
+
+export const browserHarnessPaneApi = {
+  /** The shell reports a bound ContentView's on-screen size (see pane-contracts). */
+  notifyResized: (event: BrowserHarnessPaneResizedEvent) => {
+    ipcRenderer.send(BROWSER_HARNESS_PANE_RESIZED_CHANNEL, event)
+  },
+}
+
+export const browserHarnessSyntheticInputApi = {
+  onEvent: (callback: (event: BrowserHarnessSyntheticInputEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserHarnessSyntheticInputEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT, handler)
+    }
   },
 }
 

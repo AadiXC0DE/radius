@@ -4,9 +4,93 @@ import type { ToolResult } from './types.ts'
 // outputs before they are converted into a model-visible string. The canonical observation
 // data still travels through `details` so callers that need the full structure get it; the
 // `text` rendering and any nested image fields show only metadata.
+export const AX_TREE_PLACEHOLDER = '[accessibility tree rendered below]'
+
+/**
+ * A page observation the in-page helper produced with an accessibility tree.
+ * Only these get projected; older/other shapes render as before.
+ */
+export function isModelObservation(value: unknown): value is Record<string, unknown> & { ax: { text: string } } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const ax = record.ax
+  return typeof record.observedAt === 'string'
+    && Array.isArray(record.controls)
+    && Boolean(ax) && typeof ax === 'object' && typeof (ax as Record<string, unknown>).text === 'string'
+}
+
+function summarizeSurface(entry: unknown): unknown {
+  if (!entry || typeof entry !== 'object') return entry
+  const record = entry as Record<string, unknown>
+  return {
+    ...(typeof record.ref === 'string' && record.ref ? { ref: record.ref } : {}),
+    ...(typeof record.role === 'string' && record.role ? { role: record.role } : {}),
+    ...(typeof record.name === 'string' && record.name ? { name: String(record.name).slice(0, 120) } : {}),
+    ...(typeof record.text === 'string' && record.text ? { text: String(record.text).slice(0, 160) } : {}),
+  }
+}
+
+// The model reads the accessibility tree, not the flat control list. A full
+// observation on a dense page is 50-60k chars of which more than half restates
+// the same controls and text inside `visibleDom`; the tree carries the same
+// information (roles, names, states, hierarchy, reading-order text) in roughly a
+// quarter of the space and gives every interactive element a short `[ref=eN]`
+// handle. Everything dropped here stays in `details` for logs and UI, and is
+// still reachable on demand (tab.ax.get, tab.visibleDom, tab.radiuswright.controls).
+function projectObservationForModel(record: Record<string, unknown> & { ax: { text: string } }): Record<string, unknown> {
+  const ax = record.ax as Record<string, unknown>
+  const active = record.activeElement && typeof record.activeElement === 'object'
+    ? record.activeElement as Record<string, unknown>
+    : null
+  const focus = active && active.tag !== 'body' ? summarizeSurface(active) : null
+  const dialogs = Array.isArray(record.dialogs) ? record.dialogs.map(summarizeSurface) : []
+  const popovers = Array.isArray(record.popovers) ? record.popovers.length : 0
+  const toasts = Array.isArray(record.toasts) ? record.toasts.slice(0, 3).map(summarizeSurface) : []
+  const output: Record<string, unknown> = {
+    observedAt: record.observedAt,
+    ...(record.tab ? { tab: redactedBrowserHarnessValue(record.tab) } : {}),
+    url: record.url,
+    title: record.title,
+    ...(record.viewport ? { viewport: record.viewport } : {}),
+    ...(record.screenshot ? { screenshot: redactedBrowserHarnessValue(record.screenshot) } : {}),
+    ...(focus && Object.keys(focus as object).length ? { focus } : {}),
+    ...(dialogs.length ? { dialogs } : {}),
+    ...(popovers ? { popovers } : {}),
+    ...(toasts.length ? { toasts } : {}),
+    ax: AX_TREE_PLACEHOLDER,
+    ...(ax.mode === 'diff' ? { axMode: 'diff since previous snapshot' } : {}),
+    ...(ax.truncated === true
+      ? { axTruncated: 'tree cut at the character budget; call tab.ax.get({ maxChars }) or tab.ax.get({ root: "eN" }) for more' }
+      : {}),
+    omitted: 'controls, text, headings and visibleDom are not in model context; act on [ref=eN] with tab.ax.click/fill/press, use tab.visibleDom() or browser_observe({ visibleDom: true }) for node ids and rects, tab.radiuswright.controls() for the control list',
+  }
+  return output
+}
+
+/** Collect every accessibility tree inside a tool result, in traversal order. */
+export function collectAxTrees(value: unknown, out: string[] = [], depth = 0): string[] {
+  if (!value || typeof value !== 'object' || depth > 12) return out
+  if (isModelObservation(value)) {
+    out.push(value.ax.text)
+    return out
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) collectAxTrees(entry, out, depth + 1)
+    return out
+  }
+  const record = value as Record<string, unknown>
+  for (const [key, entry] of Object.entries(record)) {
+    // Per-action evidence and checkpoints are omitted from the model view entirely.
+    if (key === 'actionTrace' || key === 'verificationLedger') continue
+    collectAxTrees(entry, out, depth + 1)
+  }
+  return out
+}
+
 export function redactedBrowserHarnessValue(value: unknown): unknown {
   if (!value || typeof value !== 'object') return value
   if (Array.isArray(value)) return value.map(redactedBrowserHarnessValue)
+  if (isModelObservation(value)) return projectObservationForModel(value)
   const record = value as Record<string, unknown>
   const output: Record<string, unknown> = {}
   const mimeType =
@@ -23,10 +107,10 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
   // and the agent prompt only ever references `visibleDom` and the top-level
   // bundle — never `dom`. So when both are present, drop `dom` from the
   // model-visible rendering; `details` keeps the full structure for logging.
-  const dropRedundantDom = 'dom' in record && 'visibleDom' in record
+  const dropRedundantDom = 'dom' in record && ('visibleDom' in record || isModelObservation(record.observation))
   for (const [key, current] of Object.entries(record)) {
     if (key === 'dom' && dropRedundantDom) {
-      output.dom = '[dom omitted from model context — superset available in visibleDom; full data in artifact log]'
+      output.dom = '[dom omitted from model context — the accessibility tree in observation.ax (or visibleDom) covers it; full data in artifact log]'
       continue
     }
     if (key === 'base64' && typeof current === 'string') {
@@ -126,7 +210,15 @@ function modelVisibleVerificationEntry(entry: unknown): unknown {
 export function toolText(value: unknown): string {
   if (typeof value === 'string') return value
   try {
-    return JSON.stringify(redactedBrowserHarnessValue(value), null, 2)
+    const json = JSON.stringify(redactedBrowserHarnessValue(value), null, 2)
+    const trees = collectAxTrees(value)
+    if (!trees.length) return json
+    // The tree is rendered as plain indented text after the JSON so the model
+    // reads real newlines and indentation instead of an escaped string.
+    const blocks = trees.map((tree, index) => (
+      `${trees.length > 1 ? `Accessibility tree ${index + 1} of ${trees.length}` : 'Accessibility tree'} (act on refs with tab.ax.click("eN") etc.):\n${tree}`
+    ))
+    return `${json}\n\n${blocks.join('\n\n')}`
   } catch {
     return String(value)
   }

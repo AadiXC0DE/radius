@@ -58,6 +58,8 @@ export type CdpTransportHooks = {
  */
 export class CdpTransport {
   private domainsEnabled = false
+  // Sessions ('' = top-level) on which the Network domain has been enabled.
+  private readonly networkDomainSessions = new Set<string>()
   private listenersInstalled = false
   // Tracks attached out-of-process iframe sessions (targetId -> sessionId).
   // The map is populated on Target.attachedToTarget and cleared on
@@ -70,12 +72,20 @@ export class CdpTransport {
   // locator engine can route resolution + coordinate translation into the
   // out-of-process iframe. Populated from each attached session's frame tree.
   private readonly frameSessions = new Map<string, string>()
+  // In-flight `initializeAttachedTarget` runs. An OOPIF's frame→session
+  // mapping lands asynchronously after Target.attachedToTarget; a locator
+  // action issued right after attach (first cell after claim) must be able to
+  // wait for it instead of silently taking the in-page path.
+  private readonly pendingAttachInits = new Set<Promise<void>>()
   private readonly lifecycleEvents = new Set<LifecycleState>()
   private readonly lifecycleWaiters = new Set<LifecycleWaiter>()
   private readonly debugger: ElectronDebuggerLike
   private readonly wc: WebContents
   private readonly hooks: CdpTransportHooks
   private mainFrameId: string | null = null
+  // The main frame id survives navigations; `mainFrameId` is cleared while a
+  // fresh lookup is pending, so lifecycle filtering uses this remembered value.
+  private rememberedMainFrameId: string | null = null
 
   private readonly onDebuggerMessage = (
     _event: unknown,
@@ -147,6 +157,7 @@ export class CdpTransport {
     const frameId = typeof frame.id === 'string' ? frame.id : null
     if (!frameId) throw new Error('BrowserPageSession could not resolve the main frame id.')
     this.mainFrameId = frameId
+    this.rememberedMainFrameId = frameId
     return frameId
   }
 
@@ -162,6 +173,40 @@ export class CdpTransport {
   /** All currently-attached OOPIF content frame ids. */
   attachedFrameIds(): string[] {
     return Array.from(this.frameSessions.keys())
+  }
+
+  /** True when `frameId` is part of the given session's own (same-process) frame tree. */
+  async frameBelongsToSession(frameId: string, sessionId?: string): Promise<boolean> {
+    const result = await this.sendBestEffort('Page.getFrameTree', {}, sessionId)
+    const found = { value: false }
+    const visit = (node: Record<string, unknown>): void => {
+      const frame = valueRecord(node.frame)
+      if (frame.id === frameId) found.value = true
+      const children = Array.isArray(node.childFrames) ? node.childFrames : []
+      for (const child of children) visit(valueRecord(child))
+    }
+    visit(valueRecord(result.frameTree))
+    return found.value
+  }
+
+  /**
+   * Waits (bounded) for the session owning an out-of-process frame. Resolves as
+   * soon as the mapping exists, after each in-flight attach initialization
+   * settles, or at the deadline with whatever is known by then.
+   */
+  async waitForFrameSession(frameId: string, timeoutMs: number): Promise<string | undefined> {
+    const deadline = Date.now() + Math.max(0, timeoutMs)
+    while (true) {
+      const known = this.frameSessions.get(frameId)
+      if (known) return known
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return undefined
+      const pending = Array.from(this.pendingAttachInits)
+      await Promise.race([
+        pending.length ? Promise.allSettled(pending) : new Promise<void>(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remaining))),
+      ])
+    }
   }
 
   hasLifecycleState(state: LifecycleState): boolean {
@@ -210,6 +255,7 @@ export class CdpTransport {
 
   private resetTransportState(): void {
     this.domainsEnabled = false
+    this.networkDomainSessions.clear()
     this.mainFrameId = null
     this.oopifSessions.clear()
     this.frameSessions.clear()
@@ -230,7 +276,9 @@ export class CdpTransport {
       const targetId = typeof targetInfo.targetId === 'string' ? targetInfo.targetId : null
       if (attachedSessionId && targetId) {
         this.oopifSessions.set(targetId, attachedSessionId)
-        void this.initializeAttachedTarget(attachedSessionId).catch(() => undefined)
+        const init = this.initializeAttachedTarget(attachedSessionId).catch(() => undefined)
+        this.pendingAttachInits.add(init)
+        void init.finally(() => this.pendingAttachInits.delete(init))
       }
       return
     }
@@ -253,19 +301,31 @@ export class CdpTransport {
         : typeof frame.id === 'string'
           ? frame.id
           : null
-      const isMainFrame = sessionId === undefined && (
+      // Electron reports the top-level session as an empty string. While the
+      // main frame id is being re-resolved mid-navigation, fall back to the
+      // remembered one so a same-process iframe's frameStartedLoading is not
+      // mistaken for a main-frame navigation (which would clear readiness).
+      const knownMainFrameId = this.mainFrameId ?? this.rememberedMainFrameId
+      const isMainFrame = !sessionId && (
         method === 'Page.frameStartedLoading'
-          ? (this.mainFrameId === null || frameId === this.mainFrameId)
-          : (!frame.parentId || (this.mainFrameId !== null && frameId === this.mainFrameId))
+          ? (knownMainFrameId === null || frameId === knownMainFrameId)
+          : (!frame.parentId || (knownMainFrameId !== null && frameId === knownMainFrameId))
       )
       if (isMainFrame) this.resetPageContext()
       return
     }
 
     if (method === 'Runtime.executionContextDestroyed' || method === 'Runtime.executionContextsCleared') {
-      if (sessionId === undefined) this.hooks.onMainExecutionContextDestroyed?.()
+      if (!sessionId) this.hooks.onMainExecutionContextDestroyed?.()
       return
     }
+
+    // Lifecycle state describes the main document. Events from out-of-process
+    // iframes arrive on child sessions, and same-process iframes tag
+    // Page.lifecycleEvent with their own frameId; neither may release a waiter
+    // that is holding for the new main document. Electron reports the
+    // top-level session as an empty string, not undefined, so test truthiness.
+    if (sessionId) return
 
     if (method === 'Page.domContentEventFired') {
       this.markLifecycleEvent('domcontentloaded')
@@ -278,6 +338,9 @@ export class CdpTransport {
     }
 
     if (method === 'Page.lifecycleEvent') {
+      const frameId = typeof params.frameId === 'string' ? params.frameId : null
+      const mainFrameId = this.mainFrameId ?? this.rememberedMainFrameId
+      if (frameId && mainFrameId !== null && frameId !== mainFrameId) return
       const name = String(params.name || '').toLowerCase()
       if (name === 'domcontentloaded') this.markLifecycleEvent('domcontentloaded')
       if (name === 'load') this.markLifecycleEvent('load')
@@ -299,11 +362,13 @@ export class CdpTransport {
   }
 
   private async enableDomains(): Promise<void> {
+    // Network is deliberately not enabled here: nothing in the harness consumes
+    // its events yet, and enabling it streams every request/response of every
+    // page and frame into the main process. See ensureNetworkDomain.
     for (const method of [
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
-      'Network.enable',
     ]) {
       await this.sendBestEffort(method)
     }
@@ -317,6 +382,21 @@ export class CdpTransport {
   }
 
   /**
+   * Enable the CDP Network domain on demand. Nothing calls this yet; it is the
+   * hook for future consumers — TODO(browser-harness): investigate whether
+   * Network events (requestWillBeSent / loadingFinished, or a network-idle
+   * signal derived from them) give the agent a better "page is done loading"
+   * signal than the `load` event that `goto` waits on today, and whether
+   * `tab.network.captureResponses` should move from in-page fetch/XHR patching
+   * to Network events for iframe/service-worker coverage.
+   */
+  async ensureNetworkDomain(sessionId = ''): Promise<void> {
+    if (this.networkDomainSessions.has(sessionId)) return
+    this.networkDomainSessions.add(sessionId)
+    await this.sendBestEffort('Network.enable', {}, sessionId || undefined)
+  }
+
+  /**
    * Initializes a newly-attached subordinate session (typically an OOPIF) so
    * it emits the same Page/Runtime/DOM/Network events as the top-level
    * session, then defers to the consumer hook for any additional install
@@ -327,10 +407,10 @@ export class CdpTransport {
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
-      'Network.enable',
     ]) {
       await this.sendBestEffort(method, {}, sessionId)
     }
+    if (this.networkDomainSessions.has('')) await this.ensureNetworkDomain(sessionId)
     await this.sendBestEffort('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId)
     await this.recordSessionFrames(sessionId)
     if (this.hooks.onAttachedTarget) {

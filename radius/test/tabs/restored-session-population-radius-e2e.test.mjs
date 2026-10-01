@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import WebSocket from 'ws'
+import { isRadiusHostTarget } from '../lib/radius-host-target.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
@@ -358,6 +359,10 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
   delete env.ELECTRON_OVERRIDE_DIST_PATH
 
   const packagedAppExecPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH
+  const prebuiltAppDir = process.env.RADIUS_PREBUILT_APP_DIR
+  if (prebuiltAppDir && (!electronPath || !existsSync(join(prebuiltAppDir, 'out/main/main.js')))) {
+    throw new Error('Prebuilt Radius testing requires an explicit Electron executable and built main entry')
+  }
   const devArgs = process.env.RADIUS_RESTORE_E2E_SKIP_PREDEV === '1'
     ? ['exec', 'electron-vite', 'dev', '--', ...electronArgs]
     : ['dev']
@@ -368,7 +373,11 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
-    : spawn(discoverPnpmCommand(), devArgs, {
+    : prebuiltAppDir
+      ? spawn(electronPath, [resolve(prebuiltAppDir), ...electronArgs], {
+          cwd: resolve(prebuiltAppDir), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : spawn(discoverPnpmCommand(), devArgs, {
         cwd: radiusRoot,
         env,
         detached: true,
@@ -444,16 +453,20 @@ function signalProcessGroup(processGroupId, signal) {
 
 async function stopRadius(app, options = {}) {
   if (!app?.child?.pid) return
-  const signal = options.force === true ? 'SIGKILL' : 'SIGTERM'
-  // electron-vite can put Electron in a new process group beneath pnpm. Kill
+  const force = options.force === true
+  const signal = force ? 'SIGKILL' : 'SIGTERM'
+  // electron-vite can put Electron in a new process group beneath pnpm. Signal
   // those descendant groups directly before pnpm exits and reparents them;
   // otherwise they retain the captured stdout/stderr pipes and Node's test
-  // runner never finishes after every scenario has passed. Session durability
-  // is already verified on disk before shutdown, so hard-stopping descendant
-  // app groups is intentional in this isolated smoke harness.
-  for (const processGroupId of descendantProcessGroupIds(app.child.pid)) {
-    if (processGroupId !== app.child.pid) signalProcessGroup(processGroupId, 'SIGKILL')
-  }
+  // runner never finishes after every scenario has passed.
+  //
+  // A graceful stop sends SIGTERM so Electron runs its quit path (which
+  // flushes renderer localStorage: the chat host's conversations are batched
+  // by Chromium for seconds and a SIGKILL drops them). Only `force` (crash
+  // scenarios) and the fallback below hard-kill the app.
+  const descendantGroups = descendantProcessGroupIds(app.child.pid)
+    .filter((processGroupId) => processGroupId !== app.child.pid)
+  for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, signal)
   try {
     process.kill(-app.child.pid, signal)
   } catch {
@@ -463,7 +476,8 @@ async function stopRadius(app, options = {}) {
       // Already gone.
     }
   }
-  if (!(await waitForChildExit(app.child, options.force === true ? 10_000 : 4_000))) {
+  if (!(await waitForChildExit(app.child, force ? 10_000 : 8_000))) {
+    for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, 'SIGKILL')
     try {
       process.kill(-app.child.pid, 'SIGKILL')
     } catch {
@@ -498,10 +512,7 @@ async function waitForCurrentWindowBridge(hostClient) {
 async function connectToHostWindow(cdpPort, vitePort) {
   const hostTarget = await waitForTarget(
     cdpPort,
-    (target) => target.type === 'page' && (
-      String(target.url).includes(`127.0.0.1:${vitePort}`) ||
-      String(target.url).includes(`localhost:${vitePort}`)
-    ),
+    (target) => isRadiusHostTarget(target, { vitePort, prebuiltAppDir: process.env.RADIUS_PREBUILT_APP_DIR }),
     APP_READY_TIMEOUT_MS,
     'Radius host target',
   )
@@ -1173,6 +1184,10 @@ function seedSessionScript(scenario) {
       if (!persisted) {
         throw new Error('Chat host did not durably persist the restored conversation fixture')
       }
+      // localStorage.setItem lands in the renderer's cache immediately; the
+      // chat host asks main to flush it to disk on a short debounce. Crash
+      // scenarios kill the app without a quit path, so give that flush time.
+      await sleep(options.chatConversation.flushSettleMs ?? 0)
     }
     const histories = snapshot.handles.map((handle) => ({
       id: handle.id,
@@ -1279,7 +1294,133 @@ function probeChatSurfacesScript(options) {
     const freshId = created?.createdTabIds?.['fresh-chat'] ?? created?.snapshot?.activeTabId
     const freshHandle = ns.getCurrentWindowSnapshot().handles.find((handle) => handle.id === freshId)
     const fresh = freshHandle ? await probeHandle(freshHandle) : null
-    return { initial, fresh, expectedConversationId: probeOptions.conversationId }
+    // This raw native-namespace fixture bypasses Radius TabManager's metadata
+    // enrichment. Preserve what it actually created; do not require the fork
+    // to synthesize Radius application metadata from a URL.
+    const freshMetadata = ns.getCurrentWindowSnapshot().states.find((state) => state.id === freshId)?.metadata ?? null
+    const lifecycle = []
+    let legacyExtensionEntry = null
+    if (freshHandle) {
+      const roundTrip = async (stage) => {
+        await freshHandle.internalPages.whenReady()
+        // Observe a real host-generated snapshot in the actual Radius chat
+        // page. Do not manufacture a ready event or a chat snapshot in tests.
+        const result = await freshHandle.executeJavaScript(`(${() => new Promise((resolveSnapshot, rejectSnapshot) => {
+          const bridge = window.contentViewPage
+          if (!bridge) return rejectSnapshot(new Error('Missing actual Radius core bridge'))
+          const timer = setTimeout(() => {
+            unsubscribe()
+            rejectSnapshot(new Error('No host chat:snapshot after page ready command'))
+          }, 10000)
+          const unsubscribe = bridge.onMessage('chat:snapshot', (snapshot) => {
+            if (snapshot?.route?.chatId !== null) return
+            window.clearTimeout(timer)
+            unsubscribe()
+            resolveSnapshot({
+              href: window.location.href,
+              extensionId: window.chrome?.runtime?.id ?? null,
+              timeOrigin: performance.timeOrigin,
+              chatId: snapshot.route.chatId,
+              receivedSnapshot: true,
+              allowedEmbedderChannels: bridge.info.allowedEmbedderChannels,
+              allowedPageChannels: bridge.info.allowedPageChannels,
+            })
+          })
+          bridge.postMessage('chat:command', {
+            type: 'ready', chatId: null,
+            presentationGeneration: window.__radiusNewtabPresentationSeed?.generation ?? null,
+            capabilities: { surfaceOwnedTurnHydration: 1 },
+          })
+        })})()`)
+        const ui = await probeHandle(freshHandle)
+        const nativeState = ns.getCurrentWindowSnapshot().states.find((state) => state.id === freshHandle.id)
+        lifecycle.push({ stage, ...result, ui, nativeMetadata: nativeState?.metadata ?? null })
+        return result
+      }
+      const first = await roundTrip('fresh')
+      freshHandle.reload()
+      let replaced = false
+      for (let poll = 0; poll < 200; poll += 1) {
+        try {
+          replaced = await freshHandle.executeJavaScript(`performance.timeOrigin !== ${JSON.stringify(first.timeOrigin)} && document.readyState === 'complete'`)
+        } catch {
+          // The old document's pending script may be cancelled by commit.
+        }
+        if (replaced) break
+        await sleep(50)
+      }
+      if (!replaced) throw new Error('Same-URL chat reload did not replace its document')
+      await roundTrip('same-url-reload')
+      freshHandle.loadURL('about:blank?chat-lifecycle-away')
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (freshHandle.url.includes('chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      if (!freshHandle.url.includes('chat-lifecycle-away')) throw new Error('Chat navigate-away did not commit')
+      freshHandle.goBack()
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (!freshHandle.url.includes('chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      await roundTrip('history-return')
+      // Stable extension URLs are compatibility aliases: their real packaged
+      // page redirects to the Radius WebUI while preserving query and hash.
+      // Do not replace that product behavior with a synthetic extension chat.
+      const queryAndHash = '?radiusLifecycleProbe=legacy#extension-entry'
+      const extensionChatUrl = 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html' + queryAndHash
+      const committedUrls = []
+      let reachedCompatibilityDestination = false
+      const observeCommit = (event) => committedUrls.push(event.url)
+      freshHandle.addEventListener('did-navigate', observeCommit)
+      try {
+        freshHandle.loadURL(extensionChatUrl)
+        for (let poll = 0; poll < 200; poll += 1) {
+          const current = new URL(freshHandle.url || 'about:blank')
+          if (current.protocol === 'radius:' && current.hostname === 'chat' &&
+              current.searchParams.get('radiusLifecycleProbe') === 'legacy' &&
+              current.hash === '#extension-entry' && !freshHandle.loading) {
+            reachedCompatibilityDestination = true
+            break
+          }
+          await sleep(50)
+        }
+        legacyExtensionEntry = { requestedUrl: extensionChatUrl, committedUrls: [...committedUrls] }
+      } finally {
+        freshHandle.removeEventListener('did-navigate', observeCommit)
+      }
+      if (!reachedCompatibilityDestination) {
+        throw new Error('Core extension compatibility redirect did not reach chat: ' + JSON.stringify({
+          ...legacyExtensionEntry, currentUrl: freshHandle.url, loading: freshHandle.loading,
+        }))
+      }
+      const extensionFirst = await roundTrip('legacy-extension-entry')
+      freshHandle.reload()
+      replaced = false
+      for (let poll = 0; poll < 200; poll += 1) {
+        try {
+          replaced = await freshHandle.executeJavaScript(`performance.timeOrigin !== ${JSON.stringify(extensionFirst.timeOrigin)} && document.readyState === 'complete'`)
+        } catch {
+          // Commit cancels pending execution in the replaced document.
+        }
+        if (replaced) break
+        await sleep(50)
+      }
+      if (!replaced) throw new Error('Chat reload after legacy extension entry did not replace its document')
+      await roundTrip('legacy-entry-reload')
+      freshHandle.loadURL('about:blank?extension-chat-lifecycle-away')
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (freshHandle.url.includes('extension-chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      if (!freshHandle.url.includes('extension-chat-lifecycle-away')) throw new Error('Core extension chat navigate-away did not commit')
+      freshHandle.goBack()
+      for (let poll = 0; poll < 200; poll += 1) {
+        if (!freshHandle.url.includes('extension-chat-lifecycle-away') && !freshHandle.loading) break
+        await sleep(50)
+      }
+      await roundTrip('legacy-entry-history-return')
+    }
+    return { initial, fresh, freshMetadata, lifecycle, legacyExtensionEntry, expectedConversationId: probeOptions.conversationId }
   }})(${JSON.stringify(options)})`
 }
 
@@ -1458,6 +1599,31 @@ async function waitForPersistedCount(userDataDir, minimumCount, expectedTopology
   return maxPersistedTabCount(userDataDir)
 }
 
+
+// After restore the chat host asks main for every live tab id across windows
+// and prunes keys nothing owns (see persisted-tab-state-prune.ts). Wait for
+// that reconciliation and return everything needed to explain a drop.
+function tabStateReconciliationProbeScript() {
+  return `(${async () => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline && !(window.__radiusChatHostTabStatePrunes?.length > 0)) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 250))
+    }
+    const raw = window.localStorage.getItem('browser-shell.chat.host.v2')
+    const state = raw ? JSON.parse(raw) : {}
+    return {
+      prunes: window.__radiusChatHostTabStatePrunes ?? [],
+      divergences: window.__radiusTabIdentityDivergences ?? [],
+      persistedExtrasIds: Object.keys(state.tabExtrasById ?? {}).map(Number).sort((left, right) => left - right),
+      liveIds: [...window.webContents.getCurrentWindowSnapshot().ids].sort((left, right) => left - right),
+    }
+  }})()`
+}
+
+function sortedIds(ids) {
+  return [...new Set(ids)].map(Number).sort((left, right) => left - right)
+}
+
 async function runRestoreScenario(scenario) {
   const electronPath = process.env.RADIUS_PACKAGED_APP_EXEC_PATH ? null : discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), `radius-restored-session-e2e-${scenario.name}-`))
@@ -1627,6 +1793,10 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed split blocks must retain tab-strip order: ${JSON.stringify(seeded)}`,
       )
     }
+    // The ids live before shutdown are what restore must hand back and what
+    // the chat host's per-tab state (persisted by the host itself, keyed by
+    // these ids) must find live again.
+    let previousCycleIds = sortedIds(seeded.ids)
     await shutdown(scenario.crashAfterSeed === true)
 
     // Restore cycles: every relaunch must expose the full persisted session
@@ -1734,6 +1904,46 @@ async function runRestoreScenario(scenario) {
         [],
         context('route-8 bridge must not record divergence or automatic fallback'),
       )
+
+      // Tab identity across the relaunch. The fork persists its id generator
+      // and restore reuses each tab's persisted id, so the restored ids must be
+      // exactly the ids that were live before shutdown; the chat host's
+      // per-tab state then rebinds by itself and its reconciliation must drop
+      // nothing. Anything dropped is printed with the id sets on both sides so
+      // the reason (an id restore did not reuse, a tab that did not come back)
+      // is visible, not inferred.
+      const restoredIds = sortedIds(restored.ids)
+      const tabState = await hostClient.evaluate(tabStateReconciliationProbeScript(), { awaitPromise: true })
+      console.log('[radius-restore-tab-state]', JSON.stringify({
+        scenario: scenario.name,
+        cycle,
+        previousCycleIds,
+        restoredIds,
+        persistedExtrasIds: tabState.persistedExtrasIds,
+        prunes: tabState.prunes,
+        divergences: tabState.divergences,
+      }))
+      assert.deepEqual(
+        restoredIds,
+        previousCycleIds,
+        context(`restored tab ids must be the persisted ids (missing ${JSON.stringify(previousCycleIds.filter((id) => !restoredIds.includes(id)))}, new ${JSON.stringify(restoredIds.filter((id) => !previousCycleIds.includes(id)))})`),
+      )
+      assert.deepEqual(
+        tabState.divergences,
+        [],
+        context('renderer handle id and fork browserTabId must agree for every tab'),
+      )
+      assert.ok(
+        tabState.prunes.length >= 1,
+        context('chat host must reconcile persisted per-tab state after restore'),
+      )
+      const [prune] = tabState.prunes
+      assert.deepEqual(
+        prune.drop,
+        [],
+        context(`chat host reconciliation must not drop state for any tab (live ${prune.liveCount} across ${prune.windowCount} window(s))`),
+      )
+      previousCycleIds = restoredIds
       if (scenario.verifySplitLayout === true) {
         assert.deepEqual(
           restored.layoutShape,
@@ -1946,6 +2156,32 @@ async function runRestoreScenario(scenario) {
         assert.equal(probe.fresh.hasStartScreen, true, context(`fresh chat tab should render the new-chat start screen: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasChatSurface, true, context(`fresh chat tab should render the chat surface: ${JSON.stringify(probe)}`))
         assert.equal(probe.fresh.hasComposer, true, context(`fresh chat tab should render the composer: ${JSON.stringify(probe)}`))
+        assert.deepEqual(probe.lifecycle.map((entry) => entry.stage), [
+          'fresh', 'same-url-reload', 'history-return',
+          'legacy-extension-entry', 'legacy-entry-reload', 'legacy-entry-history-return',
+        ])
+        assert.ok(probe.legacyExtensionEntry?.committedUrls.includes(probe.legacyExtensionEntry.requestedUrl), context('observe the real fixed-identity extension compatibility page commit'))
+        for (const entry of probe.lifecycle) {
+          assert.equal(entry.receivedSnapshot, true, context(`actual chat bridge must receive a host snapshot: ${JSON.stringify(entry)}`))
+          assert.equal(entry.ui.hasStartScreen, true, context(`chat start screen must render after ${entry.stage}`))
+          assert.equal(entry.ui.hasChatSurface, true, context(`chat surface must render after ${entry.stage}`))
+          assert.equal(entry.ui.hasComposer, true, context(`chat composer must render after ${entry.stage}`))
+          assert.equal(entry.chatId, null, context('readiness must not create a conversation'))
+          const pageUrl = new URL(entry.href)
+          assert.equal(entry.ui.id, probe.fresh.id, context('keep the native tab identity through each lifecycle transition'))
+          assert.deepEqual(entry.nativeMetadata, probe.freshMetadata, context('do not change fixture metadata during chat lifecycle recovery'))
+          assert.equal(pageUrl.protocol, 'radius:')
+          assert.equal(pageUrl.hostname, 'chat', context('preserve the current Radius WebUI chat implementation'))
+          if (entry.stage.startsWith('legacy-')) {
+            assert.equal(pageUrl.searchParams.get('radiusLifecycleProbe'), 'legacy', context('extension compatibility redirect must preserve the query'))
+            assert.equal(pageUrl.hash, '#extension-entry', context('extension compatibility redirect must preserve the fragment'))
+          }
+          assert.ok(entry.allowedEmbedderChannels.includes('chat:snapshot'))
+          assert.ok(entry.allowedPageChannels.includes('chat:command'))
+          assert.ok(!entry.allowedPageChannels.includes('followup:forbidden'))
+        }
+        assert.notEqual(probe.lifecycle[0].timeOrigin, probe.lifecycle[1].timeOrigin, context('same-URL reload must replace the document'))
+        assert.notEqual(probe.lifecycle[3].timeOrigin, probe.lifecycle[4].timeOrigin, context('same-URL reload after legacy extension entry must replace the document'))
       }
 
       if (scenario.mutateRestoredProjectGroup === true) {
@@ -2118,6 +2354,25 @@ const SCENARIOS = [
       id: 'chat:e2e-restored',
       label: 'Restored E2E chat',
       createdAt: 1_750_000_000_000,
+    },
+  },
+  {
+    // Same fixture as chat-surface-recovery, but the seed run is SIGKILLed:
+    // the conversation must survive on disk without the quit-time flush.
+    name: 'chat-surface-recovery-sigkill',
+    targetCount: 2,
+    urls: ['radius://chat/?id=chat%3Ae2e-restored-sigkill'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: true,
+    cycles: 1,
+    crashAfterSeed: true,
+    verifyChatSurfaces: true,
+    chatConversation: {
+      id: 'chat:e2e-restored-sigkill',
+      label: 'Restored E2E chat (sigkill)',
+      createdAt: 1_750_000_000_000,
+      flushSettleMs: 1_000,
     },
   },
   {

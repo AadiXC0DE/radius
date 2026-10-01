@@ -144,7 +144,7 @@ function htmlToPlainText(html) {
     return (container.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 export const UserMessage = (props) => {
-    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = EMPTY_PAGE_REFERENCES, quoteAttachments = EMPTY_QUOTE_ATTACHMENTS, sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
+    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, readOnlyContent, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = EMPTY_PAGE_REFERENCES, quoteAttachments = EMPTY_QUOTE_ATTACHMENTS, sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
     const { containerRef, editorRef, providerOptions, providerConnectionStatus, refreshConnectionStatus, modelOptions, provider, setProvider, model, setModel, isEditing, handleStartEditing, draftText, setDraftText, draftHTML, setDraftHTML, activeExistingAttachments, handleRemoveExistingAttachment, newAttachments, handleRemoveAttachment, hasAnyAttachments, isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, sendDisabled, handleSubmitAttempt, showResubmitDialog, handleResubmitDialogAction, resubmitSkipConfirmation, handleResubmitSkipChange, handleRequestConsoleLogs, handleEditorKeyDown, shouldShowToolbar, shortProviderText, } = useUserMessageState(props);
     const hasEndAdornment = Boolean(endAdornment);
     const isInlineStart = visualStyle === 'inline-start';
@@ -307,18 +307,18 @@ export const UserMessage = (props) => {
             }) && (attachment.previewUrl || attachment.metadata?.thumbnailDataUrl) ? (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl ?? attachment.metadata?.thumbnailDataUrl ?? ''} alt={attachment.originalName} mediaKind="video" mediaSrc={attachment.mediaUrl} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>) : isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl ?? ''} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>)))}
               </div>)}
 
-            <TipTapEditor value={isEditing ? draftText : contentAsHTML ? '' : text} htmlValue={isEditing ? draftHTML : contentAsHTML ? text : undefined} onChange={(value) => {
-            if (isEditing) {
-                setDraftText(value);
-                if (editorRef.current) {
-                    setDraftHTML(editorRef.current.getHTML());
+            {!isEditing && readOnlyContent != null ? readOnlyContent : <TipTapEditor value={isEditing ? draftText : contentAsHTML ? '' : text} htmlValue={isEditing ? draftHTML : contentAsHTML ? text : undefined} onChange={(value) => {
+                if (isEditing) {
+                    setDraftText(value);
+                    if (editorRef.current) {
+                        setDraftHTML(editorRef.current.getHTML());
+                    }
                 }
-            }
-        }} placeholder="" disabled={!isEditing} editorRef={editorRef} workspacePath={workspacePath} onKeyDown={handleEditorKeyDown} extensions={editorExtensions} immediatelyRender={isInlineReadOnly} readOnlyCollapsedMaxHeight={isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined} readOnlyExpanded={isSentMessageExpanded} onReadOnlyOverflowChange={isInlineReadOnly ? handleSentMessageOverflowChange : undefined} className={cn('chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', visualStyle === 'inline-start'
-            ? cn('px-0 text-[15px] leading-6', isInlineReadOnly
-                ? 'text-(--chat-inline-bubble-read-text)'
-                : 'text-(--chat-inline-bubble-text)')
-            : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>
+            }} placeholder="" disabled={!isEditing} editorRef={editorRef} workspacePath={workspacePath} onKeyDown={handleEditorKeyDown} extensions={editorExtensions} immediatelyRender={isInlineReadOnly} readOnlyCollapsedMaxHeight={isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined} readOnlyExpanded={isSentMessageExpanded} onReadOnlyOverflowChange={isInlineReadOnly ? handleSentMessageOverflowChange : undefined} className={cn('chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', visualStyle === 'inline-start'
+                ? cn('px-0 text-[15px] leading-6', isInlineReadOnly
+                    ? 'text-(--chat-inline-bubble-read-text)'
+                    : 'text-(--chat-inline-bubble-text)')
+                : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>}
 
             {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {
                 event.preventDefault();

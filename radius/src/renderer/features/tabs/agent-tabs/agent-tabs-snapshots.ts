@@ -58,16 +58,16 @@ export function snapshotTab(
   groupId: string | null,
   ownership: AgentTabOwnership | null,
 ): AgentTabSnapshot {
-  const rendererWebContentsId = tab.rendererWebContentsId === undefined
-    ? positiveIdentity(tab.webContentsId)
-    : positiveIdentity(tab.rendererWebContentsId)
-  const browserTabId = String(positiveIdentity(tab.browserTabId) ?? tab.tabId)
+  // One id per tab. browserTabId is whatever the fork reported for this tab,
+  // never the renderer handle standing in for it, and there is no separate
+  // WebContents id: on the fork the renderer handle id, the main-process
+  // webContents.id and the chrome.tabs id are the same number.
+  const browserTabId = String(tab.browserTabId)
   const browserWindowId = positiveIdentity(tab.browserWindowId)
   const identity = {
     tabId: String(tab.tabId),
     browserTabId,
     browserWindowId: browserWindowId === null ? null : String(browserWindowId),
-    rendererWebContentsId,
     targetId: null,
     targetWebContentsId: null,
   }
@@ -77,7 +77,6 @@ export function snapshotTab(
     tabId: identity.tabId,
     browserTabId,
     browserWindowId: identity.browserWindowId,
-    webContentsId: rendererWebContentsId ?? 0,
     targetId: null,
     targetWebContentsId: null,
     title: tab.displayTitle || tab.title || '',

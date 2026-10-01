@@ -713,6 +713,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
     replyToPlan: (request: unknown) => requestOne(client, 'agent.replyToPlan', request),
+    resolveQuestion: (request: unknown) => requestOne(client, 'agent.resolveQuestion', request),
     resolveApplicationIcon: (request: ChatApplicationIconRequest) =>
       requestOne<string | null>(client, 'agent.resolveApplicationIcon', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
@@ -950,6 +951,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     }),
     chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) =>
       requestOne(client, 'agent.replyToPermission', payload)),
+    chatQuestionResolve: existingBrowserShell.chatQuestionResolve ?? ((payload: unknown) =>
+      requestOne(client, 'agent.resolveQuestion', payload)),
     chatPlanReply: existingBrowserShell.chatPlanReply ?? ((payload: unknown) =>
       requestOne(client, 'agent.replyToPlan', payload)),
     // Full-page chat has no browser-shell preload; use the existing ContentView

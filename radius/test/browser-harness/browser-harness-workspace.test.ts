@@ -671,7 +671,6 @@ test('browser harness tab identity uses fork-native browser ids before WebConten
     currentBrowserTab: {
       tabId: '1',
       browserTabId: '1',
-      rendererWebContentsId: 1,
       title: 'Chat',
       url: 'radius://chat/?id=test',
     },
@@ -679,7 +678,6 @@ test('browser harness tab identity uses fork-native browser ids before WebConten
       {
         tabId: '2',
         browserTabId: '2',
-        rendererWebContentsId: 2,
         title: 'X',
         url: 'https://x.com/',
         favicon: 'x-icon',
@@ -687,7 +685,6 @@ test('browser harness tab identity uses fork-native browser ids before WebConten
       {
         tabId: '3',
         browserTabId: '3',
-        rendererWebContentsId: 3,
         title: 'Reddit',
         url: 'https://reddit.com/',
         favicon: 'reddit-icon',
@@ -719,7 +716,6 @@ test('browser harness tab identity uses the session renderer identity across id 
       {
         tabId: '2',
         browserTabId: '3',
-        rendererWebContentsId: 2,
         title: 'X',
         url: 'https://x.com/',
         favicon: 'x-icon',
@@ -727,7 +723,6 @@ test('browser harness tab identity uses the session renderer identity across id 
       {
         tabId: '3',
         browserTabId: '4',
-        rendererWebContentsId: 3,
         title: 'Reddit',
         url: 'https://reddit.com/',
         favicon: 'reddit-icon',
@@ -939,7 +934,9 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(nativeSource, /parseBrowserObserveInput/)
   assert.match(nativeSource, /resolveBrowserRunActionTraceMode/)
   assert.match(nativeSource, /INSPECTOR_AGENT_HARNESS === '1' \? 'evidence' : 'off'/)
-  assert.match(observeOpsSource, /getBrowserPageSession\(wc\)\.captureScreenshot/)
+  // The CDP capture goes through the page session (held in a local so the
+  // letterbox clip can read its emulation state first).
+  assert.match(observeOpsSource, /const session = getBrowserPageSession\(wc\)[\s\S]*session\.captureScreenshot\(/)
   assert.match(observeOpsSource, /wc\.capturePage\(crop\)/)
   assert.match(observeOpsSource, /deviceScaleFactor/)
   assert.match(observeOpsSource, /buffer\.toString\('base64'\)/)
@@ -974,10 +971,10 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(serviceSource, /case 'browser_claim_tab':/)
   assert.match(nativeSource, /wc\.copy\(\)/)
   assert.match(nativeSource, /wc\.paste\(\)/)
-  assert.match(nativeSource, /clipboard\.readText\(\)/)
-  assert.match(nativeSource, /clipboard\.writeText\(text\)/)
-  assert.match(nativeSource, /clipboard\.write\(data\)/)
-  assert.match(nativeSource, /nativeImage\.createFromBuffer/)
+  assert.match(nativeSource, /electronClipboard\.readText\(\)/)
+  assert.match(nativeSource, /electronClipboard\.writeText\(text\)/)
+  assert.match(nativeSource, /electronClipboard\.write\(items\)/)
+  assert.doesNotMatch(nativeSource, /clipboard\.readHTML\(\)|clipboard\.readRTF\(\)|clipboard\.readImage\(\)/)
   assert.match(nativeSource, /browser_dom_click/)
   assert.match(nativeSource, /getBrowserPageSession\(wc\)\.insertText\(text\)/)
   assert.doesNotMatch(nativeSource, /domNodeRectExpression|domNodeScrollExpression/)

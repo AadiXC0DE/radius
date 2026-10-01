@@ -1,3 +1,4 @@
+import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import { WorktreeCreationFailure } from '../newtab/components/worktree-creation-failure'
 import '../newtab/components/worktree-creation-failure.css'
@@ -15,7 +16,7 @@ import {
   type ChatInputModelSelection,
   type ChatVirtualTurnRangeIntent,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
+import { AsyncQuestionProvider, PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
 import {
   BackgroundTasksStrip,
   type BackgroundTaskStripEntry,
@@ -712,18 +713,37 @@ function subscribeDocumentVisible(onStoreChange: () => void): () => void {
 }
 
 function useDocumentVisible(): boolean {
-  return React.useSyncExternalStore(subscribeDocumentVisible, getDocumentVisible, () => true)
+  const [visible, setVisible] = React.useState(getDocumentVisible)
+  React.useEffect(() => {
+    // The flip is applied inside a transition on purpose. A synchronous store
+    // update here would re-render the whole page inside the visibilitychange
+    // dispatch, ahead of the renderer's first frame after a tab return. The
+    // transcript DOM is already current (hidden text settles as it arrives),
+    // so nothing visible depends on this flag landing in that first frame;
+    // letting React yield keeps the first paint on the earliest vsync.
+    const update = () => {
+      const next = getDocumentVisible()
+      React.startTransition(() => setVisible(next))
+    }
+    update()
+    return subscribeDocumentVisible(update)
+  }, [])
+  return visible
 }
 
 function isChatPageForegroundForTranscript(
   visibilityState: ChatPageVisibilityStatePayload | null,
   documentVisible: boolean,
 ): boolean {
-  // A restored or freshly reloaded ContentView can become paint-visible before
-  // the host replays its visibility payload. Treat the document's own lifecycle
-  // signal as the temporary authority so viewport hydration starts on the first
-  // frame instead of leaving a visible chat permanently on coarse skeletons.
-  if (!visibilityState) return documentVisible
+  // The document's own lifecycle signal is the renderer's truth about whether
+  // it can paint: it flips the moment Chromium shows or hides this widget. The
+  // host payload only arrives after the shell's activation commit, so it can
+  // trail the first frames after a tab return by tens of milliseconds. Treat
+  // either signal as foreground so transcript work never waits on the shell.
+  // (A restored or freshly reloaded ContentView can also become paint-visible
+  // before the host replays its payload; the same rule covers that.)
+  if (documentVisible) return true
+  if (!visibilityState) return false
 
   // `pageVisible` is native/compositor state and can lag a tab activation while
   // the ContentView rebinds. Treat the active chat tab as foreground for
@@ -1049,6 +1069,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // a full-history layout preload in every restored ContentView would make
   // background tabs compete for main/renderer time during startup.
   const canPreloadFullTranscript = hostVisibilityState !== null && isInternalChatPageVisible
+  // Bottom-follow must survive a hidden interval. Dropping the transcript's
+  // follow flag with the tab left the hidden transcript at the scroll offset it
+  // had when it was hidden while the answer grew below it; re-enabling follow on
+  // return then scrolled to the bottom one frame after the answer had already
+  // been shown. Once this page has been foreground, keep following: the
+  // transcript pins the hidden DOM to the bottom as it settles, so the first
+  // frame after a tab return is already the final one.
+  const [hasBeenForeground, setHasBeenForeground] = React.useState(false)
+  React.useEffect(() => {
+    if (isInternalChatPageVisible) setHasBeenForeground(true)
+  }, [isInternalChatPageVisible])
+  const transcriptFollowsBottom = isInternalChatPageVisible || hasBeenForeground
 
   const requestBranchDropdownProjectGit = React.useCallback((
     projectPath: string,
@@ -1783,6 +1815,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       actionId: pendingQuestionPermissionId,
     } satisfies ChatPageCommand)
   }, [hostVisibilityState?.active, hostVisibilityState?.browserTabId, pendingQuestionPermissionId, post])
+  const sendAsyncQuestionAnswer = React.useCallback(async (text: string, expectedTurnId: string) => {
+    if (!resolvedChatId) throw new Error('No conversation is available.')
+    const clientMessageId = createClientMessageId()
+    const result = chatCommandResultWaiter.wait(clientMessageId)
+    postChatCommand({ type: 'steer', chatId: resolvedChatId, clientMessageId, text, preserveDraft: true, expectedTurnId })
+    const response = await result
+    if (!response.ok) throw new Error(response.error ?? 'Your answer could not be delivered.')
+  }, [chatCommandResultWaiter, postChatCommand, resolvedChatId])
+  const asyncQuestion = useAsyncQuestionFlow({
+    conversationId: resolvedChatId ?? '',
+    isStreaming,
+    agentRuns: surfaceAgentRuns,
+    activeTurnId: snapshot?.session?.activeTurnId ?? null,
+    onSend: sendAsyncQuestionAnswer,
+  })
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   // Hand the transcript the real streaming state even while the native tab is
   // hidden. Forcing `false` for a hidden tab turned the live turn's Working
@@ -1792,7 +1839,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // Hidden pages already stop their rAF loops (auto-scroll, text drain), so no
   // background work is saved by lying about the stream state.
   const transcriptIsStreaming = isStreaming
-  const activePlanTurn = isStreaming && pendingPermissionSurface.pendingPermissionItem === null
+  const activePlanTurn = isStreaming && (!pendingPermissionSurface.pendingPermissionItem || pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question')
     ? {
         turnId: snapshot?.session?.activeTurnId ?? null,
         turnIndex: snapshot?.session?.activeTurnIndex ?? null,
@@ -3597,6 +3644,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
+    questionContent: pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
+      ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+      : asyncQuestion.content,
     activityContent: planProgressState.activePlan || backgroundTaskEntries.length > 0
       ? (
           <PlanProgressActivity plan={planProgressState.activePlan}>
@@ -3666,6 +3716,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     modesFeature,
     permissionsFeature,
     planProgressState.activePlan,
+    pendingPermissionSurface.pendingPermissionItem,
+    asyncQuestion.content,
     postChatCommand,
     projectContextFeature,
     promptHistoryEntries,
@@ -3851,7 +3903,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     />
   ) : null
 
-  const composerInputContent = activePlanReply
+  const composerInputContent = activePlanReply && !asyncQuestion.pending && !pendingQuestionPermissionId
     ? (
         <PlanReplyCard
           key={activePlanReply.item.key}
@@ -4005,6 +4057,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ) : null
 
   const messagesContent = (
+    <AsyncQuestionProvider value={asyncQuestion.controls}>
     <CitationSourceProvider sources={citationSources}>
       <ChatScrollableTranscript<UserMessageEntry>
         userMessageEntries={userMessageEntries}
@@ -4029,11 +4082,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
-        scrollToBottomOnMount={isInternalChatPageVisible}
+        scrollToBottomOnMount={transcriptFollowsBottom}
         containOffscreenTurnGroups={false}
         virtualizeTurnGroups={transcriptVirtualization}
       />
     </CitationSourceProvider>
+    </AsyncQuestionProvider>
   )
   const surfaceMessagesContent = (
     <>
@@ -4124,20 +4178,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           onAddToChat: handleAddSelectionToChat,
           onAskInSideChat: handleAskSelectionInSideChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
-            ? (
-                <QuestionPromptCard
-                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                  item={pendingPermissionSurface.pendingPermissionItem}
-                />
-              )
-            : (
-                <PermissionApprovalCard
-                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                  item={pendingPermissionSurface.pendingPermissionItem}
-                />
-              )
+        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
+          ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
           : null,
         authFallbackBanner: null,
         errorBanner: (

@@ -355,6 +355,12 @@ export class IncrementalAgentProcessor {
             case 'thinking':
                 this.applyThinkingEvent(evt, runId);
                 break;
+            case 'question_resolved': {
+                const item = this.assistantBySegmentId.get(evt.itemId);
+                if (item?.asyncQuestions)
+                    item.questionResolution = evt.resolution;
+                break;
+            }
             case 'assistant':
                 this.applyAssistantEvent(evt, runId);
                 break;
@@ -602,6 +608,8 @@ export class IncrementalAgentProcessor {
             // first tool or thinking item brings a timestamp.
             item.startedAtMs = evt.timestampMs ?? Date.now();
         }
+        if (evt.asyncQuestions)
+            item.asyncQuestions = evt.asyncQuestions;
         if (evt.memoryCitation) {
             item.memoryCitation = evt.memoryCitation;
         }
@@ -784,6 +792,8 @@ export class IncrementalAgentProcessor {
         if (evt.tool) {
             item.tool = evt.tool;
         }
+        if (evt.questionResponse)
+            item.questionResponse = evt.questionResponse;
         if (evt.subtype === 'pending') {
             // Tool call held back by an explicit permission prompt. Surface
             // the prompt details on the ToolItem so the renderer can show

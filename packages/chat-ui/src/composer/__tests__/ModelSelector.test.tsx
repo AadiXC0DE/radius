@@ -96,6 +96,46 @@ describe('ModelSelector', () => {
     vi.restoreAllMocks()
   })
 
+  it('scrolls for keyboard navigation without moving hovered rows across menu openings', async () => {
+    await act(async () => root.render(
+      <ModelSelector value="gpt-5.5" options={[]} groups={groupedModels} />,
+    ))
+    const trigger = container.querySelector('button[aria-label="Select model"]')!
+    const clickTrigger = () => act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const pressKey = (key: string) => act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    })
+    const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView)
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await clickTrigger()
+      const menu = document.querySelector('#model-selector-dropdown')!
+      const more = [...menu.querySelectorAll('button')].find((button) => button.textContent === 'More Models')!
+      scroll.mockClear()
+      await act(async () => {
+        more.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      expect(scroll).not.toHaveBeenCalled()
+      expect(document.body.textContent).toContain('Opus 4.8') // Hover still opens the flyout.
+
+      // Keyboard return must reveal even the same row previously highlighted by hover.
+      await pressKey('ArrowLeft')
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' })
+      expect(scroll.mock.contexts.at(-1)).toBe(more)
+      await pressKey('ArrowDown')
+      expect(scroll).toHaveBeenCalledTimes(2)
+      scroll.mockClear()
+      const model = [...menu.querySelectorAll('button')].find((button) => button.textContent?.includes('Fable 5.1'))!
+      await act(async () => {
+        model.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      expect(scroll).not.toHaveBeenCalled() // Switching back to the mouse stops automatic scrolling.
+      await clickTrigger()
+      expect(document.querySelector('#model-selector-dropdown')).toBeNull()
+    }
+  })
+
   it('selects grouped model rows by their visible number shortcuts', async () => {
     const onChange = vi.fn()
 

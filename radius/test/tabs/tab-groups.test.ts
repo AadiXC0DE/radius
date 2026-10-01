@@ -4084,3 +4084,59 @@ test('snapshot serialization excludes agent-owned tabs and the agent group', () 
     { id: 'user-group', name: 'Research', tabIds: [102], collapsed: false, createdAt: 1 },
   ])
 })
+
+test('session snapshots persist each tab\'s browser tab id so restore can hand it back', () => {
+  const serialized = serializeTabGroupsSnapshot(
+    [
+      { tabId: 1289607531, browserTabId: 1289607531, url: 'https://one.test' },
+      { tabId: 1289607532, browserTabId: 1289607532, url: 'https://two.test' },
+      // A tab whose id the fork has not reported is persisted without one
+      // rather than with a made-up number.
+      { tabId: 7, browserTabId: -1, url: 'https://three.test' },
+    ] as unknown as Parameters<typeof serializeTabGroupsSnapshot>[0],
+    [],
+    1289607531,
+  )
+  assert.deepEqual(
+    serialized.tabs.map((tab) => [tab.id, tab.browserTabId]),
+    [['tab-0', 1289607531], ['tab-1', 1289607532], ['tab-2', undefined]],
+  )
+
+  // The native-snapshot projection carries the fork's browserTabId per state
+  // into the serializer's input.
+  const projected = projectNativeTabSessionSnapshot(
+    {
+      ids: [1289607531, 1289607532],
+      states: [
+        { id: 1289607531, browserTabId: 1289607531, url: 'https://one.test', highlighted: true, groupId: -1 },
+        { id: 1289607532, browserTabId: 1289607532, url: 'https://two.test', highlighted: false, groupId: -1 },
+      ],
+      groups: [],
+      layout: null,
+      validation: { valid: true, issues: [] },
+    } as unknown as Parameters<typeof projectNativeTabSessionSnapshot>[0],
+    [],
+    [],
+  )
+  assert.equal(projected.ok, true)
+  if (projected.ok) {
+    assert.deepEqual(projected.value.tabs.map((tab) => tab.browserTabId), [1289607531, 1289607532])
+  }
+
+  // The normalizer keeps the id on the way back in and drops junk.
+  const normalized = normalizeBrowserShellTabSessionSnapshot({
+    version: 3,
+    tabs: [
+      { id: 'tab-0', browserTabId: 1289607531, url: 'https://one.test' },
+      { id: 'tab-1', browserTabId: '42', url: 'https://two.test' },
+      { id: 'tab-2', browserTabId: 0, url: 'https://three.test' },
+    ],
+    groups: [],
+    activeTabId: 'tab-0',
+  })
+  assert.ok(normalized)
+  assert.deepEqual(
+    normalized.tabs.map((tab) => tab.browserTabId),
+    [1289607531, undefined, undefined],
+  )
+})

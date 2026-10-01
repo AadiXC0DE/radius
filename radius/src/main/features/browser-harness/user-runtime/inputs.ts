@@ -1,6 +1,7 @@
 import type { BrowserHarnessCursorPoint } from '@shared/browser-harness/cursor-contracts'
 import { resolveInternalPageAlias } from '../../../../shared/internal-pages/urls.ts'
 
+import { normalizeKeyName } from '../operations/key-names.ts'
 import {
   BROWSER_RUN_NAVIGATE_TIMEOUT_MS,
 } from './constants.ts'
@@ -181,26 +182,9 @@ function normalizeBrowserRunKeyModifier(value: unknown): 'alt' | 'control' | 'me
 }
 
 function normalizeSingleBrowserRunKey(raw: string): string {
-  const special: Record<string, string> = {
-    enter: 'Enter',
-    tab: 'Tab',
-    escape: 'Escape',
-    esc: 'Escape',
-    backspace: 'Backspace',
-    delete: 'Delete',
-    arrowup: 'ArrowUp',
-    arrowdown: 'ArrowDown',
-    arrowleft: 'ArrowLeft',
-    arrowright: 'ArrowRight',
-    home: 'Home',
-    end: 'End',
-    pageup: 'PageUp',
-    pagedown: 'PageDown',
-  }
-  const mapped = special[raw.toLowerCase()]
+  const mapped = normalizeKeyName(raw)
   if (mapped) return mapped
-  if (raw.length === 1 && raw >= ' ' && raw <= '~') return raw
-  throw new Error(`keypress does not support key ${raw}. Use special keys or one printable shortcut key.`)
+  throw new Error(`keypress does not support key ${raw}. Use special keys (Enter, Tab, Escape, Backspace, Delete, arrows, Home/End, PageUp/PageDown), Playwright key names (Space, Period, Comma, Digit1, KeyA, ...), or one printable character.`)
 }
 
 /**
@@ -281,14 +265,18 @@ export function parseBrowserRunScrollInput(input: unknown, ...rest: unknown[]): 
 }
 
 export function parseBrowserRunDomNodeInput(input: unknown, method: string): BrowserRunDomNodeInput {
+  // `tab.dom_cua.click("css:#save")` — a bare node id string — is what models
+  // write; accept it alongside { node_id } / { nodeId }.
   const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const nodeId = typeof candidate.node_id === 'string'
-    ? candidate.node_id
-    : typeof candidate.nodeId === 'string'
-      ? candidate.nodeId
-      : ''
+  const nodeId = typeof input === 'string'
+    ? input
+    : typeof candidate.node_id === 'string'
+      ? candidate.node_id
+      : typeof candidate.nodeId === 'string'
+        ? candidate.nodeId
+        : ''
   if (!nodeId.trim()) {
-    throw new Error(`${method} expects a node_id from tab.dom_cua.get_visible_dom().`)
+    throw new Error(`${method} expects a node_id from tab.dom_cua.get_visible_dom() (a string such as "css:#save", or { node_id }).`)
   }
   return { nodeId: nodeId.trim() }
 }

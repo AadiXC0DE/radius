@@ -15,14 +15,12 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { discoverChromiumExtensions } from '@inspector/profile-extractor'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const require = createRequire(import.meta.url)
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
-const electronExtensionFixtureRoot = join(
-  repoRoot,
-  'electron-dev/src/electron/spec/fixtures/extensions',
-)
+const electronExtensionFixtureRoot = resolveElectronSourcePath('electron/spec/fixtures/extensions')
 
 type ElectronLoadResult = {
   loaded: Array<{ id: string; name: string; version: string }>

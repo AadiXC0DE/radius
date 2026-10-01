@@ -27,6 +27,55 @@ import {
 
 type BrowserRunDragAndDropStrategy = 'auto' | 'native' | 'synthetic'
 
+/**
+ * Result lists stay plain arrays (index, length, map…) but also answer the
+ * Playwright locator verbs agents keep calling on them. Mind2Web traces show
+ * `links.count()` / `found.all()` / `links.first()` on `findLinks` results
+ * failing with "is not a function" in ~1 of 5 tasks; making the array answer
+ * those calls costs nothing and removes a wasted step each time.
+ */
+export type LocatorVerbList<T> = T[] & {
+  count(): Promise<number>
+  all(): Promise<T[]>
+  first(): T | undefined
+  last(): T | undefined
+  nth(index: number): T | undefined
+}
+
+/**
+ * The same verbs on the *pending* result, so `await findLinks(...).all()` and
+ * `await findLinks(...).count()` work without awaiting first — the exact shape
+ * production traces used (`findLinks(...).all is not a function`).
+ */
+export type LazyLocatorVerbList<T> = Promise<LocatorVerbList<T>> & {
+  count(): Promise<number>
+  all(): Promise<T[]>
+  first(): Promise<T | undefined>
+  last(): Promise<T | undefined>
+  nth(index: number): Promise<T | undefined>
+}
+
+export function withLocatorVerbsLazy<T>(pending: Promise<T[]>): LazyLocatorVerbList<T> {
+  const resolved = pending.then((items) => withLocatorVerbs(items))
+  return Object.assign(resolved, {
+    count: async () => (await resolved).length,
+    all: async () => [...(await resolved)],
+    first: async () => (await resolved)[0],
+    last: async () => { const items = await resolved; return items[items.length - 1] },
+    nth: async (index: number) => (await resolved)[index],
+  })
+}
+
+export function withLocatorVerbs<T>(items: T[]): LocatorVerbList<T> {
+  return Object.assign(items, {
+    count: async () => items.length,
+    all: async () => items,
+    first: () => items[0],
+    last: () => items[items.length - 1],
+    nth: (index: number) => items[index],
+  })
+}
+
 export type RadiuswrightFacadeOptions = {
   wc: WebContents
   cursor?: { move: BrowserRunCursorMove }
@@ -185,6 +234,10 @@ export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Re
         rootLocator.getByRole(role, roleOptions ?? {}) as never,
       getByText: (text: string | RegExp, textOptions?: { exact?: boolean }) =>
         rootLocator.getByText(text, textOptions ?? {}) as never,
+      getByLabel: (text: string | RegExp, labelOptions?: { exact?: boolean }) =>
+        rootLocator.getByLabel(text, labelOptions ?? {}) as never,
+      getByPlaceholder: (text: string | RegExp, placeholderOptions?: { exact?: boolean }) =>
+        rootLocator.getByPlaceholder(text, placeholderOptions ?? {}) as never,
     },
     getObservation: options.getObservation,
     recordAction: options.recordAction,
@@ -197,8 +250,12 @@ export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Re
       observeOptions.compact ? getBrowserPageSession(wc).compactObserve() : options.getObservation()
     ),
     dismissConsent,
-    findLinks: (query: { text?: string; href?: string } = {}, limit?: number) => getBrowserPageSession(wc).findLinks(query, limit),
-    search: (query: string, limit?: number) => getBrowserPageSession(wc).searchText(query, limit),
+    findLinks: (query: { text?: string; href?: string } = {}, limit?: number) => (
+      withLocatorVerbsLazy(getBrowserPageSession(wc).findLinks(query, limit))
+    ),
+    search: (query: string, limit?: number) => (
+      withLocatorVerbsLazy(getBrowserPageSession(wc).searchText(query, limit))
+    ),
     parseHtml: (html: string) => getBrowserPageSession(wc).parseHtml(html),
     snapshot: async (snapshotOptions: { maxChars?: number } = {}) => options.getVisibleDom(snapshotOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     visibleDom: (visibleOptions: { maxChars?: number } = {}) => options.getVisibleDom(visibleOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),

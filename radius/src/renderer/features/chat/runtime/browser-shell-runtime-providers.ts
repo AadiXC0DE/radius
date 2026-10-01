@@ -30,6 +30,7 @@ import {
 import {
   getRuntimeProviderCatalogsVersion,
   isRuntimeModelForProvider,
+  modelsForProvider,
   runtimeCatalogForProvider,
   runtimeModelGroupsForModel,
   subscribeToRuntimeProviderCatalogs,

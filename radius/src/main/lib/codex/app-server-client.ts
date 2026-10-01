@@ -1,3 +1,4 @@
+import { logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import readline from 'node:readline'
@@ -73,7 +74,12 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   async start(): Promise<void> {
     if (this.child) return
     const env = this.options.env ?? process.env
+    const commandResolveStartedAt = Date.now()
     const command = this.options.command ?? await ensureCodexAppServerCommand()
+    logFirstTurnTiming('codex-app-server', 'command-resolved', {
+      ms: Date.now() - commandResolveStartedAt,
+      explicitCommand: Boolean(this.options.command),
+    })
     // Radius does not yet surface Codex's hosted image-generation item. Leaving the
     // stable-by-default tool enabled also makes Azure OpenAI reject every turn
     // unless an image deployment is supplied through its provider-specific
@@ -92,6 +98,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     })
     this.child = child
     this.closed = false
+    logFirstTurnTiming('codex-app-server', 'spawned', { childPid: child.pid ?? null, rustLog: env.RUST_LOG ?? null })
 
     child.once('error', (error) => {
       this.failAll(error)

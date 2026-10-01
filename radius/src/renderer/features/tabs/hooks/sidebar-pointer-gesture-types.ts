@@ -125,7 +125,6 @@ export type UseSidebarPointerGestureControllerOptions = {
     shape: SidebarTabPreviewShape,
     rect: { height: number; width: number },
   ) => Promise<string | undefined>
-  discardTabTearOutPrime: () => Promise<void>
   holdNormalRowsForPinnedTabHandoff: () => void
   dragBoundaryLineCacheRef: MutableRef<Map<string, number>>
   dragGestureGenerationRef: MutableRef<number>

@@ -51,7 +51,6 @@ import type {
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
   PendingTearOutAdoption,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   TargetTearOutAdoptedRequest,
   TearOutHapticPattern,
@@ -207,6 +206,7 @@ import type {
   BrowserHarnessCursorNativeHideRequest,
   BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
+import type { BrowserHarnessSyntheticInputEvent } from '@shared/browser-harness/synthetic-input-contracts'
 import type {
   AgentHarnessCreateSessionRequest,
   AgentHarnessCreateSessionResponse,
@@ -250,6 +250,7 @@ import type {
   BrowserShellPermissionReplyPayload,
   BrowserShellPermissionReplyResponse,
   BrowserShellPlanReplyPayload,
+  BrowserShellQuestionResolvePayload,
   BrowserShellPlanReplyResponse,
   BrowserShellSaveTextFileRequest,
   BrowserShellSaveTextFileResponse,
@@ -277,6 +278,9 @@ import type {
   BrowserShellChatTurnResumeResponse,
   BrowserShellChatTurnSubscribeRequest,
   BrowserShellChatTurnSubscribeResponse,
+  BrowserShellChatTurnControlAttachRequest,
+  BrowserShellChatTurnControlAttachResponse,
+  BrowserShellChatTurnControlDetachRequest,
   BrowserShellChatTurnActiveForConversationRequest,
   BrowserShellChatTurnActiveForConversationResponse,
   BrowserShellChatTurnStartRequest,
@@ -1775,6 +1779,8 @@ declare global {
     materializeTab(
       webContentsId: number,
     ): BrowserShellElectronWebContentsMaterializeTabResult
+    /** Fork ≥ 44.2 sandbox 2.0.4: wake a hidden tab's renderer ahead of its bind. */
+    prewarmTab?(webContentsId: number): boolean
     validateCurrentWindowTabModel(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabModelValidationResult
@@ -2017,8 +2023,6 @@ declare global {
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>
-      primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => Promise<void>
-      discardTabTearOutPrime: () => Promise<void>
       consumePendingTabTearOut: () => Promise<PendingTearOutAdoption | null>
       openPagePopupWindow: (
         request: BrowserShellOpenPagePopupWindowRequest,
@@ -2186,10 +2190,6 @@ declare global {
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
-      updateChooserDialog: (
-        promptId: string,
-        request: BrowserShellChooserDialogRequest,
-      ) => Promise<boolean>
       hideChooserDialog: (promptId: string) => Promise<boolean>
       showFileDialog: (
         request: BrowserShellFileDialogRequest,
@@ -2463,6 +2463,7 @@ declare global {
       }
 
       passwordSavePrompt: {
+        onOwnerDeparture: (callback: () => void) => () => void
         show: (request: PasswordSavePromptShowRequest) => Promise<PasswordSavePromptDecision>
         hide: (request: PasswordSavePromptHideRequest) => Promise<boolean>
         isNativeAvailable: () => Promise<boolean>
@@ -2478,6 +2479,28 @@ declare global {
         ack: (payload: BrowserHarnessCursorAck) => void
         moveNative: (request: BrowserHarnessCursorNativeMoveRequest) => Promise<boolean>
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
+      }
+
+      /** Shell reports a bound ContentView's on-screen pane size; see pane-contracts. */
+      browserHarnessPane?: {
+        notifyResized: (event: { webContentsId: number; width: number; height: number }) => void
+      }
+
+      /** Main announces CDP-injected keyboard input per target WebContents; see synthetic-input-contracts. */
+      browserHarnessSyntheticInput?: {
+        onEvent: (
+          callback: (event: BrowserHarnessSyntheticInputEvent) => void,
+        ) => () => void
+      }
+
+      /** Every live browser tab id across all windows; see shared/tabs/live-browser-tab-ids. */
+      tabIdentity?: {
+        liveBrowserTabIds: () => Promise<{ ids: number[]; windowCount: number }>
+      }
+
+      /** Flush this renderer's DOM storage to disk now; see shared/storage/durable-state-flush. */
+      durableState?: {
+        flush: () => Promise<boolean>
       }
 
       agentHarness: {
@@ -2536,6 +2559,10 @@ declare global {
       chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => Promise<BrowserShellChatTurnResumeResponse>
       chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => Promise<BrowserShellChatTurnSubscribeResponse>
       chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
+      chatTurnControlAttach: (
+        request: BrowserShellChatTurnControlAttachRequest,
+      ) => Promise<BrowserShellChatTurnControlAttachResponse>
+      chatTurnControlDetach: (request: BrowserShellChatTurnControlDetachRequest) => void
       chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
@@ -2620,6 +2647,7 @@ declare global {
       chatPermissionReply: (
         payload: BrowserShellPermissionReplyPayload,
       ) => Promise<BrowserShellPermissionReplyResponse>
+      chatQuestionResolve: (payload: BrowserShellQuestionResolvePayload) => Promise<BrowserShellPermissionReplyResponse>
       chatPlanReply: (payload: BrowserShellPlanReplyPayload) => Promise<BrowserShellPlanReplyResponse>
       onChatAuthFallback: (
         callback: (payload: BrowserShellChatAuthFallbackPayload) => void,

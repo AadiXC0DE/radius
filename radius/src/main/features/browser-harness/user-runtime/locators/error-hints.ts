@@ -19,9 +19,13 @@ export function obstructionHint(value: unknown): string | null {
     role?: unknown
     recovery?: { kind?: unknown; cssPath?: unknown; elementHtml?: unknown } | null
   }
-  const recovery = hitTarget.recovery
+  const recovery = hitTarget.recovery as { kind?: unknown; cssPath?: unknown; elementHtml?: unknown; frameSrc?: unknown } | null | undefined
   const recoveryPath = recovery && typeof recovery.cssPath === 'string' ? recovery.cssPath : ''
   const recoveryHtml = recovery && typeof recovery.elementHtml === 'string' ? ` (${recovery.elementHtml})` : ''
+  if (recovery?.kind === 'frame' && recoveryPath) {
+    const src = typeof recovery.frameSrc === 'string' && recovery.frameSrc ? ` from ${recovery.frameSrc}` : ''
+    return `An iframe${src} is laid over the target${recoveryHtml}. Its controls live inside it: act through tab.playwright.frameLocator(${JSON.stringify(recoveryPath)}) (e.g. .getByRole('button', { name }) then .click()), or close the widget with its own Close control. Clicking the page underneath will keep failing.`
+  }
   if (recovery?.kind === 'dismiss' && recoveryPath) {
     return `An overlay is covering the target. Clear it first: locator(${JSON.stringify(recoveryPath)}).click()${recoveryHtml}, then retry the original action. Do not reissue the same target with a different action.`
   }
@@ -34,6 +38,21 @@ export function obstructionHint(value: unknown): string | null {
     return `The click is intercepted by locator(${JSON.stringify(hitTarget.cssPath)})${role}; dismiss/close that overlay, or retry with { force: true } to click through. Switching click→press on the same target will not help.`
   }
   return null
+}
+
+/**
+ * When the target is hidden because it sits in a collapsed container, the
+ * engine attaches `hiddenTarget` with the control that reveals it. Fold that
+ * into the error so the model opens the parent instead of polling the hidden
+ * element (the hidden-target anti-pattern observed in evals: 5 s waits on
+ * menu items, filter checkboxes and search boxes behind a toggle).
+ */
+export function hiddenHint(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null
+  const recovery = (value as { recovery?: { kind?: unknown; cssPath?: unknown; elementHtml?: unknown } | null }).recovery
+  if (!recovery || recovery.kind !== 'expand' || typeof recovery.cssPath !== 'string' || !recovery.cssPath) return null
+  const html = typeof recovery.elementHtml === 'string' && recovery.elementHtml ? ` (${recovery.elementHtml})` : ''
+  return `The target is hidden inside a collapsed container. Open it first: locator(${JSON.stringify(recovery.cssPath)}).click()${html}, then retry the original action.`
 }
 
 /**

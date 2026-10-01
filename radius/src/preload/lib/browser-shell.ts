@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { LIVE_BROWSER_TAB_IDS_CHANNEL, type LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
+import { DURABLE_STATE_FLUSH_CHANNEL } from '@shared/storage/durable-state-flush'
 import {
   DIALOG_PLAYGROUND_SHOW_CHANNEL,
   DIALOG_PLAYGROUND_CANCEL_CHANNEL,
@@ -23,7 +25,6 @@ import type {
   CommitTearOutPreviewRequest,
   GetTearOutSplitIntentRequest,
   PendingTearOutAdoption,
-  PrimeTearOutPreviewRequest,
   ReturnTearOutToDockedReplicaRequest,
   TargetTearOutAdoptedRequest,
   TearOutHapticPattern,
@@ -43,8 +44,6 @@ import {
   TEAROUT_PREVIEW_CANCEL_CHANNEL,
   TEAROUT_PREVIEW_COMMIT_CHANNEL,
   TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
-  TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL,
-  TEAROUT_PREVIEW_PRIME_CHANNEL,
   TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL,
   TEAROUT_CONSUME_PENDING_CHANNEL,
   TEAROUT_HAS_PENDING_CHANNEL,
@@ -197,7 +196,6 @@ import {
 import {
   CHOOSERS_HIDE_DIALOG_CHANNEL,
   CHOOSERS_SHOW_DIALOG_CHANNEL,
-  CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
@@ -318,6 +316,7 @@ import {
 import {
   PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
   PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT,
   PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
   type PasswordSavePromptDecision,
   type PasswordSavePromptHideRequest,
@@ -373,6 +372,7 @@ import {
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
   CHAT_PLAN_REPLY_CHANNEL,
+  CHAT_QUESTION_RESOLVE_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -384,6 +384,8 @@ import {
   CHAT_TURN_RESUME_CHANNEL,
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+  CHAT_TURN_CONTROL_DETACH_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
@@ -403,6 +405,7 @@ import {
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
   type BrowserShellPlanReplyPayload,
+  type BrowserShellQuestionResolvePayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -432,6 +435,9 @@ import {
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnControlAttachRequest,
+  type BrowserShellChatTurnControlAttachResponse,
+  type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
@@ -842,6 +848,8 @@ import {
 import {
   agentHarnessApi,
   browserHarnessCursorApi,
+  browserHarnessPaneApi,
+  browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
@@ -946,7 +954,6 @@ function summarizeChooserRequest(
     promptId: request?.promptId,
     kind: request?.kind,
     origin: request?.origin,
-    deviceCount: request?.devices?.length ?? 0,
     certificateCount: request?.certificates?.length ?? 0,
   }
 }
@@ -1537,16 +1544,12 @@ export const browserShell = {
   returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL, request) as Promise<boolean>
   },
-  primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => {
-    return ipcRenderer.invoke(TEAROUT_PREVIEW_PRIME_CHANNEL, request) as Promise<void>
-  },
-  discardTabTearOutPrime: () => {
-    return ipcRenderer.invoke(TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL) as Promise<void>
-  },
   consumePendingTabTearOut: () => {
     return (ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>)
       .then((pending) => {
-        pendingTabTearOutCache.markConsumed()
+        if (pending) {
+          pendingTabTearOutCache.markConsumed()
+        }
         return pending
       })
   },
@@ -2052,17 +2055,6 @@ export const browserShell = {
       })
       return response
     })
-  },
-  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) => {
-    tracePermissionSitePreload('updateChooserDialog invoke', {
-      promptId,
-      ...summarizeChooserRequest(request),
-    })
-    return ipcRenderer.invoke(
-      CHOOSERS_UPDATE_DIALOG_CHANNEL,
-      promptId,
-      request,
-    ) as Promise<boolean>
   },
   hideChooserDialog: (promptId: string) => {
     tracePermissionSitePreload('hideChooserDialog invoke', { promptId })
@@ -2807,6 +2799,13 @@ export const browserShell = {
   },
 
   passwordSavePrompt: {
+    onOwnerDeparture: (callback: () => void) => {
+      const handler = () => callback()
+      ipcRenderer.on(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(PASSWORD_SAVE_PROMPT_OWNER_DEPARTURE_EVENT, handler)
+      }
+    },
     show: (request: PasswordSavePromptShowRequest) => {
       return ipcRenderer.invoke(
         PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
@@ -2827,6 +2826,22 @@ export const browserShell = {
   },
 
   browserHarnessCursor: browserHarnessCursorApi,
+
+  browserHarnessPane: browserHarnessPaneApi,
+
+  browserHarnessSyntheticInput: browserHarnessSyntheticInputApi,
+
+  tabIdentity: {
+    liveBrowserTabIds: () => {
+      return ipcRenderer.invoke(LIVE_BROWSER_TAB_IDS_CHANNEL) as Promise<LiveBrowserTabIdsResponse>
+    },
+  },
+
+  durableState: {
+    flush: () => {
+      return ipcRenderer.invoke(DURABLE_STATE_FLUSH_CHANNEL) as Promise<boolean>
+    },
+  },
 
   agentHarness: agentHarnessApi,
 
@@ -2924,6 +2939,15 @@ export const browserShell = {
   },
   chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
     ipcRenderer.send(CHAT_TURN_UNSUBSCRIBE_CHANNEL, request)
+  },
+  chatTurnControlAttach: (request: BrowserShellChatTurnControlAttachRequest) => {
+    return ipcRenderer.invoke(
+      CHAT_TURN_CONTROL_ATTACH_CHANNEL,
+      request,
+    ) as Promise<BrowserShellChatTurnControlAttachResponse>
+  },
+  chatTurnControlDetach: (request: BrowserShellChatTurnControlDetachRequest) => {
+    ipcRenderer.send(CHAT_TURN_CONTROL_DETACH_CHANNEL, request)
   },
   chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL, request) as Promise<BrowserShellChatTurnActiveForConversationResponse>
@@ -3280,6 +3304,9 @@ export const browserShell = {
       CHAT_PERMISSION_REPLY_CHANNEL,
       payload,
     ) as Promise<BrowserShellPermissionReplyResponse>
+  },
+  chatQuestionResolve: (payload: BrowserShellQuestionResolvePayload) => {
+    return ipcRenderer.invoke(CHAT_QUESTION_RESOLVE_CHANNEL, payload) as Promise<BrowserShellPermissionReplyResponse>
   },
   chatPlanReply: (payload: BrowserShellPlanReplyPayload) => {
     return ipcRenderer.invoke(CHAT_PLAN_REPLY_CHANNEL, payload) as Promise<BrowserShellPlanReplyResponse>

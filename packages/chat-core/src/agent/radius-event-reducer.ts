@@ -301,6 +301,9 @@ export class RadiusAgentEventReducer {
     // here (even as an explicit no-op) or it is a compile error — no kind can be
     // silently dropped from the reduced state.
     switch (event.kind) {
+      case 'question.resolved':
+        // The item processor carries the durable question resolution.
+        return
       case 'message.delta':
       case 'message.completed': {
         const segmentId = stringValue(event.payload.itemId, event.parentId ?? event.eventId)

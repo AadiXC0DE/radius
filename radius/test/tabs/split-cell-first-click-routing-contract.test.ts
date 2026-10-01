@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const browserSplitCellSource = readFileSync(
   new URL('../../src/renderer/features/shell/components/browser-split-cell.tsx', import.meta.url),
@@ -20,15 +19,10 @@ const rendererGlobalTypesSource = readFileSync(
   new URL('../../src/renderer/global.d.ts', import.meta.url),
   'utf8',
 )
-const configuredElectronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT?.trim()
-const forkContentViewElementPath = configuredElectronSourceRoot
-  ? resolve(configuredElectronSourceRoot, 'lib/renderer/content-view/content-view-element.ts')
-  : fileURLToPath(
-      new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
-    )
-const forkContentViewElementSource = existsSync(forkContentViewElementPath)
-  ? readFileSync(forkContentViewElementPath, 'utf8')
-  : null
+const forkContentViewElementSource = readFileSync(
+  resolveElectronSourcePath('electron/lib/renderer/content-view/content-view-element.ts'),
+  'utf8',
+)
 
 test('split cell leaves inactive-pane first click delivery to native contentview', () => {
   assert.match(browserSplitCellSource, /const handlePointerDownCapture = React\.useCallback/)
@@ -64,11 +58,7 @@ test('native guest focus is observed without issuing another guest focus command
   assert.doesNotMatch(browserCellContentSource, /webContents\.addEventListener\('focus'/)
 })
 
-test('Radius browser contentviews opt into native first-mouse forwarding', {
-  skip: forkContentViewElementSource === null
-    ? 'Full Electron fork checkout is not available in this worktree.'
-    : false,
-}, () => {
+test('Radius browser contentviews opt into native first-mouse forwarding', () => {
   assert.ok(forkContentViewElementSource)
   assert.match(contentViewportSource, /setFirstMouseBehavior\?\.\('focus-and-forward'\)/)
   assert.match(contentViewportSource, /firstmousebehavior="focus-and-forward"/)

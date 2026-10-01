@@ -12,7 +12,7 @@ import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harnes
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { ClaudeCodeBrowserToolResultMetadata } from './dynamic-tools.ts'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
-import { browserPresentationDetails } from '@main/lib/browser-use/presentation-details.ts'
+import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
@@ -619,9 +619,9 @@ function browserPresentationFromClaudeToolResult(
   const toolUseRecord = toolUseResult && typeof toolUseResult === 'object' && !Array.isArray(toolUseResult)
     ? toolUseResult as Record<string, unknown>
     : undefined
-  return browserPresentationDetails(blockStructuredContent)
-    ?? browserPresentationDetails(toolUseRecord?.structuredContent)
-    ?? browserPresentationDetails(toolUseRecord)
+  return browserTranscriptDetails(blockStructuredContent)
+    ?? browserTranscriptDetails(toolUseRecord?.structuredContent)
+    ?? browserTranscriptDetails(toolUseRecord)
 }
 
 interface ClaudePlanMutation {

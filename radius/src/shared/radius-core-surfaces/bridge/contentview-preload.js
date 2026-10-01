@@ -6,6 +6,7 @@
   const META_NAME = 'electron-contentview-page-config';
   const TO_HOST_EVENT = '__electron_contentview_internal_page_to_host__';
   const TO_HOST_ATTRIBUTE = 'data-electron-contentview-page-message';
+  const REQUEST_READY_EVENT = '__electron_contentview_internal_page_request_ready__';
   try {
     if (
       window.location.protocol !== 'chrome-extension:' ||
@@ -140,6 +141,16 @@
       document.addEventListener('DOMContentLoaded', installObserver, { once: true });
     }
   }
+  function reannounceReady() {
+    // Interactive can precede deferred modules and DOMContentLoaded.
+    if (!sentReady) return;
+    sentReady = false;
+    maybeEmitReady();
+  }
+  window.addEventListener(REQUEST_READY_EVENT, reannounceReady);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) reannounceReady();
+  });
   if (document.readyState === 'loading') {
     window.addEventListener('DOMContentLoaded', maybeEmitReady, { once: true });
   } else {

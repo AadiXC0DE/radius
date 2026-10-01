@@ -44,7 +44,14 @@ export type BrowserShellPersistedNavigationHistory = {
 export type BrowserShellTabRestoreDisposition = 'immediate' | 'eager' | 'on-demand'
 
 export type BrowserShellPersistedTabEntry = {
+  /** Stable layout key within this snapshot (`tab-<index>`), not the tab's id. */
   id: string
+  /**
+   * The tab's browser tab id (Chromium SessionID) when it was persisted. The
+   * fork asks for this id back on restore so state keyed by tab id survives
+   * a relaunch; the fork's id generator is persisted, so it never collides.
+   */
+  browserTabId?: number
   url: string
   title?: string
   favicons?: string[]
@@ -266,8 +273,12 @@ function normalizeTab(
       ? record['restoreDisposition']
       : undefined
   const metadata = cloneJsonValue(record['metadata'])
+  const browserTabId = record['browserTabId']
   return {
     id,
+    ...(typeof browserTabId === 'number' && Number.isSafeInteger(browserTabId) && browserTabId > 0
+      ? { browserTabId }
+      : {}),
     url,
     ...(title ? { title } : {}),
     ...(favicons.length > 0 ? { favicons } : {}),

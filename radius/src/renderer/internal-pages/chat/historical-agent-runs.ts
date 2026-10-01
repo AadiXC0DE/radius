@@ -144,7 +144,7 @@ function steeringAwareFallbackManifest(
   steeringMessageCount: number,
 ): ChatTurnRenderManifest | undefined {
   if (steeringMessageCount <= 0) return undefined
-  const steeringStatus = buildChatTextRenderManifest('Steered conversation')
+  const steeringStatus = buildChatTextRenderManifest('')
   const finalAssistantBlocks = fallbackAssistantText
     ? [buildChatTextRenderManifest(fallbackAssistantText)]
     : []
@@ -154,11 +154,11 @@ function steeringAwareFallbackManifest(
     topLevelStatusBlocks: [],
     planDocumentBlocks: [],
     workBlocks: [{
-      itemCount: steeringMessageCount,
+      itemCount: 0,
       toolRowCount: 0,
       hasError: false,
       expandedTextBlocks: [],
-      pinnedStatusBlocks: Array.from({ length: steeringMessageCount }, () => steeringStatus),
+      pinnedStatusBlocks: [],
       segments: Array.from({ length: steeringMessageCount }, (_, steerOrdinal) => ({
         kind: 'steering' as const,
         steerOrdinal,

@@ -70,7 +70,6 @@ export async function tabs(
     .map((tab) => ({
       tabId: String(tab.tabId ?? ''),
       ...(tab.browserTabId !== undefined ? { browserTabId: String(tab.browserTabId) } : {}),
-      ...(tab.rendererWebContentsId !== undefined ? { rendererWebContentsId: tab.rendererWebContentsId } : {}),
       title: typeof tab.title === 'string' ? tab.title : '',
       url: typeof tab.url === 'string' ? tab.url : '',
       ...(typeof tab.favicon === 'string' && tab.favicon ? { favicon: tab.favicon } : {}),

@@ -246,3 +246,59 @@ test('constraint checklist: declare, cover on passing checkpoint, snapshot unmet
   })
   assert.deepEqual(store.snapshot()?.unmet, ['color: black', 'sorted by price'])
 })
+
+test('not.<matcher> negates locator and page matchers with auto-retry semantics', async () => {
+  const { facade } = makeFacade('https://shop.example/cart')
+  const soldOut = await facade.expect(fakeLocator({ text: 'In stock' }), { timeout: 0 }).not.toContainText('Sold out')
+  assert.equal(soldOut.ok, true)
+  assert.equal(soldOut.matcher, 'not.toContainText')
+
+  const wrong = await facade.expect(fakeLocator({ text: 'Sold out' }), { timeout: 0 }).not.toContainText('Sold out')
+  assert.equal(wrong.ok, false)
+
+  const page = await facade.expect(undefined, { timeout: 0 }).not.toHaveURL('/checkout')
+  assert.equal(page.ok, true)
+})
+
+test('toHaveValue, toBeDisabled, toBeEditable and toHaveClass read the matching locator methods', async () => {
+  const { facade } = makeFacade()
+  const locator = {
+    ...fakeLocator({ attributes: { class: 'btn btn-primary' } }),
+    inputValue: async () => 'hello',
+    isEnabled: async () => false,
+    isEditable: async () => true,
+  }
+  assert.equal((await facade.expect(locator).toHaveValue('hello')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveValue(/hel+o/)).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveValue('nope')).ok, false)
+  assert.equal((await facade.expect(locator).toBeDisabled()).ok, true)
+  assert.equal((await facade.expect(locator).toBeEditable()).ok, true)
+  assert.equal((await facade.expect(locator).toHaveClass('btn-primary')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveClass(/^btn/)).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveClass('primary')).ok, false)
+})
+
+test('the remaining Playwright matchers read their locator methods', async () => {
+  const { facade } = makeFacade()
+  const locator = {
+    ...fakeLocator({ count: 1, text: '', attributes: { class: 'a b', id: 'main' } }),
+    inputValue: async () => '',
+    isFocused: async () => true,
+    isInViewport: async () => true,
+    computedStyle: async (name: string) => (name === 'display' ? 'flex' : ''),
+    ariaRole: async () => 'button',
+    selectedValues: async () => ['x', 'y'],
+  }
+  assert.equal((await facade.expect(locator).toBeAttached()).ok, true)
+  assert.equal((await facade.expect(locator).toBeEmpty()).ok, true)
+  assert.equal((await facade.expect(locator).toBeFocused()).ok, true)
+  assert.equal((await facade.expect(locator).toBeInViewport()).ok, true)
+  assert.equal((await facade.expect(locator).toContainClass('b')).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toContainClass('c')).ok, false)
+  assert.equal((await facade.expect(locator).toHaveId('main')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveCSS('display', 'flex')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveRole('button')).ok, true)
+  assert.equal((await facade.expect(locator).toHaveValues(['x', 'y'])).ok, true)
+  assert.equal((await facade.expect(locator, { timeout: 0 }).toHaveValues(['x'])).ok, false)
+  assert.equal((await facade.expect(fakeLocator({ count: 0 }), { timeout: 0 }).not.toBeAttached()).ok, true)
+})

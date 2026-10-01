@@ -69,6 +69,19 @@ export class FakeCdp implements AgentPageCdp {
     return {}
   }
 
+  /** Recorded like the raw CDP call so existing `sent` assertions keep working. */
+  inputScales: number[] = []
+
+  async applyViewportEmulation(params: Record<string, unknown>, inputScale = 1): Promise<void> {
+    this.sent.push({ method: 'Emulation.setDeviceMetricsOverride', params })
+    this.inputScales.push(inputScale)
+  }
+
+  async clearViewportEmulation(): Promise<void> {
+    this.sent.push({ method: 'Emulation.clearDeviceMetricsOverride', params: {} })
+    this.inputScales.push(1)
+  }
+
   async evaluatePageFunction(
     source: string | ((...args: never[]) => unknown),
     args?: unknown[],
@@ -104,7 +117,8 @@ export function makeHarnessContext(overrides: {
   sessionId?: string
   profileId?: string | null
   browserTabId?: number
-  currentBrowserTab?: { tabId: string; title: string; url: string }
+  currentBrowserTab?: { tabId: string; title: string; url: string; browserTabId?: string }
+  browserUrl?: string
   turnId?: string
 } = {}): RadiusAgentHostBrowserHarnessContext {
   return {
@@ -117,6 +131,7 @@ export function makeHarnessContext(overrides: {
       persistenceRootPath: '/tmp/profile',
     },
     currentBrowserTab: overrides.currentBrowserTab,
+    ...(overrides.browserUrl !== undefined ? { browserUrl: overrides.browserUrl } : {}),
     openBrowserTabs: overrides.currentBrowserTab ? [overrides.currentBrowserTab] : [],
     controlLease: {
       requestId: 'req-1',

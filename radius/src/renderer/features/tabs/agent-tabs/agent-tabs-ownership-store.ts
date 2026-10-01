@@ -1,12 +1,13 @@
-import type { AgentTabOwnership } from '@shared/tabs/agent-tabs'
+import type { AgentTabControlState, AgentTabOwnership } from '@shared/tabs/agent-tabs'
 
 export type AgentTabRecord = {
   ownership: AgentTabOwnership
   groupTitle?: string
+  controlState?: AgentTabControlState
 }
 
 export class AgentTabsOwnershipStore {
-  private readonly records = new Map<number, AgentTabRecord>()
+  private readonly records = new Map<number, Map<string, AgentTabRecord>>()
   private readonly listeners = new Set<() => void>()
   private version = 0
 
@@ -26,21 +27,35 @@ export class AgentTabsOwnershipStore {
   /** Monotonic change counter — the snapshot for useSyncExternalStore. */
   readonly getVersion = (): number => this.version
 
-  get(tabId: number): AgentTabRecord | undefined {
-    return this.records.get(tabId)
+  get(tabId: number, ownerId?: string): AgentTabRecord | undefined {
+    const owners = this.records.get(tabId)
+    if (!owners) return undefined
+    if (ownerId) return owners.get(ownerId)
+    const records = [...owners.values()]
+    if (records.length === 0) return undefined
+    const owned = records.find((record) => record.ownership === 'owned')
+    const active = records.find((record) => (record.controlState ?? 'active') === 'active')
+    return {
+      ...(owned ?? records[0]),
+      controlState: active ? 'active' : 'stale',
+    }
   }
 
-  set(tabId: number, record: AgentTabRecord): void {
-    this.records.set(tabId, record)
+  set(tabId: number, record: AgentTabRecord, ownerId = 'legacy'): void {
+    const owners = this.records.get(tabId) ?? new Map<string, AgentTabRecord>()
+    owners.set(ownerId, { ...record, controlState: record.controlState ?? 'active' })
+    this.records.set(tabId, owners)
     this.notify()
   }
 
-  delete(tabId: number): AgentTabRecord | undefined {
-    const record = this.records.get(tabId)
-    if (record !== undefined) {
-      this.records.delete(tabId)
-      this.notify()
-    }
+  delete(tabId: number, ownerId?: string): AgentTabRecord | undefined {
+    const owners = this.records.get(tabId)
+    if (!owners) return undefined
+    const record = ownerId ? owners.get(ownerId) : this.get(tabId)
+    if (ownerId) owners.delete(ownerId)
+    else owners.clear()
+    if (owners.size === 0) this.records.delete(tabId)
+    this.notify()
     return record
   }
 
@@ -48,6 +63,36 @@ export class AgentTabsOwnershipStore {
     let changed = false
     for (const tabId of this.records.keys()) {
       if (!liveTabIds.has(tabId)) changed = this.records.delete(tabId) || changed
+    }
+    if (changed) this.notify()
+  }
+
+  copyOwners(sourceTabId: number, targetTabId: number): void {
+    const source = this.records.get(sourceTabId)
+    if (!source) return
+    this.records.set(targetTabId, new Map(
+      [...source.entries()].map(([ownerId, record]) => [ownerId, { ...record }]),
+    ))
+    this.notify()
+  }
+
+  setOwnerControlState(ownerId: string, state: AgentTabControlState): void {
+    let changed = false
+    for (const owners of this.records.values()) {
+      const record = owners.get(ownerId)
+      if (!record || record.controlState === state) continue
+      owners.set(ownerId, { ...record, controlState: state })
+      changed = true
+    }
+    if (changed) this.notify()
+  }
+
+  deleteOwner(ownerId: string): void {
+    let changed = false
+    for (const [tabId, owners] of this.records) {
+      if (!owners.delete(ownerId)) continue
+      if (owners.size === 0) this.records.delete(tabId)
+      changed = true
     }
     if (changed) this.notify()
   }
@@ -60,21 +105,27 @@ export class AgentTabsOwnershipStore {
   }
 
   ownership(tabId: number): AgentTabOwnership | null {
-    return this.records.get(tabId)?.ownership ?? null
+    return this.get(tabId)?.ownership ?? null
   }
 
   /** Tab ids of agent-OWNED tabs — excluded from session persistence. */
   ownedTabIds(): Set<number> {
     const owned = new Set<number>()
-    for (const [tabId, record] of this.records) {
-      if (record.ownership === 'owned') owned.add(tabId)
+    for (const [tabId, owners] of this.records) {
+      if ([...owners.values()].some((record) => record.ownership === 'owned')) owned.add(tabId)
     }
     return owned
   }
 
   /** Tab ids currently under agent control. Drives claimed-tab chrome. */
   claimedTabIds(): Set<number> {
-    return new Set(this.records.keys())
+    const claimed = new Set<number>()
+    for (const [tabId, owners] of this.records) {
+      if ([...owners.values()].some((record) => (record.controlState ?? 'active') === 'active')) {
+        claimed.add(tabId)
+      }
+    }
+    return claimed
   }
 }
 

@@ -247,7 +247,7 @@ export function estimateChatTurnRenderManifestHeight(
     height += 72 + estimateChatTextRenderManifestHeight(block, charactersPerLine, 22)
   }
   for (const block of manifest.workBlocks) {
-    height += 52
+    if (block.itemCount > 0) height += 52
     for (const pinned of block.pinnedStatusBlocks) {
       height += 24 + estimateChatTextRenderManifestHeight(pinned, charactersPerLine, 22)
     }

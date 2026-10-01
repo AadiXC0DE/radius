@@ -11,6 +11,7 @@ import {
   aggregateTabMutationScenarioRuns,
   buildTabMutationScenarioPlan,
   evaluateTabMutationRegression,
+  partitionTabMutationFailures,
 } from '../../scripts/lib/tab-mutation-performance-regression.mjs'
 
 function passingCommand(nativeAckP95Ms: number, frameP95Ms: number) {
@@ -359,4 +360,40 @@ test('tab-mutation runner accepts the pnpm argument separator', () => {
   assert.deepEqual(plan.tabCounts, [1])
   assert.equal(plan.commandCount, 2)
   assert.equal(plan.runCount, 5)
+})
+
+test('correctness failures that mention "exceeds" are never treated as budgets', () => {
+  const partitioned = partitionTabMutationFailures([
+    'fresh.matrix-20.close.snapshotEventCount 3 exceeds nativeMutationBatches 2',
+    'fresh.matrix-20.close.observerEvents 4 != nativeMutationBatches 2',
+    'fresh.matrix-20.newTab.ackP95Ms 283 exceeds 50',
+    'fresh.close.nativeAckP95Ms 70-tab 9 exceeds 1-tab scaling limit 7.70',
+  ])
+  assert.deepEqual(partitioned.correctness, [
+    'fresh.matrix-20.close.snapshotEventCount 3 exceeds nativeMutationBatches 2',
+    'fresh.matrix-20.close.observerEvents 4 != nativeMutationBatches 2',
+  ])
+  assert.deepEqual(partitioned.budget, [
+    'fresh.matrix-20.newTab.ackP95Ms 283 exceeds 50',
+    'fresh.close.nativeAckP95Ms 70-tab 9 exceeds 1-tab scaling limit 7.70',
+  ])
+})
+
+test('budget failures are separated from correctness failures for diagnostic runtimes', () => {
+  const partitioned = partitionTabMutationFailures([
+    'fresh.matrix-20.newTab.ackP95Ms 283 exceeds 50',
+    'fresh.matrix-20: benchmark budget failure: frame p95 over budget',
+    'fresh.matrix-20.close.lostCount must be 0, got 2',
+    'focus-cold missing required scenario',
+    'restored.matrix-20.newTab.ackP95Ms missing required sample',
+  ])
+  assert.deepEqual(partitioned.budget, [
+    'fresh.matrix-20.newTab.ackP95Ms 283 exceeds 50',
+    'fresh.matrix-20: benchmark budget failure: frame p95 over budget',
+  ])
+  assert.deepEqual(partitioned.correctness, [
+    'fresh.matrix-20.close.lostCount must be 0, got 2',
+    'focus-cold missing required scenario',
+    'restored.matrix-20.newTab.ackP95Ms missing required sample',
+  ])
 })
