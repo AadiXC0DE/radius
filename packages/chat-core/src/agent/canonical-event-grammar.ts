@@ -195,6 +195,11 @@ export class CanonicalEventGrammarValidator {
       return violations
     }
 
+    if (event.kind === 'transcript.retracted' && Array.isArray(event.payload?.targets)) {
+      for (const target of event.payload.targets) {
+        if (target && typeof target.kind === 'string' && typeof target.id === 'string') scope.itemPhases.delete(`${target.kind}:${target.id}`)
+      }
+    }
     const family = itemFamilyForKind(event.kind)
     if (family) {
       const itemKey = itemKeyForEvent(event, family)

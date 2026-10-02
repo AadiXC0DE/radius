@@ -489,6 +489,7 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
         case 'turn.started':
         case 'turn.heartbeat':
         case 'message.started':
+        case 'transcript.retracted':
             return [];
         case 'turn.completed': {
             const result = {
@@ -681,7 +682,29 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
     }
 }
 export function projectCanonicalRadiusEventsToAgentEvents(events) {
-    return events.flatMap((event) => projectCanonicalRadiusEventToAgentEvents(event));
+    return visibleCanonicalRadiusEvents(events).flatMap((event) => projectCanonicalRadiusEventToAgentEvents(event));
+}
+/** Retractions remain in the journal; all projections replay the same tombstones. */
+export function visibleCanonicalRadiusEvents(events) {
+    const targets = new Set();
+    for (const event of events) {
+        if (event.kind !== 'transcript.retracted' || !Array.isArray(event.payload.targets))
+            continue;
+        for (const target of event.payload.targets) {
+            if (target && typeof target.id === 'string' && typeof target.kind === 'string') {
+                targets.add(`${event.source}:${target.kind}:${target.id}`);
+            }
+        }
+    }
+    if (!targets.size)
+        return [...events];
+    return events.filter((event) => {
+        const kind = event.kind.startsWith('message.') ? 'message'
+            : event.kind.startsWith('reasoning.') ? 'reasoning'
+                : event.kind.startsWith('tool.') ? 'tool' : undefined;
+        const id = kind === 'tool' ? event.payload.toolId : event.payload.itemId;
+        return !kind || typeof id !== 'string' || !targets.has(`${event.source}:${kind}:${id}`);
+    });
 }
 function eventToolPayload(event) {
     const metadata = event.tool;

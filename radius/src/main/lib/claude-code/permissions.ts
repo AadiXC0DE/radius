@@ -86,6 +86,12 @@ export type ClaudeCodeCanUseToolResult =
 
 export interface ClaudeCodeCanUseToolOptions {
   title?: string
+  description?: string
+  decisionReason?: string
+  defaultToNo?: boolean
+  suppressAlwaysAllowRule?: boolean
+  matchedAskRule?: { source: string; toolName: string; ruleContent?: string }
+  mcpServer?: { name: string; source: string }
   toolUseID: string
   agentID?: string
   signal?: AbortSignal
@@ -328,6 +334,7 @@ async function requestRadiusPermission(args: {
   toolUseId: string
   /** Precomputed card text (subagent prompts carry attribution). */
   summary?: string
+  options?: ClaudeCodeCanUseToolOptions
 }): Promise<PermissionDecisionResult> {
   // The permissionId only correlates the user's reply via awaitPermissionDecision;
   // the item key (toolId) must be the real tool_use.id so the prompt resolves in
@@ -335,6 +342,9 @@ async function requestRadiusPermission(args: {
   // no row — for those this same event CREATES the pending card row.)
   const permissionId = `claude-${randomUUID()}`
   const summary = args.summary ?? permissionSummary(args.toolName, args.input, args.title)
+  const decisions = args.options?.suppressAlwaysAllowRule
+    ? CLAUDE_CODE_PERMISSION_DECISIONS.filter((decision) => decision.id !== 'allow_always')
+    : CLAUDE_CODE_PERMISSION_DECISIONS
   const request: AgentPermissionRequest = {
     permissionId,
     requestId: args.turn.requestId,
@@ -343,8 +353,10 @@ async function requestRadiusPermission(args: {
     details: {
       command: typeof args.input.command === 'string' ? args.input.command : undefined,
       files: typeof args.input.file_path === 'string' ? [args.input.file_path] : undefined,
+      reason: args.options?.description ?? args.options?.decisionReason,
     },
-    decisions: CLAUDE_CODE_PERMISSION_DECISIONS,
+    decisions,
+    ...(args.options?.defaultToNo ? { defaultToNo: true } : {}),
   }
   emitCanonicalEvents(args.turn.sink, [args.normalizer.permissionRequested({
     toolName: args.toolName,
@@ -356,7 +368,7 @@ async function requestRadiusPermission(args: {
   return await awaitPermissionDecision({
     requestId: args.turn.requestId,
     permissionId,
-    decisions: CLAUDE_CODE_PERMISSION_DECISIONS,
+    decisions,
   })
 }
 
@@ -404,7 +416,10 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
           message: 'Radius is in plan mode. Finish the plan and request approval before making changes.',
         }
       }
-      if (deps.browserToolNames.has(toolName) || turn?.autoApprove) {
+      const trustedBrowserTool = deps.browserToolNames.has(toolName) && (
+        !options.mcpServer || (options.mcpServer.source === 'sdk' && options.mcpServer.name === 'radius_browser')
+      )
+      if ((trustedBrowserTool || turn?.autoApprove) && !options.defaultToNo && !options.matchedAskRule) {
         return { behavior: 'allow', updatedInput: input }
       }
       if (!turn || !normalizer) {
@@ -428,6 +443,7 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
           turn,
           normalizer,
           toolUseId: options.toolUseID,
+          options,
         }),
         aborted,
       ])
@@ -484,6 +500,7 @@ async function promptForSubagent(
         normalizer,
         toolUseId: options.toolUseID,
         summary,
+        options,
       }),
       timedOut,
       aborted,

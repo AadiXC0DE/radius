@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.88",
+  "version": "0.1.89-nightly.2",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -98,7 +98,7 @@
     "release:dry-run": "pnpm build:mac:unsigned"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.257",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.286",
     "@anthropic-ai/sdk": "^0.93.0",
     "@contextcompany/api": "^1.0.2",
     "@contextcompany/custom": "^1.0.1",

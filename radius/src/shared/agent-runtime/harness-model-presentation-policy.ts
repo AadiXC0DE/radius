@@ -19,8 +19,8 @@ const MODEL_PRESENTATION_POLICIES: Partial<Record<BrowserShellRuntimeProvider, A
     maxPrimaryModels: 3,
     primaryCanonicalModelIds: [
       'claude-fable-5-1',
-      'claude-opus-5',
-      'claude-sonnet-5',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
     ],
   },
 }

@@ -13,12 +13,18 @@ export default {
         { find: '@inspector/chat-ui/tools', replacement: `${root}/packages/chat-ui/src/tools/QuestionPrompt.tsx` },
         { find: 'react-dom', replacement: `${root}/radius/node_modules/react-dom` },
         { find: 'react', replacement: `${root}/radius/node_modules/react` },
+        // The test root is the monorepo; the production root is radius/.
+        ...['prosemirror-state', 'prosemirror-model', 'prosemirror-view', 'prosemirror-transform']
+          .map((find) => ({ find, replacement: `${root}/radius/node_modules/${find}` })),
       ],
     }),
     dedupe: [...RADIUS_VITE_DEDUPE],
     extensions: [...RADIUS_VITE_RESOLVE_EXTENSIONS],
   },
   test: { include: [
+    'packages/chat-ui/src/components/__tests__/SystemNoticeView.test.tsx',
+    'packages/chat-ui/src/UserMessage/__tests__/UserMessage.copy.test.tsx',
+    'packages/chat-core/src/__tests__/StreamingSessionService.test.ts',
     'radius/test/chat-surface/codex-model-dropdown.test.tsx',
     'radius/test/chat-surface/model-catalog-delivery.test.tsx',
     'radius/test/chat-surface/agent-auth-model-availability.test.tsx',
@@ -27,6 +33,7 @@ export default {
     'radius/test/chat-surface/async-question-flow.test.tsx',
     'radius/test/chat-surface/question-steer-race.test.tsx',
     'packages/chat-ui/src/tools/__tests__/QuestionPrompt.test.tsx',
+    'packages/chat-ui/src/tools/__tests__/PermissionApproval.test.tsx',
     'packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.actions.test.tsx',
     'packages/chat-core/src/__tests__/chat-turn-render-manifest.test.ts',
     'packages/chat-core/src/__tests__/canonical-radius-events.test.ts',

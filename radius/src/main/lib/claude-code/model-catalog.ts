@@ -206,7 +206,7 @@ export async function fetchClaudeCodeModelCatalog(
     : undefined
   const cacheFingerprint = createAgentHarnessModelCatalogFingerprint({
     schemaVersion: AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION,
-    runtime: '@anthropic-ai/claude-agent-sdk@0.3.257',
+    runtime: '@anthropic-ai/claude-agent-sdk@0.3.286',
     catalogPolicy: credentialSource === CLAUDE_CODE_API_KEY_CREDENTIAL_SOURCE
       ? 'anthropic-models-api-intersect-runtime-v1'
       : 'claude-code-supported-models-v1',
@@ -240,7 +240,7 @@ export async function fetchClaudeCodeModelCatalog(
       credentialSource,
       providerDefaultModel,
       defaultModel: providerDefaultModel,
-      models,
+      models: models.map((model) => ({ ...model, providerDefault: model.id === providerDefaultModel })),
     }
   }
 

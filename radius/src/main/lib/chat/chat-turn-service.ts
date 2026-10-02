@@ -144,6 +144,7 @@ import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
+import { claudeCodeSessionManager } from '../claude-code/session-manager'
 import {
   CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
   ChatTurnViewportProjector,
@@ -634,6 +635,18 @@ export class ChatTurnService {
       }
     }
     const modelId = modelIdForRequest(request, source)
+    if (source === 'claude-code') {
+      // A newer host request supersedes an in-flight retry even before its
+      // runtime is attached (for example, while the surface is subscribing).
+      claudeCodeSessionManager.recordConversationActivity(request.conversationId)
+    }
+    if (source === 'claude-code' && request.request.restartPolicy === 'replace-active') {
+      try {
+        await claudeCodeSessionManager.prepareRefusalRetry(request)
+      } catch (error) {
+        return { ok: false, requestId: request.requestId, error: error instanceof Error ? error.message : String(error) }
+      }
+    }
     const existingActive = this.findActiveTurnForRequest(request, cwd, source, modelId)
     if (existingActive) {
       if (request.request.restartPolicy === 'replace-active') {

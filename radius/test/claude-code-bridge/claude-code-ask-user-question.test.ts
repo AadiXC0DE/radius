@@ -123,6 +123,7 @@ async function harnessWithTurn(args?: { permissionMode?: string; subagentPermiss
     sessionStore: () => ({
       getClaudeSessionId: () => null,
       setClaudeSessionId: () => {},
+      commitRefusalRetry: () => {},
     }),
     ...(args?.subagentPermissionTimeoutMs != null
       ? { subagentPermissionTimeoutMs: args.subagentPermissionTimeoutMs }

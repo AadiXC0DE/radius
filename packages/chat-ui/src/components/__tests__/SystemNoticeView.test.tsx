@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { SystemNoticeView } from '../SystemNoticeView'
 import { ChatVirtualRowGeometryContext } from '../../contexts/ChatVirtualRowGeometryContext'
+import { ChatMessageEditingContext } from '../../contexts/ChatMessageEditingContext'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -24,6 +25,28 @@ describe('SystemNoticeView', () => {
   afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
+  })
+
+  it('offers edit and retry only for an identifiable human prompt and targets that exact message', async () => {
+    const requested: string[] = []
+    const render = (details?: Record<string, unknown>) => (
+      <ChatMessageEditingContext.Provider value={{
+        editingKey: null, editingIndex: null, setEditingState() {},
+        canEditMessage: (key) => key === 'original-prompt',
+        requestEditMessage: (key) => requested.push(key),
+      }}>
+        <SystemNoticeView item={{ kind: 'system', key: 'refusal', level: 'warning', display: 'status', message: 'Claude could not answer.', details }} />
+      </ChatMessageEditingContext.Provider>
+    )
+    await act(async () => root.render(render({ refusedMessageId: 'original-prompt' })))
+    const button = container.querySelector('button')!
+    expect(button.textContent).toBe('Edit and retry')
+    await act(async () => button.click())
+    expect(requested).toEqual(['original-prompt'])
+    await act(async () => root.render(render({ refusedMessageId: 'missing-prompt' })))
+    expect(container.querySelector('button')).toBeNull()
+    await act(async () => root.render(render()))
+    expect(container.querySelector('button')).toBeNull()
   })
 
   it('renders pending historical projections as an accessible skeleton', async () => {

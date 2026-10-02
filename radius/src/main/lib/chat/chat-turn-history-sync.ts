@@ -1,5 +1,7 @@
 import type { ChatMessage, ChatMessagePart } from '@inspector/contracts'
 import type { AgentEvent, CanonicalRadiusAgentEvent } from '@inspector/chat-core'
+import * as canonicalEventsModule from '@inspector/chat-core/agent/canonical-radius-events'
+const { visibleCanonicalRadiusEvents } = (Reflect.get(canonicalEventsModule, 'default') ?? canonicalEventsModule) as typeof canonicalEventsModule
 import type {
   BrowserShellChatEndPayload,
   BrowserShellChatTurnStartRequest,
@@ -36,7 +38,7 @@ function assistantTextFromEvents(events: CanonicalRadiusAgentEvent[]): string {
   const finalText = new Map<string, string>()
   const deltaText = new Map<string, string[]>()
 
-  for (const event of events) {
+  for (const event of visibleCanonicalRadiusEvents(events)) {
     if (event.kind !== 'message.delta' && event.kind !== 'message.completed') continue
     const key = eventSegmentId(event)
     if (!seen.has(key)) {
@@ -124,7 +126,7 @@ function sqliteMessagesFromChatMessages(messages: ChatMessage[]): SqliteChatHist
 }
 
 function eventPartsFromCanonicalEvents(events: CanonicalRadiusAgentEvent[]): ChatMessagePart[] {
-  return events
+  return visibleCanonicalRadiusEvents(events)
     .flatMap((event) => agentEventsFromCanonicalEvent(event))
     .map(sanitizeAgentEventForHistory)
     .filter((event): event is AgentEvent => event !== null)

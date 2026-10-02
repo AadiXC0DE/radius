@@ -159,6 +159,8 @@ export interface AgentPermissionRequest {
   }
   /** Available decisions, in display order. */
   decisions: AgentPermissionDecisionOption[]
+  /** Default to decline and disable the global one-key approval shortcut. */
+  defaultToNo?: boolean
   /**
    * Discriminates the blocking-interaction card. Absent or
    * `'permission'` renders the approval card (back-compat with

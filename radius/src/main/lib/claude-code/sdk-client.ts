@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   query,
   type ModelInfo,
@@ -70,6 +71,7 @@ export function claudeCodeUserMessage(
   text: string,
   images: readonly ClaudeCodeUserInputImage[] = [],
   priority?: ClaudeCodeUserMessagePriority,
+  uuid: string = randomUUID(),
 ): SDKUserMessage {
   const content: Array<Record<string, unknown>> = []
   if (text.trim()) content.push({ type: 'text', text })
@@ -82,6 +84,11 @@ export function claudeCodeUserMessage(
   }
   return {
     type: 'user',
+    // This boundary carries Radius composer submissions/steers, not tool or
+    // background-task messages. The CLI requires explicit human provenance
+    // to fold priority-now inputs into an active turn without interrupting it.
+    origin: { kind: 'human' },
+    uuid: uuid as SDKUserMessage['uuid'],
     message: {
       role: 'user',
       content: content.length > 0 ? (content as never) : (text as never),
@@ -141,10 +148,11 @@ export class ClaudeCodeSdkClient {
     text: string,
     images: readonly ClaudeCodeUserInputImage[] = [],
     priority?: ClaudeCodeUserMessagePriority,
+    uuid?: string,
   ): boolean {
     if (this.closed) return false
     if (!text.trim() && images.length === 0) return false
-    return this.input.push(claudeCodeUserMessage(text, images, priority))
+    return this.input.push(claudeCodeUserMessage(text, images, priority, uuid))
   }
 
   async interrupt(): Promise<void> {

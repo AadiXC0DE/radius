@@ -632,6 +632,9 @@ class StreamingSessionServiceImpl {
         const baseMessages = options?.baseMessages ?? session.state.messages;
         const rollbackMessagesOnError = options?.rollbackMessagesOnError;
         const lifecycleKind = options?.kind ?? (options?.baseMessages ? 'resubmit' : 'send');
+        const replacesMessageId = lifecycleKind === 'resubmit'
+            ? (rollbackMessagesOnError ?? session.state.messages)[baseMessages.length]?.id
+            : undefined;
         await this.stopActiveRunForRestart(scopeId, sessionId, session);
         // Create abort controller for this request
         const abortController = new AbortController();
@@ -755,6 +758,7 @@ class StreamingSessionServiceImpl {
                 provider: options?.body?.provider,
                 activeTurnIndex: activeTurnIndex ?? undefined,
                 ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' } : {}),
+                ...(replacesMessageId ? { replacesMessageId } : {}),
                 mentionContexts: options?.body?.mentionContexts,
                 attachments: options?.body?.attachments,
                 imageAttachments: options?.body?.imageAttachments,
@@ -897,6 +901,18 @@ class StreamingSessionServiceImpl {
             // e.g., 'data-normalizedAgentEvent' for pre-normalized agent events
             if (chunkType.startsWith('data-')) {
                 const dataChunk = chunk;
+                if (chunkType === 'data-retractedTextSegments') {
+                    const ids = dataChunk.data?.ids;
+                    const currentAssistant = assistantMessage;
+                    if (Array.isArray(ids) && currentAssistant) {
+                        const removed = new Set(ids.filter((id) => typeof id === 'string'));
+                        currentAssistant.parts = currentAssistant.parts.filter((part) => part.type !== 'text' || !removed.has(part.id ?? ''));
+                        if (currentTextSegment && removed.has(currentTextSegment.id))
+                            currentTextSegment = null;
+                        updateMessagesWithAssistant();
+                    }
+                    continue;
+                }
                 if (chunkType === 'data-normalizedAgentEvent' && dataChunk.data) {
                     const event = dataChunk.data;
                     const sessionKey = this.getKey(session.scopeId, session.id);
