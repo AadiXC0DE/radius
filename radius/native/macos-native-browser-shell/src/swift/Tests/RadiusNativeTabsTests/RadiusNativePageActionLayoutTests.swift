@@ -12,7 +12,7 @@ final class RadiusNativePageActionLayoutTests: XCTestCase {
     _ body: (NSView) throws -> Void) throws {
     let session = RadiusNativeSidebarPageActions()
     let content = session.makeContent(presentation: .init(enabled: true, targetWebContentsId: 1,
-      extensionActions: extensions, chatActionVisible: true, bookmarkActionVisible: true,
+      extensionActions: extensions,  bookmarkActionVisible: true,
       bookmarkActionEnabled: true, siteMenuVisible: true, siteActionEnabled: true),
       dark: dark, onAction: { _ in })
     let window = NSWindow(contentRect: content.view.bounds, styleMask: [.borderless], backing: .buffered, defer: true)

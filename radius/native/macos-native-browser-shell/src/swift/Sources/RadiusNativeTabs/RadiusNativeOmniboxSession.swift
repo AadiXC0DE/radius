@@ -1,6 +1,28 @@
 import Foundation
 
+public struct RadiusNativeOmniboxSubaction: Codable, Equatable, Sendable {
+  public let id: String
+  public let label: String
+  public let placeholder: String?
+  public init(id: String, label: String, placeholder: String? = nil) {
+    self.id = id; self.label = label; self.placeholder = placeholder
+  }
+}
+
+public struct RadiusNativeOmniboxSubactionRequest: Codable, Equatable, Sendable {
+  public let path: [String]
+  public let revision: Int
+  public let query: String
+  public init(path: [String], revision: Int, query: String) {
+    self.path = path; self.revision = revision; self.query = query
+  }
+}
+
 public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
+  public let subaction: RadiusNativeOmniboxSubaction?
+  public let actionId: String?
+  public let actionKeywords: [String]?
+  public let actionDisabledReason: String?
   public let paletteAction: String?
   public let id: String
   public let title: String
@@ -78,7 +100,11 @@ public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
     keywordHint: Bool? = nil,
     keywordPlaceholder: String? = nil,
     nativeLineIndex: Int? = nil,
-    deletable: Bool? = nil
+    deletable: Bool? = nil,
+    actionId: String? = nil,
+    actionKeywords: [String]? = nil,
+    actionDisabledReason: String? = nil,
+    subaction: RadiusNativeOmniboxSubaction? = nil
   ) {
     self.id = id
     self.paletteAction = paletteAction
@@ -118,6 +144,10 @@ public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
     self.keywordPlaceholder = keywordPlaceholder
     self.nativeLineIndex = nativeLineIndex
     self.deletable = deletable
+    self.actionId = actionId
+    self.actionKeywords = actionKeywords
+    self.actionDisabledReason = actionDisabledReason
+    self.subaction = subaction
   }
 
   public var stableIdentity: String {
@@ -125,8 +155,16 @@ public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
   }
 
   public var isPaletteAction: Bool {
-    type == "radius-action" &&
-      ["new-tab-in-group", "new-terminal", "new-chat"].contains(paletteAction ?? "")
+    isCommandAction || type == "radius-action" &&
+      ["new-tab-in-group", "new-terminal", "new-chat", "contact-team",
+       "new-chat-in-project", "new-chat-in-group", "new-terminal-in-group"].contains(paletteAction ?? "")
+  }
+
+  public var isActionsEmptyState: Bool { type == "radius-command-empty" }
+
+  public var isCommandAction: Bool {
+    (type == "radius-command" || isActionsEmptyState && actionId == "app.open-config")
+      && actionId?.isEmpty == false
   }
 
   public var previewValue: String {
@@ -144,7 +182,7 @@ public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
   }
 
   public var permitsDefaultSelection: Bool {
-    allowedToBeDefaultMatch != false
+    allowedToBeDefaultMatch != false && actionDisabledReason == nil
   }
 
   public var isOpenTabSuggestion: Bool {
@@ -202,6 +240,9 @@ public struct RadiusNativeOmniboxShowRequest: Codable, Equatable, Sendable {
   public let scope: RadiusNativeOmniboxScopeIdentity?
   public let suggestions: [RadiusNativeOmniboxSuggestion]?
   public let defaultActions: [RadiusNativeOmniboxSuggestion]?
+  public let actions: [RadiusNativeOmniboxSuggestion]?
+  public let actionsTabEnabled: Bool?
+  public let initialActionsMode: Bool?
 
   public init(
     promptId: String,
@@ -217,7 +258,10 @@ public struct RadiusNativeOmniboxShowRequest: Codable, Equatable, Sendable {
     appearance: String? = nil,
     scope: RadiusNativeOmniboxScopeIdentity? = nil,
     suggestions: [RadiusNativeOmniboxSuggestion]? = nil,
-    defaultActions: [RadiusNativeOmniboxSuggestion]? = nil
+    defaultActions: [RadiusNativeOmniboxSuggestion]? = nil,
+    actions: [RadiusNativeOmniboxSuggestion]? = nil,
+    actionsTabEnabled: Bool? = nil,
+    initialActionsMode: Bool? = nil
   ) {
     self.promptId = promptId
     self.targetTabId = targetTabId
@@ -233,10 +277,15 @@ public struct RadiusNativeOmniboxShowRequest: Codable, Equatable, Sendable {
     self.scope = scope
     self.suggestions = suggestions
     self.defaultActions = defaultActions
+    self.actions = actions
+    self.actionsTabEnabled = actionsTabEnabled
+    self.initialActionsMode = initialActionsMode
   }
 }
 
 public struct RadiusNativeOmniboxUpdateRequest: Codable, Equatable, Sendable {
+  public let subaction: RadiusNativeOmniboxSubactionRequest?
+  public let actions: [RadiusNativeOmniboxSuggestion]?
   public let appearance: String?
   public let suggestions: [RadiusNativeOmniboxSuggestion]
   public let scope: RadiusNativeOmniboxScopeIdentity?
@@ -256,8 +305,12 @@ public struct RadiusNativeOmniboxUpdateRequest: Codable, Equatable, Sendable {
     defaultMatchChanged: Bool? = nil,
     resultSeq: Int? = nil,
     sessionId: String? = nil,
-    done: Bool? = nil
+    done: Bool? = nil,
+    actions: [RadiusNativeOmniboxSuggestion]? = nil,
+    subaction: RadiusNativeOmniboxSubactionRequest? = nil
   ) {
+    self.actions = actions
+    self.subaction = subaction
     self.appearance = appearance
     self.suggestions = suggestions
     self.scope = scope
@@ -294,7 +347,9 @@ public struct RadiusNativeOmniboxSelectedSuggestion: Codable, Equatable, Sendabl
     requestId = suggestion.requestId
     url = suggestion.url.isEmpty ? nil : suggestion.url
     fillIntoEdit = suggestion.fillIntoEdit
-    type = suggestion.type
+    // The empty-state row is another presentation of the catalog's config
+    // command. Keep execution on the normal, host-validated command path.
+    type = suggestion.isCommandAction ? "radius-command" : suggestion.type
     nativeLineIndex = suggestion.nativeLineIndex
   }
 }
@@ -319,6 +374,7 @@ public struct RadiusNativeOmniboxResponse: Codable, Equatable, Sendable {
 }
 
 public struct RadiusNativeOmniboxInputEvent: Codable, Equatable, Sendable {
+  public let subaction: RadiusNativeOmniboxSubactionRequest?
   public let promptId: String
   public let value: String
   public let type: String?
@@ -340,7 +396,8 @@ public struct RadiusNativeOmniboxInputEvent: Codable, Equatable, Sendable {
     keywordModeEntryMethod: String? = nil,
     scopeChanged: Bool? = nil,
     preventInlineAutocomplete: Bool? = nil,
-    selectedSuggestion: RadiusNativeOmniboxSelectedSuggestion? = nil
+    selectedSuggestion: RadiusNativeOmniboxSelectedSuggestion? = nil,
+    subaction: RadiusNativeOmniboxSubactionRequest? = nil
   ) {
     self.promptId = promptId
     self.value = value
@@ -352,10 +409,12 @@ public struct RadiusNativeOmniboxInputEvent: Codable, Equatable, Sendable {
     self.scopeChanged = scopeChanged
     self.preventInlineAutocomplete = preventInlineAutocomplete
     self.selectedSuggestion = selectedSuggestion
+    self.subaction = subaction
   }
 }
 
 public struct RadiusNativeOmniboxSession: Equatable, Sendable {
+  public static let maximumActions = 512
   public let promptId: String
   public private(set) var rawValue: String
   public private(set) var userTypedRawValue: String
@@ -372,11 +431,31 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
 
   private let allowsZeroPrefixResults: Bool
   private let defaultActions: [RadiusNativeOmniboxSuggestion]
+  private var actions: [RadiusNativeOmniboxSuggestion]
+  private let actionsAvailable: Bool
+  public let actionsTabEnabled: Bool
+  private var valueBeforeActions = ""
+  private var inputWasEditedBeforeActions = false
+  public var isActionsMode: Bool { scope?.keyword == ">" }
+  private struct ActionParent: Equatable, Sendable {
+    let scope: RadiusNativeOmniboxScopeIdentity?
+    let query: String
+    let selectedId: String?
+  }
+  private var actionParents: [ActionParent] = []
+  public private(set) var subactionPath: [String] = []
+  private var subactionRevision = 0
+  public var subactionRequest: RadiusNativeOmniboxSubactionRequest {
+    .init(path: subactionPath, revision: subactionRevision, query: displayValue)
+  }
   // A complete native-provided value, not a suffix tied to an older query.
   // Matching keystrokes consume this without waiting for the next batch.
   private var inlineCompletionValue: String?
 
   public init(request: RadiusNativeOmniboxShowRequest, allowsZeroPrefixResults: Bool = false) {
+    actionsAvailable = request.actions != nil
+    actions = Array((request.actions ?? []).filter(\.isCommandAction).prefix(Self.maximumActions))
+    actionsTabEnabled = request.actionsTabEnabled == true
     self.allowsZeroPrefixResults = allowsZeroPrefixResults
     // Cmd+L initially shows a selected address, not the empty-input palette.
     // Keep its actions independently so deletion can reveal them synchronously.
@@ -399,6 +478,7 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
       selectedIndex = 0
       selectionHighlightVisible = true
     }
+    if request.initialActionsMode == true { _ = enterActions() }
   }
 
   public var displayValue: String {
@@ -423,6 +503,28 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
 
   @discardableResult
   public mutating func apply(_ update: RadiusNativeOmniboxUpdateRequest) -> Bool {
+    if let child = update.subaction {
+      guard isActionsMode, !subactionPath.isEmpty, child == subactionRequest else { return false }
+      let selectedId = selectedSuggestion?.id
+      suggestions = Array(update.suggestions.filter {
+        $0.isCommandAction || $0.type == "radius-subaction-status"
+      }.prefix(Self.maximumActions))
+      selectedIndex = selectedId.flatMap { id in suggestions.firstIndex { $0.id == id && $0.permitsDefaultSelection } }
+        ?? defaultSelectionIndex(in: suggestions)
+      selectionHighlightVisible = selectedIndex != nil
+      return true
+    }
+    if let catalog = update.actions {
+      actions = Array(catalog.filter(\.isCommandAction).prefix(Self.maximumActions))
+      if isActionsMode && subactionPath.isEmpty { filterActions(preservingSelection: true) }
+      return true
+    }
+    // The local mode owns its rows. In-flight Chromium replies cannot clear
+    // its scope, replace its list, or reinterpret a command as a navigation.
+    if isActionsMode {
+      if update.actions != nil { filterActions(preservingSelection: true) }
+      return update.actions != nil
+    }
     guard
       resultGate.shouldApply(
         sessionId: update.sessionId,
@@ -464,6 +566,18 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
     displayValue: String,
     preventInlineAutocomplete: Bool = false
   ) -> RadiusNativeOmniboxInputEvent {
+    if isActionsMode {
+      rawValue = "> " + displayValue
+      userTypedRawValue = rawValue
+      previewingSelection = false
+      if subactionPath.isEmpty { filterActions() }
+      else { subactionRevision += 1; showSubactionLoading() }
+      return actionsInputEvent(scopeChanged: false)
+    }
+    if scope == nil && displayValue.hasPrefix(">") && actionsAvailable {
+      valueBeforeActions = ""
+      return enterActions(query: String(displayValue.dropFirst()).trimmingCharacters(in: .whitespaces))
+    }
     let previousScope = scope
     let previousTypedValue = literalDisplayValue
     let wasPreviewingSelection = previewingSelection
@@ -622,6 +736,32 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
   }
 
   public mutating func clearScope(preservingDisplayValue: Bool) -> RadiusNativeOmniboxInputEvent {
+    if isActionsMode, let parent = actionParents.popLast() {
+      subactionPath.removeLast()
+      subactionRevision += 1
+      scope = parent.scope
+      rawValue = "> " + parent.query
+      userTypedRawValue = rawValue
+      previewingSelection = false
+      if subactionPath.isEmpty {
+        filterActions()
+        selectedIndex = suggestions.firstIndex { $0.id == parent.selectedId } ?? selectedIndex
+      } else { showSubactionLoading() }
+      return actionsInputEvent(scopeChanged: true)
+    }
+    if isActionsMode {
+      scope = nil
+      rawValue = valueBeforeActions
+      userTypedRawValue = rawValue
+      previewingSelection = false
+      hasUserEditedInput = inputWasEditedBeforeActions
+      inlineCompletionValue = nil
+      suggestions = rawValue.isEmpty ? defaultActions : []
+      selectedIndex = defaultSelectionIndex(in: suggestions)
+      selectionHighlightVisible = selectedIndex != nil
+      return RadiusNativeOmniboxInputEvent(promptId: promptId, value: rawValue, type: "input",
+        scopeActive: false, scopeChanged: true, preventInlineAutocomplete: true)
+    }
     let previousDisplay = displayValue
     scope = nil
     keywordModeEntryMethod = nil
@@ -698,6 +838,8 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
 
   public func submitResponse(commandHeld: Bool = false) -> RadiusNativeOmniboxResponse? {
     let selected = selectedSuggestion
+    if selected?.subaction != nil { return nil }
+    if isActionsMode && (selected?.isCommandAction != true || selected?.actionDisabledReason != nil) { return nil }
     let selectedTarget = selected?.submissionValue ?? ""
     let target =
       selectedTarget.isEmpty
@@ -822,6 +964,76 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
       scope == nil || preview.hasPrefix(scope?.keyword ?? "")
       ? preview
       : rawValue(forDisplayValue: preview)
+  }
+
+  public mutating func enterActions(query: String = "") -> RadiusNativeOmniboxInputEvent {
+    actionParents.removeAll()
+    subactionPath.removeAll()
+    subactionRevision += 1
+    if !isActionsMode {
+      valueBeforeActions = userTypedRawValue.hasPrefix(">") ? "" : userTypedRawValue
+      inputWasEditedBeforeActions = hasUserEditedInput
+    }
+    scope = .init(keyword: ">", label: "Actions", placeholder: "Search actions…")
+    rawValue = "> " + query
+    userTypedRawValue = rawValue
+    hasUserEditedInput = true
+    previewingSelection = false
+    inlineCompletionValue = nil
+    confirmedTabSwitchIdentity = nil
+    filterActions()
+    return actionsInputEvent(scopeChanged: true)
+  }
+
+  private func actionsInputEvent(scopeChanged: Bool) -> RadiusNativeOmniboxInputEvent {
+    RadiusNativeOmniboxInputEvent(promptId: promptId, value: userTypedRawValue, type: "input",
+      scopeActive: true, scope: scope, scopeChanged: scopeChanged, preventInlineAutocomplete: true,
+      subaction: subactionRequest)
+  }
+
+  public mutating func enterSelectedSubaction() -> RadiusNativeOmniboxInputEvent? {
+    guard isActionsMode, subactionPath.count < 8, let row = selectedSuggestion,
+      row.isCommandAction, row.actionDisabledReason == nil, let child = row.subaction,
+      !child.id.isEmpty, !child.label.isEmpty else { return nil }
+    actionParents.append(.init(scope: scope, query: displayValue, selectedId: row.id))
+    subactionPath.append(child.id)
+    subactionRevision += 1
+    scope = .init(keyword: ">", label: child.label, placeholder: child.placeholder)
+    rawValue = "> "; userTypedRawValue = rawValue
+    previewingSelection = false; inlineCompletionValue = nil
+    showSubactionLoading()
+    return actionsInputEvent(scopeChanged: true)
+  }
+
+  private mutating func showSubactionLoading() {
+    suggestions = [.init(id: "\(promptId):subaction-loading", title: "Loading…",
+      type: "radius-subaction-status", allowedToBeDefaultMatch: false,
+      actionDisabledReason: "Loading results")]
+    selectedIndex = nil; selectionHighlightVisible = false
+  }
+
+  private mutating func filterActions(preservingSelection: Bool = false) {
+    let selectedId = preservingSelection ? selectedSuggestion?.id : nil
+    let terms = displayValue.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    suggestions = Array(actions.filter { action in
+      let haystack = ([action.title, action.actionId ?? ""] + (action.actionKeywords ?? [])).joined(separator: " ").lowercased()
+      return terms.allSatisfy { haystack.contains($0) }
+    }.prefix(Self.maximumActions))
+    if suggestions.isEmpty {
+      let configAction = actions.first {
+        $0.isCommandAction && $0.actionId == "app.open-config" && $0.actionDisabledReason == nil
+      }
+      suggestions = [.init(
+        id: configAction?.id ?? "\(promptId):actions-empty",
+        title: "No matching actions",
+        subtitle: configAction == nil ? "Try another name." : "Edit Radius settings (config.toml) to add custom actions.",
+        type: "radius-command-empty",
+        allowedToBeDefaultMatch: configAction != nil,
+        actionId: configAction?.actionId
+      )]
+    }
+    selectedIndex = selectedId.flatMap { id in suggestions.firstIndex { $0.id == id } } ?? defaultSelectionIndex(in: suggestions)
+    selectionHighlightVisible = selectedIndex != nil
   }
 
   private func normalizedScope(

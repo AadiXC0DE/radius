@@ -45,8 +45,7 @@ struct RadiusNativeContextMenuTests {
       state: .init(shellId: "menu-test", sidebarWidth: 300,
         tabGroups: [.init(id: "g", name: "Folder", tabIds: [], projectId: "owned-project")],
         tabSections: [.init(id: "owned-project", title: "Owned Project", groupIds: ["g"], collapsed: false)]),
-      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults),
-      chatPanelPreferenceStore: .init(defaults: defaults))
+      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
     #expect(controller.attach())
     defer { controller.detach() }
     window.contentView?.layoutSubtreeIfNeeded()

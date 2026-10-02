@@ -127,10 +127,7 @@ final class RadiusNativeNavigationChromeTests: XCTestCase {
         focusedSplitPresentation(cellId: "left", tabId: 11),
         focusedSplitPresentation(
           cellId: "right",
-          tabId: 12,
-          chatActionVisible: true,
-          chatActionEnabled: true
-        ),
+          tabId: 12),
       ],
       nativeSplitControlEnabled: true,
       tabs: [
@@ -231,74 +228,7 @@ final class RadiusNativeNavigationChromeTests: XCTestCase {
     XCTAssertFalse(window.isVisible)
   }
 
-  func testSplitChatActionMovesOutOfThePageToolbar() throws {
-    _ = NSApplication.shared
-    let window = NSWindow(
-      contentRect: CGRect(x: 0, y: 0, width: 1_200, height: 700),
-      styleMask: [.borderless],
-      backing: .buffered,
-      defer: false
-    )
-    let sourceView = NSView(frame: window.contentView?.bounds ?? .zero)
-    window.contentView?.addSubview(sourceView)
-    var intents: [[String: Any]] = []
-    let state = RadiusNativeBrowserShellState(
-      nativeLayoutRevision: 5,
-      shellId: "inactive-last-pane-chat-controller",
-      activeTabId: 11,
-      splitPaneToolbars: [
-        focusedSplitPresentation(
-          cellId: "left",
-          tabId: 11,
-          chatActionVisible: true,
-          chatActionEnabled: true
-        ),
-        focusedSplitPresentation(
-          cellId: "right",
-          tabId: 12,
-          chatActionVisible: true,
-          chatActionEnabled: true
-        ),
-      ],
-      tabs: [
-        RadiusNativeTab(tabId: 11, title: "Left", active: true),
-        RadiusNativeTab(tabId: 12, title: "Right"),
-      ],
-      splitLayout: RadiusNativeTabLayout(
-        slots: [
-          RadiusNativeTabSlot(
-            id: "slot-chat",
-            root: .split(
-              id: "split-chat",
-              axis: .horizontal,
-              children: [
-                .leaf(id: "left", tabId: 11),
-                .leaf(id: "right", tabId: 12),
-              ],
-              sizes: [0.5, 0.5]
-            )
-          )
-        ],
-        activeSlotId: "slot-chat",
-        focusedCellId: "left"
-      )
-    )
-    let controller = RadiusNativeBrowserShellController(
-      sourceView: sourceView,
-      state: state,
-      intentHandler: { intents.append($0) }
-    )
 
-    XCTAssertTrue(controller.attach())
-    window.contentView?.layoutSubtreeIfNeeded()
-    XCTAssertEqual(controller.debugSplitPaneChatControlViewCount, 0)
-    XCTAssertNil(controller.debugSplitPaneChatAccessibilityIdentifier(tabId: 11))
-    XCTAssertNil(controller.debugSplitPaneChatAccessibilityIdentifier(tabId: 12))
-    XCTAssertEqual(controller.debugSplitTitleHeaderCount, 2)
-    // The renderer semantic inventory remains intact for the focused sidebar.
-    XCTAssertEqual(controller.debugSidebarPageActionPresentation?.targetWebContentsId, 11)
-    controller.detach()
-  }
 
   func testControlsReflectActiveTabCapabilitiesAndLoadingState() {
     let controls = RadiusNativeNavigationControlsView()
@@ -458,36 +388,7 @@ final class RadiusNativeNavigationChromeTests: XCTestCase {
     XCTAssertEqual(callCount, 1)
   }
 
-  func testChatControlIsAccessibleAndDispatchesItsSemanticAction() {
-    let control = RadiusNativeChatControlView(frame: CGRect(x: 1_125, y: 10.5, width: 69, height: 28))
-    var callCount = 0
-    control.onOpenChat = { callCount += 1 }
-    control.update(dark: false, accentColor: .systemPurple, enabled: true)
 
-    control.debugPerformOpenChat()
-
-    XCTAssertEqual(callCount, 1)
-    XCTAssertTrue(control.debugButtonEnabled)
-    XCTAssertEqual(control.debugAccessibilityIdentifier, "radius.toolbar.open-chat")
-    XCTAssertEqual(control.debugAccessibilityLabel, "Open chat")
-
-    control.update(
-      dark: false,
-      accentColor: .systemPurple,
-      enabled: true,
-      accessibilityScope: "cell-last"
-    )
-    XCTAssertEqual(
-      control.debugAccessibilityIdentifier,
-      "radius.toolbar.open-chat.cell-last"
-    )
-
-    control.update(dark: true, accentColor: .systemPurple, enabled: false)
-    control.debugPerformOpenChat()
-    XCTAssertFalse(control.debugButtonEnabled)
-    XCTAssertEqual(control.debugAccessibilityIdentifier, "radius.toolbar.open-chat")
-    XCTAssertEqual(callCount, 1)
-  }
 
   func testBookmarkControlReflectsStateAndDispatchesItsSemanticAction() {
     let control = RadiusNativeBookmarkControlView(
@@ -639,10 +540,7 @@ final class RadiusNativeNavigationChromeTests: XCTestCase {
 
 private func focusedSplitPresentation(
   cellId: String,
-  tabId: Int,
-  chatActionVisible: Bool = false,
-  chatActionEnabled: Bool = false
-) -> RadiusNativeFocusedSplitPaneToolbar {
+  tabId: Int) -> RadiusNativeFocusedSplitPaneToolbar {
   RadiusNativeFocusedSplitPaneToolbar(
     cellId: cellId,
     tabId: tabId,
@@ -659,8 +557,8 @@ private func focusedSplitPresentation(
     pwaInstallActionVisible: true,
     pwaInstallActionEnabled: true,
     pwaInstallAppName: "Example App",
-    chatActionVisible: chatActionVisible,
-    chatActionEnabled: chatActionEnabled,
+
+
     bookmarkActionVisible: true,
     bookmarkActionEnabled: true,
     siteMenuVisible: true,

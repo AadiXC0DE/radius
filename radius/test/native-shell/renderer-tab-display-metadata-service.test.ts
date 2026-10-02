@@ -5,6 +5,7 @@ import type { BrowserShellChatHostState } from '../../src/renderer/features/chat
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
 import type { RendererProfilesSnapshot } from '../../src/renderer/features/profiles/state/renderer-profiles-store.ts'
 import type { AppearanceSnapshot } from '../../src/shared/appearance/contracts.ts'
+import type { BrowserTabDisplayMetadata } from '../../src/renderer/features/tabs/lib/browser-tab-display-metadata.ts'
 import { buildRadiusCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
 import {
   RendererTabDisplayMetadataService,
@@ -62,7 +63,7 @@ test('tab display metadata service derives chrome and discard protection from wi
   const terminalCommandRunning = stateSource<ReadonlyMap<number, boolean>>(new Map())
   const terminalDisplay = stateSource<ReadonlyMap<number, { title: string | null; cliAppId: null }>>(new Map())
   const cleared: string[] = []
-  const metadata = new Map<number, { displayTitle?: string | null; faviconStatus?: string | null } | null>()
+  const metadata = new Map<number, BrowserTabDisplayMetadata | null>()
   const dependencies: RendererTabDisplayMetadataDependencies = {
     appearance,
     chat,
@@ -96,6 +97,13 @@ test('tab display metadata service derives chrome and discard protection from wi
       pinned: false,
       autoDiscardable: true,
     },
+    {
+      tabId: 3,
+      url: 'radius://files/?path=%2Fowned%2Fconfig.toml',
+      active: false,
+      pinned: false,
+      autoDiscardable: true,
+    },
   ]
   const source = {
     getSnapshot: () => ({
@@ -122,6 +130,16 @@ test('tab display metadata service derives chrome and discard protection from wi
   assert.equal(metadata.get(1)?.faviconStatus, 'done')
   assert.equal(metadata.get(2)?.displayTitle, 'Second chat')
   assert.deepEqual(cleared, ['chat-1'])
+  assert.equal(metadata.get(3)?.displayTitle, 'config.toml')
+  assert.equal(metadata.get(3)?.faviconTheme, 'light')
+  appearance.publish({ preference: 'dark', resolvedTheme: 'dark', revision: 2 })
+  assert.equal(metadata.get(3)?.faviconTheme, 'dark')
+  appearance.publish({ preference: 'light', resolvedTheme: 'light', revision: 3 })
+  assert.equal(metadata.get(3)?.faviconTheme, 'light')
+  profiles.publish({ ...profiles.getSnapshot(), currentProfile: {
+    id: 'private', offTheRecord: true,
+  } as RendererProfilesSnapshot['currentProfile'] })
+  assert.equal(metadata.get(3)?.faviconTheme, 'dark', 'Private chrome must also get readable file icons')
 
   activeTabId = 2
   tabs[0] = { ...tabs[0], active: false }

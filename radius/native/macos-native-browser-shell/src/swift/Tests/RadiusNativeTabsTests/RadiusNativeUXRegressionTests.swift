@@ -29,29 +29,10 @@ final class RadiusNativeUXRegressionTests: XCTestCase {
     XCTAssertEqual(commits, 1)
   }
 
-  @MainActor func testChatResizeClickDoesNoPersistenceAndDragCommitsOnce() throws {
-    let handle = RadiusNativeChatPanelResizeHandle(frame: .zero)
-    var widths: [CGFloat] = [], commits = 0
-    handle.update(width: 320, minimumWidth: 220, maximumWidth: 600, dark: false)
-    handle.onResize = { [weak handle] width in
-      widths.append(width)
-      handle?.update(width: width, minimumWidth: 220, maximumWidth: 600, dark: false)
-    }
-    handle.onResizeEnded = { commits += 1 }
-    handle.mouseDown(with: try mouse(.leftMouseDown, x: 500))
-    handle.mouseUp(with: try mouse(.leftMouseUp, x: 500))
-    XCTAssertEqual(commits, 0)
-    handle.mouseDown(with: try mouse(.leftMouseDown, x: 500))
-    handle.mouseDragged(with: try mouse(.leftMouseDragged, x: 480))
-    handle.mouseDragged(with: try mouse(.leftMouseDragged, x: 480))
-    XCTAssertEqual(widths, [340]); XCTAssertEqual(commits, 0)
-    handle.mouseUp(with: try mouse(.leftMouseUp, x: 480))
-    XCTAssertEqual(commits, 1)
-  }
+
 
   @MainActor func testToolbarControlsHaveLayersBeforeTheyAreInserted() throws {
-    let controls: [NSView] = [RadiusNativeNavigationControlsView(frame: .zero),
-      RadiusNativeChatControlView(frame: .zero), RadiusNativeTerminalControlView(frame: .zero)]
+    let controls: [NSView] = [RadiusNativeNavigationControlsView(frame: .zero)]
     for view in controls {
       XCTAssertNil(view.superview)
       let layer = try XCTUnwrap(view.layer)
@@ -108,22 +89,20 @@ final class RadiusNativeUXRegressionTests: XCTestCase {
   func testWindowGlassHasOneContinuousGroundAndDoesNotPaintCardsOrChat() {
     let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
     let card = CGRect(x: 254, y: 6, width: 640, height: 788)
-    let chat = CGRect(x: 900, y: 0, width: 300, height: 800)
-    let path = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: chat)
+    let path = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card)
     for point in [CGPoint(x: 100, y: 100), CGPoint(x: 250, y: 100), CGPoint(x: 600, y: 2)] {
       XCTAssertTrue(path.contains(point))
     }
     XCTAssertTrue(path.intersection(RadiusNativeBrowserCardPath.rounded(card, radius: 10)).isEmpty)
-    XCTAssertTrue(path.intersection(CGPath(rect: chat, transform: nil)).isEmpty)
-    XCTAssertTrue(RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: chat, hidden: true).isEmpty)
+    XCTAssertTrue(RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card,  hidden: true).isEmpty)
   }
 
   func testCollapsedSidebarOnlyOverlaysPageWhenExplicitlyRevealed() {
     let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
     let card = bounds.insetBy(dx: 6, dy: 6)
     let overlay = CGRect(x: 0, y: 0, width: 248, height: 800)
-    let normal = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: nil)
-    let revealed = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: nil, sidebarOverlay: overlay)
+    let normal = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card)
+    let revealed = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card,  sidebarOverlay: overlay)
     XCTAssertFalse(normal.contains(CGPoint(x: 100, y: 100)))
     XCTAssertTrue(revealed.contains(CGPoint(x: 100, y: 100)))
     XCTAssertFalse(revealed.contains(CGPoint(x: 300, y: 100)))

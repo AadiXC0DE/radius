@@ -30,6 +30,7 @@ import { pickBrowserProfileDirectory, pickChromeProfileDirectory } from '@main/f
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { dispatchNativeProfileMenuResponse } from '@main/features/profiles/profile-menu-command'
+import { registerProfileSpaceIpc } from '@main/features/profiles/window-manager/register-profile-space-ipc'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { createMacNativeSettingsBridge } from '@main/features/settings/native-settings-bridge'
@@ -55,6 +56,7 @@ import {
 
 type RegisterProfileIpcDeps = {
   openProfileWindow: (profileId: string) => OpenProfileWindowResult
+  switchSpace: (source: BrowserWindow, profileId: string) => Promise<OpenProfileWindowResult>
   openPrivateWindow: () => BrowserShellOpenPrivateWindowResponse | Promise<BrowserShellOpenPrivateWindowResponse>
   openSettings: (options: SettingsWindowShowOptions) => unknown
   setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
@@ -121,6 +123,8 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     return deps.openProfileWindow(profileId)
   })
 
+  registerProfileSpaceIpc(deps.switchSpace)
+
   ipcMain.handle(PROFILE_PICK_DIRECTORY_CHANNEL, (event): Promise<string | null> => {
     const window = BrowserWindow.fromWebContents(event.sender)
     return pickChromeProfileDirectory(window)
@@ -170,10 +174,20 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
       ) {
         const shellId = getNativeBrowserShellIdForWebContents(event.sender)
         const nativeShellBridge = getNativeBrowserShellBridge()
-        if (shellId && nativeShellBridge.isProfileMenuAvailable()) {
+        if (window && shellId && nativeShellBridge.isProfileMenuAvailable()) {
           const result = nativeShellBridge.showProfileMenu(shellId, { profiles })
           if (result) {
-            await dispatchNativeProfileMenuResponse(result, activeProfileId, deps)
+            await dispatchNativeProfileMenuResponse(result, activeProfileId, {
+              ...deps,
+              openProfileWindow: id => activeProfileId && getPrivateBrowsingProfile(activeProfileId)
+                ? deps.openProfileWindow(id) : deps.switchSpace(window, id),
+              createSpace: async () => {
+                // Reuse the exact Settings naming/confirmation sheet. No
+                // Profile is persisted until the user confirms that sheet.
+                deps.openSettings({ section: 'profiles', profileId: activeProfileId ?? undefined,
+                  sourceWindowId: window.id, createProfile: true })
+              },
+            })
             return null
           }
         }

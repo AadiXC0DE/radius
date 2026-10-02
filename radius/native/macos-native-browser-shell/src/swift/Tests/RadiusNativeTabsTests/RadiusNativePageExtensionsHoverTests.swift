@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import XCTest
 @testable import RadiusNativeTabs
 
@@ -87,6 +88,64 @@ final class RadiusNativePageExtensionsHoverTests: XCTestCase {
       let share = try XCTUnwrap(descendants(quick).first { $0 is NSButton })
       XCTAssertTrue(window.makeFirstResponder(share))
       XCTAssertEqual(manage.alphaValue, 0)
+    }
+  }
+
+  func testManageHoverAndPressOnlyEmphasizeTextWithoutABackground() throws {
+    for dark in [false, true] {
+      try fixture(dark: dark) { root, section, manage, window in
+        section.mouseEntered(with: try event(.mouseEntered))
+        let frame = manage.frame
+        let font = manage.font
+        let titleSize = manage.attributedTitle.size()
+        func titleColor() throws -> NSColor {
+          try XCTUnwrap(manage.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+        }
+        func assertNoBackground(file: StaticString = #filePath, line: UInt = #line) {
+          XCTAssertEqual(manage.layer?.backgroundColor?.alpha, 0, file: file, line: line)
+          XCTAssertEqual(manage.layer?.borderWidth, 0, file: file, line: line)
+          XCTAssertEqual(manage.layer?.shadowOpacity, 0, file: file, line: line)
+        }
+        XCTAssertEqual(try titleColor(), .secondaryLabelColor)
+        assertNoBackground()
+        manage.layer?.speed = 0
+        manage.mouseEntered(with: try event(.mouseEntered))
+        XCTAssertEqual(try titleColor(), .labelColor)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          let transition = try XCTUnwrap(manage.layer?.animation(forKey: kCATransition) as? CATransition)
+          XCTAssertEqual(transition.type, .fade)
+          XCTAssertEqual(transition.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+        } else {
+          XCTAssertNil(manage.layer?.animation(forKey: kCATransition))
+        }
+        assertNoBackground()
+        manage.highlight(true)
+        XCTAssertEqual(try titleColor(), .labelColor)
+        assertNoBackground()
+        manage.highlight(false)
+        manage.mouseExited(with: try event(.mouseExited))
+        XCTAssertEqual(try titleColor(), .secondaryLabelColor)
+        assertNoBackground()
+        XCTAssertTrue(window.makeFirstResponder(manage))
+        XCTAssertEqual(try titleColor(), .labelColor, "Keyboard focus gets the same text emphasis")
+        assertNoBackground()
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(try titleColor(), .secondaryLabelColor)
+        manage.isEnabled = false
+        XCTAssertNil(manage.layer?.animation(forKey: kCATransition))
+        manage.mouseEntered(with: try event(.mouseEntered))
+        XCTAssertEqual(try titleColor(), .disabledControlTextColor)
+        assertNoBackground()
+        manage.isEnabled = true
+        XCTAssertEqual(try titleColor(), .labelColor)
+        assertNoBackground()
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(manage.frame, frame)
+        XCTAssertEqual(manage.font, font)
+        XCTAssertEqual(manage.attributedTitle.size(), titleSize)
+        XCTAssertEqual(manage.alignment, .right)
+        XCTAssertTrue(manage.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === manage)
+      }
     }
   }
 

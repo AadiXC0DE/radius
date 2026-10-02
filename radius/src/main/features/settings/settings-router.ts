@@ -17,6 +17,8 @@ import { setAppearancePreference } from '@main/features/appearance/appearance-co
 
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
+import { getRadiusConfig } from './radius-config'
+import { setConfiguredContentBlocking } from './content-blocking-config'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import {
   cacheHarnessModelCatalog,
@@ -121,7 +123,7 @@ let profileSettingsHandlers: {
   getFocusedProfileId: () => string | null
   openProfileWindow: (profileId: string) => void
   openUrlInProfile: (profileId: string, url: string) => Promise<void> | void
-  createProfile: (name: string) => Promise<string | null> | string | null
+  createProfile: (name: string, sourceWindowId?: number) => Promise<string | null> | string | null
   renameProfile: (profileId: string, name: string) => Promise<string | null> | string | null
   deleteProfile: (profileId: string) => Promise<string | null> | string | null
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null
@@ -321,7 +323,7 @@ function setContentBlockingPreference(
   key: keyof ElectronContentBlockingPrefsPatch,
   value: boolean,
 ): void {
-  getSettingsProfileSession().setContentBlockingPrefs?.({ [key]: value })
+  setConfiguredContentBlocking(getSettingsProfileId() ?? 'default', getSettingsProfileSession(), { [key]: value })
 }
 
 function reloadActiveTabsForContentBlockingProfile(): void {
@@ -703,6 +705,13 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
 
 async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
+    case 'open-radius-config': {
+      const config = getRadiusConfig()
+      config.read()
+      const error = await shell.openPath(config.path)
+      if (error) throw new Error(error)
+      return
+    }
     case 'check-for-updates':
       await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))
       return
@@ -1069,7 +1078,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'create-profile':
       latestMacOptions = {
         ...latestMacOptions,
-        profileId: await profileSettingsHandlers?.createProfile?.(action.name)
+        profileId: await profileSettingsHandlers?.createProfile?.(action.name, action.sourceWindowId)
           ?? profileSettingsHandlers?.getFocusedProfileId()
           ?? latestMacOptions?.profileId,
         section: 'profiles',
@@ -1229,7 +1238,7 @@ export function configureProfileSettingsActions(handlers: {
   getFocusedProfileId: () => string | null
   openProfileWindow: (profileId: string) => void
   openUrlInProfile: (profileId: string, url: string) => Promise<void> | void
-  createProfile: (name: string) => Promise<string | null> | string | null
+  createProfile: (name: string, sourceWindowId?: number) => Promise<string | null> | string | null
   renameProfile: (profileId: string, name: string) => Promise<string | null> | string | null
   deleteProfile: (profileId: string) => Promise<string | null> | string | null
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null

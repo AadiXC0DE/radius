@@ -35,9 +35,16 @@ export interface OmnibarSuggestionSessionState {
   lensActionShownInSession: boolean
 }
 
-export type OmnibarDefaultAction = 'new-tab-in-group' | 'new-terminal' | 'new-chat'
+export type OmnibarDefaultAction =
+  | 'new-tab-in-group' | 'new-terminal' | 'new-chat' | 'contact-team'
+  | 'new-chat-in-project' | 'new-chat-in-group' | 'new-terminal-in-group'
 
 export interface OmnibarOverlaySuggestion {
+  /** Enter another action list without closing the native palette. */
+  subaction?: { id: string; label: string; placeholder?: string }
+  actionId?: string
+  actionKeywords?: string[]
+  actionDisabledReason?: string
   paletteAction?: OmnibarDefaultAction
   id: string
   title: string
@@ -93,6 +100,9 @@ export interface OmnibarOverlaySelection {
 }
 
 export interface OmnibarOverlayShowRequest {
+  actions?: OmnibarOverlaySuggestion[]
+  actionsTabEnabled?: boolean
+  initialActionsMode?: boolean
   promptId: string
   /** Exact native toolbar target captured when this prompt was opened. */
   targetTabId?: number
@@ -147,6 +157,8 @@ export interface OmnibarOverlayHideRequest {
 }
 
 export interface OmnibarOverlayUpdateRequest {
+  subaction?: OmnibarSubactionRequest
+  actions?: OmnibarOverlaySuggestion[]
   promptId: string
   appearance?: 'light' | 'dark'
   suggestions: OmnibarOverlaySuggestion[]
@@ -164,6 +176,7 @@ export interface OmnibarOverlayUpdateRequest {
 }
 
 export interface OmnibarOverlayInputEvent {
+  subaction?: OmnibarSubactionRequest
   promptId: string
   value: string
   type?: 'input' | 'delete-suggestion' | 'selection'
@@ -184,4 +197,11 @@ export interface OmnibarOverlayInputEvent {
     | 'selected-suggestion'
   preventInlineAutocomplete?: boolean
   selectedSuggestion?: OmnibarOverlaySelectedSuggestion | null
+}
+
+/** Native-owned generation fences async child lists against typing/back/re-entry. */
+export interface OmnibarSubactionRequest {
+  path: string[]
+  revision: number
+  query: string
 }

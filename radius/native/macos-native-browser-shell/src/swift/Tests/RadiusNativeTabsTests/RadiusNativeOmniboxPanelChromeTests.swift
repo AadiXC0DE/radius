@@ -7,6 +7,29 @@ final class RadiusNativeOmniboxPanelChromeTests: XCTestCase {
   typealias Theme = RadiusNativeOmniboxPanelTheme
   private let accent = RadiusNativeRGBA(red: 0.6, green: 0.4, blue: 0.2, alpha: 0.5)
 
+  func testPaletteHighlightUsesTranslucentAccentWithOpaqueAccessibilityFallbacks() {
+    for dark in [false, true] {
+      let theme = Theme(dark: dark, commandPalette: true)
+      for reduced in [false, true] {
+        for contrast in [false, true] {
+          let selected = theme.paletteRowBackground(accent: accent, selected: true,
+            reduceTransparency: reduced, increasedContrast: contrast)
+          let hover = theme.paletteRowBackground(accent: accent, selected: false,
+            reduceTransparency: reduced, increasedContrast: contrast)
+          let glass = !reduced && !contrast
+          XCTAssertEqual(selected.alpha, glass ? (dark ? 0.30 : 0.38) : 1)
+          XCTAssertEqual(hover.alpha, glass ? 0.12 : 1)
+          let whiteMix = dark ? 0.10 : 0.24
+          XCTAssertEqual(selected.red, accent.red * (1 - whiteMix) + whiteMix, accuracy: 0.0001)
+          XCTAssertEqual(selected.green, accent.green * (1 - whiteMix) + whiteMix, accuracy: 0.0001)
+          XCTAssertEqual(selected.blue, accent.blue * (1 - whiteMix) + whiteMix, accuracy: 0.0001)
+          XCTAssertEqual(theme.selectedRowForeground(increasedContrast: contrast).alpha, 1)
+          XCTAssertEqual(theme.selectedRowDetail(increasedContrast: contrast).alpha, 1)
+        }
+      }
+    }
+  }
+
   func testSelectedRowGraySupportsStrongerAccessibilityContrast() {
     for dark in [false, true] {
       let theme = Theme(dark: dark, commandPalette: true)

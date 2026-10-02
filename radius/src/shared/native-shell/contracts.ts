@@ -1,7 +1,6 @@
 import {
   NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
   NATIVE_BROWSER_SHELL_BOOKMARK_BAR_COMMANDS,
-  NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS,
   NATIVE_BROWSER_SHELL_PAGE_ZOOM_COMMANDS,
   NATIVE_BROWSER_SHELL_COMMAND_STATUSES,
   NATIVE_BROWSER_SHELL_DROP_POSITIONS,
@@ -25,11 +24,6 @@ import {
   NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
 } from './protocol.generated'
 import type { SplitWithTabMenuMutationAction } from '../split-with-tab/contracts'
-
-export const NATIVE_BROWSER_SHELL_CONTENT_SURFACE_ATTACH_CHANNEL =
-  'browser-shell:native-browser-shell:content-surface-attach'
-export const NATIVE_BROWSER_SHELL_CONTENT_SURFACE_DETACH_CHANNEL =
-  'browser-shell:native-browser-shell:content-surface-detach'
 // Main/preload readiness receipt; not part of the AppKit wire protocol.
 export const NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT =
   'native-browser-shell:viewports-ready'
@@ -42,16 +36,9 @@ export interface NativeBrowserShellViewportsReady {
   visibleWebContentsIds: readonly number[]
 }
 
-export interface NativeBrowserShellContentSurfaceRequest {
-  shellId: string
-  kind: 'sidechat'
-  webContentsHandleId: number
-}
-
 export {
   NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
   NATIVE_BROWSER_SHELL_BOOKMARK_BAR_COMMANDS,
-  NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS,
   NATIVE_BROWSER_SHELL_PAGE_ZOOM_COMMANDS,
   NATIVE_BROWSER_SHELL_COMMAND_STATUSES,
   NATIVE_BROWSER_SHELL_DROP_POSITIONS,
@@ -141,7 +128,6 @@ export interface NativeBrowserShellPaneToolbarLayout {
   pwaInstallActionVisible: boolean
   pwaInstallActionEnabled: boolean
   pwaInstallAppName: string | null
-  chatActionVisible: boolean
   bookmarkActionVisible: boolean
   bookmarkActionEnabled: boolean
   bookmarkActionBookmarked: boolean
@@ -172,8 +158,6 @@ export interface NativeBrowserShellSplitPaneToolbar {
   pwaInstallActionVisible: boolean
   pwaInstallActionEnabled: boolean
   pwaInstallAppName: string | null
-  chatActionVisible: boolean
-  chatActionEnabled: boolean
   bookmarkActionVisible: boolean
   bookmarkActionEnabled: boolean
   bookmarkActionBookmarked: boolean
@@ -191,7 +175,6 @@ export interface NativeBrowserShellSplitPaneToolbar {
   trailingExtensionActionCount: number
   trailingTerminalActionVisible: boolean
   trailingDiffActionVisible: boolean
-  trailingChatActionOccupied: boolean
   trailingCloseSplitVisible: boolean
 }
 
@@ -250,15 +233,6 @@ export interface NativeBrowserShellBookmarkBarPresentation {
   items: NativeBrowserShellBookmarkBarItem[]
 }
 
-export type NativeBrowserShellChatPanelMode = 'closed' | 'docked' | 'fullscreen'
-
-export interface NativeBrowserShellChatPanelPresentation {
-  mode: NativeBrowserShellChatPanelMode
-  surfaceId: string | null
-  browserViewId: string | null
-  conversationId: string | null
-}
-
 export interface NativeBrowserShellState {
   protocolVersion: typeof NATIVE_BROWSER_SHELL_PROTOCOL_VERSION
   revision: number
@@ -266,6 +240,7 @@ export interface NativeBrowserShellState {
   nativeLayoutRevision: number
   shellId: string
   profileName: string
+  spaces?: NativeBrowserShellSpace[]
   accentColor: string
   dark: boolean
   sidebarCollapsed: boolean
@@ -275,7 +250,6 @@ export interface NativeBrowserShellState {
   contentFullscreen: boolean
   contentFullscreenWebContentsId: number | null
   browserContentHidden: boolean
-  chatPanel: NativeBrowserShellChatPanelPresentation
   singlePaneLayout: NativeBrowserShellSinglePaneLayout
   splitPaneToolbars: NativeBrowserShellSplitPaneToolbar[]
   addressBarPresentation: NativeBrowserShellAddressBarPresentation
@@ -290,6 +264,12 @@ export interface NativeBrowserShellState {
 }
 
 export type NativeBrowserShellTabCommand = typeof NATIVE_BROWSER_SHELL_TAB_COMMANDS[number]
+export interface NativeBrowserShellSpace {
+  id: string
+  name: string
+  color: string
+  active: boolean
+}
 export type NativeBrowserShellGroupCommand = typeof NATIVE_BROWSER_SHELL_GROUP_COMMANDS[number]
 export type NativeBrowserShellBookmarkBarCommand =
   typeof NATIVE_BROWSER_SHELL_BOOKMARK_BAR_COMMANDS[number]
@@ -362,8 +342,6 @@ export interface NativeBrowserShellGeometry {
   mainRendererFrame: NativeBrowserShellRect
   sidebarFrame: NativeBrowserShellRect | null
   browserCardFrame: NativeBrowserShellRect | null
-  chatPanelFrame: NativeBrowserShellRect | null
-  chatResizeHandleFrame: NativeBrowserShellRect | null
   toolbarFrame: NativeBrowserShellRect | null
   addressBarFrame: NativeBrowserShellRect | null
   omniboxActivationFrame: NativeBrowserShellRect | null
@@ -398,8 +376,6 @@ export type NativeBrowserShellPoint = {
 
 export type NativeBrowserShellTabTearOutPhase = 'begin' | 'update' | 'commit' | 'cancel'
 export type NativeBrowserShellSplitResizePhase = 'begin' | 'update' | 'commit' | 'cancel'
-export type NativeBrowserShellChatPanelCommand =
-  (typeof NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS)[number]
 
 export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
   | { action: 'activate-tab' | 'close-tab'; tabId: number }
@@ -473,14 +449,6 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
     }
   | { action: 'toggle-terminal'; tabId: number; cellId: string | null; focusIfOpen?: boolean }
   | { action: 'open-project-git-diff'; tabId: number; cellId: string | null }
-  | { action: 'open-chat-panel'; tabId: number; cellId: string | null }
-  | {
-      action: 'chat-panel-command'
-      command: NativeBrowserShellChatPanelCommand
-      surfaceId: string
-      browserViewId: string
-      conversationId: string
-    }
   | { action: 'hover-tab'; tabId: number; anchorRect: NativeBrowserShellAnchorRect }
   | { action: 'leave-tab'; tabId: number }
   | {
@@ -514,8 +482,17 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
     }
   | { action: 'new-tab' | 'add-project' | 'clear-tabs' }
   | { action: 'set-sidebar-collapsed'; collapsed: boolean }
+  | { action: 'select-space'; profileId: string }
   | {
-      action: 'open-profile-menu' | 'open-tab-search' | 'open-downloads'
+      action: 'open-profile-menu'
+      anchorRect: NativeBrowserShellAnchorRect
+    }
+  | {
+      action: 'open-tab-search'
+      anchorRect: NativeBrowserShellAnchorRect
+    }
+  | {
+      action: 'open-downloads'
       anchorRect: NativeBrowserShellAnchorRect
     }
   | { action: 'new-worktree-in-section'; sectionId: string }

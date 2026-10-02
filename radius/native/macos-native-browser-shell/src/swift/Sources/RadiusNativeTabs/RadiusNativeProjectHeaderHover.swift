@@ -5,7 +5,7 @@ import QuartzCore
 /// button's hit target remain unchanged throughout enter/leave/interruption.
 @MainActor
 final class RadiusNativeProjectHeaderHover {
-  static let duration: CFTimeInterval = 0.12
+  static let duration: CFTimeInterval = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
   private let title: NSView
   private let icon: NSView
   private let background: NSView

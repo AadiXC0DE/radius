@@ -197,7 +197,7 @@ export class RendererTabDisplayMetadataService {
         deriveProjectGitDiffTabDisplayMetadata(tab.url, tab.tabId, {
           diffStatsByTabId,
         }) ??
-        deriveFileViewerTabDisplayMetadata(tab.url)
+        deriveFileViewerTabDisplayMetadata(tab.url, { faviconTheme: effectiveTheme })
       this.dependencies.displayMetadata.set(tab.tabId, metadata)
     }
     this.dependencies.displayMetadata.prune(new Set(snapshot.tabs.map((tab) => tab.tabId)))

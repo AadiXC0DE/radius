@@ -2,6 +2,7 @@ import type {
   TabHoverCardButtonAction,
   TabHoverCardPlacement,
   TabHoverCardPreviewItem,
+  TabHoverPreviewPane,
 } from '@shared/tab-hover-card/contracts'
 
 export type TabHoverCardAnchorOffsetY = number | 'anchor-height'
@@ -30,9 +31,13 @@ export interface TabHoverCardPayload {
   url: string
   displayHost?: string | null
   favicon?: string | null
+  previewDataUri?: string | null
+  /** Called only after hover dwell; must not activate or navigate the tab. */
+  resolvePreviewImage?: () => Promise<string | null>
+  previewPanes?: TabHoverPreviewPane[] | null
+  resolvePreviewPanes?: () => Promise<TabHoverPreviewPane[] | null>
   items?: TabHoverCardPreviewItem[]
   pinned?: boolean
-  showChatAction?: boolean
   showBookmarkAction?: boolean
   bookmarkFilled?: boolean
   resolveBookmarkFilled?: () => boolean | Promise<boolean>

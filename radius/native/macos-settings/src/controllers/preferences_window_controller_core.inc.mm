@@ -18,6 +18,7 @@
 @property(nonatomic, strong) NSButton* profileSheetConfirmButton;
 @property(nonatomic, strong) NSString* profileSheetMode;
 @property(nonatomic, strong) NSDictionary* profileSheetProfileItem;
+@property(nonatomic, strong) NSNumber* profileSheetSourceWindowId;
 @property(nonatomic, strong) NSPopover* profileColorPopover;
 @property(nonatomic, strong) NSPanel* browserImportPanel;
 @property(nonatomic, strong) BrowserImportDialogHelper* browserImportDialogHelper;

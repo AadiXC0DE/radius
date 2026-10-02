@@ -11,6 +11,7 @@ import type {
   TabManager,
   WebContentsHandle,
 } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+import { setTerminalTabDisplayState, terminalTabDisplayStore } from '../../src/renderer/features/terminal/terminal-tab-display-store.ts'
 
 function webContents(
   id: number,
@@ -71,6 +72,48 @@ async function flushPromises(): Promise<void> {
   await Promise.resolve()
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
+
+test('terminal directory messages update only their sending tab and stale handlers cannot overwrite them', () => {
+  const handle = { ...webContents(910001, []),
+    url: 'radius://terminal/?scopeId=scope&conversationId=terminal&terminalInstanceId=one',
+  } as WebContentsHandle
+  const harness = managerHarness([handle])
+  const service = new RendererNewtabCommandService({ eventTarget: () => null, sessionStorage: () => null })
+  const owner = {}
+  service.bind(owner, binding(harness.manager, []))
+  const handlers = service.buildHandlers(owner, handle)
+  try {
+    handlers.handlePageMessage('terminal:display-changed', {
+      browserTabId: 910002, title: 'vim', cliAppId: 'invalid',
+      cwd: ' /tmp/project/src ', sessionProjectPath: ' /tmp/project ',
+    })
+    assert.deepEqual(terminalTabDisplayStore.getSnapshot().get(handle.id), {
+      title: 'vim', cliAppId: null, cwd: '/tmp/project/src', sessionProjectPath: '/tmp/project',
+    })
+    assert.equal(terminalTabDisplayStore.getSnapshot().has(910002), false)
+    handlers.handlePageMessage('terminal:display-changed', {
+      title: null, cliAppId: null, cwd: '/tmp/project/docs', sessionProjectPath: '/tmp/project',
+    })
+    assert.equal(terminalTabDisplayStore.getSnapshot().get(handle.id)?.cwd, '/tmp/project/docs')
+    handlers.handlePageMessage('terminal:display-changed', {
+      title: null, cliAppId: null, cwd: { path: '/untrusted' }, sessionProjectPath: 123,
+    })
+    assert.equal(terminalTabDisplayStore.getSnapshot().has(handle.id), false)
+    handlers.handlePageMessage('terminal:display-changed', {
+      title: null, cliAppId: null, cwd: '/tmp/project/docs',
+    })
+    assert.equal(terminalTabDisplayStore.getSnapshot().get(handle.id)?.cwd, '/tmp/project/docs')
+    harness.remove(handle)
+    assert.equal(terminalTabDisplayStore.getSnapshot().has(handle.id), false,
+      'Closing a tab releases its directory even without a page-side cleanup message')
+    service.release(owner)
+    handlers.handlePageMessage('terminal:display-changed', { title: null, cliAppId: null, cwd: '/stale' })
+    assert.equal(terminalTabDisplayStore.getSnapshot().has(handle.id), false)
+  } finally {
+    service.release(owner)
+    setTerminalTabDisplayState(handle.id, { title: null, cliAppId: null })
+  }
+})
 
 test('newtab command service owns routing, browser-status cache, and auth readiness outside React', async () => {
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window

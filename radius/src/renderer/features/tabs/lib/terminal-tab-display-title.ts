@@ -7,6 +7,7 @@ import {
 import type { TerminalTabDisplayState } from '../../terminal/terminal-tab-display-store'
 import type { TerminalPopoutPageUrlPayload } from '../../../../shared/internal-pages/urls'
 import { parseTerminalPopoutPageUrl } from '../../../../shared/internal-pages/urls'
+import { isTerminalPageUrl } from './active-guest-focus'
 
 type TerminalTabDisplayMetadataOptions = {
   cwd?: string | null
@@ -16,16 +17,18 @@ type TerminalTabDisplayMetadataOptions = {
 }
 
 function lastPathSegment(path: string | null | undefined): string | null {
-  const normalized = path?.trim().replace(/\/+$/, '')
+  const normalized = normalizePathForCompare(path)
   if (!normalized) return null
+  if (normalized === '/') return '/'
 
   const segments = normalized.split('/').filter(Boolean)
   return segments.at(-1) ?? null
 }
 
 function normalizePathForCompare(path: string | null | undefined): string | null {
-  const normalized = path?.trim().replace(/\/+$/, '')
-  return normalized || null
+  const trimmed = path?.trim()
+  if (!trimmed) return null
+  return trimmed.replace(/\/+$/, '') || '/'
 }
 
 function getTerminalContextLabel(
@@ -65,6 +68,22 @@ export function deriveTerminalTabDisplayMetadata(
 ): BrowserTabDisplayMetadata | null {
   const payload = parseTerminalPopoutPageUrl(rawUrl)
   return deriveTerminalTabDisplayMetadataForPayload(payload, options)
+}
+
+/** Address chrome describes the terminal and its folder, never a command's OSC title. */
+export function deriveTerminalAddressBarDisplayMetadata(
+  rawUrl: string | undefined | null,
+  terminalDisplay?: TerminalTabDisplayState | null,
+): { displayTitle: string; displaySubtitle: string | null } | null {
+  if (!isTerminalPageUrl(rawUrl)) return null
+  return {
+    displayTitle: 'Terminal',
+    displaySubtitle: getTerminalContextLabel(
+      parseTerminalPopoutPageUrl(rawUrl),
+      terminalDisplay?.cwd,
+      terminalDisplay?.sessionProjectPath,
+    ),
+  }
 }
 
 export function deriveTerminalTabDisplayMetadataForTab(tab: {

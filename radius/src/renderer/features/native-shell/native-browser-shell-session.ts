@@ -64,6 +64,8 @@ export class NativeBrowserShellSession {
   private generation = 0
   private shown = false
   private unavailable = false
+  private submittedState: string | null = null
+  private updateInFlight = false
   private unsubscribeIntent: (() => void) | null = null
   private readonly handledIntentIds = {
     ordered: [] as string[],
@@ -80,6 +82,8 @@ export class NativeBrowserShellSession {
     this.active = true
     this.shown = false
     this.unavailable = false
+    this.submittedState = null
+    this.updateInFlight = false
     this.handledIntentIds.ordered.length = 0
     this.handledIntentIds.seen.clear()
     const generation = ++this.generation
@@ -87,7 +91,9 @@ export class NativeBrowserShellSession {
       this.handleIntent(intent)
     })
 
-    void this.transport.show(this.currentState())
+    const initialState = this.currentState()
+    this.submittedState = JSON.stringify(initialState)
+    void this.transport.show(initialState)
       .then((shown) => {
         if (!this.isCurrent(generation)) return
         this.shown = shown
@@ -105,11 +111,31 @@ export class NativeBrowserShellSession {
 
   publishState(): void {
     if (!this.active || this.unavailable || !this.shown) return
+    // Send the leading update immediately. While it crosses IPC, retain no
+    // queue of obsolete snapshots; completion reads the latest authority.
+    // Commands/acknowledgments do not wait for this presentation channel.
+    if (this.updateInFlight) return
+    const state = this.currentState()
+    const signature = JSON.stringify(state)
+    if (signature === this.submittedState) return
+    this.submittedState = signature
+    this.updateInFlight = true
     const generation = this.generation
-    void this.transport.update(this.currentState()).catch((error: unknown) => {
-      if (!this.isCurrent(generation)) return
-      this.reportUnavailable(error instanceof Error ? error.message : String(error))
-    })
+    void this.transport.update(state)
+      .then((updated) => {
+        if (!this.isCurrent(generation)) return
+        this.updateInFlight = false
+        if (!updated) {
+          this.reportUnavailable('The native browser shell could not apply its latest state.')
+          return
+        }
+        this.publishState()
+      })
+      .catch((error: unknown) => {
+        if (!this.isCurrent(generation)) return
+        this.updateInFlight = false
+        this.reportUnavailable(error instanceof Error ? error.message : String(error))
+      })
   }
 
   stop(): void {

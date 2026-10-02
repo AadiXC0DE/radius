@@ -1,11 +1,8 @@
 import * as React from 'react'
-import { requestBrowserFocus } from '@renderer/features/navigation/lib/browser-focus-intent'
 
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
 import { useTabsFrame } from '@renderer/features/tabs/context/tabs-context'
 import { flattenLeaves, findLeaf, type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
-import { useTimedFlag } from '@renderer/shared/hooks/use-timed-flag'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import {
   FIND_COMMAND_EVENT,
@@ -21,7 +18,6 @@ import type { BrowserShellFrameSurface } from '@renderer/features/shell/lib/brow
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import { getWindowRendererContentFullscreenController } from '@renderer/features/contentview/runtime/renderer-content-fullscreen-controller'
 
-const CHAT_BUTTON_OPENING_RESERVE_MS = 800
 
 type BrowserFrameRenderCauseInputs = Record<string, unknown>
 
@@ -68,7 +64,7 @@ export interface BrowserShellFrameSession {
 
 /**
  * Composes the browser-shell frame's runtime: tab routing, profile,
- * chat-panel, contentview registry, and global
+ * contentview registry, and global
  * find shortcuts. Hands back a `frameContext` for the split tree to
  * consume and a `surface` model for the visual shell to render.
  */
@@ -99,11 +95,8 @@ export function useBrowserShellFrameSession({
     separateTabFromSplit,
     setSplitSizes,
     bindContentView,
-    openChatPanelForActiveTab,
   } = useTabsFrame()
   const currentProfile = useCurrentProfile()
-  const { close: closeChatPanel, mode: chatPanelMode } = useChatPanelSurfaceState()
-  const chatPanelOpen = chatPanelMode !== 'closed'
   const contentFullscreenController = getWindowRendererContentFullscreenController()
   const htmlFullscreenWebContentsId = React.useSyncExternalStore(
     contentFullscreenController.subscribe,
@@ -129,16 +122,6 @@ export function useBrowserShellFrameSession({
   const isSplit = visibleLeaves.length > 1
   const firstVisibleCellId = visibleLeaves[0]?.id ?? null
   const lastVisibleCellId = visibleLeaves[visibleLeaves.length - 1]?.id ?? null
-
-  const {
-    active: chatButtonOpening,
-    start: startChatButtonOpening,
-    clear: clearChatButtonOpening,
-  } = useTimedFlag(CHAT_BUTTON_OPENING_RESERVE_MS)
-
-  React.useEffect(() => {
-    if (chatPanelOpen) clearChatButtonOpening()
-  }, [chatPanelOpen, clearChatButtonOpening])
 
   const focusCell = React.useCallback(
     (cellId: string, options?: Parameters<typeof focusSplitCell>[1]) => {
@@ -206,30 +189,6 @@ export function useBrowserShellFrameSession({
     [splitTabWithUrl],
   )
 
-  const toggleChatPanel = React.useCallback(
-    () => {
-      if (chatPanelOpen) {
-        clearChatButtonOpening()
-        closeChatPanel()
-        return
-      }
-      startChatButtonOpening()
-      requestBrowserFocus(null, 'sidechat')
-      void openChatPanelForActiveTab()
-        .then((tabId) => {
-          if (tabId === null) clearChatButtonOpening()
-        })
-        .catch(clearChatButtonOpening)
-    },
-    [
-      chatPanelOpen,
-      clearChatButtonOpening,
-      closeChatPanel,
-      openChatPanelForActiveTab,
-      startChatButtonOpening,
-    ],
-  )
-
   const dispatchFindCommand = React.useCallback((command: FindCommand) => {
     if (!chromeVisible) return
     window.dispatchEvent(
@@ -242,11 +201,6 @@ export function useBrowserShellFrameSession({
   useBrowserShortcut('page.find', () => dispatchFindCommand('open'))
   useBrowserShortcut('page.find-next', () => dispatchFindCommand('next'))
   useBrowserShortcut('page.find-prev', () => dispatchFindCommand('previous'))
-  useBrowserShortcut('chat.toggle-side-panel', () => {
-    if (!chromeVisible || chromeVariant === 'page-popup') return
-    toggleChatPanel()
-  })
-
   const findLeafInActiveSlot = React.useCallback(
     (cellId: string) => (activeSlot ? findLeaf(activeSlot.root, cellId) : null),
     [activeSlot],
@@ -314,9 +268,6 @@ export function useBrowserShellFrameSession({
     openUrlInSplit,
     setSplitSizes,
     sidebar,
-    chatPanelOpen,
-    chatButtonOpening,
-    toggleChatPanel,
     findLeafInActiveSlot,
   })
 
@@ -351,9 +302,6 @@ export function useBrowserShellFrameSession({
       openUrlInSplit,
       setSplitSizes,
       sidebar,
-      chatButtonAvailable: chromeVariant !== 'page-popup' && !chatPanelOpen && !chatButtonOpening,
-      reserveChatButtonSlot: chromeVariant !== 'page-popup' && !chatPanelOpen && chatButtonOpening,
-      toggleChatPanel,
       findLeaf: findLeafInActiveSlot,
     }),
     [
@@ -364,8 +312,6 @@ export function useBrowserShellFrameSession({
       chromeVariant,
       chromeVisible,
       closeWindowOnLastTab,
-      chatButtonOpening,
-      chatPanelOpen,
       closeCell,
       findLeafInActiveSlot,
       firstVisibleCellId,
@@ -389,7 +335,6 @@ export function useBrowserShellFrameSession({
       splitWithNewTab,
       splitWithTab,
       tabs,
-      toggleChatPanel,
     ],
   )
 

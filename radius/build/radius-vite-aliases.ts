@@ -70,6 +70,8 @@ export function buildRadiusViteAliases(input: {
     { find: 'tailwind-merge', replacement: resolve(input.rootDir, 'node_modules/tailwind-merge') },
     { find: '@inspector/brand-icons', replacement: resolve(input.packagesDir, 'brand-icons/src/index.tsx') },
     { find: '@inspector/contracts', replacement: resolve(input.packagesDir, 'contracts/src/index.ts') },
+    { find: /^@inspector\/ghostty-terminal\/ghostty-vt\.wasm/, replacement: resolve(input.packagesDir, 'ghostty-terminal/assets/ghostty-vt.wasm') },
+    { find: /^@inspector\/ghostty-terminal$/, replacement: resolve(input.packagesDir, 'ghostty-terminal/src/index.ts') },
     { find: '@inspector/profile-extractor', replacement: resolve(input.packagesDir, 'profile-extractor/src/index.ts') },
     { find: '@sandbox-technologies/radius-cli/protocol', replacement: resolve(input.packagesDir, 'radius-cli/src/protocol.ts') },
     { find: '@inspector/chat-agents', replacement: resolve(input.packagesDir, 'chat-agents/src/index.ts') },

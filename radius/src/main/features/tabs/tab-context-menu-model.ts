@@ -6,6 +6,7 @@ import type {
   TabContextMenuShowRequest,
   TabContextMenuShowResponse,
 } from '@shared/tabs/tab-context-menu'
+import { getDefaultShortcutAccelerator } from '@shared/shortcuts/contracts'
 
 function actionItem(
   action: TabContextMenuAction,
@@ -79,7 +80,6 @@ export function buildTabContextMenuModel(
       { enabled: request.canPinTab !== false },
     ))
     pushSeparatorIfNeeded(items)
-    items.push(actionItem('chat-with-tab', 'Chat With This Tab'))
     items.push(actionItem('open-as-split', 'Open as Split'))
     pushSeparatorIfNeeded(items)
     items.push(actionItem('new-group-with-tab', 'New Group with Tab'))
@@ -107,7 +107,7 @@ export function buildTabContextMenuModel(
     })
     pushSeparatorIfNeeded(items)
     items.push(actionItem('bookmark-tab', 'Add to Bookmarks...', {
-      accelerator: 'CommandOrControl+D',
+      accelerator: getDefaultShortcutAccelerator('bookmark.toggle') ?? undefined,
       enabled: request.tabBookmarkable === true,
     }))
     const bookmarkFolders = request.bookmarkFolders ?? []

@@ -1,6 +1,10 @@
 #pragma once
 #import <QuartzCore/QuartzCore.h>
 
+// Short native interaction feedback. Keep in sync with
+// RadiusNativeMotionConfiguration.interactionDurationMilliseconds (80 ms).
+static constexpr CFTimeInterval kRadiusInteractionDuration = 80.0 / 1000.0;
+
 // Independently reconstructed from Dia 1.46.0's preview transition call site
 // (0x1004f402c) and spring constructor (0x10057ed74). These are response and
 // damping ratio, NOT a 140ms animation duration; Core Animation settles it.

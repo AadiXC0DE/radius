@@ -471,6 +471,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let nativeLayoutRevision: Int
   public let shellId: String
   public let profileName: String
+  public let spaces: [RadiusNativeSpace]
   public let accentColor: String
   public let dark: Bool
   public let sidebarCollapsed: Bool
@@ -480,7 +481,6 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let contentFullscreen: Bool
   public let contentFullscreenWebContentsId: Int?
   public let browserContentHidden: Bool
-  public let chatPanel: RadiusNativeChatPanelPresentation
   public let singlePaneLayout: RadiusNativeSinglePaneLayout
   public let splitPaneToolbars: [RadiusNativeSplitPaneToolbar]
   public var focusedSplitPaneToolbar: RadiusNativeSplitPaneToolbar? {
@@ -505,6 +505,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case nativeLayoutRevision
     case shellId
     case profileName
+    case spaces
     case accentColor
     case dark
     case sidebarCollapsed
@@ -514,7 +515,6 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case contentFullscreen
     case contentFullscreenWebContentsId
     case browserContentHidden
-    case chatPanel
     case singlePaneLayout
     case splitPaneToolbars
     case addressBarPresentation
@@ -535,6 +535,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     nativeLayoutRevision: Int = 0,
     shellId: String,
     profileName: String = "Profile",
+    spaces: [RadiusNativeSpace] = [],
     accentColor: String = "#7c5cff",
     dark: Bool = false,
     sidebarCollapsed: Bool = false,
@@ -544,7 +545,6 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     contentFullscreen: Bool = false,
     contentFullscreenWebContentsId: Int? = nil,
     browserContentHidden: Bool = false,
-    chatPanel: RadiusNativeChatPanelPresentation = .init(),
     singlePaneLayout: RadiusNativeSinglePaneLayout = .init(),
     splitPaneToolbars: [RadiusNativeSplitPaneToolbar] = [],
     focusedSplitPaneToolbar: RadiusNativeSplitPaneToolbar? = nil,
@@ -564,6 +564,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.nativeLayoutRevision = nativeLayoutRevision
     self.shellId = shellId
     self.profileName = profileName
+    self.spaces = spaces
     self.accentColor = accentColor
     self.dark = dark
     self.sidebarCollapsed = sidebarCollapsed
@@ -573,7 +574,6 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.contentFullscreenWebContentsId = contentFullscreenWebContentsId
     self.contentFullscreen = contentFullscreenWebContentsId != nil || contentFullscreen
     self.browserContentHidden = browserContentHidden
-    self.chatPanel = chatPanel
     self.singlePaneLayout = singlePaneLayout
     self.splitPaneToolbars = splitPaneToolbars.isEmpty
       ? [focusedSplitPaneToolbar].compactMap { $0 }
@@ -608,6 +608,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
       try values.decodeIfPresent(Int.self, forKey: .nativeLayoutRevision) ?? 0
     shellId = try values.decodeIfPresent(String.self, forKey: .shellId) ?? ""
     profileName = try values.decodeIfPresent(String.self, forKey: .profileName) ?? "Profile"
+    spaces = RadiusNativeSpace.normalized(try values.decodeIfPresent([RadiusNativeSpace].self, forKey: .spaces) ?? [])
     accentColor = try values.decodeIfPresent(String.self, forKey: .accentColor) ?? "#7c5cff"
     dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
     sidebarCollapsed = try values.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false
@@ -631,10 +632,6 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
       Bool.self,
       forKey: .browserContentHidden
     ) ?? false
-    chatPanel = try values.decodeIfPresent(
-      RadiusNativeChatPanelPresentation.self,
-      forKey: .chatPanel
-    ) ?? .init()
     singlePaneLayout =
       try values.decodeIfPresent(
         RadiusNativeSinglePaneLayout.self,
@@ -679,6 +676,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(nativeLayoutRevision, forKey: .nativeLayoutRevision)
     try values.encode(shellId, forKey: .shellId)
     try values.encode(profileName, forKey: .profileName)
+    try values.encode(spaces, forKey: .spaces)
     try values.encode(accentColor, forKey: .accentColor)
     try values.encode(dark, forKey: .dark)
     try values.encode(sidebarCollapsed, forKey: .sidebarCollapsed)
@@ -699,7 +697,6 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
       try values.encodeNil(forKey: .contentFullscreenWebContentsId)
     }
     try values.encode(browserContentHidden, forKey: .browserContentHidden)
-    try values.encode(chatPanel, forKey: .chatPanel)
     try values.encode(singlePaneLayout, forKey: .singlePaneLayout)
     try values.encode(splitPaneToolbars, forKey: .splitPaneToolbars)
     try values.encode(addressBarPresentation, forKey: .addressBarPresentation)

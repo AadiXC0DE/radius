@@ -6,7 +6,23 @@ import Foundation
 struct RadiusNativeOmniboxPanelTheme: Equatable, Sendable {
   let dark: Bool
   var commandPalette = false
+  var actionsAccent: RadiusNativeRGBA? = nil
   var surface: RadiusNativeRGBA { dark ? rgba(0.12, 0.11, 0.16) : commandPalette ? rgba(0.98, 0.97, 0.985) : .white }
+  func usesGlass(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
+    commandPalette && !reduceTransparency && !increasedContrast
+  }
+  var glassTint: RadiusNativeRGBA { surface.withAlpha(dark ? 0.18 : 0.12) }
+  func paletteRowBackground(accent: RadiusNativeRGBA, selected: Bool,
+    reduceTransparency: Bool, increasedContrast: Bool) -> RadiusNativeRGBA {
+    let color = selected ? mix(accent, .white, amount: dark ? 0.10 : 0.24) : accent
+    if usesGlass(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast) {
+      // Let the popup's existing material show through; keep foreground text
+      // and icons fully opaque and avoid a second blur surface for each row.
+      return color.withAlpha(selected ? (dark ? 0.30 : 0.38) : 0.12)
+    }
+    // Accessible solid-card mode must not introduce new transparency in rows.
+    return selected ? color.withAlpha(1) : mix(surface, accent, amount: 0.12).withAlpha(1)
+  }
   var primary: RadiusNativeRGBA { dark ? rgba(0.94, 0.91, 0.99) : rgba(0.09, 0.09, 0.09) }
   var lens: RadiusNativeRGBA { dark ? rgba(0.70, 0.66, 0.80) : rgba(0.46, 0.46, 0.46) }
   var scopeSeparator: RadiusNativeRGBA {
@@ -28,13 +44,17 @@ struct RadiusNativeOmniboxPanelTheme: Equatable, Sendable {
   var selectedIconTile: RadiusNativeRGBA {
     dark ? rgba(0.70, 0.70, 0.70, 0.14) : rgba(0.50, 0.50, 0.50, 0.10)
   }
-  var shadow: RadiusNativeRGBA { .black.withAlpha(commandPalette ? 0.28 : dark ? 0.30 : 0.08) }
-  var cornerRadius: CGFloat { commandPalette ? 12 : Self.radius }
+  var shadow: RadiusNativeRGBA {
+    actionsAccent?.withAlpha(dark ? 0.44 : 0.32)
+      ?? .black.withAlpha(commandPalette ? 0.28 : dark ? 0.30 : 0.08)
+  }
+  var cornerRadius: CGFloat { commandPalette ? Self.paletteRadius : Self.radius }
+  static let paletteRadius: CGFloat = 20
   static let shadowOffset = CGSize(width: 0, height: -11)
   static let shadowBlur: CGFloat = 18
   static let radius: CGFloat = 18
   static let compactRadius: CGFloat = 12
-  static let revealDuration: Double = 0.08
+  static let revealDuration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
 
   func submitPaint(accent: RadiusNativeRGBA, enabled: Bool) -> RadiusNativeOmniboxSubmitPaint {
     let background = enabled ? mix(accent, .black, amount: 0.18)
@@ -60,6 +80,7 @@ struct RadiusNativeOmniboxSubmitPaint: Equatable, Sendable {
 }
 
 struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
+  static let paletteRowCornerRadius = RadiusNativeOmniboxPanelTheme.paletteRadius - 8
   static let sideInset: CGFloat = 24
   static let bottomInset: CGFloat = 64
   static let rowsTop: CGFloat = 58
@@ -106,8 +127,8 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
     let maximum = max(40, min(340, available-minimumInput-1-12-14))
     return min(max(40, ceil(measured)+4), maximum)
   }
-  static func textField(cardWidth: CGFloat, scopeWidth: CGFloat) -> CGRect {
-    let x = scopeWidth > 0 ? 46+scopeWidth+27 : 46
+  static func textField(cardWidth: CGFloat, scopeWidth: CGFloat, actionsMode: Bool = false) -> CGRect {
+    let x = scopeWidth > 0 ? 46+scopeWidth+(actionsMode ? 10 : 27) : 46
     return CGRect(x: x, y: 20, width: max(48, cardWidth-x-14), height: 26)
   }
   static func listHeight(suggestionCount: Int) -> CGFloat {

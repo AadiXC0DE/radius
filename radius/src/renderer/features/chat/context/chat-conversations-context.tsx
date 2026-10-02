@@ -35,7 +35,6 @@ export function useChatConversations() {
     getConversationHistoryForScope: host.getConversationHistoryForScope,
     getConversationByIdInScope: host.getConversationByIdInScope,
     createConversation: host.createConversation,
-    createConversationForBrowserView: host.createConversationForBrowserView,
     createConversationInScope: host.createConversationInScope,
     createConversationWithId: host.createConversationWithId,
     findConversationForTab: host.findConversationForTab,

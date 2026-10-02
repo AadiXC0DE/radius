@@ -198,9 +198,7 @@ export class NativeBrowserShellContextMenuService {
       actions.reload({ tabId: intent.tabId })
     } else if (result.action === 'duplicate-tab') {
       void actions.duplicateTab(intent.tabId)
-    } else if (result.action === 'chat-with-tab') {
-      this.hoverCard.runAction(intent.tabId, 'comment', intent.anchorRect)
-    } else if (result.action === 'open-as-split') {
+        } else if (result.action === 'open-as-split') {
       this.hoverCard.runAction(intent.tabId, 'split', intent.anchorRect)
     } else if (result.action === 'rename-tab' && !result.handledInNative) {
       const value = this.host.promptForName('Rename Tab', getBrowserTabChromeTitle(tab))

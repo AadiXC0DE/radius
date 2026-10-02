@@ -127,12 +127,6 @@ test('native browser shell state rejects invalid tab identities and caps untrust
   assert.equal(state.sidebarMinimumWidth, 212)
   assert.equal(state.contentFullscreen, true)
   assert.equal(state.nativeSplitControlEnabled, false)
-  assert.deepEqual(state.chatPanel, {
-    mode: 'closed',
-    surfaceId: null,
-    browserViewId: null,
-    conversationId: null,
-  })
   assert.deepEqual(state.singlePaneLayout, {
     layoutRevision: 0,
     enabled: false,
@@ -147,7 +141,6 @@ test('native browser shell state rejects invalid tab identities and caps untrust
     pwaInstallActionVisible: false,
     pwaInstallActionEnabled: false,
     pwaInstallAppName: null,
-    chatActionVisible: false,
     bookmarkActionVisible: false,
     bookmarkActionEnabled: false,
     bookmarkActionBookmarked: false,
@@ -170,1054 +163,6 @@ test('native browser shell state rejects invalid tab identities and caps untrust
   assert.deepEqual(state.tabs[0]?.favicons, ['https://example.com/favicon.ico'])
   assert.deepEqual(state.tabGroups[0]?.tabIds, [42])
   assert.equal(state.splitLayout.slots[0]?.root.kind, 'split')
-})
-
-test('native browser windows route around the compatibility shell and preserve browser services', () => {
-  const removedReactAdapter = resolve(
-    repoRoot,
-    'src/renderer/features/native-shell/native-browser-shell.tsx',
-  )
-  const adapter = ''
-  const applicationController = source(
-    'src/renderer/features/native-shell/native-browser-shell-application-controller.ts',
-  )
-  const applicationBootstrap = source(
-    'src/renderer/features/native-shell/native-browser-shell-application-bootstrap.ts',
-  )
-  const rendererBootstrap = source(
-    'src/renderer/features/native-shell/native-browser-shell-renderer-bootstrap.ts',
-  )
-  const modeStore = source(
-    'src/renderer/features/native-shell/native-browser-shell-mode.ts',
-  )
-  const dispatcher = source('src/renderer/features/native-shell/native-browser-shell-intents.ts')
-  const session = source(
-    'src/renderer/features/native-shell/native-browser-shell-session.ts',
-  )
-  const splitMenuService = source(
-    'src/renderer/features/native-shell/native-browser-shell-split-menu-service.ts',
-  )
-  const tabSearchService = source(
-    'src/renderer/features/native-shell/native-browser-shell-tab-search-service.ts',
-  )
-  const profileMenuService = source(
-    'src/renderer/features/native-shell/native-browser-shell-profile-menu-service.ts',
-  )
-  const hoverCardService = source(
-    'src/renderer/features/native-shell/native-browser-shell-hover-card-service.ts',
-  )
-  const tabsSource = source(
-    'src/renderer/features/native-shell/native-browser-shell-tabs-source.ts',
-  )
-  const tabsBridge = source(
-    'src/renderer/features/native-shell/native-browser-shell-tabs-bridge.ts',
-  )
-  const singlePaneLayoutStore = source(
-    'src/renderer/features/native-shell/native-single-pane-layout-store.ts',
-  )
-  const nativePaneSurfaceService = source(
-    'src/renderer/features/native-shell/renderer-native-pane-surface-service.ts',
-  )
-  const nativeWebContentsKeybindingService = source(
-    'src/renderer/lib/shortcuts/renderer-native-web-contents-keybinding-service.ts',
-  )
-  const pageZoomIndicatorService = source(
-    'src/renderer/features/navigation/services/renderer-page-zoom-indicator-service.ts',
-  )
-  const pageZoomCommandService = source(
-    'src/renderer/features/navigation/services/renderer-page-zoom-command-service.ts',
-  )
-  const nativePageZoomShortcutService = source(
-    'src/renderer/features/navigation/services/renderer-native-page-zoom-shortcut-service.ts',
-  )
-  const browserShortcutProvider = source(
-    'src/renderer/lib/shortcuts/browser-shortcuts-provider.tsx',
-  )
-  const browserShortcutTransport = source(
-    'src/renderer/lib/shortcuts/renderer-browser-shortcut-transport.ts',
-  )
-  const applicationShortcutService = source(
-    'src/renderer/lib/shortcuts/renderer-application-shortcut-service.ts',
-  )
-  const nativeBrowserShortcutService = source(
-    'src/renderer/lib/shortcuts/renderer-native-browser-shortcut-service.ts',
-  )
-  const keybindingsState = source(
-    'src/renderer/lib/shortcuts/keybindings-state.ts',
-  )
-  const projectGitDiffDockStore = source(
-    'src/renderer/features/project-git/diff/lib/project-git-diff-dock-store.ts',
-  )
-  const settingsPreferencesStore = source(
-    'src/renderer/features/settings/state/settings-preferences-store.ts',
-  )
-  const sidebarPresentationStore = source(
-    'src/renderer/features/native-shell/renderer-sidebar-presentation-store.ts',
-  )
-  const chatShellService = source(
-    'src/renderer/features/chat/host/renderer-chat-shell-service.ts',
-  )
-  const chatConversationService = source(
-    'src/renderer/features/chat/host/renderer-chat-conversation-service.ts',
-  )
-  const chatHostStore = source(
-    'src/renderer/features/chat/host/renderer-chat-host-store.ts',
-  )
-  const tabProductService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-product-service.ts',
-  )
-  const chatHost = source(
-    'src/renderer/features/chat/host/browser-shell-chat-host.tsx',
-  )
-  const profilesStore = source(
-    'src/renderer/features/profiles/state/renderer-profiles-store.ts',
-  )
-  const appearanceStore = source(
-    'src/renderer/shared/appearance/renderer-appearance-store.ts',
-  )
-  const projectService = source(
-    'src/renderer/features/native-shell/native-browser-shell-project-service.ts',
-  )
-  const contextMenuService = source(
-    'src/renderer/features/native-shell/native-browser-shell-context-menu-service.ts',
-  )
-  const worktreeDialogs = source(
-    'src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx',
-  )
-  const projectWorkspaceService = source(
-    'src/renderer/features/tabs/runtime/project-workspace-service.ts',
-  )
-  const projectCommandService = source(
-    'src/renderer/features/tabs/runtime/renderer-project-command-service.ts',
-  )
-  const selector = source('src/renderer/features/native-shell/native-browser-shell-state.ts')
-  const mainHost = source('src/main/features/native-shell/native-browser-shell.ts')
-  const findInPageMain = source('src/main/features/find-in-page/find-in-page.ts')
-  const findInPageService = source(
-    'src/renderer/features/find-in-page/renderer-find-in-page-service.ts',
-  )
-  const downloadsPresentationService = source(
-    'src/renderer/features/downloads/renderer-downloads-presentation-service.ts',
-  )
-  const downloadsHook = source(
-    'src/renderer/features/downloads/hooks/useDownloadsHistory.ts',
-  )
-  const passwordSavePromptService = source(
-    'src/renderer/features/passwords/renderer-password-save-prompt-service.ts',
-  )
-  const chooserDialogService = source(
-    'src/renderer/features/permissions/renderer-chooser-dialog-service.ts',
-  )
-  const chooserDialogHook = source(
-    'src/renderer/features/permissions/use-chooser-dialogs.ts',
-  )
-  const mainPasswordSavePrompt = source(
-    'src/main/features/passwords/password-save-prompt.ts',
-  )
-  const browserFrameShell = source(
-    'src/renderer/features/shell/components/browser-shell-frame-shell.tsx',
-  )
-  const browserFrame = source(
-    'src/renderer/features/shell/components/browser-frame.tsx',
-  )
-  const mainProfileIpc = source(
-    'src/main/features/profiles/ipc/register-profile-ipc.ts',
-  )
-  const mainProfileCommand = source(
-    'src/main/features/profiles/profile-menu-command.ts',
-  )
-  const mainTabSearch = source('src/main/features/tabs/tab-search.ts')
-  const mainContextMenu = source('src/main/features/tabs/tab-context-menu.ts')
-  const mainBookmarks = source('src/main/features/bookmarks/bookmarks.ts')
-  const mainSiteMenu = source('src/main/features/site-menu/site-menu.ts')
-  const mainPermissions = source('src/main/features/permissions/permissions.ts')
-  const mainChoosers = source('src/main/features/permissions/choosers.ts')
-  const contextMenuModel = source('src/main/features/tabs/tab-context-menu-model.ts')
-  const nativeBridge = source(
-    'src/main/features/native-shell/native-browser-shell-bridge.ts',
-  )
-  const nativeProfileMenu = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeProfileMenu.swift',
-  )
-  const nativeTabSearch = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeTabSearchMenu.swift',
-  )
-  const nativeContextMenu = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeContextMenu.swift',
-  )
-  const nativeRenameSheet = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeRenameSheet.swift',
-  )
-  const nativeBookmarkPopover = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBookmarkPopover.swift',
-  )
-  const nativeSiteMenu = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeSiteMenu.swift',
-  )
-  const nativePermissionPopover = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativePermissionPopover.swift',
-  )
-  const nativeDownloadsControl = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsControl.swift',
-  )
-  const nativeDownloadsPopover = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsPopover.swift',
-  )
-  const mainDownloadsPopoverRouter = source(
-    'src/main/features/downloads/native-downloads-popover-router.ts',
-  )
-  const nativeFindInPage = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeFindInPage.swift',
-  )
-  const nativePasswordSavePrompt = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativePasswordSavePrompt.swift',
-  )
-  const nativeChooserDialog = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeChooserDialog.swift',
-  )
-  const nativeAddonBridge = source(
-    'native/macos-native-browser-shell/src/native_browser_shell_bridge.mm',
-  )
-  const nativeController = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const app = source('src/renderer/app/App.tsx')
-  const rendererRoot = source('src/renderer/app/renderer-root.tsx')
-  const nativeBrowserHostApp = source('src/renderer/app/native-browser-host-app.tsx')
-  const browserRendererBaseProviders = source(
-    'src/renderer/app/browser-renderer-base-providers.tsx',
-  )
-  const browserRendererProviders = source('src/renderer/app/browser-renderer-providers.tsx')
-  const browserWindowFramePresentation = source(
-    'src/renderer/app/browser-window-frame-presentation.ts',
-  )
-  const twoPaneLayout = source(
-    'src/renderer/features/shell/components/two-pane-layout.tsx',
-  )
-  const viewportGeometryController = source(
-    'src/shared/native-shell/viewport-geometry-controller.ts',
-  )
-  const nativeChatPanel = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeChatPanel.swift',
-  )
-  const nativeSidechatSurfaceHook = source(
-    'src/renderer/features/chat/host/use-native-sidechat-content-surface.ts',
-  )
-  const nativeSidechatSurfaceService = source(
-    'src/renderer/features/chat/host/renderer-native-sidechat-surface-service.ts',
-  )
-  const legacySidebarEntryPoints = source(
-    'src/renderer/app/legacy-sidebar-entry-points.tsx',
-  )
-  const rendererMain = source('src/renderer/main.tsx')
-  const authSessionStore = source(
-    'src/renderer/features/auth/renderer-auth-session-store.ts',
-  )
-  const tabsContext = source('src/renderer/features/tabs/context/tabs-context.tsx')
-  const contentViewRuntime = source(
-    'src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
-  )
-  const browserCellContent = source(
-    'src/renderer/features/shell/components/browser-cell-content.tsx',
-  )
-  const browserTopBar = source(
-    'src/renderer/features/shell/components/browser-top-bar.tsx',
-  )
-  const browserSplitCell = source(
-    'src/renderer/features/shell/components/browser-split-cell.tsx',
-  )
-  const tabContentRuntimeService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-content-runtime-service.ts',
-  )
-  const contentFetchService = source(
-    'src/renderer/features/content-fetch/renderer-content-fetch-service.ts',
-  )
-  const tabCloseService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-close-service.ts',
-  )
-  const recentlyClosedService = source(
-    'src/renderer/features/tabs/runtime/renderer-recently-closed-service.ts',
-  )
-  const tabSessionRestoreService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-session-restore-service.ts',
-  )
-  const tabSessionPersistenceService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-session-persistence-service.ts',
-  )
-  const tabAutomationService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-automation-service.ts',
-  )
-  const internalPageCommandSubscriptionService = source(
-    'src/renderer/features/tabs/runtime/renderer-internal-page-command-subscription-service.ts',
-  )
-  const newtabCommandService = source(
-    'src/renderer/features/tabs/runtime/renderer-newtab-command-service.ts',
-  )
-  const newtabFocusService = source(
-    'src/renderer/features/tabs/runtime/renderer-newtab-focus-service.ts',
-  )
-  const nativeTabLayoutReconciliationService = source(
-    'src/renderer/features/tabs/runtime/renderer-native-tab-layout-reconciliation-service.ts',
-  )
-  const nativeTabMutationAckService = source(
-    'src/renderer/features/tabs/runtime/renderer-native-tab-mutation-ack-service.ts',
-  )
-  const terminalShortcutService = source(
-    'src/renderer/features/tabs/runtime/renderer-terminal-shortcut-service.ts',
-  )
-  const savedProjectGroupSyncService = source(
-    'src/renderer/features/tabs/runtime/renderer-saved-project-group-sync-service.ts',
-  )
-  const tabSessionRestoreHelpers = source(
-    'src/renderer/features/tabs/runtime/tab-session-restore-helpers.ts',
-  )
-  const tabSplitService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-split-service.ts',
-  )
-  const tabTearOutService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-tear-out-service.ts',
-  )
-  const tabTearOutAdoptionService = source(
-    'src/renderer/features/tabs/runtime/renderer-tab-tear-out-adoption-service.ts',
-  )
-  const sidebarTabDragService = source(
-    'src/renderer/features/tabs/runtime/renderer-sidebar-tab-drag-service.ts',
-  )
-  const tabManager = source('src/renderer/features/tabs/runtime/tab-manager.ts')
-  const workspaceModel = source(
-    'src/renderer/features/tabs/workspace/tab-workspace-model.ts',
-  )
-  const addressBar = source('src/renderer/features/navigation/components/address-bar.tsx')
-  const permissionPrompts = source(
-    'src/renderer/features/permissions/use-permission-prompts.ts',
-  )
-  const permissionPromptSession = source(
-    'src/renderer/features/permissions/renderer-permission-prompt-session.ts',
-  )
-  const permissionPromptService = source(
-    'src/renderer/features/permissions/renderer-permission-prompt-service.ts',
-  )
-  const nativeChrome = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift',
-  )
-  const preload = source('src/preload/lib/browser-shell.ts')
-
-  assert.equal(existsSync(removedReactAdapter), false)
-  assert.doesNotMatch(adapter, /selectNativeBrowserShellState/)
-  assert.match(applicationController, /selectNativeBrowserShellState/)
-  assert.doesNotMatch(adapter, /getWindowNativeBrowserShellApplicationBootstrap/)
-  assert.doesNotMatch(adapter, /dispatchNativeBrowserShellIntent/)
-  assert.match(applicationController, /dispatchNativeBrowserShellIntent/)
-  assert.doesNotMatch(adapter, /rendererNativeBrowserShellTabsBridgeStore/)
-  assert.equal((adapter.match(/useSyncExternalStore/g) ?? []).length, 0)
-  assert.doesNotMatch(applicationBootstrap, /from 'react'/)
-  assert.match(applicationBootstrap, /rendererNativeBrowserShellTabsBridgeStore/)
-  assert.match(applicationBootstrap, /rendererNativeBrowserShellModeStore/)
-  assert.match(applicationBootstrap, /class NativeBrowserShellApplicationBootstrap/)
-  assert.doesNotMatch(rendererBootstrap, /from 'react'/)
-  assert.match(rendererBootstrap, /class NativeBrowserShellRendererBootstrap/)
-  assert.match(rendererBootstrap, /getWindowContext/)
-  assert.match(rendererBootstrap, /rendererNativeBrowserShellModeStore/)
-  assert.match(rendererMain, /initializeWindowNativeBrowserShellRenderer/)
-  assert.match(rendererMain, /initializeWindowRendererAuthSession\(\)/)
-  assert.match(
-    rendererMain,
-    /allowLegacyReactFallback: window\.browserShell\.isTestBridgeEnabled/,
-  )
-  assert.match(rendererMain, /@renderer\/app\/renderer-root/)
-  assert.doesNotMatch(rendererMain, /@renderer\/app\/App/)
-  assert.match(rendererRoot, /import\('\.\/native-browser-host-app'\)/)
-  assert.match(rendererRoot, /import\('\.\/App'\)/)
-  assert.match(rendererRoot, /nativeShellMode\.mode === 'native'/)
-  assert.match(nativeBrowserHostApp, /data-native-browser-content-host=""/)
-  assert.match(nativeBrowserHostApp, /data-native-sidebar-mode="native"/)
-  assert.match(nativeBrowserHostApp, /<NativeBrowserRuntimeHost>/)
-  assert.match(nativeBrowserHostApp, /useBrowserShellBenchmarkBridge\(runtime, \{/)
-  assert.match(nativeBrowserHostApp, /enabled: window\.browserShell\.isTestBridgeEnabled/)
-  assert.doesNotMatch(nativeBrowserHostApp, /TabsContextProvider/)
-  assert.doesNotMatch(nativeBrowserHostApp, /BrowserRendererBaseProviders/)
-  assert.doesNotMatch(nativeBrowserHostApp, /BrowserRendererProviders/)
-  assert.doesNotMatch(nativeBrowserHostApp, /import \{ AuthGate \}/)
-  assert.match(nativeBrowserHostApp, /import\('\.\/AuthGate'\)/)
-  assert.match(nativeBrowserHostApp, /rendererAuthSessionStore/)
-  assert.match(authSessionStore, /class RendererAuthSessionStore/)
-  assert.match(authSessionStore, /initialEventRevision === this\.eventRevision/)
-  assert.doesNotMatch(
-    nativeBrowserHostApp,
-    /ProfilesProvider|AppearanceProvider|BrowserShortcutsProvider|Toaster/,
-  )
-  assert.doesNotMatch(
-    browserRendererBaseProviders,
-    /BrowserShellChatHostProvider|ChatConversationsProvider|ChatPanelProvider/,
-  )
-  assert.match(browserRendererBaseProviders, /ProfilesProvider/)
-  assert.match(browserRendererBaseProviders, /AppearanceProvider/)
-  assert.match(browserRendererBaseProviders, /BrowserShortcutsProvider/)
-  assert.match(browserRendererBaseProviders, /Toaster/)
-  assert.match(browserRendererProviders, /BrowserShellChatHostProvider/)
-  assert.doesNotMatch(nativeBrowserHostApp, /ChatSidePanel/)
-  assert.doesNotMatch(nativeSidechatSurfaceHook, /rendererNativeSidechatSurfaceService\.update/)
-  assert.match(nativeSidechatSurfaceHook, /rendererNativeSidechatSurfaceService\.getSnapshot/)
-  assert.match(nativeSidechatSurfaceService, /detached: true/)
-  assert.match(nativeSidechatSurfaceService, /attachNativeBrowserShellContentSurface/)
-  assert.match(nativeSidechatSurfaceService, /surfaceId: `sidechat:/)
-  assert.match(nativeSidechatSurfaceService, /render-process-gone/)
-  assert.match(nativeSidechatSurfaceService, /rendererChatShellService/)
-  assert.match(nativeSidechatSurfaceService, /rendererNativeBrowserShellModeStore/)
-  assert.doesNotMatch(nativeBrowserHostApp, /BrowserFrame|TwoPaneLayout|TabsSidebar|TabsBar/)
-  assert.doesNotMatch(app, /native-browser-content-host|nativeChrome|useNativeBrowserShell/)
-  assert.match(app, /<TwoPaneLayout/)
-  assert.doesNotMatch(twoPaneLayout, /useNativeBrowserShell|nativeViewportHosting/)
-  assert.match(nativeChatPanel, /radius\.native-chat-panel\.width/)
-  assert.match(nativeChatPanel, /final class RadiusNativeChatPanelResizeHandle/)
-  assert.match(nativeChatPanel, /setAccessibilityRole\(\.splitter\)/)
-  assert.match(nativeChatPanel, /setAccessibilityIdentifier\("radius\.chat-panel\.resize"\)/)
-  assert.match(nativeChatPanel, /radius\.chat-panel\.new-chat/)
-  assert.match(nativeChatPanel, /radius\.chat-panel\.expand/)
-  assert.match(nativeChatPanel, /radius\.chat-panel\.close/)
-  assert.match(nativeChatPanel, /accessibilityPerformIncrement/)
-  assert.match(nativeChatPanel, /accessibilityPerformDecrement/)
-  assert.match(viewportGeometryController, /geometry\.mainRendererFrame/)
-  assert.doesNotMatch(modeStore, /from 'react'/)
-  assert.match(modeStore, /class RendererNativeBrowserShellModeStore/)
-  assert.doesNotMatch(adapter, /useTabs\(/)
-  assert.doesNotMatch(adapter, /useTabFinderTargetStateGetter|chatPanelMode/)
-  assert.doesNotMatch(adapter, /useTabHoverCard/)
-  assert.doesNotMatch(adapter, /sidebarCollapsed|onToggleSidebar/)
-  assert.doesNotMatch(adapter, /useCurrentProfile|useProfiles\(|useAppearance\(/)
-  assert.doesNotMatch(adapter, /rendererProfilesStore/)
-  assert.doesNotMatch(adapter, /rendererAppearanceStore/)
-  assert.match(applicationController, /rendererProfilesStore/)
-  assert.match(applicationController, /rendererAppearanceStore/)
-  assert.doesNotMatch(profilesStore, /from 'react'/)
-  assert.doesNotMatch(appearanceStore, /from 'react'/)
-  assert.doesNotMatch(projectService, /NativeBrowserShellTabsAdapterSnapshot/)
-  assert.match(projectService, /runExclusive/)
-  assert.match(projectService, /ProjectWorkspaceCommandResult/)
-  assert.match(worktreeDialogs, /useSyncExternalStore/)
-  assert.doesNotMatch(worktreeDialogs, /rendererProjectCommandService\.bind/)
-  assert.doesNotMatch(worktreeDialogs, /worktrees\.create/)
-  assert.doesNotMatch(projectWorkspaceService, /from 'react'/)
-  assert.match(projectWorkspaceService, /Promise<ProjectWorkspaceCommandResult/)
-  assert.match(projectWorkspaceService, /await this\.getContext\(\)\.onWorktreeDeleted/)
-  assert.match(projectWorkspaceService, /await this\.host\.rename/)
-  assert.match(projectWorkspaceService, /await currentContext\.commitNativeWorktreeRename/)
-  assert.doesNotMatch(projectCommandService, /from 'react'/)
-  assert.match(projectCommandService, /class RendererProjectCommandService/)
-  assert.match(projectCommandService, /RendererProjectTabAttachmentService/)
-  assert.match(projectCommandService, /RendererProjectWorkspaceService/)
-  assert.match(projectCommandService, /resolveProjectGroupPlacement/)
-  assert.match(projectCommandService, /preserveActiveStreamingChat/)
-  assert.match(applicationController, /rendererProjectCommandService/)
-  assert.doesNotMatch(tabProductService, /from 'react'/)
-  assert.match(tabProductService, /prepareProjectTab/)
-  assert.match(tabProductService, /renameChatTab/)
-  assert.doesNotMatch(contentViewRuntime, /rendererTabProductService\.bindRuntime/)
-  assert.match(chatHost, /rendererTabProductService\.bindChat/)
-  assert.match(tabsContext, /rendererTabProductService\.setTabTitleOverride/)
-  assert.doesNotMatch(contentViewRuntime, /rendererProjectCommandService\.bind/)
-  assert.doesNotMatch(tabsContext, /commitNativeAttachment:/)
-  assert.doesNotMatch(tabsContext, /browserShell\.worktrees\.rename/)
-  assert.doesNotMatch(tabsContext, /resolveProjectGroupPlacement/)
-  assert.doesNotMatch(tabsContext, /buildAttachedWorkspaceNewtabUrl/)
-  assert.match(tabsSource, /class NativeBrowserShellTabsSource/)
-  assert.match(tabsSource, /does not own or mutate tab state/)
-  assert.doesNotMatch(tabsSource, /from 'react'/)
-  assert.doesNotMatch(tabsSource, /tabs-context/)
-  assert.doesNotMatch(tabsBridge, /from 'react'/)
-  assert.match(tabsBridge, /class NativeBrowserShellTabsBridgeStore/)
-  assert.doesNotMatch(contentViewRuntime, /rendererNativeBrowserShellTabsBridgeStore\.(?:publish|clear)/)
-  assert.match(contentViewRuntime, /rendererTabContentRuntimeService\.update/)
-  assert.match(contentViewRuntime, /rendererTabContentRuntimeService\.release/)
-  assert.doesNotMatch(contentViewRuntime, /onCurrentWindowTabMutationAck\(/)
-  assert.match(contentViewRuntime, /nativeTabMutationAck: \{[\s\S]*?onAck: adoptNativeTabMutationAck/)
-  assert.doesNotMatch(nativeTabMutationAckService, /from 'react'/)
-  assert.match(nativeTabMutationAckService, /class RendererNativeTabMutationAckService/)
-  assert.match(nativeTabMutationAckService, /onCurrentWindowTabMutationAck\(listener\)/)
-  assert.match(tabContentRuntimeService, /this\.nativeTabMutationAck\.bind\(owner/)
-  assert.doesNotMatch(contentViewRuntime, /projectCommandBinding|tabProductRuntimeBinding/)
-  assert.doesNotMatch(contentViewRuntime, /createProjectTab:/)
-  assert.match(tabContentRuntimeService, /binding\.source\.getSnapshot\(\)/)
-  assert.match(tabContentRuntimeService, /binding\.tabManager\.open\(rawValue/)
-  assert.match(tabContentRuntimeService, /setNativeTabTitleOverride/)
-  assert.match(tabContentRuntimeService, /goBack: \(options\) => this\.goBack/)
-  assert.match(tabContentRuntimeService, /goForward: \(options\) => this\.goForward/)
-  assert.match(tabContentRuntimeService, /reload: \(options\) => this\.reload/)
-  assert.match(tabContentRuntimeService, /setTabMuted: \(tabId, muted\) => this\.setTabMuted/)
-  assert.match(tabContentRuntimeService, /stopTabMediaCapture: \(options\) => this\.stopTabMediaCapture/)
-  assert.match(tabContentRuntimeService, /workspaceModel\.addTabToGroup/)
-  assert.match(tabContentRuntimeService, /workspaceModel\.reorderGroup/)
-  assert.match(tabContentRuntimeService, /workspaceModel\.setGroupPinned/)
-  assert.match(tabContentRuntimeService, /workspaceModel\.setTabPinned/)
-  assert.match(tabContentRuntimeService, /this\.tabClose\.closeTabs\(tabIds/)
-  assert.match(tabContentRuntimeService, /this\.tabClose\.closeOtherTabs\(tabId\)/)
-  assert.match(tabContentRuntimeService, /this\.tabClose\.deleteTabGroup\(groupId\)/)
-  assert.match(tabContentRuntimeService, /this\.recentlyClosed\.bind\(owner/)
-  assert.match(tabContentRuntimeService, /this\.recentlyClosed\.restoreEntry\(target\)/)
-  assert.match(tabContentRuntimeService, /this\.recentlyClosed\.restoreLatestEntry\(\)/)
-  assert.doesNotMatch(tabCloseService, /from 'react'/)
-  assert.match(tabCloseService, /class RendererTabCloseService/)
-  assert.match(tabCloseService, /binding\.workspaceModel\.closeActiveTab/)
-  assert.match(tabCloseService, /binding\.workspaceModel\.closeTabs\(liveClosingTabIds/)
-  assert.match(tabCloseService, /binding\.workspaceModel\.adoptCommittedClose/)
-  assert.match(tabCloseService, /binding\.workspaceModel\.publishCoherent\(\)/)
-  assert.match(tabCloseService, /binding\.subscribeNativeActiveClose/)
-  assert.match(tabCloseService, /readonly deleteTabGroup = async/)
-  assert.match(tabCloseService, /expectedLayoutRevision: options\.expectedLayoutRevision/)
-  assert.match(tabCloseService, /options\.expectedLayoutRevision === undefined/)
-  assert.match(tabCloseService, /expectedRevision: binding\.getNativeRevision\(\)/)
-  assert.match(tabCloseService, /binding\.recordRecentlyClosed/)
-  assert.doesNotMatch(recentlyClosedService, /from 'react'/)
-  assert.match(recentlyClosedService, /class RendererRecentlyClosedService/)
-  assert.match(recentlyClosedService, /readonly prepareTab =/)
-  assert.match(recentlyClosedService, /readonly prepareGroup =/)
-  assert.match(recentlyClosedService, /readonly restoreEntry = async/)
-  assert.match(recentlyClosedService, /current\.restoreTabSessionSnapshot/)
-  assert.match(recentlyClosedService, /binding\.subscribeRestoreRequested/)
-  assert.doesNotMatch(tabSessionRestoreService, /from 'react'/)
-  assert.doesNotMatch(tabSessionRestoreHelpers, /from 'react'/)
-  assert.match(tabSessionRestoreService, /class RendererTabSessionRestoreService/)
-  assert.match(tabSessionRestoreService, /readonly adoptPrecreated =/)
-  assert.match(tabSessionRestoreService, /readonly bootstrapEmptyWindow =/)
-  assert.match(tabSessionRestoreService, /label: 'renderer\.startup\.restore-reconcile'/)
-  assert.match(tabSessionRestoreService, /expectedRevision: nativeSnapshot\.revision/)
-  assert.match(tabSessionRestoreService, /binding\.restoreNativeSession\(snapshot/)
-  assert.match(tabSessionRestoreService, /workspaceModel\.restoreCommittedSnapshot/)
-  assert.match(tabSessionRestoreService, /workspaceModel\.publishCoherent\(\)/)
-  assert.match(tabContentRuntimeService, /this\.tabSessionRestore\.bind\(owner/)
-  assert.match(tabContentRuntimeService, /this\.tabSessionRestore\.adoptPrecreated\(\.\.\.args\)/)
-  assert.match(tabContentRuntimeService, /this\.tabSessionRestore\.bootstrapEmptyWindow\(\.\.\.args\)/)
-  assert.match(tabContentRuntimeService, /this\.tabSessionRestore\.restore\(snapshot\)/)
-  assert.doesNotMatch(tabSplitService, /from 'react'/)
-  assert.match(tabSplitService, /class RendererTabSplitService/)
-  assert.match(tabSplitService, /binding\.workspaceModel\.splitTabs\(anchorTabId, \[tabId\]/)
-  assert.match(tabSplitService, /binding\.workspaceModel\.splitWithNewTab\(/)
-  assert.match(tabSplitService, /binding\.workspaceModel\.unsplitTab\(tabId/)
-  assert.match(tabSplitService, /binding\.workspaceModel\.moveSplitTab\(tabId, direction/)
-  assert.match(tabSplitService, /readonly splitTabWithUrl = async/)
-  assert.match(tabSplitService, /readonly focusSplitCell = async/)
-  assert.match(tabSplitService, /readonly closeSplitCell = async/)
-  assert.match(tabSplitService, /readonly setSplitSizes =/)
-  assert.match(tabSplitService, /expectedRevision: before\.nativeRevision/)
-  assert.match(tabContentRuntimeService, /this\.tabSplit\.bind\(owner/)
-  assert.match(tabContentRuntimeService, /this\.tabSplit\.splitTabWithTab\(\.\.\.args\)/)
-  assert.match(tabContentRuntimeService, /this\.tabSplit\.splitTabWithNewTab\(\.\.\.args\)/)
-  assert.doesNotMatch(tabTearOutService, /from 'react'/)
-  assert.match(tabTearOutService, /class RendererTabTearOutService/)
-  assert.match(tabTearOutService, /binding\.browserShell\.commitTabTearOut\(\{/)
-  assert.match(tabTearOutService, /binding\.tabManager\.removeWithoutDestroy\(handle\)/)
-  assert.match(tabTearOutService, /binding\.workspaceModel\.foldWorkspaceChange\(\{/)
-  assert.match(tabContentRuntimeService, /this\.tabTearOut\.bind\(owner/)
-  assert.match(tabContentRuntimeService, /this\.tabTearOut\.commitTabTearOut\(\.\.\.args\)/)
-  assert.doesNotMatch(tabTearOutAdoptionService, /from 'react'/)
-  assert.match(tabTearOutAdoptionService, /class RendererTabTearOutAdoptionService/)
-  assert.match(tabTearOutAdoptionService, /binding\.nativeWindow\.transferTabsIntoCurrentWindow\(/)
-  assert.doesNotMatch(tabTearOutAdoptionService, /binding\.nativeWindow\.applyTabTransaction\(/)
-  assert.doesNotMatch(tabTearOutAdoptionService, /binding\.nativeWindow\.moveTabGroupToCurrentWindow\(/)
-  assert.match(tabTearOutAdoptionService, /binding\.workspaceModel\.foldNativeCommit\(/)
-  assert.match(tabTearOutAdoptionService, /binding\.browserShell\.markTabTearOutTargetAdopted\(/)
-  assert.match(tabContentRuntimeService, /this\.tabTearOutAdoption\.bind\(owner/)
-  assert.doesNotMatch(tabContentRuntimeService, /consumePendingTearOutAdoption/)
-  assert.doesNotMatch(tabTearOutAdoptionService, /presentTargetProjection/)
-  assert.match(
-    contentViewRuntime,
-    /const commitTabTearOut = rendererTabContentRuntimeService\.commitTabTearOut/,
-  )
-  assert.doesNotMatch(sidebarTabDragService, /from 'react'/)
-  assert.match(sidebarTabDragService, /class RendererSidebarTabDragService/)
-  assert.match(sidebarTabDragService, /binding\.workspaceModel\.moveTabsToSlot\(/)
-  assert.match(sidebarTabDragService, /transactionSnapshotGate\.complete\(/)
-  assert.match(tabContentRuntimeService, /this\.sidebarDrag\.bind\(owner/)
-  assert.match(tabContentRuntimeService, /this\.sidebarDrag\.moveTabToSidebarSlot\(\.\.\.args\)/)
-  assert.match(
-    contentViewRuntime,
-    /const moveTabToSidebarSlot = rendererTabContentRuntimeService\.moveTabToSidebarSlot/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /rendererTabContentRuntimeService\.quarantineSidebarDragSnapshot\(snapshot\)/,
-  )
-  assert.doesNotMatch(contentViewRuntime, /SidebarNativeTransactionSnapshotGate/)
-  assert.doesNotMatch(contentViewRuntime, /nextSidebarTabTransactionOperationId/)
-  assert.match(
-    contentViewRuntime,
-    /const splitTabWithTab = rendererTabContentRuntimeService\.splitTabWithTab/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const splitTabWithNewTab = rendererTabContentRuntimeService\.splitTabWithNewTab/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const separateTabFromSplit = rendererTabContentRuntimeService\.separateTabFromSplit/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const moveSplitTab = rendererTabContentRuntimeService\.moveSplitTab/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const splitTabWithUrl = rendererTabContentRuntimeService\.splitTabWithUrl/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const focusSplitCell = rendererTabContentRuntimeService\.focusSplitCell/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const closeSplitCell = rendererTabContentRuntimeService\.closeSplitCell/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /nativeBrowserShellTabsSourceValue:[\s\S]*?focusSplitCell,\s+closeSplitCell,\s+splitTabWithTab,\s+splitTabWithNewTab,\s+splitTabWithUrl,/,
-  )
-  assert.match(
-    tabContentRuntimeService,
-    /splitTabWithUrl: \(\.\.\.args\) => this\.currentBinding\(owner\)[\s\S]*?this\.tabSplit\.splitTabWithUrl\(\.\.\.args\)/,
-  )
-  assert.match(
-    contentViewRuntime,
-    /const setSplitSizes = rendererTabContentRuntimeService\.setSplitSizes/,
-  )
-  assert.doesNotMatch(contentViewRuntime, /const splitTabWithUrl = React\.useCallback/)
-  assert.doesNotMatch(contentViewRuntime, /const focusSplitCell = React\.useCallback/)
-  assert.doesNotMatch(contentViewRuntime, /const closeSplitCell = React\.useCallback/)
-  assert.doesNotMatch(contentViewRuntime, /const setSplitSizes = React\.useCallback/)
-  assert.doesNotMatch(contentViewRuntime, /const restoreTabSessionSnapshot = React\.useCallback/)
-  assert.match(contentViewRuntime, /rendererTabContentRuntimeService\.adoptStartupTabSession\(/)
-  assert.match(contentViewRuntime, /rendererTabContentRuntimeService\.bootstrapEmptyTabSession\(\{/)
-  assert.match(contentViewRuntime, /rendererTabCloseService\.closeTabs\(tabIds/)
-  assert.match(contentViewRuntime, /rendererTabCloseService\.closeActiveTab/)
-  assert.match(contentViewRuntime, /rendererTabCloseService\.deleteTabGroup/)
-  assert.doesNotMatch(contentViewRuntime, /const closingTabIdsRef = React\.useRef/)
-  assert.doesNotMatch(contentViewRuntime, /const adoptMainNativeCloseCommit/)
-  assert.doesNotMatch(contentViewRuntime, /const recentlyClosedTabRequestForHandle = React\.useCallback/)
-  assert.doesNotMatch(contentViewRuntime, /findBrowserShellRecentlyClosedEntry/)
-  assert.doesNotMatch(contentViewRuntime, /newestBrowserShellRecentlyClosedEntry/)
-  assert.match(tabContentRuntimeService, /binding\.workspaceModel\.commitProjectAttachment/)
-  assert.match(tabContentRuntimeService, /binding\.workspaceModel\.commitGroupRename/)
-  assert.match(workspaceModel, /splits: orderTabSlotsByTabIds\(this\.pending\.splits, committedOrderedTabIds\)/)
-  assert.doesNotMatch(contentViewRuntime, /committed\.committedOrderedTabIds/)
-  assert.doesNotMatch(tabsContext, /rendererNativeBrowserShellTabsBridgeStore/)
-  assert.doesNotMatch(tabsContext, /NativeBrowserShellTabsSourceProvider/)
-  assert.doesNotMatch(singlePaneLayoutStore, /from 'react'/)
-  assert.doesNotMatch(singlePaneLayoutStore, /querySelector|MutationObserver|ResizeObserver/)
-  assert.doesNotMatch(nativePaneSurfaceService, /from 'react'/)
-  assert.doesNotMatch(nativeWebContentsKeybindingService, /from 'react'/)
-  assert.match(nativeWebContentsKeybindingService, /updateTargets/)
-  assert.match(nativeWebContentsKeybindingService, /browser-shell:keybinding-event/)
-  assert.doesNotMatch(pageZoomIndicatorService, /from 'react'/)
-  assert.doesNotMatch(pageZoomCommandService, /from 'react'/)
-  assert.doesNotMatch(nativePageZoomShortcutService, /from 'react'/)
-  assert.doesNotMatch(browserShortcutTransport, /from 'react'/)
-  assert.doesNotMatch(applicationShortcutService, /from 'react'/)
-  assert.doesNotMatch(nativeBrowserShortcutService, /from 'react'/)
-  assert.doesNotMatch(keybindingsState, /from 'react'/)
-  assert.match(rendererBootstrap, /ensureWindowRendererBrowserShortcutTransport/)
-  assert.match(rendererBootstrap, /ensureWindowRendererApplicationShortcutService/)
-  assert.match(applicationBootstrap, /rendererNativeBrowserShortcutService/)
-  assert.doesNotMatch(browserShortcutProvider, /onBrowserShortcut/)
-  assert.doesNotMatch(browserShortcutProvider, /WEBSITE_KEYBINDING_EVENT/)
-  assert.match(browserShortcutProvider, /Temporary React registration adapter/)
-  assert.doesNotMatch(app, /theme\.toggle|profiles\.switch-/)
-  assert.match(tabsContext, /rendererPageZoomCommandService\.execute\(runtime\.activeWebContents, command\)/)
-  assert.doesNotMatch(tabsContext, /applyPageZoom\(|pageZoomIndicatorSequenceRef/)
-  assert.doesNotMatch(projectGitDiffDockStore, /from 'react'/)
-  assert.doesNotMatch(settingsPreferencesStore, /from 'react'/)
-  assert.match(applicationController, /rendererNativePaneSurfaceService/)
-  assert.match(applicationController, /rendererNativeWebContentsKeybindingService/)
-  assert.match(applicationController, /nativeWebContentsKeybindings\?\.updateTargets/)
-  assert.match(applicationController, /nativeWebContentsKeybindings\?\.release/)
-  assert.match(applicationController, /this\.environment\.paneSurfaces\.getPresentation/)
-  assert.match(nativePaneSurfaceService, /derivePageAddressBarDisplayMetadata/)
-  assert.match(nativePaneSurfaceService, /deriveChatAddressBarDisplayMetadata/)
-  assert.match(nativePaneSurfaceService, /rendererPageZoomIndicatorService/)
-  assert.doesNotMatch(sidebarPresentationStore, /from 'react'/)
-  assert.doesNotMatch(chatShellService, /from 'react'/)
-  assert.doesNotMatch(chatConversationService, /from 'react'/)
-  assert.doesNotMatch(chatHostStore, /from 'react'/)
-  assert.match(chatHostStore, /rendererProjectTabBindingService/)
-  assert.match(chatHostStore, /persistChatConversationsState/)
-  assert.match(chatHostStore, /buildChatConversationIndexEntries/)
-  assert.doesNotMatch(chatHost, /rendererProjectTabBindingService\.subscribe/)
-  assert.doesNotMatch(chatHost, /persistChatConversationsState/)
-  assert.doesNotMatch(chatHost, /buildChatConversationIndexEntries/)
-  assert.match(chatHost, /rendererChatHostStore\.setState/)
-  assert.match(chatHost, /rendererChatConversationService\.openDocked/)
-  assert.match(chatHost, /rendererChatConversationService\.openFullscreen/)
-  assert.doesNotMatch(chatHost, /rendererChatShellService\.(?:bindCommands|releaseCommands|update)/)
-  assert.match(chatShellService, /rendererChatHostStore/)
-  assert.match(chatShellService, /rendererChatConversationService/)
-  assert.match(chatConversationService, /class RendererChatConversationService/)
-  assert.match(chatConversationService, /readonly openDocked/)
-  assert.match(chatConversationService, /readonly openFullscreen/)
-  assert.match(chatConversationService, /readonly close/)
-  assert.match(rendererMain, /initializeWindowRendererChatHost/)
-  assert.match(applicationController, /nativeSinglePaneLayoutStore/)
-  assert.match(applicationController, /rendererNativePaneSurfaceService/)
-  assert.match(applicationController, /rendererSidebarPresentationStore/)
-  assert.match(applicationController, /rendererChatShellService/)
-  assert.match(applicationController, /TabHoverCardPresenter/)
-  assert.match(app, /rendererSidebarPresentationStore\.subscribe/)
-  assert.match(contentViewRuntime, /getOrCreateNativeBrowserShellTabsSource/)
-  assert.match(contentViewRuntime, /getRendererTabWorkspaceModel\(\)/)
-  assert.match(contentViewRuntime, /getRendererTabManager\(\{/)
-  assert.doesNotMatch(contentViewRuntime, /nativeBrowserShellTabsSource\.publish/)
-  assert.match(tabsSource, /private readonly commandPort/)
-  assert.match(tabsSource, /release\(owner: object\)/)
-  assert.match(tabManager, /export function getRendererTabManager/)
-  assert.match(tabManager, /setNativeTransactionAcceptedHandler/)
-  assert.match(workspaceModel, /export function getRendererTabWorkspaceModel/)
-  assert.match(workspaceModel, /label: 'workspace\.commit-group-rename'/)
-  assert.match(workspaceModel, /await this\.native\.applyTransactionAsync/)
-  assert.doesNotMatch(tabsContext, /new NativeBrowserShellTabsSource/)
-  assert.doesNotMatch(tabsContext, /publish\(tabsContextValue\)/)
-  assert.match(contentViewRuntime, /source: nativeBrowserShellTabsSource/)
-  assert.match(contentViewRuntime, /contentFetch: true/)
-  assert.match(contentViewRuntime, /tabSessionPersistence:/)
-  assert.match(contentViewRuntime, /compatibilityTabPresentation/)
-  assert.doesNotMatch(tabsContext, /useContentFetchWiring/)
-  assert.doesNotMatch(contentFetchService, /from 'react'/)
-  assert.match(tabContentRuntimeService, /rendererContentFetchService/)
-  assert.doesNotMatch(contentViewRuntime, /agentTabOwnershipVersion/)
-  assert.doesNotMatch(contentViewRuntime, /saveCurrentTabSessionSnapshot/)
-  assert.doesNotMatch(contentViewRuntime, /onFlushTabSession/)
-  assert.doesNotMatch(tabSessionPersistenceService, /from 'react'/)
-  assert.match(tabContentRuntimeService, /rendererTabSessionPersistenceService/)
-  assert.match(contentViewRuntime, /automation:/)
-  assert.doesNotMatch(contentViewRuntime, /automation\.onRequest/)
-  assert.doesNotMatch(contentViewRuntime, /new TabAutomationAdapter/)
-  assert.doesNotMatch(tabAutomationService, /from 'react'/)
-  assert.match(tabContentRuntimeService, /rendererTabAutomationService/)
-  assert.doesNotMatch(contentViewRuntime, /ensureNewtabCommandSubscriptionsRef/)
-  assert.doesNotMatch(contentViewRuntime, /newtabCommands\.subscribe/)
-  assert.doesNotMatch(internalPageCommandSubscriptionService, /from 'react'/)
-  assert.match(
-    tabContentRuntimeService,
-    /rendererInternalPageCommandSubscriptionService/,
-  )
-  assert.match(contentViewRuntime, /newtabCommands:/)
-  assert.doesNotMatch(
-    contentViewRuntime,
-    /newtabCommandStateRef|defaultBrowserStatusCacheRef|readyNewtabIdsRef|consumePendingAuthCompletedForNux/,
-  )
-  assert.doesNotMatch(newtabCommandService, /from 'react'/)
-  assert.match(tabContentRuntimeService, /rendererNewtabCommandService/)
-  assert.doesNotMatch(
-    contentViewRuntime,
-    /handledNewTabFocusOperationIdsRef|blankTabAddressBarFocusRequestIdRef|blankTabOmniboxActivationRequestIdRef|onNewTabAddressBarFocusRequested/,
-  )
-  assert.doesNotMatch(newtabFocusService, /from 'react'/)
-  assert.match(newtabFocusService, /acceptNewTabFocusOperation/)
-  assert.match(tabContentRuntimeService, /rendererNewtabFocusService/)
-  assert.doesNotMatch(contentViewRuntime, /onCurrentWindowLayoutChanged\(/)
-  assert.doesNotMatch(contentViewRuntime, /acceptedNativeLayoutRevisionRef/)
-  assert.doesNotMatch(nativeTabLayoutReconciliationService, /from 'react'/)
-  assert.match(nativeTabLayoutReconciliationService, /evaluateNativeTabLayoutEvent/)
-  assert.match(tabContentRuntimeService, /rendererNativeTabLayoutReconciliationService/)
-  assert.doesNotMatch(contentViewRuntime, /terminalShortcutFocusTabId/)
-  assert.doesNotMatch(contentViewRuntime, /TERMINAL_INTERRUPT_COMMAND_EVENT/)
-  assert.doesNotMatch(terminalShortcutService, /from 'react'/)
-  assert.match(tabContentRuntimeService, /rendererTerminalShortcutService/)
-  assert.doesNotMatch(contentViewRuntime, /savedProjectGroupSyncSignaturesRef/)
-  assert.doesNotMatch(contentViewRuntime, /ensureSavedTabGroup\(request\)\.then/)
-  assert.doesNotMatch(savedProjectGroupSyncService, /from 'react'/)
-  assert.match(tabContentRuntimeService, /rendererSavedProjectGroupSyncService/)
-  assert.doesNotMatch(tabsContext, /nativeBrowserShellTabsProductPort/)
-  assert.doesNotMatch(tabsBridge, /product:/)
-  assert.doesNotMatch(adapter, /NativeBrowserShellViewportGeometryController/)
-  assert.doesNotMatch(adapter, /querySelectorAll<ContentViewElement>/)
-  assert.match(mainHost, /NativeBrowserShellViewportGeometryController/)
-  assert.match(mainHost, /NativeBrowserShellMainRendererGeometryController/)
-  assert.match(mainHost, /setBrowserTabViewports/)
-  assert.match(mainHost, /focusBrowserTabViewport/)
-  assert.doesNotMatch(mainHost, /fromContentViewHandleId/)
-  assert.doesNotMatch(mainHost, /setContentViewViewportRectOverride/)
-  assert.match(mainHost, /setMainWebContentsViewBoundsOverride/)
-  assert.match(mainHost, /getNativeBrowserShellViewportRect/)
-  assert.match(findInPageMain, /getNativeBrowserShellViewportRect/)
-  assert.match(findInPageMain, /if \(viewportRect === null\) return false/)
-  assert.match(findInPageMain, /RADIUS_SWIFT_FIND_IN_PAGE !== '0'/)
-  assert.match(findInPageMain, /RADIUS_NATIVE_FIND_IN_PAGE_FALLBACK !== '0'/)
-  assert.match(findInPageMain, /nativeShellBridge\.showFindInPage/)
-  assert.match(findInPageMain, /activePresenters/)
-  assert.match(nativeBridge, /showNativeBrowserShellFindInPage/)
-  assert.match(nativeBridge, /updateNativeBrowserShellFindInPage/)
-  assert.match(nativeBridge, /hideNativeBrowserShellFindInPage/)
-  assert.match(nativeController, /RadiusNativeFindInPageSession/)
-  assert.match(nativeFindInPage, /final class RadiusNativeFindInPageSession/)
-  assert.match(nativeFindInPage, /radius\.find-in-page\.swift/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellFindInPage/)
-  assert.match(nativeAddonBridge, /UpdateNativeBrowserShellFindInPage/)
-  assert.match(nativeAddonBridge, /HideNativeBrowserShellFindInPage/)
-  assert.doesNotMatch(findInPageService, /from 'react'/)
-  assert.match(findInPageService, /class RendererFindInPageService/)
-  assert.match(findInPageService, /targetWebContentsId:/)
-  assert.match(applicationController, /rendererFindInPageService/)
-  assert.match(applicationController, /this\.environment\.findInPage\.updateTarget/)
-  assert.doesNotMatch(downloadsPresentationService, /from 'react'/)
-  assert.match(downloadsPresentationService, /class RendererDownloadsPresentationService/)
-  assert.match(downloadsHook, /useSyncExternalStore/)
-  assert.doesNotMatch(downloadsHook, /useState/)
-  assert.match(applicationController, /rendererDownloadsPresentationService/)
-  assert.match(applicationController, /downloadsPresentation:/)
-  assert.match(applicationController, /onNativeViewAll/)
-  assert.match(applicationController, /CHROME_DOWNLOADS_URL/)
-  assert.match(nativeController, /RadiusNativeDownloadsControlView/)
-  assert.match(nativeController, /openDownloads\(\)/)
-  assert.match(nativeDownloadsControl, /radius\.native-shell\.downloads/)
-  assert.match(nativeController, /RadiusNativeDownloadsPopoverSession/)
-  assert.match(nativeDownloadsPopover, /final class RadiusNativeDownloadsPopoverSession/)
-  assert.match(nativeDownloadsPopover, /radius\.downloads\.swift/)
-  assert.match(nativeBridge, /showNativeBrowserShellDownloadsPopover/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellDownloadsPopover/)
-  assert.match(mainDownloadsPopoverRouter, /kind: 'swift'/)
-  assert.match(mainDownloadsPopoverRouter, /RADIUS_NATIVE_DOWNLOADS_FALLBACK/)
-  assert.doesNotMatch(passwordSavePromptService, /from 'react'/)
-  assert.match(passwordSavePromptService, /class RendererPasswordSavePromptService/)
-  assert.match(applicationController, /rendererPasswordSavePromptService/)
-  assert.match(mainPasswordSavePrompt, /RADIUS_SWIFT_PASSWORD_SAVE_PROMPT/)
-  assert.match(mainPasswordSavePrompt, /getNativeBrowserShellIdForWebContents/)
-  assert.match(nativeBridge, /showNativeBrowserShellPasswordSavePrompt/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellPasswordSavePrompt/)
-  assert.match(nativeController, /RadiusNativePasswordSavePromptSession/)
-  assert.match(nativePasswordSavePrompt, /radius\.password-save-prompt\.swift/)
-  assert.match(browserFrameShell, /<PasswordSavePromptOverlay \/>/)
-  assert.doesNotMatch(chooserDialogService, /from 'react'/)
-  assert.match(chooserDialogService, /class RendererChooserDialogService/)
-  assert.match(applicationController, /rendererChooserDialogService/)
-  assert.match(applicationController, /this\.environment\.chooserDialogs\.updateTargets/)
-  assert.match(chooserDialogHook, /Compatibility adapter for explicit DOM-hosted\/page-popup layouts/)
-  assert.match(browserSplitCell, /<LegacyChooserDialogHost/)
-  assert.match(mainChoosers, /RADIUS_SWIFT_CHOOSER_DIALOG/)
-  assert.match(mainChoosers, /RADIUS_NATIVE_CHOOSER_FALLBACK/)
-  assert.match(mainChoosers, /getNativeBrowserShellIdForWebContents/)
-  assert.match(mainChoosers, /nativeShellBridge\.showChooserDialog/)
-  assert.match(nativeBridge, /showNativeBrowserShellChooserDialog/)
-  assert.match(nativeBridge, /updateNativeBrowserShellChooserDialog/)
-  assert.match(nativeBridge, /hideNativeBrowserShellChooserDialog/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellChooserDialog/)
-  assert.match(nativeAddonBridge, /UpdateNativeBrowserShellChooserDialog/)
-  assert.match(nativeAddonBridge, /HideNativeBrowserShellChooserDialog/)
-  assert.match(nativeController, /RadiusNativeChooserDialogSession/)
-  assert.match(nativeChooserDialog, /final class RadiusNativeChooserDialogSession/)
-  assert.match(nativeChooserDialog, /radius\.chooser-dialog\.swift/)
-  assert.doesNotMatch(browserFrameShell, /nativeViewportHosting/)
-  assert.match(browserFrame, /function BrowserFrameCompatibilityHost/)
-  assert.match(browserFrame, /return <BrowserFrameCompatibilityHost \{\.\.\.props\} \/>/)
-  assert.doesNotMatch(browserFrame, /NativeBrowserFrameHost|nativeViewportHosting/)
-  assert.match(
-    browserFrameShell,
-    /<BrowserSplitLayout node=\{splitTree\.activeSlot\.root\} \/>/,
-    'the split tree belongs only to the compatibility frame shell',
-  )
-  assert.doesNotMatch(browserSplitCell, /nativeViewportHosting/)
-  assert.doesNotMatch(browserSplitCell, /NativeBrowserSplitCellHost/)
-  assert.doesNotMatch(browserSplitCell, /NativeBrowserSplitCellGate/)
-  assert.doesNotMatch(browserSplitCell, /NativeHostedWebContentsBridge/)
-  assert.doesNotMatch(browserSplitCell, /rendererNativePaneSurfaceService/)
-  assert.doesNotMatch(browserSplitCell, /CellTopBarServices/)
-  assert.doesNotMatch(browserSplitCell, /data-native-renderer-surface=/)
-  assert.doesNotMatch(browserSplitCell, /data-native-viewport-host=/)
-  assert.doesNotMatch(browserCellContent, /nativeViewportHosting/)
-  assert.doesNotMatch(browserFrame, /nativeLeadingNavigationControls|nativeSplitControlEnabled/)
-  assert.doesNotMatch(
-    browserTopBar,
-    /nativeSinglePaneLayoutStore|nativeSplitPaneToolbarStore|nativeTopBarPresentationOwned/,
-  )
-  assert.doesNotMatch(adapter, /legacySidebarWidth/)
-  assert.match(applicationController, /legacySidebarWidth/)
-  assert.doesNotMatch(applicationController, /subscribeSidebarLayoutReservation/)
-  assert.doesNotMatch(applicationController, /sidebarLayoutReservationListeners/)
-  assert.doesNotMatch(app, /<NativeBrowserShellControllerHost/)
-  assert.doesNotMatch(app, /NativeBrowserShellLayoutSpacer/)
-  assert.match(applicationController, /setSidebarWidth/)
-  assert.match(applicationController, /closeTabs\(clearableTabIds,/)
-  assert.match(applicationController, /expectedRevision: sourceNativeRevision/)
-  assert.doesNotMatch(adapter, /for \(const tabId of clearableTabIds\)/)
-  assert.doesNotMatch(selector, /addingProject|canClearTabs/)
-  assert.doesNotMatch(adapter, /prefers-reduced-motion|matchMedia/)
-  assert.match(applicationController, /NativeBrowserShellSplitMenuService/)
-  assert.doesNotMatch(adapter, /showSplitWithTabMenu/)
-  assert.match(applicationController, /NativeBrowserShellTabSearchService/)
-  assert.doesNotMatch(adapter, /showTabSearchPopover/)
-  assert.match(splitMenuService, /showSplitWithTabMenu/)
-  assert.match(splitMenuService, /coordinateSpace: 'view'/)
-  assert.doesNotMatch(splitMenuService, /presentationTarget/)
-  assert.match(tabSearchService, /showTabSearchPopover/)
-  assert.match(tabSearchService, /applyTabSearchPopoverResponse/)
-  assert.match(tabSearchService, /presentationTarget: 'native-shell-tab-search-control'/)
-  assert.match(mainTabSearch, /getNativeBrowserShellIdForWebContents/)
-  assert.match(mainTabSearch, /nativeShellBridge\.showTabSearch/)
-  assert.match(mainTabSearch, /nativeShellBridge\.hideTabSearch/)
-  assert.match(mainTabSearch, /RADIUS_SWIFT_TAB_SEARCH/)
-  assert.match(mainTabSearch, /legacyBridge\.showTabSearchPopover/)
-  assert.match(nativeBridge, /showNativeBrowserShellTabSearch/)
-  assert.match(nativeBridge, /hideNativeBrowserShellTabSearch/)
-  assert.match(nativeController, /sourceView: tabSearchButton/)
-  assert.match(nativeTabSearch, /menu\.popUp/)
-  assert.match(nativeTabSearch, /RadiusNativeTabSearchPresentation/)
-  assert.match(nativeTabSearch, /radius\.tab-search\.search-field/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellTabSearch/)
-  assert.match(nativeAddonBridge, /HideNativeBrowserShellTabSearch/)
-  assert.match(mainBookmarks, /RADIUS_SWIFT_BOOKMARK_POPOVER !== '0'/)
-  assert.match(mainBookmarks, /nativeShellBridge\.showBookmarkPopover/)
-  assert.match(mainBookmarks, /nativeShellBridge\.hideBookmarkPopover/)
-  assert.match(nativeBridge, /showNativeBrowserShellBookmarkPopover/)
-  assert.match(nativeBridge, /hideNativeBrowserShellBookmarkPopover/)
-  assert.match(nativeController, /sourceView: sourceControl/)
-  assert.match(nativeController, /splitPaneBookmarkControlViews/)
-  assert.match(nativeBookmarkPopover, /final class RadiusNativeBookmarkPopoverSession/)
-  assert.match(nativeBookmarkPopover, /radius\.bookmark-popover\.swift/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellBookmarkPopover/)
-  assert.match(nativeAddonBridge, /HideNativeBrowserShellBookmarkPopover/)
-  assert.match(
-    nativeAddonBridge,
-    /sizeof\(descriptors\)\s*\/\s*sizeof\(descriptors\[0\]\)/,
-  )
-  assert.doesNotMatch(nativeAddonBridge, /napi_define_properties\(env, exports, \d+, descriptors\)/)
-  assert.match(mainSiteMenu, /RADIUS_SWIFT_SITE_MENU !== '0'/)
-  assert.match(mainSiteMenu, /nativeShellBridge\.showSiteMenu/)
-  assert.match(mainSiteMenu, /normalizedRequest\.sourceTabId !== undefined/)
-  assert.match(mainSiteMenu, /bridge\.showSiteMenu/)
-  assert.match(nativeBridge, /showNativeBrowserShellSiteMenu/)
-  assert.match(nativeController, /splitPaneSiteControlViews/)
-  assert.match(nativeController, /sourceView: sourceControl/)
-  assert.match(nativeChrome, /accessibilityScope\.map \{ "radius\.toolbar\.site-settings\./)
-  assert.match(nativeSiteMenu, /final class RadiusNativeSiteMenuSession/)
-  assert.match(nativeSiteMenu, /radius\.site-menu\.copy-link/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellSiteMenu/)
-  assert.match(mainPermissions, /RADIUS_SWIFT_PERMISSION_POPOVER !== '0'/)
-  assert.match(mainPermissions, /nativeShellBridge\.showPermissionPopover/)
-  assert.match(mainPermissions, /nativeShellBridge\.hidePermissionPopover/)
-  assert.match(mainPermissions, /bridge\.showPermissionPopover/)
-  assert.match(nativeBridge, /showNativeBrowserShellPermissionPopover/)
-  assert.match(nativeBridge, /hideNativeBrowserShellPermissionPopover/)
-  assert.match(nativeController, /sourcePromptId/)
-  assert.match(nativeController, /sourceView: sourceControl/)
-  assert.doesNotMatch(permissionPromptSession, /from 'react'/)
-  assert.match(permissionPromptSession, /class RendererPermissionPromptSession/)
-  assert.match(permissionPromptSession, /sourcePromptId: pending\.id/)
-  assert.doesNotMatch(permissionPromptService, /from 'react'/)
-  assert.match(permissionPromptService, /class RendererPermissionPromptService/)
-  assert.match(applicationController, /rendererPermissionPromptService/)
-  assert.match(
-    applicationController,
-    /this\.environment\.permissionPromptSessions\.updateTargets/,
-  )
-  assert.match(permissionPrompts, /Compatibility adapter for explicit DOM-hosted\/page-popup layouts/)
-  assert.match(browserSplitCell, /usePermissionPrompts\(\s*webContents as/)
-  assert.match(
-    browserSplitCell,
-    /useBookmarkState\(\s*webContents as/,
-  )
-  assert.match(applicationController, /this\.environment\.bookmarks\.updateTargets/)
-  assert.match(applicationController, /this\.environment\.bookmarks\.getSnapshotForTab/)
-  assert.match(nativePermissionPopover, /final class RadiusNativePermissionPopoverSession/)
-  assert.match(nativePermissionPopover, /radius\.permission-popover\.not-now/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellPermissionPopover/)
-  assert.match(nativeAddonBridge, /HideNativeBrowserShellPermissionPopover/)
-  assert.match(contextMenuService, /presentationTarget: 'native-shell-tab'/)
-  assert.match(contextMenuService, /presentationTarget: 'native-shell-group'/)
-  assert.match(contextMenuService, /nativeAnchorPoint: intent\.point/)
-  assert.match(mainContextMenu, /buildTabContextMenuModel/)
-  assert.match(mainContextMenu, /nativeShellBridge\.showContextMenu/)
-  assert.match(mainContextMenu, /RADIUS_SWIFT_TAB_CONTEXT_MENU/)
-  assert.match(mainContextMenu, /if \(response\.handledInNative\) return response/)
-  assert.match(contextMenuModel, /radius\.context-menu\.action/)
-  assert.match(nativeBridge, /showNativeBrowserShellContextMenu/)
-  assert.match(nativeController, /contextMenuSourceView\(forTabId:/)
-  assert.match(nativeContextMenu, /menu\.popUp/)
-  assert.match(nativeContextMenu, /RadiusNativeContextMenuPresentation/)
-  assert.match(nativeContextMenu, /RadiusNativeContextMenuCommandRouting/)
-  assert.match(nativeContextMenu, /handledInNative/)
-  assert.match(contextMenuService, /!result\.handledInNative/)
-  assert.match(nativeRenameSheet, /radius\.rename-tab/)
-  assert.match(nativeRenameSheet, /radius\.rename-group/)
-  assert.match(nativeRenameSheet, /beginSheetModal/)
-  assert.match(nativeController, /presentRenameTab\(tabId:/)
-  assert.match(nativeController, /presentRenameGroup\(groupId:/)
-  assert.match(nativeAddonBridge, /ShowNativeBrowserShellContextMenu/)
-  assert.match(applicationController, /NativeBrowserShellProfileMenuService/)
-  assert.doesNotMatch(adapter, /showProfileSwitcherMenu/)
-  assert.match(profileMenuService, /showProfileSwitcherMenu/)
-  assert.match(profileMenuService, /presentationTarget: 'native-shell-profile-control'/)
-  assert.match(mainProfileIpc, /getNativeBrowserShellIdForWebContents/)
-  assert.match(mainProfileIpc, /nativeShellBridge\.showProfileMenu\(shellId/)
-  assert.match(mainProfileIpc, /RADIUS_SWIFT_PROFILE_MENU/)
-  assert.match(mainProfileIpc, /dispatchNativeProfileMenuResponse/)
-  assert.match(mainProfileCommand, /commands\.openProfileWindow\(response\.profileId\)/)
-  assert.match(mainProfileCommand, /await commands\.openPrivateWindow\(\)/)
-  assert.match(mainProfileCommand, /commands\.openSettings\(/)
-  assert.doesNotMatch(profileMenuService, /openProfileWindow|openPrivateWindow|openSettings/)
-  assert.match(nativeBridge, /showNativeBrowserShellProfileMenu/)
-  assert.match(nativeController, /sourceView: profileButton/)
-  assert.match(nativeProfileMenu, /menu\.popUp/)
-  assert.match(nativeProfileMenu, /RadiusNativeProfileMenuAction/)
-  assert.match(applicationController, /NativeBrowserShellHoverCardService/)
-  assert.doesNotMatch(adapter, /getBrowserTabChromeTitle|buildTabHoverCardPreviewItems/)
-  assert.doesNotMatch(adapter, /requestShowAtRect/)
-  assert.match(hoverCardService, /never owns or mutates committed tab/)
-  assert.match(hoverCardService, /buildTabHoverCardPreviewItems/)
-  assert.match(hoverCardService, /presentationTarget: 'native-shell-sidebar'/)
-  assert.doesNotMatch(hoverCardService, /from 'react'/)
-  assert.doesNotMatch(hoverCardService, /hooks\/use-tab-hover-card/)
-  assert.match(hoverCardService, /runtime\/tab-hover-card-controller/)
-  assert.match(selector, /tabGroups: input\.tabGroupSections\.map/)
-  assert.match(selector, /splitLayout: \{/)
-  assert.match(applicationController, /getWindowNativeBrowserShellSessionController/)
-  assert.match(applicationController, /rendererTabPreviewStore/)
-  assert.match(applicationController, /getBinding\(\)\.tabsSource\.getSnapshot\(\)/)
-  assert.match(applicationController, /this\.session\.update\(sessionBinding\)/)
-  assert.doesNotMatch(applicationController, /new NativeBrowserShellSession/)
-  assert.match(session, /class NativeBrowserShellSessionController/)
-  assert.match(session, /this\.session\.publishState\(\)/)
-  assert.doesNotMatch(applicationController, /acknowledgeNativeBrowserShellCommand/)
-  assert.match(session, /handledIntentIds\.seen\.has\(intent\.commandId\)/)
-  assert.match(session, /intent\.sourceRevision > latestState\.revision/)
-  assert.match(session, /intent\.sourceNativeRevision > latestState\.nativeRevision/)
-  assert.match(
-    session,
-    /intent\.sourceNativeLayoutRevision > latestState\.nativeLayoutRevision/,
-  )
-  assert.match(session, /sourceNativeRevision: intent\.sourceNativeRevision/)
-  assert.match(session, /acknowledgeCommand/)
-  assert.match(dispatcher, /actions\.moveTabToSidebarSlot/)
-  assert.match(dispatcher, /expectedRevision: intent\.sourceNativeRevision/)
-  assert.doesNotMatch(dispatcher, /useTabs/)
-  assert.doesNotMatch(dispatcher, /window\.webContents/)
-  assert.doesNotMatch(app, /rendererNativeBrowserShellModeStore\.configure/)
-  assert.doesNotMatch(app, /getWindowNativeBrowserShellApplicationBootstrap/)
-  assert.doesNotMatch(app, /getPwaWindowContext/)
-  assert.doesNotMatch(app, /onWindowFullscreenChanged/)
-  assert.doesNotMatch(app, /getWindowFullscreenState/)
-  assert.doesNotMatch(app, /setTrafficLightsVisible/)
-  assert.match(browserWindowFramePresentation, /rendererWindowContextStore/)
-  assert.match(app, /rendererWindowFullscreenStore/)
-  assert.match(app, /React\.lazy\(async \(\) =>/)
-  assert.match(app, /import\('@renderer\/features\/tabs\/components\/tabs-sidebar'\)/)
-  assert.match(app, /import\('@renderer\/features\/tabs\/components\/tabs-bar'\)/)
-  assert.match(app, /import\('\.\/legacy-sidebar-entry-points'\)/)
-  assert.doesNotMatch(app, /import \{ TabsBar \} from/)
-  assert.doesNotMatch(app, /function SidebarOverlayEntryPointsInner/)
-  assert.doesNotMatch(app, /useFocusModeTabsOverlayGate/)
-  assert.match(legacySidebarEntryPoints, /function SidebarOverlayEntryPointsInner/)
-  assert.match(legacySidebarEntryPoints, /useFocusModeTabsOverlayGate/)
-  assert.match(app, /<React\.Suspense fallback=\{null\}>/)
-  assert.match(rendererMain, /VITE_RADIUS_NATIVE_SPLIT_CONTROL/)
-  assert.match(app, /data-native-sidebar-mode="react"/)
-  assert.match(app, /data-native-sidebar-reason="compatibility-root"/)
-  assert.match(rendererRoot, /nativeShellMode\.mode === 'native'/)
-  assert.match(app, /<BrowserFrame/)
-  assert.doesNotMatch(app, /handleNativeShellUnavailable/)
-  assert.match(preload, /showNativeBrowserShell/)
-  assert.match(preload, /onNativeBrowserShellIntent/)
-  assert.doesNotMatch(preload, /onNativeBrowserShellGeometry/)
-  assert.match(preload, /getNativeBrowserShellViewportDiagnosticsForTest/)
-  assert.doesNotMatch(addressBar, /nativeSplitControlEnabled|data-native-split-control-anchor/)
-  assert.match(nativeChrome, /RadiusNativeSplitControlView/)
-  assert.match(nativeController, /RadiusNativeSplitPaneFocusView/)
-  assert.match(nativeController, /RadiusNativeSplitPaneGeometryEngine\.layout/)
 })
 
 function nativeShellTestTab(
@@ -1302,12 +247,6 @@ function nativeShellTestState() {
     sidebarMinimumWidth: 212,
     contentFullscreenWebContentsId: null,
     browserContentHidden: false,
-    chatPanel: {
-      mode: 'closed',
-      surfaceId: null,
-      browserViewId: null,
-      conversationId: null,
-    },
     nativeSplitControlEnabled: true,
     addressBarPresentation: {
       tabId: 2,
@@ -1337,7 +276,6 @@ function nativeShellTestState() {
       pwaInstallActionVisible: false,
       pwaInstallActionEnabled: false,
       pwaInstallAppName: null,
-      chatActionVisible: false,
       bookmarkActionVisible: false,
       bookmarkActionEnabled: false,
       bookmarkActionBookmarked: false,
@@ -1372,8 +310,6 @@ function nativeShellTestState() {
       pwaInstallActionVisible: false,
       pwaInstallActionEnabled: false,
       pwaInstallAppName: null,
-      chatActionVisible: true,
-      chatActionEnabled: true,
       bookmarkActionVisible: true,
       bookmarkActionEnabled: true,
       bookmarkActionBookmarked: false,
@@ -1485,8 +421,6 @@ test('native sanitizer preserves inactive split-pane site, permission, PWA, term
   assert.equal(inactiveToolbar?.terminalActionEnabled, true)
   assert.equal(inactiveToolbar?.diffActionVisible, true)
   assert.equal(inactiveToolbar?.diffActionEnabled, true)
-  assert.equal(inactiveToolbar?.chatActionVisible, true)
-  assert.equal(inactiveToolbar?.chatActionEnabled, true)
 })
 
 test('native sidebar snapshot selector is deterministic and preserves ownership boundaries', () => {
@@ -1590,7 +524,6 @@ test('native sidebar snapshot preserves semantic toolbar occupancy without rende
       pwaInstallActionVisible: true,
       pwaInstallActionEnabled: true,
       pwaInstallAppName: 'Radius Test App',
-      chatActionVisible: true,
       bookmarkActionVisible: false,
       bookmarkActionEnabled: false,
       bookmarkActionBookmarked: false,
@@ -1618,7 +551,6 @@ test('native sidebar snapshot preserves semantic toolbar occupancy without rende
       pwaInstallActionVisible: true,
       pwaInstallActionEnabled: true,
       pwaInstallAppName: 'Radius Test App',
-      chatActionVisible: true,
     bookmarkActionVisible: false,
     bookmarkActionEnabled: false,
     bookmarkActionBookmarked: false,
@@ -1634,101 +566,6 @@ test('native sidebar snapshot preserves semantic toolbar occupancy without rende
     selectNativeBrowserShellState({ ...input, sidebarCollapsed: true }).singlePaneLayout,
     input.singlePaneLayout,
   )
-})
-
-test('single-pane native geometry remains active beside docked Chat and yields to fullscreen Chat', () => {
-  const singlePane = [{
-    id: 'slot-1',
-    root: { kind: 'leaf' as const, id: 'cell-1', tabId: 2 },
-    leaves: [{ kind: 'leaf' as const, id: 'cell-1', tabId: 2 }],
-    active: true,
-    split: false,
-  }]
-  const ready = {
-    ready: true,
-    bookmarksVisible: true,
-    diffDockOpen: false,
-    extensionToolbarVisible: true,
-    extensionActions: [],
-    terminalActionVisible: true,
-    terminalActionEnabled: true,
-    diffActionVisible: true,
-    diffActionEnabled: true,
-    pwaInstallActionVisible: true,
-    pwaInstallActionEnabled: true,
-    pwaInstallAppName: 'Radius Test App',
-    chatActionVisible: true,
-    bookmarkActionVisible: false,
-    bookmarkActionEnabled: false,
-    bookmarkActionBookmarked: false,
-    permissionPromptHost: null,
-    permissionPromptId: null,
-    permissionPromptKind: null,
-    siteMenuVisible: true,
-    siteActionEnabled: false,
-    siteActionMenuOpen: false,
-    siteActionPrivateBrowsing: false,
-  }
-  assert.deepEqual(resolveNativeSinglePaneLayoutInput({
-    activeTabId: 2,
-    presentation: ready,
-    tabSlots: singlePane,
-  }), {
-    enabled: true,
-    targetWebContentsId: 2,
-    bookmarksVisible: true,
-    extensionToolbarVisible: true,
-    extensionActions: [],
-    terminalActionVisible: true,
-    terminalActionEnabled: true,
-    diffActionVisible: true,
-    diffActionEnabled: true,
-    pwaInstallActionVisible: true,
-    pwaInstallActionEnabled: true,
-    pwaInstallAppName: 'Radius Test App',
-    chatActionVisible: true,
-    bookmarkActionVisible: false,
-    bookmarkActionEnabled: false,
-    bookmarkActionBookmarked: false,
-    permissionPromptHost: null,
-    permissionPromptId: null,
-    permissionPromptKind: null,
-    siteMenuVisible: true,
-    siteActionEnabled: false,
-    siteActionMenuOpen: false,
-    siteActionPrivateBrowsing: false,
-  })
-  const diffDock = resolveNativeSinglePaneLayoutInput({
-    activeTabId: 2,
-    presentation: { ...ready, diffDockOpen: true },
-    tabSlots: singlePane,
-  })
-  assert.equal(diffDock.enabled, false)
-  assert.equal(diffDock.chatActionVisible, true)
-  const split = resolveNativeSinglePaneLayoutInput({
-    activeTabId: 2,
-    presentation: ready,
-    tabSlots: [{
-      id: 'slot-split',
-      root: {
-        kind: 'split' as const,
-        id: 'split-1',
-        axis: 'horizontal' as const,
-        children: [
-          { kind: 'leaf' as const, id: 'cell-1', tabId: 2 },
-          { kind: 'leaf' as const, id: 'cell-2', tabId: 3 },
-        ],
-      },
-      leaves: [
-        { kind: 'leaf' as const, id: 'cell-1', tabId: 2 },
-        { kind: 'leaf' as const, id: 'cell-2', tabId: 3 },
-      ],
-      active: true,
-      split: true,
-    }],
-  })
-  assert.equal(split.enabled, false)
-  assert.equal(split.siteMenuVisible, true)
 })
 
 test('native geometry controller fences stale layouts and releases a replaced viewport target', () => {
@@ -1755,7 +592,6 @@ test('native geometry controller fences stale layouts and releases a replaced vi
       terminalActionVisible: false,
       terminalActionEnabled: false,
       diffActionVisible: false,
-      chatActionVisible: true,
       siteMenuVisible: true,
     },
   }
@@ -1771,8 +607,6 @@ test('native geometry controller fences stale layouts and releases a replaced vi
     mainRendererFrame: { x: 240, y: 0, width: 960, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 240, height: 800 },
     browserCardFrame: { x: 246, y: 6, width: 948, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: { x: 246, y: 6, width: 948, height: 38 },
     addressBarFrame: { x: 252, y: 9, width: 936, height: 31 },
     bookmarksFrame: null,
@@ -1811,63 +645,6 @@ test('native geometry controller fences stale layouts and releases a replaced vi
   assert.deepEqual(batches.at(-1), [])
 })
 
-test('native geometry controller stacks auxiliary content after browser tab viewports', () => {
-  const batches: Array<Array<{
-    webContentsHandleId: number
-    bounds: Record<string, number>
-    visible: boolean
-  }>> = []
-  const controller = new NativeBrowserShellViewportGeometryController({
-    setBrowserTabViewports: (viewports) => {
-      batches.push(viewports.map((viewport) => ({ ...viewport })))
-      return true
-    },
-  })
-  const { state: baseState } = nativeShellTestState()
-  const state = {
-    ...baseState,
-    singlePaneLayout: {
-      ...baseState.singlePaneLayout,
-      enabled: true,
-      targetWebContentsId: 2,
-    },
-  }
-  controller.setAuxiliaryViewports([{
-    webContentsHandleId: 99,
-    bounds: { x: 780, y: 37, width: 420, height: 763 },
-    visible: true,
-  }])
-  assert.equal(controller.receive({
-    protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
-    shellId: state.shellId,
-    layoutRevision: state.singlePaneLayout.layoutRevision,
-    nativeLayoutRevision: state.nativeLayoutRevision,
-    sequence: 1,
-    enabled: true,
-    targetWebContentsId: 2,
-    windowContentBounds: { x: 0, y: 0, width: 1200, height: 800 },
-    mainRendererFrame: { x: 780, y: 37, width: 420, height: 763 },
-    sidebarFrame: { x: 0, y: 0, width: 240, height: 800 },
-    browserCardFrame: { x: 246, y: 6, width: 528, height: 788 },
-    chatPanelFrame: { x: 774, y: 0, width: 426, height: 800 },
-    chatResizeHandleFrame: { x: 768, y: 0, width: 6, height: 800 },
-    toolbarFrame: { x: 246, y: 6, width: 528, height: 38 },
-    addressBarFrame: { x: 252, y: 9, width: 516, height: 31 },
-    bookmarksFrame: null,
-    viewportRect: { x: 246, y: 44, width: 528, height: 750 },
-    splitViewports: [],
-    viewportVisibilityAuthoritative: true,
-    managedViewportTargetWebContentsIds: [2],
-    visibleViewportTargetWebContentsIds: [2],
-  }, state), 'applied')
-  assert.deepEqual(batches.at(-1)?.map((viewport) => viewport.webContentsHandleId), [2, 99])
-  assert.deepEqual(batches.at(-1)?.at(-1), {
-    webContentsHandleId: 99,
-    bounds: { x: 780, y: 37, width: 420, height: 763 },
-    visible: true,
-  })
-})
-
 test('native geometry cleanup tolerates a holder destroyed after its last applied frame', () => {
   let destroyed = false
   const controller = new NativeBrowserShellViewportGeometryController({
@@ -1898,8 +675,6 @@ test('native geometry cleanup tolerates a holder destroyed after its last applie
     mainRendererFrame: { x: 240, y: 0, width: 960, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 240, height: 800 },
     browserCardFrame: { x: 246, y: 6, width: 948, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: { x: 246, y: 6, width: 948, height: 38 },
     addressBarFrame: { x: 252, y: 9, width: 936, height: 31 },
     omniboxActivationFrame: null,
@@ -1955,8 +730,6 @@ test('native geometry controller applies a complete split viewport set with focu
     mainRendererFrame: { x: 248, y: 0, width: 952, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 248, height: 800 },
     browserCardFrame: { x: 254, y: 6, width: 940, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
@@ -2021,8 +794,6 @@ test('native geometry controller retries one atomic split viewport batch when th
     mainRendererFrame: { x: 248, y: 0, width: 952, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 248, height: 800 },
     browserCardFrame: { x: 254, y: 6, width: 940, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
@@ -2118,8 +889,6 @@ test('native viewport visibility follows AppKit identity and survives hidden and
     mainRendererFrame: { x: 248, y: 0, width: 952, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 248, height: 800 },
     browserCardFrame: { x: 254, y: 6, width: 940, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
@@ -2214,8 +983,6 @@ test('native main renderer geometry reserves AppKit sidebar space without a DOM 
     mainRendererFrame: { x: 248, y: 0, width: 952, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 248, height: 800 },
     browserCardFrame: { x: 254, y: 6, width: 946, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
@@ -2231,72 +998,6 @@ test('native main renderer geometry reserves AppKit sidebar space without a DOM 
   assert.equal(controller.receive(geometry, state), 'ignored')
   assert.equal(controller.release(), 'released')
   assert.equal(calls.at(-1), null)
-})
-
-test('native main renderer follows the AppKit-owned docked Chat frame', () => {
-  const calls: Array<Record<string, number> | null> = []
-  let rejectAuthoritativeGeometry = false
-  const controller = new NativeBrowserShellMainRendererGeometryController({
-    setMainWebContentsViewBoundsOverride: (rect) => {
-      calls.push(rect)
-      return !rejectAuthoritativeGeometry
-    },
-  })
-  const { state: baseState } = nativeShellTestState()
-  const state = {
-    ...baseState,
-    sidebarWidth: 248,
-    chatPanel: {
-      mode: 'docked' as const,
-      surfaceId: 'sidechat:browser-view-2',
-      browserViewId: 'browser-view-2',
-      conversationId: 'conversation-2',
-    },
-  }
-
-  assert.equal(controller.applyState(state, {
-    x: 0,
-    y: 0,
-    width: 1200,
-    height: 800,
-  }), 'applied')
-  assert.deepEqual(calls.at(-1), { x: 780, y: 0, width: 420, height: 800 })
-
-  const geometry = {
-    protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
-    shellId: state.shellId,
-    layoutRevision: state.singlePaneLayout.layoutRevision,
-    nativeLayoutRevision: state.nativeLayoutRevision,
-    sequence: 12,
-    enabled: false,
-    targetWebContentsId: null,
-    windowContentBounds: { x: 0, y: 0, width: 1200, height: 800 },
-    mainRendererFrame: { x: 700, y: 0, width: 500, height: 800 },
-    sidebarFrame: { x: 0, y: 0, width: 248, height: 800 },
-    browserCardFrame: { x: 254, y: 6, width: 434, height: 788 },
-    chatPanelFrame: { x: 700, y: 0, width: 500, height: 800 },
-    chatResizeHandleFrame: { x: 693, y: 0, width: 14, height: 800 },
-    toolbarFrame: null,
-    addressBarFrame: null,
-    omniboxActivationFrame: null,
-    splitControlFrame: null,
-    tearOutTargetLayout: null,
-    bookmarksFrame: null,
-    viewportRect: null,
-    splitViewports: [],
-    viewportVisibilityAuthoritative: false,
-    managedViewportTargetWebContentsIds: [],
-    visibleViewportTargetWebContentsIds: [],
-  } as const
-  rejectAuthoritativeGeometry = true
-  assert.equal(controller.receive(geometry, state), 'pending')
-  assert.deepEqual(calls.at(-1), { x: 700, y: 0, width: 500, height: 800 })
-  rejectAuthoritativeGeometry = false
-  assert.equal(controller.reconcile(state), 'applied')
-  assert.deepEqual(calls.at(-1), { x: 700, y: 0, width: 500, height: 800 })
-  assert.equal(controller.reconcile(state), 'ignored')
-  assert.equal(controller.reapplyLatest(state), 'applied')
-  assert.deepEqual(calls.at(-1), { x: 700, y: 0, width: 500, height: 800 })
 })
 
 test('native sidebar dispatcher routes semantic commands without owning tab state', async () => {
@@ -2353,10 +1054,6 @@ test('native sidebar dispatcher routes semantic commands without owning tab stat
     openGroupContextMenu: () => calls.push('group-menu'),
     openBookmarkEditor: async (intent) => {
       calls.push(`bookmark:${intent.tabId}:${intent.anchorRect.x}`)
-      return true
-    },
-    openChatPanel: (intent) => {
-      calls.push(`open-chat:${intent.tabId}`)
       return true
     },
     toggleTerminal: () => true,
@@ -2636,7 +1333,6 @@ test('native project intents await structured completion and surface failures', 
     leaveTab: () => {},
     openGroupContextMenu: () => {},
     openBookmarkEditor: async () => true,
-    openChatPanel: () => true,
     toggleTerminal: () => true,
     openProfileMenu: () => {},
     openSplitMenu: () => {},
@@ -2701,7 +1397,6 @@ test('native group rename waits for the committed Electron revision', async () =
     leaveTab: () => {},
     openGroupContextMenu: () => {},
     openBookmarkEditor: async () => true,
-    openChatPanel: () => true,
     toggleTerminal: () => true,
     openProfileMenu: () => {},
     openSplitMenu: () => {},
@@ -2769,7 +1464,6 @@ test('native unpin preserves pinned-group semantics', async () => {
     leaveTab: () => {},
     openGroupContextMenu: () => {},
     openBookmarkEditor: async () => true,
-    openChatPanel: () => true,
     toggleTerminal: () => true,
     openProfileMenu: () => {},
     openSplitMenu: () => {},
@@ -2832,7 +1526,6 @@ test('native clear-tabs acknowledgement waits for one revision-fenced batch', as
     leaveTab: () => {},
     openGroupContextMenu: () => {},
     openBookmarkEditor: async () => true,
-    openChatPanel: () => true,
     toggleTerminal: () => true,
     openProfileMenu: () => {},
     openSplitMenu: () => {},
@@ -2906,10 +1599,6 @@ test('native navigation chrome routes active-tab commands through renderer servi
     openGroupContextMenu: () => {},
     openBookmarkEditor: async (intent) => {
       calls.push(`open-bookmark:${intent.tabId}:${intent.anchorRect.x}`)
-      return true
-    },
-    openChatPanel: (intent) => {
-      calls.push(`open-chat:${intent.tabId}`)
       return true
     },
     toggleTerminal: (intent) => {
@@ -3096,8 +1785,6 @@ test('native navigation chrome routes active-tab commands through renderer servi
       tabId: 3,
       url: 'https://example.com/other',
     },
-    chatActionVisible: false,
-    chatActionEnabled: false,
     splitActionVisible: false,
     splitActionEnabled: false,
     closeSplitVisible: true,
@@ -3237,48 +1924,11 @@ test('native navigation chrome routes active-tab commands through renderer servi
       ...navigableState.singlePaneLayout,
       enabled: true,
       targetWebContentsId: 2,
-      chatActionVisible: true,
     },
   }
-  assert.deepEqual(await dispatchNativeBrowserShellIntent({
-    actions,
-    effects,
-    state: chatState,
-    intent: {
-      ...envelope,
-      commandId: 'native-navigation-chat',
-      action: 'open-chat-panel',
-      tabId: 2,
-      cellId: null,
-    },
-  }), {
-    status: 'accepted',
-    acceptedRevision: null,
-    acceptedLayoutRevision: null,
-    message: null,
-  })
-  assert.deepEqual(await dispatchNativeBrowserShellIntent({
-    actions,
-    effects,
-    state: chatState,
-    intent: {
-      ...envelope,
-      commandId: 'native-navigation-chat-stale',
-      action: 'open-chat-panel',
-      tabId: 3,
-      cellId: null,
-    },
-  }), {
-    status: 'rejected',
-    acceptedRevision: null,
-    acceptedLayoutRevision: null,
-    message: 'The native chat action is not available.',
-  })
   const focusedChatToolbar = navigableState.splitPaneToolbars[0]
     ? {
         ...navigableState.splitPaneToolbars[0],
-        chatActionVisible: true,
-        chatActionEnabled: true,
       }
     : null
   const focusedChatState = {
@@ -3290,43 +1940,6 @@ test('native navigation chrome routes active-tab commands through renderer servi
     },
     splitPaneToolbars: focusedChatToolbar ? [focusedChatToolbar] : [],
   }
-  assert.equal((await dispatchNativeBrowserShellIntent({
-    actions,
-    effects,
-    state: focusedChatState,
-    intent: {
-      ...envelope,
-      commandId: 'native-navigation-focused-chat',
-      action: 'open-chat-panel',
-      tabId: 2,
-      cellId: focusedChatToolbar?.cellId ?? null,
-    },
-  })).status, 'accepted')
-  assert.deepEqual(await dispatchNativeBrowserShellIntent({
-    actions,
-    effects,
-    state: (() => {
-      const toolbar = focusedChatState.splitPaneToolbars[0]
-        ? { ...focusedChatState.splitPaneToolbars[0], chatActionEnabled: false }
-        : null
-      return {
-        ...focusedChatState,
-        splitPaneToolbars: toolbar ? [toolbar] : [],
-      }
-    })(),
-    intent: {
-      ...envelope,
-      commandId: 'native-navigation-focused-chat-disabled',
-      action: 'open-chat-panel',
-      tabId: 2,
-      cellId: focusedChatToolbar?.cellId ?? null,
-    },
-  }), {
-    status: 'rejected',
-    acceptedRevision: null,
-    acceptedLayoutRevision: null,
-    message: 'The native chat action is not available.',
-  })
   const bookmarkState = {
     ...navigableState,
     singlePaneLayout: {
@@ -3407,110 +2020,9 @@ test('native navigation chrome routes active-tab commands through renderer servi
       'close-split:cell-2',
       'close-split:cell-3',
       'focus-address:2',
-      'open-chat:2',
-      'open-chat:2',
       'open-bookmark:2:948',
     ],
   )
-})
-
-test('inactive final split-pane native Chat focuses its exact pane before opening', async () => {
-  const { state, tabs } = nativeShellTestState()
-  const leadingToolbar = {
-    ...state.splitPaneToolbars[0]!,
-    chatActionVisible: false,
-    chatActionEnabled: false,
-  }
-  const finalToolbar = {
-    ...leadingToolbar,
-    presentationRevision: leadingToolbar.presentationRevision + 1,
-    cellId: 'cell-3',
-    tabId: 3,
-    addressBarPresentation: {
-      ...leadingToolbar.addressBarPresentation,
-      tabId: 3,
-      url: 'https://example.com/final',
-    },
-    chatActionVisible: true,
-    chatActionEnabled: true,
-  }
-  const splitState = {
-    ...state,
-    activeTabId: 2,
-    splitPaneToolbars: [leadingToolbar, finalToolbar],
-    splitLayout: {
-      ...state.splitLayout,
-      focusedCellId: 'cell-2',
-    },
-  }
-  const calls: string[] = []
-  const actions = {
-    tabs,
-    tabGroups: [],
-    tabSlots: [],
-    setActiveTab: async (tabId: number, options?: { focusedCellId?: string }) => {
-      calls.push(`activate:${tabId}:${options?.focusedCellId ?? ''}`)
-    },
-    focusSplitCell: async (cellId: string) => {
-      calls.push(`focus:${cellId}`)
-    },
-  } as unknown as NativeBrowserShellCommandActions
-  const effects = {
-    openChatPanel: (intent: Extract<NativeBrowserShellIntent, { action: 'open-chat-panel' }>) => {
-      calls.push(`open-chat:${intent.tabId}:${intent.cellId ?? ''}`)
-      return true
-    },
-  } as unknown as NativeBrowserShellIntentEffects
-  const envelope = {
-    protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
-    sourceRevision: splitState.revision,
-    sourceNativeRevision: splitState.nativeRevision,
-    sourceNativeLayoutRevision: splitState.nativeLayoutRevision,
-    shellId: splitState.shellId,
-  } as const
-
-  assert.deepEqual(await dispatchNativeBrowserShellIntent({
-    actions,
-    effects,
-    state: splitState,
-    intent: {
-      ...envelope,
-      commandId: 'inactive-final-chat',
-      action: 'open-chat-panel',
-      tabId: 3,
-      cellId: 'cell-3',
-    },
-  }), {
-    status: 'accepted',
-    acceptedRevision: null,
-    acceptedLayoutRevision: null,
-    message: null,
-  })
-  assert.deepEqual(calls, [
-    'activate:3:cell-3',
-    'focus:cell-3',
-    'open-chat:3:cell-3',
-  ])
-
-  calls.length = 0
-  assert.deepEqual(await dispatchNativeBrowserShellIntent({
-    actions,
-    effects,
-    state: splitState,
-    intent: {
-      ...envelope,
-      commandId: 'stale-inactive-final-chat',
-      action: 'open-chat-panel',
-      tabId: 3,
-      cellId: 'cell-missing',
-    },
-  }), {
-    status: 'rejected',
-    acceptedRevision: null,
-    acceptedLayoutRevision: null,
-    message: 'The native chat action is not available.',
-  })
-  assert.deepEqual(calls, [])
 })
 
 test('native split control is identity-fenced for single and every ready split pane', async () => {
@@ -3554,7 +2066,6 @@ test('native split control is identity-fenced for single and every ready split p
     leaveTab: () => {},
     openGroupContextMenu: () => {},
     openBookmarkEditor: async () => true,
-    openChatPanel: () => true,
     toggleTerminal: () => true,
     openProfileMenu: () => {},
     openSplitMenu: async (intent) => {
@@ -4695,7 +3206,6 @@ test('native shell intent parser admits only known tab, group, reorder, and resi
     'navigate-forward',
     'reload-active-tab',
     'focus-address',
-    'open-chat-panel',
   ].entries()) {
     assert.equal(parseNativeBrowserShellIntent(JSON.stringify({
       ...envelope,
@@ -4760,7 +3270,12 @@ test('native AppKit shell is backed by the Swift motion and layout library', () 
   )
 
   assert.match(packageManifest, /github\.com\/b3ll\/Motion/)
-  assert.match(controller, /NSVisualEffectView/)
+  assert.match(source(
+    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeWindowBackdrop.swift',
+  ), /RadiusNativeWindowBackdropView: NSView/)
+  assert.match(source(
+    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeGlassEffectView.swift',
+  ), /NSGlassEffectView\(frame: frame\)/)
   assert.match(controller, /RadiusSidebarSceneBuilder\.build/)
   assert.doesNotMatch(controller, /toolbarView|addressField/)
   assert.match(controller, /RadiusNativeShellIntentEnvelope/)
@@ -4876,14 +3391,7 @@ test('AppKit owns split-pane navigation, address, split, and close controls with
     browserTopBar,
     /nativeSinglePaneLayoutStore|nativeSplitPaneToolbarStore|nativePaneToolbar|data-native-leading-navigation-spacer|data-native-close-split-control-anchor|data-native-chat-action-spacer/,
   )
-  assert.match(controller, /splitPaneChatControlViews/)
-  assert.match(controller, /updateSplitPaneChatControlViews/)
-  assert.match(controller, /lastVisualCellId: splitPaneGeometry\.last\?\.cellId/)
-  assert.match(controller, /\.openChatPanel\(tabId: tabId, cellId: cellId\)/)
-  assert.match(controller, /paneToolbarPresentation\.chatActionVisible/)
-  assert.match(controller, /paneToolbarGeometry\.chatControlFrame/)
-  assert.match(controller, /context\.presentation\.chatActionEnabled/)
-  assert.match(navigationChrome, /accessibilityScope\.map \{ "radius\.toolbar\.open-chat\./)
+  assert.doesNotMatch(navigationChrome, /radius\.toolbar\.open-chat/)
   assert.match(controller, /updateSplitPaneNavigationControls/)
   assert.match(controller, /updateSplitPaneOmniboxActivationViews/)
   assert.match(controller, /updateSplitPaneCloseSplitControlViews/)

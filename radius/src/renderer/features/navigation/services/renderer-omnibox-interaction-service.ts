@@ -76,7 +76,7 @@ export class RendererOmniboxInteractionService {
       options.startInitialWork()
       const response = await overlayResponse
       restorePageFocus = response.action !== 'fallback' && response.restorePageFocus !== false &&
-        !(response.action === 'submit' && response.selectedSuggestion?.type === 'radius-action')
+        !(response.action === 'submit' && ['radius-action', 'radius-command'].includes(response.selectedSuggestion?.type ?? ''))
 
       if (!options.isPromptCurrent(promptId)) return true
       this.host.recordDuration('addressBar.nativeOmnibar.overlayResponse', overlayShowStartedAtMs, {

@@ -8,12 +8,7 @@ import {
   rendererOmniboxFocusedSessionService,
   type RendererOmniboxFocusedSessionService,
 } from '@renderer/features/navigation/services/renderer-omnibox-focused-session-service'
-import {
-  rendererChatShellService,
-  type RendererChatShellService,
-} from '@renderer/features/chat/host/renderer-chat-shell-service'
 import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
-import { browserViewContextForTab } from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import {
   rendererBrowserShortcutRegistry,
   type RendererBrowserShortcutRegistry,
@@ -21,8 +16,6 @@ import {
 
 const OWNED_SHORTCUTS = [
   'address-bar.focus',
-  'chat.toggle-side-panel',
-  'chat.close-side-panel',
   'history.open',
   'nav.back',
   'nav.forward',
@@ -32,6 +25,7 @@ const OWNED_SHORTCUTS = [
   'tabs.reload',
   'tabs.reload-bypass-cache',
   'tabs.reopen-closed',
+  'tabs.split-right',
 ] as const satisfies readonly BrowserShortcutId[]
 
 export interface RendererNativeBrowserShortcutServiceHost {
@@ -52,7 +46,6 @@ export class RendererNativeBrowserShortcutService {
     private readonly registry: Pick<RendererBrowserShortcutRegistry, 'register'>,
     private readonly findInPage: Pick<RendererFindInPageService, 'runCommand'>,
     private readonly omnibox: Pick<RendererOmniboxFocusedSessionService, 'requestFocus'>,
-    private readonly chatShell: Pick<RendererChatShellService, 'close' | 'getSnapshot' | 'openDocked'>,
     private readonly host: RendererNativeBrowserShortcutServiceHost,
   ) {}
 
@@ -77,21 +70,6 @@ export class RendererNativeBrowserShortcutService {
     switch (id) {
       case 'address-bar.focus':
         if (activeTabId !== null) this.omnibox.requestFocus(activeTabId)
-        return
-      case 'chat.toggle-side-panel':
-        if (this.chatShell.getSnapshot().mode !== 'closed') {
-          this.chatShell.close()
-          return
-        }
-        if (activeTabId === null) return
-        this.chatShell.openDocked(
-          undefined,
-          activeTabId,
-          browserViewContextForTab(activeTabId, snapshot.tabSlots),
-        )
-        return
-      case 'chat.close-side-panel':
-        this.chatShell.close()
         return
       case 'history.open':
         this.runAsync(id, snapshot.addTab(CHROME_HISTORY_URL))
@@ -123,6 +101,10 @@ export class RendererNativeBrowserShortcutService {
         return
       case 'tabs.reopen-closed':
         this.runAsync(id, snapshot.restoreLastRecentlyClosedEntry())
+        return
+      case 'tabs.split-right':
+        if (activeTabId === null || !snapshot.tabs.some((tab) => tab.tabId === activeTabId)) return
+        this.runAsync(id, snapshot.splitTabWithNewTab('right', { anchorTabId: activeTabId }))
     }
   }
 
@@ -136,7 +118,6 @@ export const rendererNativeBrowserShortcutService =
     rendererBrowserShortcutRegistry,
     rendererFindInPageService,
     rendererOmniboxFocusedSessionService,
-    rendererChatShellService,
     {
       reportFailure: (operation, error) => {
         console.error(`[browser-shortcuts] ${operation} failed`, error)

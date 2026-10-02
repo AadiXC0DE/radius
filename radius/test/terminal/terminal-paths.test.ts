@@ -55,6 +55,7 @@ test('terminal session key is scoped by conversation and project root', () => {
 })
 
 test('terminal cwd falls back to the user home directory when no project is provided', () => {
-  assert.equal(resolveTerminalCwd(), homedir())
-  assert.equal(resolveTerminalCwd('   '), homedir())
+  assert.equal(resolveTerminalCwd(), realpathSync(homedir()))
+  assert.equal(resolveTerminalCwd('   '), realpathSync(homedir()))
+  assert.equal(resolveTerminalCwd(), resolveTerminalCwd(homedir()))
 })

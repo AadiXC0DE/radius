@@ -49,7 +49,6 @@ function makeState(
       terminalActionVisible: false,
       terminalActionEnabled: false,
       diffActionVisible: false,
-      chatActionVisible: false,
       siteMenuVisible: false,
     },
     splitPaneToolbars: [],
@@ -254,11 +253,79 @@ test('native shell session reports dispatch and transport failures through one b
   assert.equal(transport.acknowledgements[0]?.message, 'mutation failed')
 
   transport.updateResult = Promise.reject(new Error('native update failed'))
+  state.revision += 1
   session.publishState()
   await flushPromises()
   session.publishState()
   await flushPromises()
   assert.deepEqual(unavailable, ['native update failed'])
+  session.stop()
+})
+
+test('unchanged snapshots never cross IPC, but toolbar and revision changes do', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  let state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => ({ status: 'accepted', acceptedRevision: null, acceptedLayoutRevision: null, message: null }),
+    onUnavailable: reason => assert.fail(reason),
+  })
+  session.start(); await flushPromises()
+  for (let i = 0; i < 120; i++) { state = { ...state }; session.publishState() }
+  assert.equal(transport.updatedStates.length, 0)
+  state = { ...state, profileName: 'Renamed Space' }
+  session.publishState()
+  assert.equal(transport.updatedStates.length, 1, 'leading update is immediate')
+  await flushPromises()
+  state = { ...state, nativeRevision: state.nativeRevision + 1 }
+  session.publishState(); await flushPromises()
+  assert.equal(transport.updatedStates.length, 2)
+  session.stop()
+})
+
+test('an in-flight update coalesces to the latest state without delaying commands', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  let state = makeState()
+  let commands = 0
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => { commands++; return { status: 'accepted', acceptedRevision: null, acceptedLayoutRevision: null, message: null } },
+    onUnavailable: reason => assert.fail(reason),
+  })
+  session.start(); await flushPromises()
+  const pending = deferred<boolean>()
+  transport.updateResult = pending.promise
+  for (let revision = 2; revision <= 50; revision++) {
+    state = { ...state, revision }; session.publishState()
+  }
+  assert.deepEqual(transport.updatedStates.map(value => value.revision), [2])
+  transport.emit(makeIntent('while-updating'))
+  await flushPromises()
+  assert.equal(commands, 1)
+  assert.equal(transport.acknowledgements.length, 1)
+  transport.updateResult = Promise.resolve(true)
+  pending.resolve(true); await flushPromises()
+  assert.deepEqual(transport.updatedStates.map(value => value.revision), [2, 50])
+  session.stop()
+})
+
+test('teardown discards queued state and rejects stale completion', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  let state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => ({ status: 'accepted', acceptedRevision: null, acceptedLayoutRevision: null, message: null }),
+    onUnavailable: reason => assert.fail(reason),
+  })
+  session.start(); await flushPromises()
+  const pending = deferred<boolean>(); transport.updateResult = pending.promise
+  state = { ...state, revision: 2 }; session.publishState()
+  state = { ...state, revision: 3 }; session.publishState()
+  session.stop(); pending.resolve(false); await flushPromises()
+  assert.equal(transport.updatedStates.length, 1)
+  transport.updateResult = Promise.resolve(true)
+  session.start(); await flushPromises()
+  assert.equal(transport.shownStates.at(-1)?.revision, 3)
   session.stop()
 })
 

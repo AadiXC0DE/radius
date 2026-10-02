@@ -75,7 +75,10 @@ enum RadiusNativeOmniboxChromeGeometry {
       appearance: dark ? "dark" : "light",
       scope: request.scope,
       suggestions: request.suggestions,
-      defaultActions: request.defaultActions
+      defaultActions: request.defaultActions,
+      actions: request.actions,
+      actionsTabEnabled: request.actionsTabEnabled,
+      initialActionsMode: request.initialActionsMode
     )
   }
 }

@@ -15,6 +15,11 @@ import {
 } from '@renderer/features/settings/state/settings-preferences-store'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { deriveChatAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/chat-tab-display-title'
+import { deriveTerminalAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/terminal-tab-display-title'
+import {
+  terminalTabDisplayStore,
+  type TerminalTabDisplayState,
+} from '@renderer/features/terminal/terminal-tab-display-store'
 import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { PageZoomCommand } from '@shared/page-zoom'
@@ -70,6 +75,10 @@ interface RendererNativePaneZoomSource extends RendererNativePaneSurfaceSource {
   getIndicator: (tabId: number | null) => PageZoomIndicatorState | null
 }
 
+interface RendererNativePaneTerminalDisplaySource extends RendererNativePaneSurfaceSource {
+  getSnapshot: () => ReadonlyMap<number, TerminalTabDisplayState>
+}
+
 function bookmarkBarVisibilityPreference(value: unknown): BookmarkBarVisibilityPreference {
   return value === 'always' || value === 'newtab' || value === 'never'
     ? value
@@ -92,6 +101,7 @@ export class RendererNativePaneSurfaceService {
     private readonly chat: RendererNativePaneChatSource,
     private readonly tabExtras: RendererNativePaneTabExtrasSource,
     private readonly pageZoom: RendererNativePaneZoomSource,
+    private readonly terminalDisplay: RendererNativePaneTerminalDisplaySource,
   ) {}
 
   readonly getSnapshot = (): number => this.revision
@@ -133,7 +143,9 @@ export class RendererNativePaneSurfaceService {
     const url = target.url?.trim() || ''
     const chatState = this.chat.getSnapshot()
     const extras = this.tabExtras.getExtras(tabId)
-    const chatAddressBar = deriveChatAddressBarDisplayMetadata(
+    const internalAddressBar = deriveTerminalAddressBarDisplayMetadata(
+      url, this.terminalDisplay.getSnapshot().get(tabId),
+    ) ?? deriveChatAddressBarDisplayMetadata(
       url,
       {
         conversationsByScopeId: chatState.conversationsByScopeId,
@@ -143,7 +155,7 @@ export class RendererNativePaneSurfaceService {
       },
       tabId,
     )
-    const pageAddressBar = chatAddressBar
+    const pageAddressBar = internalAddressBar
       ? null
       : derivePageAddressBarDisplayMetadata(url, target.title)
     const routedConversationId = parseChatPageUrl(url)
@@ -170,8 +182,8 @@ export class RendererNativePaneSurfaceService {
         displayPathLabel: pageAddressBar?.displayPathLabel ?? null,
         displayPathLabelTrailingSlash:
           pageAddressBar?.displayPathLabelTrailingSlash === true,
-        displaySubtitle: chatAddressBar?.displaySubtitle ?? null,
-        displayTitle: chatAddressBar?.displayTitle ?? null,
+        displaySubtitle: internalAddressBar?.displaySubtitle ?? null,
+        displayTitle: internalAddressBar?.displayTitle ?? null,
         loadProgress: Number.isFinite(target.loadProgress)
           ? target.loadProgress
           : target.loading
@@ -201,6 +213,7 @@ export class RendererNativePaneSurfaceService {
       this.chat.subscribe(this.handleSourceChange),
       this.tabExtras.subscribe(this.handleSourceChange),
       this.pageZoom.subscribe(this.handleSourceChange),
+      this.terminalDisplay.subscribe(this.handleSourceChange),
     ]
   }
 
@@ -214,4 +227,5 @@ export const rendererNativePaneSurfaceService = new RendererNativePaneSurfaceSer
   rendererChatHostStore,
   browserShellTabExtrasStore,
   rendererPageZoomIndicatorService,
+  terminalTabDisplayStore,
 )

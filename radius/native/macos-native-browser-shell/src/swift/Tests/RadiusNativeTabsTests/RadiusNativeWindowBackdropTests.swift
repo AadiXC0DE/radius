@@ -20,7 +20,7 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
       state: .init(shellId: "glass", accentColor: "#7c5cff"),
       intentDelivery: native ? .native({ _, _ in }) : .legacyJSON({ _ in }),
       geometryHandler: { geometries.append($0) },
-      sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults))
+      sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
@@ -41,9 +41,6 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
         singlePaneLayout: .init(enabled: true, targetWebContentsId: 1),
         tabs: [.init(tabId: 1, title: "Owned page", active: true)]), animated: false)
       XCTAssertFalse(paints(.init(x: 500, y: 300)))
-      controller.update(state: .init(shellId: "glass", chatPanel: .init(mode: .docked)), animated: false)
-      XCTAssertTrue(paints(.init(x: 300, y: 300)))
-      XCTAssertFalse(paints(.init(x: 880, y: 300)))
       controller.update(state: .init(shellId: "glass"), animated: false)
       XCTAssertTrue(paints(.init(x: 500, y: 300)))
     }
@@ -62,9 +59,58 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
       let green = try colors()
       XCTAssertNotEqual(purple, green, "Same-appearance profile changes must repaint the tint")
       XCTAssertNil(backdrop.hitTest(.init(x: 500, y: 300)))
-      XCTAssertEqual(backdrop.blendingMode, .behindWindow)
-      XCTAssertEqual(backdrop.state, .followsWindowActiveState)
+      if let fallback = backdrop.glassView.effectView as? NSVisualEffectView {
+        XCTAssertEqual(fallback.blendingMode, .behindWindow)
+        XCTAssertEqual(fallback.state, .followsWindowActiveState)
+      } else if #available(macOS 26.0, *) {
+        let glass = try XCTUnwrap(backdrop.glassView.effectView as? NSGlassEffectView)
+        XCTAssertEqual(glass.style, .regular)
+        XCTAssertNil(glass.tintColor, "The visible theme wash must not be tinted a second time by the material")
+      }
     }
+  }
+
+  func testThemeHintStaysVisibleAboveGlassInDockedAndInsetSidebars() throws {
+    for placement in [RadiusNativeGlassEffectView.Placement.window, .overlay] {
+      let backdrop = RadiusNativeWindowBackdropView(frame: .init(x: 0, y: 0, width: 320, height: 600),
+        placement: placement, cornerRadius: placement == .overlay ? 12 : 0)
+      backdrop.update(path: CGPath(roundedRect: backdrop.bounds, cornerWidth: 12, cornerHeight: 12, transform: nil))
+      let tintView = try XCTUnwrap(backdrop.subviews.first { $0.layer is CAGradientLayer })
+      let tint = try XCTUnwrap(tintView.layer as? CAGradientLayer)
+      let effect = backdrop.glassView.effectView
+      for dark in [false, true] {
+        for accent in [RadiusNativeRGBA.rgb255(124, 92, 255), .rgb255(30, 180, 90), .rgb255(230, 105, 45)] {
+          let theme = RadiusNativeWindowGlassTheme(accentColor: accent)
+          backdrop.updateTheme(theme, dark: dark)
+          for active in [false, true] {
+            backdrop.applyEnvironment(active: active, reduceTransparency: false, increaseContrast: false)
+            XCTAssertFalse(tintView.isHidden, "The profile color must remain visible over Liquid Glass, not only the older material")
+            XCTAssertTrue(backdrop.subviews.last === tintView)
+            XCTAssertFalse(effect.isHidden, "Keep the live glass/blur under the translucent theme hint")
+            XCTAssertTrue(backdrop.glassView.effectView === effect)
+            let colors = try XCTUnwrap(tint.colors as? [CGColor])
+            XCTAssertEqual(colors, theme.paint(dark: dark, active: active,
+              reduceTransparency: false, increaseContrast: false).tintStops.map(\.chromeCGColor))
+            XCTAssertTrue(colors.allSatisfy { $0.alpha > 0 && $0.alpha <= 0.12 })
+            XCTAssertNil(tintView.hitTest(.init(x: 100, y: 100)))
+            XCTAssertTrue(tint.animationKeys()?.isEmpty ?? true)
+            if #available(macOS 26.0, *), let glass = effect as? NSGlassEffectView {
+              XCTAssertNil(glass.tintColor)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testThemeHintKeepsARecognizableHueWithoutIncreasingOpacity() {
+    let accent = RadiusNativeRGBA.rgb255(124, 92, 255)
+    let theme = RadiusNativeWindowGlassTheme(accentColor: accent)
+    let sourceChroma = max(accent.red, accent.green, accent.blue) - min(accent.red, accent.green, accent.blue)
+    let tint = theme.glassTintColor
+    let hintChroma = max(tint.red, tint.green, tint.blue) - min(tint.red, tint.green, tint.blue)
+    XCTAssertEqual(hintChroma, sourceChroma * 0.65, accuracy: 1e-12)
+    XCTAssertEqual(theme.glassTintOpacity, 0.12)
   }
 
   private func splitState(axis: RadiusNativeSplitAxis, dark: Bool = false,
@@ -261,9 +307,10 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
               backdrop.applyEnvironment(active: active, reduceTransparency: reduceTransparency,
                 increaseContrast: increaseContrast)
               let tint = try XCTUnwrap(backdrop.subviews.compactMap { $0.layer as? CAGradientLayer }.first)
-              let ground = try XCTUnwrap(backdrop.subviews.first { !($0.layer is CAGradientLayer) })
-              XCTAssertEqual(ground.isHidden, !reduceTransparency)
-              XCTAssertEqual(ground.layer?.backgroundColor?.alpha, reduceTransparency ? 1 : nil)
+              let ground = try XCTUnwrap(backdrop.glassView.subviews.last)
+              XCTAssertEqual(ground.isHidden, !reduceTransparency && !increaseContrast)
+              XCTAssertEqual(ground.layer?.backgroundColor?.alpha, 1)
+              XCTAssertEqual(backdrop.glassView.effectView.isHidden, reduceTransparency || increaseContrast)
               XCTAssertTrue((tint.colors as? [CGColor] ?? []).allSatisfy { $0.alpha <= 0.12 })
               XCTAssertTrue(tint.animationKeys()?.isEmpty ?? true)
               XCTAssertTrue(ground.layer?.animationKeys()?.isEmpty ?? true)

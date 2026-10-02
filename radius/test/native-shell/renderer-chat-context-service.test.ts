@@ -15,7 +15,7 @@ const runtime: BrowserShellRuntimeSelection = {
   chatMode: 'agent',
 }
 
-test('chat context resolves sidechat identity and visible page context outside React', () => {
+test('chat context resolves chat-page identity and visible page context outside React', () => {
   const conversation = {
     id: 'chat:side',
     label: 'Side chat',
@@ -36,7 +36,6 @@ test('chat context resolves sidechat identity and visible page context outside R
     ...createInitialBrowserShellChatHostState(),
     activeBrowserTabId: 8,
     activeBrowserViewContext: browserViewContext,
-    activeConversationIdByBrowserViewId: { 'view-1': conversation.id },
     conversationsByScopeId: { scope: [conversation] },
     browserTabs: [
       { tabId: 7, title: 'Chat', url: 'radius://chat/?id=chat%3Aside', active: false },
@@ -56,7 +55,7 @@ test('chat context resolves sidechat identity and visible page context outside R
     browserViewContext,
   })
 
-  assert.equal(context?.surfaceMode, 'side')
+  assert.equal(context?.surfaceMode, 'chat-page')
   assert.equal(context?.identity.persistenceRootPath, '/tmp/chat-side')
   assert.equal(context?.currentBrowserTab?.tabId, '8')
   assert.deepEqual(context?.visibleBrowserTabs?.map((tab) => tab.tabId), ['7', '8'])
@@ -64,7 +63,7 @@ test('chat context resolves sidechat identity and visible page context outside R
   assert.deepEqual(context?.runtime, runtime)
 })
 
-test('dismissed sidechat page context does not remove explicit open-tab context', () => {
+test('dismissed chat page context does not remove explicit open-tab context', () => {
   const conversation = {
     id: 'chat:dismissed',
     label: 'Dismissed',

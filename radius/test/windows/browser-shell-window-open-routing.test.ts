@@ -99,16 +99,3 @@ test('the shell handler denies raw Electron child windows after routing', () => 
   assert.deepEqual(windows, ['https://example.com/article'])
   assert.deepEqual(denied, ['unsupported-disposition'])
 })
-
-test('managed shell windows install the policy and preserve background activation through the renderer queue', () => {
-  const mainSource = readRadiusSource('src/main/index.ts')
-  const queueSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-pending-open-url-service.ts')
-  const sideChatSource = readRadiusSource('src/renderer/features/chat/components/chat-side-panel.tsx')
-
-  assert.match(mainSource, /webContents\.setWindowOpenHandler\(createBrowserShellWindowOpenHandler\(/)
-  assert.match(mainSource, /sendOpenUrlInTab\(window, \{ url, active \}\)/)
-  assert.match(mainSource, /createAndRegisterManagedWindow\(\{ profileId \}\)/)
-  assert.match(mainSource, /createPrivateBrowsingWindowForProfile\(privateProfile, \{ url \}\)/)
-  assert.match(queueSource, /snapshot\.addTab\(request\.url, request\.active !== false\)/)
-  assert.doesNotMatch(sideChatSource, /document\.addEventListener\('click'/)
-})

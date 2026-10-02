@@ -18,12 +18,18 @@ final class RadiusNativeFloatingSidebarCornerTests: XCTestCase {
         XCTAssertEqual(material.frame, backdrop.bounds)
         XCTAssertEqual(mask.path, outline, "The tint mask must not retain square corners")
         XCTAssertEqual(backdrop.layer?.shadowPath, outline)
-        let image = try XCTUnwrap(material.maskImage, "NSVisualEffectView's material needs its own mask")
-        XCTAssertEqual(image.size, CGSize(width: 25, height: 25))
-        XCTAssertEqual(image.capInsets.top, 12)
-        XCTAssertEqual(image.capInsets.bottom, 12)
-        XCTAssertEqual(image.capInsets.left, 12)
-        XCTAssertEqual(image.capInsets.right, 12)
+        XCTAssertEqual(material.glassView.cornerRadius, 12)
+        if let fallback = material.glassView.effectView as? NSVisualEffectView {
+          let image = try XCTUnwrap(fallback.maskImage, "The fallback material needs its own mask")
+          XCTAssertEqual(image.size, CGSize(width: 25, height: 25))
+          XCTAssertEqual(image.capInsets.top, 12)
+          XCTAssertEqual(image.capInsets.bottom, 12)
+          XCTAssertEqual(image.capInsets.left, 12)
+          XCTAssertEqual(image.capInsets.right, 12)
+        } else if #available(macOS 26.0, *) {
+          let glass = try XCTUnwrap(material.glassView.effectView as? NSGlassEffectView)
+          XCTAssertEqual(glass.cornerRadius, 12)
+        }
         let border = try XCTUnwrap(backdrop.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
         XCTAssertEqual(border.lineWidth, 0.5)
         XCTAssertEqual(border.path, CGPath(roundedRect: backdrop.bounds.insetBy(dx: 0.25, dy: 0.25),
@@ -35,10 +41,9 @@ final class RadiusNativeFloatingSidebarCornerTests: XCTestCase {
   }
 
   func testMaterialMaskHasIdenticalAlphaAtEveryCornerAtOneAndTwoTimesScale() throws {
-    let backdrop = RadiusNativeFloatingSidebarBackdrop(frame: CGRect(x: 0, y: 0, width: 290, height: 708))
-    backdrop.update(theme: .init(accentColor: .clear), dark: false)
-    let material = try XCTUnwrap(backdrop.subviews.first as? RadiusNativeWindowBackdropView)
-    let image = try XCTUnwrap(material.maskImage)
+    let material = RadiusNativeGlassEffectView(placement: .overlay, cornerRadius: 12,
+      preferLiquidGlass: false)
+    let image = try XCTUnwrap((material.effectView as? NSVisualEffectView)?.maskImage)
     for scale in [1, 2] {
       let side = 25 * scale
       let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,

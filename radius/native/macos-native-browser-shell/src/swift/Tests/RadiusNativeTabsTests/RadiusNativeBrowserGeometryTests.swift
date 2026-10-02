@@ -28,10 +28,10 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
     XCTAssertEqual(layout.browserCardFrame, CGRect(x: 254, y: 6, width: 946, height: 788))
     XCTAssertEqual(layout.toolbarFrame, CGRect(x: 254, y: 6, width: 946, height: 38))
     XCTAssertEqual(layout.addressBarFrame, CGRect(x: 260, y: 9, width: 934, height: 31))
-    XCTAssertEqual(layout.omniboxActivationFrame, CGRect(x: 396, y: 9, width: 477, height: 31))
-    XCTAssertEqual(layout.splitControlFrame, CGRect(x: 929, y: 12.5, width: 24, height: 24))
-    XCTAssertEqual(layout.terminalControlFrame, CGRect(x: 1_057, y: 10.5, width: 28, height: 28))
-    XCTAssertEqual(layout.diffControlFrame, CGRect(x: 1_091, y: 10.5, width: 28, height: 28))
+    XCTAssertEqual(layout.omniboxActivationFrame, CGRect(x: 396, y: 9, width: 552, height: 31))
+    XCTAssertEqual(layout.splitControlFrame, CGRect(x: 1004, y: 12.5, width: 24, height: 24))
+    XCTAssertEqual(layout.terminalControlFrame, CGRect(x: 1132, y: 10.5, width: 28, height: 28))
+    XCTAssertEqual(layout.diffControlFrame, CGRect(x: 1166, y: 10.5, width: 28, height: 28))
     XCTAssertNil(layout.bookmarksFrame)
     XCTAssertEqual(layout.viewportRect, CGRect(x: 254, y: 44, width: 946, height: 750))
   }
@@ -44,36 +44,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
     XCTAssertEqual(layout.viewportRect, CGRect(x: 6, y: 44, width: 1194, height: 750))
   }
 
-  func testDockedChatPanelShrinksNativeBrowserGeometryAndHostsRendererAtTheRight() {
-    let layout = RadiusNativeBrowserGeometryEngine.layout(
-      windowContentBounds: CGRect(x: 0, y: 0, width: 1_200, height: 800),
-      sidebarWidth: 248,
-      sidebarMinimumWidth: 212,
-      sidebarMaximumWidth: 360,
-      sidebarCollapsed: false,
-      contentFullscreen: false,
-      nativeSplitControlEnabled: true,
-      chatPanel: RadiusNativeChatPanelPresentation(
-        mode: .docked,
-        surfaceId: "sidechat:browser-view-1",
-        browserViewId: "browser-view-1",
-        conversationId: "conversation-1"
-      ),
-      chatPanelWidth: 420,
-      input: RadiusNativeSinglePaneLayout(
-        layoutRevision: 7,
-        enabled: true,
-        targetWebContentsId: 11,
-        chatActionVisible: false
-      )
-    )
 
-    XCTAssertEqual(layout.chatPanelFrame, CGRect(x: 780, y: 0, width: 420, height: 800))
-    XCTAssertEqual(layout.mainRendererFrame, CGRect(x: 780, y: 37, width: 420, height: 763))
-    XCTAssertEqual(layout.chatResizeHandleFrame, CGRect(x: 773, y: 0, width: 14, height: 800))
-    XCTAssertEqual(layout.browserCardFrame, CGRect(x: 254, y: 6, width: 514, height: 788))
-    XCTAssertEqual(layout.viewportRect, CGRect(x: 254, y: 44, width: 514, height: 750))
-  }
 
   func testBookmarksExtendChromeStackByThirtyFivePixels() {
     let layout = makeLayout(sidebarWidth: 248, bookmarksVisible: true)
@@ -324,9 +295,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
       addressBarPresentation: RadiusNativeAddressBarPresentation(
         tabId: 12,
         url: "https://example.test/focused"
-      ),
-      chatActionVisible: true
-    )
+      ))
 
     let context = RadiusNativeFocusedSplitPaneToolbarResolver.resolve(
       presentation: presentation,
@@ -339,19 +308,12 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
     XCTAssertEqual(context?.addressBarFrame, CGRect(x: 327, y: 13, width: 274, height: 31))
     XCTAssertEqual(context?.navigationFrame, CGRect(x: 327, y: 14.5, width: 96, height: 28))
     XCTAssertEqual(context?.toolbarGeometry.omniboxSurfaceFrame?.minX, 429)
-    XCTAssertEqual(
-      context?.toolbarGeometry.chatControlFrame,
-      CGRect(x: 498, y: 14.5, width: 69, height: 28)
-    )
+
     XCTAssertEqual(
       context?.toolbarGeometry.closeSplitControlFrame,
       CGRect(x: 573, y: 14.5, width: 28, height: 28)
     )
-    XCTAssertEqual(
-      (context?.addressBarFrame.maxX ?? 0)
-        - (context?.toolbarGeometry.chatControlFrame?.maxX ?? 0),
-      34
-    )
+
 
     XCTAssertNil(RadiusNativeFocusedSplitPaneToolbarResolver.resolve(
       presentation: presentation,
@@ -565,7 +527,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
     extensionActionCount: Int = 0,
     terminalActionVisible: Bool = false,
     diffActionVisible: Bool = false,
-    chatActionVisible: Bool = true,
+
     siteMenuVisible: Bool = true,
     nativeSplitControlEnabled: Bool = true
   ) -> RadiusNativeBrowserGeometryLayout {
@@ -592,7 +554,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
         },
         terminalActionVisible: terminalActionVisible,
         diffActionVisible: diffActionVisible,
-        chatActionVisible: chatActionVisible,
+
         siteMenuVisible: siteMenuVisible
       )
     )

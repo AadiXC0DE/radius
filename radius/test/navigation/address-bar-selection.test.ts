@@ -121,10 +121,10 @@ test('the fallback top bar has no native pane-store or spacer branches', () => {
   assert.doesNotMatch(browserTopBar, /data-native-(?:leading-navigation|extension-toolbar|terminal-action|diff-action|chat-action|close-split-control)/)
 })
 
-test('the fallback top bar renders an interactive Chat button without a native placeholder', () => {
+test('the fallback top bar does not render a side-chat button or placeholder', () => {
   const source = readBrowserTopBarSource()
 
-  assert.match(source, /onToggleChatPanel \? \(\s*<Tooltip title="Open chat">/)
+  assert.doesNotMatch(source, /onToggleChatPanel|<Tooltip title="Open chat">/)
   assert.doesNotMatch(source, /nativeChatToolbar|data-native-chat-action-spacer/)
 })
 

@@ -55,7 +55,6 @@ function presentation(
     pwaInstallActionVisible: false,
     pwaInstallActionEnabled: false,
     pwaInstallAppName: null,
-    chatActionVisible: true,
     bookmarkActionVisible: false,
     bookmarkActionEnabled: false,
     bookmarkActionBookmarked: false,
@@ -95,7 +94,6 @@ test('single-pane layout store owns semantic eligibility and revisioning without
     pwaInstallActionVisible: false,
     pwaInstallActionEnabled: false,
     pwaInstallAppName: null,
-    chatActionVisible: true,
     bookmarkActionVisible: false,
     bookmarkActionEnabled: false,
     bookmarkActionBookmarked: false,
@@ -195,8 +193,6 @@ test('focused split-pane toolbar selects one authoritative leaf and revisions se
   assert.equal(store.getSnapshot()?.cellId, 'cell-8')
   assert.equal(store.getSnapshot()?.tabId, 8)
   assert.equal(store.getSnapshot()?.bookmarkActionVisible, true)
-  assert.equal(store.getSnapshot()?.chatActionVisible, true)
-  assert.equal(store.getSnapshot()?.chatActionEnabled, true)
 
   assert.equal(store.update({
     activeTabId: 8,
@@ -219,8 +215,6 @@ test('focused split-pane toolbar selects one authoritative leaf and revisions se
   assert.equal(store.getSnapshot()?.presentationRevision, 2)
   assert.equal(store.getSnapshot()?.cellId, 'cell-7')
   assert.equal(store.getSnapshot()?.tabId, 7)
-  assert.equal(store.getSnapshot()?.chatActionVisible, true)
-  assert.equal(store.getSnapshot()?.chatActionEnabled, true)
 
   assert.equal(store.update({
     activeTabId: 7,
@@ -272,7 +266,6 @@ test('split-pane toolbar store publishes passive snapshots for ready inactive le
         extensionActionCount: 2,
         terminalActionVisible: true,
         diffActionVisible: false,
-        chatActionOccupied: true,
         closeSplitVisible: true,
       }],
       [8, {
@@ -282,7 +275,6 @@ test('split-pane toolbar store publishes passive snapshots for ready inactive le
         extensionActionCount: 0,
         terminalActionVisible: false,
         diffActionVisible: false,
-        chatActionOccupied: true,
         closeSplitVisible: true,
       }],
     ]),
@@ -300,17 +292,11 @@ test('split-pane toolbar store publishes passive snapshots for ready inactive le
   assert.equal(panes[0]?.splitActionEnabled, true)
   assert.equal(panes[0]?.trailingExtensionActionCount, 2)
   assert.equal(panes[0]?.trailingTerminalActionVisible, true)
-  assert.equal(panes[0]?.trailingChatActionOccupied, true)
-  assert.equal(panes[0]?.chatActionVisible, true, 'the sidebar keeps Chat available on the focused first pane')
-  assert.equal(panes[0]?.chatActionEnabled, true)
   assert.equal(panes[0]?.trailingCloseSplitVisible, true)
   assert.equal(panes[0]?.closeSplitVisible, true)
   assert.equal(panes[0]?.closeSplitEnabled, true)
   assert.equal(panes[1]?.bookmarkActionVisible, true)
   assert.equal(panes[1]?.splitActionVisible, true)
-  assert.equal(panes[1]?.chatActionVisible, true)
-  assert.equal(panes[1]?.chatActionEnabled, true)
-  assert.equal(panes[1]?.trailingChatActionOccupied, true)
   assert.equal(store.getSnapshot(), panes[0])
 })
 

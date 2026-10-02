@@ -779,6 +779,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     start: (request: unknown) => requestOne(client, 'terminal.start', request),
     write: (request: unknown) => requestOne(client, 'terminal.write', request),
     resize: (request: unknown) => requestOne(client, 'terminal.resize', request),
+    setOutputPaused: (request: unknown) => requestOne(client, 'terminal.setOutputPaused', request),
     runProjectScript: (request: unknown) => requestOne(client, 'terminal.runProjectScript', request),
     stop: (request: unknown) => requestOne(client, 'terminal.stop', request),
     stopSession: (request: unknown) => requestOne(client, 'terminal.stopSession', request),

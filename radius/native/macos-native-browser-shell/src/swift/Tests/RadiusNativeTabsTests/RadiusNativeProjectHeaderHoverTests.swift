@@ -33,8 +33,7 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       state: .init(shellId: "hover", dark: dark, sidebarWidth: 300,
         tabGroups: [.init(id: "g", name: "Folder", tabIds: [], projectId: "owned-project")],
         tabSections: [.init(id: "project", title: "Radius", groupIds: ["g"], collapsed: collapsed)]),
-      intentHandler: intentHandler, sidebarPreferenceStore: .init(defaults: defaults),
-      chatPanelPreferenceStore: .init(defaults: defaults))
+      intentHandler: intentHandler, sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(false)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
@@ -62,7 +61,7 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       let slide = try XCTUnwrap(title.layer?.animation(forKey: "radius.project-hover.position") as? CABasicAnimation)
       let reveal = try XCTUnwrap(icon.layer?.animation(forKey: "radius.project-hover.opacity") as? CABasicAnimation)
       let fill = try XCTUnwrap(background.layer?.animation(forKey: "radius.project-hover.backgroundColor") as? CABasicAnimation)
-      XCTAssertEqual(slide.duration, 0.12)
+      XCTAssertEqual(slide.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
       XCTAssertEqual(reveal.duration, slide.duration)
       XCTAssertEqual(fill.duration, slide.duration)
       XCTAssertEqual(action.frame, actionFrame)
@@ -73,6 +72,40 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       XCTAssertNotNil(icon.image, "Keep the glyph alive for its fade-out")
       XCTAssertEqual(icon.layer?.opacity, 0)
       XCTAssertNotNil(title.layer?.animation(forKey: "radius.project-hover.position"))
+    }
+  }
+
+  func testProjectHeaderTitleAndControlsKeepThemeContrastOnHoverAndKeyboardFocus() throws {
+    for dark in [false, true] {
+      try withHeader(dark: dark) { header, titleView, icon, background, window in
+        let title = try XCTUnwrap(titleView as? RadiusNativeTabLabel)
+        let buttons = header.subviews.compactMap { $0 as? NSButton }
+        let rest = try XCTUnwrap(title.textColor.usingColorSpace(.sRGB))
+        let controlFrames = buttons.map(\.frame)
+        let font = title.font
+        for keyboard in [false, true] {
+          if keyboard { XCTAssertTrue(window.makeFirstResponder(header)) }
+          else { header.mouseEntered(with: NSEvent()) }
+          header.layoutSubtreeIfNeeded()
+          let foreground = try XCTUnwrap(title.textColor.usingColorSpace(.sRGB))
+          XCTAssertGreaterThan(foreground.alphaComponent, rest.alphaComponent,
+            "Hover and focus emphasize the title without fading or replacing it")
+          let colors = [foreground, try XCTUnwrap(icon.contentTintColor?.usingColorSpace(.sRGB))]
+            + (try buttons.map { try XCTUnwrap($0.contentTintColor?.usingColorSpace(.sRGB)) })
+          for color in colors {
+            if dark { XCTAssertGreaterThan(color.redComponent, 0.8, "Dark glass needs light title and control ink") }
+            else { XCTAssertLessThan(color.redComponent, 0.3, "Light glass needs dark title and control ink") }
+          }
+          let fill = try XCTUnwrap(background.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB))
+          XCTAssertEqual(fill.redComponent, dark ? 1 : 0, accuracy: 0.001)
+          XCTAssertEqual(fill.alphaComponent, dark ? 0.10 : 0.06, accuracy: 0.001)
+          XCTAssertEqual(title.font, font)
+          XCTAssertEqual(buttons.map(\.frame), controlFrames)
+          if keyboard { XCTAssertTrue(window.makeFirstResponder(nil)) }
+          else { header.mouseExited(with: NSEvent()) }
+          XCTAssertEqual(title.textColor.usingColorSpace(.sRGB), rest)
+        }
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import type { NativeBrowserShellViewportsReady } from '@shared/native-shell/contracts'
 import type { RendererTabSplitCommit } from '../runtime/renderer-tab-split-service'
 import type { WorkspaceSnapshot } from '../workspace/tab-workspace-model'
-import { isTerminalPageUrl } from './active-guest-focus'
+import { isChatComposerSurfaceUrl, isTerminalPageUrl } from './active-guest-focus'
 import { findLeafByTabId, findSlotContainingTab, type TabSlotsState } from './tab-slots'
 
 /** Resolve input ownership from the active tab, not remembered layout focus. */
@@ -50,8 +50,10 @@ export function subscribeNativeViewportFocusReadiness<Request extends PendingFoc
   })
 }
 
-/** Only a committed split activation owns a fresh terminal input intent. */
-export function terminalSplitFocusRequest(
+/** A committed split activation hands input to its terminal or chat surface.
+ * Use the requested destination while a cold guest still reports about:blank;
+ * later observed URLs must win so an unrelated navigation is never refocused. */
+export function splitInputFocusRequest(
   commit: RendererTabSplitCommit,
   handle: { id: number; url?: string; isDestroyed?: boolean } | null,
   currentActiveTabId: number | null,
@@ -67,7 +69,7 @@ export function terminalSplitFocusRequest(
     || handle.id !== commit.tabId
     || handle.id !== commit.snapshot.activeTabId
     || handle.id !== currentActiveTabId
-    || !isTerminalPageUrl(targetUrl)
+    || (!isTerminalPageUrl(targetUrl) && !isChatComposerSurfaceUrl(targetUrl))
   ) return null
   return {
     reason: 'active-tab-create' as const,

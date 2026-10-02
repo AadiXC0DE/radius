@@ -62,6 +62,7 @@ export interface RendererNativeTabSnapshotAdmissionState {
   hasFoldedSnapshot: boolean
   structuralComparison: RendererNativeTabStructuralComparison
   workspaceNativeRevision: number
+  missingVisibleHandleIds?: readonly number[]
 }
 
 export interface RendererNativeTabSnapshotAdmission {
@@ -218,6 +219,8 @@ export function classifyNativeWindowSnapshot(
     disposition = 'reject-membership'
   } else if (staleFoldedSnapshot || supersededPendingSnapshot) {
     disposition = 'reject-stale'
+  } else if ((state.missingVisibleHandleIds?.length ?? 0) > 0) {
+    disposition = 'reconcile'
   } else {
     const currentTabsById = new Map(state.currentTabs.map((tab) => [tab.tabId, tab]))
     for (const snapshotState of snapshot.states) {

@@ -77,12 +77,26 @@ enum RadiusNativeSidebarWindowDrag {
 @MainActor
 final class RadiusNativeShellMaterialView: NSView {
   var floatingCornerRadius: CGFloat = 0
+  var onPresentationGeometryChanged: (() -> Void)?
   var onMouseEntered: (() -> Void)?
   var onMouseExited: (() -> Void)?
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
   private var trackingAreaRef: NSTrackingArea?
 
   override var isFlipped: Bool { true }
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let changed = frame.origin != newOrigin
+    super.setFrameOrigin(newOrigin)
+    if changed { onPresentationGeometryChanged?() }
+  }
+  override func setFrameSize(_ newSize: NSSize) {
+    let changed = frame.size != newSize
+    super.setFrameSize(newSize)
+    if changed { onPresentationGeometryChanged?() }
+  }
+  override var alphaValue: CGFloat {
+    didSet { if alphaValue != oldValue { onPresentationGeometryChanged?() } }
+  }
   override func hitTest(_ point: NSPoint) -> NSView? {
     if floatingCornerRadius > 0,
       !CGPath(roundedRect: bounds, cornerWidth: floatingCornerRadius,

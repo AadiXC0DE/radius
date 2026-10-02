@@ -8,6 +8,7 @@ export type NativeBrowserShellTabTearOutActions = Pick<
   | 'beginTabTearOutPreview'
   | 'cancelTabTearOutPreview'
   | 'commitTabTearOut'
+  | 'splitTabWithTab'
   | 'updateTabTearOutPreview'
 >
 
@@ -48,6 +49,11 @@ function rejected(message: string): NativeBrowserShellTabTearOutOutcome {
  */
 export class NativeBrowserShellTabTearOutService {
   private readonly sessions = new Map<string, NativeTabTearOutSession>()
+
+  constructor(
+    private readonly readSplitIntent: (previewSessionId: string) => Promise<'left' | 'right' | null> =
+      (previewSessionId) => window.browserShell.getTabTearOutSplitIntent({ previewSessionId }),
+  ) {}
 
   async handle(
     intent: TabTearOutIntent,
@@ -155,6 +161,7 @@ export class NativeBrowserShellTabTearOutService {
 
     session.latestSequence = intent.sequence
     session.phase = 'committing'
+    let previewRetired = false
     try {
       await session.updateDrain
       const preview = await session.previewPromise
@@ -164,11 +171,26 @@ export class NativeBrowserShellTabTearOutService {
         intent.pointer,
         { phase: 'lifting', tabRect: intent.tabRect },
       )
+      // Query after the final pointer update: AppKit's highlighted target is
+      // the placement authority, including its snap-in/snap-out hysteresis.
+      const splitDirection = await this.readSplitIntent(preview.previewSessionId)
+      if (this.sessions.get(intent.operationId) !== session || session.phase !== 'committing') {
+        return rejected('The native tear-out operation is no longer active.')
+      }
+      if (splitDirection) {
+        await session.actions.cancelTabTearOutPreview(preview.previewSessionId, { mode: 'discard' })
+        previewRetired = true
+        // Keep the dragged tab on the requested side. The split service also
+        // handles self-drops by creating a blank anchor on the opposite side.
+        // Never detach handles or create a destination window for this path.
+        await session.actions.splitTabWithTab(intent.tabId, splitDirection)
+        return accepted()
+      }
       await session.actions.commitTabTearOut(preview.previewSessionId, intent.tabId)
       return accepted()
     } catch (error) {
       const preview = await session.previewPromise.catch(() => null)
-      if (preview) {
+      if (preview && !previewRetired) {
         await session.actions.cancelTabTearOutPreview(
           preview.previewSessionId,
           { mode: 'discard' },
@@ -223,7 +245,8 @@ export class NativeBrowserShellTabTearOutService {
       }
     })().finally(() => {
       session.updateDrain = null
-      if (session.phase === 'active' && session.latestUpdate) {
+      if (this.sessions.get(session.operationId) === session
+        && session.phase === 'active' && session.latestUpdate) {
         void this.drainUpdates(session).catch(() => {})
       }
     })

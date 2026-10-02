@@ -57,7 +57,7 @@ final class RadiusNativeSidebarPageActionInteractionTests: XCTestCase {
       let content = menu.makeContent(presentation: .init(enabled: true, targetWebContentsId: 1,
         extensionToolbarVisible: true, extensionActions: [.init(extensionId: "id", title: "Extension")],
         terminalActionVisible: true, terminalActionEnabled: true, diffActionVisible: true, diffActionEnabled: true,
-        pwaInstallActionVisible: true, pwaInstallActionEnabled: true, chatActionVisible: true,
+        pwaInstallActionVisible: true, pwaInstallActionEnabled: true,
         bookmarkActionVisible: true, bookmarkActionEnabled: true, siteMenuVisible: true, siteActionEnabled: true),
         dark: false, onAction: { actions.append($0) })
       let button = try XCTUnwrap(buttons(content.view).first { $0.title == label }, label)

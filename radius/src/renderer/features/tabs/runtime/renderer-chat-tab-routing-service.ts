@@ -39,7 +39,6 @@ import {
 } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { SplitDirection } from '@renderer/features/tabs/lib/tab-slots'
-import { browserViewContextFromTabSlots } from './renderer-chat-browser-state-service'
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import type {
   BrowserShellChatMode,
@@ -96,10 +95,6 @@ export interface OpenChatSplitOptions extends OpenChatInNewTabOptions {
   direction?: SplitDirection
 }
 
-export interface OpenChatPanelForActiveTabOptions {
-  seedPrompt?: string
-}
-
 export interface OpenOrFocusChatTabOptions {
   browserTabId?: number
   chatId: string
@@ -114,7 +109,6 @@ type ChatTabRoutingConversations = Pick<
   | 'createConversation'
   | 'getBrowserTabExtras'
   | 'openConversationForSurface'
-  | 'openDocked'
   | 'selectConversationForTab'
   | 'setPendingSeedForBrowserTab'
   | 'updateConversationLabel'
@@ -220,8 +214,7 @@ function optionsFromNewtabRequest(
  *
  * The service joins the Electron-owned target tab to the renderer-owned chat
  * conversation/runtime stores, then navigates that exact tab. It deliberately
- * does not own a second tab or conversation model and does not mutate sidechat
- * surface bindings.
+ * does not own a second tab or conversation model.
  */
 export class RendererChatTabRoutingService {
   private owner: object | null = null
@@ -573,27 +566,6 @@ export class RendererChatTabRoutingService {
     }
     await snapshot.splitTabWithTab(chatTabId, direction)
     return chatTabId
-  }
-
-  readonly openChatPanelForActiveTab = async (
-    options: OpenChatPanelForActiveTabOptions = {},
-  ): Promise<number | null> => {
-    const snapshot = this.source?.getSnapshot()
-    const activeTabId = snapshot?.activeTabId
-      ?? snapshot?.tabs.find((tab) => tab.active)?.tabId
-      ?? null
-    if (
-      !snapshot ||
-      activeTabId === null ||
-      !snapshot.tabs.some((tab) => tab.tabId === activeTabId)
-    ) return null
-    const browserViewContext = browserViewContextFromTabSlots(
-      snapshot.tabSlots,
-      activeTabId,
-      snapshot.splitLayout.focusedCellId,
-    )
-    this.conversations.openDocked(options.seedPrompt, activeTabId, browserViewContext)
-    return activeTabId
   }
 
   private readonly handleNewtabStartChat = (request: NewtabStartChatRequest): void => {

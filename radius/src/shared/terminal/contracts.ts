@@ -3,6 +3,7 @@ export const TERMINAL_WRITE_CHANNEL = 'browser-shell:terminal:write'
 export const TERMINAL_STOP_CHANNEL = 'browser-shell:terminal:stop'
 export const TERMINAL_STOP_SESSION_CHANNEL = 'browser-shell:terminal:stop-session'
 export const TERMINAL_RESIZE_CHANNEL = 'browser-shell:terminal:resize'
+export const TERMINAL_OUTPUT_PAUSED_CHANNEL = 'browser-shell:terminal:output-paused'
 export const TERMINAL_LIST_CHANNEL = 'browser-shell:terminal:list'
 export const TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL = 'browser-shell:terminal:run-project-script'
 export const TERMINAL_EVENT_SUBSCRIBE_CHANNEL = 'browser-shell:terminal:event-subscribe'
@@ -68,6 +69,8 @@ export interface BrowserShellTerminalSnapshot {
 }
 
 export interface BrowserShellTerminalStartRequest {
+  /** Unique retained-view lease. The IPC handler scopes it to the sending WebContents. */
+  ownerId?: string
   conversationId: string
   scopeId: string
   projectPath?: string | null
@@ -96,13 +99,18 @@ export type BrowserShellTerminalStartResponse =
 export interface BrowserShellTerminalWriteRequest {
   terminalId: string
   data: string
+  ownerId?: string
+  /** Emulator-generated response, not user input; only one shared view may respond. */
+  response?: boolean
 }
 
 export interface BrowserShellTerminalStopRequest {
   terminalId: string
+  ownerId?: string
 }
 
 export interface BrowserShellTerminalStopSessionRequest {
+  ownerId?: string
   conversationId: string
   scopeId: string
   projectPath?: string | null
@@ -110,9 +118,18 @@ export interface BrowserShellTerminalStopSessionRequest {
 }
 
 export interface BrowserShellTerminalResizeRequest {
+  ownerId?: string
+  /** Only an explicit focus action takes control of a shared PTY's grid. */
+  claimControl?: boolean
   terminalId: string
   cols: number
   rows: number
+}
+
+export interface BrowserShellTerminalOutputPausedRequest {
+  terminalId: string
+  ownerId: string
+  paused: boolean
 }
 
 export interface BrowserShellTerminalListRequest {
@@ -136,6 +153,7 @@ export interface BrowserShellTerminalApi {
   start: (request: BrowserShellTerminalStartRequest) => Promise<BrowserShellTerminalStartResponse>
   write: (request: BrowserShellTerminalWriteRequest) => Promise<BrowserShellTerminalActionResponse>
   resize: (request: BrowserShellTerminalResizeRequest) => Promise<BrowserShellTerminalActionResponse>
+  setOutputPaused: (request: BrowserShellTerminalOutputPausedRequest) => Promise<BrowserShellTerminalActionResponse>
   stop: (request: BrowserShellTerminalStopRequest) => Promise<BrowserShellTerminalActionResponse>
   stopSession: (request: BrowserShellTerminalStopSessionRequest) => Promise<BrowserShellTerminalActionResponse>
   list: (request?: BrowserShellTerminalListRequest) => Promise<BrowserShellTerminalSnapshot[]>

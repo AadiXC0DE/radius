@@ -7,11 +7,6 @@ import type {
 import type { BrowserTab } from './browser-tab-model'
 import type { WebContentsHandle } from './tab-manager'
 
-export interface ChatInternalPageBridgeAuxiliarySurface {
-  webContents: ChatBridgeWebContents
-  binding: ChatCommandBridgeSurfaceBinding
-}
-
 export interface RendererChatInternalPageBridgeInput {
   activeTab: BrowserTab | null
   activeWebContents: WebContentsHandle | null
@@ -19,11 +14,11 @@ export interface RendererChatInternalPageBridgeInput {
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   deps: ChatCommandBridgeDeps
   runtimeSelectionRevision: number
-  auxiliarySurface?: ChatInternalPageBridgeAuxiliarySurface | null
 }
 
 interface InstalledBridge {
   cleanup: () => void
+  input: RendererChatInternalPageBridgeInput
   surfaceBinding: ChatCommandBridgeSurfaceBinding | null
   tabId: number | null
 }
@@ -53,20 +48,6 @@ export interface RendererChatInternalPageBridgeRuntime {
   ) => () => void
 }
 
-function auxiliaryBindingSignature(
-  surface: ChatInternalPageBridgeAuxiliarySurface | null | undefined,
-): string {
-  const binding = surface?.binding
-  if (!surface || !binding) return ''
-  return [
-    surface.webContents.id,
-    binding.surfaceId,
-    binding.browserTabId,
-    binding.conversationId,
-    binding.browserViewContext?.id ?? '',
-  ].join(':')
-}
-
 /**
  * Owns chat-page bridge installation and replacement for one renderer window.
  *
@@ -78,7 +59,6 @@ export class RendererChatInternalPageBridgeService {
   private input: RendererChatInternalPageBridgeInput | null = null
   private readonly installed = new Map<number, InstalledBridge>()
   private desiredSignature = ''
-  private auxiliarySignature = ''
   private runtimeSelectionRevision: number | null = null
   private appearanceSurface: ChatBridgeWebContents | null = null
   private releaseAppearanceSurface: (() => void) | null = null
@@ -91,7 +71,6 @@ export class RendererChatInternalPageBridgeService {
       this.releaseLifetime()
       this.owner = owner
       this.desiredSignature = ''
-      this.auxiliarySignature = ''
       this.runtimeSelectionRevision = null
       this.unsubscribeReady = this.runtime.subscribeReady(({ browserTabId }) => {
         const webContents = this.input?.activeWebContents as ChatBridgeWebContents | null
@@ -106,20 +85,13 @@ export class RendererChatInternalPageBridgeService {
       .map((entry) => `${entry.webContents.id}:${entry.tabId ?? ''}`)
       .sort()
       .join('|')
-    const nextAuxiliarySignature = auxiliaryBindingSignature(input.auxiliarySurface)
     const refreshAll = (
       nextDesiredSignature !== this.desiredSignature
       || input.runtimeSelectionRevision !== this.runtimeSelectionRevision
     )
-    const refreshAuxiliary = (
-      nextAuxiliarySignature !== this.auxiliarySignature
-      && input.auxiliarySurface !== null
-      && input.auxiliarySurface !== undefined
-    )
 
     this.reconcile(desired)
     this.desiredSignature = nextDesiredSignature
-    this.auxiliarySignature = nextAuxiliarySignature
     this.runtimeSelectionRevision = input.runtimeSelectionRevision
 
     if (refreshAll) {
@@ -130,8 +102,6 @@ export class RendererChatInternalPageBridgeService {
       for (const webContentsId of this.installed.keys()) {
         this.runtime.refresh(webContentsId)
       }
-    } else if (refreshAuxiliary) {
-      this.runtime.refresh(input.auxiliarySurface?.webContents.id)
     }
   }
 
@@ -140,7 +110,6 @@ export class RendererChatInternalPageBridgeService {
     this.owner = null
     this.input = null
     this.desiredSignature = ''
-    this.auxiliarySignature = ''
     this.runtimeSelectionRevision = null
     this.releaseLifetime()
   }
@@ -168,16 +137,6 @@ export class RendererChatInternalPageBridgeService {
         surfaceBinding: null,
       })
     }
-    if (
-      input.auxiliarySurface
-      && !seenWebContentsIds.has(input.auxiliarySurface.webContents.id)
-    ) {
-      desired.push({
-        webContents: input.auxiliarySurface.webContents,
-        tabId: input.auxiliarySurface.binding.browserTabId,
-        surfaceBinding: input.auxiliarySurface.binding,
-      })
-    }
     return desired
   }
 
@@ -191,11 +150,13 @@ export class RendererChatInternalPageBridgeService {
     for (const desiredEntry of desired) {
       const existing = this.installed.get(desiredEntry.webContents.id)
       if (existing) {
+        existing.input = this.currentInput()
         existing.tabId = desiredEntry.tabId ?? existing.tabId
         existing.surfaceBinding = desiredEntry.surfaceBinding
         continue
       }
       const entry: InstalledBridge = {
+        input: this.currentInput(),
         tabId: desiredEntry.tabId,
         surfaceBinding: desiredEntry.surfaceBinding,
         cleanup: () => {},
@@ -203,7 +164,9 @@ export class RendererChatInternalPageBridgeService {
       entry.cleanup = this.runtime.install(
         desiredEntry.webContents,
         () => this.tabForEntry(entry),
-        () => this.currentInput().deps,
+        // Cleanup and in-flight callbacks belong to this installation, not
+        // whichever owner happens to be bound when the callback runs.
+        () => entry.input.deps,
         { getSurfaceBinding: () => entry.surfaceBinding },
       )
       this.installed.set(desiredEntry.webContents.id, entry)
@@ -211,7 +174,7 @@ export class RendererChatInternalPageBridgeService {
   }
 
   private tabForEntry(entry: InstalledBridge): BrowserTab | null {
-    const input = this.currentInput()
+    const input = entry.input
     if (entry.tabId !== null) {
       return input.tabs.find((tab) => tab.tabId === entry.tabId) ?? null
     }
@@ -224,8 +187,9 @@ export class RendererChatInternalPageBridgeService {
   }
 
   private releaseInstalled(): void {
-    for (const entry of this.installed.values()) entry.cleanup()
+    const entries = [...this.installed.values()]
     this.installed.clear()
+    for (const entry of entries) entry.cleanup()
   }
 
   private reconcileAppearanceSurface(surface: ChatBridgeWebContents | null): void {

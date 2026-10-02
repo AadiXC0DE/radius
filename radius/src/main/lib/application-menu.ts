@@ -162,8 +162,8 @@ const DEV_WORKTREE_CREATION_SCENARIOS: Array<{
 // fires the IPC trigger, `target:'main'` calls the registered main-
 // process handler. Both paths flow through one function so adding a
 // new shortcut never forks the menu and the keyboard accelerator.
-function shortcutMenuItems(menuId: BrowserShortcutMenuId): MenuItemConstructorOptions[] {
-  const entries = getEffectiveShortcutEntries().filter(
+function shortcutMenuItems(menuId: BrowserShortcutMenuId, snapshot: ReturnType<typeof getEffectiveShortcutEntries>): MenuItemConstructorOptions[] {
+  const entries = snapshot.filter(
     (shortcut) => shortcut.menu?.menuId === menuId,
   )
   entries.sort((a, b) => (a.menu?.order ?? 0) - (b.menu?.order ?? 0))
@@ -206,11 +206,14 @@ function installDockMenu(deps: ApplicationMenuDeps): void {
 }
 
 export function installApplicationMenu(deps: ApplicationMenuDeps): void {
+  // One coherent configuration read for the entire menu, not one full shortcut
+  // projection (and filesystem validation) per submenu.
+  const shortcutSnapshot = getEffectiveShortcutEntries()
   const isMac = process.platform === 'darwin'
   const focusedProfileId = deps.getFocusedProfileId()
   const isDefaultBrowser = deps.isDefaultBrowser()
   const showDevMenu = deps.dev?.showDevMenu === true
-  const developerMenuItems = shortcutMenuItems('developer')
+  const developerMenuItems = shortcutMenuItems('developer', shortcutSnapshot)
   const profilesSubmenu: MenuItemConstructorOptions[] = deps.listProfiles().map((profile) => ({
     label: profile.name,
     type: 'radio',
@@ -221,7 +224,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   profilesSubmenu.push(
     { type: 'separator' },
     {
-      label: 'Manage Profiles...',
+      label: 'Add Space...',
+      click: () => deps.openSettings({ section: 'profiles', profileId: focusedProfileId ?? undefined, createProfile: true }),
+    },
+    {
+      label: 'Manage Spaces...',
       click: () => deps.openSettings({ section: 'profiles', profileId: focusedProfileId ?? undefined }),
     },
   )
@@ -238,7 +245,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         // entry here lets us interleave the standard "Import from
         // Another Browser" item without losing the registry-driven
         // Cmd+, accelerator.
-        ...shortcutMenuItems('app'),
+        ...shortcutMenuItems('app', shortcutSnapshot),
         {
           label: 'Import from Another Browser',
           click: () => deps.importFromAnotherBrowser(),
@@ -274,7 +281,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
     submenu: [
       // Tab actions come from the shortcut registry. The "New Window for
       // Current Profile" item below is intentionally menu-only.
-      ...shortcutMenuItems('file'),
+      ...shortcutMenuItems('file', shortcutSnapshot),
       {
         label: 'New Window for Current Profile',
         click: () => {
@@ -293,7 +300,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             // (`app.open-settings` lives in `menuId: 'app'`, but the
             // App submenu only renders on macOS, so we re-emit it here
             // for Linux/Windows).
-            ...shortcutMenuItems('app'),
+            ...shortcutMenuItems('app', shortcutSnapshot),
             { type: 'separator' as const },
             { role: 'quit' as const },
           ]),
@@ -310,7 +317,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   template.push({
     label: 'View',
     submenu: [
-      ...shortcutMenuItems('view'),
+      ...shortcutMenuItems('view', shortcutSnapshot),
       ...(showDevMenu
         ? []
         : [
@@ -325,7 +332,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
     ],
   })
 
-  const browserHistoryMenuItems = shortcutMenuItems('history')
+  const browserHistoryMenuItems = shortcutMenuItems('history', shortcutSnapshot)
   const chatHistoryMenuItems = buildChatHistoryMenuItems(deps)
   template.push({
     label: 'History',
@@ -469,6 +476,8 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
       ...(isMac
         ? [
             { type: 'separator' as const },
+            ...shortcutMenuItems('window', shortcutSnapshot),
+            { type: 'separator' as const },
             { role: 'front' as const },
             { type: 'separator' as const },
             { role: 'window' as const },
@@ -481,7 +490,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             // Shift+W for "Close Window" to match Chromium browsers.
             // Driven by the registry (`app.close-window` is platform-
             // gated to non-mac so the menu only renders here).
-            ...shortcutMenuItems('window'),
+            ...shortcutMenuItems('window', shortcutSnapshot),
           ]),
     ],
   })

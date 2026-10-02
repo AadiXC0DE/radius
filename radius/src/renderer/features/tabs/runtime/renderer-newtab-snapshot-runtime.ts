@@ -1,6 +1,5 @@
 import { encodeGroupId } from '@sandbox-technologies/radius-cli/protocol'
 import { rendererAgentAuthStatusStore } from '@renderer/features/chat/host/renderer-agent-auth-status-store'
-import { rendererNativeSidechatSurfaceService } from '@renderer/features/chat/host/renderer-native-sidechat-surface-service'
 import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { settingsPreferencesStore } from '@renderer/features/settings/state/settings-preferences-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
@@ -19,7 +18,6 @@ import { RendererNewtabSnapshotService } from './renderer-newtab-snapshot-servic
 export const rendererNewtabSnapshotService = new RendererNewtabSnapshotService({
   agentAuth: rendererAgentAuthStatusStore,
   archivedProjects: archivedProjectsStore,
-  auxiliarySurface: rendererNativeSidechatSurfaceService,
   available: () => typeof window !== 'undefined',
   encodeGroupId,
   postGlobal: postGlobalSnapshotToNewtabPage,

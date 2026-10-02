@@ -1,0 +1,286 @@
+import AppKit
+import XCTest
+@testable import RadiusNativeTabs
+
+@MainActor
+final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
+  private final class Time { var value = 0.0 }
+
+  @MainActor private final class Fixture {
+    let window: NSWindow
+    let controller: RadiusNativeBrowserShellController
+    let clock: RadiusRowAnimationClock
+    let time = Time()
+    let defaults: UserDefaults
+    let suite = "SidebarToggleMotion.\(UUID().uuidString)"
+    var state: RadiusNativeBrowserShellState
+    var geometries: [RadiusNativeBrowserGeometry] = []
+    var intents: [[String: Any]] = []
+
+    init(collapsed: Bool = false, automaticallyDriven: Bool = false) throws {
+      _ = NSApplication.shared
+      window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      let source = NSView(frame: .init(x: 0, y: 0, width: 1000, height: 720))
+      window.contentView = source
+      let time = self.time
+      clock = automaticallyDriven ? RadiusRowAnimationClock()
+        : RadiusRowAnimationClock(now: { time.value }, automaticallyDriven: false)
+      state = .init(revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
+        shellId: "sidebar-toggle-motion", sidebarCollapsed: collapsed,
+        activeTabId: 1, sidebarWidth: 290,
+        singlePaneLayout: .init(layoutRevision: 1, enabled: true, targetWebContentsId: 1),
+        tabs: [.init(tabId: 1, title: "Owned test page", url: "https://example.test", active: true)])
+      // Captures are installed after initialization; no external page or app is opened.
+      var recordGeometry: ((RadiusNativeBrowserGeometry) -> Void)?
+      var recordIntent: (([String: Any]) -> Void)?
+      controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
+        intentDelivery: .legacyJSON { recordIntent?($0) },
+        geometryHandler: { recordGeometry?($0) },
+        sidebarPreferenceStore: .init(defaults: defaults),
+        motionCoordinator: RadiusTabMotionCoordinator(rowClock: clock))
+      recordGeometry = { [weak self] in self?.geometries.append($0) }
+      recordIntent = { [weak self] in self?.intents.append($0) }
+      controller.debugSetReducedMotion(true)
+      XCTAssertTrue(controller.attach())
+      source.layoutSubtreeIfNeeded()
+      controller.debugSetReducedMotion(false)
+    }
+
+    var duration: Double { RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1000 }
+    func advance(_ elapsed: Double) { time.value += elapsed; clock.advance() }
+    func refresh() { controller.update(state: state, animated: false) }
+    func view(_ identifier: String) throws -> NSView {
+      @MainActor func descendants(_ view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants($0) }
+      }
+      return try XCTUnwrap(descendants(try XCTUnwrap(window.contentView)).first {
+        $0.accessibilityIdentifier() == identifier
+      })
+    }
+    func close() {
+      controller.detach()
+      XCTAssertEqual(clock.activeCount, 0)
+      XCTAssertFalse(window.isVisible, "Tests must not show on the user's desktop")
+      window.close()
+      defaults.removePersistentDomain(forName: suite)
+    }
+  }
+
+  func testShortcutHideAndShowSurviveUnanimatedStateRefresh() throws {
+    let f = try Fixture()
+    defer { f.close() }
+    for collapsed in [true, false] {
+      let start = f.controller.debugSidebarFrameInRoot
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      XCTAssertEqual(f.controller.debugSidebarCollapsed, collapsed)
+      XCTAssertEqual(f.geometries.last?.sidebarFrame == nil, collapsed,
+        "Committed viewport reservation changes immediately, not after motion")
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, start)
+      XCTAssertGreaterThan(f.clock.activeCount, 0, "The shared clock must own this transition")
+      f.advance(f.duration / 4)
+      let moving = f.controller.debugSidebarFrameInRoot
+      let opacity = f.controller.debugSidebarOpacity
+      XCTAssertNotEqual(moving, start)
+      XCTAssertLessThan(moving.minX, 0)
+      XCTAssertGreaterThan(moving.maxX, 0)
+      XCTAssertGreaterThan(opacity, 0)
+      XCTAssertLessThan(opacity, 1)
+      f.refresh()
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving,
+        "A metadata/acknowledgement layout must not finish an active toggle")
+      XCTAssertEqual(f.controller.debugSidebarOpacity, opacity)
+      f.advance(f.duration)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, collapsed ? -296 : 0, accuracy: 0.001)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, collapsed ? 0 : 1)
+      XCTAssertEqual(f.clock.activeCount, 0)
+    }
+    XCTAssertEqual(f.intents.filter { $0["action"] as? String == "set-sidebar-collapsed" }.count, 2)
+  }
+
+  func testFloatingRevealAndDismissAnimateGlassWithSidebarWithoutResizingPage() throws {
+    let f = try Fixture(collapsed: true)
+    defer { f.close() }
+    let geometry = f.geometries.last
+    let backdrop = try f.view("radius.native-shell.floating-sidebar-backdrop")
+    for shown in [true, false] {
+      XCTAssertTrue(shown ? f.controller.revealCollapsedSidebarOverlay() : f.controller.hideCollapsedSidebarOverlay())
+      f.advance(f.duration / 4)
+      let moving = f.controller.debugSidebarFrameInRoot
+      let opacity = f.controller.debugSidebarOpacity
+      XCTAssertGreaterThan(moving.minX, -296)
+      XCTAssertLessThan(moving.minX, 6)
+      XCTAssertEqual(backdrop.frame, moving)
+      XCTAssertEqual(backdrop.alphaValue, opacity, accuracy: 0.000001)
+      XCTAssertFalse(backdrop.isHidden)
+      f.refresh()
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+      XCTAssertEqual(backdrop.frame, moving)
+      XCTAssertEqual(backdrop.alphaValue, opacity)
+      f.advance(f.duration)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, shown ? 6 : -296, accuracy: 0.001)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, shown ? 1 : 0)
+      XCTAssertEqual(f.geometries.last, geometry, "Temporary presentation must not resize Chromium")
+      XCTAssertEqual(f.clock.activeCount, 0)
+    }
+    XCTAssertTrue(f.intents.isEmpty)
+  }
+
+  func testButtonUnpinAndPinKeepAnimatingAcrossMetadataRefresh() throws {
+    let f = try Fixture()
+    defer { f.close() }
+    let toggle = try XCTUnwrap(try f.view("radius.toolbar.toggle-sidebar") as? NSButton)
+    for collapsed in [true, false] {
+      toggle.performClick(nil)
+      XCTAssertEqual(f.controller.debugSidebarCollapsed, collapsed)
+      f.advance(f.duration / 4)
+      let moving = f.controller.debugSidebarFrameInRoot
+      XCTAssertGreaterThan(moving.minY, 0)
+      XCTAssertLessThan(moving.minY, 6)
+      f.refresh()
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+      f.advance(f.duration)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, collapsed ? 6 : 0, accuracy: 0.001)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+      XCTAssertEqual(f.clock.activeCount, 0)
+    }
+  }
+
+  func testReversalStartsAtCurrentFrameAndOnlyLatestTargetCompletes() throws {
+    let f = try Fixture()
+    defer { f.close() }
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    f.advance(f.duration / 4)
+    let moving = f.controller.debugSidebarFrameInRoot
+    let opacity = f.controller.debugSidebarOpacity
+    XCTAssertLessThan(moving.minX, 0)
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+    XCTAssertEqual(f.controller.debugSidebarOpacity, opacity)
+    f.refresh()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+    f.advance(f.duration / 4)
+    XCTAssertGreaterThan(f.controller.debugSidebarFrameInRoot.minX, moving.minX)
+    f.advance(f.duration)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, CGRect(x: 0, y: 0, width: 290, height: 720))
+    XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+    XCTAssertEqual(f.clock.activeCount, 0)
+    f.advance(1)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 0)
+  }
+
+  func testRepeatedRefreshesDoNotExtendTheSharedInteractionDuration() throws {
+    let f = try Fixture()
+    defer { f.close() }
+    for collapsed in [true, false, true, false] {
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      for _ in 0..<3 {
+        f.advance(f.duration / 4)
+        let frame = f.controller.debugSidebarFrameInRoot
+        XCTAssertGreaterThan(f.clock.activeCount, 0)
+        f.refresh()
+        XCTAssertEqual(f.controller.debugSidebarFrameInRoot, frame)
+      }
+      f.advance(f.duration / 4 + 0.000001)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, collapsed ? -296 : 0)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, collapsed ? 0 : 1)
+      XCTAssertEqual(f.clock.activeCount, 0, "Refreshes must not restart the 80 ms deadline")
+    }
+  }
+
+  func testReducedMotionAndResizeSettleImmediatelyWithoutOldCallbacks() throws {
+    let f = try Fixture()
+    defer { f.close() }
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    f.advance(f.duration / 4)
+    f.controller.debugSetReducedMotion(true)
+    f.refresh()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, -296)
+    XCTAssertEqual(f.controller.debugSidebarOpacity, 0)
+    XCTAssertEqual(f.clock.activeCount, 0)
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 0)
+    XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+    f.controller.debugSetReducedMotion(false)
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    f.advance(f.duration / 4)
+    f.window.setContentSize(.init(width: 1100, height: 800))
+    f.window.contentView?.layoutSubtreeIfNeeded()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.height, 788)
+    f.advance(f.duration)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.height, 788)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, -296)
+  }
+
+  func testDetachCancelsPendingTransition() throws {
+    let f = try Fixture()
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    f.advance(f.duration / 4)
+    f.close()
+    f.advance(1)
+    XCTAssertEqual(f.clock.activeCount, 0)
+  }
+
+  func testRealDisplayClockAnimatesToggleInAnIsolatedVisibleWindow() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let rawID = env["CODEX_VIRTUAL_DISPLAY_ID"], let displayID = UInt32(rawID) else {
+      throw XCTSkip("Requires the leased virtual-display lab; never show a test on a physical display")
+    }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    let bounds = CGRect(
+      x: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_X"] ?? "")),
+      y: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_Y"] ?? "")),
+      width: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_WIDTH"] ?? "")),
+      height: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_HEIGHT"] ?? "")))
+    guard screen.frame == bounds else { return XCTFail("Live screen does not match the independent display lease") }
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let f = try Fixture(automaticallyDriven: true)
+    defer { f.window.orderOut(nil); f.close() }
+    let frame = CGRect(x: bounds.minX + 40, y: bounds.minY + 40, width: 1000, height: 720)
+    guard bounds.contains(frame) else { return XCTFail("Owned window must fit entirely on the virtual display") }
+    f.window.setFrame(frame, display: false)
+    XCTAssertFalse(f.window.isVisible)
+    XCTAssertTrue(bounds.contains(f.window.frame))
+    f.window.orderFrontRegardless()
+    NSApplication.shared.unhideWithoutActivation()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+    XCTAssertTrue(f.window.isVisible)
+    XCTAssertEqual(f.window.screen, screen)
+    var samples: [[String: Any]] = []
+    for collapsed in [true, false, true, false] {
+      let start = f.controller.debugSidebarFrameInRoot
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      var intermediate = false
+      let began = ProcessInfo.processInfo.systemUptime
+      let deadline = Date(timeIntervalSinceNow: 0.25)
+      repeat {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+        let current = f.controller.debugSidebarFrameInRoot
+        let opacity = f.controller.debugSidebarOpacity
+        if current.minX > -296 && current.minX < 0 { intermediate = true }
+        samples.append(["collapsed": collapsed, "seconds": ProcessInfo.processInfo.systemUptime - began,
+          "x": current.minX, "y": current.minY, "opacity": opacity])
+        f.refresh()
+      } while Date() < deadline && f.clock.activeCount > 0
+      XCTAssertTrue(intermediate, "A real display callback must present an intermediate sidebar frame")
+      XCTAssertNotEqual(f.controller.debugSidebarFrameInRoot, start)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, collapsed ? -296 : 0)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, collapsed ? 0 : 1)
+      XCTAssertEqual(f.clock.activeCount, 0)
+      XCTAssertTrue(bounds.contains(f.window.frame))
+    }
+    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmost,
+      "The isolated check must not activate itself")
+    if let path = env["RADIUS_SIDEBAR_MOTION_TRACE"] {
+      let trace: [String: Any] = ["displayID": displayID, "samples": samples,
+        "frontmostUnchanged": NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+        "windowContained": bounds.contains(f.window.frame), "physicalPointerUsed": false]
+      try JSONSerialization.data(withJSONObject: trace, options: [.prettyPrinted, .sortedKeys])
+        .write(to: URL(fileURLWithPath: path))
+    }
+  }
+}

@@ -41,7 +41,6 @@ import {
 } from '@renderer/features/tabs/runtime/renderer-chat-browser-state-service'
 import {
   rendererChatTabRoutingService,
-  type OpenChatPanelForActiveTabOptions,
   type OpenChatInCurrentTabOptions,
   type OpenChatInNewTabOptions,
   type OpenOrFocusChatTabOptions,
@@ -62,6 +61,7 @@ import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut
 import { rendererOmniboxFocusedSessionService } from '@renderer/features/navigation/services/renderer-omnibox-focused-session-service'
 import { runFocusedTerminalShortcut as runFocusedLocalTerminalShortcut } from '@renderer/features/terminal/terminal-shortcut-scope'
 import { openTerminalSplitDown } from '@renderer/features/terminal/open-terminal-split-down'
+import { openPageChatSplit } from '@renderer/features/chat/open-page-chat-split'
 import { dispatchNewtabAttachProject } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type {
   BeginTearOutPreviewResponse,
@@ -174,7 +174,6 @@ export interface TabsContextProps {
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
   openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
-  openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
   focusSplitCell: (cellId: string, options?: SplitCellFocusOptions) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
   /** Persist drag-resize results onto the matching `TabSlotSplit.sizes`
@@ -424,7 +423,6 @@ type TabsFrameActionContextProps = Pick<
   | 'moveSplitTab'
   | 'separateTabFromSplit'
   | 'setSplitSizes'
-  | 'openChatPanelForActiveTab'
   | 'openChatSplit'
   | 'openChatLink'
   | 'loadAddress'
@@ -465,7 +463,6 @@ type TabsFrameContextProps = Pick<
   | 'moveSplitTab'
   | 'separateTabFromSplit'
   | 'setSplitSizes'
-  | 'openChatPanelForActiveTab'
   | 'openChatSplit'
 >
 
@@ -628,7 +625,6 @@ export function TabsContextProvider({
   const openChatInCurrentTab = rendererChatTabRoutingService.openChatInCurrentTab
   const openChatInNewTab = rendererChatTabRoutingService.openChatInNewTab
   const openOrFocusChatTab = rendererChatTabRoutingService.openOrFocusChatTab
-  const openChatPanelForActiveTab = rendererChatTabRoutingService.openChatPanelForActiveTab
   const setTabTitleOverride = rendererTabProductService.setTabTitleOverride
 
   const attachProjectToBrowserTabAndGroup =
@@ -893,12 +889,24 @@ export function TabsContextProvider({
   useBrowserShortcut('tabs.split', () => {
     window.dispatchEvent(new CustomEvent(OPEN_ACTIVE_SPLIT_MENU_EVENT))
   })
+  useBrowserShortcut('tabs.split-right', () => {
+    if (!activeTab) return
+    void runtime.splitTabWithNewTab('right', { anchorTabId: activeTab.tabId })
+      .catch(error => console.error('[browser-shortcuts] tabs.split-right failed', error))
+  })
   useBrowserShortcut('terminal.split-down', () => {
     void openTerminalSplitDown({
       activeTabId: activeTab?.tabId ?? null,
       tabs: runtime.browser.tabs,
       splitTabWithUrl: runtime.splitTabWithUrl,
     }).catch(error => console.error('[browser-shortcuts] terminal.split-down failed', error))
+  })
+  useBrowserShortcut('chat.split-with-page', () => {
+    void openPageChatSplit({
+      activeTabId: activeTab?.tabId ?? null,
+      tabs: runtime.browser.tabs,
+      splitTabWithUrl: runtime.splitTabWithUrl,
+    }).catch(error => console.error('[browser-shortcuts] chat.split-with-page failed', error))
   })
   useBrowserShortcut('address-bar.focus', () => {
     if (!activeTab) return
@@ -990,7 +998,6 @@ export function TabsContextProvider({
     openChatInCurrentTab,
     openChatInNewTab,
     openOrFocusChatTab,
-    openChatPanelForActiveTab,
     focusSplitCell: runtime.focusSplitCell,
     closeSplitCell: runtime.closeSplitCell,
     setSplitSizes: runtime.setSplitSizes,
@@ -1050,7 +1057,6 @@ export function TabsContextProvider({
     openChatInCurrentTab,
     openChatInNewTab,
     openChatLink,
-    openChatPanelForActiveTab,
     openChatSplit,
     openOrFocusChatTab,
     popoverPreviewTabId,
@@ -1159,7 +1165,6 @@ export function TabsContextProvider({
     moveSplitTab: runtime.moveSplitTab,
     separateTabFromSplit: runtime.separateTabFromSplit,
     setSplitSizes: runtime.setSplitSizes,
-    openChatPanelForActiveTab,
     openChatSplit,
     loadAddress: runtime.loadAddress,
     reload: runtime.reload,
@@ -1200,7 +1205,6 @@ export function TabsContextProvider({
       moveSplitTab: (...args) => currentActions().moveSplitTab(...args),
       separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
-      openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
       openChatSplit: (...args) => currentActions().openChatSplit(...args),
       loadAddress: (...args) => currentActions().loadAddress(...args),
       reload: (...args) => currentActions().reload(...args),
@@ -1282,7 +1286,6 @@ export function TabsContextProvider({
     moveSplitTab: tabsFrameActions.moveSplitTab,
     separateTabFromSplit: tabsFrameActions.separateTabFromSplit,
     setSplitSizes: tabsFrameActions.setSplitSizes,
-    openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
     openChatSplit: tabsFrameActions.openChatSplit,
   }), [
     activeTabId,

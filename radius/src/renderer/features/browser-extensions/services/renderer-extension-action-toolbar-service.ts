@@ -187,7 +187,7 @@ export class RendererExtensionActionToolbarService {
     anchorRect: BrowserShellExtensionActionPopupAnchorRect,
   ): Promise<boolean> {
     const target = this.target
-    const action = this.snapshot.pinnedActions.find((candidate) => (
+    const action = this.snapshot.visibleActions.find((candidate) => (
       candidate.extensionId === extensionId
     ))
     if (!target || !action?.enabled || this.snapshot.executingExtensionId) {
@@ -197,7 +197,7 @@ export class RendererExtensionActionToolbarService {
           requestedExtensionId: extensionId,
           targetTabId: target?.tabId ?? null,
           targetBrowserTabId: target?.browserTabId ?? null,
-          pinnedExtensionIds: this.snapshot.pinnedActions.map((candidate) => candidate.extensionId),
+          visibleExtensionIds: this.snapshot.visibleActions.map((candidate) => candidate.extensionId),
           actionEnabled: action?.enabled ?? null,
           executingExtensionId: this.snapshot.executingExtensionId,
         },
@@ -239,7 +239,7 @@ export class RendererExtensionActionToolbarService {
     point: { x: number; y: number },
   ): Promise<boolean> {
     const target = this.target
-    const action = this.snapshot.pinnedActions.find((candidate) => (
+    const action = this.snapshot.visibleActions.find((candidate) => (
       candidate.extensionId === extensionId
     ))
     if (!target || !action) return false
@@ -343,7 +343,7 @@ export class RendererExtensionActionToolbarService {
     if (!target) return
     const visibleActions = actions.filter((action) => action.visible)
     const pinnedActions = visibleActions.filter((action) => action.pinned)
-    const openPopupExtensionId = pinnedActions.some((action) => (
+    const openPopupExtensionId = visibleActions.some((action) => (
       action.extensionId === this.snapshot.openPopupExtensionId &&
       action.enabled && action.hasPopup
     )) ? this.snapshot.openPopupExtensionId : null

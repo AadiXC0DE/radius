@@ -62,7 +62,6 @@ public struct RadiusNativeSinglePaneLayout: Codable, Equatable, Sendable {
   public let pwaInstallActionVisible: Bool
   public let pwaInstallActionEnabled: Bool
   public let pwaInstallAppName: String?
-  public let chatActionVisible: Bool
   public let bookmarkActionVisible: Bool
   public let bookmarkActionEnabled: Bool
   public let bookmarkActionBookmarked: Bool
@@ -88,7 +87,6 @@ public struct RadiusNativeSinglePaneLayout: Codable, Equatable, Sendable {
     case pwaInstallActionVisible
     case pwaInstallActionEnabled
     case pwaInstallAppName
-    case chatActionVisible
     case bookmarkActionVisible
     case bookmarkActionEnabled
     case bookmarkActionBookmarked
@@ -115,7 +113,6 @@ public struct RadiusNativeSinglePaneLayout: Codable, Equatable, Sendable {
     pwaInstallActionVisible: Bool = false,
     pwaInstallActionEnabled: Bool = false,
     pwaInstallAppName: String? = nil,
-    chatActionVisible: Bool = false,
     bookmarkActionVisible: Bool = false,
     bookmarkActionEnabled: Bool = false,
     bookmarkActionBookmarked: Bool = false,
@@ -140,7 +137,6 @@ public struct RadiusNativeSinglePaneLayout: Codable, Equatable, Sendable {
     self.pwaInstallActionVisible = pwaInstallActionVisible
     self.pwaInstallActionEnabled = pwaInstallActionEnabled
     self.pwaInstallAppName = pwaInstallAppName
-    self.chatActionVisible = chatActionVisible
     self.bookmarkActionVisible = bookmarkActionVisible
     self.bookmarkActionEnabled = bookmarkActionEnabled
     self.bookmarkActionBookmarked = bookmarkActionBookmarked
@@ -172,7 +168,6 @@ public struct RadiusNativeSinglePaneLayout: Codable, Equatable, Sendable {
     try values.encode(pwaInstallActionVisible, forKey: .pwaInstallActionVisible)
     try values.encode(pwaInstallActionEnabled, forKey: .pwaInstallActionEnabled)
     try values.encode(pwaInstallAppName, forKey: .pwaInstallAppName)
-    try values.encode(chatActionVisible, forKey: .chatActionVisible)
     try values.encode(bookmarkActionVisible, forKey: .bookmarkActionVisible)
     try values.encode(bookmarkActionEnabled, forKey: .bookmarkActionEnabled)
     try values.encode(bookmarkActionBookmarked, forKey: .bookmarkActionBookmarked)
@@ -202,8 +197,6 @@ public struct RadiusNativeSplitPaneToolbar: Codable, Equatable, Sendable {
   public let pwaInstallActionVisible: Bool
   public let pwaInstallActionEnabled: Bool
   public let pwaInstallAppName: String?
-  public let chatActionVisible: Bool
-  public let chatActionEnabled: Bool
   public let bookmarkActionVisible: Bool
   public let bookmarkActionEnabled: Bool
   public let bookmarkActionBookmarked: Bool
@@ -221,7 +214,6 @@ public struct RadiusNativeSplitPaneToolbar: Codable, Equatable, Sendable {
   public let trailingExtensionActionCount: Int
   public let trailingTerminalActionVisible: Bool
   public let trailingDiffActionVisible: Bool
-  public let trailingChatActionOccupied: Bool
   public let trailingCloseSplitVisible: Bool
 
   public init(
@@ -240,8 +232,6 @@ public struct RadiusNativeSplitPaneToolbar: Codable, Equatable, Sendable {
     pwaInstallActionVisible: Bool = false,
     pwaInstallActionEnabled: Bool = false,
     pwaInstallAppName: String? = nil,
-    chatActionVisible: Bool = false,
-    chatActionEnabled: Bool = false,
     bookmarkActionVisible: Bool = false,
     bookmarkActionEnabled: Bool = false,
     bookmarkActionBookmarked: Bool = false,
@@ -259,7 +249,6 @@ public struct RadiusNativeSplitPaneToolbar: Codable, Equatable, Sendable {
     trailingExtensionActionCount: Int = 0,
     trailingTerminalActionVisible: Bool = false,
     trailingDiffActionVisible: Bool = false,
-    trailingChatActionOccupied: Bool = false,
     trailingCloseSplitVisible: Bool = true
   ) {
     self.presentationRevision = presentationRevision
@@ -277,8 +266,6 @@ public struct RadiusNativeSplitPaneToolbar: Codable, Equatable, Sendable {
     self.pwaInstallActionVisible = pwaInstallActionVisible
     self.pwaInstallActionEnabled = pwaInstallActionEnabled
     self.pwaInstallAppName = pwaInstallAppName
-    self.chatActionVisible = chatActionVisible
-    self.chatActionEnabled = chatActionEnabled
     self.bookmarkActionVisible = bookmarkActionVisible
     self.bookmarkActionEnabled = bookmarkActionEnabled
     self.bookmarkActionBookmarked = bookmarkActionBookmarked
@@ -296,7 +283,6 @@ public struct RadiusNativeSplitPaneToolbar: Codable, Equatable, Sendable {
     self.trailingExtensionActionCount = trailingExtensionActionCount
     self.trailingTerminalActionVisible = trailingTerminalActionVisible
     self.trailingDiffActionVisible = trailingDiffActionVisible
-    self.trailingChatActionOccupied = trailingChatActionOccupied
     self.trailingCloseSplitVisible = trailingCloseSplitVisible
   }
 }
@@ -337,8 +323,6 @@ public struct RadiusNativeBrowserGeometryLayout: Equatable, Sendable {
   public let mainRendererFrame: CGRect
   public let sidebarFrame: CGRect?
   public let browserCardFrame: CGRect?
-  public let chatPanelFrame: CGRect?
-  public let chatResizeHandleFrame: CGRect?
   public let toolbarFrame: CGRect?
   public let addressBarFrame: CGRect?
   public let omniboxSurfaceFrame: CGRect?
@@ -350,7 +334,6 @@ public struct RadiusNativeBrowserGeometryLayout: Equatable, Sendable {
   public let extensionToolbarFrame: CGRect?
   public let terminalControlFrame: CGRect?
   public let diffControlFrame: CGRect?
-  public let chatControlFrame: CGRect?
   public let bookmarksFrame: CGRect?
   public let viewportRect: CGRect?
 }
@@ -367,8 +350,6 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
   public let mainRendererFrame: RadiusNativeBrowserGeometryRect
   public let sidebarFrame: RadiusNativeBrowserGeometryRect?
   public let browserCardFrame: RadiusNativeBrowserGeometryRect?
-  public let chatPanelFrame: RadiusNativeBrowserGeometryRect?
-  public let chatResizeHandleFrame: RadiusNativeBrowserGeometryRect?
   public let toolbarFrame: RadiusNativeBrowserGeometryRect?
   public let addressBarFrame: RadiusNativeBrowserGeometryRect?
   public let omniboxActivationFrame: RadiusNativeBrowserGeometryRect?
@@ -393,8 +374,6 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     case mainRendererFrame
     case sidebarFrame
     case browserCardFrame
-    case chatPanelFrame
-    case chatResizeHandleFrame
     case toolbarFrame
     case addressBarFrame
     case omniboxActivationFrame
@@ -431,10 +410,6 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     mainRendererFrame = .init(layout.mainRendererFrame)
     sidebarFrame = layout.sidebarFrame.map(RadiusNativeBrowserGeometryRect.init)
     browserCardFrame = layout.browserCardFrame.map(RadiusNativeBrowserGeometryRect.init)
-    chatPanelFrame = layout.chatPanelFrame.map(RadiusNativeBrowserGeometryRect.init)
-    chatResizeHandleFrame = layout.chatResizeHandleFrame.map(
-      RadiusNativeBrowserGeometryRect.init
-    )
     toolbarFrame = layout.toolbarFrame.map(RadiusNativeBrowserGeometryRect.init)
     addressBarFrame = layout.addressBarFrame.map(RadiusNativeBrowserGeometryRect.init)
     omniboxActivationFrame = layout.omniboxActivationFrame.map(
@@ -467,8 +442,6 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     try values.encode(mainRendererFrame, forKey: .mainRendererFrame)
     try encodeNullable(sidebarFrame, forKey: .sidebarFrame, into: &values)
     try encodeNullable(browserCardFrame, forKey: .browserCardFrame, into: &values)
-    try encodeNullable(chatPanelFrame, forKey: .chatPanelFrame, into: &values)
-    try encodeNullable(chatResizeHandleFrame, forKey: .chatResizeHandleFrame, into: &values)
     try encodeNullable(toolbarFrame, forKey: .toolbarFrame, into: &values)
     try encodeNullable(addressBarFrame, forKey: .addressBarFrame, into: &values)
     try encodeNullable(
@@ -529,8 +502,6 @@ public enum RadiusNativeBrowserGeometryEngine {
     contentFullscreenWebContentsId: Int? = nil,
     nativeSplitControlEnabled: Bool = false,
     sidebarNavigation: Bool = false,
-    chatPanel: RadiusNativeChatPanelPresentation = .init(),
-    chatPanelWidth: CGFloat = RadiusNativeChatPanelLayoutEngine.defaultWidth,
     input: RadiusNativeSinglePaneLayout
   ) -> RadiusNativeBrowserGeometryLayout {
     let bounds = CGRect(
@@ -547,13 +518,8 @@ public enum RadiusNativeBrowserGeometryEngine {
     let sidebarFrame = occupiedSidebarWidth > 0
       ? CGRect(x: 0, y: 0, width: occupiedSidebarWidth, height: bounds.height)
       : nil
-    let chatLayout = RadiusNativeChatPanelLayoutEngine.layout(
-      windowContentBounds: bounds,
-      occupiedSidebarWidth: occupiedSidebarWidth,
-      presentation: contentFullscreen ? .init() : chatPanel,
-      preferredWidth: chatPanelWidth
-    )
-    let browserContentBounds = chatLayout.browserContentBounds
+    let browserContentBounds = CGRect(x: occupiedSidebarWidth, y: 0,
+      width: max(0, bounds.width - occupiedSidebarWidth), height: bounds.height)
     let browserCardFrame = contentFullscreen
       ? bounds
       : CGRect(
@@ -570,8 +536,6 @@ public enum RadiusNativeBrowserGeometryEngine {
         mainRendererFrame: bounds,
         sidebarFrame: nil,
         browserCardFrame: bounds,
-        chatPanelFrame: nil,
-        chatResizeHandleFrame: nil,
         toolbarFrame: nil,
         addressBarFrame: nil,
         omniboxSurfaceFrame: nil,
@@ -583,7 +547,6 @@ public enum RadiusNativeBrowserGeometryEngine {
         extensionToolbarFrame: nil,
         terminalControlFrame: nil,
         diffControlFrame: nil,
-        chatControlFrame: nil,
         bookmarksFrame: nil,
         viewportRect: bounds
       )
@@ -594,11 +557,9 @@ public enum RadiusNativeBrowserGeometryEngine {
         enabled: false,
         targetWebContentsId: nil,
         windowContentBounds: bounds,
-        mainRendererFrame: chatLayout.mainRendererFrame,
+        mainRendererFrame: browserContentBounds,
         sidebarFrame: sidebarFrame,
         browserCardFrame: browserCardFrame,
-        chatPanelFrame: chatLayout.panelFrame,
-        chatResizeHandleFrame: chatLayout.resizeHandleFrame,
         toolbarFrame: nil,
         addressBarFrame: nil,
         omniboxSurfaceFrame: nil,
@@ -610,7 +571,6 @@ public enum RadiusNativeBrowserGeometryEngine {
         extensionToolbarFrame: nil,
         terminalControlFrame: nil,
         diffControlFrame: nil,
-        chatControlFrame: nil,
         bookmarksFrame: nil,
         viewportRect: nil
       )
@@ -624,8 +584,6 @@ public enum RadiusNativeBrowserGeometryEngine {
         mainRendererFrame: bounds,
         sidebarFrame: nil,
         browserCardFrame: bounds,
-        chatPanelFrame: nil,
-        chatResizeHandleFrame: nil,
         toolbarFrame: nil,
         addressBarFrame: nil,
         omniboxSurfaceFrame: nil,
@@ -637,7 +595,6 @@ public enum RadiusNativeBrowserGeometryEngine {
         extensionToolbarFrame: nil,
         terminalControlFrame: nil,
         diffControlFrame: nil,
-        chatControlFrame: nil,
         bookmarksFrame: nil,
         viewportRect: bounds
       )
@@ -647,14 +604,13 @@ public enum RadiusNativeBrowserGeometryEngine {
       let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: clampedSidebarWidth)
       return RadiusNativeBrowserGeometryLayout(
         enabled: true, targetWebContentsId: targetWebContentsId,
-        windowContentBounds: bounds, mainRendererFrame: chatLayout.mainRendererFrame,
+        windowContentBounds: bounds, mainRendererFrame: browserContentBounds,
         sidebarFrame: sidebarFrame, browserCardFrame: browserCardFrame,
-        chatPanelFrame: chatLayout.panelFrame, chatResizeHandleFrame: chatLayout.resizeHandleFrame,
         toolbarFrame: nil, addressBarFrame: RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: clampedSidebarWidth),
         omniboxSurfaceFrame: chrome.omniboxSurfaceFrame, omniboxActivationFrame: chrome.omniboxActivationFrame,
         splitControlFrame: nil, pwaControlFrame: nil, bookmarkControlFrame: nil,
         siteControlFrame: chrome.siteControlFrame, extensionToolbarFrame: nil,
-        terminalControlFrame: nil, diffControlFrame: nil, chatControlFrame: nil,
+        terminalControlFrame: nil, diffControlFrame: nil,
         bookmarksFrame: nil, viewportRect: browserCardFrame)
     }
 
@@ -698,11 +654,9 @@ public enum RadiusNativeBrowserGeometryEngine {
       enabled: true,
       targetWebContentsId: targetWebContentsId,
       windowContentBounds: bounds,
-      mainRendererFrame: chatLayout.mainRendererFrame,
+      mainRendererFrame: browserContentBounds,
       sidebarFrame: sidebarFrame,
       browserCardFrame: browserCardFrame,
-      chatPanelFrame: chatLayout.panelFrame,
-      chatResizeHandleFrame: chatLayout.resizeHandleFrame,
       toolbarFrame: toolbarFrame,
       addressBarFrame: addressBarFrame,
       omniboxSurfaceFrame: nativeToolbarGeometry.omniboxSurfaceFrame,
@@ -716,7 +670,6 @@ public enum RadiusNativeBrowserGeometryEngine {
       extensionToolbarFrame: nativeToolbarGeometry.extensionToolbarFrame,
       terminalControlFrame: nativeToolbarGeometry.terminalControlFrame,
       diffControlFrame: nativeToolbarGeometry.diffControlFrame,
-      chatControlFrame: nativeToolbarGeometry.chatControlFrame,
       bookmarksFrame: bookmarksFrame,
       viewportRect: viewportRect
     )
@@ -863,7 +816,6 @@ public enum RadiusNativeFocusedSplitPaneToolbarResolver {
       pwaInstallActionVisible: presentation.pwaInstallActionVisible,
       pwaInstallActionEnabled: presentation.pwaInstallActionEnabled,
       pwaInstallAppName: presentation.pwaInstallAppName,
-      chatActionVisible: presentation.chatActionVisible,
       bookmarkActionVisible: presentation.bookmarkActionVisible,
       bookmarkActionEnabled: presentation.bookmarkActionEnabled,
       bookmarkActionBookmarked: presentation.bookmarkActionBookmarked,
@@ -894,7 +846,6 @@ public enum RadiusNativeFocusedSplitPaneToolbarResolver {
           extensionActionCount: presentation.trailingExtensionActionCount,
           terminalActionVisible: presentation.trailingTerminalActionVisible,
           diffActionVisible: presentation.trailingDiffActionVisible,
-          chatActionOccupied: presentation.trailingChatActionOccupied,
           closeSplitVisible: presentation.trailingCloseSplitVisible
         )
       ),

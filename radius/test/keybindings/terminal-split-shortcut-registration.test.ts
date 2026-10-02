@@ -12,18 +12,24 @@ const executable = ts.transpileModule(readFileSync(
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-test('main command-j registration targets terminal split and respects focus, remapping and disable', () => {
+for (const [shortcutId, defaultKey, remappedKey] of [
+  ['terminal.split-down', 'Command+J', 'Command+Alt+J'],
+  ['tabs.split-right', 'Command+D', 'Command+Alt+D'],
+] as const) {
+test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, remapping and disable`, () => {
   const registered = new Map<string, () => void>()
   const sent: Array<{ channel: string; payload: { id: string } }> = []
   let focused = true
   let surfaceAllowed = true
-  let accelerator: string | null = 'Command+J'
+  let accelerator: string | null = defaultKey
+  let alternateOverrides: string[] | undefined
   const owner = { id: 7, isDestroyed: () => false,
     webContents: { id: 70, send: (channel: string, payload: { id: string }) => sent.push({ channel, payload }) } }
-  const entries = () => (['terminal.split-down', 'terminal.toggle'] as const).map(id => ({
+  const entries = () => ([shortcutId, 'bookmark.toggle'] as const).map(id => ({
     ...contracts.getShortcut(id)!,
-    accelerator: id === 'terminal.split-down' ? accelerator : 'Control+`',
+    accelerator: id === shortcutId ? accelerator : contracts.getDefaultShortcutAccelerator(id, 'darwin'),
     defaultAccelerator: contracts.getDefaultShortcutAccelerator(id, 'darwin'),
+    normalizedAlternateAccelerators: id === shortcutId ? alternateOverrides : undefined,
     conflictPolicy: 'radius-first',
   }))
   const modules: Record<string, unknown> = {
@@ -61,29 +67,41 @@ test('main command-j registration targets terminal split and respects focus, rem
   vm.runInNewContext(executable, { exports, process: { platform: 'darwin', env: {} }, console,
     require: (name: string) => { assert.ok(name in modules, name); return modules[name] } })
   exports.registerBrowserShortcuts({ mainHandlers: {} })
-  assert.deepEqual([...registered.keys()].sort(), ['Command+J', 'Control+`'])
-  registered.get('Command+J')!()
+  const hasTerminalAlternate = shortcutId === 'terminal.split-down'
+  assert.deepEqual([...registered.keys()].sort(), hasTerminalAlternate ? [defaultKey, 'Control+`'] : [defaultKey])
+  registered.get(defaultKey)!()
   assert.equal(sent.at(-1)?.channel, contracts.BROWSER_SHORTCUT_TRIGGER_CHANNEL)
-  assert.equal(sent.at(-1)?.payload.id, 'terminal.split-down')
-  registered.get('Control+`')!()
-  assert.equal(sent.at(-1)?.payload.id, 'terminal.toggle')
+  assert.equal(sent.at(-1)?.payload.id, shortcutId)
+  if (hasTerminalAlternate) {
+    registered.get('Control+`')!()
+    assert.equal(sent.at(-1)?.payload.id, 'terminal.split-down')
+  }
+  const dispatched = sent.length
   surfaceAllowed = false
-  registered.get('Command+J')!()
-  assert.equal(sent.length, 2, 'Native surface policy still gates dispatch')
+  registered.get(defaultKey)!()
+  assert.equal(sent.length, dispatched, 'Native surface policy still gates dispatch')
   surfaceAllowed = true
 
-  accelerator = 'Command+Alt+J'
+  accelerator = remappedKey
   exports.refreshBrowserShortcuts()
-  assert.equal(registered.has('Command+J'), false, 'The old toggle alias must not reclaim Cmd+J')
-  registered.get('Command+Alt+J')!()
-  assert.equal(sent.at(-1)?.payload.id, 'terminal.split-down')
+  assert.equal(registered.has(defaultKey), false, 'No other command should reclaim the remapped split shortcut')
+  assert.equal(registered.has('Control+`'), false, 'Remapping replaces the default alternates too')
+  registered.get(remappedKey)!()
+  assert.equal(sent.at(-1)?.payload.id, shortcutId)
+  alternateOverrides = ['control+alt+t']
+  exports.refreshBrowserShortcuts()
+  assert.equal(registered.has('Control+Alt+T'), true, 'TOML alternates are registered, not just catalog defaults')
+  registered.get('Control+Alt+T')!()
+  assert.equal(sent.at(-1)?.payload.id, shortcutId)
   accelerator = null
   exports.refreshBrowserShortcuts()
-  assert.deepEqual([...registered.keys()], ['Control+`'])
-  accelerator = 'Command+J'; focused = false
+  assert.deepEqual([...registered.keys()], [])
+  alternateOverrides = undefined
+  accelerator = defaultKey; focused = false
   exports.refreshBrowserShortcuts()
   assert.equal(registered.size, 0)
   focused = true
   exports.refreshBrowserShortcuts()
-  assert.equal(registered.has('Command+J'), true)
+  assert.equal(registered.has(defaultKey), true)
 })
+}

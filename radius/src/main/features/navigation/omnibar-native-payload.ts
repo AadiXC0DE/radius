@@ -2,7 +2,18 @@ import type {
   OmnibarOverlayInputEvent,
   OmnibarOverlaySelectedSuggestion,
   OmnibarOverlayShowResponse,
+  OmnibarSubactionRequest,
 } from '@shared/omnibar-overlay/contracts'
+
+export function parseOmnibarSubactionRequest(value: unknown): OmnibarSubactionRequest | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const data = value as Partial<OmnibarSubactionRequest>
+  if (!Array.isArray(data.path) || data.path.length > 8 ||
+      !data.path.every(id => typeof id === 'string' && id.length > 0 && id.length <= 4096) ||
+      typeof data.revision !== 'number' || !Number.isSafeInteger(data.revision) || data.revision < 0 ||
+      typeof data.query !== 'string' || data.query.length > 4096) return undefined
+  return { path: data.path, revision: data.revision, query: data.query }
+}
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
@@ -80,8 +91,13 @@ export function parseNativeOmnibarInputEvent(
       value?: unknown
       type?: unknown
       keywordHintActivated?: unknown
+      scopeActive?: unknown
+      scope?: unknown
+      scopeChanged?: unknown
+      keywordModeEntryMethod?: unknown
       preventInlineAutocomplete?: unknown
       selectedSuggestion?: unknown
+      subaction?: unknown
     }
     const rawType = parsed.type
     const type =
@@ -89,13 +105,25 @@ export function parseNativeOmnibarInputEvent(
         ? rawType
         : 'input'
     const selectedSuggestion = parseSelectedSuggestion(parsed.selectedSuggestion)
+    const rawScope = parsed.scope && typeof parsed.scope === 'object'
+      ? parsed.scope as Record<string, unknown> : null
+    const scope = rawScope && typeof rawScope.keyword === 'string' && typeof rawScope.label === 'string'
+      ? { keyword: rawScope.keyword, label: rawScope.label,
+          ...(typeof rawScope.placeholder === 'string' ? { placeholder: rawScope.placeholder } : {}) }
+      : null
+    const entryMethod = parsed.keywordModeEntryMethod
     return {
       promptId: typeof parsed.promptId === 'string' ? parsed.promptId : fallbackPromptId,
       value: typeof parsed.value === 'string' ? parsed.value : '',
       type,
       keywordHintActivated: parsed.keywordHintActivated === true,
+      ...(typeof parsed.scopeActive === 'boolean' ? { scopeActive: parsed.scopeActive, scope } : {}),
+      ...(typeof parsed.scopeChanged === 'boolean' ? { scopeChanged: parsed.scopeChanged } : {}),
+      ...(['tab', 'space-at-end', 'space-in-middle', 'question-mark', 'selected-suggestion'].includes(String(entryMethod))
+        ? { keywordModeEntryMethod: entryMethod as OmnibarOverlayInputEvent['keywordModeEntryMethod'] } : {}),
       preventInlineAutocomplete: parsed.preventInlineAutocomplete === true,
       ...(selectedSuggestion ? { selectedSuggestion } : {}),
+      ...(parseOmnibarSubactionRequest(parsed.subaction) ? { subaction: parseOmnibarSubactionRequest(parsed.subaction) } : {}),
     }
   } catch {
     return { promptId: fallbackPromptId, value: '', type: 'input' }

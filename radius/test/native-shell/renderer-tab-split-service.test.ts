@@ -15,6 +15,8 @@ import type {
 } from '../../src/renderer/features/tabs/workspace/tab-workspace-model.ts'
 import { openTerminalSplitDown } from '../../src/renderer/features/terminal/open-terminal-split-down.ts'
 import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
+import { splitInputFocusRequest } from '../../src/renderer/features/tabs/lib/terminal-activation-focus.ts'
+import { browserShellTabExtrasFromMetadata } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
 
 function handle(id: number): WebContentsHandle {
   return { id, isDestroyed: false } as unknown as WebContentsHandle
@@ -145,6 +147,104 @@ function binding(
     ...overrides,
   }
 }
+
+for (const kind of ['existing', 'new', 'url'] as const) {
+  test(`${kind} split uses the live native revision and focus when the renderer projection lags`, async () => {
+    const service = new RendererTabSplitService()
+    const before = workspaceSnapshot()
+    const live = nativeSnapshot(before, {
+      revision: 42, activeTabId: 2,
+      layout: { ...before.splits, activeSlotId: 'slot-2', focusedCellId: 'cell-2' },
+    })
+    const after = splitLayoutSnapshot({ nativeRevision: 43 })
+    const calls: number[] = []
+    const commits: RendererTabSplitCommit[] = []
+    const check = (anchor: number, expected: number | undefined) => {
+      assert.equal(expected, 42, 'metadata/observer lag must not reject a fresh split request')
+      assert.equal(anchor, 2, 'resolve the focused anchor from the same live snapshot')
+      calls.push(anchor)
+    }
+    service.bind({}, binding(before, {
+      readNativeSnapshot: () => live,
+      tabManager: { list: () => [handle(1), handle(2), handle(12)] },
+      workspaceModel: {
+        ...binding(before).workspaceModel,
+        splitTabs: (anchor, _targets, options) => {
+          check(anchor, options?.expectedRevision)
+          return splitOutcome(after)
+        },
+        splitWithNewTab: (anchor, _url, options) => {
+          check(anchor, options?.expectedRevision)
+          return splitCreateOutcome(after, 12)
+        },
+      },
+      onCommitted: (commit) => commits.push(commit),
+    }))
+    if (kind === 'existing') await service.splitTabWithTab(1, 'right')
+    else if (kind === 'new') assert.equal(await service.splitTabWithNewTab('right'), 12)
+    else assert.equal(await service.splitTabWithUrl('radius://chat/', 'right'), 12)
+    assert.deepEqual(calls, [2])
+    assert.equal(commits.length, 1)
+    assert.equal(commits[0]?.snapshot, after)
+    assert.equal(before.nativeRevision, 17, 'never overwrite the renderer with a fabricated revision')
+  })
+}
+
+test('split requests keep explicit revision guards strict against live native state', async () => {
+  const before = workspaceSnapshot()
+  for (const options of [{ expectedRevision: 17 }, { expectedLayoutRevision: 4 }]) {
+    const service = new RendererTabSplitService()
+    service.bind({}, binding(before, {
+      readNativeSnapshot: () => nativeSnapshot(before, { revision: 42, layoutRevision: 8 }),
+      workspaceModel: {
+        ...binding(before).workspaceModel,
+        splitTabs: () => assert.fail('stale explicit request must not split'),
+        splitWithNewTab: () => assert.fail('stale explicit request must not create'),
+      },
+    }))
+    await service.splitTabWithTab(2, 'right', options)
+    assert.equal(await service.splitTabWithNewTab('right', options), null)
+  }
+})
+
+test('split creation never retargets an explicitly closed anchor still present in the renderer', async () => {
+  const before = workspaceSnapshot()
+  const service = new RendererTabSplitService()
+  service.bind({}, binding(before, {
+    readNativeSnapshot: () => nativeSnapshot(before, {
+      revision: 42, ids: [2], activeTabId: 2,
+      layout: { slots: [before.splits.slots[1]!], activeSlotId: 'slot-2', focusedCellId: 'cell-2' },
+    }),
+    workspaceModel: {
+      ...binding(before).workspaceModel,
+      splitTabs: () => assert.fail('closed native anchor'),
+      splitWithNewTab: () => assert.fail('closed native anchor'),
+      createActiveTab: async () => assert.fail('must not fall through to unrelated tab creation'),
+    },
+  }))
+  await service.splitTabWithTab(2, 'right', { anchorTabId: 1 })
+  assert.equal(await service.splitTabWithNewTab('right', { anchorTabId: 1 }), null)
+  assert.equal(await service.splitTabWithUrl('radius://chat/', 'right', { anchorTabId: 1 }), null)
+})
+
+test('split creation refuses invalid or incomplete native snapshots without falling back to cached state', async () => {
+  const before = workspaceSnapshot()
+  for (const overrides of [{ membershipComplete: false }, { validation: { valid: false, issues: [] } }]) {
+    const service = new RendererTabSplitService()
+    service.bind({}, binding(before, {
+      readNativeSnapshot: () => nativeSnapshot(before, overrides),
+      workspaceModel: {
+        ...binding(before).workspaceModel,
+        splitTabs: () => assert.fail('invalid native snapshot'),
+        splitWithNewTab: () => assert.fail('invalid native snapshot'),
+        createActiveTab: async () => assert.fail('invalid native snapshot'),
+      },
+    }))
+    await service.splitTabWithTab(2, 'right')
+    assert.equal(await service.splitTabWithNewTab('right'), null)
+    assert.equal(await service.splitTabWithUrl('radius://chat/', 'right'), null)
+  }
+})
 
 test('split existing tab resolves the target cell and fences one workspace transaction', async () => {
   const service = new RendererTabSplitService()
@@ -385,6 +485,84 @@ test('new-tab split falls back to one revision-fenced active create when no anch
   ])
   assert.equal(commits[0]?.kind, 'split-tab-with-new-tab')
   assert.equal(commits[0]?.tabId, 9)
+  assert.equal(commits[0]?.targetUrl, 'radius://newtab/')
+})
+
+test('new chat splits preserve a cold destination and hand focus to the committed pane on both axes', async () => {
+  for (const direction of ['left', 'right', 'down'] as const) {
+    for (const entry of ['new-tab', 'url'] as const) {
+      const service = new RendererTabSplitService()
+      const before = workspaceSnapshot()
+      const after = splitLayoutSnapshot({ nativeRevision: 18, nativeLayoutRevision: 5 })
+      const handles = [handle(1), { ...handle(2), url: 'about:blank' }]
+      const requests: unknown[] = []
+      const mutations: unknown[] = []
+      service.bind({}, binding(before, {
+        tabManager: { list: () => handles },
+        resolveBlankTabUrl: () => 'radius://chat/',
+        workspaceModel: {
+          ...binding(before).workspaceModel,
+          splitWithNewTab: (anchor, url, options) => {
+            mutations.push({ anchor, url, options })
+            return splitCreateOutcome(after, 2)
+          },
+        },
+        onCommitted: commit => {
+          requests.push(splitInputFocusRequest(commit, handles[1], after.activeTabId))
+        },
+      }))
+      assert.equal(await (entry === 'new-tab'
+        ? service.splitTabWithNewTab(direction)
+        : service.splitTabWithUrl('radius://chat/', direction)), 2)
+      assert.equal(mutations.length, 1)
+      assert.deepEqual(requests, [{ reason: 'active-tab-create', targetTabId: 2,
+        targetCellId: 'cell-2', targetUrl: 'radius://chat/' }])
+    }
+  }
+})
+
+test('URL-backed split seeds project metadata in the native transaction and publishes before focus', async () => {
+  const service = new RendererTabSplitService()
+  const before = workspaceSnapshot()
+  const after = splitLayoutSnapshot({ nativeRevision: 18, nativeLayoutRevision: 5 })
+  const order: string[] = []
+  const tabExtras = { projectPath: '/repos/feature', projectLabel: 'Feature', profileId: 'profile',
+    persistenceRootPath: '/repos/feature', workspaceKind: 'worktree' as const,
+    workspaceId: 'worktree', sourceProjectPath: '/repos/main' }
+  service.bind({}, binding(before, {
+    tabManager: { list: () => [handle(1), handle(2), handle(12)] },
+    workspaceModel: {
+      ...binding(before).workspaceModel,
+      splitWithNewTab: (anchor, url, options) => {
+        assert.equal(anchor, 1)
+        assert.equal(url, 'radius://chat/')
+        assert.deepEqual(browserShellTabExtrasFromMetadata(options?.metadata), tabExtras)
+        order.push('native')
+        return splitCreateOutcome(after, 12)
+      },
+    },
+    onCommitted: () => order.push('focus'),
+  }))
+  assert.equal(await service.splitTabWithUrl('radius://chat/', 'right', {
+    anchorTabId: 1, tabExtras, onTabCreated: tabId => { assert.equal(tabId, 12); order.push('project') },
+  }), 12)
+  assert.deepEqual(order, ['native', 'project', 'focus'])
+})
+
+test('rejected project split creation never publishes a project binding or focus', async () => {
+  for (const closed of [false, true]) {
+    const service = new RendererTabSplitService()
+    const before = workspaceSnapshot()
+    service.bind({}, binding(before, {
+      tabManager: { list: () => closed ? [] : [handle(1)] },
+      workspaceModel: { ...binding(before).workspaceModel, splitWithNewTab: () => null },
+      onCommitted: () => assert.fail('must not focus'),
+    }))
+    assert.equal(await service.splitTabWithUrl('radius://chat/', 'right', {
+      anchorTabId: 1, tabExtras: { projectPath: '/repos/feature' },
+      onTabCreated: () => assert.fail('must not bind a project'),
+    }), null)
+  }
 })
 
 test('URL-backed split creation owns terminal identity and transfers ownership after commit', async () => {

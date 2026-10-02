@@ -270,7 +270,7 @@ export function useSidebarRowActions({
         await focusTargetTab()
         await splitTabWithNewTab(direction)
       }
-      const runHoverCardAction = (buttonId: 'comment' | 'split') => {
+      const runHoverCardAction = (buttonId: 'split') => {
         if (!tab) return
         tabHoverCardActions.getActionPayload(tab).onActionButton?.({
           action: 'click',
@@ -299,9 +299,7 @@ export function useSidebarRowActions({
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {
         void duplicateTab(tabId)
-      } else if (result.action === 'chat-with-tab') {
-        runHoverCardAction('comment')
-      } else if (result.action === 'open-as-split') {
+            } else if (result.action === 'open-as-split') {
         runHoverCardAction('split')
       } else if (result.action === 'rename-tab') {
         renameTab(tabId)

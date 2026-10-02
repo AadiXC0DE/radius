@@ -34,7 +34,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
       shellId: "sidebar-browser-test", dark: dark, activeTabId: 11, sidebarWidth: sidebarWidth,
       singlePaneLayout: .init(enabled: true, targetWebContentsId: 11, bookmarksVisible: true,
         extensionToolbarVisible: true, extensionActions: [.init(extensionId: "owned-extension", title: "Test Extension")],
-        chatActionVisible: true, bookmarkActionVisible: true, siteMenuVisible: true),
+         bookmarkActionVisible: true, siteMenuVisible: true),
       addressBarPresentation: .init(tabId: 11, url: "https://example.test/"),
       nativeSplitControlEnabled: true,
       tabs: [.init(tabId: 11, title: "Example", url: "https://example.test/", active: true),
@@ -43,7 +43,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     var geometry: RadiusNativeBrowserGeometry?
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
       intentHandler: { onIntent($0) }, geometryHandler: { geometry = $0 },
-      sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults))
+      sidebarPreferenceStore: .init(defaults: defaults))
     XCTAssertTrue(controller.attach()); defer { controller.detach() }
     canvas.layoutSubtreeIfNeeded()
     try body(controller, canvas, window, { geometry })
@@ -406,6 +406,51 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     }
   }
 
+  func testCopyLinkClickConfirmsInBothSidebarModesWithoutChangingFocusOrGeometry() throws {
+    for dark in [false, true] {
+      try withController(dark: dark) { controller, canvas, window, readGeometry in
+        controller.debugSetReducedMotion(true)
+        let copy = try XCTUnwrap(descendants(canvas).first {
+          $0.accessibilityIdentifier() == "radius.sidebar.copy-link"
+        } as? RadiusNativeCopyLinkButton)
+        var copiedURLs: [String] = []
+        copy.writeLink = { copiedURLs.append($0); return true }
+        let input = NSTextField(frame: CGRect(x: 450, y: 150, width: 200, height: 24))
+        canvas.addSubview(input)
+        XCTAssertTrue(window.makeFirstResponder(input))
+        let firstResponder = window.firstResponder
+        for inset in [false, true] {
+          if inset {
+            XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+            XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+          }
+          let frame = copy.frame
+          let viewport = readGeometry()?.viewportRect
+          copy.performClick(nil)
+          XCTAssertTrue(copy.showsCopyConfirmation)
+          XCTAssertEqual(copiedURLs.last, "https://example.test/")
+          XCTAssertEqual(copy.frame, frame)
+          XCTAssertEqual(readGeometry()?.viewportRect, viewport)
+          XCTAssertTrue(window.firstResponder === firstResponder)
+          controller.update(state: controller.state, animated: false)
+          XCTAssertTrue(copy.showsCopyConfirmation, "Native relayout must not erase feedback")
+          try image(canvas, name: "copy-confirmation-\(dark ? "dark" : "light")-\(inset ? "inset" : "regular")")
+          copy.resetCopyFeedback()
+        }
+        XCTAssertEqual(copiedURLs.count, 2)
+        copy.performClick(nil)
+        controller.update(state: .init(revision: 2, shellId: "sidebar-browser-test", dark: dark,
+          activeTabId: 12, tabs: controller.state.tabs), animated: false)
+        XCTAssertFalse(copy.showsCopyConfirmation)
+        copy.performClick(nil)
+        XCTAssertEqual(copiedURLs.last, "https://docs.example.test/")
+        XCTAssertTrue(copy.showsCopyConfirmation)
+        controller.detach()
+        XCTAssertFalse(copy.showsCopyConfirmation)
+      }
+    }
+  }
+
   func testPageActionsAreBoundedEnabledAndResolveOnlyOnce() throws {
     for dark in [false, true] {
       let session = RadiusNativeSidebarPageActions()
@@ -415,7 +460,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
           .init(extensionId: "first", title: "Test Extension", enabled: true),
           .init(extensionId: "disabled", title: String(repeating: "Long extension name ", count: 30), enabled: false)
         ], terminalActionVisible: true, diffActionVisible: true, pwaInstallActionVisible: true,
-        chatActionVisible: true, bookmarkActionVisible: true, siteMenuVisible: true)
+         bookmarkActionVisible: true, siteMenuVisible: true)
       let content = session.makeContent(presentation: presentation, dark: dark, onAction: { chosen.append($0) })
       let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 650), styleMask: [.borderless], backing: .buffered, defer: true)
       window.isReleasedWhenClosed = false
@@ -441,7 +486,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     XCTAssertEqual(chrome.closeSplitControlFrame?.maxX, 610)
     XCTAssertEqual(chrome.omniboxSurfaceFrame?.minX, 364)
     XCTAssertNotNil(chrome.siteControlFrame); XCTAssertNotNil(chrome.splitControlFrame)
-    XCTAssertNil(chrome.extensionToolbarFrame); XCTAssertNil(chrome.chatControlFrame)
+    XCTAssertNil(chrome.extensionToolbarFrame);
     XCTAssertTrue(try XCTUnwrap(chrome.omniboxSurfaceFrame).contains(try XCTUnwrap(chrome.siteControlFrame)))
   }
 

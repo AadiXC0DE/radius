@@ -10,14 +10,17 @@ public struct RadiusNativeHoverItem: Equatable, Sendable {
   public let subtitleIcon: String?
   public let additions: Int
   public let deletions: Int
+  public let previewDataUri: String?
 
   public init(title: String, subtitle: String, symbolName: String? = nil,
-              subtitleIcon: String? = nil, additions: Int = 0, deletions: Int = 0) {
+              subtitleIcon: String? = nil, additions: Int = 0, deletions: Int = 0,
+              previewDataUri: String? = nil) {
     self.title = String(title.prefix(1_000))
     self.subtitle = String(subtitle.prefix(1_000))
     self.symbolName = symbolName.map { String($0.prefix(160)) }
     self.subtitleIcon = subtitleIcon.map { String($0.prefix(160)) }
     self.additions = max(0, additions); self.deletions = max(0, deletions)
+    self.previewDataUri = RadiusNativeTabHoverPreview.validatedDataURI(previewDataUri)
   }
 }
 
@@ -32,14 +35,13 @@ public struct RadiusNativeHoverDetails: Equatable, Sendable {
   public let items: [Int32: RadiusNativeHoverItem]
   public let bookmarkFilled: Bool
   public let showBookmarkAction: Bool
-  public let showChatAction: Bool
 
   /// Every preview ID must have a feature-specific row. This prevents silently
   /// replacing chat branch, file-path or diff-count presentation with generic URLs.
   public init(items: [Int32: RadiusNativeHoverItem], bookmarkFilled: Bool,
-              showBookmarkAction: Bool, showChatAction: Bool) {
+              showBookmarkAction: Bool) {
     self.items = items; self.bookmarkFilled = bookmarkFilled
-    self.showBookmarkAction = showBookmarkAction; self.showChatAction = showChatAction
+    self.showBookmarkAction = showBookmarkAction
   }
 }
 
@@ -118,10 +120,52 @@ struct RadiusNativeHoverSource: Equatable {
           ? .init(additions: item.additions, deletions: item.deletions) : nil)
     }
     let first = details.items[context.tabID]!
-    return .init(anchorRect: .init(x: anchor.minX, y: anchor.minY, width: anchor.width, height: anchor.height),
+    let panes = previewPanes(details: details)
+    let pinned = source.flags.contains(.pinned)
+    // Match the sidebar tile presenter: the right-hand card starts at the
+    // tile's bottom edge. Keep `anchor` unchanged for hover identity checks.
+    let presentationAnchor = anchor.offsetBy(dx: 0, dy: pinned ? anchor.height : 0)
+    return .init(anchorRect: .init(x: presentationAnchor.minX, y: presentationAnchor.minY,
+      width: presentationAnchor.width, height: presentationAnchor.height),
       coordinateSpace: "view", title: first.title, url: source.url, host: first.subtitle,
-      faviconDataUri: nil, items: items, pinned: source.flags.contains(.pinned),
-      showChatAction: details.showChatAction, showBookmarkAction: details.showBookmarkAction,
-      bookmarkFilled: details.bookmarkFilled, placement: "right")
+      faviconDataUri: nil, items: items, pinned: pinned,
+      showBookmarkAction: details.showBookmarkAction,
+      bookmarkFilled: details.bookmarkFilled, placement: "right",
+      previewDataUri: panes == nil ? first.previewDataUri : nil, previewPanes: panes)
+  }
+
+  private func previewPanes(details: RadiusNativeHoverDetails) -> [RadiusNativeTabHoverPreviewPane]? {
+    guard context.previewTabIDs.count > 1 else { return nil }
+    let layout = context.observation.layout
+    func visit(_ index: Int, _ rect: CGRect, _ panes: inout [RadiusNativeTabHoverPreviewPane]) {
+      let node = layout.nodes[index]
+      if let id = node.webContentsID, let item = details.items[id] {
+        panes.append(.init(tabId: Int(id), title: item.title,
+          rect: .init(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+          previewDataUri: item.previewDataUri))
+        return
+      }
+      let weights = node.children.map { $0.size ?? 1 }
+      let maximum = weights.max() ?? 1
+      let normalized = weights.map { $0 / maximum }
+      let total = normalized.reduce(0, +)
+      var offset = 0.0
+      for (child, weight) in zip(node.children, normalized) {
+        let fraction = weight / total
+        let childRect = node.kind == .horizontal
+          ? CGRect(x: rect.minX + offset * rect.width, y: rect.minY,
+              width: fraction * rect.width, height: rect.height)
+          : CGRect(x: rect.minX, y: rect.minY + offset * rect.height,
+              width: rect.width, height: fraction * rect.height)
+        visit(child.nodeIndex, childRect, &panes)
+        offset += fraction
+      }
+    }
+    for slot in layout.slots {
+      var panes: [RadiusNativeTabHoverPreviewPane] = []
+      visit(slot.rootNodeIndex, CGRect(x: 0, y: 0, width: 1, height: 1), &panes)
+      if panes.contains(where: { $0.tabId == Int(context.tabID) }) { return panes }
+    }
+    return nil
   }
 }

@@ -168,6 +168,64 @@ function terminalSplitFixture() {
   return { registry, service, calls, failures, setSnapshot: (value: typeof current) => { current = value } }
 }
 
+test('page-chat shortcut uses the current native pane, never side-chat or the old input', async () => {
+  const registry = new RendererBrowserShortcutRegistry()
+  const sources: number[] = []
+  const failures: string[] = []
+  let current = snapshot({ activeTabId: 7, tabs: [{ tabId: 7, url: 'https://example.test' }] })
+  const service = new RendererNativeProductShortcutService(registry,
+    { focusActiveTabSurfaceFromShortcut: () => { throw new Error('Do not refocus the source') } },
+    { createWorktreeFromProjectSection: async () => { throw new Error('Do not create a project') } },
+    { dispatchAttachProject: () => {}, getProjectsById: () => ({}), reportFailure: id => { failures.push(id) } },
+    async target => { sources.push(target.activeTabId!); return 21 })
+  service.update({ getSnapshot: () => current })
+  const run = registry.get('chat.split-with-page')!
+  assert.equal(typeof run, 'function')
+  run()
+  current = snapshot({ activeTabId: 9, tabs: [{ tabId: 9, url: 'radius://chat/?id=old' }] })
+  run()
+  await Promise.resolve()
+  assert.deepEqual(sources, [7, 9])
+  assert.deepEqual(failures, [])
+  service.stop()
+  assert.equal(registry.get('chat.split-with-page'), undefined)
+  run()
+  assert.deepEqual(sources, [7, 9])
+})
+
+test('page-chat shortcut is dispatched once when main and website both report Command+Shift+E', async () => {
+  const registry = new RendererBrowserShortcutRegistry()
+  let calls = 0
+  const service = new RendererNativeProductShortcutService(registry,
+    { focusActiveTabSurfaceFromShortcut: () => false },
+    { createWorktreeFromProjectSection: async () => { throw new Error('unexpected worktree') } },
+    { dispatchAttachProject: () => {}, getProjectsById: () => ({}), reportFailure: (_id, error) => { throw error } },
+    async () => { calls += 1; return 21 })
+  service.update({ getSnapshot: () => snapshot() })
+  let main: (event: BrowserShortcutTriggerEvent) => void = () => {}
+  let page: (event: WebsiteKeybindingEventDetail) => void = () => {}
+  const scheduled: Array<() => void> = []
+  let legacyCalls = 0
+  const release = registry.register('chat.split-with-page', {}, () => { legacyCalls += 1 }, 'feature')
+  const entry = { ...getShortcut('chat.split-with-page')!, normalizedAccelerator: 'Command+Shift+E',
+    conflictPolicy: 'radius-first', normalizedAlternateAccelerators: [] } as BrowserShortcutSnapshotEntry
+  const transport = new RendererBrowserShortcutTransport(registry, {
+    addWebsiteKeybindingListener: listener => { page = listener; return () => {} },
+    onBrowserShortcut: listener => { main = listener; return () => {} },
+    dispatchUnhandled: () => { throw new Error('unhandled') }, now: () => 100,
+    schedule: callback => { scheduled.push(callback) }, confirmWebsiteConflict: () => false,
+    setKeybindingConflictPolicy: async () => {}, runBrowserShortcut: async () => { throw new Error('loop') },
+  }, { ensureSubscription: () => {}, findWebsiteEntry: accelerator => accelerator === 'Command+Shift+E' ? entry : null })
+  transport.start()
+  page({ accelerator: 'Command+Shift+E', defaultPrevented: true })
+  main({ id: 'chat.split-with-page' })
+  scheduled.splice(0).forEach(callback => callback())
+  await Promise.resolve()
+  assert.equal(calls, 1)
+  assert.equal(legacyCalls, 0)
+  transport.dispose(); release(); service.stop()
+})
+
 test('command-j creates a fresh downward terminal split from browser, chat and terminal panes', async () => {
   const fixture = terminalSplitFixture()
   const scopes = new Set<string>()
@@ -222,7 +280,8 @@ test('terminal split shortcut refuses missing anchors and reports native rejecti
   assert.equal(fixture.failures.length, 2)
 })
 
-test('terminal split gets one dispatch when the main shortcut and a page keybinding both arrive', async () => {
+for (const accelerator of ['Command+J', 'control+`']) {
+test(`terminal split via ${accelerator} gets one dispatch when main and page both arrive`, async () => {
   const fixture = terminalSplitFixture()
   let main: (event: BrowserShortcutTriggerEvent) => void = () => {}
   let page: (event: WebsiteKeybindingEventDetail) => void = () => {}
@@ -232,7 +291,7 @@ test('terminal split gets one dispatch when the main shortcut and a page keybind
   const releaseLegacy = fixture.registry.register('terminal.split-down', {}, () => { legacyCalls += 1 }, 'feature')
   const definition = getShortcut('terminal.split-down')!
   const entry = { ...definition, accelerator: 'Command+J', normalizedAccelerator: 'Command+J',
-    conflictPolicy: 'radius-first', normalizedAlternateAccelerators: [] } as BrowserShortcutSnapshotEntry
+    conflictPolicy: 'radius-first', normalizedAlternateAccelerators: ['control+`'] } as BrowserShortcutSnapshotEntry
   const transport = new RendererBrowserShortcutTransport(fixture.registry, {
     addWebsiteKeybindingListener: listener => { page = listener; return () => { page = () => {} } },
     onBrowserShortcut: listener => { main = listener; return () => { main = () => {} } },
@@ -242,18 +301,19 @@ test('terminal split gets one dispatch when the main shortcut and a page keybind
     confirmWebsiteConflict: () => false,
     setKeybindingConflictPolicy: async () => {},
     runBrowserShortcut: async () => { throw new Error('No loop back into main') },
-  }, { ensureSubscription: () => {}, findWebsiteEntry: accelerator => accelerator === 'Command+J' ? entry : null })
+  }, { ensureSubscription: () => {}, findWebsiteEntry: key => key === accelerator ? entry : null })
   transport.start()
-  page({ accelerator: 'Command+J', defaultPrevented: true })
+  page({ accelerator, defaultPrevented: true })
   main({ id: 'terminal.split-down' })
   scheduled.splice(0).forEach(callback => callback())
   await Promise.resolve()
   assert.equal(fixture.calls.length, 1)
   assert.equal(legacyCalls, 0, 'Native handler takes precedence over compatibility registration')
   now += 300
-  page({ accelerator: 'Command+J', defaultPrevented: false })
+  page({ accelerator, defaultPrevented: false })
   scheduled.splice(0).forEach(callback => callback())
   await Promise.resolve()
   assert.equal(fixture.calls.length, 2, 'Page fallback still works when main did not dispatch')
   transport.dispose(); fixture.service.stop(); releaseLegacy()
 })
+}

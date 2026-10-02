@@ -415,6 +415,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       start: 'terminal.start',
       write: 'terminal.write',
       resize: 'terminal.resize',
+      setOutputPaused: 'terminal.setOutputPaused',
       runProjectScript: 'terminal.runProjectScript',
       stop: 'terminal.stop',
       stopSession: 'terminal.stopSession',

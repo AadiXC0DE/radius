@@ -30,7 +30,6 @@ interface ActiveSelection {
 interface ChatTextSelectionToolbarProps {
   children: React.ReactNode
   onAddToChat: (text: string) => void
-  onAskInSideChat: (text: string) => void
 }
 
 export function normalizeChatTextSelection(text: string): string {
@@ -96,7 +95,6 @@ function clearDocumentSelection(): void {
 export function ChatTextSelectionToolbar({
   children,
   onAddToChat,
-  onAskInSideChat,
 }: ChatTextSelectionToolbarProps) {
   const rootRef = React.useRef<HTMLDivElement | null>(null)
   const toolbarRef = React.useRef<HTMLDivElement | null>(null)
@@ -221,13 +219,6 @@ export function ChatTextSelectionToolbar({
             onClick={() => runAction(onAddToChat)}
           >
             Add to chat
-          </button>
-          <button
-            type="button"
-            className="rounded-md px-2.5 py-1 text-xs font-medium hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-white/10"
-            onClick={() => runAction(onAskInSideChat)}
-          >
-            Ask in side chat
           </button>
         </div>,
         document.body,

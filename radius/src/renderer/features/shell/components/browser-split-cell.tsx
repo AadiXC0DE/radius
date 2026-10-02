@@ -11,7 +11,6 @@ import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import {
   BrowserCellProvider,
-  type BrowserCellChatButton,
   type BrowserCellContextValue,
   type BrowserCellPermissions,
 } from '@renderer/features/shell/contexts/browser-cell-context'
@@ -171,7 +170,6 @@ function BrowserSplitCellImplementation({
     activeTabId,
     browserFallback,
     bindContentView: bindFrameContentView,
-    chatButtonAvailable,
     closeCell,
     firstVisibleCellId,
     focusCell,
@@ -179,9 +177,7 @@ function BrowserSplitCellImplementation({
     htmlFullscreenWebContentsId,
     isSplit,
     lastVisibleCellId,
-    reserveChatButtonSlot,
     tabs,
-    toggleChatPanel,
   } = frame
   const tab = tabs.find((candidate) => candidate.tabId === leaf.tabId) ?? null
   const tabExtras = React.useSyncExternalStore(
@@ -361,22 +357,6 @@ function BrowserSplitCellImplementation({
     isActiveFocused: isFocused && leaf.tabId === activeTabId,
   })
 
-  const chatButtonEligible = isLastVisible && chatButtonAvailable
-  const chatButtonReserveSlot = isLastVisible && reserveChatButtonSlot
-
-  const handleChatButtonToggle = React.useCallback(() => {
-    toggleChatPanel()
-  }, [toggleChatPanel])
-
-  const chatButton = React.useMemo<BrowserCellChatButton>(
-    () => ({
-      eligible: chatButtonEligible,
-      reserveSlot: chatButtonReserveSlot,
-      onToggle: chatButtonEligible ? handleChatButtonToggle : undefined,
-    }),
-    [chatButtonEligible, chatButtonReserveSlot, handleChatButtonToggle],
-  )
-
   const permissions = React.useMemo<BrowserCellPermissions>(
     () => ({
       pending: isFocused ? pendingPermissionState.pending : null,
@@ -406,7 +386,6 @@ function BrowserSplitCellImplementation({
       actions,
       permissions,
       bookmark,
-      chatButton,
       bindContentView,
       requestFocus,
       closeSplit,
@@ -416,7 +395,6 @@ function BrowserSplitCellImplementation({
       bindContentView,
       bookmark,
       cellUrl,
-      chatButton,
       chatId,
       closeSplit,
       isFirstVisible,
@@ -444,7 +422,6 @@ function BrowserSplitCellImplementation({
     actions,
     permissions,
     bookmark,
-    chatButton,
     bindContentView,
     requestFocus,
     closeSplit,

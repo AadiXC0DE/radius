@@ -97,7 +97,7 @@ function activeBrowserHarnessToolNames(): string[] {
 function browserHarnessContextMessage(): string {
   const messages = [BROWSER_HARNESS_CONTEXT_MESSAGE]
   const surfaceMode = runtimeSurfaceMode()
-  if (surfaceMode === 'side' || surfaceMode === 'btw') {
+  if (surfaceMode === 'btw') {
     messages.push(SIDE_MODE_CONTEXT_MESSAGE)
   }
   return messages.join('\n\n')

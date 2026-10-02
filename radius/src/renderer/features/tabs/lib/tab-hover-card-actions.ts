@@ -72,7 +72,6 @@ export type HoverCardActionDispatcher<Event extends HoverCardActionEvent = Hover
   getTabSlots: () => readonly HoverCardActionSlot[]
   getWebContentsById: (tabId: number) => HoverCardBookmarksHost | null
   hideOpenSplitMenu: () => void
-  openDocked: (prompt: undefined, tabId: number, browserViewContext?: BrowserShellBrowserViewContext | null) => void
   scheduleSplitMenu: (event: Event) => void
   setActiveTab: (tabId: number) => Promise<void> | void
   setTabPinned: (tabId: number, pinned: boolean) => void
@@ -181,10 +180,6 @@ export function shouldDirectSplitOpenNewTab(
 export function isSplitHoverCardButtonId(buttonId: string): boolean {
   return buttonId === HOVER_CARD_SPLIT_BUTTON_ID ||
     buttonId === LEGACY_HOVER_CARD_SPLIT_BUTTON_ID
-}
-
-export function canChatWithTab(tab: HoverCardActionTab | null): boolean {
-  return Boolean(tab)
 }
 
 export async function toggleBookmarkForTab(
@@ -457,10 +452,5 @@ export async function dispatchTabHoverCardAction<Event extends HoverCardActionEv
     await toggleBookmarkForTab(dispatcher.getWebContentsById(event.tabId), tab)
     return
   }
-  if (event.buttonId === 'comment') {
-    if (!canChatWithTab(tab)) return
-    const browserViewContext = browserViewContextForTab(event.tabId, dispatcher.getTabSlots())
-    await dispatcher.setActiveTab(event.tabId)
-    dispatcher.openDocked(undefined, event.tabId, browserViewContext)
-  }
+
 }

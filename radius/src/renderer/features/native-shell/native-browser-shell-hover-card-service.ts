@@ -7,7 +7,6 @@ import type {
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { isBookmarkableUrl } from '@renderer/features/bookmarks/lib/url'
 import {
-  canChatWithTab,
   dispatchTabHoverCardAction,
   isTabBookmarked,
   shouldDirectSplitOpenNewTab,
@@ -18,8 +17,16 @@ import {
   buildTabHoverCardPreviewItems,
   getTabHoverCardDisplayHost,
 } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
-import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import type { NativeBrowserShellIntent } from '@shared/native-shell/contracts'
+import { tabHoverPreviewLayout } from '@renderer/features/tabs/lib/tab-hover-preview-layout'
+import type { TabHoverPreviewPane } from '@shared/tab-hover-card/contracts'
+import {
+  ensureTabPreviewSource,
+  getCachedTabPreviewSource,
+  hasRealTabPreviewSource,
+  isTabPreviewIdentityForTab,
+  TAB_PREVIEW_SIZE,
+} from '@renderer/features/tabs/lib/web-contents-preview'
 import type { NativeBrowserShellTabsSourceSnapshot } from './native-browser-shell-tabs-source'
 import type { NativeBrowserShellSplitMenuService } from './native-browser-shell-split-menu-service'
 
@@ -31,7 +38,6 @@ type HoverCardActionPayload = Pick<
   | 'pinned'
   | 'resolveBookmarkFilled'
   | 'showBookmarkAction'
-  | 'showChatAction'
 >
 
 export type NativeBrowserShellHoverCardActions = Pick<
@@ -44,13 +50,7 @@ export type NativeBrowserShellHoverCardActions = Pick<
   | 'splitTabWithTab'
   | 'tabSlots'
   | 'tabs'
-> & {
-  openDocked: (
-    seedPrompt?: string,
-    browserTabId?: number | null,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-  ) => void
-}
+>
 
 export type NativeBrowserShellHoverCardPresenter = Pick<
   TabHoverCardController,
@@ -116,6 +116,23 @@ export class NativeBrowserShellHoverCardService {
         })
       : [tab]
     const stacked = previewTabs.length > 1
+    const previewTab = { ...tab }
+    const cachedPreview = getCachedTabPreviewSource(previewTab)
+    const layout = stacked && slot ? tabHoverPreviewLayout(slot.root) : null
+    const layoutKey = JSON.stringify(layout)
+    const splitTabs = previewTabs.map(candidate => ({ ...candidate }))
+    const isCurrentSplit = () => {
+      const latest = this.getActions()
+      const currentSlot = latest.tabSlots.find(candidate => candidate.slotId === slot?.slotId)
+      return Boolean(currentSlot && JSON.stringify(tabHoverPreviewLayout(currentSlot.root)) === layoutKey &&
+        splitTabs.every(saved => latest.tabs.some(current => current.tabId === saved.tabId && current.url === saved.url)))
+    }
+    const panes = (): TabHoverPreviewPane[] => (layout ?? []).map(pane => {
+      const candidate = splitTabs.find(entry => entry.tabId === pane.tabId)
+      const source = candidate ? getCachedTabPreviewSource(candidate) : undefined
+      return { ...pane, title: candidate ? getBrowserTabChromeTitle(candidate) : 'New Tab',
+        previewDataUri: hasRealTabPreviewSource(source) ? source?.previewDataUri ?? null : null }
+    })
 
     this.presenter.requestShowAtRect(intent.anchorRect, {
       tabId: tab.tabId,
@@ -123,8 +140,42 @@ export class NativeBrowserShellHoverCardService {
       url: tab.url || '',
       displayHost: stacked ? undefined : getTabHoverCardDisplayHost(tab),
       favicon: tab.favicons[0],
+      previewDataUri: !stacked && hasRealTabPreviewSource(cachedPreview) ? cachedPreview?.previewDataUri : null,
+      ...(layout ? {
+        previewPanes: panes(),
+        resolvePreviewPanes: async () => {
+          if (!isCurrentSplit()) return null
+          await Promise.all(splitTabs.map(candidate => {
+            const pane = layout.find(entry => entry.tabId === candidate.tabId)
+            if (!pane) return null
+            return ensureTabPreviewSource(this.getActions().getWebContentsById(candidate.tabId), candidate, {
+              isCurrentIdentity: identity => isCurrentSplit() && isTabPreviewIdentityForTab(candidate, identity),
+              previewSize: { width: Math.max(2, Math.round(TAB_PREVIEW_SIZE.width * pane.rect.width)),
+                height: Math.max(2, Math.round(TAB_PREVIEW_SIZE.height * pane.rect.height)) },
+            })
+          }))
+          return isCurrentSplit() ? panes() : null
+        },
+      } : {}),
+      resolvePreviewImage: stacked ? undefined : async () => {
+        const currentTab = () => this.getActions().tabs.find(candidate => candidate.tabId === previewTab.tabId)
+        const current = currentTab()
+        if (!current || current.url !== previewTab.url) return null
+        const preview = await ensureTabPreviewSource(
+          this.getActions().getWebContentsById(previewTab.tabId), previewTab,
+          { isCurrentIdentity: identity => {
+            const latest = currentTab()
+            return Boolean(latest && isTabPreviewIdentityForTab(latest, identity))
+          } },
+        )
+        const latest = currentTab()
+        return latest && latest.url === previewTab.url && hasRealTabPreviewSource(preview ?? undefined)
+          ? preview?.previewDataUri ?? null : null
+      },
       items: buildTabHoverCardPreviewItems(previewTabs, { includeDefaultRows: true }),
       placement: 'right',
+      // Pinned tiles open at their lower-right corner, not beside their top edge.
+      anchorOffsetY: tab.pinned ? 'anchor-height' : undefined,
       presentationTarget: 'native-shell-sidebar',
       ...this.getActionPayload(tab),
     })
@@ -150,7 +201,7 @@ export class NativeBrowserShellHoverCardService {
 
   runAction(
     tabId: number,
-    buttonId: 'comment' | 'split',
+    buttonId: 'split',
     anchorRect: TabHoverCardShowAnchorRect,
   ): void {
     const actions = this.getActions()
@@ -172,7 +223,6 @@ export class NativeBrowserShellHoverCardService {
     return {
       onActionButton: this.handleActionButton,
       pinned: tab.pinned === true,
-      showChatAction: canChatWithTab(tab),
       showBookmarkAction,
       resolveBookmarkFilled: showBookmarkAction
         ? () => isTabBookmarked(
@@ -192,7 +242,6 @@ export class NativeBrowserShellHoverCardService {
         this.getActions().getWebContentsById(tabId) as HoverCardBookmarksHost | null
       ),
       hideOpenSplitMenu: () => this.splitMenu.dispose(),
-      openDocked: (...args) => this.getActions().openDocked(...args),
       scheduleSplitMenu: this.scheduleSplitMenu,
       setActiveTab: (tabId) => this.getActions().setActiveTab(tabId),
       setTabPinned: (tabId, pinned) => this.getActions().setTabPinned(tabId, pinned),

@@ -36,6 +36,9 @@ import {
 } from '@shared/internal-pages/contracts/chat'
 import { shouldPersistChatRuntimeDefault } from '@shared/internal-pages/chat-runtime-default-routing'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import { pageContextForChat, withPageContextMention } from '@shared/chat/chat-page-context'
+import { withPageContextAttachment } from '@renderer/features/chat/input/chat-page-context-attachment'
+import { pageReferencesFromTabAttachments } from '@renderer/features/chat/input/browser-shell-page-references'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import {
   clearStagedNewtabPresentationSeed,
@@ -142,7 +145,6 @@ import {
   TRANSPARENT_IMAGE_PLACEHOLDER,
   buildAttachmentNote,
   buildChatSurfaceAccentStyle,
-  buildChatSurfaceLayoutStyle,
   buildChatInputPromptHistoryEntries,
   buildModelChangeEvents,
   buildPendingPermissionSurface,
@@ -239,6 +241,7 @@ import {
 } from './historical-agent-runs'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
 import { chatBootstrapSnapshot } from './bootstrap-snapshot'
+import { chatPageContextBootstrap } from './page-context-bootstrap'
 import {
   dismissPrelaunchBootShell,
   isPrelaunchBootShellDismissed,
@@ -664,6 +667,7 @@ function pendingMessageToEntry(
     sentAt: message.createdAt,
     imageAttachments: message.imageAttachments,
     quoteAttachments: message.quoteAttachments,
+    pageReferences: message.pageReferences,
   }
 }
 
@@ -798,7 +802,11 @@ function ChatInternalPage({
   surfaceId: string | null
 }) {
   const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
+  const pageContextBootstrap = React.useSyncExternalStore(
+    chatPageContextBootstrap.subscribe, chatPageContextBootstrap.read, chatPageContextBootstrap.read,
+  )
   const [draft, setDraft] = React.useState('')
+  const [dismissedPageContextId, setDismissedPageContextId] = React.useState<string | null>(null)
   const draftHtmlRef = React.useRef<string | undefined>(undefined)
   const [showMissingChat, setShowMissingChat] = React.useState(false)
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
@@ -1248,6 +1256,7 @@ function ChatInternalPage({
     drainingQueuedMessageRef.current = null
     queuedMessageIdRef.current = 0
     if (!nextChatId) {
+      setDismissedPageContextId(null)
       attachments.clearAttachments()
       clearQuoteAttachments()
       setQueuedMessages([])
@@ -1262,6 +1271,7 @@ function ChatInternalPage({
     }
 
     const stored = loadChatPageState(nextChatId, surfaceId)
+    setDismissedPageContextId(stored?.composer.dismissedPageContextId ?? null)
     const storedDraft = stored?.composer.draft ?? ''
     setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
     setDraft(storedDraft)
@@ -1620,6 +1630,7 @@ function ChatInternalPage({
         queuedMessages,
         imageAttachments: persistedComposerImageAttachments,
         quoteAttachments,
+        dismissedPageContextId: dismissedPageContextId ?? undefined,
       },
       ui: {
         terminalOpen: isTerminalOpen,
@@ -1629,6 +1640,7 @@ function ChatInternalPage({
     }, surfaceId)
   }, [
     dismissedErrorMessage,
+    dismissedPageContextId,
     draft,
     isTerminalOpen,
     persistedComposerImageAttachments,
@@ -1984,7 +1996,8 @@ function ChatInternalPage({
   // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
   // hero; it would briefly replace the chat on every reload. A chat with no id
   // yet is a genuine new chat and should show the start surface immediately.
-  const isResolvingExistingChat = snapshot === null && Boolean(resolvedChatId)
+  const isFreshPageChat = pageContextBootstrap.fresh && pageContextBootstrap.seed?.chatId === resolvedChatId
+  const isResolvingExistingChat = snapshot === null && Boolean(resolvedChatId) && !isFreshPageChat
   const isStartSurface = (
     !isResolvingExistingChat
     && state?.exists !== false
@@ -2285,13 +2298,41 @@ function ChatInternalPage({
     [handleMentionTabPreviewChange, isStreamingRef, mentionTabsRef, mentionWorkspaceRootsRef, runtimeProviderRef],
   )
 
+  const attachedPageContext = pageContextForChat(
+    newtabTabSnapshot.chatPageContext ?? pageContextBootstrap.seed,
+    resolvedChatId,
+    dismissedPageContextId ?? (pageContextBootstrap.seed?.chatId === resolvedChatId
+      ? pageContextBootstrap.dismissedPageContextId : null),
+  )
+  const dismissPageContext = React.useCallback((id: string) => {
+    if (pageContextBootstrap.seed?.chatId === resolvedChatId) chatPageContextBootstrap.dismiss(id)
+    setDismissedPageContextId(id)
+  }, [pageContextBootstrap.seed?.chatId, resolvedChatId])
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
     try {
-      return extractMentionContextsFromJSON(editorRef.current?.getJSON())
+      return withPageContextMention(extractMentionContextsFromJSON(editorRef.current?.getJSON()), attachedPageContext)
     } catch {
-      return []
+      return withPageContextMention([], attachedPageContext)
     }
-  }, [])
+  }, [attachedPageContext])
+
+  // The seed is an unsent attachment owned by this surface. Consume it only
+  // after its exact snapshot has been handed to send/queue, never on a blocked
+  // submission or a provider command that deliberately excludes attachments.
+  const consumePageContext = React.useCallback((mentions: readonly MentionContextDescriptor[]) => {
+    if (attachedPageContext && mentions.some(mention => mention.kind === 'browser-tab' &&
+      (mention.tabId ?? mention.id) === attachedPageContext.tabId)) {
+      dismissPageContext(attachedPageContext.id)
+    }
+  }, [attachedPageContext, dismissPageContext])
+
+  const restoreQueuedPageContext = React.useCallback((mentions: readonly MentionContextDescriptor[]) => {
+    const seed = newtabTabSnapshot.chatPageContext ?? pageContextBootstrap.seed
+    if (seed?.chatId !== resolvedChatId || !mentions.some(mention => mention.kind === 'browser-tab' &&
+      (mention.tabId ?? mention.id) === seed.page.tabId)) return
+    chatPageContextBootstrap.restore(seed.page.id)
+    setDismissedPageContextId(null)
+  }, [newtabTabSnapshot.chatPageContext, pageContextBootstrap.seed, resolvedChatId])
 
   const updateDraft = React.useCallback((value: string) => {
     draftHydratedRef.current = true
@@ -2310,15 +2351,6 @@ function ChatInternalPage({
     addQuoteAttachment(text)
     focusChatInput()
   }, [addQuoteAttachment, focusChatInput])
-
-  const handleAskSelectionInSideChat = React.useCallback((text: string) => {
-    if (!resolvedChatId) return
-    postChatCommand({
-      type: 'ask-in-side-chat',
-      chatId: resolvedChatId,
-      text,
-    })
-  }, [postChatCommand, resolvedChatId])
 
   const beginStartTransition = React.useCallback(() => {
     const frameRect = inputShellRef.current?.getBoundingClientRect()
@@ -2512,6 +2544,7 @@ function ChatInternalPage({
 
     const mentionContexts = options.mentionContexts ?? getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
+    const pageReferences = pageReferencesFromTabAttachments(tabAttachments)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
     const displayText = trimmed || attachmentNote || (quoteContext ? 'Selected text' : 'Attachment')
     const sendRuntime = runtimeForModelSelection(content.modelSelection)
@@ -2534,6 +2567,7 @@ function ChatInternalPage({
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
           quoteAttachments: quoteAttachmentsForSend,
+          pageReferences,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2573,6 +2607,9 @@ function ChatInternalPage({
         ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
       })
+      if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
+        consumePageContext(mentionContexts)
+      }
       return true
     }
 
@@ -2615,6 +2652,7 @@ function ChatInternalPage({
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
           quoteAttachments: quoteAttachmentsForSend,
+          pageReferences,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2658,12 +2696,16 @@ function ChatInternalPage({
         throw new Error(commandResult.error ?? 'Host rejected the edited message.')
       }
     }
+    if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
+      consumePageContext(mentionContexts)
+    }
     return true
   }, [
     attachments,
     chatCommandResultWaiter,
     clearQuoteAttachments,
     confirmedMessages,
+    consumePageContext,
     getMentionContexts,
     beginStartTransition,
     isStreaming,
@@ -2870,6 +2912,7 @@ function ChatInternalPage({
       imageAttachments,
       quoteAttachments: queuedQuoteAttachments,
     })) {
+      consumePageContext(mentionContexts)
       updateDraft('')
       clearEditorContent(editorRef.current)
       attachments.clearAttachments()
@@ -2894,6 +2937,7 @@ function ChatInternalPage({
         quoteAttachments: queuedQuoteAttachments,
       },
     ])
+    consumePageContext(mentionContexts)
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
@@ -2903,6 +2947,7 @@ function ChatInternalPage({
     clearQuoteAttachments,
     getMentionContexts,
     hostOwnsQueue,
+    consumePageContext,
     postQueueCommand,
     quoteAttachments,
     updateDraft,
@@ -3030,6 +3075,7 @@ function ChatInternalPage({
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
         quoteAttachments: [...quoteAttachments],
+        pageReferences: pageReferencesFromTabAttachments(tabAttachments),
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
@@ -3372,12 +3418,12 @@ function ChatInternalPage({
     [attachments, capabilities.images, handleOpenAttachment],
   )
   const attachmentFeature = React.useMemo(
-    () => mergeQuoteAttachmentsIntoFeature(
-      baseAttachmentFeature,
-      quoteAttachments,
-      removeQuoteAttachment,
+    () => withPageContextAttachment(
+      mergeQuoteAttachmentsIntoFeature(baseAttachmentFeature, quoteAttachments, removeQuoteAttachment),
+      attachedPageContext,
+      dismissPageContext,
     ),
-    [baseAttachmentFeature, quoteAttachments, removeQuoteAttachment],
+    [attachedPageContext, baseAttachmentFeature, dismissPageContext, quoteAttachments, removeQuoteAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 
@@ -3529,6 +3575,7 @@ function ChatInternalPage({
             draft.trim() ? editorHtmlFromContent(draftHtmlRef.current, draft) : '',
           )
           updateDraft(nextDraft)
+          restoreQueuedPageContext(queued.mentionContexts ?? [])
           if (queued.imageAttachments.length > 0) {
             void attachments.restoreAttachments(queued.imageAttachments)
           }
@@ -3591,6 +3638,7 @@ function ChatInternalPage({
           draft.trim() ? editorHtmlFromContent(draftHtmlRef.current, draft) : '',
         )
         updateDraft(nextDraft)
+        restoreQueuedPageContext(queued.mentionContexts)
         if (queued.imageAttachments.length > 0) {
           void attachments.restoreAttachments(queued.imageAttachments)
         }
@@ -3657,6 +3705,7 @@ function ChatInternalPage({
     attachments,
     canSteerActiveTurn,
     draft,
+    restoreQueuedPageContext,
     handleModelChange,
     hostOwnsQueue,
     hostQueuedMessages,
@@ -4131,7 +4180,7 @@ function ChatInternalPage({
   )
 
   const chatLayoutStyle = React.useMemo(
-    () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
+    () => buildChatSurfaceAccentStyle(profileColorHex),
     [profileColorHex],
   )
 
@@ -4195,7 +4244,6 @@ function ChatInternalPage({
         messagesContent: surfaceMessagesContent,
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
-          onAskInSideChat: handleAskSelectionInSideChat,
         },
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
           ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'

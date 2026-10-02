@@ -19,7 +19,7 @@ test('chat bridge ready recovery keeps blank chat pages idle', () => {
   )
   assert.match(
     bridgeSource,
-    /const runChatReadyForUrl = \(url: string \| undefined, refreshHistory = true\) => \{[\s\S]*surface\?\.surfaceKind === 'sidechat'[\s\S]*handleReady\(surface\.conversationId\)[\s\S]*const urlChatId = parseChatPageUrl\(resolvedUrl\)[\s\S]*handleReady\(urlChatId, refreshHistory\)/,
+    /const runChatReadyForUrl = \(url: string \| undefined, refreshHistory = true\) => \{[\s\S]*const urlChatId = parseChatPageUrl\(resolvedUrl\)[\s\S]*handleReady\(urlChatId, refreshHistory\)/,
     'ready recovery should call handleReady even for a bare radius://chat/ URL',
   )
   assert.match(

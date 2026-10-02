@@ -833,7 +833,7 @@ test('Corona shim acknowledges permission replies through the host API', async (
     const unsubscribeShortcut = shell.onBrowserShortcut(() => {})
     assert.equal(typeof unsubscribeShortcut, 'function')
     unsubscribeShortcut()
-    await shell.setKeybindingConflictPolicy('terminal.toggle', 'radius-first')
+    await shell.setKeybindingConflictPolicy('terminal.split-down', 'radius-first')
 
     const chatCommands = postedOnChannel(page, 'chat:command')
     assert.equal(chatCommands.length, 1)

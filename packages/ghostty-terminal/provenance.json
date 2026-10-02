@@ -1,0 +1,10 @@
+{
+  "engine": "libghostty-vt",
+  "target": "wasm32-freestanding",
+  "optimization": "ReleaseSmall",
+  "ghosttyRepository": "https://github.com/ghostty-org/ghostty.git",
+  "ghosttyRevision": "5714ed07a1012573261b7b7e3ed2add9c1504496",
+  "adapterRepository": "https://github.com/coder/ghostty-web.git",
+  "adapterRevision": "1858a5947767a3e1c9e98dbf53b2ff87fedb2aab",
+  "zigVersion": "0.15.2"
+}

@@ -1,8 +1,23 @@
 import XCTest
+import AppKit
 
 @testable import RadiusNativeTabs
 
 final class RadiusNativeOmniboxRowPresentationTests: XCTestCase {
+  @MainActor
+  func testDirectionalSplitActionsFillTheDestinationHalf() {
+    for (id, symbol) in [
+      ("tabs.split-left", "rectangle.lefthalf.filled"),
+      ("tabs.split-right", "rectangle.righthalf.filled"),
+      ("tabs.split", "rectangle.split.2x1"),
+    ] {
+      let presentation = RadiusNativeOmniboxRowPresentation(suggestion: .init(
+        id: id, title: "Split", type: "radius-command", actionId: id))
+      XCTAssertEqual(presentation.icon, .systemSymbol(symbol))
+      XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
+    }
+  }
+
   func testSuggestionPayloadDecodesRichChromiumPresentationMetadata() throws {
     let suggestion = try JSONDecoder().decode(
       RadiusNativeOmniboxSuggestion.self,

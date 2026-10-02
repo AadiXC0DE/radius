@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { BrowserShellBrowserViewContext } from '../../src/shared/chat/contracts.ts'
 import type { BrowserTab } from '../../src/renderer/features/tabs/runtime/browser-tab-model.ts'
 import type {
-  ChatBridgeWebContents,
   ChatCommandBridgeDeps,
+  ChatCommandBridgeSurfaceBinding,
 } from '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts'
 import {
   RendererChatInternalPageBridgeService,
-  type ChatInternalPageBridgeAuxiliarySurface,
   type RendererChatInternalPageBridgeInput,
   type RendererChatInternalPageBridgeRuntime,
 } from '../../src/renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service.ts'
@@ -18,7 +16,7 @@ import type { WebContentsHandle } from '../../src/renderer/features/tabs/runtime
 interface InstalledProbe {
   cleaned: boolean
   getDeps: () => ChatCommandBridgeDeps
-  getSurfaceBinding: () => ChatInternalPageBridgeAuxiliarySurface['binding'] | null
+  getSurfaceBinding: () => ChatCommandBridgeSurfaceBinding | null
   getTab: () => BrowserTab | null
   webContentsId: number
 }
@@ -31,7 +29,7 @@ function fakeTab(tabId: number, url: string, title = `Tab ${tabId}`): BrowserTab
   return { tabId, url, title } as BrowserTab
 }
 
-function createHarness() {
+function createHarness(onCleanup: (probe: InstalledProbe) => void = () => {}) {
   const installed: InstalledProbe[] = []
   const refreshed: number[] = []
   const debugged: Array<{ webContentsIds: number[]; runtimeSelectionRevision: number }> = []
@@ -51,6 +49,7 @@ function createHarness() {
       }
       installed.push(probe)
       return () => {
+        onCleanup(probe)
         probe.cleaned = true
       }
     },
@@ -93,7 +92,6 @@ function bridgeInput(options: {
   const active = fakeWebContents(1, 'https://example.com')
   const chat = fakeWebContents(2, 'radius://chat/?id=conversation-tab')
   const ordinary = fakeWebContents(3, 'https://radius.test')
-  const auxiliary = fakeWebContents(9, 'radius://chat/?id=conversation-side') as ChatBridgeWebContents
   const tabs = options.tabs ?? [
     fakeTab(1, active.url, 'Active'),
     fakeTab(2, chat.url, 'Chat'),
@@ -104,12 +102,6 @@ function bridgeInput(options: {
     [2, chat],
     [3, ordinary],
   ])
-  const browserViewContext: BrowserShellBrowserViewContext = {
-    id: 'tab-slot:slot-1',
-    slotId: 'slot-1',
-    focusedBrowserTabId: 1,
-    visibleBrowserTabIds: [1],
-  }
   return {
     activeTab: tabs.find((tab) => tab.tabId === 1) ?? null,
     activeWebContents: active,
@@ -117,29 +109,18 @@ function bridgeInput(options: {
     getWebContentsById: (tabId) => tabId == null ? null : byId.get(tabId) ?? null,
     deps: { marker: options.conversationId ?? 'first' } as unknown as ChatCommandBridgeDeps,
     runtimeSelectionRevision: options.runtimeSelectionRevision ?? 1,
-    auxiliarySurface: {
-      webContents: auxiliary,
-      binding: {
-        surfaceId: `sidechat:${browserViewContext.id}`,
-        surfaceKind: 'sidechat',
-        conversationId: options.conversationId ?? 'conversation-side',
-        browserTabId: 1,
-        browserViewContext,
-      },
-    },
   }
 }
 
-test('chat bridge service owns active, background chat, and auxiliary lifetimes', () => {
+test('chat bridge service owns active and background chat lifetimes', () => {
   const harness = createHarness()
   const owner = {}
   const input = bridgeInput()
   harness.service.update(owner, input)
 
-  assert.deepEqual(harness.installed.map((probe) => probe.webContentsId), [1, 2, 9])
-  assert.deepEqual(harness.refreshed, [1, 2, 9])
+  assert.deepEqual(harness.installed.map((probe) => probe.webContentsId), [1, 2])
+  assert.deepEqual(harness.refreshed, [1, 2])
   assert.equal(harness.installed[1]?.getTab()?.tabId, 2)
-  assert.equal(harness.installed[2]?.getSurfaceBinding()?.surfaceKind, 'sidechat')
   assert.deepEqual(harness.appearanceRegistrations.map((entry) => entry.webContentsId), [1])
   harness.readyListener()?.({ browserTabId: 2 })
   harness.readyListener()?.({ browserTabId: 1 })
@@ -152,11 +133,9 @@ test('chat bridge service owns active, background chat, and auxiliary lifetimes'
   harness.refreshed.length = 0
   harness.service.update(owner, updated)
 
-  assert.equal(harness.installed.length, 3)
+  assert.equal(harness.installed.length, 2)
   assert.equal(harness.installed[1]?.getTab()?.title, 'Updated Chat')
-  assert.equal(harness.installed[2]?.getDeps(), updated.deps)
-  assert.equal(harness.installed[2]?.getSurfaceBinding()?.conversationId, 'conversation-next')
-  assert.deepEqual(harness.refreshed, [9])
+  assert.deepEqual(harness.refreshed, [])
 })
 
 test('chat bridge service refreshes revisions and fences stale owner cleanup', () => {
@@ -167,16 +146,57 @@ test('chat bridge service refreshes revisions and fences stale owner cleanup', (
   harness.refreshed.length = 0
 
   harness.service.update(firstOwner, bridgeInput({ runtimeSelectionRevision: 2 }))
-  assert.deepEqual(harness.refreshed, [1, 2, 9])
+  assert.deepEqual(harness.refreshed, [1, 2])
 
   harness.service.update(secondOwner, bridgeInput({ runtimeSelectionRevision: 2 }))
-  assert.equal(harness.installed.slice(0, 3).every((probe) => probe.cleaned), true)
-  assert.equal(harness.installed.length, 6)
+  assert.equal(harness.installed.slice(0, 2).every((probe) => probe.cleaned), true)
+  assert.equal(harness.installed.length, 4)
 
   harness.service.release(firstOwner)
-  assert.equal(harness.installed.slice(3).some((probe) => probe.cleaned), false)
+  assert.equal(harness.installed.slice(2).some((probe) => probe.cleaned), false)
   harness.service.release(secondOwner)
-  assert.equal(harness.installed.slice(3).every((probe) => probe.cleaned), true)
+  assert.equal(harness.installed.slice(2).every((probe) => probe.cleaned), true)
   assert.equal(harness.appearanceRegistrations.every((entry) => entry.cleaned), true)
   assert.equal(harness.readyReleases(), 2)
+})
+
+test('releasing chat bridges keeps their last dependencies alive through cleanup and allows rebinding', () => {
+  const cleaned: number[] = []
+  const previews: string[] = []
+  const harness = createHarness((probe) => {
+    // The real installChatCommandBridge cleanup reads getDeps to clear previews.
+    probe.getDeps().setPopoverPreviewTabId(null)
+    assert.equal(probe.getTab()?.tabId, probe.webContentsId)
+    cleaned.push(probe.webContentsId)
+  })
+  const first = bridgeInput()
+  first.deps = { setPopoverPreviewTabId: () => previews.push('first') } as unknown as ChatCommandBridgeDeps
+  const owner = {}
+  harness.service.update(owner, first)
+  assert.doesNotThrow(() => harness.service.release(owner))
+  harness.service.release(owner)
+  assert.deepEqual(cleaned, [1, 2], 'cleanup must run exactly once')
+  assert.equal(harness.readyReleases(), 1)
+  assert.equal(harness.appearanceRegistrations.every((entry) => entry.cleaned), true)
+
+  const next = bridgeInput()
+  next.deps = { setPopoverPreviewTabId: () => previews.push('next') } as unknown as ChatCommandBridgeDeps
+  const nextOwner = {}
+  harness.service.update(nextOwner, next)
+  assert.deepEqual(harness.installed.slice(2).map((probe) => probe.webContentsId), [1, 2])
+  assert.equal(harness.installed[0]?.getDeps(), first.deps, 'retired callbacks cannot borrow the new owner')
+  harness.service.release(nextOwner)
+  assert.deepEqual(previews, ['first', 'first', 'next', 'next'])
+})
+
+test('chat bridge cleanup reads the latest dependencies from its own lifetime', () => {
+  const inputs: ChatCommandBridgeDeps[] = []
+  const harness = createHarness((probe) => inputs.push(probe.getDeps()))
+  const owner = {}
+  harness.service.update(owner, bridgeInput())
+  const updated = bridgeInput({ conversationId: 'updated' })
+  harness.service.update(owner, updated)
+  harness.service.update({}, bridgeInput({ conversationId: 'replacement' }))
+  assert.deepEqual(inputs, [updated.deps, updated.deps])
+  assert.equal(harness.installed[0]?.getDeps(), updated.deps)
 })

@@ -506,29 +506,6 @@ test('newtab explicit Pi browser harness tasks stay full-screen when browser nav
   assert.doesNotMatch(routingSource, /options\.surface === 'docked'/)
 })
 
-test('Radius Core chat tabs use the contentview without a shell chat fallback', () => {
-  const cellContentSource = readRadiusSource('src/renderer/features/shell/components/browser-cell-content.tsx')
-  const sidePanelSource = readRadiusSource('src/renderer/features/chat/components/chat-side-panel.tsx')
-  const sidePanelContentSource = readRadiusSource('src/renderer/features/chat/components/chat-side-panel-content.tsx')
-  const legacySidePanelSource = readRadiusSource('src/renderer/features/chat/components/legacy-chat-side-panel.tsx')
-
-  assert.match(cellContentSource, /\{webContents \? \(/)
-  assert.match(cellContentSource, /<ContentViewportPane/)
-  assert.doesNotMatch(cellContentSource, /StartChatSplitSurface/)
-  assert.doesNotMatch(cellContentSource, /hasActiveChatConversation/)
-  assert.doesNotMatch(cellContentSource, /shouldShowContentViewport/)
-  assert.doesNotMatch(cellContentSource, /shouldShowStartChat/)
-  assert.doesNotMatch(cellContentSource, /isNewtabUrl/)
-  assert.doesNotMatch(cellContentSource, /import \{ ChatSplitSurface \}/)
-  assert.doesNotMatch(cellContentSource, /<ChatSplitSurface/)
-  assert.doesNotMatch(cellContentSource, /parseRadiusCoreExtensionSurfaceUrl/)
-  assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
-  assert.match(sidePanelSource, /if \(nativeChrome\) return <ChatSidePanelContent fadeOutContent=\{false\} \/>/)
-  assert.match(sidePanelSource, /import\('\.\/legacy-chat-side-panel'\)/)
-  assert.match(legacySidePanelSource, /fadeOutContent=\{isNewChatFading\}/)
-  assert.match(sidePanelContentSource, /<ChatSurface[\s\S]*presentation="fullscreen"[\s\S]*fadeOutContent=\{fadeOutContent\}/)
-})
-
 test('chat cells do not keep legacy terminal host surfaces', () => {
   const cellContentSource = readRadiusSource('src/renderer/features/shell/components/browser-cell-content.tsx')
 

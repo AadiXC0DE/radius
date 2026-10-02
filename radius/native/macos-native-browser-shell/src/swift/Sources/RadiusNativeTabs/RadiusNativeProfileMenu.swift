@@ -5,6 +5,7 @@ enum RadiusNativeProfileMenuAction: String, Codable, Equatable, Sendable {
   case selectProfile = "select-profile"
   case openPrivateWindow = "open-private-window"
   case editProfiles = "edit-profiles"
+  case createSpace = "create-space"
   case dismiss
 }
 
@@ -126,17 +127,17 @@ final class RadiusNativeProfileMenuSession: NSObject {
   }
 
   private func buildMenu() -> NSMenu {
-    let menu = NSMenu(title: "Profiles")
+    let menu = NSMenu(title: "Spaces")
     menu.autoenablesItems = false
     menu.minimumWidth = RadiusNativeProfileMenuPresentation.minimumWidth
     menu.allowsContextMenuPlugIns = false
     menu.appearance = sourceView.effectiveAppearance
     if #available(macOS 14.0, *) { menu.presentationStyle = .regular }
 
-    let header = NSMenuItem(title: "Profiles", action: nil, keyEquivalent: "")
+    let header = NSMenuItem(title: "Spaces", action: nil, keyEquivalent: "")
     header.isEnabled = false
     header.attributedTitle = NSAttributedString(
-      string: "Profiles",
+      string: "Spaces",
       attributes: [
         .font: NSFont.systemFont(ofSize: 11, weight: .medium),
         .foregroundColor: NSColor.secondaryLabelColor,
@@ -177,12 +178,15 @@ final class RadiusNativeProfileMenuSession: NSObject {
     menu.addItem(.separator())
     menu.addItem(
       actionItem(
-        title: "Edit Profiles…",
+        title: "Manage Spaces…",
         symbolName: "gearshape",
         accessibilityIdentifier: "radius.profile-menu.edit-profiles",
         response: .init(action: .editProfiles, profileId: nil)
       )
     )
+    menu.addItem(actionItem(title: "Add Space", symbolName: "plus",
+      accessibilityIdentifier: "radius.profile-menu.create-space",
+      response: .init(action: .createSpace, profileId: nil)))
     return menu
   }
 

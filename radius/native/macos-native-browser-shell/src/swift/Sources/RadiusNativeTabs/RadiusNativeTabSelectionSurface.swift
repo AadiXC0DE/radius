@@ -1,0 +1,190 @@
+import AppKit
+
+enum RadiusNativeRaisedSurfaceStyle {
+  case tab
+  case floatingPanel
+}
+
+/// A light-catching surface over the sidebar's existing live glass. Deliberately
+/// not another backdrop filter per tab: translucency retains the profile hint,
+/// while a hairline rim and two small shadows give selection a raised shape.
+struct RadiusNativeTabSelectionPaint: Equatable {
+  let fill: [RadiusNativeRGBA]
+  let rim: [RadiusNativeRGBA]
+  let shadows: [RadiusNativeShadowStyle]
+  let rimWidth: CGFloat
+  let bevel: [RadiusNativeRGBA]?
+
+  static func resolve(dark: Bool, reduceTransparency: Bool, increaseContrast: Bool,
+    appearance: RadiusNativeTabAppearance, style: RadiusNativeRaisedSurfaceStyle = .tab) -> Self {
+    let base = appearance.activeSurface(dark: dark)
+    let panel = style == .floatingPanel
+    let solid = reduceTransparency || increaseContrast
+    let top = dark ? RadiusNativeRGBA(
+      red: base.red + (1 - base.red) * 0.12,
+      green: base.green + (1 - base.green) * 0.12,
+      blue: base.blue + (1 - base.blue) * 0.12) : base
+    let edge = dark ? RadiusNativeRGBA.white : .black
+    return .init(
+      fill: solid ? [base.withAlpha(1), base.withAlpha(1), base.withAlpha(1)] : [
+        top.withAlpha(panel ? (dark ? 0.76 : 0.90) : (dark ? 0.70 : 0.80)),
+        base.withAlpha(dark ? 0.50 : 0.59),
+        base.withAlpha(dark ? 0.62 : 0.69),
+      ],
+      rim: increaseContrast ? Array(repeating: edge.withAlpha(0.65), count: 3) : [
+        .white.withAlpha(panel ? (dark ? 0.46 : 1) : (dark ? 0.34 : 0.94)),
+        .white.withAlpha(dark ? 0.05 : 0.14),
+        .black.withAlpha(panel ? (dark ? 0.38 : 0.18) : (dark ? 0.30 : 0.10)),
+      ],
+      shadows: panel ? [
+        .init(blur: 2, offsetX: 0, offsetY: 1, color: .black.withAlpha(dark ? 0.32 : 0.14)),
+        .init(blur: 18, offsetX: 0, offsetY: 4, color: .black.withAlpha(dark ? 0.26 : 0.12)),
+      ] : [
+        .init(blur: 1, offsetX: 0, offsetY: 1, color: .black.withAlpha(dark ? 0.22 : 0.08)),
+        .init(blur: 6, offsetX: 0, offsetY: 2, color: .black.withAlpha(dark ? 0.18 : 0.07)),
+      ],
+      rimWidth: panel ? 1.5 : 1,
+      // A fixed-width inner bevel makes the tab finish legible at panel scale.
+      // Keep the center clear; accessibility modes use a simple solid surface.
+      bevel: panel && !solid ? [
+        .white.withAlpha(dark ? 0.26 : 0.65), .white.withAlpha(0),
+        .black.withAlpha(0), .black.withAlpha(dark ? 0.22 : 0.08),
+      ] : nil)
+  }
+}
+
+@MainActor
+final class RadiusNativeTabSelectionSurface: NSView {
+  private let fill = CAGradientLayer()
+  private let rim = CAGradientLayer()
+  private let rimMask = CAShapeLayer()
+  private let shadows = [CALayer(), CALayer()]
+  private var bevel: CAGradientLayer?
+  private var selected = false
+  private var dark = false
+  private var visualStyle = RadiusNativeTabAppearance.radiusDefaults
+  private var surfaceStyle = RadiusNativeRaisedSurfaceStyle.tab
+  private var radius: CGFloat = 12
+  private var currentPaint: RadiusNativeTabSelectionPaint?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    identifier = .init("radius.tab.selection-surface")
+    wantsLayer = true
+    clipsToBounds = false
+    layer?.masksToBounds = false
+    setAccessibilityElement(false)
+    for shadow in shadows { layer?.addSublayer(shadow) }
+    for gradient in [fill, rim] {
+      gradient.startPoint = .init(x: 0.5, y: 0)
+      gradient.endPoint = .init(x: 0.5, y: 1)
+      gradient.locations = [0, 0.55, 1]
+      layer?.addSublayer(gradient)
+    }
+    fill.masksToBounds = true
+    rimMask.fillColor = nil
+    rimMask.strokeColor = NSColor.black.cgColor
+    rimMask.lineWidth = 1
+    rim.mask = rimMask
+    for child in layer?.sublayers ?? [] { child.isHidden = true }
+    NSWorkspace.shared.notificationCenter.addObserver(self,
+      selector: #selector(refreshEnvironment),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+
+  override var isFlipped: Bool { true }
+  override var wantsDefaultClipping: Bool { false }
+  override var wantsUpdateLayer: Bool { true }
+  override func makeBackingLayer() -> CALayer { CALayer() }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+
+  func configure(selected: Bool, dark: Bool, cornerRadius: CGFloat,
+    appearance: RadiusNativeTabAppearance, style: RadiusNativeRaisedSurfaceStyle = .tab) {
+    self.selected = selected
+    self.dark = dark
+    visualStyle = appearance
+    if surfaceStyle != style { surfaceStyle = style; needsLayout = true }
+    if radius != cornerRadius { radius = cornerRadius; needsLayout = true }
+    refreshEnvironment()
+  }
+
+  @objc private func refreshEnvironment() {
+    applyEnvironment(
+      reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+      increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+  }
+
+  func applyEnvironment(reduceTransparency: Bool, increaseContrast: Bool) {
+    let paint = selected ? RadiusNativeTabSelectionPaint.resolve(dark: dark,
+      reduceTransparency: reduceTransparency, increaseContrast: increaseContrast,
+      appearance: visualStyle, style: surfaceStyle) : nil
+    guard paint != currentPaint else { return }
+    currentPaint = paint
+    // The row's existing 80 ms opacity animation owns motion, including its
+    // interruption and Reduced Motion path. Never start per-layer animations.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for child in layer?.sublayers ?? [] { child.isHidden = paint == nil }
+    if let paint {
+      fill.colors = paint.fill.map(\.chromeCGColor)
+      rim.colors = paint.rim.map(\.chromeCGColor)
+      if rimMask.lineWidth != paint.rimWidth { rimMask.lineWidth = paint.rimWidth; needsLayout = true }
+      if let colors = paint.bevel {
+        if bevel == nil {
+          let gradient = CAGradientLayer()
+          gradient.name = "radius.surface.inner-bevel"
+          gradient.startPoint = .init(x: 0.5, y: 0)
+          gradient.endPoint = .init(x: 0.5, y: 1)
+          gradient.masksToBounds = true
+          layer?.insertSublayer(gradient, below: rim)
+          bevel = gradient
+          needsLayout = true
+        }
+        bevel?.colors = colors.map(\.chromeCGColor)
+      }
+      for (layer, shadow) in zip(shadows, paint.shadows) {
+        layer.shadowColor = shadow.color.withAlpha(1).chromeCGColor
+        layer.shadowOpacity = Float(shadow.color.alpha)
+        layer.shadowRadius = shadow.blur / 2
+        layer.shadowOffset = .init(width: shadow.offsetX, height: shadow.offsetY)
+      }
+    }
+    bevel?.isHidden = paint?.bevel == nil
+    CATransaction.commit()
+  }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer?.masksToBounds = false
+    layer?.cornerRadius = radius
+    fill.frame = bounds
+    fill.cornerRadius = radius
+    rim.frame = bounds
+    rimMask.frame = bounds
+    let inset = rimMask.lineWidth / 2
+    let edge = bounds.insetBy(dx: inset, dy: inset)
+    rimMask.path = CGPath(roundedRect: edge, cornerWidth: max(0, radius - inset),
+      cornerHeight: max(0, radius - inset), transform: nil)
+    if let bevel {
+      bevel.frame = bounds.insetBy(dx: rimMask.lineWidth, dy: rimMask.lineWidth)
+      bevel.cornerRadius = max(0, radius - rimMask.lineWidth)
+      // Do not stretch a 6-point highlight over the entire results list.
+      let height = max(12, bevel.bounds.height)
+      bevel.locations = [0, NSNumber(value: Double(6 / height)),
+        NSNumber(value: Double(1 - 4 / height)), 1]
+    }
+    let outline = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    for shadow in shadows {
+      shadow.frame = bounds
+      shadow.shadowPath = outline
+    }
+    CATransaction.commit()
+  }
+}

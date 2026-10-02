@@ -1060,50 +1060,6 @@ export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties
 }
 
 /**
- * Inline-style overrides applied when the chat surface is rendered in the
- * docked side-panel layout (vs. the centered fullscreen / Start Page layout).
- *
- * The values collapse the gutters used by the fullscreen layout so the
- * composer, transcript, and copy-history row hug the side panel edge:
- *   - `--chat-inline-gutter`            → `ChatScrollableTranscript`
- *                                          horizontal padding around messages
- *   - `--chat-input-frame-x`            → `ChatSurfaceLayout` input frame
- *                                          horizontal padding
- *   - `--chat-input-frame-top`          → `ChatSurfaceLayout` input frame
- *                                          top padding (non-compact)
- *   - `--chat-copy-row-margin-bottom`   → `ChatScrollableTranscript`
- *                                          copy-history row bottom margin
- *
- * Defaults for these variables live in the consumer Tailwind classes
- * (e.g. `pt-[var(--chat-input-frame-top,1rem)]`), so the fullscreen layout
- * keeps its prior look when this override is not applied.
- */
-const DOCKED_CHAT_LAYOUT_STYLE_OVERRIDES: React.CSSProperties = {
-  ['--chat-inline-gutter' as string]: '0rem',
-  ['--chat-input-frame-x' as string]: '0rem',
-  ['--chat-input-frame-top' as string]: '0.25rem',
-  ['--chat-copy-row-margin-bottom' as string]: '0.25rem',
-}
-
-/**
- * Layer the docked-side-chat layout overrides onto the base accent style.
- *
- * The base style holds the accent glow CSS variables (see
- * `buildChatSurfaceAccentStyle`); this helper opts a docked-side-chat
- * surface into the collapsed-gutter overrides documented on
- * `DOCKED_CHAT_LAYOUT_STYLE_OVERRIDES`. Returning `baseStyle` unchanged in
- * the non-docked case preserves React.useMemo identity for fullscreen and
- * Start Page renders.
- */
-export function buildChatSurfaceLayoutStyle(
-  baseStyle: React.CSSProperties,
-  options: { isDockedSideChat: boolean },
-): React.CSSProperties {
-  if (!options.isDockedSideChat) return baseStyle
-  return { ...baseStyle, ...DOCKED_CHAT_LAYOUT_STYLE_OVERRIDES }
-}
-
-/**
  * Human-friendly provider label for use in error / status copy.
  *
  * The classifier may report a free-form provider id (extracted from

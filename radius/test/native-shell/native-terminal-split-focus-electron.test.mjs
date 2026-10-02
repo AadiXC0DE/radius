@@ -13,7 +13,7 @@ import ts from 'typescript'
 const require = createRequire(import.meta.url)
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
 
-test('closing either terminal split restores real xterm input when the native snapshot wins the close race', {
+test('closing either terminal split restores real Ghostty input when the native snapshot wins the close race', {
   skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH,
   timeout: 60_000,
 }, async () => {
@@ -46,12 +46,18 @@ test('closing either terminal split restores real xterm input when the native sn
     ` },
   })
   await writeFile(join(runDir, 'helpers.js'), bundled.outputFiles[0].text)
+  const artifact = await readFile(join(radius, '../packages/ghostty-terminal/assets/ghostty-vt.wasm'))
   const page = await build({ absWorkingDir: radius, bundle: true, write: false,
     platform: 'browser', format: 'iife', tsconfig: 'tsconfig.web.json',
     define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'packaged-ghostty-fixture-asset', setup(build) {
+      build.onResolve({ filter: /ghostty-vt\.wasm\?url$/ }, () => ({ path: 'ghostty', namespace: 'fixture-asset' }))
+      build.onLoad({ filter: /.*/, namespace: 'fixture-asset' }, () => ({
+        contents: `export default ${JSON.stringify(`data:application/wasm;base64,${artifact.toString('base64')}`)}`, loader: 'js',
+      }))
+    } }],
     entryPoints: [join(import.meta.dirname, 'fixtures/terminal-split-focus-page.tsx')] })
-  const css = await readFile(require.resolve('@xterm/xterm/css/xterm.css'), 'utf8')
-  await writeFile(join(runDir, 'page.html'), `<style>${css}</style><div id="root"></div><script>${page.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`)
+  await writeFile(join(runDir, 'page.html'), `<div id="root"></div><script>${page.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`)
   const headers = process.env.RADIUS_ELECTRON_NODE_HEADERS
   assert(headers, 'Pass headers from the exact selected Electron checkout')
   const compiled = spawnSync('xcrun', ['clang++', '-std=c++20', '-fobjc-arc', '-shared', '-undefined', 'dynamic_lookup',

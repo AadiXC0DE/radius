@@ -4,7 +4,7 @@ import XCTest
 @testable import RadiusNativeTabs
 
 private let paletteRows: [RadiusNativeOmniboxSuggestion] = [
-  .init(id: "group", title: "New Tab in Group", paletteAction: "new-tab-in-group", type: "radius-action"),
+  .init(id: "group", title: "New Chat in Group", paletteAction: "new-chat-in-group", type: "radius-action", affordance: "Hold ⌘ to split"),
   .init(id: "terminal", title: "New Terminal", paletteAction: "new-terminal", type: "radius-action", affordance: "Hold ⌘ to split"),
   .init(id: "chat", title: "New Chat", paletteAction: "new-chat", type: "radius-action", affordance: "Hold ⌘ to split"),
 ]
@@ -78,7 +78,7 @@ final class RadiusNativeOmniboxDefaultActionsTests: XCTestCase {
   }
 
   func testNativeIconsAndModifierHints() throws {
-    let symbols = ["folder.badge.plus", "terminal", "bubble.left"]
+    let symbols = ["bubble.left", "terminal", "bubble.left"]
     for (row, symbol) in zip(paletteRows, symbols) {
       let normal = RadiusNativeOmniboxRowPresentation(suggestion: row)
       if row.paletteAction == "new-terminal" {
@@ -88,9 +88,22 @@ final class RadiusNativeOmniboxDefaultActionsTests: XCTestCase {
         XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil))
       }
       let held = RadiusNativeOmniboxRowPresentation(suggestion: row, commandHeld: true)
-      XCTAssertEqual(held.affordance, row.id == "group" ? "" : "Split right")
-      XCTAssertEqual(normal.affordance, row.id == "group" ? "" : "Hold ⌘ to split")
+      XCTAssertEqual(held.affordance, "Split right")
+      XCTAssertEqual(normal.affordance, "Hold ⌘ to split")
     }
+  }
+
+  func testEveryNewTabActionHasAModifierHintButBlankPickersAndContactDoNot() {
+    for action in ["new-chat-in-group", "new-terminal-in-group", "new-chat", "new-terminal", "new-tab-in-group"] {
+      let row = RadiusNativeOmniboxSuggestion(id: action, title: action, paletteAction: action,
+        type: "radius-action", affordance: "Hold ⌘ to split")
+      XCTAssertEqual(RadiusNativeOmniboxRowPresentation(suggestion: row).affordance, "Hold ⌘ to split")
+      XCTAssertEqual(RadiusNativeOmniboxRowPresentation(suggestion: row, commandHeld: true).affordance, "Split right")
+      let blank = RadiusNativeOmniboxSuggestion(id: action, title: action, paletteAction: action, type: "radius-action")
+      XCTAssertEqual(RadiusNativeOmniboxRowPresentation(suggestion: blank, commandHeld: true).affordance, "")
+    }
+    let contact = RadiusNativeOmniboxSuggestion(id: "contact", title: "Contact the team", paletteAction: "contact-team", type: "radius-action")
+    XCTAssertEqual(RadiusNativeOmniboxRowPresentation(suggestion: contact, commandHeld: true).affordance, "")
   }
 }
 

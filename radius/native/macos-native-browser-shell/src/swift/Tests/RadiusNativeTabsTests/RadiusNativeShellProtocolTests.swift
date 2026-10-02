@@ -12,10 +12,6 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
     XCTAssertEqual(state.revision, 17)
     XCTAssertEqual(state.nativeRevision, 13)
     XCTAssertEqual(state.nativeLayoutRevision, 5)
-    XCTAssertEqual(state.chatPanel.mode, .docked)
-    XCTAssertEqual(state.chatPanel.surfaceId, "sidechat:browser-view-contract")
-    XCTAssertEqual(state.chatPanel.browserViewId, "browser-view-contract")
-    XCTAssertEqual(state.chatPanel.conversationId, "conversation-contract")
 
     let encoded = try JSONEncoder().encode(state)
     let object = try XCTUnwrap(
@@ -23,8 +19,6 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
     )
     assertFields(object, model: "state")
 
-    let chatPanel = try XCTUnwrap(object["chatPanel"] as? [String: Any])
-    assertFields(chatPanel, model: "chatPanel")
 
     let tabs = try XCTUnwrap(object["tabs"] as? [[String: Any]])
     assertFields(try XCTUnwrap(tabs.first), model: "tab")
@@ -62,7 +56,7 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
     XCTAssertTrue(state.singlePaneLayout.pwaInstallActionVisible)
     XCTAssertTrue(state.singlePaneLayout.pwaInstallActionEnabled)
     XCTAssertEqual(state.singlePaneLayout.pwaInstallAppName, "Radius Test App")
-    XCTAssertTrue(state.singlePaneLayout.chatActionVisible)
+
     XCTAssertTrue(state.singlePaneLayout.siteMenuVisible)
     let splitPaneToolbars = try XCTUnwrap(
       object["splitPaneToolbars"] as? [[String: Any]]
@@ -155,13 +149,6 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
       .reloadActiveTab(tabId: 11),
       .focusAddress(tabId: 11),
       .openExtensions(tabId: 11),
-      .openChatPanel(tabId: 11),
-      .chatPanelCommand(
-        command: .expand,
-        surfaceId: "sidechat:browser-view-contract",
-        browserViewId: "browser-view-contract",
-        conversationId: "conversation-contract"
-      ),
       .toggleTerminal(tabId: 11, cellId: nil),
       .openProjectGitDiff(tabId: 11, cellId: "cell-primary"),
       .installPwa(tabId: 11, cellId: "cell-primary"),
@@ -201,6 +188,7 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
       .addProject,
       .clearTabs,
       .openProfileMenu(anchorRect: rect),
+      .selectSpace(profileId: "work"),
       .openTabSearch(anchorRect: rect),
       .openDownloads(anchorRect: rect),
       .openSplitMenu(tabId: 11, cellId: "cell-primary", anchorRect: rect),

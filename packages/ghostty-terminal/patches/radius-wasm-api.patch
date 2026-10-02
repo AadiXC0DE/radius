@@ -1,0 +1,83 @@
+diff --git a/src/terminal/c/terminal.zig b/src/terminal/c/terminal.zig
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -32,3 +32,38 @@
+ const log = std.log.scoped(.terminal_c);
+ 
++// Radius: update configuration colors without destroying terminal state.
++// The buffer contains foreground, background, cursor, then 16 ANSI colors.
++export fn radius_ghostty_terminal_set_colors(ptr: ?*anyopaque, values: [*]const u32) void {
++    const wrapper: *TerminalWrapper = @ptrCast(@alignCast(ptr orelse return));
++    const fg = values[0];
++    const bg = values[1];
++    const cursor = values[2];
++    wrapper.terminal.colors.foreground = color.DynamicRGB.init(.{
++        .r = @truncate(fg >> 16), .g = @truncate(fg >> 8), .b = @truncate(fg),
++    });
++    wrapper.terminal.colors.background = color.DynamicRGB.init(.{
++        .r = @truncate(bg >> 16), .g = @truncate(bg >> 8), .b = @truncate(bg),
++    });
++    wrapper.terminal.colors.cursor = color.DynamicRGB.init(.{
++        .r = @truncate(cursor >> 16), .g = @truncate(cursor >> 8), .b = @truncate(cursor),
++    });
++    for (0..16) |index| {
++        const rgb = values[index + 3];
++        wrapper.terminal.colors.palette.set(@intCast(index), .{
++            .r = @truncate(rgb >> 16), .g = @truncate(rgb >> 8), .b = @truncate(rgb),
++        });
++    }
++    wrapper.terminal.flags.dirty.palette = true;
++    wrapper.terminal.flags.dirty.clear = true;
++}
++
++// Radius: search must distinguish hard newlines from wrapped history rows.
++export fn radius_ghostty_history_row_wrapped(ptr: ?*anyopaque, y: c_int) bool {
++    const wrapper: *const TerminalWrapper = @ptrCast(@alignCast(ptr orelse return false));
++    if (y < 0 or y >= getScrollbackLength(ptr)) return false;
++    const pages = &wrapper.terminal.screens.active.pages;
++    const pin = pages.pin(.{ .history = .{ .y = @intCast(y) } }) orelse return false;
++    return pin.rowAndCell().row.wrap_continuation;
++}
++
+ /// Response handler that processes VT sequences and queues responses.
+diff --git a/src/terminal/PageList.zig b/src/terminal/PageList.zig
+--- a/src/terminal/PageList.zig
++++ b/src/terminal/PageList.zig
+@@ -28,7 +28,11 @@
+ /// too small will cause the pool to have to allocate more memory later.
+ /// This should be set to some reasonable minimum that we expect a terminal
+ /// window to scroll into quickly.
+-const page_preheat = 4;
++// Wasm linear memory cannot be returned to the OS after a terminal closes.
++// Start with the one page needed by an ordinary viewport and grow on demand,
++// rather than retaining native-style spare pages in every browser document.
++// The native pool and the scrollback capacity policy remain unchanged.
++const page_preheat = if (@import("builtin").target.cpu.arch.isWasm()) 1 else 4;
+ 
+ /// The list of pages in the screen. These are expected to be in order
+ /// where the first page is the topmost page (scrollback) and the last is
+@@ -341,7 +341,8 @@
+-        // In runtime safety modes we have to memset because the Zig allocator
+-        // interface will always memset to 0xAA for undefined. In non-safe modes
+-        // we use a page allocator and the OS guarantees zeroed memory.
+-        if (comptime std.debug.runtime_safety) @memset(page_buf, 0);
++        // Wasm's page_allocator recycles linear-memory blocks and cannot
++        // provide mmap's zero-fill guarantee. Clear newly acquired pages in
++        // all Wasm optimization modes, as well as debug allocator poison.
++        if (comptime std.debug.runtime_safety or @import("builtin").target.cpu.arch.isWasm())
++            @memset(page_buf, 0);
+ 
+         // Initialize the first set of pages to contain our viewport so that
+         // the top of the first page is always the active area.
+@@ -2676,6 +2677,8 @@
+-    // Required only with runtime safety because allocators initialize
+-    // to undefined, 0xAA.
+-    if (comptime std.debug.runtime_safety) @memset(page_buf, 0);
++    // This path also allocates pages during resize, reflow and scrollback
++    // growth. Recycled Wasm memory must be cleared even in ReleaseSmall;
++    // native page allocators retain their existing zero-fill fast path.
++    if (comptime std.debug.runtime_safety or @import("builtin").target.cpu.arch.isWasm())
++        @memset(page_buf, 0);
+ 
+     page.* = .{
+         .data = .initBuf(.init(page_buf), layout),

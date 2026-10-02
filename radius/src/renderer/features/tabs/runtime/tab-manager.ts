@@ -2581,12 +2581,10 @@ export class TabManager {
         })
         return
       }
-      const sourceIndex = this.tabs.indexOf(wc)
-      const popupIndex = sourceIndex >= 0 ? sourceIndex + 1 : this.tabs.length
+      const namespace = getWebContentsNamespace()
       const opened = Number.isInteger(targetWebContentsId) && targetWebContentsId > 0
-        ? getWebContentsNamespace().fromId(targetWebContentsId, {
+        ? namespace.fromId(targetWebContentsId, {
           adopt: true,
-          index: popupIndex,
         })
         : null
       if (opened && targetUrl && targetUrl !== url) {
@@ -2601,7 +2599,23 @@ export class TabManager {
         })
         return
       }
-      this.adopt(opened, { index: popupIndex })
+      // The fork has already committed placement and membership. In particular,
+      // an omnibox new-tab search appends without inheriting the source group,
+      // whereas a page-created child may belong directly after its opener.
+      // Publish that authoritative order before the popup handler lays out tabs.
+      const nativeSnapshot = namespace.getCurrentWindowSnapshot(opened)
+      const nativeIndex = nativeSnapshot.ids.indexOf(opened.id)
+      if (nativeIndex < 0) {
+        console.error('[tab-manager] native new-window target left its window before adoption', {
+          sourceWebContentsId: wc.id,
+          targetWebContentsId: opened.id,
+        })
+        return
+      }
+      this.batch(() => {
+        this.adopt(opened, { index: nativeIndex })
+        this.foldNativeSnapshotOrder(nativeSnapshot.ids, [opened])
+      })
       this.popupOpenHandler?.({
         source: wc,
         webContents: opened,

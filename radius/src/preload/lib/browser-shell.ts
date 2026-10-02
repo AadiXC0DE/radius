@@ -50,6 +50,7 @@ import {
   TEAROUT_PREVIEW_UPDATE_CHANNEL,
   TEAROUT_SOURCE_HOVER_STATE_EVENT,
   TEAROUT_TARGET_ADOPTED_CHANNEL,
+  TEAROUT_TARGET_FAILED_CHANNEL,
   TEAROUT_TARGET_BAR_LAYOUT_CHANNEL,
   TEAROUT_TARGET_COMMIT_EVENT,
   TEAROUT_TARGET_HOVER_ENTER_EVENT,
@@ -104,7 +105,6 @@ import {
   TAB_SWITCHER_UPDATE_CHANNEL,
 } from '@shared/tabs/tab-switcher'
 import {
-  BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
   BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL,
   BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL,
@@ -283,15 +283,12 @@ import {
 import {
   NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
   NATIVE_BROWSER_SHELL_HIDE_CHANNEL,
-  NATIVE_BROWSER_SHELL_CONTENT_SURFACE_ATTACH_CHANNEL,
-  NATIVE_BROWSER_SHELL_CONTENT_SURFACE_DETACH_CHANNEL,
   NATIVE_BROWSER_SHELL_INTENT_EVENT,
   NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
   NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,
   NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
   NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT,
   type NativeBrowserShellCommandResult,
-  type NativeBrowserShellContentSurfaceRequest,
   type NativeBrowserShellIntent,
   type NativeBrowserShellState,
   type NativeBrowserShellViewportDiagnostics,
@@ -628,6 +625,7 @@ import {
   TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
+  TERMINAL_OUTPUT_PAUSED_CHANNEL,
   TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
@@ -641,6 +639,7 @@ import {
   type BrowserShellTerminalEventSubscriptionRequest,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
+  type BrowserShellTerminalOutputPausedRequest,
   type BrowserShellTerminalRunProjectScriptRequest,
   type BrowserShellTerminalSnapshot,
   type BrowserShellTerminalStartRequest,
@@ -1564,13 +1563,9 @@ export const browserShell = {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL, request) as Promise<boolean>
   },
   consumePendingTabTearOut: () => {
-    return (ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>)
-      .then((pending) => {
-        if (pending) {
-          pendingTabTearOutCache.markConsumed()
-        }
-        return pending
-      })
+    // Reading is not acceptance. Keep bootstrap suppressed until native
+    // ownership and the target projection have both been acknowledged.
+    return ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>
   },
   openPagePopupWindow: (request: BrowserShellOpenPagePopupWindowRequest) => {
     return ipcRenderer.invoke(PAGE_POPUP_OPEN_WINDOW_CHANNEL, request) as Promise<BrowserShellOpenPagePopupWindowResponse>
@@ -1602,7 +1597,15 @@ export const browserShell = {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_COMMIT_CHANNEL, request) as Promise<void>
   },
   markTabTearOutTargetAdopted: (request: TargetTearOutAdoptedRequest) => {
-    return ipcRenderer.invoke(TEAROUT_TARGET_ADOPTED_CHANNEL, request) as Promise<void>
+    return (ipcRenderer.invoke(TEAROUT_TARGET_ADOPTED_CHANNEL, request) as Promise<void>)
+      .then(() => { pendingTabTearOutCache.markConsumed() })
+  },
+  markTabTearOutTargetFailed: (request: TargetTearOutAdoptedRequest) => {
+    return (ipcRenderer.invoke(TEAROUT_TARGET_FAILED_CHANNEL, request) as Promise<boolean>)
+      .then((returned) => {
+        if (returned) pendingTabTearOutCache.markConsumed()
+        return returned
+      })
   },
   onTabTearOutPendingAdoption: (callback: (payload: { previewSessionId: string }) => void) => {
     const handler = (_event: IpcRendererEvent, payload: { previewSessionId: string }) => {
@@ -1746,11 +1749,12 @@ export const browserShell = {
   },
   runBrowserShortcut: (
     id: BrowserShortcutId,
-    options?: { source?: 'keyboard' | 'menu' },
+    options?: { source?: 'keyboard' | 'menu'; targetTabId?: number | null },
   ) => {
     return ipcRenderer.invoke(BROWSER_SHORTCUT_RUN_CHANNEL, {
       id,
       source: options?.source,
+      targetTabId: options?.targetTabId,
     }) as Promise<boolean>
   },
   closeNativeActiveTabFast: (request: NativeActiveTabCloseFastRequest) => {
@@ -1872,9 +1876,6 @@ export const browserShell = {
         ipcRenderer.removeListener(WARM_NEWTAB_BURST_SETTLED_CHANNEL, handler)
       }
     },
-  },
-  setChatPanelEscapeShortcutActive: (active: boolean) => {
-    ipcRenderer.send(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, active)
   },
   setBrowserTabShortcutFocus: (state: BrowserTabShortcutFocusState) => {
     ipcRenderer.send(BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL, state)
@@ -2636,18 +2637,6 @@ export const browserShell = {
   hideNativeBrowserShell: (shellId: string) => {
     return ipcRenderer.invoke(NATIVE_BROWSER_SHELL_HIDE_CHANNEL, shellId) as Promise<boolean>
   },
-  attachNativeBrowserShellContentSurface: (request: NativeBrowserShellContentSurfaceRequest) => {
-    return ipcRenderer.invoke(
-      NATIVE_BROWSER_SHELL_CONTENT_SURFACE_ATTACH_CHANNEL,
-      request,
-    ) as Promise<boolean>
-  },
-  detachNativeBrowserShellContentSurface: (request: NativeBrowserShellContentSurfaceRequest) => {
-    return ipcRenderer.invoke(
-      NATIVE_BROWSER_SHELL_CONTENT_SURFACE_DETACH_CHANNEL,
-      request,
-    ) as Promise<boolean>
-  },
   getNativeBrowserShellViewportDiagnosticsForTest: (webContentsId: number) => {
     return ipcRenderer.invoke(
       NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
@@ -3332,6 +3321,8 @@ export const browserShell = {
     resize: (request: BrowserShellTerminalResizeRequest) => {
       return ipcRenderer.invoke(TERMINAL_RESIZE_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
     },
+    setOutputPaused: (request: BrowserShellTerminalOutputPausedRequest) =>
+      ipcRenderer.invoke(TERMINAL_OUTPUT_PAUSED_CHANNEL,request) as Promise<BrowserShellTerminalActionResponse>,
     runProjectScript: (request: BrowserShellTerminalRunProjectScriptRequest) => {
       return ipcRenderer.invoke(
         TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,

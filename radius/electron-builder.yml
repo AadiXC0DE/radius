@@ -44,6 +44,8 @@ files:
   - '!docs/**'
   - '!scripts/**'
   - '!native/**'
+  # A stale workspace install must not reintroduce the retired terminal engine.
+  - '!**/node_modules/@xterm/**'
   - '!*.p12'
   - '!*.cer'
   - '!electron.vite.config.{js,ts,mjs,cjs}'

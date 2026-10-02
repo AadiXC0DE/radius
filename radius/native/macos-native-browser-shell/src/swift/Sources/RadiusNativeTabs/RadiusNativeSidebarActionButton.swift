@@ -4,15 +4,18 @@ import QuartzCore
 /// Native Clear/section actions keep a stable hit target while providing the
 /// same light/dark hover feedback as the surrounding Radius sidebar controls.
 class RadiusNativeSidebarActionButton: NSButton {
-  enum Surface { case plain, raised, tile, toolbar }
+  enum Surface { case plain, raised, tile, toolbar, text, placeholder }
   private var tracking: NSTrackingArea?
   private var hovered = false
   private var pressed = false
+  private var keyboardFocused = false
   private var dark = false
   private var menuOpen = false
   private var surface: Surface = .plain
   var onFocusChanged: ((Bool) -> Void)?
+  var interactionReducedMotion = false { didSet { refreshPaint() } }
   var leadingContentInset: CGFloat = 0 { didSet { needsDisplay = true } }
+  var trailingContentInset: CGFloat = 0 { didSet { needsDisplay = true } }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -25,6 +28,7 @@ class RadiusNativeSidebarActionButton: NSButton {
   func update(dark: Bool, surface: Surface = .plain) {
     self.dark = dark; self.surface = surface
     if surface == .raised { clipsToBounds = false }
+    if surface == .text || surface == .placeholder { (cell as? NSButtonCell)?.highlightsBy = [] }
     refreshPaint()
   }
   override func layout() {
@@ -36,7 +40,7 @@ class RadiusNativeSidebarActionButton: NSButton {
   override var alignmentRectInsets: NSEdgeInsets {
     // NSButton's standard bezel adds invisible, symbol-dependent alignment
     // outsets even when isBordered is false. Our tile layer fills the frame.
-    surface == .plain ? super.alignmentRectInsets : NSEdgeInsets()
+    surface == .plain || surface == .text ? super.alignmentRectInsets : NSEdgeInsets()
   }
   override func highlight(_ flag: Bool) {
     super.highlight(flag); pressed = flag; refreshPaint()
@@ -49,12 +53,12 @@ class RadiusNativeSidebarActionButton: NSButton {
 
   override func becomeFirstResponder() -> Bool {
     let accepted = super.becomeFirstResponder()
-    if accepted { onFocusChanged?(true) }
+    if accepted { keyboardFocused = true; refreshPaint(); onFocusChanged?(true) }
     return accepted
   }
   override func resignFirstResponder() -> Bool {
     let accepted = super.resignFirstResponder()
-    if accepted { onFocusChanged?(false) }
+    if accepted { keyboardFocused = false; refreshPaint(); onFocusChanged?(false) }
     return accepted
   }
 
@@ -76,8 +80,10 @@ class RadiusNativeSidebarActionButton: NSButton {
     super.mouseDown(with: event)
   }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
-    hovered = false; pressed = false; refreshPaint()
+    hovered = false; pressed = false; keyboardFocused = false; refreshPaint()
+    if surface == .text { layer?.removeAnimation(forKey: kCATransition) }
     super.viewWillMove(toWindow: newWindow)
+    if surface == .placeholder { layer?.removeAnimation(forKey: "placeholder-hover") }
   }
   private func updateShadowPath() {
     guard let layer else { return }
@@ -92,6 +98,8 @@ class RadiusNativeSidebarActionButton: NSButton {
     let active = isEnabled && (hovered || pressed || menuOpen)
     let background: NSColor
     switch surface {
+    case .text:
+      background = .clear
     case .plain:
       background = active
         ? NSColor.white.withAlphaComponent(dark ? (pressed ? 0.04 : 0.08) : (pressed ? 0.25 : 0.5)) : .clear
@@ -107,6 +115,10 @@ class RadiusNativeSidebarActionButton: NSButton {
       background = active
         ? (dark ? NSColor.white : NSColor.black).withAlphaComponent(
           dark ? (pressed ? 0.20 : 0.12) : (pressed ? 0.14 : 0.08)) : .clear
+    case .placeholder:
+      background = NSColor.white.withAlphaComponent(dark
+        ? (active && pressed ? 0.16 : active ? 0.105 : 0.04)
+        : (active && pressed ? 0.70 : active ? 0.50 : 0.20))
     }
     let previousBackground = layer.presentation()?.backgroundColor ?? layer.backgroundColor
     let backgroundChanged = layer.backgroundColor != background.cgColor
@@ -114,6 +126,14 @@ class RadiusNativeSidebarActionButton: NSButton {
     layer.backgroundColor = background.cgColor
     layer.borderWidth = surface == .raised ? 0.5 : 0
     layer.borderColor = NSColor.labelColor.withAlphaComponent(dark ? 0.3 : 0.25).cgColor
+    if surface == .placeholder {
+      layer.borderWidth = keyboardFocused && isEnabled ? 1 : 0
+      layer.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+      let text = (active || keyboardFocused)
+        ? RadiusNativeTabAppearance.radiusDefaults.activeText(dark: dark)
+        : RadiusNativeTabAppearance.radiusDefaults.secondaryText(dark: dark)
+      contentTintColor = isEnabled ? NSColor(cgColor: text.withAlpha(1).chromeCGColor) : .disabledControlTextColor
+    }
     layer.shadowColor = NSColor.black.cgColor
     // The layer-backed button's shadow uses screen-oriented Y: positive drops
     // below the tile. Keep this independent of NSStackView's layout direction.
@@ -127,6 +147,39 @@ class RadiusNativeSidebarActionButton: NSButton {
       alphaValue = isEnabled ? 1 : 0.45
     }
     CATransaction.commit()
+    if surface == .placeholder {
+      if interactionReducedMotion || !isEnabled { layer.removeAnimation(forKey: "placeholder-hover") }
+      else if backgroundChanged {
+        layer.removeAnimation(forKey: "placeholder-hover")
+        if let previousBackground, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          let animation = CABasicAnimation(keyPath: "backgroundColor")
+          animation.fromValue = previousBackground
+          animation.toValue = background.cgColor
+          animation.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+          animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          layer.add(animation, forKey: "placeholder-hover")
+        }
+      }
+    }
+    if surface == .text {
+      // Text-only actions get stronger foreground contrast, never a hover pill.
+      // Keep font, alignment, and the section-owned visibility alpha unchanged.
+      let color: NSColor = !isEnabled ? .disabledControlTextColor
+        : (active || keyboardFocused) ? .labelColor : .secondaryLabelColor
+      let next = NSAttributedString(string: title, attributes: [
+        .font: font ?? NSFont.systemFont(ofSize: 12), .foregroundColor: color])
+      if !attributedTitle.isEqual(to: next) {
+        attributedTitle = next
+        layer.removeAnimation(forKey: kCATransition)
+        if isEnabled, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          let fade = CATransition()
+          fade.type = .fade
+          fade.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+          fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          layer.add(fade, forKey: kCATransition)
+        }
+      }
+    }
     if surface == .toolbar, backgroundChanged {
       layer.removeAnimation(forKey: "toolbar-hover")
       if let previousBackground, isEnabled, window != nil,
@@ -142,6 +195,74 @@ class RadiusNativeSidebarActionButton: NSButton {
   }
 }
 
+/// An actual button with the same measured icon/title boxes as a normal tab.
+/// At 34pt high: 18pt icon and line + 8pt above/below; x = 8 + 18 + 8 = 34.
+/// The labels are decorative so the full row remains one pointer/VoiceOver target.
+final class RadiusNativeAddProjectButton: RadiusNativeSidebarActionButton {
+  let projectIcon = NSImageView()
+  let projectTitle = RadiusNativeTabLabel()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    title = ""
+    setButtonType(.momentaryChange)
+    focusRingType = .none // The inset focus border preserves the row's measured outer bounds.
+    layer?.cornerRadius = CGFloat(RadiusNativeTabMetrics.radiusDefaults.rowCornerRadius)
+    projectIcon.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)
+    projectIcon.imageScaling = .scaleProportionallyDown
+    projectIcon.setAccessibilityElement(false)
+    projectTitle.stringValue = "Add a project"
+    projectTitle.font = .systemFont(ofSize: CGFloat(RadiusNativeTabAppearance.radiusDefaults.tabTitleFontSize), weight: .medium)
+    projectTitle.lineBreakMode = .byTruncatingTail
+    projectTitle.setAccessibilityElement(false)
+    addSubview(projectIcon)
+    addSubview(projectTitle)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Add a project")
+    setAccessibilityHelp("Choose a folder to add as a project")
+    setAccessibilityIdentifier("radius.native-shell.projects-empty.add-project")
+    setAccessibilityChildren([])
+    update(dark: false, surface: .placeholder)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override var isFlipped: Bool { true }
+  override var acceptsFirstResponder: Bool { isEnabled }
+  override var contentTintColor: NSColor? {
+    didSet {
+      projectIcon.contentTintColor = contentTintColor
+      projectTitle.textColor = contentTintColor ?? .secondaryLabelColor
+    }
+  }
+  override func layout() {
+    super.layout()
+    let geometry = RadiusTabChromeLayoutEngine.layout(bounds: bounds, variant: .normal)
+    projectIcon.frame = geometry.iconFrame
+    projectTitle.frame = geometry.titleFrame
+  }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, super.hitTest(point) != nil else { return nil }
+    return self
+  }
+  override func resetCursorRects() {
+    if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
+    // The command disables this button synchronously while the picker opens.
+    // Report the accepted press, not the now-disabled post-dispatch state.
+    performClick(nil)
+    return true
+  }
+  override func keyDown(with event: NSEvent) {
+    if isEnabled && RadiusNativeTabKeyboardInteraction.activates(
+      keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers) {
+      performClick(nil)
+    } else { super.keyDown(with: event) }
+  }
+}
+
 /// Opt-in drawing for the Clear control only. Overriding NSButton drawing on
 /// the shared class changes AppKit's layer orientation, including tile shadows.
 final class RadiusNativePaddedSidebarActionButton: RadiusNativeSidebarActionButton {
@@ -151,11 +272,11 @@ final class RadiusNativePaddedSidebarActionButton: RadiusNativeSidebarActionButt
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    guard leadingContentInset > 0 else { super.draw(dirtyRect); return }
+    guard leadingContentInset > 0 || trailingContentInset > 0 else { super.draw(dirtyRect); return }
     // Inset only the native cell's paint, not its button/hit/hover rectangle.
     let inset = min(leadingContentInset, bounds.width)
     cell?.draw(withFrame: CGRect(x: bounds.minX + inset, y: bounds.minY,
-      width: bounds.width - inset, height: bounds.height), in: self)
+      width: max(0, bounds.width - inset - trailingContentInset), height: bounds.height), in: self)
   }
 }
 

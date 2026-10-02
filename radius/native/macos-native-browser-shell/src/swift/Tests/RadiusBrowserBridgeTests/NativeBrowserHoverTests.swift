@@ -37,7 +37,7 @@ import XCTest
   func details(_ context: RadiusNativeHoverContext) -> RadiusNativeHoverDetails {
     .init(items: Dictionary(uniqueKeysWithValues: context.previewTabIDs.map {
       ($0, .init(title: "Tab \($0)", subtitle: "fixture.test"))
-    }), bookmarkFilled: true, showBookmarkAction: true, showChatAction: true)
+    }), bookmarkFilled: true, showBookmarkAction: true)
   }
   func advance(_ delta: TimeInterval) {
     now += delta
@@ -201,11 +201,81 @@ import XCTest
     let request = try h.source.request(details: h.details(h.source.context))
     XCTAssertEqual(request.items.map(\.url),[h.source.context.observation.catalog.tabs[0].url])
     XCTAssertTrue(request.bookmarkFilled); XCTAssertFalse(request.pinned)
-    XCTAssertThrowsError(try h.source.request(details: .init(items: [:],bookmarkFilled: false,showBookmarkAction: false,showChatAction: false)))
+
     XCTAssertThrowsError(try RadiusNativeHoverSource.make(tabID: 999,observation: h.source.context.observation,
       anchor: h.source.anchor,envelope: h.source.envelope))
     XCTAssertThrowsError(try RadiusNativeHoverSource.make(tabID: 100,observation: h.source.context.observation,
       anchor: .zero,envelope: h.source.envelope))
+    await h.controller.shutdown()
+  }
+
+  func testPinnedTileUsesBottomRightPresentationWithoutMovingItsObservedAnchor() async throws {
+    let h = try await make()
+    let original = h.source.context.observation
+    let catalog = NativeBrowserCatalog(snapshot: original.catalog.snapshot,
+      tabs: original.catalog.tabs.map { tab in
+        .init(webContentsID: tab.webContentsID,
+          flags: tab.webContentsID == 100 ? tab.flags.union(.pinned) : tab.flags,
+          group: tab.group, split: tab.split, title: tab.title, url: tab.url)
+      }, groups: original.catalog.groups)
+    let observed = try NativeBrowserWindowObservation(catalog: catalog,
+      activeNavigation: original.activeNavigation, layout: original.layout)
+    for width in [50.0, 172, 340] { for height in [32.0, 40, 52] {
+      let tile = CGRect(x: 182, y: 18, width: width, height: height)
+      h.source = try .make(tabID: 100, observation: observed, anchor: tile, envelope: h.source.envelope)
+      let request = try h.source.request(details: h.details(h.source.context))
+      XCTAssertEqual(h.source.anchor, tile, "Identity checks keep the actual tile bounds")
+      XCTAssertEqual(request.anchorRect.cgRect, tile.offsetBy(dx: 0, dy: height))
+      XCTAssertTrue(request.pinned)
+      XCTAssertEqual(request.placement, "right")
+      // Convert the top-down request to screen coordinates as the session does.
+      let anchor = request.anchorRect.cgRect
+      let screen = CGRect(x: anchor.minX, y: 800 - anchor.maxY, width: anchor.width, height: anchor.height)
+      let frame = RadiusNativeTabHoverCardPresentation.panelFrame(anchorScreenRect: screen,
+        cardSize: .init(width: 264, height: 288),
+        hostWindowFrame: .init(x: 0, y: 0, width: 1100, height: 800), placement: request.placement)
+      XCTAssertEqual(frame.minX, tile.maxX + RadiusNativeTabHoverCardPresentation.anchorGap)
+      XCTAssertEqual(frame.maxY, 800 - tile.maxY, "The card begins at the bottom of the actual tile")
+    } }
+    await h.show()
+    h.controller.leave(100); h.advance(0.139)
+    h.event("card-hover-enter"); h.advance(1)
+    XCTAssertTrue(h.controller.isPresented, "Crossing the corner gap into the card must preserve it")
+    h.event("button-click", button: "pin"); await h.settle()
+    XCTAssertEqual(h.actions.first?.0, .setPinned(false))
+    await h.controller.shutdown()
+  }
+
+  func testNativeOnlySplitPreviewProjectsTheSameWholeLayoutForEveryHoveredLeaf() async throws {
+    let h = try await make()
+    let original = h.source.context.observation
+    func id(_ value: String) -> NativeBrowserLayoutID { .init(value: value, utf8: Data(value.utf8)) }
+    func leaf(_ value: Int32) -> NativeBrowserLayoutNode {
+      .init(id: id("leaf-\(value)"), metadataJSON: nil, kind: .leaf, webContentsID: value, children: [])
+    }
+    let layout = NativeBrowserLayout(snapshot: original.snapshot,
+      slots: [.init(id: id("split-slot"), metadataJSON: nil, rootNodeIndex: 0)], nodes: [
+        .init(id: id("root"), metadataJSON: nil, kind: .horizontal, webContentsID: nil,
+          children: [.init(nodeIndex: 1, size: 1), .init(nodeIndex: 2, size: 3)]),
+        leaf(100), leaf(101),
+      ], activeSlotIndex: 0, focusedNodeIndex: 1, tabIDsInOrder: [100, 101])
+    let observed = try NativeBrowserWindowObservation(catalog: original.catalog,
+      activeNavigation: original.activeNavigation, layout: layout)
+    var previous: [RadiusNativeTabHoverPreviewPane]?
+    for hovered: Int32 in [100, 101] {
+      let source = try RadiusNativeHoverSource.make(tabID: hovered, observation: observed,
+        anchor: h.source.anchor, envelope: h.source.envelope)
+      let request = try source.request(details: h.details(source.context))
+      let panes = try XCTUnwrap(request.previewPanes)
+      XCTAssertEqual(panes.map(\.tabId), [100, 101])
+      XCTAssertEqual(panes.map { $0.rect.cgRect }, [
+        CGRect(x: 0, y: 0, width: 0.25, height: 1),
+        CGRect(x: 0.25, y: 0, width: 0.75, height: 1),
+      ])
+      if let previous { XCTAssertEqual(panes, previous) }
+      previous = panes
+      XCTAssertNil(request.previewDataUri)
+    }
     await h.controller.shutdown()
   }
 

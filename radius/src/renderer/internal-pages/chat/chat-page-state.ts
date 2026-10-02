@@ -27,6 +27,7 @@ export interface PersistedChatPageState {
     queuedMessages: PersistedQueuedComposerMessage[]
     imageAttachments: ChatAttachment[]
     quoteAttachments: PersistedQuoteAttachment[]
+    dismissedPageContextId?: string
   }
   ui: {
     terminalOpen: boolean
@@ -153,6 +154,9 @@ export function normalizeChatPageState(chatId: string, value: unknown): Persiste
       queuedMessages: readQueuedMessages(composer.queuedMessages),
       imageAttachments: readAttachments(composer.imageAttachments),
       quoteAttachments: readQuoteAttachments(composer.quoteAttachments),
+      ...(readString(composer.dismissedPageContextId)
+        ? { dismissedPageContextId: readString(composer.dismissedPageContextId) }
+        : {}),
     },
     ui: {
       terminalOpen: ui.terminalOpen === true,

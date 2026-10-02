@@ -9,6 +9,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private let trailing = RadiusNativeTabChromeButton(glyph: .squarePen, iconSize: 14, strokeWidth: 2.1)
   private let label = RadiusNativeTabLabel()
   private let worktree = RadiusNativeGroupWorktreeMark()
+  private let folderIcon = RadiusNativeProjectFolderIconView(frame: .zero)
   private let preview: RadiusNativeGroupFaviconPreviewView
   private var state: RadiusNativeGroupHeaderChrome?
   private var area: NSTrackingArea?
@@ -36,6 +37,8 @@ final class RadiusNativeGroupHeaderView: NSView {
     label.setAccessibilityElement(false)
     for view in [leading, label, worktree, disclosure, trailing] { addSubview(view) }
     leading.addSubview(preview)
+    leading.addSubview(folderIcon)
+    folderIcon.isHidden = true
     leading.onHoverChanged = { [weak preview = preview] hovered in preview?.alphaValue = hovered ? 1 : 0.75 }
     for button in [leading, disclosure, trailing] {
       button.target = self
@@ -87,7 +90,9 @@ final class RadiusNativeGroupHeaderView: NSView {
       button.setAccessibilityIdentifier("radius.native-shell.group.\(next.groupID).\(button === leading ? "toggle" : button === disclosure ? "disclosure" : "action")")
     }
     leading.setGlyph(next.leadingGlyph ?? .chevronDown, size: next.leadingSize, stroke: next.leadingStroke, label: next.toggleLabel)
-    leading.setGlyphHidden(next.leadingGlyph == nil)
+    leading.setGlyphHidden(next.project || next.leadingGlyph == nil)
+    folderIcon.expanded = !next.collapsed
+    folderIcon.isHidden = !next.project
     leading.setAccessibilityExpanded(!next.collapsed)
     leading.setAccessibilityValue(next.collapsed ? 0 : 1)
     leading.toolTip = next.toggleLabel
@@ -119,6 +124,9 @@ final class RadiusNativeGroupHeaderView: NSView {
     leading.frame = boxes.leading; label.frame = boxes.title
     disclosure.frame = boxes.disclosure; trailing.frame = boxes.trailing; worktree.frame = boxes.worktree
     preview.frame = CGRect(x: 2, y: 1, width: 22, height: 22)
+    // 20pt canvas / 17pt visible ink, centered on the existing favicon column.
+    // The 26×24 disclosure hit target and title edge are unchanged.
+    folderIcon.frame = CGRect(x: leading.bounds.midX - 10, y: leading.bounds.midY - 10, width: 20, height: 20)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {

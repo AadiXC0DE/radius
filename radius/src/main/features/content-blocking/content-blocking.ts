@@ -25,6 +25,7 @@ type ElectronContentBlockingSession = Session & {
 
 type RegisterContentBlockingHandlersOptions = {
   resolveSessionForWindow?: (window: BrowserWindow | null) => Session | null | undefined
+  enableConfiguredBlockingForWindow?: (window: BrowserWindow | null) => void
 }
 
 let contentBlockingHandlersRegistered = false
@@ -109,10 +110,12 @@ function getSiteState(
 function setSiteEnabled(
   browserSession: ElectronContentBlockingSession,
   request: BrowserShellContentBlockingSetSiteEnabledRequest,
+  enableConfiguredBlocking?: () => void,
 ): BrowserShellContentBlockingSiteState {
   const url = String(request?.url || '')
   if (request?.enabled === true) {
-    browserSession.setContentBlockingPrefs?.({
+    if (enableConfiguredBlocking) enableConfiguredBlocking()
+    else browserSession.setContentBlockingPrefs?.({
       enabled: true,
       blockAds: true,
       blockTrackers: true,
@@ -139,7 +142,10 @@ export function registerContentBlockingHandlers(
   ipcMain.handle(
     CONTENT_BLOCKING_SET_SITE_ENABLED_CHANNEL,
     (event, request: BrowserShellContentBlockingSetSiteEnabledRequest) => {
-      return setSiteEnabled(resolveSessionForEvent(event, options), request)
+      return setSiteEnabled(resolveSessionForEvent(event, options), request,
+        options.enableConfiguredBlockingForWindow
+          ? () => options.enableConfiguredBlockingForWindow?.(BrowserWindow.fromWebContents(event.sender))
+          : undefined)
     },
   )
 }

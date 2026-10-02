@@ -1485,7 +1485,7 @@ function internalLifecyclePolicyProbeScript(projectPath) {
 
     const rehydration = {
       chat: await discardAndReactivate(chatTabId, '.internal-chat-surface'),
-      terminal: await discardAndReactivate(terminalTabId, '.xterm-screen'),
+      terminal: await discardAndReactivate(terminalTabId, '[data-terminal-engine="libghostty-vt"] canvas'),
       diff: await discardAndReactivate(diffTabId, '#app > *'),
     }
     const finalSnapshot = ns.getCurrentWindowSnapshot()

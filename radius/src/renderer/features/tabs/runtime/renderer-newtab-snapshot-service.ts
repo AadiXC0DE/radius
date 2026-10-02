@@ -1,5 +1,5 @@
 import type { RendererAgentAuthStatusSnapshot } from '@renderer/features/chat/host/renderer-agent-auth-status-store'
-import type { ChatInternalPageBridgeAuxiliarySurface } from '@renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service'
+import { normalizeChatPageContextSeed } from '@shared/chat/chat-page-context'
 import type {
   NativeBrowserShellTabsSource,
   NativeBrowserShellTabsSourceSnapshot,
@@ -62,7 +62,6 @@ interface GlobalSnapshotCache {
 export interface RendererNewtabSnapshotDependencies {
   agentAuth: RendererNewtabSnapshotStateSource<RendererAgentAuthStatusSnapshot>
   archivedProjects: RendererNewtabSnapshotStateSource<readonly ArchivedProject[]>
-  auxiliarySurface: RendererNewtabSnapshotStateSource<ChatInternalPageBridgeAuxiliarySurface | null>
   available: () => boolean
   encodeGroupId: (groupId: string) => string
   postGlobal: (webContents: NewtabHostWebContents, snapshot: NewtabGlobalSnapshot) => void
@@ -148,8 +147,10 @@ export function buildNewtabTabSnapshot(
   workspaceGroupId: string | null,
   encodeGroupId: (groupId: string) => string,
 ): NewtabTabSnapshot {
+  const chatPageContext = normalizeChatPageContextSeed(extras?.chatPageContext)
   return {
     browserTabId,
+    ...(chatPageContext ? { chatPageContext } : {}),
     automationGroupId: workspaceGroupId ? encodeGroupId(workspaceGroupId) : null,
     projectAttachment: {
       projectPath: extras?.projectPath ?? null,
@@ -166,6 +167,7 @@ function tabSnapshotSignature(snapshot: NewtabTabSnapshot): string {
   return JSON.stringify([
     snapshot.browserTabId,
     snapshot.automationGroupId ?? null,
+    snapshot.chatPageContext ?? null,
     attachment.projectPath,
     attachment.projectLabel,
     attachment.workspaceKind ?? null,
@@ -178,7 +180,7 @@ function tabSnapshotSignature(snapshot: NewtabTabSnapshot): string {
  * Window-lifetime owner of host-to-newtab snapshot projection and delivery.
  *
  * The service owns no committed browser state. It re-reads the Electron-backed
- * tab source for both the active tab and detached sidechat owner, then projects
+ * tab source for the active tab, then projects
  * shared renderer stores into the two typed page snapshots. React is not part
  * of target selection, retry timing, ready replay, or cleanup.
  */
@@ -186,7 +188,7 @@ export class RendererNewtabSnapshotService {
   private owner: object | null = null
   private source: NewtabSnapshotSource | null = null
   private releases: Array<() => void> = []
-  private records = new Map<'active' | 'sidechat', NewtabSnapshotRecord>()
+  private records = new Map<'active', NewtabSnapshotRecord>()
   private globalCache: GlobalSnapshotCache | null = null
 
   constructor(private readonly dependencies: RendererNewtabSnapshotDependencies) {}
@@ -204,7 +206,6 @@ export class RendererNewtabSnapshotService {
         source.subscribe(this.reconcile),
         this.dependencies.agentAuth.subscribe(this.reconcile),
         this.dependencies.archivedProjects.subscribe(this.reconcile),
-        this.dependencies.auxiliarySurface.subscribe(this.reconcile),
         this.dependencies.recentProjects.subscribe(this.reconcile),
         this.dependencies.settings.subscribe(this.reconcile),
         this.dependencies.skills.subscribe(this.reconcile),
@@ -238,14 +239,7 @@ export class RendererNewtabSnapshotService {
       global,
     )
 
-    const auxiliary = this.dependencies.auxiliarySurface.getSnapshot()
-    const sidechatTarget = auxiliary && !auxiliary.webContents.isDestroyed
-      ? {
-          browserTabId: auxiliary.binding.browserTabId,
-          webContents: auxiliary.webContents as NewtabHostWebContents,
-        }
-      : null
-    this.reconcileTarget('sidechat', sidechatTarget, sourceSnapshot, global)
+
   }
 
   private targetForTab(
@@ -300,7 +294,7 @@ export class RendererNewtabSnapshotService {
   }
 
   private reconcileTarget(
-    slot: 'active' | 'sidechat',
+    slot: 'active',
     target: NewtabSnapshotTarget | null,
     sourceSnapshot: NativeBrowserShellTabsSourceSnapshot,
     global: Pick<GlobalSnapshotCache, 'revision' | 'snapshot'>,
@@ -403,7 +397,7 @@ export class RendererNewtabSnapshotService {
     for (const handle of handles.splice(0)) this.dependencies.timers.clearTimeout(handle)
   }
 
-  private releaseRecord(slot: 'active' | 'sidechat'): void {
+  private releaseRecord(slot: 'active'): void {
     const record = this.records.get(slot)
     if (!record) return
     this.records.delete(slot)
@@ -414,7 +408,6 @@ export class RendererNewtabSnapshotService {
   private stop(): void {
     for (const release of this.releases.splice(0)) release()
     this.releaseRecord('active')
-    this.releaseRecord('sidechat')
     this.owner = null
     this.source = null
     this.globalCache = null

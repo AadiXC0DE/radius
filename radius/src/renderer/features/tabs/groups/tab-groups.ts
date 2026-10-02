@@ -998,28 +998,6 @@ export function shouldCommitPinnedTabReorderOnRelease({
   )
 }
 
-export function tabToActivateAfterTabGroupCollapse(
-  groups: readonly TabGroup[],
-  orderedTabIds: readonly number[],
-  activeTabId: number | null,
-  groupId: string,
-): number | null {
-  const group = groups.find((candidate) => candidate.id === groupId)
-  if (!group || group.collapsed || activeTabId === null) return null
-
-  const groupedTabIds = new Set(group.tabIds)
-  if (!groupedTabIds.has(activeTabId)) return null
-
-  const activeIndex = orderedTabIds.indexOf(activeTabId)
-  if (activeIndex < 0) return null
-
-  return (
-    orderedTabIds.slice(activeIndex + 1).find((tabId) => !groupedTabIds.has(tabId)) ??
-    orderedTabIds.slice(0, activeIndex).reverse().find((tabId) => !groupedTabIds.has(tabId)) ??
-    null
-  )
-}
-
 export function tabToActivateAfterClosingTabGroup(
   orderedTabIds: readonly number[],
   activeTabId: number | null,

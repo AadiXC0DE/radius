@@ -158,7 +158,7 @@ test('an early successful tab focus is confirmed once after viewport rebinding w
 })
 
 test('viewport confirmation cannot reclaim a newer focus owner or a superseded request', async () => {
-  for (const target of ['address-bar', 'sidechat', 'browser-chrome', 'other-page', 'superseded'] as const) {
+  for (const target of ['address-bar', 'browser-chrome', 'other-page', 'superseded'] as const) {
     const h = prepareGuestHandoff()
     h.makeReady()
     await h.attempt()
@@ -299,7 +299,7 @@ test('a not-yet-ready native holder cannot fall back to a stale compatibility el
 })
 
 test('a newer focus choice cancels a pending handoff despite a ready native holder', async () => {
-  for (const [id, target] of [[42, 'address-bar'], [42, 'sidechat'], [99, 'page']] as const) {
+  for (const [id, target] of [[42, 'address-bar'], [99, 'page']] as const) {
     const handoff = prepareGuestHandoff()
     handoff.makeReady()
     requestBrowserFocus(id, target)
@@ -421,7 +421,7 @@ test('a committed active close schedules the authoritative successor, including 
 })
 
 test('a native snapshot arriving before the close acknowledgement restores the surviving terminal', () => {
-  for (const newerTarget of [null, 'address-bar', 'sidechat', 'survivor'] as const) {
+  for (const newerTarget of [null, 'address-bar', 'survivor'] as const) {
     const calls: Array<{ targetTabId: number; reason: string }> = []
     const terminal = { id: 43, url: 'radius://terminal/?scopeId=s&terminalInstanceId=old' }
     const layout = { slots: [], focusedCellId: 'survivor' }
@@ -528,8 +528,8 @@ test('a newly attached document recovers completed focus without creating anothe
   assert.equal(getBrowserFocusIntent(), intent)
 })
 
-test('late load completion cannot steal newer search, sidechat, chrome or another tab focus', () => {
-  for (const [tabId, target] of [[42, 'address-bar'], [42, 'sidechat'], [42, 'browser-chrome'], [99, 'page']] as const) {
+test('late load completion cannot steal newer search, chrome or another tab focus', () => {
+  for (const [tabId, target] of [[42, 'address-bar'], [42, 'browser-chrome'], [99, 'page']] as const) {
     const runtime = prepareRuntime()
     const intent = requestBrowserFocus(tabId, target)
     finishPageLoad(runtime)

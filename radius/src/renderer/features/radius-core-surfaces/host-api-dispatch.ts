@@ -5,6 +5,7 @@ import {
   isCoronaCapabilityAllowedForSurface,
 } from '@shared/radius-core-surfaces/capabilities'
 import { CORONA_API_VERSION } from '@shared/radius-core-surfaces/corona-api'
+import { registerTabDestroyedCleanup, unregisterTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
 import type { CoronaSurfaceState } from '@shared/radius-core-surfaces/corona-api'
 import type { RadiusCoreSurfaceName } from '@shared/radius-core-surfaces/manifest'
 import { parseDialogPlaygroundRequest } from '@shared/dialogs/playground'
@@ -76,6 +77,8 @@ export interface RadiusCoreSurfaceScope {
   surfaceName?: RadiusCoreSurfaceName | null
   href?: string | null
   browserTabId?: number
+  /** Host-stamped handle id, including for terminal and chat internal pages. */
+  webContentsId?: number
 }
 
 const chatConversationScopedPaths = new Set<string>([
@@ -871,7 +874,27 @@ export async function invokeRadiusCoreBrowserShellPath(
     const method = path.slice('terminal.'.length) as keyof typeof browserShell.terminal
     const handler = browserShell.terminal[method]
     if (typeof handler !== 'function') throw new Error(`terminal method unavailable: ${method}`)
-    return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
+    const request = firstArg(args)
+    const ownerId = typeof request.ownerId === 'string' && scope?.surfaceId && scope.webContentsId
+      ? `${scope.surfaceId}:${request.ownerId}` : null
+    const forwarded = ownerId ? [{ ...request, ownerId }, ...args.slice(1)] : args
+    const key = ownerId ? `terminal-surface:${ownerId}` : null
+    if (key && scope?.webContentsId && (method === 'stop' || method === 'stopSession')) {
+      unregisterTabDestroyedCleanup(scope.webContentsId, key)
+    }
+    const result = await (handler as (...methodArgs: unknown[]) => unknown)(...forwarded)
+    if (method === 'start' && ownerId && key && scope?.webContentsId) {
+      const response = toRecord(result)
+      const terminalId = toStringValue(toRecord(response.snapshot).id)
+      if (response.success === true && terminalId) {
+        // The actual internal page may disappear while its host window remains.
+        // Release that page's lease, not another page sharing the same PTY.
+        registerTabDestroyedCleanup(scope.webContentsId, key, () => {
+          void browserShell.terminal.stop({ terminalId, ownerId })
+        })
+      }
+    }
+    return result
   }
   if (settingsMethodPaths.has(path)) {
     if (path === 'settings.getPreferences') return await browserShell.getSettingsPreferences()

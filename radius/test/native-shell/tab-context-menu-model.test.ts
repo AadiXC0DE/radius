@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { getDefaultShortcutAccelerator } from '../../src/shared/shortcuts/contracts.ts'
 
 import {
   buildTabContextMenuModel,
@@ -27,7 +28,6 @@ test('tab context menu model preserves legacy ordering, capabilities, and target
   assert.deepEqual(model.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
     'Pin',
     '-',
-    'Chat With This Tab',
     'Open as Split',
     '-',
     'New Group with Tab',
@@ -46,6 +46,11 @@ test('tab context menu model preserves legacy ordering, capabilities, and target
     'Close Other Tabs',
     'Close Tabs Below',
   ])
+  const bookmark = model.items.find(item => item.kind === 'action' && item.action === 'bookmark-tab')
+  assert.equal(bookmark?.kind, 'action')
+  if (bookmark?.kind === 'action') {
+    assert.equal(bookmark.accelerator, getDefaultShortcutAccelerator('bookmark.toggle') ?? undefined)
+  }
   const moveToGroup = model.items.find(
     (item) => item.kind === 'submenu' && item.label === 'Move to Group',
   )

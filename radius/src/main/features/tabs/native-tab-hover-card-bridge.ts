@@ -45,7 +45,6 @@ export type TabHoverCardPayload = {
   faviconDataUri?: string | null
   items?: TabHoverCardPreviewItem[]
   pinned?: boolean
-  showChatAction?: boolean
   showBookmarkAction?: boolean
   bookmarkFilled?: boolean
   placement?: TabHoverCardPlacement

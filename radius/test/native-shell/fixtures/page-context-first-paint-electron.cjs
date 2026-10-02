@@ -1,0 +1,116 @@
+/* global require, process, Response, setTimeout, clearTimeout */
+/* eslint-disable @typescript-eslint/no-require-imports -- Electron fixture. */
+const { app, BrowserWindow, protocol, session } = require('electron')
+const assert = require('node:assert/strict')
+const { readFileSync, writeFileSync } = require('node:fs')
+const { join, basename } = require('node:path')
+const { URL, URLSearchParams } = require('node:url')
+const runDir = process.env.RADIUS_PAGE_CONTEXT_PAINT_RUN
+const buildDir = process.env.RADIUS_CHAT_BUILD
+app.setPath('userData', join(runDir, 'profile'))
+app.on('window-all-closed', () => {})
+const report = { cases: [], errors: [], hiddenWindowsOnly: true, hostSnapshotsDelivered: 0 }
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function waitFor(check, label) {
+  for (let i = 0; i < 500; i++) { if (await check()) return; await pause(10) }
+  throw new Error(`Timed out: ${label}`)
+}
+async function capturePainted(window) {
+  // A hidden diagnostic window's first copy request can precede its first
+  // compositor frame. Wait for real ink, not merely a nonempty image buffer.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const image = await window.webContents.capturePage()
+    const pixels = image.toBitmap()
+    let ink = 0
+    for (let i = 0; i < pixels.length; i += 16) {
+      if (pixels[i] < 200 || pixels[i + 1] < 200 || pixels[i + 2] < 200) ink += 1
+    }
+    if (ink > 20) return image.toPNG()
+    await pause(20)
+  }
+  throw new Error('No painted frame from the production page')
+}
+const html = readFileSync(join(buildDir, 'index.html'), 'utf8')
+const bootFile = html.match(/<script[^>]+src="\.\/assets\/([^"]+)"/)[1]
+const boot = readFileSync(join(buildDir, 'assets', bootFile), 'utf8')
+const appFile = basename(boot.match(/import\("([^"]+)"\)/)[1])
+let releaseApp
+let appGate
+let appRequested = false
+const rect = `(() => {
+  const surface = document.querySelector('#radius-chat-boot-shell [data-browser-shell-chat-presentation]')
+    || document.querySelector('#app [data-browser-shell-chat-presentation]');
+  const card = surface?.querySelector('[data-attachment-card]');
+  const input = surface?.querySelector('[data-chat-input-shell]');
+  const r = element => {const x=element?.getBoundingClientRect();return x?{x:x.x,y:x.y,width:x.width,height:x.height}:null};
+  return {card:r(card),input:r(input),title:card?.querySelector('[data-attachment-card-title]')?.textContent,
+    start:surface?.classList.contains('internal-chat-surface--start'),url:location.href,
+    editor:Boolean(document.querySelector('#app .ProseMirror'))};
+})()`
+app.whenReady().then(async () => {
+  app.setActivationPolicy('accessory')
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_details, callback) => callback({ cancel: true }))
+  protocol.handle('radius', async request => {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/assets/')) {
+      const file = basename(url.pathname)
+      if (file === appFile) { appRequested = true; await appGate }
+      const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'image/svg+xml'
+      return new Response(readFileSync(join(buildDir, 'assets', file)), { headers: { 'Content-Type': type } })
+    }
+    // Supply only the transport boundary; intentionally deliver no snapshots.
+    // The production page still runs its real boot, shim, React and composer.
+    const bridge = '<script>window.contentViewPage={info:null,onMessage:()=>()=>{},postMessage:()=>{}};</script>'
+    return new Response(html.replace('<head>', '<head>' + bridge), { headers: { 'Content-Type': 'text/html' } })
+  })
+  for (const dismissBeforeHydration of [false, true]) {
+    appRequested = false
+    appGate = new Promise(resolve => { releaseApp = resolve })
+    const window = new BrowserWindow({ show: false, width: 600, height: 720,
+      webPreferences: { backgroundThrottling: false, contextIsolation: true, sandbox: true } })
+    window.webContents.on('console-message', event => {
+      if (event.level === 'error') report.errors.push(event.message)
+    })
+    try {
+      const seed = { chatId: `fresh-${dismissBeforeHydration}`, page: { kind: 'browser-tab', path: 'browser-tab',
+        id: 'tab:7', tabId: 'tab:7', url: 'https://example.test/article', label: 'Article <with & context>' } }
+      const fragment = new URLSearchParams({ radiusPageContext: JSON.stringify(seed) })
+      void window.loadURL(`radius://chat/?id=${seed.chatId}#${fragment}`).catch(error => report.errors.push(String(error)))
+      await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#radius-chat-boot-shell [data-attachment-card]"))').catch(() => false), 'boot context')
+      assert.equal(appRequested, true)
+      const initial = await window.webContents.executeJavaScript(rect)
+      assert.equal(initial.title, seed.page.label)
+      assert.equal(initial.start, true)
+      assert.ok(initial.card.width > 0 && initial.card.height > 0)
+      assert.equal(initial.editor, false, 'card must exist while the entire React chunk is blocked')
+      assert.equal(initial.url.includes('radiusPageContext'), false)
+      writeFileSync(join(runDir, `boot-${dismissBeforeHydration}.png`), await capturePainted(window))
+      if (dismissBeforeHydration) await window.webContents.executeJavaScript('document.querySelector("[data-radius-boot-context-remove]").click()')
+      releaseApp()
+      try {
+        await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#app .ProseMirror")) && !document.getElementById("radius-chat-boot-shell")'), 'production hydration')
+      } catch (error) {
+        report.dom = await window.webContents.executeJavaScript('document.body.innerHTML.slice(-8000)')
+        throw error
+      }
+      const hydrated = await window.webContents.executeJavaScript(rect)
+      assert.equal(hydrated.start, true, 'fresh chat must not move from bottom to center after a host snapshot')
+      if (dismissBeforeHydration) {
+        assert.equal(hydrated.card, null, 'boot removal must survive the React handoff')
+      } else {
+        assert.equal(hydrated.title, initial.title)
+        for (const dimension of ['x', 'y', 'width', 'height']) {
+          assert.ok(Math.abs(initial.card[dimension] - hydrated.card[dimension]) <= 1,
+            `card ${dimension} moved: ${JSON.stringify({ initial, hydrated })}`)
+        }
+      }
+      writeFileSync(join(runDir, `hydrated-${dismissBeforeHydration}.png`), await capturePainted(window))
+      assert.equal(window.isVisible(), false)
+      report.cases.push({ dismissBeforeHydration, initial, hydrated })
+    } finally { releaseApp(); window.destroy() }
+  }
+  report.passed = true
+  finish(0)
+}).catch(error => { report.error = error.stack; finish(1) })
+const timer = setTimeout(() => { report.error = 'timeout'; finish(1) }, 45_000)
+function finish(code) { clearTimeout(timer); writeFileSync(join(runDir, 'result.json'), JSON.stringify(report, null, 2)); app.exit(code) }

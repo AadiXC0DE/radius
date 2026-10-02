@@ -74,7 +74,7 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
     single: RadiusNativeSinglePaneLayout, activeTabID: Int?,
     panes: [RadiusNativeSplitPaneGeometry], contexts: [RadiusNativeFocusedSplitPaneToolbarContext],
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry], dark: Bool,
-    accent: RadiusNativeRGBA, chatDocked: Bool, hidden: Bool) -> Self? {
+    accent: RadiusNativeRGBA, hidden: Bool) -> Self? {
     guard !hidden, let frame = geometry.browserCardFrame, valid(frame), !frame.isEmpty,
       valid(geometry.windowContentBounds), !geometry.windowContentBounds.isEmpty else { return nil }
     var cards: [RadiusNativeBrowserCardPaint] = [], protected: [CGRect] = []
@@ -88,8 +88,8 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
       protected.append(protectedRect(viewport))
       cards.append(card(key: "single", frame: frame, radius: RadiusNativePageCorners.radius, theme: theme,
         header: geometry.toolbarFrame, hasSeparator: false,
-        borderWidth: 0, shadows: chatDocked ? theme.insetCardShadows : theme.outerShadows,
-        shadowRadius: chatDocked ? 4 : 8, clipToFrame: false))
+        borderWidth: 0, shadows: theme.outerShadows,
+        shadowRadius: 8, clipToFrame: false))
     } else {
       guard panes.count >= 2, contexts.count == panes.count, splitViewports.count == panes.count,
         Set(panes.map(\.cellId)).count == panes.count,
@@ -126,7 +126,6 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
         }
       }
     }
-    if let panel = geometry.chatPanelFrame, valid(panel) { protected.append(panel) }
     // The production window-content container clips shadows at the sidebar /
     // browser boundary. Do not cast native card ink over the sidebar or chat.
     let paintBounds = frame.insetBy(dx: -RadiusNativeBrowserGeometryEngine.outerInset,

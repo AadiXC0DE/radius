@@ -3,6 +3,7 @@ import type {
   BrowserShortcutSnapshotEntry,
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
+import { rendererNativeBrowserShellTabsBridgeStore } from '@renderer/features/native-shell/native-browser-shell-tabs-bridge'
 import {
   ensureKeybindingsSubscription,
   findWebsiteShortcutEntry,
@@ -26,6 +27,7 @@ const RADIUS_FIRST_WEBSITE_FALLBACK_DELAY_MS = 50
 const RECENT_MAIN_SHORTCUT_DEDUP_MS = 250
 
 export interface RendererBrowserShortcutTransportHost {
+  isTargetCurrent?: (tabId: number | null) => boolean
   addWebsiteKeybindingListener: (
     listener: (detail: WebsiteKeybindingEventDetail) => void,
   ) => () => void
@@ -84,6 +86,7 @@ export class RendererBrowserShortcutTransport {
   private readonly handleBrowserShortcut = (
     event: BrowserShortcutTriggerEvent,
   ): void => {
+    if (event.targetTabId !== undefined && this.host.isTargetCurrent?.(event.targetTabId) === false) return
     const resolution = this.registry.resolve(event.id)
     if (shouldLogShortcutDebug(event.id)) {
       logShortcutDebug('transport.shortcut.received', {
@@ -209,6 +212,7 @@ export class RendererBrowserShortcutTransport {
 function createWindowRendererBrowserShortcutTransportHost():
 RendererBrowserShortcutTransportHost {
   return {
+    isTargetCurrent: tabId => rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot().activeTabId === tabId,
     addWebsiteKeybindingListener: (listener) => {
       const handler = (event: Event) => {
         listener((event as CustomEvent<WebsiteKeybindingEventDetail>).detail)

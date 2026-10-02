@@ -56,6 +56,9 @@ public enum RadiusSidebarSceneBuilder {
   ) -> RadiusSidebarScene {
     let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
     let contentWidth = CGFloat(metrics.sidebarWidth)
+    // Without a group header, the retained selection needs a complete inset
+    // container rather than the expanded tree's deep leading indentation.
+    let compactGroupInset = CGFloat(metrics.groupBackgroundBottomPadding)
     let baseScene = RadiusTabSceneBuilder.build(
       state: state,
       style: style,
@@ -133,8 +136,10 @@ public enum RadiusSidebarSceneBuilder {
 
     func appendRows(_ source: [RadiusTabPresentationItem]) {
       var emittedSections = Set<String>()
-      var skippedSections = Set<String>()
+      var retainedCollapsedGroupIds = Set<String>()
+      let hasActiveTab = state.activeTabId.map { id in state.tabs.contains { $0.tabId == id } } ?? false
       for item in source {
+        var frame = item.frame
         if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
           if !emittedSections.contains(section.id) {
             emittedSections.insert(section.id)
@@ -146,29 +151,36 @@ public enum RadiusSidebarSceneBuilder {
               sectionId: section.id,
               collapsed: section.collapsed
             )
-            if section.collapsed { skippedSections.insert(section.id) }
           }
-          if skippedSections.contains(section.id) { continue }
+          if section.collapsed {
+            // A space hides its nested group headers and siblings, not the
+            // current page. Preserve the actual row (including every split
+            // pane) and its bottom spacing without changing native membership.
+            if item.kind == .tab && item.active && hasActiveTab {
+              retainedCollapsedGroupIds.insert(groupId)
+              y += compactGroupInset
+              frame.origin.x = CGFloat(metrics.normalLeftInset) + compactGroupInset
+              frame.size.width = max(0, contentWidth
+                - CGFloat(metrics.normalLeftInset + metrics.groupHeaderRightInset)
+                - 2 * compactGroupInset)
+            } else if item.kind != .groupSpacer || !retainedCollapsedGroupIds.contains(groupId) {
+              continue
+            }
+          }
         }
-        rows.append(
-          item.withFrame(
-            CGRect(
-              x: item.frame.origin.x,
-              y: y,
-              width: item.frame.width,
-              height: item.frame.height
-            )))
+        frame.origin.y = y
+        rows.append(item.withFrame(frame))
         y += item.frame.height + CGFloat(metrics.rowSpacing)
       }
     }
 
     if !state.projectsCollapsed {
-      if pinnedGroupRows.isEmpty && style != .sidebarBrowser {
+      if pinnedGroupRows.isEmpty {
         appendChrome(
           id: "projects-empty",
           kind: .projectsEmpty,
           height: metrics.projectsEmptyRowHeight,
-          title: "No projects"
+          title: "Add a project"
         )
       } else {
         appendRows(pinnedGroupRows)
@@ -214,6 +226,7 @@ public enum RadiusSidebarSceneBuilder {
       guard groupsById[group.id] != nil else { return nil }
       let groupRows = rows.filter { $0.groupId == group.id && $0.kind != .groupSpacer }
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
+      let topPadding = sectionsByGroupId[group.id]?.collapsed == true ? compactGroupInset : 0
       let bottomPadding =
         last.kind == .groupHeader
         ? 0
@@ -223,14 +236,14 @@ public enum RadiusSidebarSceneBuilder {
         groupId: group.id,
         frame: CGRect(
           x: CGFloat(metrics.normalLeftInset),
-          y: first.frame.minY,
+          y: first.frame.minY - topPadding,
           width: max(
             0,
             contentWidth
               - CGFloat(metrics.normalLeftInset)
               - CGFloat(metrics.groupHeaderRightInset)
           ),
-          height: last.frame.maxY - first.frame.minY + bottomPadding
+          height: last.frame.maxY - first.frame.minY + topPadding + bottomPadding
         ),
         active: group.tabIds.contains(state.activeTabId ?? -1)
       )

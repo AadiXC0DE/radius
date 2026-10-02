@@ -9,6 +9,8 @@ public struct RadiusNativeOmniboxActionPresentation: Equatable, Sendable {
 public enum RadiusNativeOmniboxRowIcon: Equatable, Sendable {
   case faviconDataURI(String, fallbackSystemSymbol: String)
   case systemSymbol(String)
+  case fileType(RadiusNativeFileIcon)
+  case projectFolder
   case terminal
   case none
 }
@@ -53,7 +55,9 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
       ? Self.nonempty(suggestion.answerSubhead) ?? Self.nonempty(suggestion.subtitle)
       : Self.nonempty(suggestion.subtitle)
     subtitle =
-      isTailSuggestion || preferredSubtitle == preferredTitle
+      (suggestion.isCommandAction && !suggestion.isActionsEmptyState &&
+        !(suggestion.actionId?.hasPrefix("files.") == true))
+        || isTailSuggestion || preferredSubtitle == preferredTitle
       ? ""
       : preferredSubtitle ?? ""
     contentsPrefix = suggestion.contentsPrefix ?? ""
@@ -76,7 +80,8 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
       affordance = ""
     } else {
       affordance =
-        (suggestion.isPaletteAction && suggestion.paletteAction != "new-tab-in-group" &&
+        (suggestion.isPaletteAction && ["new-terminal", "new-chat", "new-chat-in-group",
+          "new-terminal-in-group", "new-tab-in-group"].contains(suggestion.paletteAction ?? "") &&
           suggestion.affordance != nil && commandHeld ? "Split right" : Self.nonempty(suggestion.affordance))
         ?? (actions.isEmpty
           ? (suggestion.actionHints ?? []).lazy.compactMap(Self.nonempty).first
@@ -94,7 +99,12 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
     )
     if isTailSuggestion {
       icon = .none
-    } else if suggestion.isPaletteAction && suggestion.paletteAction == "new-terminal" {
+    } else if suggestion.isCommandAction, let actionId = suggestion.actionId,
+      actionId.hasPrefix("files.open:") {
+      icon = .fileType(.resolve(path: String(actionId.dropFirst("files.open:".count))))
+    } else if suggestion.isCommandAction, suggestion.actionId == "files.workspace" {
+      icon = .projectFolder
+    } else if suggestion.isPaletteAction && ["new-terminal", "new-terminal-in-group"].contains(suggestion.paletteAction ?? "") {
       icon = .terminal
     } else if let favicon = Self.nonempty(suggestion.faviconDataUri) {
       icon = .faviconDataURI(favicon, fallbackSystemSymbol: fallbackSystemSymbol)
@@ -115,11 +125,16 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
     isEntity: Bool,
     isSearch: Bool
   ) -> String {
+    if suggestion.isCommandAction {
+      if suggestion.subaction != nil { return "folder" }
+      return RadiusNativeActionIcons.symbol(for: suggestion.actionId)
+    }
     if suggestion.isPaletteAction {
       switch suggestion.paletteAction {
       case "new-tab-in-group": return "folder.badge.plus"
-      case "new-terminal": return "terminal"
-      case "new-chat": return "bubble.left"
+      case "new-terminal", "new-terminal-in-group": return "terminal"
+      case "new-chat", "new-chat-in-project", "new-chat-in-group": return "bubble.left"
+      case "contact-team": return "ellipsis.bubble"
       default: break
       }
     }

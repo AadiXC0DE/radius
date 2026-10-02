@@ -157,11 +157,12 @@ export class RendererProfilesStore {
 
     const nextProfiles = profilesResult.status === 'fulfilled'
       ? profilesResult.value
-      : []
+      : this.snapshot.profiles
     const resolvedCurrentProfile = currentResult.status === 'fulfilled'
       ? currentResult.value.profile
       : null
     const nextCurrentProfile = resolvedCurrentProfile
+      ?? this.snapshot.currentProfile
       ?? nextProfiles[0]
       ?? (profilesResult.status === 'rejected' ? createDefaultProfileFallback() : null)
     const nextProfileList = nextProfiles.length > 0

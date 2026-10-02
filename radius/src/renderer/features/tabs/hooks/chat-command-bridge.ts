@@ -80,8 +80,8 @@ import { mergeRestoredChatHistory } from '@renderer/features/chat/transport/merg
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
-import { enqueueChatSurfaceQuoteAttachment } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
+import { pageReferencesFromTabAttachments } from '@renderer/features/chat/input/browser-shell-page-references'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   postProfileStateToInternalPage,
@@ -379,24 +379,6 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       type,
       chatId: typeof message.chatId === 'string' ? message.chatId : null,
       ...(capabilities ? { capabilities } : {}),
-    }
-  }
-  if (type === 'open-side-panel' && typeof message.chatId === 'string') {
-    return {
-      type,
-      chatId: message.chatId,
-    }
-  }
-  if (
-    type === 'ask-in-side-chat'
-    && typeof message.chatId === 'string'
-    && typeof message.text === 'string'
-    && message.text.trim()
-  ) {
-    return {
-      type,
-      chatId: message.chatId,
-      text: message.text.trim(),
     }
   }
   if (type === 'preview-tab') {
@@ -762,7 +744,6 @@ export interface ChatCommandBridgeDeps {
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
   ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
-  openDocked: ChatHost['openDocked']
   activeBrowserViewContext: BrowserShellBrowserViewContext | null
   openChatLink: (request: {
     sourceTabId: number
@@ -771,7 +752,6 @@ export interface ChatCommandBridgeDeps {
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   focusContentViewGuestForTab: (tabId: number) => boolean
   selectConversationForTab: ChatHost['selectConversationForTab']
-  openConversationForSurfaceBinding: ChatHost['openConversationForSurfaceBinding']
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
   setRuntimeSelection: ChatHost['setRuntimeSelection']
@@ -798,7 +778,7 @@ export interface ChatCommandBridgeDeps {
 
 export interface ChatCommandBridgeSurfaceBinding {
   surfaceId: string
-  surfaceKind: 'chat-page' | 'sidechat'
+  surfaceKind: 'chat-page'
   conversationId: string | null
   browserTabId: number
   browserViewContext?: BrowserShellBrowserViewContext | null
@@ -885,17 +865,7 @@ export function installChatCommandBridge(
     conversationId: string,
   ): SelectedConversation => {
     const request = { ...getRequest(activeTab), conversationId }
-    const surface = getSurfaceBinding()
-    if (surface?.surfaceKind !== 'sidechat') {
-      return getDeps().selectConversationForTab(request)
-    }
-    const selected = getDeps().openConversationForSurfaceBinding(request)
-    return {
-      ...selected,
-      ...(surface.browserViewContext
-        ? { browserViewContext: surface.browserViewContext }
-        : {}),
-    }
+    return getDeps().selectConversationForTab(request)
   }
 
   const syncConversationFaviconStatus = (
@@ -1023,6 +993,7 @@ export function installChatCommandBridge(
                         html: entry.html,
                         imageAttachments: queuedEditImageAttachments(entry),
                         quoteAttachments: entry.quoteAttachments,
+                        mentionContexts: entry.prepared.body.mentionContexts?.map(mention => ({ ...mention })),
                         // Present only for an explicit per-message model pick.
                         ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),
                       })),
@@ -1563,32 +1534,6 @@ export function installChatCommandBridge(
     sendChatSnapshot(effectiveChatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
   }
 
-  const handleOpenSidePanel = (chatId: string) => {
-    const activeTab = getTab()
-    if (!activeTab) return
-    const { openChatSplit } = getDeps()
-    const selected = selectConversationForSurface(activeTab, chatId)
-    if (!selected) {
-      sendChatSnapshot(chatId, false)
-      return
-    }
-    void openChatSplit({ chatId })
-  }
-
-  const handleAskInSideChat = (chatId: string, text: string): CommandOutcome => {
-    const activeTab = getTab()
-    if (!activeTab) return { handled: false, reason: 'ask-in-side-chat: no active tab' }
-    const selected = selectConversationForSurface(activeTab, chatId)
-    if (!selected) return { handled: false, reason: 'ask-in-side-chat: no selected conversation' }
-    const browserViewContext = getDeps().activeBrowserViewContext
-    if (!browserViewContext) {
-      return { handled: false, reason: 'ask-in-side-chat: no active browser view' }
-    }
-    getDeps().openDocked(undefined, activeTab.tabId, browserViewContext)
-    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
-    return { handled: true }
-  }
-
   const ensureCommandSession = (
     chatId: string,
     runtimePatch?: Partial<BrowserShellRuntimeSelection>,
@@ -1882,6 +1827,7 @@ export function installChatCommandBridge(
     const input = {
       text: trimmed,
       metadata: {
+        pageReferences: pageReferencesFromTabAttachments(command.tabAttachments ?? []),
         provider: session.context.runtime.provider,
         model: session.context.runtime.model,
         ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
@@ -2267,11 +2213,6 @@ export function installChatCommandBridge(
       handleReady(command.chatId)
       return { handled: true }
     },
-    'open-side-panel': (command) => {
-      handleOpenSidePanel(command.chatId)
-      return { handled: true }
-    },
-    'ask-in-side-chat': (command) => handleAskInSideChat(command.chatId, command.text),
     send: (command) => {
       handleSendCommand(command)
       return { handled: true }
@@ -2660,11 +2601,6 @@ export function installChatCommandBridge(
     if (disposed) return
     const activeTab = getTab()
     if (!activeTab) return
-    const surface = getSurfaceBinding()
-    if (surface?.surfaceKind === 'sidechat') {
-      handleReady(surface.conversationId)
-      return
-    }
     const resolvedUrl = url ?? activeTab.url
     if (!isChatPageUrl(resolvedUrl)) return
     const urlChatId = parseChatPageUrl(resolvedUrl)

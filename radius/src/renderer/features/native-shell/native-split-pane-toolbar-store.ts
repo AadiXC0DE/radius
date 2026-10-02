@@ -44,7 +44,6 @@ export interface NativeSplitPaneTrailingOccupancy {
   terminalActionEnabled?: boolean
   diffActionVisible: boolean
   diffActionEnabled?: boolean
-  chatActionOccupied: boolean
   closeSplitVisible: boolean
 }
 
@@ -76,7 +75,6 @@ function normalizedTrailingOccupancy(
     terminalActionEnabled: occupancy?.terminalActionEnabled === true,
     diffActionVisible: occupancy?.diffActionVisible === true,
     diffActionEnabled: occupancy?.diffActionEnabled === true,
-    chatActionOccupied: occupancy?.chatActionOccupied === true,
     closeSplitVisible: occupancy?.closeSplitVisible === true,
   }
 }
@@ -136,10 +134,6 @@ function resolvedToolbar(
   input: NativeSplitPaneToolbarInput,
 ): Omit<NativeBrowserShellSplitPaneToolbar, 'presentationRevision'> | null {
   const target = nativeFocusedSplitPaneTarget(input)
-  const activeSlot = activeToolbarSlot(input)
-  const focusedLeafIsLastVisible = activeSlot
-    ? flattenLeaves(activeSlot.root).at(-1)?.id === target?.cellId
-    : false
   if (
     !target ||
     !input.presentation.ready ||
@@ -165,8 +159,6 @@ function resolvedToolbar(
     pwaInstallActionEnabled: input.presentation.pwaInstallActionEnabled,
     pwaInstallAppName: input.presentation.pwaInstallAppName?.trim() || null,
     // The sidebar acts on the focused pane, independently of visual pane order.
-    chatActionVisible: input.presentation.chatActionVisible,
-    chatActionEnabled: input.presentation.chatActionVisible,
     bookmarkActionVisible: Boolean(input.presentation.bookmarkActionVisible),
     bookmarkActionEnabled: Boolean(input.presentation.bookmarkActionEnabled),
     bookmarkActionBookmarked: Boolean(input.presentation.bookmarkActionBookmarked),
@@ -189,9 +181,6 @@ function resolvedToolbar(
       input.presentation.terminalActionVisible || trailingOccupancy.terminalActionVisible,
     trailingDiffActionVisible:
       input.presentation.diffActionVisible || trailingOccupancy.diffActionVisible,
-    trailingChatActionOccupied:
-      (input.presentation.chatActionVisible && focusedLeafIsLastVisible) ||
-      trailingOccupancy.chatActionOccupied,
     trailingCloseSplitVisible: true,
   }
 }
@@ -211,7 +200,6 @@ function passiveToolbar(
   addressBarPresentation: NativeBrowserShellAddressBarPresentation,
   trailingOccupancy: NativeSplitPaneTrailingOccupancy,
   nativeSplitControlEnabled: boolean,
-  chatActionVisible: boolean,
 ): Omit<NativeBrowserShellSplitPaneToolbar, 'presentationRevision'> {
   const occupancy = normalizedTrailingOccupancy(trailingOccupancy)
   return {
@@ -229,8 +217,6 @@ function passiveToolbar(
     pwaInstallActionVisible: occupancy.pwaInstallActionVisible,
     pwaInstallActionEnabled: occupancy.pwaInstallActionEnabled,
     pwaInstallAppName: occupancy.pwaInstallAppName,
-    chatActionVisible,
-    chatActionEnabled: chatActionVisible,
     bookmarkActionVisible: occupancy.bookmarkActionVisible,
     bookmarkActionEnabled: occupancy.bookmarkActionEnabled,
     bookmarkActionBookmarked: occupancy.bookmarkActionBookmarked,
@@ -248,7 +234,6 @@ function passiveToolbar(
     trailingExtensionActionCount: occupancy.extensionActionCount,
     trailingTerminalActionVisible: occupancy.terminalActionVisible,
     trailingDiffActionVisible: occupancy.diffActionVisible,
-    trailingChatActionOccupied: chatActionVisible || occupancy.chatActionOccupied,
     trailingCloseSplitVisible: occupancy.closeSplitVisible,
   }
 }
@@ -259,7 +244,6 @@ function resolvedToolbars(
   const activeSlot = activeToolbarSlot(input)
   const leaves = activeSlot ? flattenLeaves(activeSlot.root) : []
   if (leaves.length < 2) return []
-  const lastVisibleCellId = leaves.at(-1)?.id ?? null
   const focusedTarget = nativeFocusedSplitPaneTarget(input)
   const focused = resolvedToolbar(input)
   return leaves.flatMap((leaf) => {
@@ -280,8 +264,6 @@ function resolvedToolbars(
       address,
       trailingOccupancy,
       input.nativeSplitControlEnabled,
-      input.presentation.chatActionVisible &&
-        leaf.id === lastVisibleCellId,
     )]
   })
 }

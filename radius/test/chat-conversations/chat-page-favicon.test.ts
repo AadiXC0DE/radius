@@ -114,7 +114,7 @@ test('files page URLs use a file-type favicon derived from the selected file', (
   }
   assert.match(favicon, /^data:image\/svg\+xml/)
   assert.match(decodeURIComponent(favicon.split(',')[1] ?? ''), /data-radius-file-favicon="true"/)
-  assert.match(decodeURIComponent(favicon.split(',')[1] ?? ''), />TSX</)
+  assert.match(decodeURIComponent(favicon.split(',')[1] ?? ''), /data-radius-file-icon="react\|blue"/)
 })
 
 test('files page URLs keep the page-emitted file favicon when it changes in-page', () => {
@@ -129,7 +129,7 @@ test('files page URLs keep the page-emitted file favicon when it changes in-page
   )
 })
 
-test('files page URLs prefer the page-rendered Seti favicon over the generated badge', () => {
+test('files page URLs keep dimensional artwork instead of a stale flat Seti PNG', () => {
   const generatedFavicon = getFilePageFaviconDataUri('/repo/app/page.tsx')
   const renderedSetiFavicon = 'data:image/png;base64,seti-rendered'
 
@@ -139,7 +139,7 @@ test('files page URLs prefer the page-rendered Seti favicon over the generated b
       [generatedFavicon, renderedSetiFavicon],
       null,
     ),
-    [renderedSetiFavicon],
+    [generatedFavicon],
   )
 })
 

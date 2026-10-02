@@ -1,6 +1,6 @@
 import * as React from 'react'
-import { motion } from 'framer-motion'
-import '@xterm/xterm/css/xterm.css'
+import { motion, useReducedMotion } from 'framer-motion'
+import { TERMINAL_INTERACTION_DURATION_MS } from '@inspector/ghostty-terminal'
 import './project-terminal-dock.css'
 
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
@@ -40,7 +40,7 @@ import {
 } from './use-terminal-focus-intent'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
 import { useTerminalTabs } from './use-terminal-tabs'
-import { useTerminalXtermViews } from './use-terminal-xterm-views'
+import { useTerminalViews } from './use-terminal-views'
 
 export interface ProjectTerminalDockHandle {
   closeActiveTerminalTab: () => void
@@ -95,6 +95,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   projectPath,
   scopeId,
 }, ref) {
+  const reducedMotion = useReducedMotion()
   const shortcutScopeId = React.useId()
   const [isFullscreen, setIsFullscreen] = React.useState(false)
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
@@ -163,7 +164,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     pasteIntoTerminalInstance,
     runProjectScriptInTerminal,
     stopTerminalInstance,
-  } = useTerminalXtermViews({
+  } = useTerminalViews({
     activeInstanceId,
     allowHomeDirectory,
     browserTabId,
@@ -417,7 +418,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         y: isOpen ? 0 : 28,
         pointerEvents: isOpen ? 'auto' : 'none',
       }}
-      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: reducedMotion ? 0 : TERMINAL_INTERACTION_DURATION_MS / 1000, ease: [0.22, 1, 0.36, 1] }}
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >

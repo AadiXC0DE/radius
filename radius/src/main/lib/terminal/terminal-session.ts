@@ -119,6 +119,7 @@ export class BrowserShellTerminalSession {
   private readonly titleOscTracker = new TerminalTitleOscTracker()
   private readonly projectScriptOscTracker = new TerminalProjectScriptOscTracker()
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
+  private startupInput = ''
   private readonly outputBatcher: TerminalOutputBatcher
   private readonly replayBuffer = new TerminalReplayBuffer(MAX_REPLAY_CHARS)
   private snapshot: BrowserShellTerminalSnapshot
@@ -192,6 +193,7 @@ export class BrowserShellTerminalSession {
       pty.write(cwdIntegrationBootstrapCommand)
     }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
+      this.startupInput = ''
       this.outputBatcher.flush()
       if (this.snapshot.projectScript?.status === 'running') {
         this.completeProjectScript(this.snapshot.projectScript.commandId, null, 'interrupted')
@@ -215,8 +217,24 @@ export class BrowserShellTerminalSession {
       throw new Error('Terminal is not running.')
     }
     if (!request.data) return this.getSnapshot()
+    // Do not let the setup-output filter swallow early user-input echo, or let
+    // readline consume a paste while it is still executing our bootstrap.
+    if (this.startupIntegrationFilter.active && !request.response) {
+      if (this.startupInput.length + request.data.length > 1_048_576) {
+        throw new Error('Terminal shell startup input buffer is full.')
+      }
+      this.startupInput += request.data
+      return this.getSnapshot()
+    }
+    if (!request.response) this.outputBatcher.expectInteractiveOutput()
     this.pty.write(request.data)
     return this.getSnapshot()
+  }
+
+  setOutputPaused(paused:boolean):void {
+    if (!this.pty) return
+    if (paused) this.pty.pause()
+    else this.pty.resume()
   }
 
   runProjectScript(
@@ -249,13 +267,14 @@ export class BrowserShellTerminalSession {
       `printf '\\033]777;radius-project-script:${commandId}:%s\\007' "$__radius_project_script_status"`,
       'unset __radius_project_script_status',
     ].join('\n')
-    this.pty.write(`${command}\r`)
+    this.write({ terminalId: this.snapshot.id, data: `${command}\r` })
     return this.getSnapshot()
   }
 
   resize(request: BrowserShellTerminalResizeRequest): BrowserShellTerminalSnapshot {
     const cols = clampCols(request.cols)
     const rows = clampRows(request.rows)
+    if (cols === this.snapshot.cols && rows === this.snapshot.rows) return this.getSnapshot()
     this.snapshot.cols = cols
     this.snapshot.rows = rows
     this.snapshot.updatedAt = Date.now()
@@ -267,6 +286,7 @@ export class BrowserShellTerminalSession {
   }
 
   stop(): BrowserShellTerminalSnapshot {
+    this.startupInput = ''
     if (!this.pty || this.snapshot.state === 'exited' || this.snapshot.state === 'failed') {
       return this.getSnapshot()
     }
@@ -345,6 +365,11 @@ export class BrowserShellTerminalSession {
     this.cwdOscTracker.consume(dataWithoutProjectScriptOsc, (cwd) => this.updateCwd(cwd))
     this.titleOscTracker.consume(dataWithoutProjectScriptOsc, (title) => this.updateTitle(title))
     const visibleData = this.startupIntegrationFilter.removeSetupOutput(dataWithoutProjectScriptOsc)
+    if (!this.startupIntegrationFilter.active && this.startupInput) {
+      const input = this.startupInput
+      this.startupInput = ''
+      this.pty?.write(input)
+    }
     if (!visibleData) return
 
     this.outputBatcher.enqueue(visibleData)

@@ -61,8 +61,14 @@ export class RendererOmniboxSessionLifecycleService {
   private activeSession: ActiveRendererOmniboxSession | null = null
   private lifecycleEpoch = 0
   private readonly closingPrompts = new Set<string>()
+  private readonly openedListeners = new Set<() => void>()
   private readonly closedListeners = new Set<() => void>()
   private readonly pageFocusRestorers = new Set<(intent: BrowserFocusIntent) => boolean>()
+
+  subscribeOpened(listener: () => void): () => void {
+    this.openedListeners.add(listener)
+    return () => { this.openedListeners.delete(listener) }
+  }
 
   subscribeClosed(listener: () => void): () => void {
     this.closedListeners.add(listener)
@@ -117,6 +123,7 @@ export class RendererOmniboxSessionLifecycleService {
       suspendedContentView,
       suspendedWebContentsId,
     }
+    for (const listener of this.openedListeners) listener()
     owner.blurAddressInput()
     suspendedContentView?.blur()
     if (suspendedWebContentsId !== null) {

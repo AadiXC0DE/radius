@@ -1,11 +1,8 @@
 import React, { useCallback } from 'react'
 import BrowserFrame from '@renderer/features/shell/components/browser-frame'
 import { useLayoutDebug } from '@renderer/shared/hooks/use-layout-debug'
-import { useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
-import { ChatSidePanel } from '@renderer/features/chat/components/chat-side-panel'
 import { rendererSidebarPresentationStore } from '@renderer/features/native-shell/renderer-sidebar-presentation-store'
 import { rendererWindowFullscreenStore } from '@renderer/features/native-shell/renderer-window-fullscreen-store'
-import { TwoPaneLayout } from '@renderer/features/shell/components/two-pane-layout'
 import {
   TabsContextProvider,
   useTabsFrame,
@@ -148,8 +145,6 @@ function AppShell() {
     rendererWindowFullscreenStore.getSnapshot,
     rendererWindowFullscreenStore.getSnapshot,
   ).fullscreen
-  const chatPanel = useChatPanelSurfaceState()
-  const chatPanelOpen = chatPanel.mode !== 'closed'
   const isPwaWindow = windowContext.mode === 'pwa'
   const isPagePopupWindow = windowContext.mode === 'page-popup'
   const isStandaloneWindow = isPwaWindow || isPagePopupWindow
@@ -227,15 +222,6 @@ function AppShell() {
               : 'window-content'
             }
           >
-            <TwoPaneLayout
-              open={!isStandaloneWindow && chatPanelOpen}
-              openStateKey={chatPanel.activeBrowserViewId}
-              mode={chatPanel.mode}
-              onOpenChange={(open) => {
-                if (open) return
-                chatPanel.close()
-              }}
-              leftContent={
                 <BrowserBenchmarkProfiler id="BrowserFrame">
                   <BrowserFrame
                     chromeVisible={!isPwaWindow}
@@ -246,15 +232,7 @@ function AppShell() {
                     onToggleSidebar={handleToggleSidebar}
                   />
                 </BrowserBenchmarkProfiler>
-              }
-              rightContent={
-                isPwaWindow || isPagePopupWindow ? undefined : (
-                  <BrowserBenchmarkProfiler id="ChatSidePanel">
-                    <ChatSidePanel />
-                  </BrowserBenchmarkProfiler>
-                )
-              }
-            />
+
           </div>
         </div>
         </>

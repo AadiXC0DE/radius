@@ -14,6 +14,7 @@ import {
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { isNewtabUrl } from '@shared/internal-pages/urls'
 import { openTerminalSplitDown } from '@renderer/features/terminal/open-terminal-split-down'
+import { openPageChatSplit } from '@renderer/features/chat/open-page-chat-split'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 import {
   rendererBrowserShortcutRegistry,
@@ -24,6 +25,7 @@ const OWNED_SHORTCUTS = [
   'worktrees.new',
   'chat.attach-project',
   'chat.focus-composer',
+  'chat.split-with-page',
   'terminal.split-down',
 ] as const satisfies readonly BrowserShortcutId[]
 
@@ -60,6 +62,7 @@ export class RendererNativeProductShortcutService {
       'createWorktreeFromProjectSection'
     >,
     private readonly host: RendererNativeProductShortcutHost,
+    private readonly openPageChat: typeof openPageChatSplit = openPageChatSplit,
   ) {}
 
   update(source: Pick<NativeBrowserShellTabsSource, 'getSnapshot'>): void {
@@ -84,6 +87,9 @@ export class RendererNativeProductShortcutService {
       : snapshot.tabs.find((tab) => tab.tabId === activeTabId) ?? null
 
     switch (id) {
+      case 'chat.split-with-page':
+        this.runAsync(id, this.openPageChat(snapshot))
+        return
       case 'terminal.split-down':
         this.runAsync(id, openTerminalSplitDown(snapshot))
         return

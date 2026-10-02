@@ -21,8 +21,6 @@ export type CommandOutcome = { handled: true } | { handled: false; reason: strin
  */
 export const CHAT_COMMAND_HANDLING: Record<ChatPageCommand['type'], true | string> = {
   ready: true,
-  'open-side-panel': true,
-  'ask-in-side-chat': true,
   send: true,
   steer: true,
   queue: true,

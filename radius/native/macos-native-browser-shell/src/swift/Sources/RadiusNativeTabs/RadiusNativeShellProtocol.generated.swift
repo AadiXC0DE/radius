@@ -2,7 +2,7 @@
 import Foundation
 
 public enum RadiusNativeShellProtocol {
-  public static let version = 46
+  public static let version = 48
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130
@@ -15,6 +15,7 @@ public enum RadiusNativeShellProtocol {
       "nativeLayoutRevision",
       "shellId",
       "profileName",
+      "spaces",
       "accentColor",
       "dark",
       "sidebarCollapsed",
@@ -24,7 +25,6 @@ public enum RadiusNativeShellProtocol {
       "contentFullscreen",
       "contentFullscreenWebContentsId",
       "browserContentHidden",
-      "chatPanel",
       "singlePaneLayout",
       "splitPaneToolbars",
       "addressBarPresentation",
@@ -121,12 +121,6 @@ public enum RadiusNativeShellProtocol {
       "x",
       "y",
     ],
-    "chatPanel": [
-      "mode",
-      "surfaceId",
-      "browserViewId",
-      "conversationId",
-    ],
     "singlePaneLayout": [
       "layoutRevision",
       "enabled",
@@ -141,7 +135,6 @@ public enum RadiusNativeShellProtocol {
       "pwaInstallActionVisible",
       "pwaInstallActionEnabled",
       "pwaInstallAppName",
-      "chatActionVisible",
       "bookmarkActionVisible",
       "bookmarkActionEnabled",
       "bookmarkActionBookmarked",
@@ -169,8 +162,6 @@ public enum RadiusNativeShellProtocol {
       "pwaInstallActionVisible",
       "pwaInstallActionEnabled",
       "pwaInstallAppName",
-      "chatActionVisible",
-      "chatActionEnabled",
       "bookmarkActionVisible",
       "bookmarkActionEnabled",
       "bookmarkActionBookmarked",
@@ -188,7 +179,6 @@ public enum RadiusNativeShellProtocol {
       "trailingExtensionActionCount",
       "trailingTerminalActionVisible",
       "trailingDiffActionVisible",
-      "trailingChatActionOccupied",
       "trailingCloseSplitVisible",
     ],
     "extensionAction": [
@@ -230,8 +220,6 @@ public enum RadiusNativeShellProtocol {
       "mainRendererFrame",
       "sidebarFrame",
       "browserCardFrame",
-      "chatPanelFrame",
-      "chatResizeHandleFrame",
       "toolbarFrame",
       "addressBarFrame",
       "omniboxActivationFrame",
@@ -324,16 +312,6 @@ public enum RadiusNativeShellProtocol {
     "open-extensions": [
       "tabId",
     ],
-    "open-chat-panel": [
-      "tabId",
-      "cellId",
-    ],
-    "chat-panel-command": [
-      "command",
-      "surfaceId",
-      "browserViewId",
-      "conversationId",
-    ],
     "toggle-terminal": [
       "tabId",
       "cellId",
@@ -401,6 +379,9 @@ public enum RadiusNativeShellProtocol {
     ],
     "add-project": [],
     "clear-tabs": [],
+    "select-space": [
+      "profileId",
+    ],
     "open-profile-menu": [
       "anchorRect",
     ],
@@ -479,8 +460,6 @@ public enum RadiusNativeIntentAction: String, Codable, CaseIterable, Sendable {
   case reloadActiveTab = "reload-active-tab"
   case focusAddress = "focus-address"
   case openExtensions = "open-extensions"
-  case openChatPanel = "open-chat-panel"
-  case chatPanelCommand = "chat-panel-command"
   case toggleTerminal = "toggle-terminal"
   case openProjectGitDiff = "open-project-git-diff"
   case installPwa = "install-pwa"
@@ -495,6 +474,7 @@ public enum RadiusNativeIntentAction: String, Codable, CaseIterable, Sendable {
   case splitMenuCommand = "split-menu-command"
   case addProject = "add-project"
   case clearTabs = "clear-tabs"
+  case selectSpace = "select-space"
   case openProfileMenu = "open-profile-menu"
   case openTabSearch = "open-tab-search"
   case openDownloads = "open-downloads"
@@ -554,11 +534,6 @@ public enum RadiusNativePageZoomCommand: String, Codable, CaseIterable, Sendable
   case reset = "reset"
 }
 
-public enum RadiusNativeChatPanelCommand: String, Codable, CaseIterable, Sendable {
-  case newChat = "new-chat"
-  case expand = "expand"
-  case close = "close"
-}
 
 public enum RadiusNativeDropPosition: String, Codable, CaseIterable, Sendable {
   case before = "before"

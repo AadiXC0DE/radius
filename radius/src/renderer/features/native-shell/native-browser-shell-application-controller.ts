@@ -6,6 +6,7 @@ import {
 } from '@renderer/features/navigation/services/renderer-omnibox-window-controller'
 import type { OmniboxCapableWebContents } from '@renderer/features/navigation/services/renderer-omnibox-chromium-session-service'
 import { rendererProfilesStore } from '@renderer/features/profiles/state/renderer-profiles-store'
+import { projectProfileSpaces } from '@shared/profiles/space-projection'
 import {
   createWindowTabHoverCardPresentationHost,
   TabHoverCardPresenter,
@@ -75,7 +76,6 @@ import {
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
 import { isProjectFolderTabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { SidebarSectionId } from '@renderer/features/tabs/lib/sidebar-sections'
-import { browserViewContextForTab } from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import { rendererProjectTabBindingService } from '@renderer/features/tabs/runtime/project-tab-binding-service'
 import { RendererTabSplitMenuService } from '@renderer/features/tabs/runtime/renderer-tab-split-menu-service'
 import {
@@ -200,7 +200,6 @@ export type NativeBrowserShellApplicationActions =
   NativeBrowserShellTabsSourceSnapshot & RendererProjectCommandPort & {
   getFinderTargetState: () => TabFinderTargetState
   handleClearTabs: NativeBrowserShellIntentEffects['clearTabs']
-  openDocked: typeof rendererChatShellService.openDocked
   projectsById: RendererChatShellSnapshot['projectsById']
 }
 
@@ -318,11 +317,8 @@ export interface NativeBrowserShellApplicationEnvironment {
   chatShell: {
     getFinderTargetState: () => TabFinderTargetState
     getSnapshot: () => RendererChatShellSnapshot
-    executePanelCommand: typeof rendererChatShellService.executePanelCommand
-    openDocked: typeof rendererChatShellService.openDocked
     subscribe: (listener: () => void) => () => void
   }
-  setChatPanelEscapeShortcutActive?: (active: boolean) => void
   getShellId: () => string
   getSidebarMinimumWidth: () => number
   findInPage: {
@@ -345,7 +341,7 @@ export interface NativeBrowserShellApplicationEnvironment {
   }
   omnibox: Pick<RendererOmniboxWindowController, 'release' | 'update' | 'activateForNewTab' | 'activateForSplit'>
   profiles: {
-    getSnapshot: () => { currentProfile: BrowserShellProfileRecord | null }
+    getSnapshot: () => { currentProfile: BrowserShellProfileRecord | null; profiles?: readonly BrowserShellProfileRecord[] }
     subscribe: (listener: () => void) => () => void
   }
   projectCommands: RendererProjectCommandPort
@@ -378,9 +374,6 @@ function createWindowNativeBrowserShellApplicationEnvironment(): NativeBrowserSh
     paneSurfaces: rendererNativePaneSurfaceService,
     nativeWebContentsKeybindings: rendererNativeWebContentsKeybindingService,
     chatShell: rendererChatShellService,
-    setChatPanelEscapeShortcutActive: (active) => {
-      window.browserShell.setChatPanelEscapeShortcutActive(active)
-    },
     contentFullscreen: getWindowRendererContentFullscreenController(),
     downloads: {
       getSnapshot: rendererDownloadsPresentationService.getSnapshot,
@@ -555,7 +548,6 @@ export class NativeBrowserShellApplicationController {
     this.environment.projectGitDiffToolbar?.releaseTarget()
     this.environment.pwaToolbar?.releaseTarget()
     this.environment.siteToolbar.release()
-    this.environment.setChatPanelEscapeShortcutActive?.(false)
     this.runtimeBinding = null
     this.binding = null
     this.active = false
@@ -656,19 +648,8 @@ export class NativeBrowserShellApplicationController {
         installPwa: (pwaIntent) => (
           this.environment.pwaToolbar?.install(pwaIntent.tabId) ?? Promise.resolve(false)
         ),
-        openChatPanel: (chatIntent) => Boolean(
-          this.environment.chatShell.openDocked(
-            undefined,
-            chatIntent.tabId,
-            browserViewContextForTab(chatIntent.tabId, binding.actions.tabSlots),
-          ),
-        ),
-        chatPanelCommand: (chatIntent) => this.environment.chatShell.executePanelCommand(
-          chatIntent.command,
-          chatIntent,
-          binding.actions,
-        ),
         openProfileMenu: (profileIntent) => this.services.profileMenu.open(profileIntent),
+        selectSpace: async profileId => { await window.browserShell.profiles.switchProfile(profileId) },
         openDownloads: async (downloadsIntent) =>
           await this.environment.downloads?.open(downloadsIntent) === true,
         openSplitMenu: (menuIntent) => this.services.splitMenu.open(menuIntent),
@@ -776,10 +757,10 @@ export class NativeBrowserShellApplicationController {
   }
 
   private readonly addTabToGroupRight: NativeBrowserShellApplicationActions['addTabToGroupRight'] =
-    async (groupId, url) => {
+    async (groupId, url, options) => {
       const binding = this.currentRuntimeBinding()
       const tabs = binding.tabsSource.getSnapshot()
-      if (url) return tabs.addTabToGroupRight(groupId, url)
+      if (url || options) return tabs.addTabToGroupRight(groupId, url, options)
 
       const group = tabs.tabGroups.find((candidate) => candidate.id === groupId)
       const project = group?.projectId
@@ -954,8 +935,9 @@ export class NativeBrowserShellApplicationController {
   private nativeExtensionActions(
     snapshot: RendererExtensionActionToolbarSnapshot | undefined,
   ): NativeBrowserShellExtensionAction[] {
+    // The page-actions dropdown includes unpinned actions; pinning only controls toolbar placement.
     return snapshot
-      ? snapshot.pinnedActions.map((action): NativeBrowserShellExtensionAction => ({
+      ? snapshot.visibleActions.map((action): NativeBrowserShellExtensionAction => ({
           extensionId: action.extensionId,
           extensionName: action.extensionName,
           title: action.title,
@@ -1135,14 +1117,11 @@ export class NativeBrowserShellApplicationController {
     const pwaToolbar = targetWebContentsId === null
       ? undefined
       : this.environment.pwaToolbar?.getSnapshotForTab(targetWebContentsId)
-    const chatShell = this.environment.chatShell.getSnapshot()
-    this.environment.setChatPanelEscapeShortcutActive?.(chatShell.mode !== 'closed')
     const paneSurfacePresentation = this.environment.paneSurfaces.getPresentation(
       targetTab,
     )
     const panePresentation = {
       bookmarksVisible: paneSurfacePresentation.bookmarksVisible,
-      chatActionVisible: chatShell.mode === 'closed',
       bookmarkActionVisible: targetWebContentsId !== null,
       bookmarkActionEnabled:
         bookmark.tabId === targetWebContentsId && bookmark.bookmarkable,
@@ -1235,7 +1214,6 @@ export class NativeBrowserShellApplicationController {
         terminalActionEnabled: paneTerminal?.enabled ?? false,
         diffActionVisible: paneProjectGitDiff?.visible ?? false,
         diffActionEnabled: paneProjectGitDiff?.enabled ?? false,
-        chatActionOccupied: false,
         closeSplitVisible: true,
       })
       if (
@@ -1296,6 +1274,7 @@ export class NativeBrowserShellApplicationController {
       nativeLayoutRevision: tabs.nativeLayoutRevision,
       shellId: this.environment.getShellId(),
       profileName: currentProfile?.name || 'Profile',
+      spaces: projectProfileSpaces(this.environment.profiles.getSnapshot().profiles ?? [], currentProfile?.id ?? null),
       accentColor: resolveProfileColor(currentProfile).hex,
       dark: appearance.resolvedTheme === 'dark',
       sidebarCollapsed: this.environment.sidebarPresentation.getSnapshot().collapsed,
@@ -1303,13 +1282,7 @@ export class NativeBrowserShellApplicationController {
       legacySidebarWidth: this.sidebarWidth,
       sidebarMinimumWidth: this.sidebarMinimumWidth,
       contentFullscreenWebContentsId: this.environment.contentFullscreen.getSnapshot(),
-      browserContentHidden: chatShell.mode === 'fullscreen',
-      chatPanel: {
-        mode: chatShell.mode,
-        surfaceId: chatShell.surfaceId,
-        browserViewId: chatShell.activeBrowserViewId,
-        conversationId: chatShell.activeConversationId,
-      },
+      browserContentHidden: false,
       singlePaneLayout,
       splitPaneToolbars,
       addressBarPresentation: {
@@ -1365,7 +1338,6 @@ export class NativeBrowserShellApplicationController {
       addTabToGroupRight: this.addTabToGroupRight,
       getFinderTargetState: this.environment.chatShell.getFinderTargetState,
       handleClearTabs: this.handleClearTabs,
-      openDocked: this.environment.chatShell.openDocked,
       projectsById: chatShell.projectsById,
     }
     this.runtimeBinding = {

@@ -201,6 +201,7 @@ import {
 } from './renderer-native-tab-snapshot-policy'
 import {
   reconcileNativeTabHandles,
+  missingNativeVisibleTabHandleIds,
   type RendererNativeTabHandleReconciliationInput,
   type RendererNativeTabHandleReconciliationResult,
 } from './renderer-native-tab-handle-reconciliation'
@@ -650,6 +651,7 @@ export class RendererTabContentRuntimeService {
           hasFoldedSnapshot: windowEvents.hasFoldedSnapshot(),
           structuralComparison,
           workspaceNativeRevision: workspace.nativeRevision,
+          missingVisibleHandleIds: missingNativeVisibleTabHandleIds(binding.tabManager.list(), snapshot),
         })
       },
       reconcileHandles: (input) => {

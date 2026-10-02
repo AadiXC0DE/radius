@@ -18,9 +18,6 @@ function initialState() {
       focusedBrowserTabId: 7,
       visibleBrowserTabIds: [7],
     },
-    activeConversationIdByBrowserViewId: { 'view-1': 'side-conversation' },
-    modeByBrowserViewId: { 'view-1': 'docked' as const },
-    modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
     pendingSeedMentionContextsByBrowserTabId: {},
     pendingSeedHtmlContentByBrowserTabId: {},
@@ -77,7 +74,7 @@ test('chat host store starts once and publishes synchronous state updates outsid
   assert.equal(store.dispose(), false)
 })
 
-test('chat host store applies committed project binding events without changing sidechat ownership', () => {
+test('chat host store applies committed project binding events without changing unrelated chat tabs', () => {
   const state = initialState()
   const previousExtras = {
     profileId: 'profile-1',
@@ -136,7 +133,4 @@ test('chat host store applies committed project binding events without changing 
   })
   assert.deepEqual(next.conversationsByScopeId[sourceScopeId], [])
   assert.equal(next.conversationsByScopeId[targetScopeId]?.[0]?.id, 'tab-conversation')
-  assert.deepEqual(next.activeConversationIdByBrowserViewId, {
-    'view-1': 'side-conversation',
-  })
 })

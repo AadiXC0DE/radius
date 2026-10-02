@@ -26,6 +26,9 @@ char* RadiusNativeTabsCopyTearOutSource(
 bool RadiusNativeTabsOpenTabSearch(
   void* controller, bool allow_collapsed_sidebar_reveal);
 bool RadiusNativeTabsRequestSidebarToggle(void* controller);
+bool RadiusNativeTabsTransitionSpace(void* source, void* target, int32_t direction);
+bool RadiusNativeTabsSetSpacePresented(void* controller, bool presented);
+bool RadiusNativeTabsPresentSpace(void* source, void* target, int32_t direction);
 bool RadiusNativeTabsRequestSplitMenu(void* controller);
 bool RadiusNativeTabsPerformTabDragForTest(void* controller,
   int64_t source_tab_id,
@@ -704,6 +707,51 @@ napi_value RequestNativeBrowserShellSidebarToggle(
   }
   return BooleanValue(env, RadiusNativeTabsRequestSidebarToggle(
                              found->second->swift_controller));
+}
+
+napi_value TransitionNativeBrowserShellSpace(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 3) return BooleanValue(env, false);
+  auto source = Shells().find(StringArgument(env, args[0]));
+  auto target = Shells().find(StringArgument(env, args[1]));
+  int32_t direction = 0;
+  if (napi_get_value_int32(env, args[2], &direction) != napi_ok ||
+      (direction != -1 && direction != 1) || source == Shells().end() ||
+      target == Shells().end() || !source->second->swift_controller ||
+      !target->second->swift_controller) return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsTransitionSpace(
+    source->second->swift_controller, target->second->swift_controller, direction));
+}
+
+napi_value SetNativeBrowserShellSpacePresented(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  bool presented = false;
+  if (argc < 2 || napi_get_value_bool(env, args[1], &presented) != napi_ok)
+    return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller)
+    return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsSetSpacePresented(found->second->swift_controller, presented));
+}
+
+napi_value PresentNativeBrowserShellSpace(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 3) return BooleanValue(env, false);
+  auto source = Shells().find(StringArgument(env, args[0]));
+  auto target = Shells().find(StringArgument(env, args[1]));
+  int32_t direction = 0;
+  if (napi_get_value_int32(env, args[2], &direction) != napi_ok ||
+      (direction != -1 && direction != 1) || source == Shells().end() ||
+      target == Shells().end() || !source->second->swift_controller ||
+      !target->second->swift_controller) return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsPresentSpace(
+    source->second->swift_controller, target->second->swift_controller, direction));
 }
 
 napi_value RequestNativeBrowserShellSplitMenu(
@@ -1715,6 +1763,12 @@ napi_value Init(napi_env env, napi_value exports) {
     {"requestNativeBrowserShellSidebarToggle", nullptr,
       RequestNativeBrowserShellSidebarToggle, nullptr, nullptr, nullptr,
       napi_default, nullptr},
+    {"transitionNativeBrowserShellSpace", nullptr, TransitionNativeBrowserShellSpace,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"setNativeBrowserShellSpacePresented", nullptr, SetNativeBrowserShellSpacePresented,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"presentNativeBrowserShellSpace", nullptr, PresentNativeBrowserShellSpace,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
     {"requestNativeBrowserShellSplitMenu", nullptr,
       RequestNativeBrowserShellSplitMenu, nullptr, nullptr, nullptr,
       napi_default, nullptr},

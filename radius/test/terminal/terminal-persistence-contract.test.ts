@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
-const xtermViewsPath = join(
+const viewsPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/terminal/use-terminal-xterm-views.ts',
+  '../../src/renderer/features/terminal/use-terminal-views.ts',
 )
 const viewRetentionPath = join(
   import.meta.dirname,
@@ -44,56 +44,56 @@ const tabDestroyedCleanupPath = join(
   '../../src/renderer/features/tabs/state/tab-destroyed-cleanup.ts',
 )
 
-test('terminal surfaces detach on unmount instead of disposing the xterm', async () => {
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+test('terminal surfaces detach on unmount instead of disposing Ghostty', async () => {
+  const viewsSource = await readFile(viewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
 
   assert.doesNotMatch(
-    xtermSource,
+    viewsSource,
     /terminal\.dispose\(\)/,
-    'the mount/unmount hook must never dispose retained xterms — tab switches unmount the dock and scrollback must survive',
+    'the mount/unmount hook must never dispose retained Ghosttys — tab switches unmount the dock and scrollback must survive',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /view\.host\.remove\(\)/,
-    'unmount should detach the retained DOM host so the same xterm reattaches on remount',
+    'unmount should detach the retained DOM host so the same Ghostty view reattaches on remount',
   )
   assert.match(
     retentionSource,
     /terminal\.dispose\(\)/,
-    'only the retention registry disposes xterms, when the session itself ends',
+    'only the retention registry disposes Ghostty views, when their lease is released',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /view\.startedSessionKey === sessionKey[\s\S]*'running'[\s\S]*'starting'/,
     'remounting against a still-running session should reattach without reset or replay',
   )
 })
 
-test('pty sessions are killed when their last owning browser tab closes', async () => {
+test('renderer destruction releases one view lease rather than killing the shared PTY', async () => {
   const lifecycleSource = await readFile(sessionLifecyclePath, 'utf8')
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
   const cleanupSource = await readFile(tabDestroyedCleanupPath, 'utf8')
   const contractsSource = await readFile(terminalContractsPath, 'utf8')
   const serviceSource = await readFile(terminalServicePath, 'utf8')
 
   assert.match(
     lifecycleSource,
-    /owners\.size === 0\) killTerminalSession/,
-    'a session must stop when no open browser tab references it',
+    /record\.browserTabs\.size === 0\) killTerminalSession\(sessionKey, request\.ownerId\)/,
+    'the view lease must release when no browser tab references it',
   )
   assert.match(
     lifecycleSource,
-    /window\.browserShell\.terminal\.stop\(\{ terminalId \}\)/,
-    'killing a session must stop the main-process pty, not just the renderer view',
+    /window\.browserShell\.terminal\.stop\(\{ terminalId: record\.terminalId, ownerId \}\)/,
+    'main must receive the lease rather than a blanket process kill',
   )
   assert.match(
     lifecycleSource,
-    /disposeRetainedTerminalViewsForSession\(sessionKey\)/,
-    'killing a session must also drop its retained xterm views',
+    /disposeRetainedTerminalView\(record\.retainKey\)/,
+    'release only the closed view',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /registerTerminalSessionOwner\(sessionKey, browserTabId, \{/,
     'every surface that starts or reattaches a session must register its tab as an owner',
   )
@@ -109,12 +109,12 @@ test('pty sessions are killed when their last owning browser tab closes', async 
   )
   assert.match(
     lifecycleSource,
-    /window\.browserShell\.terminal\.stopSession\(record\.stopSessionRequest\)/,
+    /window\.browserShell\.terminal\.stopSession\(record\.request\)/,
     'killing a session before terminal.start resolves must still stop the main-process pty by session request',
   )
   assert.match(
-    xtermSource,
-    /!setTerminalSessionTerminalId\(sessionKey, response\.snapshot\.id\)[\s\S]*terminal\.stop\(\{ terminalId: response\.snapshot\.id \}\)/,
+    viewsSource,
+    /!setTerminalSessionTerminalId\(sessionKey, response\.snapshot\.id, view\.ownerId\)[\s\S]*terminal\.stop\(\{ terminalId: response\.snapshot\.id, ownerId: view\.ownerId \}\)/,
     'a late successful terminal.start response for an already-killed session must be stopped immediately',
   )
   assert.match(
@@ -126,7 +126,7 @@ test('pty sessions are killed when their last owning browser tab closes', async 
 
 test('terminal tab close decisions use current store state', async () => {
   const tabsHookSource = await readFile(terminalTabsHookPath, 'utf8')
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
 
   assert.doesNotMatch(
     tabsHookSource,
@@ -139,7 +139,7 @@ test('terminal tab close decisions use current store state', async () => {
     'the hide-vs-close decision should come from the current store entry inside the updater',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /containerRefCallbacksRef\.current\.delete\(instanceId\)/,
     'explicit terminal tab close should prune cached ref callbacks for that terminal instance',
   )

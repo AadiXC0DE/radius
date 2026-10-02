@@ -12,9 +12,14 @@ final class RadiusNativeClearTabsTests: XCTestCase {
       defer { window.close() }
       let canvas = try XCTUnwrap(window.contentView)
       let source = NSView(frame: canvas.bounds); canvas.addSubview(source)
+      let suite = "RadiusClearPaddingTests.\(UUID().uuidString)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
       let state = RadiusNativeBrowserShellState(shellId: "clear-padding", dark: dark,
         activeTabId: 1, tabs: [.init(tabId: 1, title: "Owned fixture", active: true)])
-      let controller = RadiusNativeBrowserShellController(sourceView: source, state: state, intentHandler: { _ in })
+      let controller = RadiusNativeBrowserShellController(sourceView: source, state: state, intentHandler: { _ in },
+        sidebarPreferenceStore: .init(defaults: defaults))
+      controller.debugSetReducedMotion(true)
       XCTAssertTrue(controller.attach()); defer { controller.detach() }
       canvas.layoutSubtreeIfNeeded()
       func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
@@ -33,6 +38,20 @@ final class RadiusNativeClearTabsTests: XCTestCase {
       let cell = try XCTUnwrap(button.cell as? RadiusNativeClearButtonCell)
       XCTAssertEqual(cell.imageHorizontalOffset, 1)
       let bitmap = try render()
+      let paddedFrame = button.frame
+      button.trailingContentInset = 0
+      button.frame.size.width -= 1
+      button.needsDisplay = true
+      let beforeTrailingPadding = try render()
+      button.trailingContentInset = 1
+      button.frame = paddedFrame
+      button.needsDisplay = true
+      for y in 0..<bitmap.pixelsHigh {
+        for x in 0..<beforeTrailingPadding.pixelsWide {
+          XCTAssertEqual(bitmap.colorAt(x: x, y: y), beforeTrailingPadding.colorAt(x: x, y: y),
+            "Adding trailing padding must not move any arrow or title pixels")
+        }
+      }
       cell.imageHorizontalOffset = 0
       button.needsDisplay = true
       let original = try render()
@@ -56,11 +75,15 @@ final class RadiusNativeClearTabsTests: XCTestCase {
       }
       let left = CGFloat(try XCTUnwrap(inkColumns.first)) / 2
       let right = CGFloat(bitmap.pixelsWide - 1 - (try XCTUnwrap(inkColumns.last))) / 2
-      XCTAssertEqual(left, right + 1, accuracy: 0.5, "Visible padding: left=\(left), right=\(right), dark=\(dark)")
+      XCTAssertEqual(left, right, accuracy: 0.5, "Visible padding: left=\(left), right=\(right), dark=\(dark)")
       XCTAssertGreaterThanOrEqual(left, 4)
       let frame = button.frame
-      XCTAssertEqual(frame.size, CGSize(width: 59.5, height: 22))
-      XCTAssertEqual(try XCTUnwrap(button.superview).bounds.maxX - frame.maxX, 11)
+      XCTAssertEqual(frame.size, CGSize(width: 60.5, height: 22))
+      XCTAssertEqual(try XCTUnwrap(button.superview).bounds.maxX - frame.maxX, 10)
+      XCTAssertEqual(frame.minX, try XCTUnwrap(button.superview).bounds.maxX - 70.5,
+        "Extend only the trailing background; do not move the arrow or label")
+      XCTAssertTrue(button.hitTest(CGPoint(x: frame.maxX - 0.5, y: frame.midY)) === button,
+        "The extra trailing padding remains clickable")
       XCTAssertTrue(button.hitTest(CGPoint(x: frame.minX + 0.5, y: frame.midY)) === button,
         "The new leading padding remains part of the existing Clear button hit target")
       let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
@@ -78,6 +101,23 @@ final class RadiusNativeClearTabsTests: XCTestCase {
       XCTAssertEqual(button.accessibilityLabel(), "Clear tabs")
       XCTAssertEqual(button.imagePosition, .imageLeading)
       XCTAssertFalse(button.imageHugsTitle, "Keep native layout; only arrow paint is nudged")
+      for width in [180.0, 290, 360] {
+        controller.update(state: .init(shellId: state.shellId, dark: dark, activeTabId: 1,
+          sidebarWidth: width, tabs: state.tabs), animated: false)
+        for inset in [false, true] {
+          if inset {
+            XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+            XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+          }
+          canvas.layoutSubtreeIfNeeded()
+          XCTAssertEqual(button.frame.size, CGSize(width: 60.5, height: 22))
+          let header = try XCTUnwrap(button.superview)
+          XCTAssertEqual(button.frame.minX, header.bounds.maxX - 70.5)
+          XCTAssertEqual(header.bounds.maxX - button.frame.maxX, 10)
+          XCTAssertTrue(button.hitTest(CGPoint(x: button.frame.maxX - 0.5, y: button.frame.midY)) === button)
+          if inset { XCTAssertTrue(controller.requestSidebarToggleFromShortcut()) }
+        }
+      }
       XCTAssertFalse(window.isVisible)
     }
   }
@@ -98,8 +138,7 @@ final class RadiusNativeClearTabsTests: XCTestCase {
       activeTabId: 1, tabs: [.init(tabId: 1, title: "Disposable page", active: true)])
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
-      chatPanelPreferenceStore: .init(defaults: defaults))
+      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }

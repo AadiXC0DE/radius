@@ -32,6 +32,7 @@
       "@shared/*": ["./src/shared/*"],
       "@inspector/brand-icons": ["../packages/brand-icons/src/index.tsx"],
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@inspector/ghostty-terminal": ["../packages/ghostty-terminal/src/index.ts"],
       "@sandbox-technologies/radius-cli/protocol": ["../packages/radius-cli/src/protocol.ts"],
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],

@@ -13,6 +13,7 @@ import {
   PROFILE_IMPORT_CHANNEL,
   PROFILE_LIST_CHANNEL,
   PROFILE_OPEN_WINDOW_CHANNEL,
+  PROFILE_SWITCH_SPACE_CHANNEL,
   PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL,
   PROFILE_PICK_DIRECTORY_CHANNEL,
   PROFILE_SET_COLOR_CHANNEL,
@@ -49,7 +50,7 @@ export const profilesApi: BrowserShellProfilesApi = {
     return ipcRenderer.invoke(PROFILE_OPEN_WINDOW_CHANNEL, profileId)
   },
   switchProfile(profileId) {
-    return ipcRenderer.invoke(PROFILE_OPEN_WINDOW_CHANNEL, profileId)
+    return ipcRenderer.invoke(PROFILE_SWITCH_SPACE_CHANNEL, profileId)
   },
   pickChromeProfileDirectory() {
     return ipcRenderer.invoke(PROFILE_PICK_DIRECTORY_CHANNEL)

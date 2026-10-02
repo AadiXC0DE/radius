@@ -65,6 +65,7 @@ import {
   TEAROUT_PREVIEW_UPDATE_CHANNEL,
   TEAROUT_SOURCE_HOVER_STATE_EVENT,
   TEAROUT_TARGET_ADOPTED_CHANNEL,
+  TEAROUT_TARGET_FAILED_CHANNEL,
   TEAROUT_TARGET_BAR_LAYOUT_CHANNEL,
   TEAROUT_TARGET_COMMIT_EVENT,
   TEAROUT_TARGET_HOVER_ENTER_EVENT,
@@ -176,10 +177,14 @@ type TearOutPreviewSession = {
   /** Existing window selected by a committed cross-window drop. */
   committedCrossWindow: { adoptingWindowId: number } | null
   adoptionClaimed?: boolean
+  commitCompletion?: {
+    promise: Promise<void>
+    resolve: () => void
+    reject: (error: Error) => void
+  }
   /**
-   * Armed after the destination document is ready: an unconsumed adoption
-   * is returned to the source if bootstrap fails. Once consumed, ownership
-   * may already have transferred, so only the destination ACK completes it.
+   * Armed after document readiness. A claim is not an ownership commit:
+   * failure can cancel only while the native source still owns every tab.
    */
   adoptAckTimeoutId?: ReturnType<typeof setTimeout>
   stopWatchingAdoptionTarget?: () => void
@@ -203,7 +208,7 @@ const tabBarLayoutCache = new Map<number, TabBarLayoutCacheEntry>()
  *  hit-test, defending against missed window-move polls. */
 const TAB_BAR_LAYOUT_STALE_MS = 5_000
 
-/** Deadline after document readiness for an unconsumed handoff to fall back. */
+/** Deadline after document readiness for an uncommitted handoff to fail. */
 const TEAROUT_ADOPT_ACK_TIMEOUT_MS = 5_000
 
 /** Tracks which window currently holds an active cross-window hover for a
@@ -293,6 +298,8 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   }
 
   tearOutPreviewSessions.delete(previewSessionId)
+  if (mode === 'commit') session.commitCompletion?.resolve()
+  else session.commitCompletion?.reject(new Error('Tab tear-out was not accepted by the destination'))
   const nativeOperationId = session.nativeDragOperationId
   const nativeReturn = mode === 'cancel' && nativeOperationId
     ? returnNativeTabTearOutPreview(previewSessionId, tearOutPreviewBridge,
@@ -347,6 +354,14 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   return nativeReturn
 }
 
+function sourceOwnsPendingTransfer(session: TearOutPreviewSession, pending: PendingTearOutAdoption): boolean {
+  const source = BrowserWindow.fromId(session.sourceWindowId)
+  if (!source || source.isDestroyed()) return false
+  const tabs = pending.group?.tabs ?? pending.tabs ?? (pending.tab ? [pending.tab] : [])
+  const liveIds = new Set(source.getBrowserTabs().map((tab) => tab.id))
+  return tabs.length > 0 && tabs.every((tab) => liveIds.has(tab.webContentsId))
+}
+
 function returnUnconsumedAdoptionToSource(
   previewSessionId: string,
   session: TearOutPreviewSession,
@@ -355,14 +370,15 @@ function returnUnconsumedAdoptionToSource(
 ): boolean {
   if (tearOutPreviewSessions.get(previewSessionId) !== session) return false
   const pending = pendingAdoptions.get(adoptingWindowId)
-  // Once consumed, native ownership may already have transferred. Keep the
-  // destination and its eventual ACK instead of duplicating or closing tabs.
-  if (!pending || pending.previewSessionId !== previewSessionId || session.adoptionClaimed) return false
+  // A claimed transfer may already have committed. Consult native ownership
+  // before closing a destination; never duplicate or discard transferred tabs.
+  if (!pending || pending.previewSessionId !== previewSessionId) return false
+  if (session.adoptionClaimed && !sourceOwnsPendingTransfer(session, pending)) return false
   pendingAdoptions.delete(adoptingWindowId)
   session.closeSourceWindow = false
   const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
   cleanupPreviewSession(previewSessionId, reasonWindowId, 'cancel')
-  if (sourceWindow && !sourceWindow.isDestroyed()) {
+  if (!session.commitCompletion && sourceWindow && !sourceWindow.isDestroyed()) {
     queuePendingTabAdoption(sourceWindow, {
       ...pending,
       // The source clamps this to the end of its surviving native tab strip.
@@ -451,7 +467,8 @@ export function registerTabTearOutHandlers(
   /**
    * A new destination must finish loading its document before the bootstrap
    * deadline starts. Explicit load/crash/close failures still return an
-   * unconsumed transfer immediately; claimed transfers await their renderer ACK.
+   * uncommitted transfer immediately. Committed transfers keep the destination
+   * alive even when its renderer has not acknowledged presentation yet.
    */
   function watchAdoptionTarget(
     previewSessionId: string,
@@ -1118,7 +1135,12 @@ export function registerTabTearOutHandlers(
 
   ipcMain.handle(
     TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
-    (_event, request: GetTearOutSplitIntentRequest): 'left' | 'right' | null => {
+    (event, request: GetTearOutSplitIntentRequest): 'left' | 'right' | null => {
+      const session = tearOutPreviewSessions.get(request.previewSessionId)
+      // Another window's sidebar owns its accepted drop. A stale magnet on
+      // the source window must not turn that transfer into a local split.
+      if (!session || session.crossWindowHover || session.targetWindow || session.committedCrossWindow
+        || BrowserWindow.fromWebContents(event.sender)?.id !== session.sourceWindowId) return null
       return tearOutPreviewBridge.getSplitDropZoneIntent(request.previewSessionId)
     },
   )
@@ -1130,8 +1152,18 @@ export function registerTabTearOutHandlers(
     }
 
     // A repeated release must not start another handoff or reject a transfer
-    // already in progress (the source rolls its tabs back on rejection).
-    if (session.targetWindow || session.committedCrossWindow) return
+    // already in progress. Both callers await the same destination ACK.
+    if (session.targetWindow || session.committedCrossWindow) return session.commitCompletion?.promise
+
+    let resolve!: () => void
+    let reject!: (error: Error) => void
+    const promise = new Promise<void>((resolveCommit, rejectCommit) => {
+      resolve = resolveCommit
+      reject = rejectCommit
+    })
+    // Allocation can fail synchronously before IPC receives the promise.
+    void promise.catch(() => {})
+    session.commitCompletion = { promise, resolve, reject }
 
     // Existing windows receive the handoff without allocating another one.
     const crossWindowHover = session.crossWindowHover
@@ -1171,7 +1203,7 @@ export function registerTabTearOutHandlers(
           ...commitPayload,
         })
 
-        return
+        return promise
       }
       // The hovered window vanished before release; create a new destination.
     }
@@ -1202,11 +1234,23 @@ export function registerTabTearOutHandlers(
       targetWindow.webContents.send(TEAROUT_PENDING_AVAILABLE_EVENT, {
         previewSessionId: request.previewSessionId,
       })
+      return promise
     } catch (error) {
       cleanupPreviewSession(request.previewSessionId, undefined, 'cancel')
-      // The source renderer restores its detached tabs when commit rejects.
+      // The source keeps its handles and releases its close latch on rejection.
       throw error
     }
+  })
+
+  ipcMain.handle(TEAROUT_TARGET_FAILED_CHANNEL, (event, request: TargetTearOutAdoptedRequest) => {
+    const target = BrowserWindow.fromWebContents(event.sender)
+    if (!target || target.isDestroyed()) return false
+    const pending = pendingAdoptions.get(target.id)
+    if (!pending || pending.previewSessionId !== request.previewSessionId ||
+      pending.transferToken !== request.transferToken) return false
+    const session = tearOutPreviewSessions.get(request.previewSessionId)
+    if (!session || !sourceOwnsPendingTransfer(session, pending)) return false
+    return returnUnconsumedAdoptionToSource(request.previewSessionId, session, target.id)
   })
 
   ipcMain.handle(TEAROUT_TARGET_ADOPTED_CHANNEL, (event, request: TargetTearOutAdoptedRequest) => {
@@ -1242,7 +1286,8 @@ export function registerTabTearOutHandlers(
       // The existing destination is already visible; finish its native preview.
       cleanupPreviewSession(request.previewSessionId, undefined, 'commit')
       const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
-      if (session.closeSourceWindow && sourceWindow && !sourceWindow.isDestroyed()) {
+      if (session.closeSourceWindow && sourceWindow && !sourceWindow.isDestroyed() &&
+        sourceWindow.getBrowserTabs().length === 0) {
         sourceWindow.close()
       }
       return
@@ -1255,7 +1300,8 @@ export function registerTabTearOutHandlers(
     cleanupPreviewSession(request.previewSessionId, undefined, 'commit')
 
     const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
-    if (session.closeSourceWindow && sourceWindow && !sourceWindow.isDestroyed()) {
+    if (session.closeSourceWindow && sourceWindow && !sourceWindow.isDestroyed() &&
+      sourceWindow.getBrowserTabs().length === 0) {
       sourceWindow.close()
     }
   })
@@ -1266,15 +1312,12 @@ export function registerTabTearOutHandlers(
       return null
     }
 
-    // Peeking is intentional: renderer adoption can fail after reading the
-    // payload. Keep it available until the target sends the owner-checked
-    // adopted acknowledgement, so the timeout can still return the exact
-    // transfer to the source window instead of losing it on first read.
+    // Reading is not adoption. Retain the receipt and failure watchers until
+    // the target acknowledges, or a native-ownership-checked failure cancels it.
     const pending = pendingAdoptions.get(window.id) ?? null
     const session = pending && tearOutPreviewSessions.get(pending.previewSessionId)
     if (session) {
       session.adoptionClaimed = true
-      session.stopWatchingAdoptionTarget?.()
     }
     return pending
   })

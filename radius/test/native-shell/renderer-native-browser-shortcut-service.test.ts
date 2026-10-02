@@ -4,6 +4,9 @@ import test from 'node:test'
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
 import { RendererBrowserShortcutRegistry } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-registry.ts'
 import { RendererNativeBrowserShortcutService } from '../../src/renderer/lib/shortcuts/renderer-native-browser-shortcut-service.ts'
+import { RendererBrowserShortcutTransport } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-transport.ts'
+import type { WebsiteKeybindingEventDetail } from '../../src/renderer/lib/shortcuts/keybindings-state.ts'
+import { getShortcut, type BrowserShortcutSnapshotEntry, type BrowserShortcutTriggerEvent } from '../../src/shared/shortcuts/contracts.ts'
 
 test('native browser shortcuts resolve the latest exact tab target outside React', async () => {
   const registry = new RendererBrowserShortcutRegistry()
@@ -32,8 +35,6 @@ test('native browser shortcuts resolve the latest exact tab target outside React
   } as NativeBrowserShellTabsSourceSnapshot
   const findCommands: string[] = []
   const focusedTabIds: number[] = []
-  const chatCommands: string[] = []
-  let chatMode: 'closed' | 'docked' = 'closed'
   const failures: string[] = []
   const service = new RendererNativeBrowserShortcutService(
     registry,
@@ -42,19 +43,6 @@ test('native browser shortcuts resolve the latest exact tab target outside React
       focusedTabIds.push(tabId)
       return { id: 1, targetTabId: tabId }
     } },
-    {
-      close: () => {
-        chatCommands.push('close')
-        chatMode = 'closed'
-        return true
-      },
-      getSnapshot: () => ({ mode: chatMode }),
-      openDocked: (_seedPrompt, tabId) => {
-        chatCommands.push(`open:${tabId}`)
-        chatMode = 'docked'
-        return null
-      },
-    },
     { reportFailure: (operation) => { failures.push(operation) } },
   )
 
@@ -67,8 +55,6 @@ test('native browser shortcuts resolve the latest exact tab target outside React
   registry.get('page.find')?.()
   registry.get('page.find-next')?.()
   registry.get('page.find-prev')?.()
-  registry.get('chat.toggle-side-panel')?.()
-  registry.get('chat.toggle-side-panel')?.()
   registry.get('history.open')?.()
   registry.get('tabs.reopen-closed')?.()
   await Promise.resolve()
@@ -83,7 +69,6 @@ test('native browser shortcuts resolve the latest exact tab target outside React
   ])
   assert.deepEqual(focusedTabIds, [7])
   assert.deepEqual(findCommands, ['open', 'next', 'previous'])
-  assert.deepEqual(chatCommands, ['open:7', 'close'])
   assert.deepEqual(failures, [])
 
   activeTabId = null
@@ -115,11 +100,6 @@ test('native browser shortcut service retargets without re-registering handlers'
     registry,
     { runCommand: () => {} },
     { requestFocus: (tabId) => ({ id: 1, targetTabId: tabId }) },
-    {
-      close: () => false,
-      getSnapshot: () => ({ mode: 'closed' as const }),
-      openDocked: () => null,
-    },
     { reportFailure: () => {} },
   )
 
@@ -129,4 +109,95 @@ test('native browser shortcut service retargets without re-registering handlers'
   registry.get('nav.back')?.()
 
   assert.deepEqual(calls, [2, 9])
+})
+
+function splitRightFixture() {
+  const registry = new RendererBrowserShortcutRegistry()
+  const calls: unknown[][] = []
+  const failures: unknown[][] = []
+  let current = {
+    activeTabId: 7,
+    tabs: [
+      { tabId: 3, url: 'radius://chat/?id=left', highlighted: true },
+      { tabId: 7, url: 'radius://terminal/', highlighted: true },
+    ],
+    splitTabWithNewTab: async (...args: unknown[]) => { calls.push(args); return 21 },
+  } as NativeBrowserShellTabsSourceSnapshot
+  const service = new RendererNativeBrowserShortcutService(
+    registry,
+    { runCommand: () => { throw new Error('unexpected find') } },
+    { requestFocus: () => { throw new Error('do not refocus the source') } },
+    { reportFailure: (...args) => { failures.push(args) } },
+  )
+  service.update({ getSnapshot: () => current })
+  return {
+    registry, service, calls, failures,
+    update: (patch: Partial<NativeBrowserShellTabsSourceSnapshot>) => { current = { ...current, ...patch } },
+  }
+}
+
+test('split right uses the latest singular active pane, not another highlighted split member', async () => {
+  const fixture = splitRightFixture()
+  const run = fixture.registry.get('tabs.split-right')!
+  assert.equal(typeof run, 'function')
+  run()
+  fixture.update({ activeTabId: 3 })
+  run()
+  await Promise.resolve()
+  assert.deepEqual(fixture.calls, [
+    ['right', { anchorTabId: 7 }],
+    ['right', { anchorTabId: 3 }],
+  ])
+  assert.deepEqual(fixture.failures, [])
+  fixture.service.stop()
+  assert.equal(fixture.registry.get('tabs.split-right'), undefined)
+  run()
+  assert.equal(fixture.calls.length, 2)
+})
+
+test('split right ignores missing anchors and reports native rejection without fallback creation', async () => {
+  const fixture = splitRightFixture()
+  const run = fixture.registry.get('tabs.split-right')!
+  for (const activeTabId of [null, 999]) {
+    fixture.update({ activeTabId })
+    run()
+  }
+  assert.deepEqual(fixture.calls, [])
+  const rejection = new Error('native rejected split')
+  fixture.update({ activeTabId: 7, splitTabWithNewTab: async () => { throw rejection } })
+  run()
+  await Promise.resolve()
+  assert.deepEqual(fixture.failures, [['tabs.split-right', rejection]])
+  fixture.service.stop()
+})
+
+test('command-d creates only one split when main and the focused page both report the keypress', async () => {
+  const fixture = splitRightFixture()
+  let main: (event: BrowserShortcutTriggerEvent) => void = () => {}
+  let page: (event: WebsiteKeybindingEventDetail) => void = () => {}
+  const scheduled: Array<() => void> = []
+  let legacyCalls = 0
+  const release = fixture.registry.register('tabs.split-right', {}, () => { legacyCalls += 1 }, 'feature')
+  const entry = {
+    ...getShortcut('tabs.split-right')!, normalizedAccelerator: 'Command+D',
+    conflictPolicy: 'radius-first', normalizedAlternateAccelerators: [],
+  } as BrowserShortcutSnapshotEntry
+  const transport = new RendererBrowserShortcutTransport(fixture.registry, {
+    addWebsiteKeybindingListener: listener => { page = listener; return () => {} },
+    onBrowserShortcut: listener => { main = listener; return () => {} },
+    dispatchUnhandled: () => { throw new Error('unhandled shortcut') }, now: () => 100,
+    schedule: callback => { scheduled.push(callback) }, confirmWebsiteConflict: () => false,
+    setKeybindingConflictPolicy: async () => {}, runBrowserShortcut: async () => { throw new Error('loop') },
+  }, { ensureSubscription: () => {}, findWebsiteEntry: accelerator => accelerator === 'Command+D' ? entry : null })
+  transport.start()
+  page({ accelerator: 'Command+D', defaultPrevented: true })
+  main({ id: 'tabs.split-right' })
+  scheduled.splice(0).forEach(callback => callback())
+  await Promise.resolve()
+  assert.deepEqual(fixture.calls, [['right', { anchorTabId: 7 }]])
+  assert.equal(legacyCalls, 0)
+  assert.deepEqual(fixture.failures, [])
+  transport.dispose()
+  release()
+  fixture.service.stop()
 })

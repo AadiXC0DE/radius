@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+import * as contracts from '../../src/shared/native-shell/contracts'
+import * as sanitize from '../../src/shared/native-shell/sanitize'
+import * as geometry from '../../src/shared/native-shell/viewport-geometry-controller'
+import * as viewportGeometry from '../../src/main/features/native-shell/native-browser-shell-viewport-geometry'
+import * as viewportFocus from '../../src/main/features/native-shell/native-browser-shell-viewport-focus'
+import * as pageWindowDrag from '../../src/main/features/window/page-window-drag-policy'
+import * as shellReadiness from '../../src/main/features/native-shell/native-shell-readiness'
+
+const source = readFileSync(new URL('../../src/main/features/native-shell/native-browser-shell.ts', import.meta.url), 'utf8')
+const executable = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[]) {
+  let destroyed = false
+  const sender = Object.assign(new EventEmitter(), {
+    id: 1,
+    isDestroyed: () => destroyed,
+  })
+  const bounds: Array<contracts.NativeBrowserShellRect | null> = []
+  const viewports: Array<readonly geometry.NativeBrowserShellBrowserTabViewport[]> = []
+  const hidden: string[] = []
+  const timers = new Set<() => void>()
+  const published: contracts.NativeBrowserShellState[] = []
+  type Handler = (event: { sender: typeof sender }, payload: unknown) => boolean
+  const handlers = new Map<string, Handler>()
+  const window = {
+    isDestroyed: () => false,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+    getNativeWindowHandle: () => Buffer.alloc(8),
+    getBrowserTabs: () => [],
+    setBrowserTabHighlighted: () => null,
+    setMainWebContentsViewBoundsOverride: (rect: contracts.NativeBrowserShellRect | null) => {
+      bounds.push(rect)
+      return true
+    },
+    setBrowserTabViewports: (batch: readonly geometry.NativeBrowserShellBrowserTabViewport[]) => {
+      viewports.push(batch)
+      return true
+    },
+  }
+  const bridge = {
+    isAvailable: () => true,
+    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState) => { published.push(state); return showSucceeds },
+    update: (_id: string, state: contracts.NativeBrowserShellState) => { published.push(state); return true },
+    hide: (shellId: string) => { hidden.push(shellId); return true },
+  }
+  // Run the production IPC handlers and all three production controllers.
+  // Only Electron, the native presenter, and timer scheduling are replaced.
+  const dependencies: Record<string, unknown> = {
+    electron: {
+      BrowserWindow: { fromWebContents: () => window },
+      ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
+    },
+    './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
+    './native-shell-readiness': shellReadiness,
+    '@shared/native-shell/contracts': contracts,
+    '@shared/native-shell/sanitize': sanitize,
+    '@shared/native-shell/viewport-geometry-controller': geometry,
+    './native-browser-shell-viewport-geometry': viewportGeometry,
+    './native-browser-shell-viewport-focus': viewportFocus,
+    '../window/page-window-drag-policy': pageWindowDrag,
+  }
+  const exports = {} as typeof import('../../src/main/features/native-shell/native-browser-shell')
+  vm.runInNewContext(executable, {
+    exports, console,
+    require: (name: string) => {
+      assert.ok(name in dependencies, `Unexpected dependency: ${name}`)
+      return dependencies[name]
+    },
+    setTimeout: (callback: () => void) => { timers.add(callback); return callback },
+    clearTimeout: (callback: () => void) => { timers.delete(callback) },
+  })
+  const refreshSpaces = exports.registerNativeBrowserShellHandlers({ spacesForSender })
+  return {
+    sender, bounds, viewports, hidden, timers, published, refreshSpaces,
+    update: (spaces: contracts.NativeBrowserShellSpace[]) => handlers.get(contracts.NATIVE_BROWSER_SHELL_UPDATE_CHANNEL)!({ sender }, { shellId: 'lifecycle-test', spaces }),
+    show: () => handlers.get(contracts.NATIVE_BROWSER_SHELL_SHOW_CHANNEL)!({ sender }, { shellId: 'lifecycle-test' }),
+    hide: () => handlers.get(contracts.NATIVE_BROWSER_SHELL_HIDE_CHANNEL)!({ sender }, 'lifecycle-test'),
+    owner: () => exports.getNativeBrowserShellIdForWebContents(sender as unknown as Electron.WebContents),
+    ready: () => exports.waitForNativeBrowserShell(sender as unknown as Electron.WebContents),
+    destroy: () => { destroyed = true; sender.emit('destroyed') },
+  }
+}
+
+function assertReleased(runtime: ReturnType<typeof setup>) {
+  assert.equal(runtime.owner(), null)
+  assert.equal(runtime.sender.listenerCount('destroyed'), 0)
+  assert.equal(runtime.timers.size, 0, 'pending geometry retries must be cancelled')
+  assert.equal(runtime.bounds.at(-1), null, 'release the main renderer bounds override')
+  assert.deepEqual(runtime.viewports.at(-1), [], 'release the entire native viewport batch')
+}
+
+test('destroying the shell renderer releases ownership without an uncaught exception', () => {
+  const runtime = setup()
+  assert.equal(runtime.show(), true)
+  assert.equal(runtime.timers.size, 1)
+  assert.doesNotThrow(runtime.destroy)
+  assertReleased(runtime)
+  assert.deepEqual(runtime.hidden, ['lifecycle-test'])
+  runtime.destroy()
+  assert.equal(runtime.hidden.length, 1, 'destroyed listeners must be removed')
+})
+
+test('authoritative Spaces cover cold attach, stale renderer updates, and retained windows after creation', () => {
+  const a = { id: 'a', name: 'A', color: '#123456', active: true }
+  const b = { ...a, id: 'b', name: 'B', active: false }
+  let registry = [a, b]
+  const runtime = setup(true, () => registry)
+  runtime.show()
+  assert.deepEqual(runtime.published.at(-1)?.spaces, [a, b], 'first native frame has the complete registry')
+  runtime.update([a])
+  assert.deepEqual(runtime.published.at(-1)?.spaces, [a, b], 'singleton renderer seed cannot remove dots')
+  registry = [a, b, { ...b, id: 'c' }]
+  runtime.refreshSpaces()
+  assert.equal(runtime.published.at(-1)?.spaces?.length, 3)
+  runtime.update([])
+  assert.equal(runtime.published.at(-1)?.spaces?.length, 3)
+  runtime.destroy()
+})
+
+test('native Space readiness follows successful shell attachment and teardown', async () => {
+  const runtime = setup()
+  const first = runtime.ready()
+  runtime.show()
+  await first
+  await runtime.ready()
+  runtime.hide()
+  const closed = assert.rejects(runtime.ready(), /closed/)
+  runtime.destroy()
+  await closed
+  assertReleased(runtime)
+})
+
+test('failed native attach does not mark a Space as ready', async () => {
+  const runtime = setup(false)
+  let resolved = false
+  const ready = runtime.ready().then(() => { resolved = true })
+  const closed = assert.rejects(ready, /closed/)
+  assert.equal(runtime.show(), false)
+  await Promise.resolve()
+  assert.equal(resolved, false)
+  runtime.destroy()
+  await closed
+})
+
+test('explicit shell hide releases native geometry and is idempotent', () => {
+  const runtime = setup()
+  assert.equal(runtime.show(), true)
+  assert.equal(runtime.hide(), true)
+  assertReleased(runtime)
+  assert.equal(runtime.hide(), false)
+  runtime.destroy()
+  assert.deepEqual(runtime.hidden, ['lifecycle-test'])
+})
+
+test('replacing a shell releases its previous owner without dropping the replacement', () => {
+  const runtime = setup()
+  assert.equal(runtime.show(), true)
+  assert.equal(runtime.show(), true)
+  assert.equal(runtime.owner(), 'lifecycle-test')
+  assert.equal(runtime.sender.listenerCount('destroyed'), 1)
+  assert.equal(runtime.timers.size, 1, 'only the replacement geometry retry remains')
+  assert.equal(runtime.bounds.filter(rect => rect === null).length, 1)
+  assert.deepEqual(runtime.viewports, [[]])
+  assert.deepEqual(runtime.hidden, ['lifecycle-test'])
+  runtime.destroy()
+  assertReleased(runtime)
+  assert.equal(runtime.hidden.length, 2)
+})
+
+test('failed native shell presentation cleans up the owner and destroyed listener', () => {
+  const runtime = setup(false)
+  assert.equal(runtime.show(), false)
+  assertReleased(runtime)
+  runtime.destroy()
+  assert.deepEqual(runtime.hidden, [], 'do not hide a shell that was never shown')
+})

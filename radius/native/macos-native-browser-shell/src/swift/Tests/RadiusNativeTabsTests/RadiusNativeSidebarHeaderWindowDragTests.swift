@@ -38,8 +38,7 @@ final class RadiusNativeSidebarHeaderWindowDragTests: XCTestCase {
         .leaf(id: "cell", tabId: 11))], activeSlotId: "slot", focusedCellId: "cell"))
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
-      chatPanelPreferenceStore: .init(defaults: defaults))
+      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     if inset {

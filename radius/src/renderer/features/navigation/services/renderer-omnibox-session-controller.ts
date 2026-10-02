@@ -1,4 +1,9 @@
 import { isBlankUrl } from '@renderer/features/navigation/lib/url'
+import { ACTIONS_SCOPE } from '@shared/actions/contracts'
+import { selectedActionId } from '@shared/actions/catalog'
+import type { RendererOmniboxSubactions } from './renderer-omnibox-subactions'
+import type { OmnibarSubactionRequest } from '@shared/omnibar-overlay/contracts'
+import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 import {
   buildTypedSearchFallback,
 } from '@renderer/features/navigation/lib/omnibar-suggestions'
@@ -54,6 +59,10 @@ const MAX_OMNIBAR_SUGGESTION_ROWS = MAX_NATIVE_OMNIBOX_SUGGESTION_ROWS
 const NATIVE_OMNIBOX_RESULT_BATCH_SIZE = 12
 
 export interface RendererOmniboxSessionPorts {
+  subactions?: RendererOmniboxSubactions
+  readActions?: () => readonly OmnibarOverlaySuggestion[]
+  performAction?: (id: BrowserShortcutId) => Promise<void>
+  initialActionsMode?: boolean
   defaultActions?: readonly OmnibarOverlaySuggestion[]
   performDefaultAction?: (
     action: NonNullable<OmnibarOverlaySuggestion['paletteAction']>, commandHeld: boolean,
@@ -83,6 +92,9 @@ export interface RendererOmniboxSessionBeginOptions extends RendererOmniboxSessi
 }
 
 type ActiveSession = RendererOmniboxSessionBeginOptions & {
+  subaction?: OmnibarSubactionRequest
+  subactionRows?: OmnibarOverlaySuggestion[]
+  actionsMode?: boolean
   initialInputVersion: number
   defaultActionSubmitted?: boolean
 }
@@ -239,6 +251,7 @@ export class RendererOmniboxSessionController {
   }
 
   get scope(): OmnibarOverlayScope | null {
+    if (this.active?.actionsMode) return ACTIONS_SCOPE
     return omniboxOverlayScopeForKeywordMode(this.dependencies.queryState.keywordMode)
   }
 
@@ -270,7 +283,7 @@ export class RendererOmniboxSessionController {
       suggestions: options.suggestions,
     })
     this.dependencies.presentation.beginPrompt(options.promptId, options.suggestions, null)
-    this.active = { ...options, initialInputVersion }
+    this.active = { ...options, initialInputVersion, actionsMode: options.initialActionsMode === true }
   }
 
   finish(promptId: string): boolean {
@@ -305,6 +318,7 @@ export class RendererOmniboxSessionController {
   startInitialWork(promptId: string): void {
     const active = this.session(promptId)
     if (!active) return
+    if (active.actionsMode) return
     if (active.defaultActions && !active.initialValue.trim()) return
     const usesStreamingSession = active.canUseStreamingSession &&
       this.startChromiumSession(active, active.initialValue)
@@ -324,6 +338,26 @@ export class RendererOmniboxSessionController {
   handleInput(event: OmnibarOverlayInputEvent): void {
     const active = this.session(event.promptId)
     if (!active || !active.isPromptCurrent(event.promptId)) return
+    if (active.readActions && event.scope?.keyword === ACTIONS_SCOPE.keyword) {
+      active.actionsMode = true
+      this.stopBrowserQueries(active.webContents)
+      if (event.type !== 'selection') this.dependencies.queryState.processInput({
+        ...event, scope: null, scopeActive: false, scopeChanged: false,
+      })
+      if (event.type !== 'selection') {
+        active.subaction = event.subaction
+        active.subactionRows = []
+        if (event.subaction?.path.length && active.subactions) {
+          void this.requestSubaction(active, event.subaction)
+        }
+      }
+      return
+    }
+    if (active.actionsMode) {
+      active.actionsMode = false
+      active.subaction = undefined
+      active.subactionRows = []
+    }
     this.host.recordEvent('addressBar.nativeOmnibar.input', {
       promptId: active.promptId,
       selectedSuggestionType: event.selectedSuggestion?.type ?? null,
@@ -448,6 +482,25 @@ export class RendererOmniboxSessionController {
       return false
     }
     if (response.action !== 'submit') return false
+    if (response.selectedSuggestion?.type === 'radius-command') {
+      await this.host.drainQueuedInputEvents()
+      if (this.active !== active || !active.isPromptCurrent(promptId) || !active.actionsMode || active.defaultActionSubmitted) return false
+      if (active.subaction?.path.length) {
+        const row = active.subactionRows?.find(row => row.id === response.selectedSuggestion?.id)
+        if (!row || row.subaction || row.actionDisabledReason || !active.subactions) return false
+        active.defaultActionSubmitted = true
+        await active.subactions.perform(row)
+        return true
+      }
+      if (!active.performAction) return false
+      if (active.readActions?.().find(row => row.id === response.selectedSuggestion?.id)?.subaction) return false
+      const id = selectedActionId(active.readActions?.() ?? [], response.selectedSuggestion.id)
+      if (!id) return false
+      active.defaultActionSubmitted = true
+      await active.performAction(id)
+      return true
+    }
+    if (active.actionsMode) return false
     if (response.selectedSuggestion?.type === 'radius-action') {
       await this.host.drainQueuedInputEvents()
       if (this.active !== active || !active.isPromptCurrent(promptId) || active.defaultActionSubmitted) return false
@@ -586,6 +639,7 @@ export class RendererOmniboxSessionController {
       preventInlineAutocomplete?: boolean
     } = {},
   ): Promise<OmnibarOverlaySuggestion[] | null> {
+    if (active.actionsMode) return null
     const input = query
     const trimmed = query.trim()
     const inputVersion = options.inputVersion ?? this.dependencies.queryState.inputVersion
@@ -753,6 +807,7 @@ export class RendererOmniboxSessionController {
   }
 
   private startChromiumSession(active: ActiveSession, initialInput: string): boolean {
+    if (active.actionsMode) return false
     if (active.defaultActions && !initialInput.trim()) return false
     return this.dependencies.chromium.start({
       promptId: active.promptId,
@@ -781,6 +836,7 @@ export class RendererOmniboxSessionController {
     result: OmniboxSuggestionResult,
     sessionId: string,
   ): Promise<void> {
+    if (active.actionsMode) return
     const startedAtMs = this.host.now()
     try {
       const input = result.input ?? this.dependencies.queryState.input
@@ -937,6 +993,26 @@ export class RendererOmniboxSessionController {
       keywordMode: this.dependencies.queryState.keywordMode,
       metadata,
     })
+  }
+
+  private async requestSubaction(active: ActiveSession, request: OmnibarSubactionRequest): Promise<void> {
+    const current = () => this.active === active && active.isPromptCurrent(active.promptId) && active.subaction === request
+    try {
+      if (!active.subactions) return
+      const rows = await active.subactions.read(request)
+      if (!current()) return
+      active.subactionRows = rows
+      await this.updateOverlay(active.promptId, rows, { subaction: request })
+    } catch (error) {
+      if (!current()) return
+      const rows: OmnibarOverlaySuggestion[] = [{ id: `${active.promptId}:subaction-error`,
+        title: 'Could not load actions', subtitle: error instanceof Error ? error.message : String(error),
+        url: '', type: 'radius-subaction-status', actionDisabledReason: 'Unavailable', allowedToBeDefaultMatch: false }]
+      active.subactionRows = []
+      await this.updateOverlay(active.promptId, rows, { subaction: request }).catch(updateError => {
+        this.host.reportError('[actions] subaction update failed', updateError)
+      })
+    }
   }
 
   private stopBrowserQueries(owner: OmniboxCapableWebContents | null): void {

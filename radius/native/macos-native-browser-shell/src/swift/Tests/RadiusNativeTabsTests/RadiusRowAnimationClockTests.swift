@@ -23,7 +23,7 @@ final class RadiusRowAnimationClockTests: XCTestCase {
     var geometries: [RadiusNativeBrowserGeometry] = []
     let controller = RadiusNativeBrowserShellController(sourceView: content, state: state(30, 1),
       intentDelivery: .native { _, _ in }, geometryHandler: { geometries.append($0) },
-      sidebarPreferenceStore: .init(defaults: preferences), chatPanelPreferenceStore: .init(defaults: preferences))
+      sidebarPreferenceStore: .init(defaults: preferences))
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
     controller.update(state: state(1, 2))

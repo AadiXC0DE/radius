@@ -124,7 +124,6 @@ test('application controller owns source subscriptions, snapshot publication, an
   let downloadsReleases = 0
   let openedDownloads = 0
   const addedTabUrls: Array<string | undefined> = []
-  let chatPanelMode: 'closed' | 'docked' | 'fullscreen' = 'closed'
   let contentFullscreenWebContentsId: number | null = null
   const projectsById = {
     'project-1': {
@@ -151,7 +150,6 @@ test('application controller owns source subscriptions, snapshot publication, an
     pwaInstallActionVisible: false,
     pwaInstallActionEnabled: false,
     pwaInstallAppName: null as string | null,
-    chatActionVisible: false,
     bookmarkActionVisible: false,
     bookmarkActionEnabled: false,
     bookmarkActionBookmarked: false,
@@ -173,9 +171,7 @@ test('application controller owns source subscriptions, snapshot publication, an
   }> = []
   const omniboxReleases: string[] = []
   const splitPickerTargets: number[] = []
-  let createTabInGroupFromOmnibox: ((groupId: string) => Promise<number | null>) | undefined
-  const openedChatTabIds: number[] = []
-  const openedChatViewContexts: unknown[] = []
+  let createTabInGroupFromOmnibox: NativeBrowserShellTabsSourceSnapshot['addTabToGroupRight'] | undefined
   const openedBookmarkTabIds: number[] = []
   const bookmarkBarCommands: string[] = []
   const loadedAddresses: Array<{ tabId: number | null | undefined; url: string }> = []
@@ -419,10 +415,10 @@ test('application controller owns source subscriptions, snapshot publication, an
           browserTabId: actions.length > 0 ? tabId : null,
           executingExtensionId: null,
           openPopupExtensionId: null,
-          pinnedActions: actions,
+          pinnedActions: actions.filter((action) => action.visible && action.pinned),
           revision: 1,
           tabId: actions.length > 0 ? tabId : null,
-          visibleActions: actions,
+          visibleActions: actions.filter((action) => action.visible),
         }
       },
       openContextMenu: async () => true,
@@ -528,19 +524,9 @@ test('application controller owns source subscriptions, snapshot publication, an
         tabExtrasById: {},
       }),
       getSnapshot: () => ({
-        mode: chatPanelMode,
-        activeBrowserViewId: chatPanelMode === 'closed' ? null : 'browser-view-44',
-        activeConversationId: chatPanelMode === 'closed' ? null : 'conversation-44',
-        surfaceId: chatPanelMode === 'closed' ? null : 'sidechat:browser-view-44',
         preserveActiveStreamingChat: false,
         projectsById,
-        revision: chatPanelMode === 'closed' ? 0 : 1,
       }),
-      openDocked: (_seedPrompt, browserTabId, browserViewContext) => {
-        openedChatTabIds.push(browserTabId ?? -1)
-        openedChatViewContexts.push(browserViewContext)
-        return { browserTabId } as never
-      },
       subscribe: (listener) => {
         chatShellListeners.add(listener)
         return () => chatShellListeners.delete(listener)
@@ -852,7 +838,6 @@ test('application controller owns source subscriptions, snapshot publication, an
       permissionPromptHost: null,
       permissionPromptId: null,
       permissionPromptKind: null,
-      chatActionVisible: true,
       diffActionVisible: false,
       diffActionEnabled: false,
       pwaInstallActionVisible: false,
@@ -883,10 +868,8 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.equal(sessionUpdates.at(-1)?.state.contentFullscreenWebContentsId, 44)
   contentFullscreenWebContentsId = null
   for (const listener of contentFullscreenListeners) listener()
-  chatPanelMode = 'fullscreen'
   for (const listener of chatShellListeners) listener()
-  assert.equal(sessionUpdates.at(-1)?.state.browserContentHidden, true)
-  chatPanelMode = 'closed'
+  assert.equal(sessionUpdates.at(-1)?.state.browserContentHidden, false)
   for (const listener of chatShellListeners) listener()
   assert.equal((await controller.dispatch(intent('open-tab-search', {
     anchorRect: { x: 0, y: 0, width: 20, height: 20 },
@@ -920,7 +903,6 @@ test('application controller owns source subscriptions, snapshot publication, an
   >
   singlePaneLayoutSnapshot = {
     ...singlePaneLayoutSnapshot,
-    chatActionVisible: true,
     bookmarkActionVisible: true,
     bookmarkActionEnabled: true,
     bookmarkActionBookmarked: false,
@@ -1010,16 +992,16 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.equal(await controller.addTabToActiveGroupFromShortcut(), 44)
   assert.equal(groupedCreate?.groupId, 'project-group-1')
   assert.equal(groupedCreate?.tabExtras?.projectPath, '/tmp/project-one')
+  const capturedProject = { projectPath: '/tmp/worktree', workspaceKind: 'worktree' as const,
+    workspaceId: 'captured-worktree', sourceProjectPath: '/tmp/project-one' }
+  const terminalUrl = 'radius://terminal/?scopeId=fresh&conversationId=fresh&terminalInstanceId=fresh'
+  assert.equal(await createTabInGroupFromOmnibox?.('project-group-1', terminalUrl, { tabExtras: capturedProject }), 44)
+  assert.deepEqual(groupedCreate, { groupId: 'project-group-1', url: terminalUrl, tabExtras: capturedProject },
+    'native omnibox adapter must preserve the explicit URL and captured project metadata')
   groupedCreate = null
   assert.equal(await createTabInGroupFromOmnibox?.('project-group-1'), 44)
   assert.equal(groupedCreate?.groupId, 'project-group-1')
   assert.equal(groupedCreate?.tabExtras?.projectPath, '/tmp/project-one')
-  assert.equal((await controller.dispatch(intent('open-chat-panel', {
-    tabId: 44,
-    cellId: null,
-  }))).status, 'accepted')
-  assert.deepEqual(openedChatTabIds, [44])
-  assert.deepEqual(openedChatViewContexts, [null])
   assert.equal((await controller.dispatch(intent('open-bookmark-editor', {
     tabId: 44,
     cellId: null,
@@ -1081,7 +1063,7 @@ test('application controller owns source subscriptions, snapshot publication, an
     title: 'Left extension',
     enabled: true,
     visible: true,
-    pinned: true,
+    pinned: false,
     toolbarOrder: 0,
     badgeText: '',
     badgeBackgroundColor: [0, 0, 0, 0],
@@ -1097,7 +1079,7 @@ test('application controller owns source subscriptions, snapshot publication, an
     title: 'Focused extension',
     enabled: true,
     visible: true,
-    pinned: true,
+    pinned: false,
     toolbarOrder: 0,
     badgeText: '',
     badgeBackgroundColor: [0, 0, 0, 0],
@@ -1222,14 +1204,14 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.equal(focusedPaneToolbar?.tabId, 45)
   assert.equal(inactivePaneToolbar?.trailingExtensionActionCount, 1)
   assert.equal(inactivePaneToolbar?.extensionToolbarVisible, true)
-  assert.equal(inactivePaneToolbar?.extensionActions[0]?.extensionId, 'extension-left')
+  assert.equal(inactivePaneToolbar?.extensionActions[0]?.extensionId, 'extension-left',
+    'the page-actions dropdown includes unpinned extensions')
   assert.equal(inactivePaneToolbar?.terminalActionVisible, true)
   assert.equal(inactivePaneToolbar?.terminalActionEnabled, true)
   assert.equal(inactivePaneToolbar?.trailingTerminalActionVisible, true)
   assert.equal(inactivePaneToolbar?.diffActionVisible, true)
   assert.equal(inactivePaneToolbar?.diffActionEnabled, true)
   assert.equal(inactivePaneToolbar?.trailingDiffActionVisible, true)
-  assert.equal(inactivePaneToolbar?.trailingChatActionOccupied, false)
   assert.equal(inactivePaneToolbar?.trailingCloseSplitVisible, true)
   assert.equal(inactivePaneToolbar?.siteMenuVisible, true)
   assert.equal(inactivePaneToolbar?.bookmarkActionVisible, true)
@@ -1279,17 +1261,6 @@ test('application controller owns source subscriptions, snapshot publication, an
     tabId: 44, cellId: 'cell-44', command: 'add-down-split', targetTabId: null,
   }))).status, 'rejected')
   assert.deepEqual(headerSplitDirections, ['left', 'right', 'down'], 'stale header cannot split a new layout')
-  assert.equal((await controller.dispatch(intent('open-chat-panel', {
-    tabId: 45,
-    cellId: 'cell-45',
-  }))).status, 'accepted')
-  assert.deepEqual(openedChatTabIds, [44, 45])
-  assert.deepEqual(openedChatViewContexts.at(-1), {
-    id: 'tab-slot:slot-44-45',
-    slotId: 'slot-44-45',
-    focusedBrowserTabId: 45,
-    visibleBrowserTabIds: [44, 45],
-  })
   assert.equal((await controller.dispatch(intent('install-pwa', {
     tabId: 44,
     cellId: 'cell-44',
@@ -1320,7 +1291,6 @@ test('application controller owns source subscriptions, snapshot publication, an
     { cellId: 'cell-44', tabId: -1 },
   ])
 
-  chatPanelMode = 'docked'
   for (const listener of chatShellListeners) listener()
   assert.deepEqual(singlePaneInputs.at(-1), {
     activeTabId: 45,
@@ -1333,7 +1303,6 @@ test('application controller owns source subscriptions, snapshot publication, an
       permissionPromptHost: null,
       permissionPromptId: null,
       permissionPromptKind: null,
-      chatActionVisible: false,
       diffActionVisible: true,
       diffActionEnabled: true,
       pwaInstallActionVisible: false,
@@ -1365,12 +1334,6 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.equal(sessionUpdates.at(-1)?.state.splitPaneToolbars.some(
     (toolbar) => toolbar.cellId === 'cell-45',
   ), true)
-  assert.deepEqual(sessionUpdates.at(-1)?.state.chatPanel, {
-    mode: 'docked',
-    browserViewId: 'browser-view-44',
-    conversationId: 'conversation-44',
-    surfaceId: 'sidechat:browser-view-44',
-  })
   assert.deepEqual(omniboxUpdates.at(-1), {
     activeTabId: 45,
     enabled: true,

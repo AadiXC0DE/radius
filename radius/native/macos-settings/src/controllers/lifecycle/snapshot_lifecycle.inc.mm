@@ -82,6 +82,9 @@
   RadiusAgentActivateApp();
   [self showWindow:nil];
   [self.window makeKeyAndOrderFront:nil];
+  if ([DictionaryValue(DictionaryValue(snapshot, @"metadata"), @"createProfile") boolValue]) {
+    [self showCreateProfileSheet:nil];
+  }
   return YES;
 }
 

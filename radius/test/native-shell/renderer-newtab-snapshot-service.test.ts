@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { RendererAgentAuthStatusSnapshot } from '../../src/renderer/features/chat/host/renderer-agent-auth-status-store.ts'
-import type { ChatInternalPageBridgeAuxiliarySurface } from '../../src/renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service.ts'
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
 import type { SettingsPreferencesSnapshot } from '../../src/renderer/features/settings/state/settings-preferences-store.ts'
 import type { SkillsStoreSnapshot } from '../../src/renderer/features/skills/state/skills-store.ts'
@@ -102,9 +101,8 @@ test('newtab snapshot builders preserve global defaults and per-tab native ident
   })
 })
 
-test('newtab snapshot service drives active and detached sidechat surfaces without React', () => {
+test('newtab snapshot service drives the active surface without React', () => {
   const activeWebContents = webContents(1)
-  const sidechatWebContents = webContents(99)
   const handles = new Map<number, NewtabHostWebContents>([[1, activeWebContents]])
   const sourceSnapshot = {
     activeTabId: 1,
@@ -132,16 +130,6 @@ test('newtab snapshot service drives active and detached sidechat surfaces witho
     1: { projectPath: '/repo/one', projectLabel: 'One' },
     2: { projectPath: '/repo/two', projectLabel: 'Two' },
   })
-  const auxiliarySurface = stateSource<ChatInternalPageBridgeAuxiliarySurface | null>({
-    webContents: sidechatWebContents,
-    binding: {
-      surfaceId: 'sidechat:two',
-      surfaceKind: 'sidechat',
-      conversationId: 'conversation-two',
-      browserTabId: 2,
-      browserViewContext: null,
-    },
-  })
   let readyListener: ((request: { browserTabId: number }) => void) | null = null
   let nextTimerId = 0
   const timers = new Map<number, () => void>()
@@ -150,7 +138,6 @@ test('newtab snapshot service drives active and detached sidechat surfaces witho
   const dependencies: RendererNewtabSnapshotDependencies = {
     agentAuth,
     archivedProjects,
-    auxiliarySurface,
     available: () => true,
     encodeGroupId: (groupId) => `encoded:${groupId}`,
     postGlobal: (target, snapshot) => globalPosts.push({ id: target.id, snapshot }),
@@ -177,18 +164,16 @@ test('newtab snapshot service drives active and detached sidechat surfaces witho
   const owner = {}
   service.bind(owner, source)
 
-  assert.deepEqual(globalPosts.map((entry) => entry.id), [1, 99])
+  assert.deepEqual(globalPosts.map((entry) => entry.id), [1])
   assert.deepEqual(tabPosts.map((entry) => [entry.id, entry.snapshot.browserTabId]), [
     [1, 1],
-    [99, 2],
   ])
   assert.equal(tabPosts[0]?.snapshot.automationGroupId, 'encoded:group-one')
-  assert.equal(tabPosts[1]?.snapshot.automationGroupId, 'encoded:group-two')
 
   for (const callback of [...timers.values()]) callback()
   timers.clear()
-  assert.equal(globalPosts.length, 8)
-  assert.equal(tabPosts.length, 8)
+  assert.equal(globalPosts.length, 4)
+  assert.equal(tabPosts.length, 4)
 
   globalPosts.length = 0
   tabPosts.length = 0
@@ -200,24 +185,33 @@ test('newtab snapshot service drives active and detached sidechat surfaces witho
     ...tabExtras.getSnapshot(),
     2: { projectPath: '/repo/two-next', projectLabel: 'Two Next' },
   })
-  assert.deepEqual(tabPosts.map((entry) => entry.id), [99])
-  assert.equal(tabPosts[0]?.snapshot.projectAttachment.projectPath, '/repo/two-next')
+  assert.deepEqual(tabPosts, [], 'inactive tab metadata does not post to a detached surface')
   assert.equal(globalPosts.length, 0)
 
   tabPosts.length = 0
   skills.publish({ status: 'ready', skills: [{ name: 'swift-shell', description: 'Native shell' }] })
-  assert.deepEqual(globalPosts.map((entry) => entry.id), [1, 99])
+  assert.deepEqual(globalPosts.map((entry) => entry.id), [1])
   assert.equal(tabPosts.length, 0)
 
   globalPosts.length = 0
   readyListener?.({ browserTabId: 99 })
-  assert.deepEqual(globalPosts.map((entry) => entry.id), [99])
-  assert.deepEqual(tabPosts.map((entry) => entry.id), [99])
+  assert.deepEqual(globalPosts, [])
+  readyListener?.({ browserTabId: 1 })
+  assert.deepEqual(globalPosts.map((entry) => entry.id), [1])
+  assert.deepEqual(tabPosts.map((entry) => entry.id), [1])
+
+  tabPosts.length = 0
+  const chatPageContext = { chatId: 'new-chat', page: {
+    kind: 'browser-tab' as const, path: 'browser-tab', id: 'tab:2', tabId: 'tab:2',
+    label: 'Source page', url: 'https://example.test',
+  } }
+  tabExtras.publish({ ...tabExtras.getSnapshot(), 1: { ...tabExtras.getSnapshot()[1], chatPageContext } })
+  assert.equal(tabPosts.length, 1, 'Late context attachment is pushed even when the active tab did not change')
+  assert.deepEqual(tabPosts[0]?.snapshot.chatPageContext, chatPageContext)
 
   assert.equal(service.release({}), false)
   assert.equal(service.release(owner), true)
   assert.equal(source.listenerCount(), 0)
-  assert.equal(auxiliarySurface.listenerCount(), 0)
   assert.equal(timers.size, 0)
   assert.equal(readyListener, null)
 
@@ -236,7 +230,6 @@ test('newtab snapshot service cancels retries owned by a replaced active WebCont
   const emptySkills = stateSource<SkillsStoreSnapshot>({ status: 'ready', skills: [] })
   const emptyRecent = stateSource<readonly RecentProject[]>([])
   const emptyArchived = stateSource<readonly ArchivedProject[]>([])
-  const emptyAuxiliary = stateSource<ChatInternalPageBridgeAuxiliarySurface | null>(null)
   const emptyExtras = stateSource<BrowserShellTabExtrasState>({})
   const settingsSource = stateSource(settings())
   const auth = stateSource<RendererAgentAuthStatusSnapshot>({ statuses: null, hydrated: true, revision: 1 })
@@ -246,7 +239,6 @@ test('newtab snapshot service cancels retries owned by a replaced active WebCont
   const service = new RendererNewtabSnapshotService({
     agentAuth: auth,
     archivedProjects: emptyArchived,
-    auxiliarySurface: emptyAuxiliary,
     available: () => true,
     encodeGroupId: (value) => value,
     postGlobal: (target) => { postedIds.push(target.id) },

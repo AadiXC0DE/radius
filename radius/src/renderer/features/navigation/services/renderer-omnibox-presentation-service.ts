@@ -40,6 +40,7 @@ export interface RendererOmniboxLaunchPlan {
 }
 
 export interface RendererOmniboxPresentationUpdateMetadata {
+  subaction?: OmnibarOverlayUpdateRequest['subaction']
   selection?: OmnibarOverlaySelection | null
   defaultIndex?: number | null
   defaultMatchChanged?: boolean
@@ -244,7 +245,7 @@ export class RendererOmniboxPresentationService {
 
     const scope = omniboxOverlayScopeForKeywordMode(keywordMode)
     const defaultMatchChanged = metadata.defaultMatchChanged !== false
-    const signature = overlayPayloadSignature(
+    const signature = (metadata.subaction ? JSON.stringify(metadata.subaction) : '') + overlayPayloadSignature(
       suggestions,
       scope,
       this.selection,
@@ -276,6 +277,7 @@ export class RendererOmniboxPresentationService {
         resultSeq: metadata.resultSeq,
         sessionId: metadata.sessionId,
         done: metadata.done,
+        ...(metadata.subaction ? { subaction: metadata.subaction } : {}),
       })
       this.host.recordDuration('addressBar.nativeOmnibar.updateOverlay.result', updateStartedAtMs, {
         promptId,

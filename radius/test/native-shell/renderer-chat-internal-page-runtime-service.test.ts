@@ -17,6 +17,7 @@ function mutableSource<T>(initial: T) {
   let releases = 0
   return {
     getSnapshot: () => snapshot,
+    captureListener: () => listener,
     publish: (next: T) => {
       snapshot = next
       listener?.()
@@ -81,12 +82,11 @@ test('chat internal-page runtime projects service stores without a React lifecyc
     pendingSeedMentionContextsByBrowserTabId: {},
     runtimeSelectionRevision: 3,
   } as unknown as BrowserShellChatHostState)
-  const auxiliarySurface = mutableSource(null)
   const updates: RendererChatInternalPageBridgeInput[] = []
   const releasedOwners: object[] = []
+  let capturedRefresh: (() => void) | null = null
   const dependencies = {
     appearance,
-    auxiliarySurface,
     available: () => true,
     bridge: {
       update: (_owner: object, input: RendererChatInternalPageBridgeInput) => {
@@ -94,6 +94,11 @@ test('chat internal-page runtime projects service stores without a React lifecyc
       },
       release: (owner: object) => {
         releasedOwners.push(owner)
+        // Cleanup may synchronously publish chat state; it must not reinstall
+        // a bridge belonging to the lifetime that is being stopped.
+        chatState.publish({ ...chatState.getSnapshot(), runtimeSelectionRevision: 99 })
+        // Simulate a listener already captured by an in-flight notification.
+        capturedRefresh?.()
       },
     },
     chatState,
@@ -140,11 +145,13 @@ test('chat internal-page runtime projects service stores without a React lifecyc
   assert.equal(updates.at(-1)?.runtimeSelectionRevision, 4)
 
   assert.equal(service.release({}), false)
+  capturedRefresh = chatState.captureListener()
+  const updateCountBeforeRelease = updates.length
   assert.equal(service.release(owner), true)
+  assert.equal(updates.length, updateCountBeforeRelease)
   assert.deepEqual(releasedOwners, [owner])
   assert.equal(tabSource.releases(), 1)
   assert.equal(appearance.releases(), 1)
-  assert.equal(auxiliarySurface.releases(), 1)
   assert.equal(chatState.releases(), 1)
   assert.equal(profiles.releases(), 1)
 })

@@ -8,7 +8,6 @@ import {
   applySplitWithTabMenuResponse,
   buildSplitWithTabMenuCommands,
   buildSplitWithTabMenuEntries,
-  canChatWithTab,
   dispatchTabHoverCardAction,
   HOVER_CARD_SPLIT_BUTTON_ID,
   isSplitHoverCardButtonId,
@@ -48,7 +47,6 @@ function createDispatcher(
       return host
     },
     hideOpenSplitMenu: () => calls.push(['hideOpenSplitMenu']),
-    openDocked: (prompt, tabId) => calls.push(['openDocked', prompt, tabId]),
     scheduleSplitMenu: (event) => calls.push(['scheduleSplitMenu', event.buttonId, event.tabId]),
     setActiveTab: async (tabId) => {
       calls.push(['setActiveTab', tabId])
@@ -398,38 +396,4 @@ test('split menu entries exclude every tab already in the source split', () => {
   )
 
   assert.deepEqual(entries.map((entry) => entry.tabId), [1])
-})
-
-test('chat action opens docked chat for any tab surface', async () => {
-  const eligible = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
-  await dispatchTabHoverCardAction(
-    { action: 'click', buttonId: 'comment', tabId: 1 },
-    eligible.dispatcher,
-  )
-  assert.deepEqual(eligible.calls, [
-    ['setActiveTab', 1],
-    ['openDocked', undefined, 1],
-  ])
-
-  assert.equal(canChatWithTab({ tabId: 2, url: 'radius://newtab/' }), true)
-  assert.equal(canChatWithTab({ tabId: 3, url: 'radius://chat/?id=chat-1' }), true)
-
-  const internal = createDispatcher([
-    { tabId: 2, url: 'radius://newtab/' },
-    { tabId: 3, url: 'radius://chat/?id=chat-1' },
-  ])
-  await dispatchTabHoverCardAction(
-    { action: 'click', buttonId: 'comment', tabId: 2 },
-    internal.dispatcher,
-  )
-  await dispatchTabHoverCardAction(
-    { action: 'click', buttonId: 'comment', tabId: 3 },
-    internal.dispatcher,
-  )
-  assert.deepEqual(internal.calls, [
-    ['setActiveTab', 2],
-    ['openDocked', undefined, 2],
-    ['setActiveTab', 3],
-    ['openDocked', undefined, 3],
-  ])
 })

@@ -18,6 +18,7 @@ import {
   recordBenchmarkEvent,
 } from '../lib/benchmark-diagnostics'
 import type { TabManager, WebContentsHandle } from './tab-manager'
+import { browserShellMetadataWithTabExtras, type BrowserShellTabExtras } from '../state/tab-extras-store'
 import type {
   TabWorkspaceModel,
   WorkspaceActivationOutcome,
@@ -39,6 +40,12 @@ export type RendererSplitTabWithTabOptions = RendererSplitRevisionOptions & {
 
 export type RendererSplitTabWithNewTabOptions = RendererSplitRevisionOptions & {
   anchorTabId?: number
+}
+
+export type RendererSplitTabWithUrlOptions = {
+  anchorTabId?: number | null
+  tabExtras?: BrowserShellTabExtras
+  onTabCreated?: (tabId: number) => void
 }
 
 export type RendererTabSplitCommitKind =
@@ -174,11 +181,25 @@ function matchesExpectedRevisions(
   )
 }
 
+function readSplitCommandSnapshot(
+  binding: RendererTabSplitRuntimeBinding,
+  options: RendererSplitRevisionOptions = {},
+): BrowserShellElectronWebContentsCurrentWindowSnapshot | null {
+  // Native metadata and selection commits can lead the renderer projection.
+  // Resolve both the target layout and its fence from one authoritative read;
+  // never relabel a cached layout with a newer revision or retry a stale drag.
+  const snapshot = binding.readNativeSnapshot()
+  if (!snapshot.validation.valid || !snapshot.membershipComplete) return null
+  if (options.expectedRevision !== undefined && options.expectedRevision !== snapshot.revision) return null
+  if (options.expectedLayoutRevision !== undefined && options.expectedLayoutRevision !== snapshot.layoutRevision) return null
+  return snapshot
+}
+
 /**
  * Window-lifetime semantic owner for split-tab commands.
  *
  * The service keeps no tab or layout state. Every decision is made from the
- * latest TabWorkspaceModel snapshot, every mutation is revision-fenced, and
+ * authoritative native snapshot for split creation, every mutation is revision-fenced, and
  * presentation is notified only after the model has folded Electron's
  * authoritative commit.
  */
@@ -209,9 +230,9 @@ export class RendererTabSplitService {
     if (!binding || !owner) return
     if (!binding.tabManager.list().some((handle) => handle.id === tabId)) return
 
-    const before = binding.workspaceModel.getLatest()
-    if (!matchesExpectedRevisions(before, options)) return
-    const initialLayout = before.splits
+    const before = readSplitCommandSnapshot(binding, options)
+    if (!before || !before.ids.includes(tabId)) return
+    const initialLayout = before.layout
     const explicitAnchorTabId = options.anchorTabId
     if (
       explicitAnchorTabId !== undefined &&
@@ -223,7 +244,7 @@ export class RendererTabSplitService {
     const targetAnchorTabId = tabIdForCellId(initialLayout, targetCellId)
     let anchorTabId = explicitAnchorTabId ?? targetAnchorTabId ??
       focusedLeaf(initialLayout)?.tabId ?? before.activeTabId
-    const expectedRevision = options.expectedRevision ?? before.nativeRevision
+    const expectedRevision = before.revision
     const sourceDropSlot = findSlotContainingTab(initialLayout, tabId)
     const anchorDropSlot = anchorTabId !== null
       ? findSlotContainingTab(initialLayout, anchorTabId)
@@ -256,6 +277,7 @@ export class RendererTabSplitService {
         presentation: 'full',
         snapshot: outcome.snapshot,
         tabId: outcome.tabId,
+        targetUrl: url,
         syncViewport: false,
       })
       return
@@ -312,21 +334,22 @@ export class RendererTabSplitService {
     const binding = this.binding
     const owner = this.owner
     if (!binding || !owner) return null
-    const before = binding.workspaceModel.getLatest()
-    if (!matchesExpectedRevisions(before, options)) return null
+    const before = readSplitCommandSnapshot(binding, options)
+    if (!before) return null
     const explicitAnchorTabId = options.anchorTabId
     if (
       explicitAnchorTabId !== undefined &&
-      !findSlotContainingTab(before.splits, explicitAnchorTabId)
+      !findSlotContainingTab(before.layout, explicitAnchorTabId)
     ) return null
-    const anchorTabId = explicitAnchorTabId ?? focusedLeaf(before.splits)?.tabId ?? before.activeTabId
-    const expectedRevision = options.expectedRevision ?? before.nativeRevision
+    const anchorTabId = explicitAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
+    const expectedRevision = before.revision
     const url = binding.resolveBlankTabUrl('new-tab')
     if (!url) return null
     binding.workspaceModel.clearAutoLastTabReplacement()
     const anchor = anchorTabId === null
       ? null
       : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null
+    if (anchorTabId !== null && (!anchor || anchor.isDestroyed)) return null
     const outcome = anchor
       ? binding.workspaceModel.splitWithNewTab(anchor.id, url, {
           direction,
@@ -344,6 +367,7 @@ export class RendererTabSplitService {
       presentation: 'full',
       snapshot: outcome.snapshot,
       tabId: outcome.tabId,
+      targetUrl: url,
       syncViewport: false,
     })
     return outcome.tabId
@@ -352,39 +376,45 @@ export class RendererTabSplitService {
   readonly splitTabWithUrl = async (
     rawValue: string,
     direction: SplitDirection = 'right',
-    options: { anchorTabId?: number | null } = {},
+    options: RendererSplitTabWithUrlOptions = {},
   ): Promise<number | null> => {
     const binding = this.binding
     const owner = this.owner
     if (!binding || !owner) return null
-    const before = binding.workspaceModel.getLatest()
+    const before = readSplitCommandSnapshot(binding)
+    if (!before) return null
     const explicitAnchorTabId = typeof options.anchorTabId === 'number'
       ? options.anchorTabId
       : null
     const requestedAnchorTabId =
       explicitAnchorTabId !== null &&
-      findSlotContainingTab(before.splits, explicitAnchorTabId)
+      findSlotContainingTab(before.layout, explicitAnchorTabId)
         ? explicitAnchorTabId
         : null
     if (explicitAnchorTabId !== null && requestedAnchorTabId === null) return null
-    const anchorTabId = requestedAnchorTabId ?? focusedLeaf(before.splits)?.tabId ?? before.activeTabId
+    const anchorTabId = requestedAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
     const url = splitTabUrl(rawValue)
+    const metadata = options.tabExtras
+      ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false)
+      : undefined
     const anchor = anchorTabId === null
       ? null
       : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null
     // A captured pane that disappeared must not fall through to standalone tab creation.
-    if (explicitAnchorTabId !== null && (!anchor || anchor.isDestroyed)) return null
+    if (anchorTabId !== null && (!anchor || anchor.isDestroyed)) return null
     binding.workspaceModel.clearAutoLastTabReplacement()
     const outcome = anchor
       ? binding.workspaceModel.splitWithNewTab(anchor.id, url, {
           direction,
           activeTab: 'created',
           cause: { source: 'radius', label: 'runtime.split-tab-with-url' },
-          expectedRevision: before.nativeRevision,
+          expectedRevision: before.revision,
+          ...(metadata ? { metadata } : {}),
         })
       : await binding.workspaceModel.createActiveTab(url, {
           cause: { source: 'radius', label: 'runtime.split-tab-with-url.no-anchor' },
-          expectedRevision: before.nativeRevision,
+          expectedRevision: before.revision,
+          ...(metadata ? { metadata } : {}),
         })
     if (!outcome) return null
     const tabId = outcome.tabId
@@ -396,6 +426,7 @@ export class RendererTabSplitService {
         console.error('[browser-shell] failed to apply terminal split owner url', error)
       })
     }
+    options.onTabCreated?.(tabId)
     this.commit(owner, {
       kind: 'split-tab-with-url',
       presentation: 'full',

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { parseNativeOmnibarInputEvent } from '../../src/main/features/navigation/omnibar-native-payload.ts'
+import { buildOmnibarDefaultActions } from '../../src/renderer/features/navigation/services/renderer-omnibox-default-actions.ts'
+import { filePickerAction } from '../../src/renderer/features/navigation/services/renderer-omnibox-subactions.ts'
 
 import type {
   OmniboxCapableWebContents,
@@ -33,7 +36,142 @@ const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 const defaultRows: OmnibarOverlaySuggestion[] = [
   { id: 'prompt-1:action:new-terminal', title: 'New Terminal', url: '', type: 'radius-action', paletteAction: 'new-terminal' },
   { id: 'prompt-1:action:new-chat', title: 'New Chat', url: '', type: 'radius-action', paletteAction: 'new-chat' },
+  { id: 'prompt-1:action:contact-team', title: 'Contact the team', url: '', type: 'radius-action', paletteAction: 'contact-team' },
+  { id: 'prompt-1:action:new-chat-in-project', title: 'New Chat in Project', url: '', type: 'radius-action', paletteAction: 'new-chat-in-project' },
+  { id: 'prompt-1:action:new-chat-in-group', title: 'New Chat in Group', url: '', type: 'radius-action', paletteAction: 'new-chat-in-group' },
+  { id: 'prompt-1:action:new-terminal-in-group', title: 'New Terminal in Group', url: '', type: 'radius-action', paletteAction: 'new-terminal-in-group' },
 ]
+
+test('subaction requests fence typing, back, finish and late results without browser suggestions', async () => {
+  const h = createHarness({ startResult: true })
+  const pending: Array<ReturnType<typeof deferred<OmnibarOverlaySuggestion[]>>> = []
+  h.controller.begin(h.beginOptions({ initialActionsMode: true, readActions: () => [filePickerAction('prompt-1')],
+    subactions: { read: async () => { const result = deferred<OmnibarOverlaySuggestion[]>(); pending.push(result); return result.promise },
+      perform: async () => assert.fail('not submitting') } }))
+  const event = (revision: number, query: string, path = ['files']) => ({
+    promptId: 'prompt-1', value: `> ${query}`, scopeActive: true,
+    scope: { keyword: '>', label: 'Files' }, subaction: { path, revision, query },
+  })
+  h.controller.handleInput(event(1, 'a'))
+  h.controller.handleInput(event(2, 'b'))
+  pending[0].resolve([{ id: 'old', title: 'Old', url: '', type: 'radius-command' }])
+  await settleAsyncWork()
+  assert(!h.presentationUpdates.some(update => update.suggestions.some(row => row.id === 'old')))
+  pending[1].resolve([{ id: 'new', actionId: 'files.workspace', title: 'New', url: '', type: 'radius-command' }])
+  await settleAsyncWork()
+  assert.equal(h.presentationUpdates.at(-1)?.metadata?.subaction?.revision, 2)
+  h.controller.handleInput(event(3, 'c'))
+  h.controller.handleInput(event(4, '', []))
+  pending[2].resolve([{ id: 'back-stale', title: 'Stale', url: '' }])
+  await settleAsyncWork()
+  assert(!h.presentationUpdates.some(update => update.suggestions.some(row => row.id === 'back-stale')))
+  h.controller.handleInput(event(5, 'd'))
+  h.controller.finish('prompt-1')
+  pending[3].resolve([{ id: 'finished', title: 'Stale', url: '' }])
+  await settleAsyncWork()
+  assert.equal(h.starts.length, 0)
+  assert.equal(h.suggestCalls.length, 0)
+})
+
+test('only an owned current file leaf executes once; nested actions cannot close the palette', async () => {
+  const h = createHarness()
+  const file = { id: 'owned-file', actionId: 'files.open:App.tsx', title: 'App.tsx', url: '', type: 'radius-command' }
+  const calls: string[] = []
+  h.controller.begin(h.beginOptions({ initialActionsMode: true, readActions: () => [filePickerAction('prompt-1')],
+    performAction: async () => assert.fail('root command path'),
+    subactions: { read: async () => [file], perform: async row => { calls.push(row.id) } } }))
+  assert.equal(await h.controller.handleResponse('prompt-1', { action: 'submit', value: '',
+    selectedSuggestion: { id: filePickerAction('prompt-1').id, index: 0, type: 'radius-command' } }), false)
+  h.controller.handleInput({ promptId: 'prompt-1', value: '> app', scope: { keyword: '>', label: 'Files' }, scopeActive: true,
+    subaction: { path: ['files', '/owned'], query: 'app', revision: 3 } })
+  await settleAsyncWork()
+  const response = (id: string) => ({ action: 'submit' as const, value: '> app', selectedSuggestion: { id, index: 0, type: 'radius-command' } })
+  assert.equal(await h.controller.handleResponse('prompt-1', response('forged')), false)
+  assert.equal(await h.controller.handleResponse('prompt-1', response(file.id)), true)
+  assert.equal(await h.controller.handleResponse('prompt-1', response(file.id)), false)
+  assert.deepEqual(calls, [file.id])
+})
+
+test('consolidated group menu rejects removed aliases and forwards Command for every creation action', async () => {
+  const rows = buildOmnibarDefaultActions('prompt-1', {
+    anchorTabId: 7, groupId: 'group', projectChat: { projectPath: '/owned-project' },
+  })
+  for (const id of ['new-chat-in-project', 'new-tab-in-group']) {
+    const h = createHarness()
+    h.controller.begin(h.beginOptions({ defaultActions: rows, suggestions: rows,
+      performDefaultAction: async () => assert.fail('removed alias executed') }))
+    assert.equal(await h.controller.handleResponse('prompt-1', { action: 'submit', value: '', commandHeld: true,
+      selectedSuggestion: { id: `prompt-1:action:${id}`, index: 0, type: 'radius-action' } }), false)
+  }
+  for (const [index, row] of rows.slice(0, -1).entries()) {
+    const h = createHarness()
+    const calls: unknown[] = []
+    h.controller.begin(h.beginOptions({ defaultActions: rows, suggestions: rows,
+      performDefaultAction: async (action, held) => { calls.push([action, held]) } }))
+    assert.equal(await h.controller.handleResponse('prompt-1', { action: 'submit', value: '', commandHeld: true,
+      selectedSuggestion: { id: row.id, index, type: 'radius-action' } }), true)
+    assert.deepEqual(calls, [[row.paletteAction, true]])
+  }
+})
+
+test('Actions stay local, execute a current command exactly once and never navigate query text', async () => {
+  const h = createHarness({ startResult: true })
+  let catalog: OmnibarOverlaySuggestion[] = [{ id: 'prompt-1:command:tabs.close', actionId: 'tabs.close', title: 'Close Tab', type: 'radius-command', url: '' }]
+  const ran: string[] = []
+  h.controller.begin(h.beginOptions({ canUseStreamingSession: true, readActions: () => catalog,
+    initialActionsMode: true, performAction: async id => { ran.push(id) },
+  }))
+  h.controller.startInitialWork('prompt-1')
+  h.controller.handleInput(parseNativeOmnibarInputEvent(JSON.stringify({ promptId: 'prompt-1', value: '> close', scopeActive: true, scope: { keyword: '>', label: 'Actions' } }), 'prompt-1'))
+  assert.equal(h.starts.length, 0)
+  assert.equal(h.suggestCalls.length, 0)
+  assert.equal(h.controller.scope?.label, 'Actions')
+  assert.equal(await h.controller.handleResponse('prompt-1', { action: 'submit', value: '> close' }), false)
+  const response = { action: 'submit' as const, value: '> close', selectedSuggestion: { id: catalog[0].id, index: 0, type: 'radius-command' } }
+  catalog = [{ ...catalog[0], actionDisabledReason: 'No tab' }]
+  assert.equal(await h.controller.handleResponse('prompt-1', response), false)
+  catalog = [{ ...catalog[0], actionDisabledReason: undefined }]
+  assert.equal(await h.controller.handleResponse('prompt-1', response), true)
+  assert.equal(await h.controller.handleResponse('prompt-1', response), false)
+  assert.deepEqual(ran, ['tabs.close'])
+  assert.equal(h.submissionCalls.length, 0)
+})
+
+test('the empty-state config row uses the current command catalog and never navigates the query', async () => {
+  const h = createHarness()
+  const config: OmnibarOverlaySuggestion = {
+    id: 'prompt-1:command:app.open-config', actionId: 'app.open-config',
+    title: 'Open config.toml', type: 'radius-command', url: '',
+  }
+  let catalog = [config]
+  const ran: string[] = []
+  h.controller.begin(h.beginOptions({ initialActionsMode: true,
+    readActions: () => catalog, performAction: async id => { ran.push(id) },
+  }))
+  h.controller.handleInput({ promptId: 'prompt-1', value: '> nothing-matches',
+    scopeActive: true, scope: { keyword: '>', label: 'Actions' } })
+  const response = { action: 'submit' as const, value: '> nothing-matches',
+    selectedSuggestion: { id: config.id, index: 0, type: 'radius-command' } }
+  catalog = []
+  assert.equal(await h.controller.handleResponse('prompt-1', response), false)
+  catalog = [config]
+  assert.equal(await h.controller.handleResponse('stale-prompt', response), false)
+  assert.equal(await h.controller.handleResponse('prompt-1', response), true)
+  assert.equal(await h.controller.handleResponse('prompt-1', response), false)
+  assert.deepEqual(ran, ['app.open-config'])
+  assert.equal(h.submissionCalls.length, 0)
+})
+
+test('leaving Actions restores navigation; removed actions and stale prompt replies do not execute', async () => {
+  const h = createHarness({ startResult: true })
+  h.controller.begin(h.beginOptions({ canUseStreamingSession: true, initialActionsMode: true,
+    readActions: () => [], performAction: async () => assert.fail('removed action executed'),
+  }))
+  assert.equal(await h.controller.handleResponse('prompt-1', { action: 'submit', value: '>', selectedSuggestion: { id: 'old-command', index: 0, type: 'radius-command' } }), false)
+  h.controller.handleInput({ promptId: 'prompt-1', value: 'example.test', scopeActive: false, scopeChanged: true })
+  assert.equal(h.controller.scope, null)
+  assert.equal(h.starts.length, 1)
+})
 
 test('default palette does not start search until typing and restores actions after clearing', async () => {
   const h = createHarness({ startResult: true })

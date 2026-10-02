@@ -72,6 +72,7 @@ public struct RadiusNativeSidebarPresentationState: Equatable, Sendable {
       nativeLayoutRevision: state.nativeLayoutRevision,
       shellId: state.shellId,
       profileName: state.profileName,
+      spaces: state.spaces,
       accentColor: state.accentColor,
       dark: state.dark,
       sidebarCollapsed: sidebarCollapsed,

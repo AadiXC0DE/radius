@@ -27,6 +27,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
 
   private func withShell(dark: Bool = false, split: Bool = false, sidebarWidth: Double = 290,
     pinnedTab: Bool = false,
+    motionCoordinator: RadiusTabMotionCoordinator? = nil,
     _ body: (RadiusNativeBrowserShellController, NSWindow, NSView,
       () -> RadiusNativeBrowserGeometry?, () -> [[String: Any]]) throws -> Void) throws {
     let window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
@@ -59,8 +60,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           children: [.leaf(id: "cell-1", tabId: 1), .leaf(id: "cell-2", tabId: 2)], sizes: [0.5, 0.5])
         : .leaf(id: "cell-1", tabId: 1))], activeSlotId: "slot", focusedCellId: "cell-1"))
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { intents.append($0) }, geometryHandler: { geometry = $0 },
-      sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults))
+      intentDelivery: .legacyJSON { intents.append($0) }, geometryHandler: { geometry = $0 },
+      sidebarPreferenceStore: .init(defaults: defaults), motionCoordinator: motionCoordinator)
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     canvas.layoutSubtreeIfNeeded()
@@ -103,9 +104,14 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           XCTAssertEqual(backdrop.frame, CGRect(x: 6, y: 6, width: 296, height: 708))
           XCTAssertGreaterThan(backdrop.layer?.shadowOpacity ?? 0, 0)
           XCTAssertNotNil(backdrop.layer?.shadowPath)
-          let material = try XCTUnwrap(backdrop.subviews.first as? NSVisualEffectView)
-          XCTAssertEqual(material.blendingMode, .withinWindow)
-          XCTAssertNotNil(material.maskImage)
+          let material = try XCTUnwrap(backdrop.subviews.first as? RadiusNativeWindowBackdropView)
+          XCTAssertEqual(material.glassView.cornerRadius, 12)
+          if let fallback = material.glassView.effectView as? NSVisualEffectView {
+            XCTAssertEqual(fallback.blendingMode, .withinWindow)
+            XCTAssertNotNil(fallback.maskImage)
+          } else if #available(macOS 26.0, *) {
+            XCTAssertNotNil(material.glassView.effectView as? NSGlassEffectView)
+          }
           XCTAssertEqual((material.layer?.mask as? CAShapeLayer)?.path, backdrop.layer?.shadowPath)
           let sidebar = try XCTUnwrap(descendants(canvas).first {
             $0.accessibilityIdentifier() == "radius.native-shell.sidebar"
@@ -325,6 +331,58 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
+  func testInsetNavigationBackgroundAlignsWithAddressWithoutMovingToggleOrResizingButtons() throws {
+    for dark in [false, true] {
+      for split in [false, true] {
+        for width in [180.0, 220, 290, 360] {
+          try withShell(dark: dark, split: split, sidebarWidth: width) { controller, _, canvas, _, _ in
+            let identifiers = ["toggle-sidebar", "navigate-back", "navigate-forward", "reload"]
+            let controls = try identifiers.map { identifier in
+              try XCTUnwrap(descendants(canvas).first {
+                $0.accessibilityIdentifier() == "radius.toolbar.\(identifier)"
+              } as? NSButton)
+            }
+            let originalFrames = controls.map { $0.convert($0.bounds, to: canvas) }
+            for _ in 0..<2 {
+              controls[0].performClick(nil)
+              canvas.layoutSubtreeIfNeeded()
+              XCTAssertTrue(controller.debugFloatingSidebarVisible)
+              let address = try XCTUnwrap(descendants(canvas).first {
+                $0.accessibilityIdentifier() == "radius.toolbar.address" && !$0.isHiddenOrHasHiddenAncestor
+              })
+              let addressFrame = address.convert(address.bounds, to: canvas)
+              let frames = controls.map { $0.convert($0.bounds, to: canvas) }
+              XCTAssertEqual(frames[3].maxX, addressFrame.maxX, accuracy: 0.001)
+              XCTAssertEqual(frames[0], originalFrames[0], "The sidebar toggle must stay under the pointer")
+              let shift = frames[3].minX - originalFrames[3].minX
+              XCTAssertGreaterThan(shift, 0)
+              for index in 1...3 {
+                XCTAssertEqual(frames[index], originalFrames[index].offsetBy(dx: shift, dy: 0),
+                  "Only translate the navigation controls; preserve their size and spacing")
+                let point = CGPoint(x: frames[index].maxX - 1, y: frames[index].midY)
+                XCTAssertTrue(hit(canvas, at: point) === controls[index],
+                  "The right edge of the moved button must remain clickable")
+              }
+              controls[3].mouseEntered(with: NSEvent())
+              XCTAssertGreaterThan(controls[3].layer?.backgroundColor?.alpha ?? 0, 0)
+              XCTAssertEqual(controls[3].convert(controls[3].bounds, to: canvas).maxX,
+                addressFrame.maxX, accuracy: 0.001)
+              if width == 290 && !split {
+                try render(canvas, name: "navigation-alignment-\(dark ? "dark" : "light")")
+              }
+              controls[3].mouseExited(with: NSEvent())
+              controls[0].performClick(nil)
+              canvas.layoutSubtreeIfNeeded()
+              XCTAssertFalse(controller.debugSidebarCollapsed)
+              XCTAssertEqual(controls.map { $0.convert($0.bounds, to: canvas) }, originalFrames,
+                "Returning to the regular sidebar must restore the original layout")
+            }
+          }
+        }
+      }
+    }
+  }
+
   func testFooterAndScrollRegionFollowEverySidebarAnimationFrame() throws {
     try withShell { _, _, canvas, _, _ in
       let sidebar = try XCTUnwrap(descendants(canvas).first {
@@ -423,7 +481,11 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
   }
 
   func testAnimatedToggleKeepsFooterInsideInsetSidebarWithoutAnotherStateUpdate() throws {
-    try withShell { controller, _, canvas, _, _ in
+    // Hidden windows do not receive their window-bound display-link callbacks.
+    // Drive the production coordinator explicitly; do not depend on wall time.
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    try withShell(motionCoordinator: RadiusTabMotionCoordinator(rowClock: clock)) { controller, _, canvas, _, _ in
       let sidebar = try XCTUnwrap(descendants(canvas).first {
         $0.accessibilityIdentifier() == "radius.native-shell.sidebar"
       })
@@ -438,9 +500,9 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       var observedIntermediateFrame = false
       for collapsed in [true, false] {
         toggle.performClick(nil)
-        let deadline = Date(timeIntervalSinceNow: 0.8)
-        repeat {
-          RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        for _ in 0..<9 {
+          now += RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 8_000
+          clock.advance()
           assertFooterLayout(footer, scroll: scroll, sidebar: sidebar)
           XCTAssertEqual(footer.map(\.frame.minX), footerX,
             "Adding trailing glass must not drag footer controls sideways")
@@ -448,7 +510,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           if sidebar.frame.minY > 0.1 && sidebar.frame.minY < 5.9 {
             observedIntermediateFrame = true
           }
-        } while Date() < deadline
+        }
         XCTAssertEqual(sidebar.frame.minY, collapsed ? 6 : 0, accuracy: 0.1)
         XCTAssertEqual(sidebar.frame.height, canvas.bounds.height - (collapsed ? 12 : 0), accuracy: 0.1)
         XCTAssertEqual(controller.debugFloatingSidebarVisible, collapsed)
@@ -465,7 +527,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
   }
 
   private func footerViews(in sidebar: NSView) throws -> [NSView] {
-    try ["radius.native-shell.profile-button", "radius.native-shell.tab-search"].map { identifier in
+    try ["radius.native-shell.spaces", "radius.native-shell.tab-search"].map { identifier in
       try XCTUnwrap(sidebar.subviews.first { $0.accessibilityIdentifier() == identifier })
     } + [XCTUnwrap(sidebar.subviews.first { $0 is RadiusNativeDownloadsControlView })]
   }

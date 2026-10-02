@@ -10,23 +10,9 @@ final class RadiusNativeFloatingSidebarBackdrop: NSView {
   // Docked rows have this glass gap before the browser card. Carry it into
   // the floating card as trailing space, without changing content widths.
   static let trailingSpace: CGFloat = RadiusNativeBrowserGeometryEngine.outerInset
-  private let material = RadiusNativeWindowBackdropView(frame: .zero)
+  private let material = RadiusNativeWindowBackdropView(frame: .zero,
+    placement: .overlay, cornerRadius: RadiusNativeFloatingSidebarBackdrop.cornerRadius)
   private let border = CAShapeLayer()
-  private static let materialMask: NSImage = {
-    // AppKit masks the visual-effect material separately from its subviews.
-    // A one-point stretchable center preserves all four 12pt corners at any
-    // sidebar size without allocating a full-height bitmap on each resize.
-    let side = cornerRadius * 2 + 1
-    let image = NSImage(size: CGSize(width: side, height: side), flipped: false) { rect in
-      NSColor.black.setFill()
-      NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
-      return true
-    }
-    image.capInsets = NSEdgeInsets(top: cornerRadius, left: cornerRadius,
-      bottom: cornerRadius, right: cornerRadius)
-    image.resizingMode = .stretch
-    return image
-  }()
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -37,9 +23,6 @@ final class RadiusNativeFloatingSidebarBackdrop: NSView {
     layer?.shadowColor = NSColor.black.cgColor
     layer?.shadowRadius = 12
     layer?.shadowOffset = CGSize(width: 3, height: 2)
-    material.material = .popover
-    material.blendingMode = .withinWindow
-    material.maskImage = Self.materialMask
     addSubview(material)
     border.fillColor = nil
     border.lineWidth = 0.5

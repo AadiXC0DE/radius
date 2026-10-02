@@ -318,6 +318,20 @@ public func radiusNativeTabsRequestSidebarToggle(
   }
 }
 
+@_cdecl("RadiusNativeTabsTransitionSpace")
+public func radiusNativeTabsTransitionSpace(
+  _ sourcePointer: UnsafeMutableRawPointer?,
+  _ targetPointer: UnsafeMutableRawPointer?,
+  _ direction: Int32
+) -> Bool {
+  guard let sourcePointer, let targetPointer else { return false }
+  return onMain {
+    let source = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(sourcePointer).takeUnretainedValue()
+    let target = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(targetPointer).takeUnretainedValue()
+    return target.transitionSpace(from: source, direction: Int(direction))
+  }
+}
+
 @_cdecl("RadiusNativeTabsRequestSplitMenu")
 public func radiusNativeTabsRequestSplitMenu(
   _ controllerPointer: UnsafeMutableRawPointer?
@@ -328,6 +342,26 @@ public func radiusNativeTabsRequestSplitMenu(
       .fromOpaque(controllerPointer)
       .takeUnretainedValue()
     return controller.requestSplitMenuFromShortcut()
+  }
+}
+
+@_cdecl("RadiusNativeTabsSetSpacePresented")
+public func radiusNativeTabsSetSpacePresented(_ pointer: UnsafeMutableRawPointer?, _ presented: Bool) -> Bool {
+  guard let pointer else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .setSpacePresented(presented)
+  }
+}
+
+@_cdecl("RadiusNativeTabsPresentSpace")
+public func radiusNativeTabsPresentSpace(_ sourcePointer: UnsafeMutableRawPointer?,
+  _ targetPointer: UnsafeMutableRawPointer?, _ direction: Int32) -> Bool {
+  guard let sourcePointer, let targetPointer, direction == -1 || direction == 1 else { return false }
+  return onMain {
+    let source = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(sourcePointer).takeUnretainedValue()
+    let target = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(targetPointer).takeUnretainedValue()
+    return target.presentSpace(from: source, direction: Int(direction))
   }
 }
 

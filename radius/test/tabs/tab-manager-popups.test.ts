@@ -293,6 +293,28 @@ test('TabManager opens handle-backed popup events as tabs', () => {
   })
 })
 
+test('TabManager publishes committed native order for an omnibox-created tab before its popup callback', () => {
+  const { created } = installFakeWebContentsNamespace()
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://source.example/')
+  const sibling = manager.open('https://sibling.example/')
+  const tail = manager.open('https://tail.example/')
+  const nativeTarget = window.webContents.create({ url: 'https://search.example/' })
+  let projected: readonly number[] = []
+  manager.setPopupOpenHandler(() => { projected = manager.list().map(tab => tab.id) })
+  const event = new Event('new-window') as Event & {
+    url: string; disposition: string; targetWebContentsId: number
+  }
+  event.url = nativeTarget.url
+  event.disposition = 'foreground-tab'
+  event.targetWebContentsId = nativeTarget.id
+  source.dispatchEvent(event)
+
+  assert.deepEqual(projected, [source.id, sibling.id, tail.id, nativeTarget.id])
+  assert.deepEqual(manager.list().map(tab => tab.id), created.map(tab => tab.id))
+  assert.equal(created.length, 4, 'adoption must not create a replacement')
+})
+
 test('TabManager strips executable newtab commands from opened tabs', () => {
   const { created } = installFakeWebContentsNamespace()
   const manager = new TabManager({ defaultUrl: 'about:blank' })

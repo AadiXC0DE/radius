@@ -7,8 +7,7 @@ struct RadiusNativeBlankPagePlan: Equatable {
 
   static func make(state: RadiusNativeBrowserShellState, geometry: RadiusNativeBrowserGeometryLayout,
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry]) -> [Self] {
-    guard !state.contentFullscreen, !state.browserContentHidden,
-      state.chatPanel.mode != .fullscreen else { return [] }
+    guard !state.contentFullscreen, !state.browserContentHidden else { return [] }
     if RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state), let frame = geometry.browserCardFrame {
       return [.init(id: "empty-window", frame: frame, emptyWindow: true)]
     }

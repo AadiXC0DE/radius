@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { RendererNativePaneSurfaceService } from '../../src/renderer/features/native-shell/renderer-native-pane-surface-service.ts'
+import { buildTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
+import type { TerminalTabDisplayState } from '../../src/renderer/features/terminal/terminal-tab-display-store.ts'
 
 function mutableSource<T>(initial: T) {
   let snapshot = initial
@@ -53,11 +55,13 @@ function createFixture() {
       return () => zoomListeners.delete(listener)
     },
   }
+  const terminalDisplay = mutableSource<ReadonlyMap<number, TerminalTabDisplayState>>(new Map())
   const service = new RendererNativePaneSurfaceService(
     settings,
     chat,
     tabExtras,
     pageZoom,
+    terminalDisplay,
   )
   return {
     chat,
@@ -66,6 +70,7 @@ function createFixture() {
     pageZoom,
     service,
     settings,
+    terminalDisplay,
     zoomIndicators,
     zoomListeners,
   }
@@ -156,6 +161,7 @@ test('native pane surface subscriptions are shared and released', () => {
   assert.equal(fixture.chat.listenerCount(), 1)
   assert.equal(fixture.extrasListeners.size, 1)
   assert.equal(fixture.zoomListeners.size, 1)
+  assert.equal(fixture.terminalDisplay.listenerCount(), 1)
 
   fixture.settings.set({ preferences: { bookmarkBarVisibility: 'always' } })
   assert.equal(fixture.service.getSnapshot(), 1)
@@ -166,6 +172,7 @@ test('native pane surface subscriptions are shared and released', () => {
   assert.equal(fixture.chat.listenerCount(), 0)
   assert.equal(fixture.extrasListeners.size, 0)
   assert.equal(fixture.zoomListeners.size, 0)
+  assert.equal(fixture.terminalDisplay.listenerCount(), 0)
 })
 
 test('native pane surfaces derive address presentation without a mounted top bar', () => {
@@ -200,4 +207,39 @@ test('native pane surfaces derive address presentation without a mounted top bar
     title: '',
     url: 'radius://chat/',
   })).addressBar.displayTitle, 'New Chat')
+})
+
+test('terminal address chrome follows each pane current folder without using its command title', () => {
+  const fixture = createFixture()
+  const url = buildTerminalPopoutPageUrl({
+    scopeId: 'project', conversationId: 'terminal', terminalInstanceId: 'terminal-1',
+    projectPath: '/tmp/untitled folder', projectLabel: 'untitled folder',
+  })
+  const tab = target({ title: 'vim README.md', url })
+  const before = fixture.service.getPresentation(tab).addressBar
+  assert.equal(before.displayTitle, 'Terminal')
+  assert.equal(before.displaySubtitle, 'untitled folder')
+  assert.equal(before.url, url, 'Presentation does not replace the navigation address')
+  assert.equal(before.displayPathLabel, null)
+  let updates = 0
+  const unsubscribe = fixture.service.subscribe(() => { updates += 1 })
+  fixture.terminalDisplay.set(new Map([
+    [7, { title: 'vim README.md', cliAppId: null, cwd: '/tmp/untitled folder/src', sessionProjectPath: '/tmp/untitled folder' }],
+    [8, { title: 'Other command', cliAppId: null, cwd: '/tmp/other/tests', sessionProjectPath: '/tmp/other' }],
+  ]))
+  assert.equal(updates, 1)
+  assert.equal(fixture.service.getPresentation(tab).addressBar.displaySubtitle, 'src')
+  assert.equal(fixture.service.getPresentation(target({ tabId: 8, url })).addressBar.displaySubtitle, 'tests')
+  assert.equal(fixture.service.getPresentation(tab).addressBar.displayTitle, 'Terminal')
+  fixture.terminalDisplay.set(new Map([
+    [7, { title: 'vim README.md', cliAppId: null, cwd: '/tmp/untitled folder/docs' }],
+  ]))
+  assert.equal(updates, 2)
+  assert.equal(fixture.service.getPresentation(tab).addressBar.displaySubtitle, 'docs')
+  assert.equal(fixture.service.getPresentation(target({ url: 'https://example.test' })).addressBar.displayTitle, null)
+  assert.equal(fixture.service.getPresentation(target({ url: 'radius://chat/' })).addressBar.displayTitle, 'New Chat')
+  fixture.terminalDisplay.set(new Map())
+  assert.equal(fixture.service.getPresentation(tab).addressBar.displaySubtitle, 'untitled folder')
+  unsubscribe()
+  assert.equal(fixture.terminalDisplay.listenerCount(), 0)
 })

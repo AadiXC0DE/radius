@@ -74,17 +74,6 @@ function isImplicitBrowserContextEligibleTab(
   return Boolean(tab && isImplicitBrowserContextEligibleUrl(tab.url))
 }
 
-function surfaceModeForIdentity(
-  state: BrowserShellChatHostState,
-  identity: ActiveConversationIdentity,
-): BrowserShellSurfaceMode {
-  const viewId = identity.browserViewContext?.id
-  if (viewId && state.activeConversationIdByBrowserViewId[viewId] === identity.conversation.id) {
-    return 'side'
-  }
-  return 'chat-page'
-}
-
 /** Resolves page, project, runtime, and surface context from renderer-window stores. */
 export class RendererChatContextService {
   constructor(
@@ -178,7 +167,7 @@ export class RendererChatContextService {
         cwdPath: roots.cwdPath,
       },
       runtime: { ...runtime, agentExecutionMode },
-      surfaceMode: surfaceModeForIdentity(state, identity),
+      surfaceMode: 'chat-page',
       currentBrowserTab,
       visibleBrowserTabs: implicitVisibleBrowserTabs,
       browserViewContext,

@@ -193,7 +193,9 @@ export class RendererContentViewRegistryService {
     return facade
   }
 
-  getActive(): ContentViewElement | null {
+  // Passed directly to window-lifetime consumers such as the Ctrl-Tab switcher.
+  // Preserve the service receiver while resolving the current owner's binding.
+  readonly getActive = (): ContentViewElement | null => {
     return this.registry.getActive()
   }
 

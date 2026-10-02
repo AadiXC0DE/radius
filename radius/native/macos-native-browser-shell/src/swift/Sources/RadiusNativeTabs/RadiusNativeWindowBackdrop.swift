@@ -13,9 +13,11 @@ struct RadiusNativeWindowGlassTheme: Equatable {
     func unit(_ value: Double) -> Double { value.isFinite ? min(1, max(0, value)) : 0 }
     let r = unit(accentColor.red), g = unit(accentColor.green), b = unit(accentColor.blue)
     let neutral = 0.2126*r + 0.7152*g + 0.0722*b
-    // Reduce saturation, not the independent accent used by foreground UI.
-    glassTintColor = .init(red: neutral + (r-neutral)*0.45,
-      green: neutral + (g-neutral)*0.45, blue: neutral + (b-neutral)*0.45)
+    // Keep a recognizable hint of the profile hue without increasing opacity
+    // or changing the independent accent used by foreground controls.
+    let saturation = 0.65
+    glassTintColor = .init(red: neutral + (r-neutral)*saturation,
+      green: neutral + (g-neutral)*saturation, blue: neutral + (b-neutral)*saturation)
     self.glassTintOpacity = min(0.18, unit(glassTintOpacity)) * unit(accentColor.alpha)
   }
 
@@ -42,13 +44,13 @@ enum RadiusNativeWindowBackdropGeometry {
       && state.splitPaneToolbars.isEmpty && !state.contentFullscreen && !state.browserContentHidden
   }
 
-  static func path(bounds: CGRect, card: CGRect?, chat: CGRect?,
+  static func path(bounds: CGRect, card: CGRect?,
     splitPanes: [CGRect] = [],
     sidebarOverlay: CGRect? = nil, hidden: Bool = false, emptyCanvas: Bool = false,
     cardRadius: CGFloat = RadiusNativePageCorners.radius) -> CGPath {
     guard !hidden, !bounds.isEmpty, RadiusNativeBrowserCardChromePlan.valid(bounds),
       cardRadius.isFinite, cardRadius >= 0,
-      ([card, chat, sidebarOverlay].compactMap({ $0 }) + splitPanes)
+      ([card, sidebarOverlay].compactMap({ $0 }) + splitPanes)
         .allSatisfy(RadiusNativeBrowserCardChromePlan.valid)
     else { return CGMutablePath() }
     var path: CGPath = CGPath(rect: bounds, transform: nil)
@@ -67,11 +69,7 @@ enum RadiusNativeWindowBackdropGeometry {
         path = path.subtracting(RadiusNativeBrowserCardPath.rounded(hosted, radius: cardRadius))
       }
     }
-    if let chat, !chat.isEmpty {
-      // True subtraction, not overlapping even-odd holes: chat/page overlap
-      // must never re-enable paint above protected content.
-      path = path.subtracting(CGPath(rect: chat, transform: nil))
-    }
+
     if let sidebarOverlay, RadiusNativeBrowserCardChromePlan.valid(sidebarOverlay) {
       let clipped = sidebarOverlay.intersection(bounds)
       if !clipped.isNull && !clipped.isEmpty {
@@ -100,31 +98,70 @@ private final class RadiusNativeWindowTintView: NSView {
 /// One native material and one low-alpha tint in window coordinates. Empty
 /// canvas shares this ground; page/card and chat pixels remain protected.
 @MainActor
-final class RadiusNativeWindowBackdropView: NSVisualEffectView {
+final class RadiusNativeWindowBackdropView: NSView {
+  let glassView: RadiusNativeGlassEffectView
   private let exclusionMask = CAShapeLayer()
   private let tintView = RadiusNativeWindowTintView(frame: .zero)
-  private let solidGround = NSView(frame: .zero)
   private var paintedPath: CGPath?
   private var theme = RadiusNativeWindowGlassTheme(accentColor: .clear)
   private var dark = false
   private var currentPaint: RadiusNativeWindowGlassPaint?
+  private var spaceTintFrom: [CGColor]?
+  var presentedTintColors: [CGColor] {
+    (tintView.gradient.presentation()?.colors as? [CGColor])
+      ?? (tintView.gradient.colors as? [CGColor]) ?? []
+  }
+
+  /// Keep the real glass/material mounted. Only its low-alpha color wash
+  /// interpolates, on the same transaction/curve as the live page position.
+  func prepareSpaceTint(from colors: [CGColor]) {
+    guard colors.count == 2 else { return }
+    spaceTintFrom = colors
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    tintView.gradient.removeAnimation(forKey: "space-tint")
+    tintView.gradient.colors = colors
+    CATransaction.commit()
+  }
+
+  func updateSpaceTint(progress: CGFloat) {
+    guard let from = spaceTintFrom, let currentPaint else { return }
+    let target = currentPaint.tintStops.map(\.chromeCGColor)
+    let p = min(1, max(0, progress))
+    let colors = zip(from, target).map { source, destination -> CGColor in
+      let a = NSColor(cgColor: source)?.usingColorSpace(.extendedSRGB)
+      let b = NSColor(cgColor: destination)?.usingColorSpace(.extendedSRGB)
+      guard let a, let b else { return destination }
+      return NSColor(srgbRed: a.redComponent + (b.redComponent - a.redComponent) * p,
+        green: a.greenComponent + (b.greenComponent - a.greenComponent) * p,
+        blue: a.blueComponent + (b.blueComponent - a.blueComponent) * p,
+        alpha: a.alphaComponent + (b.alphaComponent - a.alphaComponent) * p).cgColor
+    }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    tintView.gradient.colors = p == 0 ? from : p == 1 ? target : colors
+    CATransaction.commit()
+  }
+
+  func finishSpaceTint() {
+    spaceTintFrom = nil
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    tintView.gradient.removeAnimation(forKey: "space-tint")
+    tintView.gradient.colors = currentPaint?.tintStops.map(\.chromeCGColor)
+    CATransaction.commit()
+  }
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  override init(frame frameRect: NSRect) {
+  init(frame frameRect: NSRect, placement: RadiusNativeGlassEffectView.Placement = .window,
+    cornerRadius: CGFloat = 0) {
+    glassView = RadiusNativeGlassEffectView(placement: placement, cornerRadius: cornerRadius)
     super.init(frame: frameRect)
     wantsLayer = true
-    material = .sidebar
-    blendingMode = .behindWindow
-    state = .followsWindowActiveState
     exclusionMask.fillColor = NSColor.black.cgColor
     layer?.mask = exclusionMask
-    solidGround.wantsLayer = true
-    solidGround.isHidden = true
-    solidGround.autoresizingMask = [.width, .height]
-    solidGround.setAccessibilityHidden(true)
+    glassView.frame = bounds
+    glassView.autoresizingMask = [.width, .height]
     tintView.autoresizingMask = [.width, .height]
-    addSubview(solidGround)
+    addSubview(glassView)
     addSubview(tintView)
     setAccessibilityIdentifier("radius.native-shell.window-glass")
     setAccessibilityHidden(true)
@@ -166,14 +203,24 @@ final class RadiusNativeWindowBackdropView: NSVisualEffectView {
   // Separate environment resolution also allows deterministic accessibility
   // tests without changing the user's system preferences or window focus.
   func applyEnvironment(active: Bool, reduceTransparency: Bool, increaseContrast: Bool) {
+    glassView.solidColor = dark ? NSColor(srgbRed: 30/255, green: 30/255, blue: 32/255, alpha: 1)
+      : NSColor(srgbRed: 246/255, green: 246/255, blue: 248/255, alpha: 1)
+    glassView.applyEnvironment(reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
+    // One low-alpha theme wash keeps the profile hint consistent across glass
+    // materials and both sidebar modes. The live material stays underneath;
+    // leave its own tint unset so the color is not applied twice.
+    tintView.isHidden = false
     let paint = theme.paint(dark: dark, active: active,
       reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
     guard currentPaint != paint else { return }
     currentPaint = paint
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    tintView.gradient.colors = paint.tintStops.map(\.chromeCGColor)
-    solidGround.layer?.backgroundColor = paint.solidGround?.chromeCGColor
-    solidGround.isHidden = paint.solidGround == nil
+    // Key/main changes during window presentation update the destination
+    // paint, not the starting color before the first visible page frame.
+    if spaceTintFrom == nil {
+      tintView.gradient.colors = paint.tintStops.map(\.chromeCGColor)
+    }
+    glassView.setTintColor(nil)
     CATransaction.commit()
   }
 
@@ -189,7 +236,7 @@ final class RadiusNativeWindowBackdropView: NSVisualEffectView {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     exclusionMask.frame = bounds; exclusionMask.path = path
     exclusionMask.contentsScale = scale
-    solidGround.frame = bounds; tintView.frame = bounds
+    glassView.frame = bounds; tintView.frame = bounds
     isHidden = path.isEmpty
     CATransaction.commit()
   }

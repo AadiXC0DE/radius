@@ -1,7 +1,6 @@
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import '@xterm/xterm/css/xterm.css'
 
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
@@ -25,7 +24,7 @@ import {
 } from '@renderer/features/terminal/use-terminal-focus-intent'
 import { useTerminalTabs } from '@renderer/features/terminal/use-terminal-tabs'
 import { useTerminalPageFocus } from '@renderer/features/terminal/use-terminal-page-focus'
-import { useTerminalXtermViews } from '@renderer/features/terminal/use-terminal-xterm-views'
+import { useTerminalViews } from '@renderer/features/terminal/use-terminal-views'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import '@renderer/shared/styles/browser-shell.css'
@@ -98,7 +97,7 @@ function TerminalPage() {
     interruptTerminalInstance,
     pasteIntoTerminalInstance,
     stopTerminalInstance,
-  } = useTerminalXtermViews({
+  } = useTerminalViews({
     activeInstanceId,
     allowHomeDirectory: payload?.allowHomeDirectory,
     browserTabId: payload?.ownerBrowserTabId ?? undefined,

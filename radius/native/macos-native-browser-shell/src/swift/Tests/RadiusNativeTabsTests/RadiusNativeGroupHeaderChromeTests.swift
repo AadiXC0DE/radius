@@ -58,14 +58,15 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     XCTAssertTrue(group.collapsed, "Presentation must not mutate native/product input")
   }
 
-  func testHeaderKeepsLeadingInsetAndReservesTheChildTrailingControlColumn() {
+  func testHeaderKeepsLeadingInsetAndSharesTheProjectActionColumn() {
     let bounds = CGRect(x: 0, y: 0, width: 204, height: 34)
     let plain = model().geometry(in: bounds)
     XCTAssertEqual(plain.leading, CGRect(x: 4, y: 5, width: 26, height: 24))
-    XCTAssertEqual(plain.trailing, CGRect(x: 170, y: 6, width: 22, height: 22))
-    XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 132, height: 34))
+    XCTAssertEqual(plain.trailing, CGRect(x: 175, y: 6, width: 22, height: 22))
+    XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 137, height: 34))
     XCTAssertEqual(plain.disclosure, .zero)
     let project = model(projectID: "project").geometry(in: bounds)
+    XCTAssertEqual(project.trailing, plain.trailing)
     XCTAssertEqual(project.disclosure, CGRect(x: 144, y: 6, width: 22, height: 22))
     XCTAssertEqual(project.title, CGRect(x: 34, y: 0, width: 106, height: 34))
     let tree = model(projectID: "project", workspace: "worktree").geometry(in: bounds)
@@ -83,7 +84,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     XCTAssertEqual(normal.geometry(in: CGRect(x: 0, y: 0, width: 80, height: 34)).title.width, 0)
   }
 
-  func testHeaderActionAlignsWithGroupedTabCloseAtEverySidebarWidth() throws {
+  func testHeaderActionsShareTheSameInsetWithoutMovingChildCloseControls() throws {
     for width in [180.0, 220, 248, 266, 360] {
       for projectID: String? in [nil, "project"] {
         let group = RadiusNativeTabGroup(id: "g", name: "Radius", tabIds: [1, 2], projectId: projectID)
@@ -96,13 +97,45 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
         for collapsed in [false, true] {
           let chrome = RadiusNativeGroupHeaderChrome(group: group, collapsed: collapsed, preview: .init())
           let boxes = chrome.geometry(in: CGRect(origin: .zero, size: header.frame.size))
-          XCTAssertEqual(header.frame.minX + boxes.trailing.midX, child.frame.minX + childClose.midX,
-            accuracy: 0.001, "Header action must share the child close-control column at width \(width)")
-          XCTAssertEqual(header.frame.width - boxes.trailing.maxX, 12)
+          XCTAssertEqual(header.frame.minX + boxes.trailing.midX,
+            child.frame.minX + childClose.midX + 5, accuracy: 0.001)
+          XCTAssertEqual(header.frame.width - boxes.trailing.maxX, 7)
           XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
           if projectID != nil {
-            XCTAssertEqual(boxes.trailing.minX - boxes.disclosure.maxX, 4)
+            XCTAssertEqual(boxes.trailing.minX - boxes.disclosure.maxX, 9)
             XCTAssertEqual(boxes.disclosure.midY, boxes.trailing.midY)
+          }
+        }
+      }
+    }
+  }
+
+  func testProjectNewChatActionAlignsWithSectionPlusAcrossSidebarLayouts() throws {
+    for width in [180.0, 220, 248, 266, 360] {
+      for style: RadiusNativeTabStyle in [.radius, .sidebarBrowser] {
+        for pinned in [false, true] {
+          for collapsed in [false, true] {
+            let group = RadiusNativeTabGroup(id: "g", name: "Project", tabIds: [1],
+              collapsed: collapsed, pinned: pinned, projectId: "project")
+            let state = RadiusNativeBrowserShellState(shellId: "alignment", sidebarWidth: width,
+              tabs: [.init(tabId: 1, title: "New Chat")], tabGroups: [group],
+              tabSections: [.init(id: "section", title: "Project", groupIds: [group.id])])
+            let scene = RadiusSidebarSceneBuilder.build(state: state, style: style)
+            let section = try XCTUnwrap(scene.chromeItems.first { $0.kind == .sectionHeader })
+            let header = try XCTUnwrap(scene.rows.first { $0.kind == .groupHeader })
+            let chrome = RadiusNativeGroupHeaderChrome(group: group, collapsed: collapsed, preview: .init())
+            let boxes = chrome.geometry(in: CGRect(origin: .zero, size: header.frame.size),
+              metrics: style.metrics(sidebarWidth: width))
+            // The section plus has a 20-point target, inset 8 points from its right edge.
+            XCTAssertEqual(header.frame.minX + boxes.trailing.midX, section.frame.maxX - 18,
+              accuracy: 0.001, "New Chat must align with the section plus at width \(width)")
+            XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
+            let plainGroup = RadiusNativeTabGroup(id: "plain", name: "Group", tabIds: [1])
+            let plainBoxes = RadiusNativeGroupHeaderChrome(group: plainGroup, collapsed: collapsed, preview: .init())
+              .geometry(in: CGRect(origin: .zero, size: header.frame.size),
+                metrics: style.metrics(sidebarWidth: width))
+            XCTAssertEqual(plainBoxes.trailing, boxes.trailing,
+              "Close Group must share the project New Chat column in both sidebar layouts")
           }
         }
       }

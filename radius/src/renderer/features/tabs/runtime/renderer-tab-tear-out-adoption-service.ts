@@ -31,6 +31,9 @@ type RendererTabTearOutAdoptionHost = {
   markTabTearOutTargetAdopted: (
     request: { previewSessionId: string; transferToken: string },
   ) => Promise<void>
+  markTabTearOutTargetFailed: (
+    request: { previewSessionId: string; transferToken: string },
+  ) => Promise<boolean>
   onTabTearOutPendingAdoption: (
     callback: (payload: { previewSessionId: string }) => void,
   ) => () => void
@@ -150,11 +153,16 @@ export class RendererTabTearOutAdoptionService {
       return true
     }
 
+    let nativeTransferred = false
     try {
       const result = pending.group
         ? this.adoptGroup(binding, pending)
         : this.adoptTabBlock(binding, pending)
-      if (!result) return false
+      if (!result) {
+        await binding.browserShell.markTabTearOutTargetFailed(pending)
+        return false
+      }
+      nativeTransferred = true
       if (!this.currentBinding(owner)) return false
 
       const committed = this.foldTargetCommit(binding, result)
@@ -167,6 +175,14 @@ export class RendererTabTearOutAdoptionService {
       return true
     } catch (error) {
       console.error('[browser-shell] failed to adopt pending tab tear-out', error)
+      if (!nativeTransferred) {
+        // Main verifies that every tab still belongs to the source before it
+        // cancels the handoff. Never close a target after a committed transfer
+        // merely because its presentation/ACK failed.
+        await binding.browserShell.markTabTearOutTargetFailed(pending).catch((reportError) => {
+          console.error('[browser-shell] failed to report rejected tab tear-out', reportError)
+        })
+      }
       return false
     }
   }

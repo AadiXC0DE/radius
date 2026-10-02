@@ -31,7 +31,7 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
         splitLayout: split ? .init(slots: [.init(id: "slot", root: .split(id: "split", axis: .horizontal,
           children: [.leaf(id: "a", tabId: 1), .leaf(id: "b", tabId: 3)], sizes: [0.5, 0.5]))]) : .init()),
       intentHandler: { intents.append($0) },
-      sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults))
+      sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }

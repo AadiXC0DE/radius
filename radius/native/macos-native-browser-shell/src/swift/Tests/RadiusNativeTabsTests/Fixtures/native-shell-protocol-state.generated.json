@@ -1,10 +1,18 @@
 {
-  "protocolVersion": 46,
+  "protocolVersion": 48,
   "revision": 17,
   "nativeRevision": 13,
   "nativeLayoutRevision": 5,
   "shellId": "shell-contract-fixture",
   "profileName": "Contract Profile",
+  "spaces": [
+    {
+      "id": "work",
+      "name": "Work",
+      "color": "#7c5cff",
+      "active": true
+    }
+  ],
   "accentColor": "#7c5cff",
   "dark": true,
   "sidebarCollapsed": false,
@@ -14,12 +22,6 @@
   "contentFullscreen": false,
   "contentFullscreenWebContentsId": null,
   "browserContentHidden": false,
-  "chatPanel": {
-    "mode": "docked",
-    "surfaceId": "sidechat:browser-view-contract",
-    "browserViewId": "browser-view-contract",
-    "conversationId": "conversation-contract"
-  },
   "singlePaneLayout": {
     "layoutRevision": 4,
     "enabled": false,
@@ -81,7 +83,6 @@
     "pwaInstallActionVisible": true,
     "pwaInstallActionEnabled": true,
     "pwaInstallAppName": "Radius Test App",
-    "chatActionVisible": true,
     "bookmarkActionVisible": true,
     "bookmarkActionEnabled": true,
     "bookmarkActionBookmarked": true,
@@ -147,8 +148,6 @@
       "pwaInstallActionVisible": false,
       "pwaInstallActionEnabled": false,
       "pwaInstallAppName": "Focused App",
-      "chatActionVisible": true,
-      "chatActionEnabled": true,
       "bookmarkActionVisible": true,
       "bookmarkActionEnabled": true,
       "bookmarkActionBookmarked": false,
@@ -166,7 +165,6 @@
       "trailingExtensionActionCount": 1,
       "trailingTerminalActionVisible": true,
       "trailingDiffActionVisible": false,
-      "trailingChatActionOccupied": true,
       "trailingCloseSplitVisible": true
     },
     {
@@ -222,8 +220,6 @@
       "pwaInstallActionVisible": false,
       "pwaInstallActionEnabled": false,
       "pwaInstallAppName": null,
-      "chatActionVisible": false,
-      "chatActionEnabled": false,
       "bookmarkActionVisible": true,
       "bookmarkActionEnabled": true,
       "bookmarkActionBookmarked": false,
@@ -241,7 +237,6 @@
       "trailingExtensionActionCount": 2,
       "trailingTerminalActionVisible": true,
       "trailingDiffActionVisible": false,
-      "trailingChatActionOccupied": false,
       "trailingCloseSplitVisible": true
     }
   ],

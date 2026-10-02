@@ -3,7 +3,6 @@ import { rendererChatContextService } from '@renderer/features/chat/host/rendere
 import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
 import { rendererChatHostStore } from '@renderer/features/chat/host/renderer-chat-host-store'
 import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
-import { rendererNativeSidechatSurfaceService } from '@renderer/features/chat/host/renderer-native-sidechat-surface-service'
 import { rendererTabPreviewStore } from '@renderer/features/native-shell/renderer-tab-preview-store'
 import { rendererProfilesStore } from '@renderer/features/profiles/state/renderer-profiles-store'
 import {
@@ -25,7 +24,6 @@ import { rendererChatTabRoutingService } from './renderer-chat-tab-routing-servi
 export const rendererChatInternalPageRuntimeService =
   new RendererChatInternalPageRuntimeService({
     appearance: rendererAppearanceStore,
-    auxiliarySurface: rendererNativeSidechatSurfaceService,
     available: () => typeof window !== 'undefined',
     bridge: new RendererChatInternalPageBridgeService({
       debugRefresh: (payload) => {
@@ -47,8 +45,6 @@ export const rendererChatInternalPageRuntimeService =
       openChatInCurrentTab: rendererChatTabRoutingService.openChatInCurrentTab,
       openChatLink: rendererChatLinkNavigationService.openChatLink,
       openChatSplit: rendererChatTabRoutingService.openChatSplit,
-      openConversationForSurfaceBinding: rendererChatConversationService.openConversationForSurfaceBinding,
-      openDocked: rendererChatConversationService.openDocked,
       resolveChatContext: rendererChatContextService.resolveChatContext,
       selectConversationForTab: rendererChatConversationService.selectConversationForTab,
       setConversationFaviconStatus: rendererChatConversationService.setConversationFaviconStatus,

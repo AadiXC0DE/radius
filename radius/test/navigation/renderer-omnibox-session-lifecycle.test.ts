@@ -84,6 +84,27 @@ function createHost(): TestHost {
   return { hiddenPromptIds: [], reportedErrors: [], scheduled: [] }
 }
 
+test('open subscribers synchronously see the active session before focus transfer and can unsubscribe', () => {
+  const service = createService(createHost())
+  const owner = createOwner({ tabId: 42 })
+  let opens = 0
+  const unsubscribe = service.subscribeOpened(() => {
+    opens += 1
+    assert.equal(service.isOpen(), true)
+    assert.equal(service.isPageFocusBlocked(), true)
+    assert.deepEqual(owner.events, [], 'Dismiss competing UI before address focus changes')
+  })
+  const session = service.begin(owner.owner)
+  assert.equal(opens, 1)
+  assert.equal(service.begin(owner.owner).status, 'existing')
+  assert.equal(opens, 1, 'Refocusing one prompt does not reopen it')
+  unsubscribe()
+  service.finish(session.promptId, false)
+  const next = service.begin(createOwner({ tabId: 43 }).owner)
+  assert.equal(opens, 1)
+  service.finish(next.promptId, false)
+})
+
 test('page handoff waits for native hide acknowledgement, not just session release', async () => {
   let finishHide!: (value: boolean) => void
   const service = new RendererOmniboxSessionLifecycleService({

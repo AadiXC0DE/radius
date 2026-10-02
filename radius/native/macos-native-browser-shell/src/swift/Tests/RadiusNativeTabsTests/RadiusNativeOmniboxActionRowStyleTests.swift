@@ -9,6 +9,18 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
+  private func assertCenteredInk(_ field: NSTextField, in chip: NSView,
+    file: StaticString = #filePath, line: UInt = #line) throws {
+    let hint = try XCTUnwrap(field as? RadiusNativeOmniboxShortcutLabel, file: file, line: line)
+    let layout = try XCTUnwrap(hint.visibleLayout(in: hint.bounds), file: file, line: line)
+    let scale = hint.window?.backingScaleFactor ?? 1
+    let ink = hint.convert(layout.renderedInk(in: hint.bounds, scale: scale), to: chip)
+    XCTAssertEqual(ink.midX, chip.bounds.midX, accuracy: 0.5 / scale, file: file, line: line)
+    XCTAssertEqual(ink.midY, chip.bounds.midY, accuracy: 0.5 / scale, file: file, line: line)
+    XCTAssertGreaterThanOrEqual(ink.minX, 8 - 0.5 / scale, file: file, line: line)
+    XCTAssertGreaterThanOrEqual(chip.bounds.maxX - ink.maxX, 8 - 0.5 / scale, file: file, line: line)
+  }
+
   private func makeEditor(dark: Bool = false, width: CGFloat = 720, grouped: Bool = false) -> (NSWindow, RadiusNativeOmniboxEditorView) {
     let window = NSWindow(
       contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700),
@@ -56,9 +68,14 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
       XCTAssertLessThanOrEqual(title.frame.height, title.fittingSize.height + 1)
       XCTAssertFalse(title.stringValue.contains("Hold"))
       let hint = try XCTUnwrap(labels.first { $0.stringValue == "Hold ⌘ to split" })
-      XCTAssertEqual(hint.alignment, .right)
+      XCTAssertEqual(hint.alignment, .center)
       XCTAssertEqual(hint.frame.midY, row.bounds.midY, accuracy: 0.5)
-      XCTAssertEqual(hint.frame.maxX, row.bounds.width - 16, accuracy: 0.5)
+      let chip = try XCTUnwrap(row.subviews.first {
+        $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+      })
+      XCTAssertEqual(chip.frame.maxX, row.bounds.width - 16, accuracy: 0.5)
+      XCTAssertEqual(hint.frame, chip.frame)
+      try assertCenteredInk(hint, in: chip)
       XCTAssertLessThanOrEqual(title.frame.maxX + 12, hint.frame.minX)
       // Text and hint are passive: the entire row retains the same click owner.
       for view in [title, hint] {
@@ -96,6 +113,9 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     XCTAssertFalse(searchRow.subviews.contains {
       $0.accessibilityIdentifier() == "radius.omnibar.action-icon-background" && !$0.isHidden
     })
+    XCTAssertFalse(searchRow.subviews.contains {
+      $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background" && !$0.isHidden
+    })
     let icon = try XCTUnwrap(searchRow.subviews.compactMap { $0 as? NSImageView }.first)
     XCTAssertEqual(icon.frame.size, CGSize(width: 16, height: 16))
     let labels = searchRow.subviews.compactMap { $0 as? NSTextField }
@@ -114,8 +134,14 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     let labels = row.subviews.compactMap { $0 as? NSTextField }
     let title = try XCTUnwrap(labels.first { $0.stringValue == "New Chat" })
     let hint = try XCTUnwrap(labels.first { $0.stringValue == "Hold ⌘ to split" })
+    let chip = try XCTUnwrap(row.subviews.first {
+      $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+    })
     let titleFrame = title.frame
     let hintFrame = hint.frame
+    let chipFrame = chip.frame
+    let font = try XCTUnwrap(hint.font)
+    let originalTextWidth = RadiusNativeOmniboxShortcutLabel.measuredWidth(hint.stringValue, font: font)
     let hover = try XCTUnwrap(NSEvent.enterExitEvent(
       with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 1,
       windowNumber: window.windowNumber, context: nil, eventNumber: 1,
@@ -127,18 +153,176 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     editor.debugSetCommandHeld(true)
     XCTAssertEqual(hint.stringValue, "Split right")
     XCTAssertEqual(title.frame, titleFrame)
-    XCTAssertEqual(hint.frame, hintFrame)
-    XCTAssertEqual(hint.alignment, .right)
+    XCTAssertEqual(hint.frame, chip.frame)
+    XCTAssertEqual(hint.alignment, .center)
+    let splitTextWidth = RadiusNativeOmniboxShortcutLabel.measuredWidth(hint.stringValue, font: font)
+    XCTAssertEqual(chip.frame.width, chipFrame.width
+      - RadiusNativeOmniboxShortcutMetrics.width(for: originalTextWidth)
+      + RadiusNativeOmniboxShortcutMetrics.width(for: splitTextWidth),
+      "The visible background must fit Split right, not reserve the longer modifier hint's width")
+    XCTAssertLessThan(chip.frame.width, chipFrame.width)
+    XCTAssertEqual(chip.frame.maxX, chipFrame.maxX)
+    try assertCenteredInk(hint, in: chip)
     XCTAssertTrue(row.accessibilityLabel()?.contains("Split right") == true)
     try render(editor, name: "actions-command-held")
     editor.debugSetCommandHeld(false)
     XCTAssertEqual(hint.stringValue, "Hold ⌘ to split")
     XCTAssertEqual(title.frame, titleFrame)
     XCTAssertEqual(hint.frame, hintFrame)
+    XCTAssertEqual(chip.frame, chipFrame)
     XCTAssertFalse(window.isVisible)
   }
 
-  func testTerminalAndChatHavePassiveRoundedBackgroundsWithoutMovingContent() throws {
+  func testSplitRightBackgroundFitsCurrentTextInLightDarkAndNarrowRows() throws {
+    for dark in [false, true] {
+      for width: CGFloat in [320, 720] {
+        let (window, editor) = makeEditor(dark: dark, width: width)
+        defer { editor.dismissActiveSession() }
+        let rows = actionRows(editor)
+        let frames = rows.map(\.frame)
+        for held in [true, false, true] {
+          editor.debugSetCommandHeld(held)
+          for row in rows {
+            let chip = try XCTUnwrap(row.subviews.first {
+              $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+            })
+            let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
+              $0.stringValue == (held ? "Split right" : "Hold ⌘ to split")
+            })
+            let textWidth = RadiusNativeOmniboxShortcutLabel.measuredWidth(hint.stringValue, font: try XCTUnwrap(hint.font))
+            XCTAssertEqual(chip.frame.width, RadiusNativeOmniboxShortcutMetrics.width(for: textWidth),
+              "Only the current glyph ink and eight-point side padding belong in the background")
+            XCTAssertEqual(chip.frame.maxX, row.bounds.maxX - 16)
+            XCTAssertEqual(hint.frame, chip.frame)
+            try assertCenteredInk(hint, in: chip)
+            let point = row.convert(NSPoint(x: chip.frame.midX, y: chip.frame.midY), to: row.superview)
+            XCTAssertTrue(row.hitTest(point) === row)
+          }
+          XCTAssertEqual(rows.map(\.frame), frames)
+        }
+        try render(editor, name: "split-right-\(dark ? "dark" : "light")-\(Int(width))")
+        XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+        XCTAssertFalse(window.isVisible)
+      }
+    }
+  }
+
+  func testConsolidatedGroupMenuOffersSplitOnEveryCreationRow() throws {
+    let commands = [
+      ("new-chat-in-group", "New Chat in Group"), ("new-terminal-in-group", "New Terminal in Group"),
+      ("new-terminal", "New Terminal"), ("new-chat", "New Chat"),
+    ]
+    for dark in [false, true] {
+      for width: CGFloat in [360, 720] {
+        let (window, editor) = makeEditor(dark: dark, width: width)
+        editor.dismissActiveSession()
+        var responses: [RadiusNativeOmniboxResponse] = []
+        XCTAssertTrue(editor.show(request: .init(
+          promptId: "consolidated", anchorRect: .init(x: 40, y: 40, width: Double(width), height: 456),
+          initialValue: "", appearance: dark ? "dark" : "light",
+          suggestions: commands.map { .init(id: $0.0, title: $0.1, paletteAction: $0.0,
+            type: "radius-action", affordance: "Hold ⌘ to split") } + [
+              .init(id: "contact", title: "Contact the team", paletteAction: "contact-team", type: "radius-action")
+            ]), onInput: { _ in }, onResolve: { responses.append($0) }))
+        defer { editor.dismissActiveSession() }
+        let rows = actionRows(editor)
+        XCTAssertEqual(rows.count, 5)
+        let frames = rows.map(\.frame)
+        for held in [false, true, false] {
+          editor.debugSetCommandHeld(held)
+          for (index, row) in rows.prefix(4).enumerated() {
+            let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
+              $0.stringValue == (held ? "Split right" : "Hold ⌘ to split")
+            })
+            let title = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
+              $0.stringValue == commands[index].1
+            })
+            let chip = try XCTUnwrap(row.subviews.first {
+              $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+            })
+            XCTAssertEqual(chip.frame.maxX, row.bounds.maxX - 16)
+            XCTAssertLessThanOrEqual(title.frame.maxX + 12, chip.frame.minX)
+            try assertCenteredInk(hint, in: chip)
+            XCTAssertTrue(row.accessibilityLabel()?.contains(held ? "Split right" : "Hold ⌘ to split") == true)
+          }
+          XCTAssertEqual(rows.map(\.frame), frames)
+          XCTAssertFalse(rows[4].subviews.contains {
+            !$0.isHidden && $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+          })
+          try render(editor, name: "consolidated-\(dark)-\(Int(width))-\(held)")
+        }
+        XCTAssertTrue(responses.isEmpty)
+        XCTAssertFalse(window.isVisible)
+      }
+    }
+  }
+
+  func testShortcutInkRemainsCenteredAtFractionalPanelPositions() throws {
+    let (window, editor) = makeEditor(width: 360.5)
+    defer { editor.dismissActiveSession() }
+    for offset: Double in [0.25, 0.5, 0.75] {
+      XCTAssertTrue(editor.reanchor(anchorRect: .init(x: 40 + offset, y: 40 + offset,
+        width: 360 + offset, height: 456), accentColor: "#80B1EF", appearance: "light"))
+      editor.layoutSubtreeIfNeeded()
+      for row in actionRows(editor) {
+        let chip = try XCTUnwrap(row.subviews.first {
+          $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+        })
+        let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeOmniboxShortcutLabel }.first)
+        try assertCenteredInk(hint, in: chip)
+      }
+    }
+    XCTAssertFalse(window.isVisible)
+  }
+
+  func testPointerAndKeyboardSelectionLetGlassThroughWithoutFadingContent() throws {
+    for dark in [false, true] {
+      let (window, editor) = makeEditor(dark: dark)
+      defer { editor.dismissActiveSession() }
+      let rows = actionRows(editor)
+      let highlight = try XCTUnwrap(descendants(editor).compactMap {
+        $0 as? RadiusNativeOmniboxSelectionHighlight
+      }.first)
+      let frames = rows.map(\.frame)
+      let usesGlass = !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      let expectedAlpha: CGFloat = usesGlass ? (dark ? 0.30 : 0.38) : 1
+      XCTAssertEqual(try XCTUnwrap(highlight.layer?.backgroundColor).alpha, expectedAlpha, accuracy: 0.001)
+      let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+        modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, trackingNumber: 1, userData: nil))
+      rows[1].mouseEntered(with: hover)
+      XCTAssertEqual(editor.debugSelectedIndex, 1)
+      XCTAssertEqual(try XCTUnwrap(highlight.layer?.backgroundColor).alpha, expectedAlpha, accuracy: 0.001)
+      rows[1].mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero,
+        modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 2, trackingNumber: 1, userData: nil)))
+      XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.moveUp(_:))))
+      XCTAssertEqual(editor.debugSelectedIndex, 0)
+      XCTAssertEqual(try XCTUnwrap(highlight.layer?.backgroundColor).alpha, expectedAlpha, accuracy: 0.001)
+      XCTAssertEqual(try XCTUnwrap(rows[1].layer?.backgroundColor).alpha, 0)
+      XCTAssertEqual(rows.map(\.frame), frames)
+      for row in rows {
+        XCTAssertEqual(row.layer?.backgroundColor?.alpha, 0, "Only one shared highlight paints the selection")
+        XCTAssertEqual(row.alphaValue, 1, "Only the fill is translucent, not text or icons")
+        XCTAssertTrue(row.subviews.allSatisfy { $0.alphaValue == 1 })
+        XCTAssertTrue(row.hitTest(CGPoint(x: row.frame.midX, y: row.frame.midY)) === row)
+      }
+      XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+      editor.debugReplaceText("example")
+      XCTAssertTrue(editor.update(.init(suggestions: [
+        .init(id: "result", title: "Example", url: "https://example.test")
+      ])))
+      let result = try XCTUnwrap(actionRows(editor).first)
+      XCTAssertEqual(result.layer?.backgroundColor?.alpha, 0)
+      XCTAssertFalse(highlight.isHidden)
+      XCTAssertEqual(try XCTUnwrap(highlight.layer?.backgroundColor).alpha, expectedAlpha, accuracy: 0.001,
+        "Search results and default actions share the same glass highlight")
+      XCTAssertFalse(window.isVisible)
+    }
+  }
+
+  func testEveryEmptySearchActionHasAPassiveRoundedIconBackgroundWithoutMovingContent() throws {
     for dark in [false, true] {
       let (window, editor) = makeEditor(dark: dark, grouped: true)
       defer { editor.dismissActiveSession() }
@@ -148,10 +332,6 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
         let background = try XCTUnwrap(row.subviews.first {
           $0.accessibilityIdentifier() == "radius.omnibar.action-icon-background"
         })
-        if index == 0 {
-          XCTAssertTrue(background.isHidden, "The group icon is outside this styling request")
-          continue
-        }
         XCTAssertFalse(background.isHidden)
         XCTAssertFalse(background.isAccessibilityElement())
         XCTAssertFalse(background.acceptsFirstResponder)
@@ -172,14 +352,104 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
         let point = row.convert(NSPoint(x: background.frame.midX, y: background.frame.midY), to: row.superview)
         XCTAssertTrue(row.hitTest(point) === row)
         let frame = background.frame
-        XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.moveDown(_:))))
-        XCTAssertEqual(editor.debugSelectedIndex, index)
-        XCTAssertEqual(background.frame, frame)
-        XCTAssertNotEqual(background.layer?.backgroundColor, paint)
+        if index > 0 {
+          XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.moveDown(_:))))
+          XCTAssertEqual(editor.debugSelectedIndex, index)
+          XCTAssertEqual(background.frame, frame)
+          XCTAssertNotEqual(background.layer?.backgroundColor, paint)
+        }
         editor.debugSetCommandHeld(true)
         XCTAssertEqual(background.frame, frame)
       }
       XCTAssertFalse(window.isVisible)
+    }
+  }
+
+  func testEveryActionIconAndBoundShortcutHasAMatchingPassiveGrayTile() throws {
+    let actions: [RadiusNativeOmniboxSuggestion] = [
+      .init(id: "close", title: "Close Tab", type: "radius-command", affordance: "⌘W", actionId: "tabs.close"),
+      .init(id: "restore", title: "Reopen Closed Tab", type: "radius-command", affordance: "⇧⌘T", actionId: "tabs.reopen-closed"),
+      .init(id: "next", title: "Next Tab", type: "radius-command", affordance: "⇧⌘]", actionId: "tabs.next"),
+      .init(id: "previous", title: "Previous Tab", type: "radius-command", affordance: "⇧⌘[", actionId: "tabs.previous"),
+      .init(id: "left", title: "Add Left Split", type: "radius-command", actionId: "tabs.split-left"),
+      .init(id: "right", title: "Add Right Split", type: "radius-command", affordance: "⌘D", actionId: "tabs.split-right"),
+      .init(id: "custom", title: "Open Dashboard", type: "radius-command", affordance: "⌃⌥⇧⌘D", actionId: "custom.dashboard"),
+      .init(id: "profile", title: "Switch to Profile 9", type: "radius-command", affordance: "⌃9",
+        actionId: "profiles.switch-9", actionDisabledReason: "This profile does not exist."),
+    ]
+    for dark in [false, true] {
+      for width in [320.0, 720.0] {
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 650),
+          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let editor = RadiusNativeOmniboxEditorView(frame: .zero)
+        editor.commandPalette = true
+        window.contentView?.addSubview(editor)
+        XCTAssertTrue(editor.show(request: .init(promptId: "accessories",
+          anchorRect: .init(x: 40, y: 40, width: width, height: 456), initialValue: "",
+          accentColor: "#8F8DFF", appearance: dark ? "dark" : "light", actions: actions,
+          actionsTabEnabled: true, initialActionsMode: true), onInput: { _ in }, onResolve: { _ in }))
+        editor.layoutSubtreeIfNeeded()
+        let rows = actionRows(editor)
+        XCTAssertEqual(rows.count, actions.count)
+        for (row, action) in zip(rows, actions) {
+          let iconTile = try XCTUnwrap(row.subviews.first {
+            $0.accessibilityIdentifier() == "radius.omnibar.action-icon-background"
+          })
+          let shortcutTile = try XCTUnwrap(row.subviews.first {
+            $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+          })
+          XCTAssertFalse(iconTile.isHidden, action.id)
+          XCTAssertEqual(iconTile.frame.size, CGSize(width: 24, height: 24))
+          XCTAssertEqual(shortcutTile.isHidden, action.affordance == nil, action.id)
+          let icon = try XCTUnwrap(row.subviews.compactMap { $0 as? NSImageView }.first)
+          let optics = RadiusNativeActionIconOptics.forSymbol(RadiusNativeActionIcons.symbol(for: action.actionId))
+          XCTAssertEqual(icon.frame.size, CGSize(width: 20 * optics.scale, height: 20 * optics.scale))
+          XCTAssertEqual(icon.frame.midX, iconTile.frame.midX)
+          XCTAssertEqual(icon.frame.midY, iconTile.frame.midY)
+          let title = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == action.title
+          })
+          XCTAssertEqual(title.frame.minX, 44)
+          for tile in [iconTile, shortcutTile] where !tile.isHidden {
+            XCTAssertFalse(tile.isAccessibilityElement())
+            XCTAssertFalse(tile.acceptsFirstResponder)
+            XCTAssertEqual(tile.layer?.cornerRadius, 5)
+            XCTAssertTrue(row.bounds.contains(tile.frame))
+            let color = try XCTUnwrap(NSColor(cgColor: try XCTUnwrap(tile.layer?.backgroundColor))?.usingColorSpace(.sRGB))
+            XCTAssertEqual(color.redComponent, color.greenComponent, accuracy: 0.001)
+            XCTAssertEqual(color.greenComponent, color.blueComponent, accuracy: 0.001)
+            XCTAssertGreaterThan(color.alphaComponent, 0)
+            XCTAssertLessThan(color.alphaComponent, 0.3)
+            let point = row.convert(NSPoint(x: tile.frame.midX, y: tile.frame.midY), to: row.superview)
+            XCTAssertTrue(row.hitTest(point) === row)
+          }
+          if let shortcut = action.affordance {
+            let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == shortcut })
+            XCTAssertEqual(shortcutTile.layer?.backgroundColor, iconTile.layer?.backgroundColor)
+            XCTAssertEqual(shortcutTile.frame.height, 24)
+            XCTAssertEqual(shortcutTile.frame.midY, row.bounds.midY)
+            XCTAssertEqual(shortcutTile.frame.maxX, row.bounds.maxX - 16)
+            XCTAssertEqual(hint.frame, shortcutTile.frame)
+            XCTAssertEqual(shortcutTile.frame.width,
+              RadiusNativeOmniboxShortcutMetrics.width(for:
+                RadiusNativeOmniboxShortcutLabel.measuredWidth(shortcut, font: try XCTUnwrap(hint.font))))
+            try assertCenteredInk(hint, in: shortcutTile)
+            XCTAssertLessThanOrEqual(title.frame.maxX + 12, shortcutTile.frame.minX)
+            XCTAssertTrue(row.accessibilityLabel()?.contains(shortcut) == true)
+          }
+        }
+        let frames = rows.map { $0.subviews.map(\.frame) }
+        editor.debugMoveSelection(by: 1)
+        editor.layoutSubtreeIfNeeded()
+        XCTAssertEqual(rows.map { $0.subviews.map(\.frame) }, frames, "Selection must not resize accessories")
+        editor.debugSetCommandHeld(true)
+        XCTAssertEqual(rows.map { $0.subviews.map(\.frame) }, frames)
+        XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+        try render(editor, name: "action-accessories-\(dark ? "dark" : "light")-\(Int(width))")
+        XCTAssertFalse(window.isVisible)
+      }
     }
   }
 

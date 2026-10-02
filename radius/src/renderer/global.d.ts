@@ -2163,6 +2163,7 @@ declare global {
       getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>
       commitTabTearOut: (request: CommitTearOutPreviewRequest) => Promise<void>
       markTabTearOutTargetAdopted: (request: TargetTearOutAdoptedRequest) => Promise<void>
+      markTabTearOutTargetFailed: (request: TargetTearOutAdoptedRequest) => Promise<boolean>
       onTabTearOutPendingAdoption: (callback: (payload: { previewSessionId: string }) => void) => () => void
       publishTearOutTargetBarLayout: (request: TearOutTargetBarLayoutRequest) => void
       performTearOutHapticFeedback: (pattern: TearOutHapticPattern) => void
@@ -2213,7 +2214,7 @@ declare global {
       onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void
       runBrowserShortcut: (
         id: BrowserShortcutId,
-        options?: { source?: 'keyboard' | 'menu' },
+        options?: { source?: 'keyboard' | 'menu'; targetTabId?: number | null },
       ) => Promise<boolean>
       closeNativeActiveTabFast?: (
         request: NativeActiveTabCloseFastRequest,
@@ -2255,7 +2256,6 @@ declare global {
           callback: (payload: { requestId: string }) => void,
         ) => () => void
       }
-      setChatPanelEscapeShortcutActive: (active: boolean) => void
       setBrowserTabShortcutFocus?: (state: BrowserTabShortcutFocusState) => void
       focusBrowserShellHost: () => Promise<boolean>
       focusBrowserShellWindowForTest: () => Promise<boolean>
@@ -2534,15 +2534,7 @@ declare global {
       ) => () => void
       showNativeBrowserShell: (state: NativeBrowserShellState) => Promise<boolean>
       updateNativeBrowserShell: (state: NativeBrowserShellState) => Promise<boolean>
-      attachNativeBrowserShellContentSurface: (
-        request: import('@shared/native-shell/contracts').NativeBrowserShellContentSurfaceRequest,
-      ) => Promise<boolean>
-      detachNativeBrowserShellContentSurface: (
-        request: import('@shared/native-shell/contracts').NativeBrowserShellContentSurfaceRequest,
-      ) => Promise<boolean>
-      acknowledgeNativeBrowserShellCommand: (
-        result: NativeBrowserShellCommandResult,
-      ) => Promise<boolean>
+      acknowledgeNativeBrowserShellCommand: (result: NativeBrowserShellCommandResult) => Promise<boolean>
       hideNativeBrowserShell: (shellId: string) => Promise<boolean>
       getNativeBrowserShellViewportDiagnosticsForTest: (
         webContentsId: number,

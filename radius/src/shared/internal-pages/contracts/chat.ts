@@ -40,6 +40,7 @@ import type {
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
+import type { ChatPageContextSeed } from '@shared/chat/chat-page-context'
 
 export interface NewtabProjectGitRequestMetadata {
   requestId?: number
@@ -72,6 +73,7 @@ export interface NewtabGlobalSnapshot {
 
 export interface NewtabTabSnapshot {
   browserTabId: number | null
+  chatPageContext?: ChatPageContextSeed
   automationGroupId?: string | null
   projectAttachment: {
     projectPath: string | null
@@ -93,7 +95,7 @@ export interface ChatPageRouteSnapshot {
 
 export interface ChatPagePresentationSnapshot {
   surfaceId: string
-  surfaceKind: 'chat-page' | 'sidechat'
+  surfaceKind: 'chat-page'
   browserTabId: number
   browserViewId?: string
 }
@@ -168,6 +170,8 @@ export interface ChatPageQueuedMessageSnapshot {
   html: string
   imageAttachments: ChatAttachment[]
   quoteAttachments: BrowserShellChatQuoteAttachment[]
+  /** Preserve seeded page context when moving a queued message back to its composer. */
+  mentionContexts?: MentionContextDescriptor[]
   runtime?: BrowserShellRuntimeSelection
 }
 
@@ -271,8 +275,6 @@ export type ChatPageCommand =
       presentationGeneration?: string | null
       capabilities?: ChatPageReadyCapabilities
     }
-  | { type: 'open-side-panel'; chatId: string }
-  | { type: 'ask-in-side-chat'; chatId: string; text: string }
   | {
       type: 'send'
       chatId: string
@@ -381,7 +383,12 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:open-url-in-split': channel<{ url: string }>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
     'terminal:command-running-changed': channel<{ running: boolean }>(),
-    'terminal:display-changed': channel<{ title: string | null; cliAppId: string | null }>(),
+    'terminal:display-changed': channel<{
+      title: string | null
+      cliAppId: string | null
+      cwd?: string | null
+      sessionProjectPath?: string | null
+    }>(),
     'terminal:close-browser-tab': channel<Record<string, never>>(),
     'newtab:start-chat': channel<NewtabStartChatPayload>(),
     'newtab:attach-files': channel<Record<string, never>>(),

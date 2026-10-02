@@ -7,7 +7,6 @@ export const TAB_CONTEXT_MENU_ACTIONS = [
   'new-group',
   'enter-focus-mode',
   'new-tab-to-right',
-  'chat-with-tab',
   'open-as-split',
   'reload-tab',
   'duplicate-tab',

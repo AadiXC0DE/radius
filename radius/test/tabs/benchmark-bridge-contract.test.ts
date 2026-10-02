@@ -150,10 +150,6 @@ const chatHostSource = readFileSync(
   new URL('../../src/renderer/features/chat/host/browser-shell-chat-host.tsx', import.meta.url),
   'utf8',
 )
-const chatPanelContextSource = readFileSync(
-  new URL('../../src/renderer/features/chat/context/chat-panel-context.tsx', import.meta.url),
-  'utf8',
-)
 const horizontalLayoutStateSource = readFileSync(
   new URL('../../src/renderer/features/tabs/hooks/use-horizontal-layout-state.ts', import.meta.url),
   'utf8',
@@ -575,27 +571,18 @@ test('Radius multitab benchmark enforces explicit performance budgets', () => {
   assert.match(benchmarkSource, /openResult\?\.loadResults\?\.filter\(\(load\) => load\.status === 'settled'\)/)
 })
 
-test('collapsing an active tab group commits group collapse and layout through one native transaction', () => {
+test('collapsing an active tab group changes native visuals without changing selection or splits', () => {
   const match = contentviewRuntimeSource.match(
     /const toggleTabGroupCollapsed = React\.useCallback\(\(groupId: string\) => \{[\s\S]*?\n {2}const setTabGroupPinned/,
   )
   assert.ok(match)
   const collapseSource = match[0]
 
-  assert.match(collapseSource, /tabToActivateAfterTabGroupCollapse/)
-  assert.match(collapseSource, /const collapsingTabIds = effectiveGroup && !effectiveGroup\.collapsed \? effectiveGroup\.tabIds : \[\]/)
-  assert.match(collapseSource, /detachTabsPreservingSplitSlots\(tabSlots, collapsingTabIds, orderedTabIds, targetActiveTabId\)/)
-  assert.match(collapseSource, /const nextLayout = targetActiveTabId !== null/)
   assert.match(collapseSource, /label: 'runtime\.toggle-tab-group-collapsed'/)
   assert.match(collapseSource, /type: 'updateTabGroup'/)
-  assert.match(collapseSource, /type: 'setLayout'/)
-  assert.match(collapseSource, /result\.snapshot\.layout/)
-  assert.match(collapseSource, /reason: 'collapse-tab-group-layout-prune'/)
-  assert.match(collapseSource, /syncNativeHighlight: true/)
-  assert.ok(
-    collapseSource.indexOf("type: 'updateTabGroup'") <
-      collapseSource.indexOf("type: 'setLayout'"),
-  )
+  assert.doesNotMatch(collapseSource, /tabToActivateAfterTabGroupCollapse|detachTabsPreservingSplitSlots|stageActiveTabCursor/)
+  assert.doesNotMatch(collapseSource, /type: 'setLayout'|syncNativeHighlight: true|refreshTabPresentation\(/)
+  assert.match(collapseSource, /const collapsed = !group\.collapsed/)
 })
 
 test('tab strip switch renders preserve unchanged slot entries', () => {
@@ -795,20 +782,10 @@ test('browser frame top bar keeps stable inputs during switch follow-up renders'
   assert.match(tabsContextSource, /const TabsFrameContext = createContext/)
   assert.match(tabsContextSource, /tabsFrameActionRef/)
   assert.match(tabsContextSource, /useMemo<TabsFrameActionContextProps>/)
-  assert.match(tabsContextSource, /currentActions\(\)\.openChatPanelForActiveTab/)
   assert.match(tabsContextSource, /export function useTabsFrame\(\)/)
   assert.match(tabsContextSource, /export function useTabsFrameActions\(\)/)
   assert.match(browserShellFrameSessionSource, /useTabsFrame\(\)/)
   assert.doesNotMatch(browserShellFrameSessionSource, /useTabs\(\)/)
-  assert.match(chatHostSource, /interface ChatHostPanelStateSnapshot/)
-  assert.match(chatHostSource, /const ChatHostPanelStateContext = React\.createContext/)
-  assert.match(chatHostSource, /const panelStateSnapshot = React\.useMemo<ChatHostPanelStateSnapshot>/)
-  assert.match(chatHostSource, /export function useChatHostPanelState\(\)/)
-  assert.match(chatPanelContextSource, /useChatHostPanelState/)
-  assert.match(chatPanelContextSource, /export function useChatPanelSurfaceState\(\)/)
-  assert.match(appSource, /useChatPanelSurfaceState\(\)/)
-  assert.match(browserShellFrameSessionSource, /useChatPanelSurfaceState\(\)/)
-  assert.doesNotMatch(browserShellFrameSessionSource, /useChatPanel\(\)/)
   assert.match(appSource, /const handleToggleSidebar = useCallback\(\(source: 'button' \| 'shortcut' = 'button'\) =>/)
   assert.match(appSource, /onToggleSidebar=\{handleToggleSidebar\}/)
   assert.doesNotMatch(appSource, /useNativeBrowserShell/)

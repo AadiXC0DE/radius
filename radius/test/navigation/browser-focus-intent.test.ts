@@ -47,7 +47,7 @@ test('native guest focus renews browser-chrome ownership without repeating the r
 })
 
 test('native guest focus cannot supersede explicit commands or cancel a composer handoff', () => {
-  for (const target of ['address-bar', 'sidechat', 'chat-composer', 'page'] as const) {
+  for (const target of ['address-bar', 'chat-composer', 'page'] as const) {
     for (const targetTabId of [42, 99, null]) {
       const explicit = requestBrowserFocus(targetTabId, target)
       recordBrowserGuestFocus(42)

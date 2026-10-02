@@ -23,6 +23,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
   for (const id of [
     'tabs.new',
     'tabs.new-in-active-group',
+    'tabs.split-right',
     'worktrees.new',
     'app.open-settings',
     'app.new-incognito-window',
@@ -31,8 +32,8 @@ test('keybinding catalog keeps stable command ids and categories', () => {
     'page.zoom-out',
     'page.zoom-reset',
     'address-bar.focus',
-    'chat.toggle-side-panel',
     'chat.focus-composer',
+    'chat.split-with-page',
     'chat.attach-project',
     'chat.copy-branch',
   ] satisfies BrowserShortcutId[]) {
@@ -261,7 +262,7 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
   assert.equal(getDefaultShortcutAccelerator('tabs.new-in-active-group', 'darwin'), 'CommandOrControl+N')
   assert.equal(getDefaultShortcutAccelerator('worktrees.new', 'darwin'), 'CommandOrControl+Alt+N')
-  assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
+  assert.equal(BROWSER_SHORTCUTS.some(shortcut => shortcut.id === 'chat.toggle-side-panel'), false)
   assert.equal(getDefaultShortcutAccelerator('chat.focus-composer', 'darwin'), 'CommandOrControl+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
   assert.equal(getShortcut('app.new-window' as BrowserShortcutId), undefined)
@@ -363,7 +364,38 @@ test('conflict detection distinguishes remappable, native, and reserved owners',
   )
 })
 
-test('command-j is a remappable terminal split command, not a terminal toggle alias', async () => {
+test('command-d splits right on Mac without conflicting with bookmarks or split options', async () => {
+  const split = getShortcut('tabs.split-right')!
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'darwin'), 'Command+D')
+  assert.equal(split.target, 'renderer')
+  assert.equal(isShortcutRemappable(split), true)
+  assert.equal(getDefaultConflictPolicy(split), 'radius-first')
+  assert.equal(split.menu?.menuId, 'view')
+  assert.equal(getDefaultShortcutAccelerator('bookmark.toggle', 'darwin'), null)
+  assert.equal(getDefaultShortcutAccelerator('tabs.split', 'darwin'), 'CommandOrControl+\\')
+  const effective = Object.fromEntries(BROWSER_SHORTCUTS.map(shortcut => [
+    shortcut.id, getDefaultShortcutAccelerator(shortcut.id, 'darwin'),
+  ]))
+  assert.deepEqual(buildConflictList(split.id, 'Command+D', effective, 'darwin'), [])
+  for (const platform of ['win32', 'linux'] as const) {
+    assert.equal(getDefaultShortcutAccelerator(split.id, platform), null)
+    assert.equal(getDefaultShortcutAccelerator('bookmark.toggle', platform), 'CommandOrControl+D')
+  }
+
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const tabsContextSource = readFileSync(
+    resolve(import.meta.dirname, '../../src/renderer/features/tabs/context/tabs-context.tsx'), 'utf8',
+  )
+  const handler = tabsContextSource.match(
+    /useBrowserShortcut\('tabs\.split-right', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
+  )
+  assert.ok(handler, 'legacy layouts must also support the split-right shortcut')
+  assert.match(handler[1], /if \(!activeTab\) return/)
+  assert.match(handler[1], /runtime\.splitTabWithNewTab\('right', \{ anchorTabId: activeTab\.tabId \}\)/)
+})
+
+test('command-j and control-backtick share one remappable terminal split command', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const repoRoot = resolve(import.meta.dirname, '../..')
@@ -379,9 +411,10 @@ test('command-j is a remappable terminal split command, not a terminal toggle al
   assert.equal(isShortcutRemappable(split), true)
   assert.equal(getDefaultConflictPolicy(split), 'radius-first')
   assert.equal(split.menu?.menuId, 'view')
-  assert.equal(getDefaultShortcutAccelerator('terminal.toggle', 'darwin'), 'Control+`')
-  assert.equal(getDefaultShortcutAccelerator(split.id, 'win32'), null)
-  assert.equal(getDefaultShortcutAccelerator(split.id, 'linux'), null)
+  assert.ok(!BROWSER_SHORTCUTS.some(shortcut => shortcut.id === 'terminal.toggle' as BrowserShortcutId))
+  assert.deepEqual(split.alternateAccelerators, ['Control+`'])
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'win32'), 'Control+`')
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'linux'), 'Control+`')
   assert.doesNotMatch(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR|terminalToggleMacAlias/)
 })
 

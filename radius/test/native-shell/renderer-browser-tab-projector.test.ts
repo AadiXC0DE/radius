@@ -10,6 +10,8 @@ import type {
   WebContentsHandle,
   WebContentsObservedState,
 } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+import { fileIconDataUri } from '../../src/shared/icons/file-icon.ts'
+import { getChatPageDoneFaviconDataUri } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 test('browser tab projector keeps newer handle observations over the native seed', () => {
   const merged = observedStateWithNativeSnapshotSeed(
@@ -96,4 +98,22 @@ test('browser tab projector can render a live handle entirely from observed stat
   assert.equal(tab.active, true)
   assert.equal(tab.canGoForward, true)
   assert.equal(tab.url, 'https://observed.example.test/')
+})
+
+test('snapshot projection keeps favicon fallback, status, override, and theme in their own slots', () => {
+  const observed = { id: 41, url: 'radius://files/?path=%2Fowned%2Fconfig.toml' }
+  for (const theme of ['light', 'dark'] as const) {
+    const metadata = { faviconTheme: theme }
+    assert.deepEqual(tabFromNativeSnapshotState(observed, 41, false, metadata).favicons,
+      [fileIconDataUri('config.toml', theme)])
+    assert.deepEqual(tabFromNativeSnapshotState({ ...observed, favicon: fileIconDataUri('main.py') },
+      41, false, metadata).favicons, [fileIconDataUri('main.py', theme)])
+    assert.deepEqual(tabFromNativeSnapshotState({ ...observed, url: 'radius://chat/' }, 41, false,
+      { ...metadata, faviconStatus: 'done', faviconBadgeColor: '#88aaff' }).favicons,
+    [getChatPageDoneFaviconDataUri('#88aaff', theme)])
+    assert.deepEqual(tabFromNativeSnapshotState(observed, 41, false,
+      { ...metadata, faviconOverride: 'owned-override' }).favicons, ['owned-override'])
+  }
+  assert.deepEqual(tabFromNativeSnapshotState({ ...observed, url: 'https://example.test', favicon: 'site-icon' },
+    41, false).favicons, ['site-icon'])
 })

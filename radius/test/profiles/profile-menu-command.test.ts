@@ -50,3 +50,14 @@ test('native profile-menu responses execute through main-process commands', asyn
     'settings:profile-current',
   ])
 })
+
+test('Add Space waits for creation and switching, and reports failures', async () => {
+  const calls: string[] = []
+  await dispatchNativeProfileMenuResponse({ action: 'create-space', profileId: null }, 'work', {
+    ...commands(calls), createSpace: async () => { calls.push('created-and-selected') },
+  })
+  assert.deepEqual(calls, ['created-and-selected'])
+  await assert.rejects(dispatchNativeProfileMenuResponse({ action: 'create-space', profileId: null }, 'work', {
+    ...commands(calls), createSpace: async () => { throw new Error('Creation failed') },
+  }), /Creation failed/)
+})

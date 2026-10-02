@@ -114,10 +114,17 @@ private final class RadiusNativePasswordSavePromptButton: NSButton {
 }
 
 @MainActor
+private final class RadiusNativePasswordSavePromptCardView: NSView {
+  // Child views do not inherit their parent's coordinate system. Card content
+  // is laid out from the top: title, explanation, site, then footer actions.
+  override var isFlipped: Bool { true }
+}
+
+@MainActor
 private final class RadiusNativePasswordSavePromptOverlayView: NSView {
   var onDecision: ((RadiusNativePasswordSavePromptDecision) -> Void)?
   private let request: RadiusNativePasswordSavePromptRequest
-  private let card = NSView(frame: .zero)
+  private let card = RadiusNativePasswordSavePromptCardView(frame: .zero)
 
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }

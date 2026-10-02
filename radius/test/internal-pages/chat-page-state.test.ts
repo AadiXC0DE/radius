@@ -120,22 +120,34 @@ test('chat page state saves patches into localStorage by chat id', () => {
   }
 })
 
-test('chat page state isolates one conversation across tab and sidechat surfaces', () => {
+test('chat page state isolates one conversation across separate chat tabs', () => {
   const harness = installLocalStorage()
   try {
     saveChatPageState('chat:one', { composer: { draft: 'tab draft' } }, 'chat-page:41')
-    saveChatPageState('chat:one', { composer: { draft: 'side draft' } }, 'sidechat:view-7')
+    saveChatPageState('chat:one', { composer: { draft: 'second tab draft' } }, 'chat-page:7')
 
     assert.equal(
       loadChatPageState('chat:one', 'chat-page:41')?.composer.draft,
       'tab draft',
     )
     assert.equal(
-      loadChatPageState('chat:one', 'sidechat:view-7')?.composer.draft,
-      'side draft',
+      loadChatPageState('chat:one', 'chat-page:7')?.composer.draft,
+      'second tab draft',
     )
     assert.equal(loadChatPageState('chat:one')?.composer.draft, '')
     assert.equal(harness.storage.size, 2)
+  } finally {
+    harness.restore()
+  }
+})
+
+test('removing the initial page context survives reload and is local to its chat surface', () => {
+  const harness = installLocalStorage()
+  try {
+    saveChatPageState('chat:page', { composer: { dismissedPageContextId: 'tab:7' } }, 'chat-page:21')
+    assert.equal(loadChatPageState('chat:page', 'chat-page:21')?.composer.dismissedPageContextId, 'tab:7')
+    assert.equal(loadChatPageState('chat:page', 'chat-page:22')?.composer.dismissedPageContextId, undefined)
+    assert.equal(loadChatPageState('other-chat', 'chat-page:21')?.composer.dismissedPageContextId, undefined)
   } finally {
     harness.restore()
   }

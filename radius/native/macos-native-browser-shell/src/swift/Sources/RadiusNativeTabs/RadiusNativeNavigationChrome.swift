@@ -182,17 +182,25 @@ private final class RadiusNativeNavigationButton: NSButton {
   }
 
   func updatePresentation() {
+    // AppKit can resolve dynamic labelColor against the host/system appearance
+    // while Radius uses a different theme. Keep symbol and layer ink explicit,
+    // like the adjacent URL-bar actions, including before window attachment.
+    let foreground = RadiusNativeURLBarTheme(dark: dark).primary
+    let ink = NSColor(srgbRed: foreground.red, green: foreground.green,
+      blue: foreground.blue, alpha: foreground.alpha)
     alphaValue = isEnabled ? 1 : 0.38
-    contentTintColor = NSColor.labelColor.withAlphaComponent(isEnabled ? 0.72 : 0.46)
+    contentTintColor = ink.withAlphaComponent(isEnabled ? 0.72 : 0.46)
     layer?.backgroundColor =
       hovered && isEnabled
-      ? NSColor.labelColor.withAlphaComponent(dark ? 0.12 : 0.07).cgColor
+      ? ink.withAlphaComponent(dark ? 0.12 : 0.07).cgColor
       : NSColor.clear.cgColor
   }
 }
 
 final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   var sidebarLayout = false { didSet { needsLayout = true } }
+  /// Extra width for inset-mode alignment, not extra space for sizing buttons.
+  var sidebarTrailingExtension: CGFloat = 0 { didSet { needsLayout = true } }
   var compactSplit = false { didSet { needsLayout = true } }
   var onToggleSidebar: (() -> Void)?
   var onNavigateBack: (() -> Void)?
@@ -262,8 +270,9 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     }
     if sidebarLayout {
       sidebarButton.frame = CGRect(x: 0, y: 0, width: size, height: size)
-      let compactSize = min(size, max(18, (bounds.width - size - 2) / 3))
-      let navigationX = max(size + 2, bounds.width - 3 * compactSize)
+      let layoutWidth = max(0, bounds.width - sidebarTrailingExtension)
+      let compactSize = min(size, max(18, (layoutWidth - size - 2) / 3))
+      let navigationX = max(size + 2, layoutWidth - 3 * compactSize) + sidebarTrailingExtension
       for (index, button) in [backButton, forwardButton, reloadButton].enumerated() {
         button.frame = CGRect(x: navigationX + CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
       }
@@ -681,65 +690,7 @@ private final class RadiusNativeToolbarPillButton: NSButton {
   }
 }
 
-final class RadiusNativeChatControlView: RadiusNativeInteractiveView {
-  var onOpenChat: (() -> Void)?
 
-  private let button = RadiusNativeToolbarPillButton()
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    button.title = "Chat"
-    button.image = NSImage(
-      systemSymbolName: "bubble.left.fill",
-      accessibilityDescription: "Open chat"
-    )
-    button.toolTip = "Open chat"
-    button.setAccessibilityLabel("Open chat")
-    button.setAccessibilityIdentifier("radius.toolbar.open-chat")
-    button.target = self
-    button.action = #selector(openChat)
-    addSubview(button)
-  }
-
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  override var isFlipped: Bool { true }
-
-  override func layout() {
-    super.layout()
-    button.frame = bounds
-  }
-
-  func update(
-    dark: Bool,
-    accentColor: NSColor,
-    enabled: Bool,
-    accessibilityScope: String? = nil
-  ) {
-    button.setAccessibilityIdentifier(
-      accessibilityScope.map { "radius.toolbar.open-chat.\($0)" }
-        ?? "radius.toolbar.open-chat"
-    )
-    button.dark = dark
-    button.accentColor = accentColor
-    button.isEnabled = enabled
-    button.updatePresentation()
-  }
-
-  var debugButtonEnabled: Bool { button.isEnabled }
-  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
-  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
-
-  func debugPerformOpenChat() {
-    button.performClick(nil)
-  }
-
-  @objc private func openChat() {
-    onOpenChat?()
-  }
-}
 
 final class RadiusNativeTerminalControlView: RadiusNativeInteractiveView {
   var onToggleTerminal: (() -> Void)?

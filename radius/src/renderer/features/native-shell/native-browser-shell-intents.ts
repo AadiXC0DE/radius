@@ -38,6 +38,7 @@ export type NativeBrowserShellCommandActions = Pick<
   | 'setTabPinned'
   | 'setTabTitleOverride'
   | 'splitTabWithNewTab'
+  | 'splitTabWithTab'
   | 'splitTabWithUrl'
   | 'toggleTabGroupCollapsed'
   | 'updateTabTearOutPreview'
@@ -78,9 +79,8 @@ export interface NativeBrowserShellIntentEffects {
   toggleTerminal: (intent: IntentFor<'toggle-terminal'>) => boolean
   openProjectGitDiff: (intent: IntentFor<'open-project-git-diff'>) => Promise<boolean>
   installPwa: (intent: IntentFor<'install-pwa'>) => Promise<boolean>
-  openChatPanel: (intent: IntentFor<'open-chat-panel'>) => boolean
-  chatPanelCommand: (intent: IntentFor<'chat-panel-command'>) => Promise<boolean> | boolean
   openProfileMenu: (intent: IntentFor<'open-profile-menu'>) => void
+  selectSpace?: (profileId: string) => Promise<void>
   openDownloads: (intent: IntentFor<'open-downloads'>) => Promise<boolean>
   openSplitMenu: (intent: IntentFor<'open-split-menu'>) => Promise<void> | void
   applySplitMenuCommand: (intent: IntentFor<'split-menu-command'>) => Promise<boolean>
@@ -479,47 +479,6 @@ export async function dispatchNativeBrowserShellIntent({
         outcome.nativeResult.acceptedLayoutRevision,
       )
     }
-    case 'open-chat-panel': {
-      const presentation = toolbarPresentationForTarget(
-        state,
-        intent.tabId,
-        intent.cellId,
-      )
-      const chatActionEnabled = presentation && 'chatActionEnabled' in presentation
-        ? presentation.chatActionEnabled
-        : true
-      if (
-        !presentation ||
-        !presentation.chatActionVisible ||
-        !chatActionEnabled
-      ) {
-        return rejected('The native chat action is not available.')
-      }
-      if (!state.tabs.some((candidate) => candidate.tabId === intent.tabId)) {
-        return rejected('The active tab no longer exists.')
-      }
-      await focusSplitToolbarTargetIfNeeded(actions, state, presentation)
-      return effects.openChatPanel(intent)
-        ? accepted()
-        : rejected('The chat panel could not be opened.')
-    }
-    case 'chat-panel-command': {
-      if (
-        intent.sourceNativeRevision !== state.nativeRevision ||
-        intent.sourceNativeLayoutRevision !== state.nativeLayoutRevision ||
-        state.chatPanel.mode === 'closed' ||
-        state.chatPanel.surfaceId !== intent.surfaceId ||
-        state.chatPanel.browserViewId !== intent.browserViewId ||
-        state.chatPanel.conversationId !== intent.conversationId ||
-        ((intent.command === 'new-chat' || intent.command === 'expand') &&
-          state.chatPanel.mode !== 'docked')
-      ) {
-        return rejected('The native Chat panel command is stale.')
-      }
-      return await effects.chatPanelCommand(intent)
-        ? accepted()
-        : rejected('The Chat panel command could not be completed.')
-    }
     case 'toggle-terminal': {
       const presentation = toolbarPresentationForTarget(
         state,
@@ -725,6 +684,12 @@ export async function dispatchNativeBrowserShellIntent({
     }
     case 'open-profile-menu':
       effects.openProfileMenu(intent)
+      return accepted()
+    case 'select-space':
+      if (!state.spaces?.some(space => space.id === intent.profileId) || !effects.selectSpace) {
+        return rejected('The requested Space is no longer available.')
+      }
+      await effects.selectSpace(intent.profileId)
       return accepted()
     case 'open-downloads':
       return await effects.openDownloads(intent)

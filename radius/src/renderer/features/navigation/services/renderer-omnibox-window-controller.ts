@@ -1,4 +1,6 @@
 import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
+import { readActionsConfiguration, readOpenFilePickerWorkspaces, readRendererActionCatalog, performRendererAction, startRendererActions, subscribeRendererActionCatalog } from './renderer-actions-service'
+import { ACTIONS_SCOPE } from '@shared/actions/contracts'
 import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
@@ -42,6 +44,11 @@ import {
 import type { OmnibarDefaultAction } from '@shared/omnibar-overlay/contracts'
 import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
 import { getBrowserFocusIntent, isCurrentBrowserFocusIntent } from '../lib/browser-focus-intent'
+import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
+import { rendererChatTabRoutingService } from '@renderer/features/tabs/runtime/renderer-chat-tab-routing-service'
+import { rendererProjectTabBindingService } from '@renderer/features/tabs/runtime/project-tab-binding-service'
+import { createFilePickerSubactions } from './renderer-omnibox-subactions'
+import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 
 export interface RendererOmniboxLegacyFallbackPresentation {
   accentColor?: string
@@ -49,7 +56,7 @@ export interface RendererOmniboxLegacyFallbackPresentation {
 }
 
 export interface RendererOmniboxSurfaceBinding {
-  createTabInGroup?: (groupId: string) => Promise<number | null>
+  createTabInGroup?: NativeBrowserShellTabsSourceSnapshot['addTabToGroupRight']
   acceptsFocusRequests: boolean
   activeTabId: number | null
   blurAddressInput: () => void
@@ -99,6 +106,7 @@ type SurfaceEntry = {
   splitPicker?: SplitPicker
   pendingDestination?: (url: string) => void
   newTabSession?: boolean
+  initialActionsMode?: boolean
   activate: (lease: RendererOmniboxFocusedSessionActivationLease) => Promise<boolean>
   binding: RendererOmniboxSurfaceBinding
   focusedSession: RendererOmniboxFocusedSessionHost
@@ -185,6 +193,17 @@ export class RendererOmniboxWindowController {
 
   activateSurface(owner: object): Promise<boolean> {
     return this.entries.get(owner)?.focusedSession.activateCurrent() ?? Promise.resolve(false)
+  }
+
+  async activateActions(): Promise<boolean> {
+    const entry = [...this.entries.values()].filter(entry => entry.binding.enabled && entry.binding.acceptsFocusRequests)
+      .sort((a, b) => b.activationSequence - a.activationSequence)[0]
+    if (!entry) return false
+    entry.initialActionsMode = true
+    return this.activateForNewTab(entry.owner, target => {
+      const tabs = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
+      void tabs?.addTab(target)
+    })
   }
 
   /** A selector over the current page. Document URLs open selected; internal
@@ -285,6 +304,8 @@ export class RendererOmniboxWindowController {
     const splitPicker = entry.splitPicker?.tabId === initialBinding.activeTabId
       ? entry.splitPicker : undefined
     const destination = entry.pendingDestination
+    const initialActionsMode = entry.initialActionsMode === true
+    entry.initialActionsMode = false
     entry.pendingDestination = undefined
     if (!destination && entry.newTabSession) {
       entry.focusedSession.releaseSession('edit-current-address')
@@ -375,6 +396,7 @@ export class RendererOmniboxWindowController {
     this.session.setSearchDescription(searchDescription)
     const actionContext = {
       ...this.host.readDefaultActionContext(binding.activeTabId),
+      opensNewTab: Boolean(destination),
       ...(!destination && binding.currentUrl === 'about:blank'
         ? { replaceBlankTab: true } : {}),
     }
@@ -393,6 +415,13 @@ export class RendererOmniboxWindowController {
       url: binding.currentUrl,
       defaultActions,
     })
+    if (initialActionsMode) {
+      launchPlan.initialValue = ''
+      launchPlan.selectInitialText = false
+      launchPlan.isShowingFriendlyUrlValue = false
+      launchPlan.suggestions = defaultActions
+    }
+    const readActions = () => readRendererActionCatalog(promptId)
     this.host.recordEvent('addressBar.nativeOmnibar.start', {
       activeTabId: binding.activeTabId,
       initialValueLength: launchPlan.initialValue.length,
@@ -404,6 +433,19 @@ export class RendererOmniboxWindowController {
       webContentsId: binding.webContents?.id ?? null,
     })
     this.session.begin({
+      readActions,
+      subactions: createFilePickerSubactions(promptId, {
+        profileKey: () => rendererProfilesStore.getSnapshot().currentProfile?.id ?? '',
+        readWorkspaces: readOpenFilePickerWorkspaces,
+        listFiles: request => window.browserShell.listWorkspaceFiles(request),
+        readTabs: () => {
+          const state = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
+          if (!state) throw new Error('The browser window is no longer available.')
+          return state
+        },
+      }),
+      performAction: id => performRendererAction(id, binding.activeTabId),
+      initialActionsMode,
       activeTabId: binding.activeTabId,
       canUseStreamingSession: launchPlan.canUseStreamingSession,
       captureSearch: this.host.captureSearch,
@@ -441,12 +483,25 @@ export class RendererOmniboxWindowController {
       return true
     }
 
+    const refreshActions = (actions = readActions()) => {
+      // The native update protocol requires suggestions. Only send this in
+      // Actions mode, where native filtering owns rows; never clear a live URL
+      // query's Chromium results while a background capability changes.
+      if (entry.focusedSession.isCurrentPrompt(promptId) && this.session.scope?.keyword === ACTIONS_SCOPE.keyword) void window.browserShell.updateOmnibarOverlay({
+        promptId, suggestions: [], actions,
+      }).catch(error => console.error('[actions] refresh failed', error))
+    }
+    const unsubscribeActions = subscribeRendererActionCatalog(promptId, refreshActions)
+    const actionsTabEnabled = !splitPicker && readActionsConfiguration().tab_to_activate !== false
     return this.interaction.run({
       startedAtMs,
       promptId,
       webContentsId: binding.webContents?.id ?? null,
       canUseStreamingSession: launchPlan.canUseStreamingSession,
       showRequest: {
+        actions: readActions(),
+        actionsTabEnabled,
+        initialActionsMode,
         promptId,
         ...(binding.activeTabId !== null
           ? { targetTabId: binding.activeTabId }
@@ -459,7 +514,7 @@ export class RendererOmniboxWindowController {
           : {}),
         initialValue: launchPlan.initialValue,
         selectInitialText: launchPlan.selectInitialText,
-        placeholder: 'Search or Enter URL…',
+        placeholder: actionsTabEnabled ? 'Search or enter URL. Tab for actions' : 'Search or enter URL',
         ...(legacyFallbackPresentation
           ? {
               anchorRect: legacyFallbackPresentation.anchorRect,
@@ -477,7 +532,10 @@ export class RendererOmniboxWindowController {
         entry.focusedSession.setInputSubscription(candidatePromptId, unsubscribe),
       showOverlay: this.host.showOverlay,
       startInitialWork: () => this.session.startInitialWork(promptId),
-      onInput: (event) => this.session.handleInput(event),
+      onInput: (event) => {
+        this.session.handleInput(event)
+        if (event.scopeChanged && event.scope?.keyword === ACTIONS_SCOPE.keyword) refreshActions()
+      },
       onResponse: async (response) => {
         const submitIntent = getBrowserFocusIntent()
         if (splitPicker) splitPicker.submitting = true
@@ -489,7 +547,7 @@ export class RendererOmniboxWindowController {
           // cleanup cannot restore the source. Transfer only the submitting
           // editor's still-current intent to the native-selected destination.
           if (accepted && response.action === 'submit' && response.restorePageFocus !== false &&
-              response.selectedSuggestion?.type !== 'radius-action' &&
+              response.selectedSuggestion?.type !== 'radius-action' && response.selectedSuggestion?.type !== 'radius-command' &&
               submitIntent?.target === 'address-bar' &&
               submitIntent.targetTabId === binding.activeTabId &&
               isCurrentBrowserFocusIntent(submitIntent)) {
@@ -506,7 +564,7 @@ export class RendererOmniboxWindowController {
         entry.focusedSession.finish(candidatePromptId,
           splitPicker && !splitPicker.accepted ? false : restorePageFocus)
       },
-    })
+    }).finally(unsubscribeActions)
   }
 
   private currentBinding(
@@ -524,7 +582,8 @@ export class RendererOmniboxWindowController {
 let windowRendererOmniboxWindowController: RendererOmniboxWindowController | null = null
 
 export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindowController {
-  windowRendererOmniboxWindowController ??= new RendererOmniboxWindowController(
+  if (windowRendererOmniboxWindowController) return windowRendererOmniboxWindowController
+  windowRendererOmniboxWindowController = new RendererOmniboxWindowController(
     rendererOmniboxFocusedSessionService,
     getWindowRendererOmniboxSessionController(),
     rendererOmniboxInteractionService,
@@ -533,6 +592,7 @@ export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindo
       readDefaultActionContext: (tabId) => omnibarDefaultActionContext(
         rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
           ?? { tabs: [], tabGroups: [] }, tabId,
+        rendererChatConversationService.getBrowserTabExtras,
       ),
       performDefaultAction: async (action, context, commandHeld, createTabInGroup) => {
         const tabs = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
@@ -540,7 +600,17 @@ export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindo
         await performOmnibarDefaultAction(action, context, commandHeld, {
           ...tabs,
           addTabToGroupRight: createTabInGroup ?? tabs.addTabToGroupRight,
-        }, undefined, (tabId, url) => rendererTabContentRuntimeService.navigateFromOmnibox(tabId, url))
+        }, undefined, (tabId, url) => rendererTabContentRuntimeService.navigateFromOmnibox(tabId, url), {
+          readTabExtras: rendererChatConversationService.getBrowserTabExtras,
+          startChatInCurrentTab: rendererChatTabRoutingService.startChatInCurrentTab,
+          attachProject: (tabId, project) => rendererProjectTabBindingService.attach(tabId, {
+            rootPath: project.projectPath,
+            label: project.projectLabel ?? '',
+            kind: project.workspaceKind,
+            workspaceId: project.workspaceId,
+            sourceProjectPath: project.sourceProjectPath,
+          }),
+        })
       },
       captureSearch: () => {
         window.browserShell.productAnalytics?.capture('radius_omnibox_search')
@@ -621,5 +691,7 @@ export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindo
       ),
     },
   )
-  return windowRendererOmniboxWindowController
+  const controller = windowRendererOmniboxWindowController
+  startRendererActions(() => controller.activateActions())
+  return controller
 }

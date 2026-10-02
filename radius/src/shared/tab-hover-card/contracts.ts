@@ -13,6 +13,41 @@ export const TAB_HOVER_CARD_UPDATE_CHANNEL = 'browser-shell:tab-hover-card:updat
 export const TAB_HOVER_CARD_BUTTON_EVENT = 'browser-shell:tab-hover-card:button'
 export const TAB_HOVER_CARD_HOVER_EVENT = 'browser-shell:tab-hover-card:hover'
 
+export const MAX_TAB_HOVER_PREVIEW_DATA_URI_LENGTH = 524_288
+
+/** Only small, embedded raster snapshots may cross the native image boundary. */
+export function normalizeTabHoverPreviewDataUri(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > MAX_TAB_HOVER_PREVIEW_DATA_URI_LENGTH) return null
+  return /^data:image\/(?:png|jpeg);base64,[a-z0-9+/]+={0,2}$/i.test(value) ? value : null
+}
+
+/** Normalized top-left pane bounds, projected from the native split tree. */
+export interface TabHoverPreviewPane {
+  tabId: number
+  title: string
+  rect: { x: number; y: number; width: number; height: number }
+  previewDataUri: string | null
+}
+
+export function normalizeTabHoverPreviewPanes(value: unknown): TabHoverPreviewPane[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 32) return null
+  const panes: TabHoverPreviewPane[] = []
+  let bytes = 0
+  for (const pane of value) {
+    const rect = pane?.rect
+    if (!Number.isSafeInteger(pane?.tabId) || pane.tabId <= 0 || !rect ||
+      ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) ||
+      rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0 ||
+      rect.x + rect.width > 1.000001 || rect.y + rect.height > 1.000001) return null
+    const image = normalizeTabHoverPreviewDataUri(pane.previewDataUri)
+    bytes += image?.length ?? 0
+    panes.push({ tabId: pane.tabId, title: String(pane.title ?? '').slice(0, 1_000),
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      previewDataUri: bytes <= 4_194_304 ? image : null })
+  }
+  return panes
+}
+
 export type TabHoverCardButtonAction =
   | 'click'
   | 'hover-enter'
@@ -22,7 +57,6 @@ export type TabHoverCardButtonId =
   | 'pin'
   | 'bookmark'
   | 'split'
-  | 'comment'
 
 /**
  * Where the hover card sits relative to the tab anchor.
@@ -73,12 +107,14 @@ export interface TabHoverCardShowRequest {
   host: string
   /** Optional data: URI for the favicon. Only data: URIs render natively. */
   faviconDataUri?: string | null
+  /** Real page snapshot for the hovered tab, never a favicon or synthetic tile. */
+  previewDataUri?: string | null
+  previewPanes?: TabHoverPreviewPane[] | null
   /** Optional stacked preview rows. Split-tab rows pass one item per leaf. */
   items?: TabHoverCardPreviewItem[]
   /** Whether the pin action should render as already pinned. */
   pinned?: boolean
   /** Whether to render the "Chat with this tab" action. Defaults to true. */
-  showChatAction?: boolean
   /** Whether to render the bookmark action. Defaults to true. */
   showBookmarkAction?: boolean
   /** Whether the bookmark action should render as already bookmarked. */
@@ -99,6 +135,10 @@ export interface TabHoverCardUpdateRequest {
   url: string
   host: string
   faviconDataUri?: string | null
+  /** Omit to retain the image; null explicitly clears it. */
+  previewDataUri?: string | null
+  /** Omit to retain the composite; null explicitly clears it. */
+  previewPanes?: TabHoverPreviewPane[] | null
   items?: TabHoverCardPreviewItem[]
   pinned?: boolean
   bookmarkFilled?: boolean

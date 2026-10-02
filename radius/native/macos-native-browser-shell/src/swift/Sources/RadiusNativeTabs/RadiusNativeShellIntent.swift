@@ -67,13 +67,6 @@ public enum RadiusNativeShellIntent: Sendable {
   case reloadActiveTab(tabId: Int)
   case focusAddress(tabId: Int)
   case openExtensions(tabId: Int)
-  case openChatPanel(tabId: Int, cellId: String? = nil)
-  case chatPanelCommand(
-    command: RadiusNativeChatPanelCommand,
-    surfaceId: String,
-    browserViewId: String,
-    conversationId: String
-  )
   case toggleTerminal(tabId: Int, cellId: String?, focusIfOpen: Bool = false)
   case openProjectGitDiff(tabId: Int, cellId: String?)
   case installPwa(tabId: Int, cellId: String?)
@@ -111,6 +104,7 @@ public enum RadiusNativeShellIntent: Sendable {
   case addProject
   case clearTabs
   case openProfileMenu(anchorRect: CGRect)
+  case selectSpace(profileId: String)
   case openTabSearch(anchorRect: CGRect)
   case openDownloads(anchorRect: CGRect)
   case newWorktreeInSection(sectionId: String)
@@ -169,8 +163,6 @@ public enum RadiusNativeShellIntent: Sendable {
     case .reloadActiveTab: .reloadActiveTab
     case .focusAddress: .focusAddress
     case .openExtensions: .openExtensions
-    case .openChatPanel: .openChatPanel
-    case .chatPanelCommand: .chatPanelCommand
     case .toggleTerminal: .toggleTerminal
     case .openProjectGitDiff: .openProjectGitDiff
     case .installPwa: .installPwa
@@ -186,6 +178,7 @@ public enum RadiusNativeShellIntent: Sendable {
     case .addProject: .addProject
     case .clearTabs: .clearTabs
     case .openProfileMenu: .openProfileMenu
+    case .selectSpace: .selectSpace
     case .openTabSearch: .openTabSearch
     case .openDownloads: .openDownloads
     case .newWorktreeInSection: .newWorktreeInSection
@@ -214,7 +207,6 @@ public enum RadiusNativeShellIntent: Sendable {
       .closeSplitCell(let tabId, _),
       .hoverTab(let tabId, _),
       .openTabContextMenu(let tabId, _, _, _),
-      .openChatPanel(let tabId, _),
       .openExtensions(let tabId),
       .toggleTerminal(let tabId, _, _),
       .openProjectGitDiff(let tabId, _),
@@ -229,8 +221,6 @@ public enum RadiusNativeShellIntent: Sendable {
       .splitMenuCommand(let tabId, _, _, _),
       .tabCommand(let tabId, _, _):
       return tabId
-    case .chatPanelCommand:
-      return nil
     case .tabTearOut(_, let tabId, _, _, _, _),
       .reorderTab(let tabId, _, _, _, _, _, _, _, _):
       return tabId
@@ -241,6 +231,7 @@ public enum RadiusNativeShellIntent: Sendable {
       .addProject,
       .clearTabs,
       .openProfileMenu,
+      .selectSpace,
       .openTabSearch,
       .openDownloads,
       .newWorktreeInSection,
@@ -300,14 +291,6 @@ public enum RadiusNativeShellIntent: Sendable {
       payload["tabId"] = tabId
     case .openExtensions(let tabId):
       payload["tabId"] = tabId
-    case .openChatPanel(let tabId, let cellId):
-      payload["tabId"] = tabId
-      payload["cellId"] = cellId ?? NSNull()
-    case .chatPanelCommand(let command, let surfaceId, let browserViewId, let conversationId):
-      payload["command"] = command.rawValue
-      payload["surfaceId"] = surfaceId
-      payload["browserViewId"] = browserViewId
-      payload["conversationId"] = conversationId
     case .toggleTerminal(let tabId, let cellId, let focusIfOpen):
       payload["tabId"] = tabId
       payload["cellId"] = cellId ?? NSNull()
@@ -371,6 +354,8 @@ public enum RadiusNativeShellIntent: Sendable {
       .openTabSearch(let anchorRect),
       .openDownloads(let anchorRect):
       payload["anchorRect"] = Self.jsonObject(anchorRect)
+    case .selectSpace(let profileId):
+      payload["profileId"] = profileId
     case .newWorktreeInSection(let sectionId):
       payload["sectionId"] = sectionId
     case .resizeSidebar(let width):

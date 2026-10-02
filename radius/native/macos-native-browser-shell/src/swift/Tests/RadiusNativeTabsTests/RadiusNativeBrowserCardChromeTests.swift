@@ -8,20 +8,18 @@ import XCTest
 final class RadiusNativeBrowserCardChromeTests: XCTestCase {
   private let accent = RadiusNativeRGBA.rgb255(67, 101, 245)
   private func geometry(_ single: RadiusNativeSinglePaneLayout, width: CGFloat = 900,
-    sidebar: CGFloat = 248, collapsed: Bool = false, fullscreen: Bool = false,
-    chat: RadiusNativeChatPanelPresentation = .init()) -> RadiusNativeBrowserGeometryLayout {
+    sidebar: CGFloat = 248, collapsed: Bool = false, fullscreen: Bool = false) -> RadiusNativeBrowserGeometryLayout {
     RadiusNativeBrowserGeometryEngine.layout(windowContentBounds: CGRect(x: 0, y: 0, width: width, height: 600),
       sidebarWidth: sidebar, sidebarMinimumWidth: 180, sidebarMaximumWidth: 360,
-      sidebarCollapsed: collapsed, contentFullscreen: fullscreen, chatPanel: chat, input: single)
+      sidebarCollapsed: collapsed, contentFullscreen: fullscreen, input: single)
   }
   private func single(bookmarks: Bool = false, dark: Bool = false, privateMode: Bool = false,
-    docked: Bool = false, hidden: Bool = false, collapsed: Bool = false, width: CGFloat = 900) -> RadiusNativeBrowserCardChromePlan? {
+     hidden: Bool = false, collapsed: Bool = false, width: CGFloat = 900) -> RadiusNativeBrowserCardChromePlan? {
     let input = RadiusNativeSinglePaneLayout(enabled: true, targetWebContentsId: 11,
       bookmarksVisible: bookmarks, siteActionPrivateBrowsing: privateMode)
-    let chat = RadiusNativeChatPanelPresentation(mode: docked ? .docked : .closed)
-    return .make(geometry: geometry(input, width: width, collapsed: collapsed, chat: chat),
+    return .make(geometry: geometry(input, width: width, collapsed: collapsed),
       single: input, activeTabID: 11, panes: [], contexts: [], splitViewports: [], dark: dark,
-      accent: accent, chatDocked: docked, hidden: hidden)
+      accent: accent,  hidden: hidden)
   }
   private func splitInput(axis: RadiusNativeSplitAxis = .horizontal) -> (RadiusNativeBrowserGeometryLayout, [RadiusNativeSplitPaneGeometry],
     [RadiusNativeFocusedSplitPaneToolbarContext], [RadiusNativeBrowserSplitViewportGeometry]) {
@@ -43,7 +41,7 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     active: Int? = 12, dark: Bool = true) -> RadiusNativeBrowserCardChromePlan? {
     .make(geometry: input.0, single: .init(), activeTabID: active, panes: input.1,
       contexts: input.2, splitViewports: input.3, dark: dark, accent: accent,
-      chatDocked: false, hidden: false)
+       hidden: false)
   }
 
   func testLightAndDarkHeadersCompositeOverCorrectPaneGround() {
@@ -106,13 +104,7 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     XCTAssertFalse(plan.paintRegions.contains { $0.contains(CGPoint(x: 500, y: 100)) })
   }
 
-  func testDockedCardUsesInsetRadiusAndProtectsChatSurface() throws {
-    let plan = try XCTUnwrap(single(docked: true)), card = try XCTUnwrap(plan.cards.first)
-    XCTAssertEqual(card.radius, 10); XCTAssertEqual(card.shadowRadius, 4)
-    XCTAssertEqual(card.shadows.count, 3); XCTAssertEqual(plan.protectedContent.count, 2)
-    XCTAssertFalse(plan.paintRegions.contains { $0.contains(CGPoint(x: 880, y: 200)) })
-    XCTAssertTrue(plan.paintRegions.allSatisfy { $0.maxX <= plan.frame.maxX+6 })
-  }
+
 
   func testSidebarCollapseAndResizeRebuildOnlyCurrentGeometry() throws {
     let expanded = try XCTUnwrap(single()), collapsed = try XCTUnwrap(single(collapsed: true)), resized = try XCTUnwrap(single(width: 700))
@@ -126,10 +118,10 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     let input = RadiusNativeSinglePaneLayout(enabled: true, targetWebContentsId: 11)
     XCTAssertNil(RadiusNativeBrowserCardChromePlan.make(geometry: geometry(input, fullscreen: true),
       single: input, activeTabID: 11, panes: [], contexts: [], splitViewports: [], dark: false,
-      accent: accent, chatDocked: false, hidden: false))
+      accent: accent,  hidden: false))
     XCTAssertNil(RadiusNativeBrowserCardChromePlan.make(geometry: geometry(input), single: input,
       activeTabID: 12, panes: [], contexts: [], splitViewports: [], dark: false,
-      accent: accent, chatDocked: false, hidden: false))
+      accent: accent,  hidden: false))
   }
 
   func testSplitCardsUsePerPaneThemeBorderAndBookmarkHeights() throws {

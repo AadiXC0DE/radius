@@ -17,7 +17,6 @@ export type NativeSinglePanePresentation = {
   pwaInstallActionVisible: boolean
   pwaInstallActionEnabled: boolean
   pwaInstallAppName: string | null
-  chatActionVisible: boolean
   bookmarkActionVisible?: boolean
   bookmarkActionEnabled?: boolean
   bookmarkActionBookmarked?: boolean
@@ -78,7 +77,6 @@ function resolveNativePaneToolbarLayout(
     pwaInstallActionVisible: Boolean(presentation.pwaInstallActionVisible),
     pwaInstallActionEnabled: Boolean(presentation.pwaInstallActionEnabled),
     pwaInstallAppName: presentation.pwaInstallAppName?.trim() || null,
-    chatActionVisible: presentation.chatActionVisible,
     bookmarkActionVisible: Boolean(presentation.bookmarkActionVisible),
     bookmarkActionEnabled: Boolean(presentation.bookmarkActionEnabled),
     bookmarkActionBookmarked: Boolean(presentation.bookmarkActionBookmarked),
@@ -117,7 +115,6 @@ function layoutsEqual(
     left.pwaInstallActionVisible === right.pwaInstallActionVisible &&
     left.pwaInstallActionEnabled === right.pwaInstallActionEnabled &&
     left.pwaInstallAppName === right.pwaInstallAppName &&
-    left.chatActionVisible === right.chatActionVisible &&
     left.bookmarkActionVisible === right.bookmarkActionVisible &&
     left.bookmarkActionEnabled === right.bookmarkActionEnabled &&
     left.bookmarkActionBookmarked === right.bookmarkActionBookmarked &&
@@ -144,7 +141,6 @@ export const EMPTY_NATIVE_PANE_TOOLBAR_LAYOUT: NativeBrowserShellPaneToolbarLayo
   pwaInstallActionVisible: false,
   pwaInstallActionEnabled: false,
   pwaInstallAppName: null,
-  chatActionVisible: false,
   bookmarkActionVisible: false,
   bookmarkActionEnabled: false,
   bookmarkActionBookmarked: false,

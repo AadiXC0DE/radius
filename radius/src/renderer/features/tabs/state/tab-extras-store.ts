@@ -1,10 +1,13 @@
 import { createExternalStore } from '../../../shared/state/create-external-store.ts'
+import { normalizeChatPageContextSeed, type ChatPageContextSeed } from '@shared/chat/chat-page-context'
 import type {
   BrowserShellWorkspaceKind,
   BrowserShellWorktreeStatus,
 } from '@shared/worktrees/contracts'
 
 export type BrowserShellTabExtras = {
+  /** Initial page attachment for one chat route; dismissal lives in the page. */
+  chatPageContext?: ChatPageContextSeed
   activeConversationId?: string
   profileId?: string
   projectPath?: string
@@ -81,7 +84,9 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
   const persistenceRootPath = stringValue(value['persistenceRootPath'])
   const worktreePath = stringValue(git?.['worktreePath'])
   const branch = stringValue(git?.['branch'])
+  const chatPageContext = normalizeChatPageContextSeed(value['chatPageContext'])
   const extras: BrowserShellTabExtras = {
+    ...(chatPageContext ? { chatPageContext } : {}),
     ...(profileId ? { profileId } : {}),
     ...(projectPath ? { projectPath } : {}),
     ...(projectLabel ? { projectLabel } : {}),

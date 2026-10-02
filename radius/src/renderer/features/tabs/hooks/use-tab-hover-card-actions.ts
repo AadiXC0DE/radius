@@ -1,13 +1,11 @@
 import * as React from 'react'
 
-import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { isBookmarkableUrl } from '@renderer/features/bookmarks/lib/url'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { TabHoverCardActionEvent } from '@renderer/features/tabs/runtime/tab-hover-card-controller'
 import {
   applySplitWithTabMenuResponse,
   buildSplitWithTabMenuEntries,
-  canChatWithTab,
   dispatchTabHoverCardAction,
   isTabBookmarked,
   shouldDirectSplitOpenNewTab,
@@ -40,7 +38,6 @@ export function useTabHoverCardActions() {
     tabSlots,
     activeTabId,
   } = useTabsBar()
-  const { openDocked } = useChatHostActions()
   const tabsRef = React.useRef(tabs)
   tabsRef.current = tabs
   const tabSlotsRef = React.useRef(tabSlots)
@@ -49,7 +46,6 @@ export function useTabHoverCardActions() {
   activeTabIdRef.current = activeTabId
   const latestActionsRef = React.useRef({
     getWebContentsById,
-    openDocked,
     setActiveTab,
     setPopoverPreviewTabId,
     setTabPinned,
@@ -58,7 +54,6 @@ export function useTabHoverCardActions() {
   })
   latestActionsRef.current = {
     getWebContentsById,
-    openDocked,
     setActiveTab,
     setPopoverPreviewTabId,
     setTabPinned,
@@ -190,7 +185,6 @@ export function useTabHoverCardActions() {
         getWebContentsById: (tabId) =>
           latestActionsRef.current.getWebContentsById(tabId) as HoverCardBookmarksHost | null,
         hideOpenSplitMenu,
-        openDocked: latestActionsRef.current.openDocked,
         scheduleSplitMenu,
         setActiveTab: latestActionsRef.current.setActiveTab,
         setTabPinned: latestActionsRef.current.setTabPinned,
@@ -213,7 +207,6 @@ export function useTabHoverCardActions() {
       return {
         onActionButton: handleActionButton,
         pinned: tab.pinned === true,
-        showChatAction: canChatWithTab(tab),
         showBookmarkAction,
         resolveBookmarkFilled: showBookmarkAction
           ? () => (

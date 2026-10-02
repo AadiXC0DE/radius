@@ -360,7 +360,7 @@ test('concurrent internal chat links serialize split creation per source tab', a
   assert.deepEqual(loadedUrls, [{ tabId: 202, url: 'radius://files/?path=%2Frepo%2Fapp.ts' }])
 })
 
-test('chat link routing is wired through sidechat, internal chat pages, and the host bridge', () => {
+test('chat link routing is wired through chat surfaces, internal chat pages, and the host bridge', () => {
   const readSource = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
   const chatSurface = readSource('src/renderer/features/chat/components/chat-surface.tsx')
   const toolHost = readSource('src/renderer/features/chat/components/browser-shell-tool-host-provider.tsx')

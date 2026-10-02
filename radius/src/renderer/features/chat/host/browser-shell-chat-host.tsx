@@ -51,7 +51,6 @@ import {
   type BrowserShellChatTabExtras,
   type EnsureConversationRequest,
 } from '../context/chat-conversations-state'
-import type { ChatPanelMode } from '../context/chat-panel-context'
 import {
   isDismissedCurrentTabKeyForConversation,
 } from './browser-shell-chat-host-reducer'
@@ -60,12 +59,9 @@ import {
 } from '../lib/conversation-persistence-root'
 import {
   chatPageSurfaceBinding,
-  fallbackBrowserViewContextForTab,
   normalizeConversationLabel,
   patchConversationLabel,
-  preferredSideChatOwnerTabId,
   rendererChatConversationService,
-  sideChatSurfaceBinding,
 } from './renderer-chat-conversation-service'
 import {
   rendererChatHostStore,
@@ -100,12 +96,6 @@ function logChatTitleDebug(stage: string, detail: Record<string, unknown> = {}):
   }))
 }
 
-
-function getActiveBrowserViewId(state: BrowserShellChatHostState): string | null {
-  if (state.activeBrowserViewContext) return state.activeBrowserViewContext.id
-  return state.activeBrowserTabId === null ? null : fallbackBrowserViewContextForTab(state.activeBrowserTabId).id
-}
-
 export type {
   ChatSurfaceBinding,
   ChatSurfaceKind,
@@ -120,7 +110,6 @@ export type { BrowserShellChatHostState } from './browser-shell-chat-host-state'
  * single context value.
  */
 export type ChatHostStateSnapshot = BrowserShellChatHostState & {
-  mode: ChatPanelMode
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
@@ -137,13 +126,6 @@ export type ChatHostChromeStateSnapshot = Pick<
   | 'projectsById'
 >
 
-export interface ChatHostPanelStateSnapshot {
-  activeBrowserTabId: number | null
-  activeBrowserViewId: string | null
-  activeConversationId: string | null
-  mode: ChatPanelMode
-}
-
 /**
  * Stable action bag for the chat host. The provider memoises this once so
  * components reading `useChatHostActions()` don't re-render when state
@@ -154,19 +136,6 @@ export interface ChatHostActions {
   setActiveBrowserViewContext: (context: BrowserShellBrowserViewContext | null) => void
   setActiveBrowserTabContext: (request: EnsureConversationRequest) => void
   syncBrowserTabs: (tabs: BrowserShellHostBrowserTab[]) => void
-  openFullscreen: (
-    seedPrompt?: string,
-    browserTabId?: number | null,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-  ) => void
-  openDocked: (
-    seedPrompt?: string,
-    browserTabId?: number | null,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-  ) => void
-  dockToSide: () => void
-  expandToFullscreen: () => void
-  close: () => void
   clearPendingSeed: () => void
   clearPendingSeedForBrowserTab: (browserTabId: number) => void
   setPendingSeedForBrowserTab: (
@@ -180,20 +149,12 @@ export interface ChatHostActions {
   getConversationHistoryForScope: (scopeId: string) => BrowserShellChatConversation[]
   getConversationByIdInScope: (scopeId: string, conversationId: string) => BrowserShellChatConversation | undefined
   createConversation: (request: EnsureConversationRequest) => ActiveConversationIdentity
-  createConversationForBrowserView: (
-    request: EnsureConversationRequest,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-    mode?: Exclude<ChatPanelMode, 'closed'>,
-  ) => ActiveConversationIdentity
   createConversationInScope: (scopeId: string, browserTabId: number, label?: string) => ActiveConversationIdentity
   createConversationWithId: (request: EnsureConversationRequest & { conversationId: string }) => ActiveConversationIdentity
   ensureConversationForTab: (request: EnsureConversationRequest) => ActiveConversationIdentity
   findConversationForTab: (request: EnsureConversationRequest & { conversationId: string }) => ActiveConversationIdentity | null
   getSelectedConversationForTab: (request: EnsureConversationRequest) => ActiveConversationIdentity | null
   selectConversationForTab: (request: EnsureConversationRequest & { conversationId: string }) => ActiveConversationIdentity | null
-  openConversationForSurfaceBinding: (
-    request: EnsureConversationRequest & { conversationId?: string },
-  ) => ActiveConversationIdentity
   openConversationForSurface: (request: EnsureConversationRequest & { conversationId?: string }) => ActiveConversationIdentity
   setActiveConversation: (browserTabId: number, conversationId: string) => void
   removeBrowserTab: (browserTabId: number) => void
@@ -273,42 +234,10 @@ export interface ChatHostActions {
 }
 
 type BrowserShellChatHostContextValue = ChatHostStateSnapshot & ChatHostActions
-type BrowserShellChatHarnessMode = Extract<ChatPanelMode, 'docked' | 'fullscreen'>
-type BrowserShellChatHarnessOpenRequest = {
-  conversationId: string
-  seedPrompt: string
-  label?: string
-  browserTabId?: number | null
-  mode?: BrowserShellChatHarnessMode
-  runtime?: Partial<BrowserShellRuntimeSelection>
-}
-type BrowserShellChatHarnessOpenResult =
-  | {
-      ok: true
-      browserTabId: number
-      scopeId: string
-      conversationId: string
-      sessionId: string
-      mode: BrowserShellChatHarnessMode
-    }
-  | { ok: false; error: string }
-
-declare global {
-  interface Window {
-    __browserShellChatDebug?: {
-      close: () => void
-      getSnapshot: () => BrowserShellChatHostState
-      openDocked: ChatHostActions['openDocked']
-      openDockedForHarness: (request: BrowserShellChatHarnessOpenRequest) => BrowserShellChatHarnessOpenResult
-      openFullscreen: ChatHostActions['openFullscreen']
-    }
-  }
-}
 
 const ChatHostContext = React.createContext<BrowserShellChatHostContextValue | null>(null)
 const ChatHostStateContext = React.createContext<ChatHostStateSnapshot | null>(null)
 const ChatHostChromeStateContext = React.createContext<ChatHostChromeStateSnapshot | null>(null)
-const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot | null>(null)
 const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
 const setChatHostState = rendererChatHostStore.setState
 
@@ -404,10 +333,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const createConversationWithId = rendererChatConversationService.createConversationWithId
   const createConversation = rendererChatConversationService.createConversation
-  const openConversationForSurfaceBinding =
-    rendererChatConversationService.openConversationForSurfaceBinding
-  const createConversationForBrowserView =
-    rendererChatConversationService.createConversationForBrowserView
 
   const createConversationInScope = React.useCallback(
     (scopeId: string, browserTabId: number, label?: string): ActiveConversationIdentity => {
@@ -529,91 +454,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   const openConversationForSurface = rendererChatConversationService.openConversationForSurface
   const syncBrowserTabs = rendererChatConversationService.syncBrowserTabs
 
-  const openFullscreen = rendererChatConversationService.openFullscreen
-  const openDocked = rendererChatConversationService.openDocked
-
-  const openDockedForHarness = React.useCallback((request: BrowserShellChatHarnessOpenRequest): BrowserShellChatHarnessOpenResult => {
-    const conversationId = request.conversationId.trim()
-    if (!conversationId) return { ok: false as const, error: 'Missing conversation id.' }
-
-    const currentState = stateRef.current
-    const targetTabId = request.browserTabId ??
-      currentState.activeBrowserViewContext?.focusedBrowserTabId ??
-      currentState.activeBrowserViewContext?.visibleBrowserTabIds[0] ??
-      currentState.activeBrowserTabId
-    if (targetTabId === null || targetTabId === undefined) return { ok: false as const, error: 'No active browser tab for harness side chat.' }
-    const mode: BrowserShellChatHarnessMode = request.mode === 'fullscreen' ? 'fullscreen' : 'docked'
-    const activeViewContainsTarget = currentState.activeBrowserViewContext?.visibleBrowserTabIds.includes(targetTabId) === true ||
-      currentState.activeBrowserViewContext?.focusedBrowserTabId === targetTabId
-    const targetViewContext = activeViewContainsTarget
-      ? currentState.activeBrowserViewContext ?? fallbackBrowserViewContextForTab(targetTabId)
-      : fallbackBrowserViewContextForTab(targetTabId)
-    const ownerTabId = preferredSideChatOwnerTabId(currentState, targetTabId, targetViewContext)
-
-    const extras = browserShellTabExtrasStore.getExtras(ownerTabId) ?? currentState.tabExtrasById[ownerTabId]
-    const identity = openConversationForSurfaceBinding({
-      browserTabId: ownerTabId,
-      profileId: extras?.profileId,
-      projectPath: extras?.projectPath,
-      projectLabel: extras?.projectLabel,
-      browsingSessionId: extras?.browsingSessionId,
-      persistenceRootPath: extras?.persistenceRootPath,
-      conversationId,
-      label: request.label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
-    })
-    if (request.runtime) {
-      setRuntimeSelection(identity.conversation.id, request.runtime)
-    }
-
-    const binding = sideChatSurfaceBinding(targetViewContext, ownerTabId, identity.conversation.id)
-    const normalizedSeed = request.seedPrompt.trim()
-    setChatHostState((prev) => ({
-      ...prev,
-      activeBrowserTabId: binding.browserTabId,
-      activeBrowserViewContext: targetViewContext,
-      activeConversationIdByBrowserViewId: {
-        ...prev.activeConversationIdByBrowserViewId,
-        [targetViewContext.id]: binding.conversationId,
-      },
-      modeByBrowserViewId: { ...prev.modeByBrowserViewId, [targetViewContext.id]: mode },
-      modeByBrowserTabId: { ...prev.modeByBrowserTabId, [binding.browserTabId]: mode },
-      ...(normalizedSeed ? setPendingSeedMaps(prev, binding.browserTabId, { prompt: normalizedSeed }) : {}),
-    }))
-
-    return {
-      ok: true as const,
-      browserTabId: binding.browserTabId,
-      scopeId: identity.scopeId,
-      conversationId: binding.conversationId,
-      sessionId: binding.conversationId,
-      mode,
-    }
-  }, [openConversationForSurfaceBinding, setRuntimeSelection])
-
-  const setModeForActive = React.useCallback((mode: ChatPanelMode) => {
-    setChatHostState((prev) => {
-      const viewId = getActiveBrowserViewId(prev)
-      const activeBrowserTabId = prev.activeBrowserTabId
-      if (!viewId && activeBrowserTabId === null) return prev
-      const currentMode = viewId
-        ? prev.modeByBrowserViewId[viewId] ?? 'closed'
-        : activeBrowserTabId === null
-          ? 'closed'
-          : prev.modeByBrowserTabId[activeBrowserTabId] ?? 'closed'
-      if (mode !== 'closed' && currentMode === 'closed') return prev
-      return {
-        ...prev,
-        ...(viewId ? { modeByBrowserViewId: { ...prev.modeByBrowserViewId, [viewId]: mode } } : {}),
-        ...(activeBrowserTabId !== null
-          ? {
-              modeByBrowserTabId: { ...prev.modeByBrowserTabId, [activeBrowserTabId]: mode },
-              ...(mode === 'closed' ? clearPendingSeedMaps(prev, activeBrowserTabId) : {}),
-            }
-          : {}),
-      }
-    })
-  }, [])
-
   const clearPendingSeed = React.useCallback(() => {
     setChatHostState((prev) => {
       if (prev.activeBrowserTabId === null) return prev
@@ -713,12 +553,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         if (nextActive) activeConversationIdByBrowserTabId[browserTabId] = nextActive
         else delete activeConversationIdByBrowserTabId[browserTabId]
       }
-      const activeConversationIdByBrowserViewId = Object.fromEntries(
-        Object.entries(prev.activeConversationIdByBrowserViewId).flatMap(([viewId, activeConversationId]) => {
-          if (activeConversationId !== conversationId) return [[viewId, activeConversationId]]
-          return nextActive ? [[viewId, nextActive]] : []
-        }),
-      )
       const restDismissed = Object.fromEntries(
         Object.entries(prev.dismissedCurrentTabByConversationId).filter(([key]) => (
           !isDismissedCurrentTabKeyForConversation(key, conversationId)
@@ -730,7 +564,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         conversationsByScopeId: { ...prev.conversationsByScopeId, [scopeId]: nextOpen },
         conversationHistoryByScopeId: { ...prev.conversationHistoryByScopeId, [scopeId]: nextHistory },
         activeConversationIdByBrowserTabId,
-        activeConversationIdByBrowserViewId,
         tabExtrasById: {
           ...prev.tabExtrasById,
           [browserTabId]: {
@@ -934,9 +767,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       ...createEmptyChatConversationsState(),
       activeBrowserTabId: null,
       activeBrowserViewContext: null,
-      activeConversationIdByBrowserViewId: {},
-      modeByBrowserViewId: {},
-      modeByBrowserTabId: {},
       pendingSeedByBrowserTabId: {},
       pendingSeedMentionContextsByBrowserTabId: {},
       pendingSeedHtmlContentByBrowserTabId: {},
@@ -1084,20 +914,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   const detachProjectFromBrowserTab = rendererChatConversationService.detachProjectFromBrowserTab
 
   const activeConversation = React.useMemo<ActiveConversationIdentity | null>(() => {
-    const activeBrowserViewId = getActiveBrowserViewId(state)
     const browserViewContext = state.activeBrowserViewContext
-    const viewConversationId = activeBrowserViewId
-      ? state.activeConversationIdByBrowserViewId[activeBrowserViewId]
-      : undefined
     const focusedBrowserTabId = browserViewContext?.focusedBrowserTabId ?? null
     const rawBrowserTabId = focusedBrowserTabId ??
       browserViewContext?.visibleBrowserTabIds[0] ??
       state.activeBrowserTabId
     if (rawBrowserTabId === null || rawBrowserTabId === undefined) return null
-    const browserTabId = viewConversationId && browserViewContext
-      ? preferredSideChatOwnerTabId(state, rawBrowserTabId, browserViewContext)
-      : rawBrowserTabId
-    const conversationId = viewConversationId ?? state.activeConversationIdByBrowserTabId[browserTabId]
+    const browserTabId = rawBrowserTabId
+    const conversationId = state.activeConversationIdByBrowserTabId[browserTabId]
     if (!conversationId) return null
     const extras = tabExtrasSnapshot[browserTabId] ?? state.tabExtrasById[browserTabId]
     const preferredScopeId = getBrowserShellConversationScopeId({
@@ -1129,14 +953,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [activeConversation, resolveChatContext, runtimeEnvironmentRevision],
   )
 
-  const activeBrowserViewId = getActiveBrowserViewId(state)
-  const mode = activeBrowserViewId === null
-    ? 'closed'
-    : state.modeByBrowserViewId[activeBrowserViewId] ?? (
-        state.activeBrowserTabId === null
-          ? 'closed'
-          : state.modeByBrowserTabId[state.activeBrowserTabId] ?? 'closed'
-      )
   const pendingSeed = state.activeBrowserTabId === null ? null : state.pendingSeedByBrowserTabId[state.activeBrowserTabId] ?? null
   const pendingSeedMentionContexts = React.useMemo(
     () => state.activeBrowserTabId === null
@@ -1163,9 +979,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       tabExtrasById: tabExtrasSnapshot,
       activeBrowserTabId: state.activeBrowserTabId,
       activeBrowserViewContext: state.activeBrowserViewContext,
-      activeConversationIdByBrowserViewId: state.activeConversationIdByBrowserViewId,
-      modeByBrowserViewId: state.modeByBrowserViewId,
-      modeByBrowserTabId: state.modeByBrowserTabId,
       pendingSeedByBrowserTabId: state.pendingSeedByBrowserTabId,
       pendingSeedMentionContextsByBrowserTabId: state.pendingSeedMentionContextsByBrowserTabId,
       pendingSeedHtmlContentByBrowserTabId: state.pendingSeedHtmlContentByBrowserTabId,
@@ -1178,7 +991,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
       conversationFaviconStatusById: state.conversationFaviconStatusById,
       conversationHoverPreviewTextById: state.conversationHoverPreviewTextById,
-      mode,
       pendingSeed,
       pendingSeedMentionContexts,
       pendingSeedHtmlContent,
@@ -1189,7 +1001,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [
       activeChatContext,
       activeConversation,
-      mode,
       pendingSeed,
       pendingSeedHtmlContent,
       pendingSeedImageAttachments,
@@ -1197,7 +1008,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.activeBrowserTabId,
       state.activeBrowserViewContext,
       state.activeConversationIdByBrowserTabId,
-      state.activeConversationIdByBrowserViewId,
       state.browserTabs,
       state.conversationFaviconStatusById,
       state.conversationHoverPreviewTextById,
@@ -1205,8 +1015,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.conversationsByScopeId,
       state.dismissedCurrentTabByConversationId,
       state.displayedCurrentTabByConversationId,
-      state.modeByBrowserTabId,
-      state.modeByBrowserViewId,
       state.pendingSeedByBrowserTabId,
       state.pendingSeedHtmlContentByBrowserTabId,
       state.pendingSeedImageAttachmentsByBrowserTabId,
@@ -1232,30 +1040,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.projectsById,
     ],
   )
-  const panelStateSnapshot = React.useMemo<ChatHostPanelStateSnapshot>(
-    () => ({
-      activeBrowserTabId: state.activeBrowserTabId,
-      activeBrowserViewId,
-      activeConversationId: activeConversation?.conversation.id ?? null,
-      mode,
-    }),
-    [activeBrowserViewId, activeConversation?.conversation.id, mode, state.activeBrowserTabId],
-  )
 
   // Stable action bag — `useChatHostActions()` consumers don't re-render on
   // state changes. Most callbacks are already `useCallback([], ...)` stable;
-  // the few inline arrows close over `setModeForActive` (also stable).
   const actions = React.useMemo<ChatHostActions>(
     () => ({
       setActiveBrowserTabId,
       setActiveBrowserViewContext,
       setActiveBrowserTabContext,
       syncBrowserTabs,
-      openFullscreen,
-      openDocked,
-      dockToSide: () => setModeForActive('docked'),
-      expandToFullscreen: () => setModeForActive('fullscreen'),
-      close: () => setModeForActive('closed'),
       clearPendingSeed,
       clearPendingSeedForBrowserTab,
       setPendingSeedForBrowserTab,
@@ -1265,14 +1058,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         stateRef.current.conversationsByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId) ??
         stateRef.current.conversationHistoryByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId),
       createConversation,
-      createConversationForBrowserView,
       createConversationInScope,
       createConversationWithId,
       ensureConversationForTab,
       findConversationForTab,
       getSelectedConversationForTab,
       selectConversationForTab,
-      openConversationForSurfaceBinding,
       openConversationForSurface,
       setActiveConversation,
       removeBrowserTab,
@@ -1322,7 +1113,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       clearPendingSeedForBrowserTab,
       clearPendingSeed,
       createConversation,
-      createConversationForBrowserView,
       createConversationInScope,
       createConversationWithId,
       detachProjectFromBrowserTab,
@@ -1337,11 +1127,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       getRuntimeSelection,
       migrateActiveConversationToScope,
       migrateEphemeralConversationToProjectScope,
-      openDocked,
-      openConversationForSurfaceBinding,
       openConversationForSurface,
       openConversationFromHistory,
-      openFullscreen,
       removeBrowserTab,
       removeConversation,
       removeConversationFromHistory,
@@ -1353,7 +1140,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       setActiveConversation,
       setConversationFaviconStatus,
       setConversationHoverPreviewText,
-      setModeForActive,
       selectConversationForTab,
       beginConversationTurn,
       setRuntimeSelection,
@@ -1392,7 +1178,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       renameChatTab,
     })
   }, [
-    actions.openDocked,
     actions.removeBrowserTab,
     nativeShellChatOwner,
     renameChatTab,
@@ -1411,40 +1196,13 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [actions, stateSnapshot],
   )
 
-  React.useEffect(() => {
-    if (
-      !(window.browserShell.isAgentHarnessEnabled || (
-        (import.meta.env as { DEV?: boolean }).DEV === true &&
-        window.localStorage.getItem('browser-shell:chat-debug') === '1'
-      ))
-    ) {
-      return
-    }
-
-    window.__browserShellChatDebug = {
-      close: () => setModeForActive('closed'),
-      getSnapshot: () => stateRef.current,
-      openDocked,
-      openDockedForHarness,
-      openFullscreen,
-    }
-
-    return () => {
-      if (window.__browserShellChatDebug?.openDocked === openDocked) {
-        delete window.__browserShellChatDebug
-      }
-    }
-  }, [openDocked, openDockedForHarness, openFullscreen, setModeForActive])
-
   return (
     <ChatHostActionsContext.Provider value={actions}>
-      <ChatHostPanelStateContext.Provider value={panelStateSnapshot}>
-        <ChatHostChromeStateContext.Provider value={chromeStateSnapshot}>
-          <ChatHostStateContext.Provider value={stateSnapshot}>
-            <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
-          </ChatHostStateContext.Provider>
-        </ChatHostChromeStateContext.Provider>
-      </ChatHostPanelStateContext.Provider>
+      <ChatHostChromeStateContext.Provider value={chromeStateSnapshot}>
+        <ChatHostStateContext.Provider value={stateSnapshot}>
+          <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
+        </ChatHostStateContext.Provider>
+      </ChatHostChromeStateContext.Provider>
     </ChatHostActionsContext.Provider>
   )
 }
@@ -1474,18 +1232,6 @@ export function useChatHostChromeState(): ChatHostChromeStateSnapshot {
   const context = React.useContext(ChatHostChromeStateContext)
   if (!context) {
     throw new Error('useChatHostChromeState must be used within BrowserShellChatHostProvider')
-  }
-  return context
-}
-
-/**
- * Read only the panel routing state needed by browser chrome/layout. This
- * avoids re-rendering frame chrome for unrelated conversation/input updates.
- */
-export function useChatHostPanelState(): ChatHostPanelStateSnapshot {
-  const context = React.useContext(ChatHostPanelStateContext)
-  if (!context) {
-    throw new Error('useChatHostPanelState must be used within BrowserShellChatHostProvider')
   }
   return context
 }

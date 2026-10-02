@@ -62,7 +62,7 @@ function dedupeConversations(
 /**
  * Temporary React projection for the framework-independent project-tab binding
  * stream. It deliberately changes only tab-page bindings and conversation
- * scope; sidechat's browser-view binding remains untouched.
+ * scope; unrelated tab bindings remain untouched.
  */
 export function applyProjectTabBindingEventToChatHostState(
   state: BrowserShellChatHostState,

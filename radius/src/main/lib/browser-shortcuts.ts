@@ -3,6 +3,7 @@ import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   getShortcut,
   isShortcutEnabledOnPlatform,
+  normalizeAcceleratorForElectron,
   type BrowserShortcutId,
   type BrowserShortcutSnapshotEntry,
   type BrowserShortcutTriggerEvent,
@@ -15,7 +16,6 @@ import {
   getActiveNativeBrowserSurfaceForWindow,
   getActiveNativeBrowserSurfaceOwnerWindow,
   isNativeBrowserSurfaceKeyboardScopeActive,
-  type ActiveNativeBrowserSurface,
 } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { applyNativeSurfaceShortcutPolicy } from '@main/features/browser-surfaces/native-surface-shortcut-policy'
 import { logShortcutDebug, shouldLogShortcutDebug } from '@main/lib/shortcut-debug'
@@ -26,6 +26,7 @@ import {
 import {
   clearShortcutRegistrationStatuses,
   getEffectiveShortcutEntries,
+  getEffectiveShortcutById,
   onKeybindingsChanged,
   setShortcutRegistrationStatus,
 } from '@main/lib/keybindings/keybindings-store'
@@ -54,6 +55,7 @@ export type BrowserShortcutMainHandlers = Partial<
 >
 
 export interface BrowserShortcutDispatchOptions {
+  targetTabId?: number | null
   allowVisibleFallback?: boolean
   source?: 'keyboard' | 'menu'
   targetWindow?: BrowserWindow
@@ -84,10 +86,7 @@ let extensionCommandShortcutProvider: ExtensionCommandShortcutProvider | null = 
 let unsubscribeKeybindingsChanged: (() => void) | null = null
 const registeredAccelerators = new Map<string, BrowserShortcutId>()
 const registeredExtensionAccelerators = new Set<string>()
-const CHAT_PANEL_ESCAPE_ACCELERATOR = 'Esc'
 const SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR = 'CommandOrControl+A'
-let chatPanelEscapeShortcutActive = false
-let chatPanelEscapeShortcutRegistered = false
 let sidebarDragDebugMarkerShortcutRegistered = false
 // Electron throws a synchronous `TypeError` when an accelerator string
 // cannot be converted (e.g. a Chrome `commands` token like `Alt+Period`
@@ -127,16 +126,11 @@ function getBrowserShortcutKeyboardScopeWindow(): BrowserWindow | null {
       : null)
 }
 
-function getActiveShortcutSurface(): ActiveNativeBrowserSurface | null {
-  const owner = getBrowserShortcutKeyboardScopeWindow()
-  return owner ? getActiveNativeBrowserSurfaceForWindow(owner.id) : null
-}
-
 function dispatchShortcut(
   id: BrowserShortcutId,
   options: BrowserShortcutDispatchOptions = {},
 ): void {
-  const shortcut = getShortcut(id)
+  const shortcut = getShortcut(id) ?? getEffectiveShortcutById(id)
   const platformEnabled = shortcut ? isShortcutEnabledOnPlatform(shortcut) : false
   if (shouldLogShortcutDebug(id)) {
     logShortcutDebug('dispatchShortcut.enter', {
@@ -148,7 +142,10 @@ function dispatchShortcut(
   }
   if (!shortcut || !platformEnabled) return
   if (shortcut.target === 'main') {
-    const activeSurface = getActiveShortcutSurface()
+    // Capture the owning window before preempting a native popup. Closing it
+    // can change focus, and a main handler must not guess another window.
+    const targetWindow = options.targetWindow ?? getBrowserShortcutKeyboardScopeWindow() ?? undefined
+    const activeSurface = targetWindow ? getActiveNativeBrowserSurfaceForWindow(targetWindow.id) : null
     if (!applyNativeSurfaceShortcutPolicy(id, activeSurface, options)) {
       return
     }
@@ -158,7 +155,7 @@ function dispatchShortcut(
     }
     if (handler) {
       try {
-        handler(options)
+        handler(targetWindow ? { ...options, targetWindow } : options)
       } catch (error) {
         console.error(
           `[browser-shortcuts] main handler for "${id}" threw`,
@@ -199,6 +196,7 @@ export function dispatchBrowserShortcut(
   const payload: BrowserShortcutTriggerEvent = id === 'sidebar.toggle'
     ? { id, dispatchedAtEpochMs: Date.now() }
     : { id }
+  if (options.targetTabId !== undefined) payload.targetTabId = options.targetTabId
   target.webContents.send(BROWSER_SHORTCUT_TRIGGER_CHANNEL, payload)
 }
 
@@ -209,10 +207,12 @@ export function dispatchBrowserShortcut(
  */
 export function runBrowserShortcut(
   id: BrowserShortcutId,
-  options: { source?: BrowserShortcutDispatchOptions['source'] } = {},
+  options: Pick<BrowserShortcutDispatchOptions, 'source' | 'targetWindow' | 'targetTabId'> = {},
 ): void {
   dispatchShortcut(id, {
-    allowVisibleFallback: true,
+    allowVisibleFallback: !options.targetWindow,
+    targetWindow: options.targetWindow,
+    targetTabId: options.targetTabId,
     source: options.source ?? 'menu',
   })
 }
@@ -220,7 +220,6 @@ export function runBrowserShortcut(
 function unregisterAll(): void {
   unsubscribeKeybindingsChanged?.()
   unsubscribeKeybindingsChanged = null
-  unregisterChatPanelEscapeShortcut()
   unregisterSidebarDragDebugMarkerShortcut()
   unregisterExtensionCommandShortcuts()
   for (const accelerator of registeredAccelerators.keys()) {
@@ -271,7 +270,12 @@ function getRegistrationAccelerators(
   if (!entry.accelerator) return []
   const accelerators = [entry.accelerator]
   const shortcut = getShortcut(entry.id)
-  if (
+  if (entry.normalizedAlternateAccelerators) {
+    // Use the resolved config, including user-defined alternate bindings.
+    accelerators.push(...entry.normalizedAlternateAccelerators
+      .map(key => normalizeAcceleratorForElectron(key))
+      .filter((key): key is string => Boolean(key)))
+  } else if (
     shortcut?.alternateAccelerators?.length &&
     entry.accelerator === entry.defaultAccelerator
   ) {
@@ -294,25 +298,6 @@ function noteShortcutRegistrationStatus(
   const current = statuses.get(id)
   if (current?.registered) return
   statuses.set(id, status.registered ? { registered: true } : status)
-}
-
-function unregisterChatPanelEscapeShortcut(): void {
-  if (!chatPanelEscapeShortcutRegistered) return
-  safeUnregister(CHAT_PANEL_ESCAPE_ACCELERATOR)
-  chatPanelEscapeShortcutRegistered = false
-}
-
-function updateChatPanelEscapeShortcutRegistration(): void {
-  if (!chatPanelEscapeShortcutActive || !getFocusedBrowserShellWindow()) {
-    unregisterChatPanelEscapeShortcut()
-    return
-  }
-  if (chatPanelEscapeShortcutRegistered) return
-  if (safeIsRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) return
-  const registered = globalShortcut.register(CHAT_PANEL_ESCAPE_ACCELERATOR, () => {
-    dispatchBrowserShortcut('chat.close-side-panel')
-  })
-  chatPanelEscapeShortcutRegistered = registered
 }
 
 function unregisterExtensionCommandShortcuts(): void {
@@ -374,7 +359,6 @@ function updateRegistration(): void {
   }
 
   unregisterExtensionCommandShortcuts()
-  updateChatPanelEscapeShortcutRegistration()
   updateSidebarDragDebugMarkerShortcutRegistration()
   if (!focusedIsBrowserShell) return
   const registrationStatuses = new Map<
@@ -458,11 +442,6 @@ function updateRegistration(): void {
 
 export function refreshBrowserShortcuts(): void {
   updateRegistration()
-}
-
-export function setChatPanelEscapeShortcutActive(active: boolean): void {
-  chatPanelEscapeShortcutActive = active
-  updateChatPanelEscapeShortcutRegistration()
 }
 
 export interface RegisterBrowserShortcutsOptions {

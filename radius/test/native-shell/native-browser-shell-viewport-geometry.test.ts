@@ -48,8 +48,6 @@ function splitFixture() {
     mainRendererFrame: { x: 240, y: 0, width: 960, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 240, height: 800 },
     browserCardFrame: { x: 246, y: 6, width: 948, height: 788 },
-    chatPanelFrame: null,
-    chatResizeHandleFrame: null,
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
@@ -216,27 +214,6 @@ test('wrong-shell and non-authoritative geometry cannot retain a prior presentat
     else controller.receive({ ...before.geometry, sequence: 8, viewportVisibilityAuthoritative: false }, before.state)
     assert.deepEqual(batches.at(-1), [])
   }
-})
-
-test('pending split geometry keeps the current auxiliary surface without reviving removed browser panes', () => {
-  const before = manyPanes([2, 3, 4])
-  const next = manyPanes([2, 3], 8)
-  const batches: number[][] = []
-  const controller = new NativeBrowserShellViewportGeometryController({
-    setBrowserTabViewports: viewports => { batches.push(viewports.map(v => v.webContentsHandleId)); return true },
-  })
-  const auxiliary = { webContentsHandleId: 99, bounds: { x: 900, y: 0, width: 300, height: 800 }, visible: true }
-  controller.setAuxiliaryViewports([auxiliary])
-  controller.receive(before.geometry, before.state)
-  controller.reconcile(next.state)
-  assert.deepEqual(batches.at(-1), [2, 3, 99])
-  const count = batches.length
-  controller.setAuxiliaryViewports([{ ...auxiliary, bounds: { ...auxiliary.bounds } }])
-  controller.reconcile(next.state)
-  assert.equal(batches.length, count, 'unchanged auxiliary geometry does not cause a new native batch')
-  controller.setAuxiliaryViewports([])
-  controller.reconcile(next.state)
-  assert.deepEqual(batches.at(-1), [2, 3])
 })
 
 test('fullscreen while awaiting split geometry revokes only the other visible panes', () => {

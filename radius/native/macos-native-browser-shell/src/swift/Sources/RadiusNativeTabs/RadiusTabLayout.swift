@@ -185,14 +185,6 @@ public enum RadiusTabLayoutEngine {
         tabIds: [Int],
         group: RadiusNativeTabGroup?
       )] = [(.groupHeader, "group:\(group.id)", group.tabIds, group)]
-      if group.collapsed {
-        if let insertionIndex {
-          orderedDescriptors.insert(contentsOf: groupDescriptors, at: insertionIndex)
-        } else {
-          orderedDescriptors.append(contentsOf: groupDescriptors)
-        }
-        return
-      }
       let groupIDs = Set(group.tabIds)
       let groupSlots: [(
         kind: RadiusTabPresentationKind,
@@ -201,6 +193,13 @@ public enum RadiusTabLayoutEngine {
         group: RadiusNativeTabGroup?
       )] = sortedSlots.compactMap { candidate in
         guard candidate.tabIds.contains(where: groupIDs.contains) else { return nil }
+        // Collapse hides siblings, not the user's current page. Keep a selected
+        // split as one intact row; browser selection and split membership remain
+        // authoritative and the row keeps its identity through the transition.
+        if group.collapsed {
+          guard let activeID = state.activeTabId, groupIDs.contains(activeID),
+                tabsById[activeID] != nil, candidate.tabIds.contains(activeID) else { return nil }
+        }
         return (
           kind: .tab,
           slotID: candidate.id,
@@ -209,11 +208,11 @@ public enum RadiusTabLayoutEngine {
         )
       }
       groupDescriptors.append(contentsOf: groupSlots)
-      if groupSlots.isEmpty,
+      if !group.collapsed, groupSlots.isEmpty,
          group.kind == "project-chat" || previewEmptyGroupIds.contains(group.id) {
         groupDescriptors.append((.groupEmpty, "group-empty:\(group.id)", [], group))
       }
-      if !groupSlots.isEmpty || group.kind == "project-chat" || previewEmptyGroupIds.contains(group.id) {
+      if !groupSlots.isEmpty || (!group.collapsed && (group.kind == "project-chat" || previewEmptyGroupIds.contains(group.id))) {
         groupDescriptors.append((.groupSpacer, "group-spacer:\(group.id)", [], group))
       }
       if let insertionIndex {
@@ -251,6 +250,10 @@ public enum RadiusTabLayoutEngine {
       var orderIndex = 0
       for descriptorIndex in pinnedGroupDescriptorCount..<orderedDescriptors.count {
         let descriptor = orderedDescriptors[descriptorIndex]
+        // A collapsed header accounts for the whole native group. Its retained
+        // active row and spacer are still inside that block, not new insertion
+        // boundaries for empty folders that follow it.
+        if descriptor.group?.collapsed == true && descriptor.kind != .groupHeader { continue }
         if targetOrderIndex <= orderIndex {
           insertionIndex = descriptorIndex
           break

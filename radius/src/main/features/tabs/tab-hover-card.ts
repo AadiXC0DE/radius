@@ -7,6 +7,7 @@
 
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 
+import { getActiveNativeBrowserSurfaceForWindow } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import {
@@ -15,6 +16,8 @@ import {
   TAB_HOVER_CARD_HOVER_EVENT,
   TAB_HOVER_CARD_SHOW_CHANNEL,
   TAB_HOVER_CARD_UPDATE_CHANNEL,
+  normalizeTabHoverPreviewDataUri,
+  normalizeTabHoverPreviewPanes,
   type TabHoverCardButtonEvent,
   type TabHoverCardButtonAction,
   type TabHoverCardHideRequest,
@@ -121,6 +124,8 @@ export function registerTabHoverCardHandlers(): void {
     (event, request: TabHoverCardShowRequest): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return false
+      // Fence queued requests before choosing Swift or the legacy fallback.
+      if (getActiveNativeBrowserSurfaceForWindow(sourceWindow.id)?.kind === 'omnibar') return false
 
       const promptId = String(request?.promptId ?? '')
       if (!promptId) return false
@@ -163,8 +168,9 @@ export function registerTabHoverCardHandlers(): void {
             ? request.faviconDataUri.slice(0, 1_500_000)
             : null,
         items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
+        previewDataUri: normalizeTabHoverPreviewDataUri(request?.previewDataUri),
+        ...(request?.previewPanes !== undefined ? { previewPanes: normalizeTabHoverPreviewPanes(request.previewPanes) } : {}),
         pinned: request?.pinned === true,
-        showChatAction: request?.showChatAction !== false,
         showBookmarkAction: request?.showBookmarkAction !== false,
         bookmarkFilled: request?.bookmarkFilled === true,
         placement: request?.placement === 'right' ? 'right' : 'below',
@@ -230,6 +236,12 @@ export function registerTabHoverCardHandlers(): void {
       if (!promptId) return false
       const presenter = activePresenters.get(promptId)
       if (!presenter || presenter.senderId !== event.sender.id) return false
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed() ||
+        getActiveNativeBrowserSurfaceForWindow(sourceWindow.id)?.kind === 'omnibar') {
+        releasePresenter(promptId, presenter, true)
+        return false
+      }
       try {
         const payload: TabHoverCardUpdateRequest = {
           promptId,
@@ -241,6 +253,11 @@ export function registerTabHoverCardHandlers(): void {
               ? request.faviconDataUri.slice(0, 1_500_000)
               : null,
           items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
+          ...(request?.previewDataUri !== undefined
+            ? { previewDataUri: normalizeTabHoverPreviewDataUri(request.previewDataUri) }
+            : {}),
+          ...(request?.previewPanes !== undefined
+            ? { previewPanes: normalizeTabHoverPreviewPanes(request.previewPanes) } : {}),
           ...(typeof request?.pinned === 'boolean'
             ? { pinned: request.pinned }
             : {}),

@@ -1,11 +1,14 @@
 import { ensureFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
+import { rendererOmniboxSessionLifecycleService } from '@renderer/features/navigation/services/renderer-omnibox-session-lifecycle'
 import type {
   TabHoverCardButtonEvent,
   TabHoverCardHideRequest,
   TabHoverCardHoverEvent,
   TabHoverCardPreviewItem,
   TabHoverCardShowRequest,
+  TabHoverCardUpdateRequest,
 } from '@shared/tab-hover-card/contracts'
+import { normalizeTabHoverPreviewDataUri, normalizeTabHoverPreviewPanes } from '@shared/tab-hover-card/contracts'
 import type {
   TabHoverCardActionAnchorRect,
   TabHoverCardActionEvent,
@@ -26,12 +29,15 @@ export interface TabHoverCardPresentationHost {
   clearTimer: (timer: TimerHandle) => void
   ensureFavicon: (favicon: string | null | undefined) => Promise<string | null | undefined>
   hide: (request: TabHoverCardHideRequest) => Promise<boolean>
+  isSuppressed: () => boolean
   now: () => number
   screenOrigin: () => { x: number; y: number }
   setTimer: (callback: () => void, delayMs: number) => TimerHandle
   show: (request: TabHoverCardShowRequest) => Promise<boolean>
+  update: (request: TabHoverCardUpdateRequest) => Promise<boolean>
   subscribeButton: (listener: (event: TabHoverCardButtonEvent) => void) => () => void
   subscribeHover: (listener: (event: TabHoverCardHoverEvent) => void) => () => void
+  subscribeSuppression: (listener: () => void) => () => void
   subscribeWindowBlur: (listener: () => void) => () => void
   subscribeWindowPageHide: (listener: () => void) => () => void
 }
@@ -107,12 +113,15 @@ export function createWindowTabHoverCardPresentationHost(): TabHoverCardPresenta
     clearTimer: (timer) => clearTimeout(timer),
     ensureFavicon: ensureFaviconDataUri,
     hide: (request) => window.browserShell.hideTabHoverCard(request),
+    isSuppressed: () => rendererOmniboxSessionLifecycleService.isPageFocusBlocked(),
     now: () => performance.now(),
     screenOrigin: () => ({ x: window.screenX, y: window.screenY }),
     setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
     show: (request) => window.browserShell.showTabHoverCard(request),
+    update: (request) => window.browserShell.updateTabHoverCard(request),
     subscribeButton: (listener) => window.browserShell.onTabHoverCardButton(listener),
     subscribeHover: (listener) => window.browserShell.onTabHoverCardHover(listener),
+    subscribeSuppression: (listener) => rendererOmniboxSessionLifecycleService.subscribeOpened(listener),
     subscribeWindowBlur: (listener) => {
       window.addEventListener('blur', listener)
       return () => window.removeEventListener('blur', listener)
@@ -133,6 +142,7 @@ export class TabHoverCardPresenter implements TabHoverCardController {
   private pendingTabId: number | null = null
   private visible = false
   private cardHovered = false
+  private anchorHovered = false
   private lastVisibleAt = -Infinity
   private activeAction: {
     anchorRect: TabHoverCardActionAnchorRect
@@ -149,6 +159,7 @@ export class TabHoverCardPresenter implements TabHoverCardController {
     this.unsubscribers = [
       this.host.subscribeHover(this.handleHover),
       this.host.subscribeButton(this.handleButton),
+      this.host.subscribeSuppression(this.hide),
       this.host.subscribeWindowBlur(this.hide),
       this.host.subscribeWindowPageHide(this.hide),
     ]
@@ -174,8 +185,13 @@ export class TabHoverCardPresenter implements TabHoverCardController {
     payload: TabHoverCardPayload,
   ): void => {
     this.start()
+    if (this.host.isSuppressed()) {
+      this.hide()
+      return
+    }
     this.clearShowTimer()
     this.clearHideTimer()
+    this.anchorHovered = true
     this.pendingTabId = payload.tabId
     const generationAtSchedule = ++this.generation
     const delay = this.visible || this.host.now() - this.lastVisibleAt <= WARM_PERSIST_MS
@@ -189,11 +205,16 @@ export class TabHoverCardPresenter implements TabHoverCardController {
   }
 
   readonly scheduleHide = (): void => {
+    this.anchorHovered = false
+    this.scheduleHideAfterGrace()
+  }
+
+  private scheduleHideAfterGrace(): void {
     if (this.cardHovered) return
     this.clearHideTimer()
     this.hideTimer = this.host.setTimer(() => {
       this.hideTimer = null
-      if (!this.cardHovered) this.hide()
+      if (!this.cardHovered && !this.anchorHovered) this.hide()
     }, LEAVE_GRACE_MS)
   }
 
@@ -203,6 +224,7 @@ export class TabHoverCardPresenter implements TabHoverCardController {
     this.clearHideTimer()
     this.pendingTabId = null
     this.cardHovered = false
+    this.anchorHovered = false
     this.activeAction = null
     if (!this.visible || !this.promptId) return
     this.visible = false
@@ -216,6 +238,7 @@ export class TabHoverCardPresenter implements TabHoverCardController {
     generationAtSchedule: number,
   ): Promise<void> {
     if (
+      this.host.isSuppressed() ||
       this.generation !== generationAtSchedule ||
       this.pendingTabId !== payload.tabId ||
       rect.width === 0 ||
@@ -246,11 +269,19 @@ export class TabHoverCardPresenter implements TabHoverCardController {
           }
         : actionAnchorRect
 
+    // Snapshot work never delays the text/actions card. A late result can only
+    // update the exact hover generation that requested it.
+    const previewTask = payload.resolvePreviewImage
+      ? Promise.resolve().then(payload.resolvePreviewImage).catch(() => null)
+      : null
+    const panesTask = payload.resolvePreviewPanes
+      ? Promise.resolve().then(payload.resolvePreviewPanes).catch(() => null) : null
     const [faviconDataUri, bookmarkFilled] = await Promise.all([
       this.host.ensureFavicon(payload.favicon),
       resolveBookmarkFilled(payload),
     ])
     if (
+      this.host.isSuppressed() ||
       this.generation !== generationAtSchedule ||
       this.pendingTabId !== payload.tabId
     ) return
@@ -270,23 +301,47 @@ export class TabHoverCardPresenter implements TabHoverCardController {
       splitMenuPlacement: payload.placement === 'right' ? 'left' : 'below',
       tabId: payload.tabId,
     }
+    const initialPreview = normalizeTabHoverPreviewDataUri(payload.previewDataUri)
+    const request: TabHoverCardShowRequest = {
+      promptId,
+      anchorRect,
+      coordinateSpace,
+      title: payload.title || 'New Tab',
+      url: payload.url || '',
+      host,
+      faviconDataUri: faviconDataUri ?? null,
+      previewDataUri: initialPreview,
+      ...(payload.previewPanes !== undefined ? { previewPanes: normalizeTabHoverPreviewPanes(payload.previewPanes) } : {}),
+      items,
+      pinned: payload.pinned === true,
+      showBookmarkAction: payload.showBookmarkAction ?? true,
+      bookmarkFilled,
+      placement: payload.placement,
+      presentationTarget: payload.presentationTarget,
+    }
     try {
-      await this.host.show({
-        promptId,
-        anchorRect,
-        coordinateSpace,
-        title: payload.title || 'New Tab',
-        url: payload.url || '',
-        host,
-        faviconDataUri: faviconDataUri ?? null,
-        items,
-        pinned: payload.pinned === true,
-        showChatAction: payload.showChatAction ?? true,
-        showBookmarkAction: payload.showBookmarkAction ?? true,
-        bookmarkFilled,
-        placement: payload.placement,
-        presentationTarget: payload.presentationTarget,
-      })
+      const shown = await this.host.show(request)
+      if (this.generation !== generationAtSchedule) return
+      if (!shown) {
+        this.visible = false
+        this.activeAction = null
+        return
+      }
+      if (previewTask) void previewTask.then(async preview => {
+        const previewDataUri = normalizeTabHoverPreviewDataUri(preview)
+        if (!previewDataUri || previewDataUri === initialPreview ||
+          this.host.isSuppressed() ||
+          this.generation !== generationAtSchedule || !this.visible ||
+          this.pendingTabId !== payload.tabId || this.promptId !== promptId) return
+        await this.host.update({ ...request, previewDataUri })
+      }).catch(error => console.warn('[browser-shell] tab preview update failed', error))
+      if (panesTask) void panesTask.then(async panes => {
+        const previewPanes = normalizeTabHoverPreviewPanes(panes)
+        if (!previewPanes || this.host.isSuppressed() ||
+          this.generation !== generationAtSchedule || !this.visible ||
+          this.pendingTabId !== payload.tabId || this.promptId !== promptId) return
+        await this.host.update({ ...request, previewPanes })
+      }).catch(error => console.warn('[browser-shell] split preview update failed', error))
     } catch (error) {
       console.error('[browser-shell] tab hover card show failed', error)
       if (this.generation === generationAtSchedule) {
@@ -304,7 +359,9 @@ export class TabHoverCardPresenter implements TabHoverCardController {
       return
     }
     this.cardHovered = false
-    this.hide()
+    // Moving the persistent panel can emit an exit while its next tab is still
+    // hovered. Crossing back from the card to a row also gets the same grace.
+    if (!this.anchorHovered) this.scheduleHideAfterGrace()
   }
 
   private readonly handleButton = (event: TabHoverCardButtonEvent): void => {

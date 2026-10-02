@@ -10,7 +10,6 @@ public struct RadiusNativeToolbarGeometryLayout: Equatable, Sendable {
   public let extensionToolbarFrame: CGRect?
   public let terminalControlFrame: CGRect?
   public let diffControlFrame: CGRect?
-  public let chatControlFrame: CGRect?
   public let closeSplitControlFrame: CGRect?
 }
 
@@ -18,20 +17,17 @@ public struct RadiusNativeToolbarTrailingOccupancy: Equatable, Sendable {
   public let extensionActionCount: Int
   public let terminalActionVisible: Bool
   public let diffActionVisible: Bool
-  public let chatActionOccupied: Bool
   public let closeSplitVisible: Bool
 
   public init(
     extensionActionCount: Int = 0,
     terminalActionVisible: Bool = false,
     diffActionVisible: Bool = false,
-    chatActionOccupied: Bool = false,
     closeSplitVisible: Bool = false
   ) {
     self.extensionActionCount = max(0, extensionActionCount)
     self.terminalActionVisible = terminalActionVisible
     self.diffActionVisible = diffActionVisible
-    self.chatActionOccupied = chatActionOccupied
     self.closeSplitVisible = closeSplitVisible
   }
 }
@@ -45,10 +41,7 @@ public enum RadiusNativeToolbarGeometryEngine {
   public static let trailingControlGap: CGFloat = 6
   public static let extensionControlGap: CGFloat = 4
   public static let trailingControlSize: CGFloat = 28
-  // The renderer's 68pt minimum expands to 69pt with the current native-font
-  // label metrics. Treat the resolved control width as a geometry axiom so the
   // AppKit activation surface ends on the same physical pixel.
-  public static let chatControlWidth: CGFloat = 69
   public static let addressActionInset: CGFloat = 6
   public static let addressActionGap: CGFloat = 2
   public static let addressActionSize: CGFloat = 24
@@ -72,7 +65,6 @@ public enum RadiusNativeToolbarGeometryEngine {
         extensionToolbarFrame: nil,
         terminalControlFrame: nil,
         diffControlFrame: nil,
-        chatControlFrame: nil,
         closeSplitControlFrame: nil
       )
     }
@@ -117,18 +109,14 @@ public enum RadiusNativeToolbarGeometryEngine {
       || trailingOccupancy?.terminalActionVisible == true
     let occupiedDiffActionVisible = presentation.diffActionVisible
       || trailingOccupancy?.diffActionVisible == true
-    let occupiedChatAction = presentation.chatActionVisible
-      || trailingOccupancy?.chatActionOccupied == true
     let trailingItemCount =
       (occupiedExtensionActionCount > 0 ? 1 : 0)
       + (occupiedTerminalActionVisible ? 1 : 0)
       + (occupiedDiffActionVisible ? 1 : 0)
-      + (occupiedChatAction ? 1 : 0)
     let trailingToolbarWidth =
       occupiedExtensionToolbarWidth
       + (occupiedTerminalActionVisible ? trailingControlSize : 0)
       + (occupiedDiffActionVisible ? trailingControlSize : 0)
-      + (occupiedChatAction ? chatControlWidth : 0)
       + (CGFloat(max(0, trailingItemCount - 1)) * trailingControlGap)
     let requestedOmniboxMaxX =
       toolbarContentMaxX - trailingClusterGap - trailingToolbarWidth
@@ -207,20 +195,8 @@ public enum RadiusNativeToolbarGeometryEngine {
       )
       return frame.minX >= omniboxSurfaceFrame.minX ? frame : nil
     }()
-    let chatControlFrame: CGRect? = {
-      guard presentation.chatActionVisible else { return nil }
-      let frame = CGRect(
-        x: toolbarContentMaxX - chatControlWidth,
-        y: addressBarFrame.midY - (trailingControlSize / 2),
-        width: chatControlWidth,
-        height: trailingControlSize
-      )
-      return frame.minX >= omniboxMinX ? frame : nil
-    }()
     var trailingCursor = toolbarContentMaxX
-    if occupiedChatAction {
-      trailingCursor -= chatControlWidth + trailingControlGap
-    }
+
     let diffControlFrame: CGRect? = {
       guard presentation.diffActionVisible else { return nil }
       let frame = CGRect(
@@ -268,7 +244,6 @@ public enum RadiusNativeToolbarGeometryEngine {
       extensionToolbarFrame: extensionToolbarFrame,
       terminalControlFrame: terminalControlFrame,
       diffControlFrame: diffControlFrame,
-      chatControlFrame: chatControlFrame,
       closeSplitControlFrame: closeSplitControlFrame
     )
   }

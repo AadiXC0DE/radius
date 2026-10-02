@@ -90,6 +90,7 @@ export type NativeBrowserShellProfileMenuResponse =
   | { action: 'select-profile'; profileId: string }
   | { action: 'open-private-window'; profileId: null }
   | { action: 'edit-profiles'; profileId: null }
+  | { action: 'create-space'; profileId: null }
   | { action: 'dismiss'; profileId: null }
 
 export type NativeBrowserShellTabSearchRequest = TabSearchPopoverShowRequest & {
@@ -126,6 +127,7 @@ interface NativeBrowserShellModule {
     allowCollapsedSidebarReveal: boolean,
   ) => boolean
   requestNativeBrowserShellSidebarToggle?: (shellId: string) => boolean
+  transitionNativeBrowserShellSpace?: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestNativeBrowserShellSplitMenu?: (shellId: string) => boolean
   acknowledgeNativeBrowserShellCommand: (shellId: string, payloadJson: string) => boolean
   hideNativeBrowserShell: (shellId: string) => boolean
@@ -274,6 +276,7 @@ export interface NativeBrowserShellBridge {
   ) => boolean
   openTabSearch: (shellId: string, allowCollapsedSidebarReveal: boolean) => boolean
   requestSidebarToggle: (shellId: string) => boolean
+  transitionSpace: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestSplitMenu: (shellId: string) => boolean
   acknowledgeCommand: (shellId: string, result: NativeBrowserShellCommandResult) => boolean
   hide: (shellId: string) => boolean
@@ -553,6 +556,7 @@ function parseProfileMenuResponse(
     if (parsed.action === 'edit-profiles') {
       return { action: 'edit-profiles', profileId: null }
     }
+    if (parsed.action === 'create-space') return { action: 'create-space', profileId: null }
     if (parsed.action === 'dismiss') {
       return { action: 'dismiss', profileId: null }
     }
@@ -665,6 +669,14 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         return moduleRef?.requestNativeBrowserShellSidebarToggle?.(shellId) ?? false
       } catch (error) {
         console.error('[browser-shell] Swift sidebar-toggle shortcut failed', error)
+        return false
+      }
+    },
+    transitionSpace: (sourceId, targetId, direction) => {
+      try {
+        return moduleRef?.transitionNativeBrowserShellSpace?.(sourceId, targetId, direction) ?? false
+      } catch (error) {
+        console.error('[browser-shell] Swift Space transition failed', error)
         return false
       }
     },

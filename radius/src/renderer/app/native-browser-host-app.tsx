@@ -1,7 +1,6 @@
 import * as React from 'react'
 
 import { rendererAuthSessionStore } from '@renderer/features/auth/renderer-auth-session-store'
-import { useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
 import { useBrowserShellBenchmarkBridge } from '@renderer/features/tabs/hooks/use-browser-shell-benchmark-bridge'
 import { useBrowserTabRuntime } from '@renderer/features/tabs/hooks/use-browser-tab-runtime'
 
@@ -43,12 +42,10 @@ function NativeAuthBoundary({ children }: { children: React.ReactNode }) {
 /**
  * Service-only renderer host for the AppKit browser window.
  *
- * AppKit owns persistent shell geometry and BrowserWindow now hosts sidechat in
- * a dedicated auxiliary WebContents. This root keeps browser/chat services
+ * AppKit owns persistent shell geometry. This root keeps browser/chat services
  * alive while contributing no visible chrome or content.
  */
 function NativeBrowserContentHost() {
-  const chatPanel = useChatPanelSurfaceState()
   const { frameStyle, privateBrowsing, windowContext } = useBrowserWindowFramePresentation()
   return (
     <div
@@ -57,11 +54,6 @@ function NativeBrowserContentHost() {
       data-native-browser-content-host=""
       data-native-sidebar-mode="native"
       data-native-sidebar-reason="native-content-root"
-      data-native-chat-panel-mode={chatPanel.mode}
-      data-native-chat-surface-id={chatPanel.activeBrowserViewId
-        ? `sidechat:${chatPanel.activeBrowserViewId}`
-        : undefined}
-      data-native-chat-conversation-id={chatPanel.activeConversationId ?? undefined}
       data-private-browsing={privateBrowsing ? 'true' : 'false'}
       style={frameStyle}
     >

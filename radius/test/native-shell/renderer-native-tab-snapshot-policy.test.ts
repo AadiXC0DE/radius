@@ -111,6 +111,7 @@ function classify(
     hasFoldedSnapshot?: boolean
     pendingRevision?: number | null
     workspaceRevision?: number
+    missingVisibleHandleIds?: readonly number[]
   } = {},
 ) {
   const activeTabId = activeTabIdFromNativeSnapshot(nativeSnapshot)
@@ -143,6 +144,7 @@ function classify(
     hasFoldedSnapshot: options.hasFoldedSnapshot ?? false,
     structuralComparison,
     workspaceNativeRevision: options.workspaceRevision ?? 0,
+    missingVisibleHandleIds: options.missingVisibleHandleIds ?? [],
   })
 }
 
@@ -161,6 +163,25 @@ test('structural comparison preserves stable single-tab identities', () => {
   assert.equal(comparison.matches, true)
   assert.equal(comparison.projectedLayout, currentLayout)
   assert.equal(comparison.activeTabId, 1)
+})
+
+test('snapshot fast paths reconcile missing visible handles even when tab structure already matches', () => {
+  const current = snapshot(12, [1, 2])
+  assert.equal(classify(current, { missingVisibleHandleIds: [1] }).disposition, 'reconcile')
+  const tabs = current.states.map((state) => browserTabFromState(state, 1))
+  current.states[0].materialized = false
+  assert.equal(classify(current, { currentTabs: tabs, missingVisibleHandleIds: [1] }).disposition, 'reconcile')
+  current.states[0].materialized = true
+  current.states[0].frozen = true
+  assert.equal(classify(current, { currentTabs: tabs, missingVisibleHandleIds: [1] }).disposition, 'reconcile')
+})
+
+test('missing visible handles do not bypass rejected membership or stale snapshot fences', () => {
+  const current = snapshot(12, [1, 2])
+  assert.equal(classify(current, { missingVisibleHandleIds: [1], workspaceRevision: 12 }).disposition, 'reject-stale')
+  assert.equal(classify(current, { missingVisibleHandleIds: [1], pendingRevision: 13 }).disposition, 'reject-stale')
+  current.membershipComplete = false
+  assert.equal(classify(current, { missingVisibleHandleIds: [1], acceptedIds: [1, 2, 3] }).disposition, 'reject-membership')
 })
 
 test('structural comparison reports each mismatched ownership dimension', () => {

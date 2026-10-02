@@ -2655,7 +2655,7 @@ export const TabsBar = memo(function TabsBar() {
       await focusTargetTab()
       await state.splitTabWithNewTab(direction)
     }
-    const runHoverCardAction = (buttonId: 'comment' | 'split') => {
+    const runHoverCardAction = (buttonId: 'split') => {
       if (!tab) return
       state.tabHoverCardActions.getActionPayload(tab).onActionButton?.({
         action: 'click',
@@ -2684,9 +2684,7 @@ export const TabsBar = memo(function TabsBar() {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {
       void state.duplicateTab(tabId)
-    } else if (result.action === 'chat-with-tab') {
-      runHoverCardAction('comment')
-    } else if (result.action === 'open-as-split') {
+        } else if (result.action === 'open-as-split') {
       runHoverCardAction('split')
     } else if (result.action === 'rename-tab') {
       state.renameTab(tabId)

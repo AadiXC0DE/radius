@@ -24,7 +24,6 @@ import {
   loadInitialChatConversationsState,
   type ChatConversationsState,
 } from '../context/chat-conversations-state'
-import type { ChatPanelMode } from '../context/chat-panel-context'
 import type { ChatHostReducerDeps } from './browser-shell-chat-host-reducer'
 
 export interface BrowserShellHostBrowserTab {
@@ -44,9 +43,6 @@ export type RuntimeSelectionByConversationId = Record<
 export type BrowserShellChatHostState = ChatConversationsState & {
   activeBrowserTabId: number | null
   activeBrowserViewContext: BrowserShellBrowserViewContext | null
-  activeConversationIdByBrowserViewId: Record<string, string>
-  modeByBrowserViewId: Record<string, ChatPanelMode>
-  modeByBrowserTabId: Record<number, ChatPanelMode>
   pendingSeedByBrowserTabId: Record<number, string | null>
   pendingSeedMentionContextsByBrowserTabId: Record<number, MentionContextDescriptor[]>
   pendingSeedHtmlContentByBrowserTabId: Record<number, string | undefined>
@@ -98,9 +94,6 @@ export function createInitialBrowserShellChatHostState(): BrowserShellChatHostSt
     ...persisted,
     activeBrowserTabId: null,
     activeBrowserViewContext: null,
-    activeConversationIdByBrowserViewId: {},
-    modeByBrowserViewId: {},
-    modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
     pendingSeedMentionContextsByBrowserTabId: {},
     pendingSeedHtmlContentByBrowserTabId: {},

@@ -130,13 +130,6 @@ test('native shell command results are versioned and revision-fenced', () => {
 test('sanitized native shell snapshots expose exactly the canonical wire fields', () => {
   const state = sanitizeNativeBrowserShellState(protocolSchema.stateFixture)
   assertModelFields('state', state)
-  assertModelFields('chatPanel', state.chatPanel)
-  assert.deepEqual(state.chatPanel, {
-    mode: 'docked',
-    surfaceId: 'sidechat:browser-view-contract',
-    browserViewId: 'browser-view-contract',
-    conversationId: 'conversation-contract',
-  })
   assertModelFields('singlePaneLayout', state.singlePaneLayout)
   assert.equal(state.splitPaneToolbars.length, 2)
   assertModelFields('splitPaneToolbar', state.splitPaneToolbars[0])
@@ -155,40 +148,6 @@ test('sanitized native shell snapshots expose exactly the canonical wire fields'
   if (!root || root.kind !== 'split') return
   assertModelFields('tabSlotSplit', root)
   assertModelFields('tabSlotLeaf', root.children[0])
-})
-
-test('native Chat panel identity is canonical and malformed open state closes safely', () => {
-  const malformedSurface = structuredClone(protocolSchema.stateFixture)
-  ;(malformedSurface.chatPanel as Record<string, unknown>).surfaceId = 'sidechat:other-view'
-  assert.deepEqual(sanitizeNativeBrowserShellState(malformedSurface).chatPanel, {
-    mode: 'closed',
-    surfaceId: null,
-    browserViewId: null,
-    conversationId: null,
-  })
-
-  const missingConversation = structuredClone(protocolSchema.stateFixture)
-  ;(missingConversation.chatPanel as Record<string, unknown>).conversationId = null
-  assert.deepEqual(sanitizeNativeBrowserShellState(missingConversation).chatPanel, {
-    mode: 'closed',
-    surfaceId: null,
-    browserViewId: null,
-    conversationId: null,
-  })
-
-  const closed = structuredClone(protocolSchema.stateFixture)
-  closed.chatPanel = {
-    mode: 'closed',
-    surfaceId: 'sidechat:browser-view-contract',
-    browserViewId: 'browser-view-contract',
-    conversationId: 'conversation-contract',
-  }
-  assert.deepEqual(sanitizeNativeBrowserShellState(closed).chatPanel, {
-    mode: 'closed',
-    surfaceId: null,
-    browserViewId: null,
-    conversationId: null,
-  })
 })
 
 test('split-pane toolbar snapshots are identity-filtered and derive the focused compatibility view', () => {
@@ -258,8 +217,6 @@ test('native shell geometry is versioned and rejects incomplete enabled payloads
     mainRendererFrame: { x: 780, y: 0, width: 420, height: 800 },
     sidebarFrame: { x: 0, y: 0, width: 248, height: 800 },
     browserCardFrame: { x: 254, y: 6, width: 940, height: 788 },
-    chatPanelFrame: { x: 780, y: 0, width: 420, height: 800 },
-    chatResizeHandleFrame: { x: 773, y: 0, width: 14, height: 800 },
     toolbarFrame: { x: 254, y: 6, width: 940, height: 38 },
     addressBarFrame: { x: 260, y: 9, width: 928, height: 31 },
     omniboxActivationFrame: { x: 260, y: 9, width: 824, height: 31 },

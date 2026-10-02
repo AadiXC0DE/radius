@@ -14,7 +14,6 @@ import {
   type NativeBrowserShellSinglePaneLayout,
   type NativeBrowserShellAddressBarPresentation,
   type NativeBrowserShellBookmarkBarPresentation,
-  type NativeBrowserShellChatPanelPresentation,
   type NativeBrowserShellState,
   type NativeBrowserShellTabSection,
   type NativeBrowserShellTabSlotNode,
@@ -28,6 +27,7 @@ export interface NativeBrowserShellSnapshotInput {
   nativeLayoutRevision: number
   nativeRevision: number
   profileName: string
+  spaces?: NativeBrowserShellState['spaces']
   projectsById: Readonly<Record<string, SidebarProjectRecordLike | undefined>>
   resolveFavicon: (favicon: string | null | undefined) => string | undefined
   shellId: string
@@ -36,7 +36,6 @@ export interface NativeBrowserShellSnapshotInput {
   sidebarMinimumWidth: number
   contentFullscreenWebContentsId: number | null
   browserContentHidden: boolean
-  chatPanel: NativeBrowserShellChatPanelPresentation
   singlePaneLayout: NativeBrowserShellSinglePaneLayout
   splitPaneToolbars?: readonly NativeBrowserShellSplitPaneToolbar[]
   addressBarPresentation: NativeBrowserShellAddressBarPresentation
@@ -134,6 +133,7 @@ export function selectNativeBrowserShellState(
     nativeLayoutRevision: input.nativeLayoutRevision,
     shellId: input.shellId,
     profileName: input.profileName || 'Profile',
+    spaces: input.spaces ?? [],
     accentColor: input.accentColor,
     dark: input.dark,
     sidebarCollapsed: input.sidebarCollapsed,
@@ -143,7 +143,6 @@ export function selectNativeBrowserShellState(
     contentFullscreen: contentFullscreenWebContentsId !== null,
     contentFullscreenWebContentsId,
     browserContentHidden: input.browserContentHidden,
-    chatPanel: { ...input.chatPanel },
     singlePaneLayout: {
       ...input.singlePaneLayout,
       extensionActions: [...(input.singlePaneLayout.extensionActions ?? [])],

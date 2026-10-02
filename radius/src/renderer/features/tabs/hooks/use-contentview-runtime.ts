@@ -8,7 +8,7 @@ import { rendererOmniboxActivationService } from '@renderer/features/navigation/
 import {
   activeGuestFocusCellId,
   subscribeNativeViewportFocusReadiness,
-  terminalSplitFocusRequest,
+  splitInputFocusRequest,
 } from '../lib/terminal-activation-focus'
 import { flushSync, unstable_batchedUpdates } from 'react-dom'
 import {
@@ -83,6 +83,10 @@ import {
 } from '@renderer/features/tabs/runtime/renderer-tab-close-service'
 import { navigationHistorySnapshotForWebContents } from '@renderer/features/tabs/runtime/tab-navigation-history'
 import {
+  missingNativeVisibleTabHandleIds,
+  reconcileNativeActivationHandles,
+} from '@renderer/features/tabs/runtime/renderer-native-tab-handle-reconciliation'
+import {
   warmRestoredTabFavicons,
 } from '@renderer/features/tabs/runtime/tab-session-restore-helpers'
 import {
@@ -106,9 +110,7 @@ import {
 } from '@renderer/features/tabs/state/active-contentview-registry'
 import {
   EMPTY_TAB_SLOTS,
-  cloneTabSlotsState,
   closeTabsPreservingActiveSlotIdentity,
-  detachTabsPreservingSplitSlots,
   expandTabIdsToContainingSplitSlots,
   focusedLeaf as getFocusedLeaf,
   findLeaf,
@@ -156,8 +158,6 @@ import {
   type PersistedTabChatRestoreMetadata,
   type PersistedTabEntry,
   type PersistedTabGroupsSnapshot,
-  tabToActivateAfterTabGroupCollapse,
-  toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   orderPinnedTabGroupsBySection,
   radiusGroupIdFromNativeGroupMetadata,
   orderTabIdsWithPinnedGroups,
@@ -3240,6 +3240,7 @@ export function useContentViewRuntime(options: {
   const revalidateNativeWindowSnapshot = (
     snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
   ): boolean => {
+    if (missingNativeVisibleTabHandleIds(manager.list(), snapshot).length > 0) return false
     if (nativeTabWindowState.compareSnapshotToCurrentProjection(snapshot)?.matches !== true) {
       return false
     }
@@ -4304,6 +4305,18 @@ export function useContentViewRuntime(options: {
     }
   }, [enabled, initialUrl, manager, newtabPresentationSeed, webContentsReady])
 
+  const reconcileActivatedSlotHandles = React.useCallback((accepted: WorkspaceSnapshot): boolean => (
+    reconcileNativeActivationHandles(manager.list(), {
+      ids: accepted.orderedTabIds,
+      activeTabId: accepted.activeTabId,
+      layout: accepted.splits,
+      revision: accepted.nativeRevision,
+      layoutRevision: accepted.nativeLayoutRevision,
+    }, () => getWebContentsNamespace().getCurrentWindowSnapshot(), snapshot => {
+      reconcileNativeWindowHandles(snapshot.ids, snapshot)
+    })
+  ), [manager, reconcileNativeWindowHandles])
+
   const switchTab = React.useCallback(
     async (tabId: number, options: BrowserTabSelectionOptions = {}) => {
       const switchStartedAtMs = window.performance.now()
@@ -4368,6 +4381,7 @@ export function useContentViewRuntime(options: {
         activeTabIdRef.current === tabId &&
         (requestedFocusedCellId === null || tabSlotsRef.current.focusedCellId === requestedFocusedCellId)
       ) {
+        if (!reconcileActivatedSlotHandles(workspaceModel.getLatest())) return
         // Native activation may already have published this tab before the
         // command reaches us. Selection equality is not keyboard ownership.
         scheduleActiveContentViewFocus({
@@ -4396,7 +4410,7 @@ export function useContentViewRuntime(options: {
         success: activation?.success === true,
         tabId,
       })
-      if (!activation?.success) {
+      if (!activation?.success || !activationOutcome) {
         console.warn('[browser-shell] failed to activate native tab', {
           error: activation?.error,
           tabId,
@@ -4410,6 +4424,7 @@ export function useContentViewRuntime(options: {
         })
         return
       }
+      if (!reconcileActivatedSlotHandles(activationOutcome.snapshot)) return
       noteAcceptedNativeTabRevision(activation.acceptedRevision)
       noteAcceptedNativeLayoutRevision(activation.acceptedLayoutRevision)
       const nextLayout = benchmarkTime('switchTab.foldWorkspaceSplits.reducer', () => {
@@ -4481,7 +4496,7 @@ export function useContentViewRuntime(options: {
         tabCount: handles.length,
       })
     },
-    [manager, logTabSelectionDebug, workspaceModel, browserPresentation, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, reconcileNativeWindowHandles, activeContentViewRegistry, foldWorkspaceSplits, stageActiveTabCursor, readAcceptedNativeProjection, noteAcceptedNativeLayoutRevision, noteAcceptedNativeTabRevision, tabContentRuntimeOwner],
+    [manager, logTabSelectionDebug, workspaceModel, browserPresentation, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, reconcileNativeWindowHandles, reconcileActivatedSlotHandles, activeContentViewRegistry, foldWorkspaceSplits, stageActiveTabCursor, readAcceptedNativeProjection, noteAcceptedNativeLayoutRevision, noteAcceptedNativeTabRevision, tabContentRuntimeOwner],
   )
 
   const commitTabSlotActivation = React.useCallback((
@@ -4508,6 +4523,7 @@ export function useContentViewRuntime(options: {
       return
     }
 
+    if (!reconcileActivatedSlotHandles(activationOutcome.snapshot)) return
     const tabId = activation.activeTabId
     const targetHandle = activation.handle
       ?? manager.list().find((handle) => handle.id === tabId)
@@ -4575,7 +4591,7 @@ export function useContentViewRuntime(options: {
       tabId,
       tabCount: manager.list().length,
     })
-  }, [manager, browserPresentation, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, noteAcceptedNativeLayoutRevision, noteAcceptedNativeTabRevision, tabContentRuntimeOwner])
+  }, [manager, browserPresentation, isLatestWorkspaceTabPinned, scheduleActiveTabNavigationHistoryRefresh, scheduleActiveContentViewFocus, activeContentViewRegistry, stageActiveTabCursor, foldWorkspaceSplits, noteAcceptedNativeLayoutRevision, noteAcceptedNativeTabRevision, reconcileActivatedSlotHandles, tabContentRuntimeOwner])
 
   const switchToAdjacentTabSlot = React.useCallback((direction: -1 | 1) => {
     const switchStartedAtMs = window.performance.now()
@@ -5685,55 +5701,23 @@ export function useContentViewRuntime(options: {
   const toggleTabGroupCollapsed = React.useCallback((groupId: string) => {
     const currentTabGroups = tabGroupsRef.current
     const group = currentTabGroups.find((candidate) => candidate.id === groupId)
+    if (!group) return
+    const collapsed = !group.collapsed
     const orderedTabIds = manager.list().map((handle) => handle.id)
-    const expandedGroupTabIds = group
-      ? expandTabIdsToContainingSplitSlots(tabSlots, group.tabIds, orderedTabIds)
-      : []
-    const missingSplitTabIds = group
-      ? expandedGroupTabIds.filter((tabId) => !group.tabIds.includes(tabId))
-      : []
-    const effectiveTabGroups = missingSplitTabIds.length > 0
-      ? currentTabGroups.map((candidate) =>
-          candidate.id === groupId
-            ? { ...candidate, tabIds: expandedGroupTabIds }
-            : candidate
-        )
-      : currentTabGroups
-    const effectiveGroup = effectiveTabGroups.find((candidate) => candidate.id === groupId)
-    const nextActiveTabId = tabToActivateAfterTabGroupCollapse(
-      effectiveTabGroups,
-      orderedTabIds,
-      activeTabId,
-      groupId,
-    )
-    const collapsingTabIds = effectiveGroup && !effectiveGroup.collapsed ? effectiveGroup.tabIds : []
-    const targetActiveTabIdForNativeLayout = nextActiveTabId ?? activeTabId
-    let layoutToCommitAfterNativeGroupUpdate: TabSlotsState | null = null
-    let targetActiveTabIdAfterNativeGroupUpdate: number | null = null
-    if (collapsingTabIds.length > 0 || nextActiveTabId !== null) {
-      const targetActiveTabId = targetActiveTabIdForNativeLayout
-      const prunedLayout = collapsingTabIds.length === 0
-        ? tabSlots
-        : detachTabsPreservingSplitSlots(tabSlots, collapsingTabIds, orderedTabIds, targetActiveTabId)
-      const nextLayout = targetActiveTabId !== null
-        ? setActiveTabSlot(prunedLayout, targetActiveTabId)
-        : prunedLayout
-      unstable_batchedUpdates(() => {
-        stageActiveTabCursor(targetActiveTabId)
-        foldWorkspaceSplits(nextLayout)
-      })
-      layoutToCommitAfterNativeGroupUpdate = nextLayout
-      targetActiveTabIdAfterNativeGroupUpdate = targetActiveTabId
-    }
-    let nativeGroupId = resolveLiveNativeTabGroupId(group ?? groupId)
-    if (group && (nativeGroupId === null || nativeGroupId <= 0)) {
+    const expandedGroupTabIds = expandTabIdsToContainingSplitSlots(tabSlots, group.tabIds, orderedTabIds)
+    const missingSplitTabIds = expandedGroupTabIds.filter((tabId) => !group.tabIds.includes(tabId))
+    // Collapse is presentation, not a close or an activation. Keep every
+    // native split and the active page intact; the sidebar retains its active
+    // row and hides only siblings. Never prune layout or steal input focus.
+    let nativeGroupId = resolveLiveNativeTabGroupId(group)
+    if (nativeGroupId === null || nativeGroupId <= 0) {
       nativeGroupId = createNativeTabGroupForExistingGroup({
         ...group,
         tabIds: expandedGroupTabIds.length > 0 ? expandedGroupTabIds : group.tabIds,
       })
     }
     const operations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
-    if (group && missingSplitTabIds.length > 0 && nativeGroupId !== null && nativeGroupId > 0) {
+    if (missingSplitTabIds.length > 0 && nativeGroupId !== null && nativeGroupId > 0) {
       // Place each adopted split partner immediately after its grouped anchor
       // (the member of its split slot that is already in the group) instead of
       // appending at the end of the group block, so split members stay
@@ -5760,39 +5744,19 @@ export function useContentViewRuntime(options: {
         type: 'updateTabGroup',
         groupId: nativeGroupId,
         properties: {
-          collapsed: !(effectiveGroup?.collapsed ?? false),
+          collapsed,
         },
       })
     }
-    if (layoutToCommitAfterNativeGroupUpdate !== null) {
-      operations.push({
-        type: 'setLayout',
-        layout: layoutToCommitAfterNativeGroupUpdate,
-        anchor: targetActiveTabIdAfterNativeGroupUpdate ?? undefined,
+    if (operations.length === 0) return
+    try {
+      applyNativeTabTransactionAndSync({
+        label: 'runtime.toggle-tab-group-collapsed',
+        operations,
       })
-    }
-    if (operations.length > 0) {
-      try {
-        const result = applyNativeTabTransactionAndSync({
-          label: 'runtime.toggle-tab-group-collapsed',
-          operations,
-        })
-        if (layoutToCommitAfterNativeGroupUpdate !== null) {
-          noteAcceptedNativeLayoutRevision(
-            result.acceptedLayoutRevision,
-            result.snapshot.layoutRevision,
-          )
-          foldWorkspaceSplits(cloneTabSlotsState(result.snapshot.layout as TabSlotsState))
-        }
-      } catch (error) {
-        console.warn('[browser-shell] failed to toggle native tab group', error)
-      }
-    }
-    if (layoutToCommitAfterNativeGroupUpdate !== null) {
-      refreshTabPresentation({}, targetActiveTabIdAfterNativeGroupUpdate, {
-        reason: 'collapse-tab-group-layout-prune',
-        syncNativeHighlight: true,
-      })
+    } catch (error) {
+      console.warn('[browser-shell] failed to toggle native tab group', error)
+      return
     }
     const previousGroups = tabGroupsRef.current
     const normalized = missingSplitTabIds.length > 0
@@ -5806,10 +5770,14 @@ export function useContentViewRuntime(options: {
               : candidate
           )
         : previousGroups
-    const nextGroups = toggleTabGroupCollapsedModel(normalized, groupId)
+    // The native observer may already have folded the requested value. Assign
+    // that value after success instead of toggling the newest snapshot again.
+    const nextGroups = normalized.map((candidate) => candidate.id === groupId
+      ? { ...candidate, collapsed }
+      : candidate)
     tabGroupsRef.current = nextGroups
     foldWorkspaceGroups(nextGroups)
-  }, [manager, tabSlots, activeTabId, foldWorkspaceGroups, stageActiveTabCursor, foldWorkspaceSplits, applyNativeTabTransactionAndSync, refreshTabPresentation, noteAcceptedNativeLayoutRevision])
+  }, [manager, tabSlots, foldWorkspaceGroups, applyNativeTabTransactionAndSync])
 
   // Stage-B write-through (spec §10): the workspace model owns the pin,
   // canonical metadata/placement transaction, and committed split-slot
@@ -6638,7 +6606,7 @@ export function useContentViewRuntime(options: {
             }
           }
           if (commit.tabId !== null) refreshTabPresentation({}, commit.tabId)
-          const focusRequest = terminalSplitFocusRequest(
+          const focusRequest = splitInputFocusRequest(
             commit,
             manager.list().find((handle) => handle.id === commit.tabId) ?? null,
             workspaceModel.getLatest().activeTabId,

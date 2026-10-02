@@ -14,13 +14,14 @@ function readWorkspaceSource(relativePath: string): string {
   return readFileSync(resolve(workspaceRoot, relativePath), 'utf8')
 }
 
+const electronRoot = process.env.RADIUS_ELECTRON_SOURCE_ROOT ?? 'electron-dev/src/electron'
 const ELECTRON_CONTENT_BLOCKING_SOURCES = {
-  browserClient: 'electron-dev/src/electron/shell/browser/electron_browser_client.cc',
-  throttle: 'electron-dev/src/electron/shell/browser/net/content_blocking_url_loader_throttle.cc',
-  proxyFactory: 'electron-dev/src/electron/shell/browser/net/proxying_url_loader_factory.cc',
-  rules: 'electron-dev/src/electron/shell/browser/net/content_blocking_rules.cc',
-  baselineFilters: 'electron-dev/src/electron/shell/browser/net/content_blocking_baseline_filters.inc',
-  sessionApi: 'electron-dev/src/electron/shell/browser/api/electron_api_session.cc',
+  browserClient: `${electronRoot}/shell/browser/electron_browser_client.cc`,
+  throttle: `${electronRoot}/shell/browser/net/content_blocking_url_loader_throttle.cc`,
+  proxyFactory: `${electronRoot}/shell/browser/net/proxying_url_loader_factory.cc`,
+  rules: `${electronRoot}/shell/browser/net/content_blocking_rules.cc`,
+  baselineFilters: `${electronRoot}/shell/browser/net/content_blocking_baseline_filters.inc`,
+  sessionApi: `${electronRoot}/shell/browser/api/electron_api_session.cc`,
 } as const
 
 function skipWhenWorkspaceSourcesMissing(paths: readonly string[]): string | false {
@@ -50,7 +51,7 @@ test('Electron fork owns the content-blocking request hot path', {
   assert.match(rulesSource, /electron\.content_blocking\.enabled/)
   assert.match(rulesSource, /electron\.content_blocking\.block_ads/)
   assert.match(rulesSource, /ParseBundledFilterList/)
-  assert.match(rulesSource, /radius-baseline/)
+  assert.match(rulesSource, /sol-baseline/)
   assert.match(baselineFiltersSource, /\|\|doubleclick\.net\^/)
   assert.match(baselineFiltersSource, /\/pagead\//)
   assert.match(rulesSource, /GetDiagnostics/)
@@ -60,6 +61,18 @@ test('Electron fork owns the content-blocking request hot path', {
   assert.match(sessionApiSource, /getContentBlockingPrefs/)
   assert.match(sessionApiSource, /setContentBlockingEnabledForURL/)
   assert.match(sessionApiSource, /getContentBlockingDiagnostics/)
+  assert.match(sessionApiSource, /InvalidateContentBlockingRendererCaches/)
+  assert.match(sessionApiSource, /process->GetBrowserContext\(\) == browser_context/)
+  assert.match(rulesSource, /enabledIsDefault/)
+})
+
+test('skipped onboarding initializes every session before startup windows', () => {
+  const mainSource = readSource('src/main/index.ts')
+  const registration = mainSource.indexOf("app.on('session-created'")
+  const readiness = mainSource.indexOf('app.whenReady().then')
+  assert.ok(registration >= 0 && registration < readiness)
+  assert.match(mainSource.slice(registration, readiness), /initializeContentBlockingForSkippedOnboarding/)
+  assert.match(mainSource.slice(readiness, readiness + 400), /initializeContentBlockingForSkippedOnboarding\(\s*session\.defaultSession/)
 })
 
 test('Radius routes content-blocking UI to Electron fork APIs without request interception', () => {

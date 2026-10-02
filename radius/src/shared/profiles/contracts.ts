@@ -38,6 +38,7 @@ export type BrowserShellProfilesApi = {
   runBrowserImport: (input: BrowserImportRunInput) => Promise<BrowserImportRunResult>
   importChromeProfile: (input: ImportChromeProfileInput) => Promise<BrowserShellProfileRecord>
   openProfileWindow: (profileId: string) => Promise<OpenProfileWindowResult>
+  /** Switch this browser surface's Space, retaining the previous Profile's runtime. */
   switchProfile: (profileId: string) => Promise<OpenProfileWindowResult>
   pickChromeProfileDirectory: () => Promise<string | null>
   pickBrowserProfileDirectory: () => Promise<string | null>

@@ -9,6 +9,7 @@
 #include "preview_image_layout.h"
 #include "preview_motion.h"
 #include "preview_chrome.h"
+#include "split_drop_glass.h"
 
 NSString* const kBoundsKey = @"bounds";
 NSString* const kDebugTuningKey = @"debugTuning";
@@ -1036,20 +1037,6 @@ NSColor* SplitDropZoneDashColor(BOOL darkMode, CGFloat alpha) {
       : [NSColor colorWithWhite:0.54 alpha:alpha];
 }
 
-NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor) {
-  NSColor* accent = accentColor ?: ResolvedSystemAccentColor();
-  if (active) {
-    NSColor* base = darkMode
-        ? [NSColor colorWithSRGBRed:0.10 green:0.09 blue:0.14 alpha:1.0]
-        : NSColor.whiteColor;
-    return [accent blendedColorWithFraction:(darkMode ? 0.76 : 0.86)
-                                    ofColor:base];
-  }
-  return darkMode
-      ? [NSColor colorWithSRGBRed:0.12 green:0.11 blue:0.16 alpha:0.96]
-      : [NSColor colorWithWhite:1.0 alpha:0.96];
-}
-
 @interface BSSplitDropZoneView : NSView
 - (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label;
 - (instancetype)initWithFrame:(NSRect)frameRect
@@ -1065,14 +1052,11 @@ NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor
 @end
 
 @implementation BSSplitDropZoneView {
+  BSSplitDropGlassSurface* _glassSurface;
   CALayer* _cardLayer;
   CAShapeLayer* _dashLayer;
   NSImageView* _iconView;
-  NSImageView* _iconShimmerView;
-  CAGradientLayer* _iconShimmerMaskLayer;
   NSTextField* _labelView;
-  NSTextField* _labelShimmerView;
-  CAGradientLayer* _labelShimmerMaskLayer;
   NSColor* _accentColor;
   NSSize _baseVisualSize;
   BOOL _active;
@@ -1083,6 +1067,8 @@ NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor
 - (BOOL)isFlipped {
   return YES;
 }
+
+- (NSView*)hitTest:(NSPoint)point { return nil; }
 
 - (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label {
   const NSRect cardFrame = NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding);
@@ -1169,22 +1155,22 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
       : NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding).size;
   _darkMode = NO;
 
-  _cardLayer = [CALayer layer];
-  _cardLayer.backgroundColor = SplitDropZoneCardColor(_darkMode, NO, nil).CGColor;
+  _glassSurface = [[BSSplitDropGlassSurface alloc] initWithFrame:NSZeroRect];
+  [self addSubview:_glassSurface];
+  _cardLayer = _glassSurface.layer;
   _cardLayer.cornerRadius = 17.0;
   _cardLayer.shadowColor = NSColor.blackColor.CGColor;
-  _cardLayer.shadowOpacity = 0.22;
+  _cardLayer.shadowOpacity = 0.14;
   _cardLayer.shadowOffset = CGSizeMake(0, 10);
   _cardLayer.shadowRadius = 16.0;
   _cardLayer.masksToBounds = NO;
-  [self.layer addSublayer:_cardLayer];
 
   _dashLayer = [CAShapeLayer layer];
   _dashLayer.fillColor = NSColor.clearColor.CGColor;
   _dashLayer.strokeColor = SplitDropZoneDashColor(_darkMode, 0.34).CGColor;
   _dashLayer.lineWidth = 2.5;
   _dashLayer.lineDashPattern = @[ @7, @7 ];
-  [_cardLayer addSublayer:_dashLayer];
+  [_glassSurface.paintLayer addSublayer:_dashLayer];
 
   _iconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
   _iconView.image = SplitDropZoneIconImage(fillLeft);
@@ -1194,27 +1180,6 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
   [self addSubview:_iconView];
 
-  _iconShimmerView = [[NSImageView alloc] initWithFrame:NSZeroRect];
-  _iconShimmerView.image = _iconView.image;
-  _iconShimmerView.symbolConfiguration = _iconView.symbolConfiguration;
-  _iconShimmerView.contentTintColor = [NSColor colorWithWhite:1.0 alpha:0.95];
-  _iconShimmerView.imageScaling = NSImageScaleProportionallyUpOrDown;
-  _iconShimmerView.wantsLayer = YES;
-
-  _iconShimmerMaskLayer = [CAGradientLayer layer];
-  _iconShimmerMaskLayer.startPoint = CGPointMake(0.0, 0.5);
-  _iconShimmerMaskLayer.endPoint = CGPointMake(1.0, 0.5);
-  _iconShimmerMaskLayer.colors = @[
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.86].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:1.0].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.72].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-  ];
-  _iconShimmerMaskLayer.locations = @[ @0.0, @0.24, @0.46, @0.70, @1.0 ];
-  _iconShimmerView.layer.mask = _iconShimmerMaskLayer;
-  [self addSubview:_iconShimmerView];
-
   _labelView = [NSTextField labelWithString:label ?: @""];
   _labelView.alignment = NSTextAlignmentCenter;
   _labelView.font = [NSFont systemFontOfSize:18.0 weight:NSFontWeightMedium];
@@ -1223,31 +1188,10 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   [_labelView setLineBreakMode:NSLineBreakByTruncatingTail];
   [self addSubview:_labelView];
 
-  _labelShimmerView = [NSTextField labelWithString:label ?: @""];
-  _labelShimmerView.alignment = NSTextAlignmentCenter;
-  _labelShimmerView.font = _labelView.font;
-  _labelShimmerView.textColor = [NSColor colorWithWhite:1.0 alpha:0.9];
-  _labelShimmerView.backgroundColor = NSColor.clearColor;
-  [_labelShimmerView setLineBreakMode:NSLineBreakByTruncatingTail];
-  _labelShimmerView.wantsLayer = YES;
-
-  _labelShimmerMaskLayer = [CAGradientLayer layer];
-  _labelShimmerMaskLayer.startPoint = CGPointMake(0.0, 0.5);
-  _labelShimmerMaskLayer.endPoint = CGPointMake(1.0, 0.5);
-  _labelShimmerMaskLayer.colors = @[
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.54].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.72].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.72].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.48].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-  ];
-  _labelShimmerMaskLayer.locations = @[ @0.0, @0.20, @0.38, @0.58, @0.78, @1.0 ];
-  _labelShimmerView.layer.mask = _labelShimmerMaskLayer;
-  [self addSubview:_labelShimmerView];
   _accentColor = ResolvedSystemAccentColor();
   _active = NO;
   _magnetProgress = 0.0;
+  [_glassSurface configureDark:_darkMode active:NO accent:_accentColor animated:NO];
 
   return self;
 }
@@ -1256,7 +1200,9 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   if (![accentColor isKindOfClass:[NSColor class]]) {
     return;
   }
+  if ([_accentColor isEqual:accentColor]) return;
   _accentColor = accentColor;
+  [_glassSurface configureDark:_darkMode active:_active accent:_accentColor animated:NO];
 }
 
 - (void)setDarkMode:(BOOL)darkMode {
@@ -1268,8 +1214,8 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   NSColor* resolvedColor = _active ? accentColor : SplitDropZoneNeutralColor(_darkMode);
   _iconView.contentTintColor = resolvedColor;
   _labelView.textColor = resolvedColor;
-  _cardLayer.backgroundColor = SplitDropZoneCardColor(_darkMode, _active, accentColor).CGColor;
-  _cardLayer.shadowOpacity = (_darkMode ? 0.30 : 0.22) + (0.04 * _magnetProgress);
+  [_glassSurface configureDark:_darkMode active:_active accent:accentColor animated:NO];
+  _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * _magnetProgress);
   _dashLayer.strokeColor = (_active
       ? accentColor
       : SplitDropZoneDashColor(_darkMode, 0.34 + (0.22 * _magnetProgress))).CGColor;
@@ -1310,19 +1256,23 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   NSColor* dashColor = active
       ? accentColor
       : SplitDropZoneDashColor(_darkMode, borderAlpha);
-  NSColor* backgroundColor = SplitDropZoneCardColor(_darkMode, active, accentColor);
   const CGFloat contentScale = MAX(0.62, MIN(1.0, _cardLayer.bounds.size.width / MAX(1.0, _baseVisualSize.width)));
+  if (activeChanged) [_glassSurface configureDark:_darkMode active:active accent:accentColor animated:YES];
 
   [CATransaction begin];
-  if (activeChanged) {
-    [CATransaction setAnimationDuration:0.16];
+  if (activeChanged && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [CATransaction setAnimationDuration:kRadiusInteractionDuration];
     [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0]];
   } else {
     [CATransaction setDisableActions:YES];
   }
-  _cardLayer.backgroundColor = backgroundColor.CGColor;
-  _cardLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
-  _cardLayer.shadowOpacity = (_darkMode ? 0.30 : 0.22) + (0.04 * clampedProgress);
+  // NSView backing layers use a different anchor than the former standalone
+  // card layer. Keep magnet growth centered on the same logical drop target.
+  CATransform3D transform = CATransform3DMakeScale(scale, scale, 1.0);
+  transform.m41 = (1 - scale) * (0.5 - _cardLayer.anchorPoint.x) * _cardLayer.bounds.size.width;
+  transform.m42 = (1 - scale) * (0.5 - _cardLayer.anchorPoint.y) * _cardLayer.bounds.size.height;
+  _cardLayer.transform = transform;
+  _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * clampedProgress);
   _cardLayer.shadowOffset = CGSizeMake(0, (10 + (2 * clampedProgress)) * contentScale);
   _cardLayer.shadowRadius = (16.0 + (4.0 * clampedProgress)) * contentScale;
   _dashLayer.strokeColor = dashColor.CGColor;
@@ -1341,10 +1291,11 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
 
 - (void)playSnapWobble {
   [self.layer removeAnimationForKey:@"agent.splitDropZoneSnapWobble"];
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
   CAKeyframeAnimation* wobble = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
   wobble.values = @[ @0.0, @-2.0, @1.1, @-0.45, @0.0 ];
   wobble.keyTimes = @[ @0.0, @0.30, @0.58, @0.82, @1.0 ];
-  wobble.duration = 0.34;
+  wobble.duration = kRadiusInteractionDuration;
   wobble.timingFunctions = @[
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
@@ -1358,10 +1309,11 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
 
 - (void)playSnapReleaseJiggle {
   [self.layer removeAnimationForKey:@"agent.splitDropZoneSnapReleaseJiggle"];
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
   CAKeyframeAnimation* jiggle = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
   jiggle.values = @[ @0.0, @-0.003, @0.0015, @0.0 ];
   jiggle.keyTimes = @[ @0.0, @0.36, @0.72, @1.0 ];
-  jiggle.duration = 0.16;
+  jiggle.duration = kRadiusInteractionDuration;
   jiggle.timingFunctions = @[
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
@@ -1379,8 +1331,10 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   const CGFloat contentScale = MAX(0.62, MIN(1.0, cardFrame.size.width / MAX(1.0, _baseVisualSize.width)));
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  _cardLayer.frame = cardFrame;
+  _glassSurface.frame = cardFrame;
   _cardLayer.cornerRadius = 17.0 * contentScale;
+  [_glassSurface setCornerRadius:_cardLayer.cornerRadius];
+  [_glassSurface layoutSubtreeIfNeeded];
   _cardLayer.shadowOffset = CGSizeMake(0, 10 * contentScale);
   _cardLayer.shadowRadius = 16.0 * contentScale;
   CGPathRef shadowPath = radius::tearout::CreatePreviewRoundedRect(_cardLayer.bounds, _cardLayer.cornerRadius);
@@ -1411,35 +1365,11 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
       floor(iconY),
       iconSize,
       iconSize);
-  _iconShimmerView.frame = _iconView.frame;
-  const CGFloat iconShimmerWidth = MAX(1.0, _iconShimmerView.bounds.size.width * 1.9);
-  _iconShimmerMaskLayer.frame = NSMakeRect(-iconShimmerWidth, 0, iconShimmerWidth, _iconShimmerView.bounds.size.height);
-  [_iconShimmerMaskLayer removeAnimationForKey:@"agent.splitDropZoneIconShimmer"];
-  CABasicAnimation* iconShimmer = [CABasicAnimation animationWithKeyPath:@"position.x"];
-  iconShimmer.fromValue = @(-iconShimmerWidth * 0.5);
-  iconShimmer.toValue = @(_iconShimmerView.bounds.size.width + (iconShimmerWidth * 0.5));
-  iconShimmer.duration = 2.15;
-  iconShimmer.repeatCount = HUGE_VALF;
-  iconShimmer.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-  [_iconShimmerMaskLayer addAnimation:iconShimmer forKey:@"agent.splitDropZoneIconShimmer"];
   _labelView.frame = NSMakeRect(
       cardFrame.origin.x + 18.0,
       floor(iconY + iconSize + gap),
       MAX(1.0, cardFrame.size.width - 36.0),
       labelHeight);
-  _labelShimmerView.frame = _labelView.frame;
-  _labelShimmerView.font = _labelView.font;
-  _labelShimmerView.stringValue = _labelView.stringValue;
-  const CGFloat shimmerWidth = MAX(1.0, _labelShimmerView.bounds.size.width * 0.42);
-  _labelShimmerMaskLayer.frame = NSMakeRect(-shimmerWidth, 0, shimmerWidth, _labelShimmerView.bounds.size.height);
-  [_labelShimmerMaskLayer removeAnimationForKey:@"agent.splitDropZoneLabelShimmer"];
-  CABasicAnimation* shimmer = [CABasicAnimation animationWithKeyPath:@"position.x"];
-  shimmer.fromValue = @(-shimmerWidth * 0.5);
-  shimmer.toValue = @(_labelShimmerView.bounds.size.width + (shimmerWidth * 0.5));
-  shimmer.duration = 2.15;
-  shimmer.repeatCount = HUGE_VALF;
-  shimmer.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-  [_labelShimmerMaskLayer addAnimation:shimmer forKey:@"agent.splitDropZoneLabelShimmer"];
 }
 
 @end

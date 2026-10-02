@@ -29,6 +29,7 @@ import type {
   RendererSplitRevisionOptions,
   RendererSplitTabWithNewTabOptions,
   RendererSplitTabWithTabOptions,
+  RendererSplitTabWithUrlOptions,
 } from '@renderer/features/tabs/runtime/renderer-tab-split-service'
 import { toUserFacingInternalPageUrl } from '@shared/internal-pages/urls'
 import type {
@@ -153,7 +154,7 @@ export interface NativeBrowserShellTabsSourceSnapshot {
   splitTabWithUrl: (
     url: string,
     direction?: 'left' | 'right' | 'up' | 'down',
-    options?: { anchorTabId?: number | null },
+    options?: RendererSplitTabWithUrlOptions,
   ) => Promise<number | null>
   separateTabFromSplit: (tabId: number, options?: RendererSplitRevisionOptions) => Promise<void>
   moveSplitTab: (

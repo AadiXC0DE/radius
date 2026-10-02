@@ -142,6 +142,32 @@ test('renderer contentview service rejects stale owner cleanup after handoff', (
   assert.equal(service.getActive(), null)
 })
 
+test('renderer contentview getter is a receiver-independent live callback', () => {
+  const service = new RendererContentViewRegistryService()
+  const firstOwner = {}
+  const first = { id: 'first' } as unknown as ContentViewElement
+  const firstRegistry = service.forOwner(firstOwner)
+  firstRegistry.bind('first-cell', first)
+  firstRegistry.setActiveCellId('first-cell')
+  const { getActive } = service
+  // The tab runtime hands this function directly to the switcher's binding.
+  const consumer = { getContentViewElement: getActive }
+  assert.equal(getActive(), first)
+  assert.equal(consumer.getContentViewElement(), first)
+
+  const secondOwner = {}
+  const second = { id: 'second' } as unknown as ContentViewElement
+  const secondRegistry = service.forOwner(secondOwner)
+  assert.equal(getActive(), null)
+  secondRegistry.bind('second-cell', second)
+  secondRegistry.setActiveCellId('second-cell')
+  assert.equal(consumer.getContentViewElement(), second)
+  assert.equal(service.release(firstOwner), false)
+  assert.equal(getActive(), second)
+  service.release(secondOwner)
+  assert.equal(consumer.getContentViewElement(), null)
+})
+
 test('renderer contentview service emits one release before a replacement owner publishes', () => {
   const service = new RendererContentViewRegistryService()
   const firstOwner = {}

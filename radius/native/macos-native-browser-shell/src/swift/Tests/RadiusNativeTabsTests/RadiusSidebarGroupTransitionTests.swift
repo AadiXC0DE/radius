@@ -12,10 +12,11 @@ final class RadiusSidebarGroupTransitionTests: XCTestCase {
   }
 
   private func state(group: String? = nil, project: Bool = false, collapsed: Bool = false,
-                     section: Bool = false, title: String = "New Chat", split: Bool = false) -> RadiusNativeBrowserShellState {
-    .init(shellId: "group-motion", activeTabId: 1, sidebarWidth: 290,
-      tabs: [.init(tabId: 1, title: title, active: true), .init(tabId: 2, title: "Documentation"),
-        .init(tabId: 3, title: "Other tab")],
+                     section: Bool = false, title: String = "New Chat", split: Bool = false,
+                     active: Int = 1) -> RadiusNativeBrowserShellState {
+    .init(shellId: "group-motion", activeTabId: active, sidebarWidth: 290,
+      tabs: [.init(tabId: 1, title: title, active: active == 1), .init(tabId: 2, title: "Documentation", active: active == 2),
+        .init(tabId: 3, title: "Other tab", active: active == 3)],
       tabGroups: group.map { [.init(id: $0, name: "Project", tabIds: split ? [1, 2] : [1],
         collapsed: collapsed, pinned: project, kind: project ? "project-chat" : nil,
         projectId: project ? "owned-project" : nil)] } ?? [],
@@ -76,7 +77,7 @@ final class RadiusSidebarGroupTransitionTests: XCTestCase {
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: initial,
       intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
-      chatPanelPreferenceStore: .init(defaults: defaults), motionCoordinator: .init(rowClock: clock))
+       motionCoordinator: .init(rowClock: clock))
     controller.debugSetReducedMotion(false)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
@@ -257,7 +258,7 @@ final class RadiusSidebarGroupTransitionTests: XCTestCase {
     let clock = RadiusRowAnimationClock()
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state(),
       intentDelivery: .legacyJSON { _ in XCTFail("Presentation cannot mutate browser state") },
-      sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults),
+      sidebarPreferenceStore: .init(defaults: defaults),
       motionCoordinator: .init(rowClock: clock))
     controller.debugSetReducedMotion(false)
     XCTAssertTrue(controller.attach())
@@ -336,7 +337,7 @@ final class RadiusSidebarGroupTransitionTests: XCTestCase {
       XCTAssertTrue(try row(canvas, id: "slot:tab:1") === tab)
       XCTAssertEqual(tab.frame, origin)
       XCTAssertNil(surface(canvas, groupID: "second"))
-      controller.update(state: state(group: "first", collapsed: true))
+      controller.update(state: state(group: "first", collapsed: true, active: 3))
       advance(0.07)
       XCTAssertGreaterThan(tab.alphaValue, 0)
       XCTAssertLessThan(tab.alphaValue, 1)

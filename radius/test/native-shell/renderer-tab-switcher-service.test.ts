@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { RendererContentViewRegistryService } from '../../src/renderer/features/tabs/state/active-contentview-registry.ts'
 
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
 import type { TabSlotLeaf, TabSlotView } from '../../src/renderer/features/tabs/lib/tab-slots.ts'
@@ -258,6 +259,40 @@ function binding(
     transport,
   }
 }
+
+test('Ctrl-Tab captures through the real registry callback and commits native activation', async () => {
+  const { dependencies } = createDependencies()
+  const captured: Array<Parameters<Dependencies['captureActiveThumbnail']>[0]> = []
+  dependencies.captureActiveThumbnail = async (element) => {
+    captured.push(element)
+    return null
+  }
+  const owner = {}
+  const registryService = new RendererContentViewRegistryService()
+  const registry = registryService.forOwner(owner)
+  const element = { id: 'active-contentview' } as unknown as ContentViewElement
+  registry.bind('cell-1', element)
+  registry.setActiveCellId('cell-1')
+  const activations: ActivationCall[] = []
+  const source = new FakeSource(sourceSnapshot({ activeTabId: 1, tabIds: [1, 2], activations }))
+  const transport = new FakeTransport()
+  const service = new RendererTabSwitcherService(dependencies)
+  service.bind(owner, { source, transport, getContentViewElement: registryService.getActive })
+  try {
+    transport.emit({ kind: 'advance', shiftKey: false })
+    await flushAsync()
+    assert.deepEqual(captured, [element])
+    assert.equal(transport.startRequests.length, 1)
+    transport.emit({ kind: 'commit' })
+    await flushAsync()
+    assert.equal(activations.length, 1)
+    assert.equal(activations[0].tabId, 2)
+    assert.equal(transport.endRequests.length, 1)
+  } finally {
+    service.release(owner)
+    registryService.release(owner)
+  }
+})
 
 test('source/input subscriptions stay singular across same-owner rebinds', () => {
   const { dependencies, prefetchCalls } = createDependencies()

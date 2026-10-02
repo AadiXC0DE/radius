@@ -1,5 +1,58 @@
 import AppKit
 import Foundation
+import ImageIO
+
+enum RadiusNativeTabHoverPreview {
+  static let maximumDataURILength = 524_288
+
+  static func validatedDataURI(_ value: String?) -> String? {
+    guard let value, value.utf8.count <= maximumDataURILength,
+      let comma = value.firstIndex(of: ","),
+      ["data:image/png;base64", "data:image/jpeg;base64"].contains(value[..<comma].lowercased())
+    else { return nil }
+    return value
+  }
+
+  static func image(_ value: String?) -> CGImage? {
+    guard let value = validatedDataURI(value), let comma = value.firstIndex(of: ","),
+      let data = Data(base64Encoded: String(value[value.index(after: comma)...])),
+      let source = CGImageSourceCreateWithData(data as CFData,
+        [kCGImageSourceShouldCache: false] as CFDictionary),
+      CGImageSourceGetCount(source) == 1,
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+      let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+      (2...2_048).contains(width.intValue), (2...2_048).contains(height.intValue)
+    else { return nil }
+    // Bound decoded memory as well as transport size. Never load an external URL.
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: 528,
+    ] as CFDictionary)
+  }
+}
+
+@MainActor
+private final class RadiusNativeTabHoverPreviewView: NSView {
+  init(image: CGImage, title: String, frame: CGRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.contents = image
+    layer?.contentsGravity = .resizeAspectFill
+    layer?.cornerRadius = 6
+    layer?.masksToBounds = true
+    layer?.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    setAccessibilityElement(true)
+    setAccessibilityRole(.image)
+    setAccessibilityLabel("Preview of \(title)")
+    setAccessibilityIdentifier("radius.tab-hover-card.preview-image")
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
 
 struct RadiusNativeTabHoverCardDiffStats: Decodable, Equatable, Sendable {
   let additions: Int
@@ -76,9 +129,10 @@ struct RadiusNativeTabHoverCardRequest: Decodable, Equatable, Sendable {
   let url: String
   let host: String
   let faviconDataUri: String?
+  let previewDataUri: String?
+  let previewPanes: [RadiusNativeTabHoverPreviewPane]?
   let items: [RadiusNativeTabHoverCardPreviewItem]
   let pinned: Bool
-  let showChatAction: Bool
   let showBookmarkAction: Bool
   let bookmarkFilled: Bool
   let placement: String
@@ -90,9 +144,10 @@ struct RadiusNativeTabHoverCardRequest: Decodable, Equatable, Sendable {
     case url
     case host
     case faviconDataUri
+    case previewDataUri
+    case previewPanes
     case items
     case pinned
-    case showChatAction
     case showBookmarkAction
     case bookmarkFilled
     case placement
@@ -109,8 +164,11 @@ struct RadiusNativeTabHoverCardRequest: Decodable, Equatable, Sendable {
     host = String((try values.decodeIfPresent(String.self, forKey: .host) ?? "").prefix(1_000))
     let favicon = try values.decodeIfPresent(String.self, forKey: .faviconDataUri)
     faviconDataUri = favicon.map { String($0.prefix(1_500_000)) }
+    previewDataUri = RadiusNativeTabHoverPreview.validatedDataURI(
+      try values.decodeIfPresent(String.self, forKey: .previewDataUri))
+    previewPanes = RadiusNativeTabHoverPreviewPane.validated(
+      try values.decodeIfPresent([RadiusNativeTabHoverPreviewPane].self, forKey: .previewPanes))
     pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
-    showChatAction = try values.decodeIfPresent(Bool.self, forKey: .showChatAction) ?? true
     showBookmarkAction = try values.decodeIfPresent(Bool.self, forKey: .showBookmarkAction) ?? true
     bookmarkFilled = try values.decodeIfPresent(Bool.self, forKey: .bookmarkFilled) ?? false
     placement =
@@ -144,10 +202,11 @@ struct RadiusNativeTabHoverCardRequest: Decodable, Equatable, Sendable {
     faviconDataUri: String?,
     items: [RadiusNativeTabHoverCardPreviewItem],
     pinned: Bool,
-    showChatAction: Bool,
     showBookmarkAction: Bool,
     bookmarkFilled: Bool,
-    placement: String
+    placement: String,
+    previewDataUri: String? = nil,
+    previewPanes: [RadiusNativeTabHoverPreviewPane]? = nil
   ) {
     self.anchorRect = anchorRect
     self.coordinateSpace = coordinateSpace
@@ -157,10 +216,11 @@ struct RadiusNativeTabHoverCardRequest: Decodable, Equatable, Sendable {
     self.faviconDataUri = faviconDataUri
     self.items = items
     self.pinned = pinned
-    self.showChatAction = showChatAction
     self.showBookmarkAction = showBookmarkAction
     self.bookmarkFilled = bookmarkFilled
     self.placement = placement
+    self.previewDataUri = RadiusNativeTabHoverPreview.validatedDataURI(previewDataUri)
+    self.previewPanes = RadiusNativeTabHoverPreviewPane.validated(previewPanes)
   }
 }
 
@@ -169,6 +229,10 @@ struct RadiusNativeTabHoverCardUpdate: Decodable, Equatable, Sendable {
   let url: String
   let host: String
   let faviconDataUri: String?
+  let previewDataUri: String?
+  let updatesPreview: Bool
+  let previewPanes: [RadiusNativeTabHoverPreviewPane]?
+  let updatesPreviewPanes: Bool
   let items: [RadiusNativeTabHoverCardPreviewItem]?
   let pinned: Bool?
   let bookmarkFilled: Bool?
@@ -178,6 +242,8 @@ struct RadiusNativeTabHoverCardUpdate: Decodable, Equatable, Sendable {
     case url
     case host
     case faviconDataUri
+    case previewDataUri
+    case previewPanes
     case items
     case pinned
     case bookmarkFilled
@@ -190,6 +256,12 @@ struct RadiusNativeTabHoverCardUpdate: Decodable, Equatable, Sendable {
     host = String((try values.decodeIfPresent(String.self, forKey: .host) ?? "").prefix(1_000))
     let favicon = try values.decodeIfPresent(String.self, forKey: .faviconDataUri)
     faviconDataUri = favicon.map { String($0.prefix(1_500_000)) }
+    updatesPreview = values.contains(.previewDataUri)
+    previewDataUri = RadiusNativeTabHoverPreview.validatedDataURI(
+      try values.decodeIfPresent(String.self, forKey: .previewDataUri))
+    updatesPreviewPanes = values.contains(.previewPanes)
+    previewPanes = RadiusNativeTabHoverPreviewPane.validated(
+      try values.decodeIfPresent([RadiusNativeTabHoverPreviewPane].self, forKey: .previewPanes))
     items = try values.decodeIfPresent(
       [RadiusNativeTabHoverCardPreviewItem].self,
       forKey: .items
@@ -212,15 +284,16 @@ struct RadiusNativeTabHoverCardActionSpec: Equatable, Sendable {
 }
 
 enum RadiusNativeTabHoverCardPresentation {
-  static let cardWidth: CGFloat = 186
+  // Keep one silhouette while moving between tabs or waiting for a snapshot.
+  static let cardWidth: CGFloat = 264
+  static let cornerRadius: CGFloat = 9
   static let anchorGap: CGFloat = 6
   static let hostHorizontalInset: CGFloat = 4
 
   static func actionSpecs(
     pinned: Bool,
     bookmarkFilled: Bool,
-    showBookmarkAction: Bool,
-    showChatAction: Bool
+    showBookmarkAction: Bool
   ) -> [RadiusNativeTabHoverCardActionSpec] {
     var specs = [
       RadiusNativeTabHoverCardActionSpec(
@@ -238,9 +311,7 @@ enum RadiusNativeTabHoverCardPresentation {
         ))
     }
     specs.append(.init(id: "split", symbolName: "rectangle.split.2x1", tooltip: "Split tab"))
-    if showChatAction {
-      specs.append(.init(id: "comment", symbolName: "bubble.left", tooltip: "Chat with this tab"))
-    }
+
     return specs
   }
 
@@ -404,6 +475,11 @@ private final class RadiusNativeTabHoverCardActionButton: NSView {
     iconView.frame = bounds
   }
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshPresentation()
+  }
+
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
@@ -489,19 +565,21 @@ private final class RadiusNativeTabHoverCardActionButton: NSView {
   }
 
   private func refreshPresentation() {
-    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    let fill: NSColor
-    if pressed {
-      fill = dark ? NSColor.white.withAlphaComponent(0.20) : NSColor.labelColor.withAlphaComponent(0.14)
-    } else if hovered {
-      fill = dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.labelColor.withAlphaComponent(0.08)
-    } else {
-      fill = .clear
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      let fill: NSColor
+      if pressed {
+        fill = dark ? NSColor.white.withAlphaComponent(0.20) : NSColor.labelColor.withAlphaComponent(0.14)
+      } else if hovered {
+        fill = dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.labelColor.withAlphaComponent(0.08)
+      } else {
+        fill = .clear
+      }
+      hoverLayer.backgroundColor = fill.cgColor
+      iconView.contentTintColor = dark
+        ? NSColor.white.withAlphaComponent(hovered || pressed ? 0.95 : 0.76)
+        : NSColor.labelColor.withAlphaComponent(hovered || pressed ? 0.82 : 0.62)
     }
-    hoverLayer.backgroundColor = fill.cgColor
-    iconView.contentTintColor = dark
-      ? NSColor.white.withAlphaComponent(hovered || pressed ? 0.95 : 0.76)
-      : NSColor.labelColor.withAlphaComponent(hovered || pressed ? 0.82 : 0.62)
   }
 
   private func electronScreenRect() -> RadiusNativeBrowserGeometryRect {
@@ -518,26 +596,40 @@ private final class RadiusNativeTabHoverCardActionButton: NSView {
 }
 
 @MainActor
-private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
+final class RadiusNativeTabHoverCardContentView: NSView {
   var onButtonClick: ((String, RadiusNativeBrowserGeometryRect) -> Void)?
   var onButtonHoverChange: ((String, Bool, RadiusNativeBrowserGeometryRect) -> Void)?
   var onCardHoverChange: ((Bool) -> Void)?
 
   private var request: RadiusNativeTabHoverCardRequest
+  private var previewImage: CGImage?
+  private let lastActiveTabID: ([Int]) -> Int?
+  private var displayedItems: [RadiusNativeTabHoverCardPreviewItem] = []
   private var trackingAreaRef: NSTrackingArea?
   private var actionButtons: [RadiusNativeTabHoverCardActionButton] = []
   private let tooltip = RadiusNativeTabHoverCardTooltip()
+  private let glassBackdrop = RadiusNativeGlassEffectView(
+    placement: .detachedPopover, cornerRadius: RadiusNativeTabHoverCardPresentation.cornerRadius)
+  private let selectionSurface = RadiusNativeTabSelectionSurface()
+  private(set) var preferredSize: CGSize = .zero
 
   var debugActionButtonIDs: [String] { actionButtons.map(\.buttonId) }
 
-  init(request: RadiusNativeTabHoverCardRequest) {
+  init(request: RadiusNativeTabHoverCardRequest,
+       lastActiveTabID: @escaping ([Int]) -> Int? = { _ in nil }) {
     self.request = request
+    self.lastActiveTabID = lastActiveTabID
+    previewImage = Self.image(for: request)
     super.init(frame: CGRect(x: 0, y: 0, width: RadiusNativeTabHoverCardPresentation.cardWidth, height: 96))
-    material = .popover
-    blendingMode = .behindWindow
-    state = .active
     wantsLayer = true
-    maskImage = Self.roundedMask(radius: 9)
+    glassBackdrop.frame = bounds
+    glassBackdrop.autoresizingMask = [.width, .height]
+    addSubview(glassBackdrop)
+    // Keep the live material underneath the same raised paint used by selected tabs.
+    selectionSurface.frame = bounds
+    selectionSurface.autoresizingMask = [.width, .height]
+    addSubview(selectionSurface)
+    updateGlassPresentation()
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Tab preview")
@@ -550,6 +642,33 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
   }
 
   override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    glassBackdrop.frame = bounds
+    selectionSurface.frame = bounds
+    for button in actionButtons { button.frame.origin.y = bounds.height - 32 }
+  }
+
+  func fitViewport(_ size: CGSize) {
+    frame.size = CGSize(width: preferredSize.width, height: max(preferredSize.height, size.height))
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateGlassPresentation()
+  }
+
+  private func updateGlassPresentation() {
+    selectionSurface.configure(
+      selected: true,
+      dark: isDark(),
+      cornerRadius: RadiusNativeTabHoverCardPresentation.cornerRadius,
+      appearance: .radiusDefaults
+    )
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -583,12 +702,20 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
   }
 
   func apply(_ request: RadiusNativeTabHoverCardRequest) {
+    if self.request.previewDataUri != request.previewDataUri || self.request.previewPanes != request.previewPanes {
+      previewImage = Self.image(for: request)
+    }
     self.request = request
     rebuild()
   }
 
+  private static func image(for request: RadiusNativeTabHoverCardRequest) -> CGImage? {
+    if let panes = request.previewPanes { return RadiusNativeTabHoverSplitPreview.image(panes) }
+    return RadiusNativeTabHoverPreview.image(request.previewDataUri)
+  }
+
   func apply(_ update: RadiusNativeTabHoverCardUpdate) {
-    request = .init(
+    apply(RadiusNativeTabHoverCardRequest(
       anchorRect: request.anchorRect,
       coordinateSpace: request.coordinateSpace,
       title: update.title,
@@ -597,20 +724,37 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
       faviconDataUri: update.faviconDataUri,
       items: update.items ?? request.items,
       pinned: update.pinned ?? request.pinned,
-      showChatAction: request.showChatAction,
       showBookmarkAction: request.showBookmarkAction,
       bookmarkFilled: update.bookmarkFilled ?? request.bookmarkFilled,
-      placement: request.placement
-    )
+      placement: request.placement,
+      previewDataUri: update.updatesPreview || update.url != request.url
+        ? update.previewDataUri : request.previewDataUri,
+      previewPanes: update.updatesPreviewPanes || update.url != request.url
+        ? update.previewPanes : request.previewPanes
+    ))
+  }
+
+  @discardableResult
+  func refreshSelection() -> Bool {
+    guard currentDisplayItems != displayedItems else { return false }
     rebuild()
+    return true
+  }
+
+  private var currentDisplayItems: [RadiusNativeTabHoverCardPreviewItem] {
+    RadiusNativeTabHoverSelection.displayItems(for: request,
+      lastActiveTabID: lastActiveTabID(request.previewPanes?.map(\.tabId) ?? []))
   }
 
   private func rebuild() {
+    displayedItems = currentDisplayItems
     for button in actionButtons { button.prepareForRemoval() }
     actionButtons.removeAll()
-    subviews.forEach { $0.removeFromSuperview() }
+    subviews.filter { $0 !== glassBackdrop && $0 !== selectionSurface }
+      .forEach { $0.removeFromSuperview() }
 
     let cardWidth = RadiusNativeTabHoverCardPresentation.cardWidth
+    frame.size.width = cardWidth
     let sidePadding: CGFloat = 12
     let titleWidth = cardWidth - sidePadding * 2
     let titleMaximumHeight: CGFloat = 30
@@ -622,7 +766,17 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
     let rowToButtonsGap: CGFloat = 12
     var cursorY: CGFloat = 11
 
-    for (index, item) in request.items.enumerated() {
+    if let previewImage {
+      let previewWidth = cardWidth - 12
+      let imageView = RadiusNativeTabHoverPreviewView(image: previewImage,
+        title: request.previewPanes?.map(\.title).joined(separator: ", ")
+          ?? (request.title.isEmpty ? "tab" : request.title),
+        frame: CGRect(x: 6, y: 6, width: previewWidth, height: previewWidth * 168 / 264))
+      addSubview(imageView)
+      cursorY = imageView.frame.maxY + 10
+    }
+
+    for (index, item) in displayedItems.enumerated() {
       if let stats = item.diffStats {
         var nextX = sidePadding
         if stats.additions > 0 {
@@ -657,7 +811,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
         cursorY += diffHeight
         cursorY = appendSeparatorIfNeeded(
           after: index,
-          itemCount: request.items.count,
+          itemCount: displayedItems.count,
           cursorY: cursorY,
           sidePadding: sidePadding,
           itemGap: itemToSeparatorGap,
@@ -677,7 +831,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
         icon.imageScaling = .scaleNone
         icon.imageAlignment = .alignCenter
         icon.image = image
-        icon.contentTintColor = buttonIconColor(active: false)
+        icon.contentTintColor = .secondaryLabelColor
         addSubview(icon)
         textX += 20
         textWidth -= 20
@@ -694,7 +848,8 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
       let naturalHeight = max(15, min(titleMaximumHeight, ceil(title.intrinsicContentSize.height)))
       title.frame = CGRect(x: textX, y: cursorY, width: textWidth, height: naturalHeight)
       addSubview(title)
-      cursorY += naturalHeight + titleHostGap
+      // One- and two-line titles share the same host/action baseline.
+      cursorY += titleMaximumHeight + titleHostGap
 
       var hostX = textX
       var hostWidth = textWidth
@@ -703,7 +858,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
         icon.imageScaling = .scaleNone
         icon.imageAlignment = .alignCenter
         icon.image = Self.gitBranchImage()
-        icon.contentTintColor = hostTextColor()
+        icon.contentTintColor = .secondaryLabelColor
         addSubview(icon)
         hostX += 16
         hostWidth -= 16
@@ -711,7 +866,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
       let host = makeLabel(
         text: item.host,
         font: .systemFont(ofSize: 11, weight: .regular),
-        color: hostTextColor(),
+        color: .secondaryLabelColor,
         singleLine: true
       )
       host.frame = CGRect(x: hostX, y: cursorY, width: max(0, hostWidth), height: hostHeight)
@@ -719,7 +874,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
       cursorY += hostHeight
       cursorY = appendSeparatorIfNeeded(
         after: index,
-        itemCount: request.items.count,
+        itemCount: displayedItems.count,
         cursorY: cursorY,
         sidePadding: sidePadding,
         itemGap: itemToSeparatorGap,
@@ -731,8 +886,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
     let specs = RadiusNativeTabHoverCardPresentation.actionSpecs(
       pinned: request.pinned,
       bookmarkFilled: request.bookmarkFilled,
-      showBookmarkAction: request.showBookmarkAction,
-      showChatAction: request.showChatAction
+      showBookmarkAction: request.showBookmarkAction
     )
     let buttonsSidePadding: CGFloat = 2
     let buttonHeight: CGFloat = 30
@@ -751,8 +905,9 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
       actionButtons.append(button)
     }
     cursorY += buttonHeight + 2
-    frame.size = CGSize(width: cardWidth, height: cursorY)
-    setAccessibilityChildren(subviews)
+    preferredSize = CGSize(width: cardWidth, height: cursorY)
+    frame.size = preferredSize
+    setAccessibilityChildren(subviews.filter { $0 !== glassBackdrop && $0 !== selectionSurface })
     needsLayout = true
   }
 
@@ -771,7 +926,7 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
       frame: CGRect(
         x: sidePadding,
         y: separatorY,
-        width: RadiusNativeTabHoverCardPresentation.cardWidth - sidePadding * 2,
+        width: bounds.width - sidePadding * 2,
         height: 1
       ))
     separator.wantsLayer = true
@@ -799,31 +954,9 @@ private final class RadiusNativeTabHoverCardContentView: NSVisualEffectView {
     effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
   }
 
-  private func hostTextColor() -> NSColor {
-    isDark() ? .labelColor : NSColor.labelColor.withAlphaComponent(0.55)
-  }
-
   private func diffColor(addition: Bool) -> NSColor {
     let color: NSColor = addition ? .systemGreen : .systemRed
     return isDark() ? color : color.withAlphaComponent(0.95)
-  }
-
-  private func buttonIconColor(active: Bool) -> NSColor {
-    isDark()
-      ? NSColor.white.withAlphaComponent(active ? 0.95 : 0.76)
-      : NSColor.labelColor.withAlphaComponent(active ? 0.82 : 0.62)
-  }
-
-  private static func roundedMask(radius: CGFloat) -> NSImage {
-    let edge = radius * 2 + 1
-    let image = NSImage(size: CGSize(width: edge, height: edge), flipped: false) { rect in
-      NSColor.black.setFill()
-      NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-      return true
-    }
-    image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-    image.resizingMode = .stretch
-    return image
   }
 
   private static func gitBranchImage() -> NSImage {
@@ -863,20 +996,33 @@ final class RadiusNativeTabHoverCardSession {
   private var panel: NSPanel?
   private var contentView: RadiusNativeTabHoverCardContentView?
   private var scrollView: NSScrollView?
+  private let motionClock: RadiusRowAnimationClock
+  private let reducedMotion: () -> Bool
+  private let lastActiveTabID: ([Int]) -> Int?
+  private var fromFrame: CGRect = .zero
+  private var targetFrame: CGRect = .zero
+  private var motionElapsed: Double = 0
 
   var debugIsPresented: Bool { panel?.isVisible == true && panel?.parent != nil }
   var debugPanelFrame: CGRect? { panel?.frame }
+  var debugIsGliding: Bool { motionClock.contains(self) }
   var debugActionButtonIDs: [String] { contentView?.debugActionButtonIDs ?? [] }
 
   init(
     promptId: String,
     request: RadiusNativeTabHoverCardRequest,
     sourceView: NSView,
+    motionClock: RadiusRowAnimationClock? = nil,
+    reducedMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+    lastActiveTabID: @escaping ([Int]) -> Int? = { _ in nil },
     onEvent: @escaping (RadiusNativeTabHoverCardEvent) -> Void
   ) {
     self.promptId = promptId
     self.request = request
     self.sourceView = sourceView
+    self.motionClock = motionClock ?? RadiusRowAnimationClock()
+    self.reducedMotion = reducedMotion
+    self.lastActiveTabID = lastActiveTabID
     self.onEvent = onEvent
   }
 
@@ -886,12 +1032,13 @@ final class RadiusNativeTabHoverCardSession {
       parentWindow.contentLayoutRect.height >= 48 else { return false }
     if let contentView, let panel {
       panel.appearance = sourceView.effectiveAppearance
+      contentView.appearance = sourceView.effectiveAppearance
       reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
       panel.orderFront(nil)
       return true
     }
 
-    let contentView = RadiusNativeTabHoverCardContentView(request: request)
+    let contentView = RadiusNativeTabHoverCardContentView(request: request, lastActiveTabID: lastActiveTabID)
     contentView.appearance = sourceView.effectiveAppearance
     contentView.onButtonClick = { [weak self] buttonId, anchorRect in
       self?.emit(action: "button-click", buttonId: buttonId, anchorRect: anchorRect)
@@ -926,8 +1073,11 @@ final class RadiusNativeTabHoverCardSession {
     let scroll = NSScrollView(frame: contentView.frame)
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
-    scroll.hasVerticalScroller = true
-    scroll.autohidesScrollers = true
+    // Preview updates can outgrow the panel during its size glide. Autohiding
+    // still flashes a scroller in that interval, so never install one here.
+    // Keep NSScrollView's scrolling for cards taller than the available window.
+    scroll.hasVerticalScroller = false
+    scroll.autohidesScrollers = false
     scroll.hasHorizontalScroller = false
     scroll.documentView = contentView
     panel.contentView = scroll
@@ -946,9 +1096,16 @@ final class RadiusNativeTabHoverCardSession {
     guard let panel, let contentView, let parentWindow = sourceView?.window else { return false }
     contentView.apply(update)
     panel.appearance = sourceView?.effectiveAppearance
-    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
+    contentView.appearance = sourceView?.effectiveAppearance
+    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow, animated: true)
     panel.invalidateShadow()
     return true
+  }
+
+  func refreshSelection() {
+    guard let panel, let contentView, let parentWindow = sourceView?.window,
+      contentView.refreshSelection() else { return }
+    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow, animated: true)
   }
 
   func replace(with request: RadiusNativeTabHoverCardRequest,
@@ -958,7 +1115,9 @@ final class RadiusNativeTabHoverCardSession {
     self.request = request
     contentView.apply(request)
     panel.appearance = sourceView?.effectiveAppearance
-    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
+    contentView.appearance = sourceView?.effectiveAppearance
+    scrollView?.contentView.scroll(to: .zero)
+    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow, animated: true)
     panel.orderFront(nil)
     panel.invalidateShadow()
     return true
@@ -966,6 +1125,7 @@ final class RadiusNativeTabHoverCardSession {
 
   @discardableResult
   func dismiss() -> Bool {
+    motionClock.stop(self)
     guard let panel else { return false }
     contentView?.prepareForRemoval()
     if let parent = panel.parent { parent.removeChildWindow(panel) }
@@ -980,7 +1140,8 @@ final class RadiusNativeTabHoverCardSession {
   private func reposition(
     panel: NSPanel,
     contentView: RadiusNativeTabHoverCardContentView,
-    parentWindow: NSWindow
+    parentWindow: NSWindow,
+    animated: Bool = false
   ) {
     guard let sourceView else { return }
     let rawAnchor = request.anchorRect.cgRect
@@ -1014,13 +1175,62 @@ final class RadiusNativeTabHoverCardSession {
     }
     let frame = RadiusNativeTabHoverCardPresentation.panelFrame(
       anchorScreenRect: effectiveAnchor,
-      cardSize: CGSize(width: contentView.frame.width,
-        height: min(contentView.frame.height, max(40, parentWindow.contentLayoutRect.height - 8))),
+      cardSize: CGSize(width: contentView.preferredSize.width,
+        height: min(contentView.preferredSize.height, max(40, parentWindow.contentLayoutRect.height - 8))),
       hostWindowFrame: parentWindow.frame,
       placement: request.placement
     )
-    scrollView?.frame = CGRect(origin: .zero, size: frame.size)
-    panel.setFrame(frame, display: true)
+    guard animated, panel.isVisible, !reducedMotion() else {
+      motionClock.stop(self)
+      targetFrame = frame
+      paintFrame(frame)
+      return
+    }
+    // A metadata refresh must not restart an in-flight glide to the same anchor.
+    if targetFrame == frame, motionClock.contains(self) {
+      paintFrame(panel.frame)
+      return
+    }
+    motionClock.stop(self)
+    fromFrame = panel.frame
+    targetFrame = frame
+    motionElapsed = 0
+    guard fromFrame != targetFrame,
+      motionClock.start(self, view: sourceView, tick: { [weak self] delta in
+        self?.advance(by: delta)
+      }) else { paintFrame(frame); return }
+    paintFrame(fromFrame)
+  }
+
+  private func advance(by delta: Double) {
+    motionElapsed += delta
+    let duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+    let t = min(1, motionElapsed / duration)
+    guard !reducedMotion(), t < 1 - 0.000000001 else {
+      motionClock.stop(self)
+      paintFrame(targetFrame)
+      return
+    }
+    // Match the finite cubic ease of the sidebar's selection glide.
+    let p = CGFloat(1 - pow(1 - t, 3))
+    paintFrame(CGRect(
+      x: fromFrame.minX + (targetFrame.minX - fromFrame.minX) * p,
+      y: fromFrame.minY + (targetFrame.minY - fromFrame.minY) * p,
+      width: fromFrame.width + (targetFrame.width - fromFrame.width) * p,
+      height: fromFrame.height + (targetFrame.height - fromFrame.height) * p
+    ))
+  }
+
+  private func paintFrame(_ frame: CGRect) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    panel?.setFrame(frame, display: true)
+    // AppKit rounds window frames to display pixels. Match that actual viewport
+    // so shrinking the card never exposes an unpainted strip below the glass.
+    let viewportSize = panel?.frame.size ?? frame.size
+    scrollView?.frame = CGRect(origin: .zero, size: viewportSize)
+    contentView?.fitViewport(viewportSize)
   }
 
   private func emit(

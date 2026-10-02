@@ -412,6 +412,7 @@ export function tabFromNativeSnapshotState(
   const favicons = getBrowserTabFaviconsForUrl(
     rawUrl,
     observedState.favicons,
+    observedState.favicon,
     displayMetadata?.faviconStatus,
     displayMetadata?.faviconBadgeColor,
     displayMetadata?.faviconOverride,

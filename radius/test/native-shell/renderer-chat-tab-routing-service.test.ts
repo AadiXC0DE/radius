@@ -46,9 +46,9 @@ function createHarness() {
   const runtimeTurns: unknown[] = []
   const runtimePatches: unknown[] = []
   const labels: unknown[] = []
-  const docked: unknown[] = []
   const publishedContexts: unknown[] = []
   const navigations: unknown[] = []
+  const createdConversations: unknown[] = []
   let eventListener: ((request: NewtabStartChatRequest) => void) | null = null
   let historyListener: ((item: {
     conversationId: string
@@ -91,7 +91,8 @@ function createHarness() {
       getSnapshot: () => ({ currentProfile: { id: 'profile-1' } }),
     } as ConstructorParameters<typeof RendererChatTabRoutingService>[0],
     {
-      createConversation: () => {
+      createConversation: (request) => {
+        createdConversations.push(request)
         order.push('create')
         return identity
       },
@@ -109,10 +110,6 @@ function createHarness() {
               conversation: { ...identity.conversation, id: request.conversationId },
             }
           : identity
-      },
-      openDocked: (...args: unknown[]) => {
-        docked.push(args)
-        return identity
       },
       selectConversationForTab: () => {
         order.push('select')
@@ -170,7 +167,7 @@ function createHarness() {
 
   return {
     enqueued,
-    docked,
+    createdConversations,
     eventListener: () => eventListener,
     historyListener: () => historyListener,
     eventReleases: () => eventReleases,
@@ -186,6 +183,17 @@ function createHarness() {
     snapshot,
   }
 }
+
+test('new project chat starts in the captured tab and retains its project scope without creating another tab', async () => {
+  const h = createHarness()
+  h.service.bind({}, { getSnapshot: () => h.snapshot })
+  assert.equal(await h.service.startChatInCurrentTab({ browserTabId: 7 }), 7)
+  assert.deepEqual(h.createdConversations, [{ browserTabId: 7, profileId: 'profile-1',
+    projectPath: '/repos/radius', projectLabel: 'Radius', browsingSessionId: 'browse-1',
+    persistenceRootPath: '/tmp/chat-7', label: 'New Chat' }])
+  assert.deepEqual(h.order, ['create', 'select', 'replace'])
+  assert.equal(h.navigations.length, 1)
+})
 
 test('newtab modern chat start commits identity and message before in-place navigation', async () => {
   const harness = createHarness()
@@ -368,43 +376,4 @@ test('new-tab and split chat routes mutate tabs only through the authoritative s
     { active: false, kind: 'add-tab', url: 'radius://chat/?id=chat-7' },
     { direction: 'right', kind: 'split', tabId: 9 },
   ])
-})
-
-test('docked chat resolves the active split context from the authoritative source', async () => {
-  const harness = createHarness()
-  const splitSnapshot = {
-    ...harness.snapshot,
-    tabSlots: [{
-      slotId: 'slot-a',
-      active: true,
-      split: true,
-      root: {
-        kind: 'split',
-        id: 'split-a',
-        axis: 'horizontal',
-        children: [
-          { kind: 'leaf', id: 'cell-7', tabId: 7 },
-          { kind: 'leaf', id: 'cell-8', tabId: 8 },
-        ],
-      },
-      leaves: [
-        { kind: 'leaf', id: 'cell-7', tabId: 7 },
-        { kind: 'leaf', id: 'cell-8', tabId: 8 },
-      ],
-    }],
-    splitLayout: { focusedCellId: 'cell-8' },
-  } as unknown as NativeBrowserShellTabsSourceSnapshot
-  harness.service.bind({}, { getSnapshot: () => splitSnapshot })
-
-  assert.equal(await harness.service.openChatPanelForActiveTab({ seedPrompt: 'help' }), 7)
-  assert.deepEqual(harness.docked, [[
-    'help',
-    7,
-    {
-      id: 'tab-slot:slot-a',
-      slotId: 'slot-a',
-      focusedBrowserTabId: 8,
-      visibleBrowserTabIds: [7, 8],
-    },
-  ]])
 })

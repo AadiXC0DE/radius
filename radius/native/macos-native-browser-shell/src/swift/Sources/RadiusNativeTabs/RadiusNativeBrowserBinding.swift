@@ -263,8 +263,7 @@ public final class RadiusNativeBrowserBinding {
           let controller = RadiusNativeBrowserShellController(sourceView: sourceView, state: state,
             intentDelivery: .native { [weak self] intent, envelope in self?.receive(intent, envelope: envelope) },
             geometryHandler: { [weak self] geometry in self?.present(geometry) },
-            sidebarPreferenceStore: .init(defaults: preferences),
-            chatPanelPreferenceStore: .init(defaults: preferences))
+            sidebarPreferenceStore: .init(defaults: preferences))
           self.controller = controller
           controller.onNativeHoverInvalidated = { [weak self] in self?.hover.hide() }
           guard controller.attach() else {

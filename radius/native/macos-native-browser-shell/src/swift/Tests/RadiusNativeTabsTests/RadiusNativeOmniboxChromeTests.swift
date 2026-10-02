@@ -199,6 +199,33 @@ final class RadiusNativeOmniboxChromeTests: XCTestCase {
     XCTAssertEqual(activations, 1)
   }
 
+  func testTerminalFolderUsesChatBreadcrumbStylingEvenOnHover() {
+    let url = "radius://terminal/?scopeId=scope&conversationId=terminal&terminalInstanceId=one"
+    let tab = RadiusNativeTab(tabId: 9, title: "vim README.md", url: url, active: true)
+    let presentation = RadiusNativeAddressBarPresentation(
+      tabId: 9,
+      url: url,
+      displayTitle: "Terminal",
+      displaySubtitle: "untitled folder"
+    )
+    for hovered in [false, true] {
+      let content = RadiusNativeOmniboxRestingContent.resolve(
+        presentation: presentation, activeTab: tab, hovered: hovered
+      )
+      XCTAssertEqual(content.displayString, "Terminal / untitled folder")
+      XCTAssertEqual(content.runs.map(\.tone), [.primary, .disabled, .muted])
+      XCTAssertEqual(content.accessibilityValue, url)
+    }
+    let view = RadiusNativeOmniboxActivationView(
+      frame: CGRect(x: 0, y: 0, width: 280, height: 31)
+    )
+    for dark in [false, true] {
+      view.update(presentation: presentation, activeTab: tab, dark: dark)
+      XCTAssertEqual(view.debugDisplayString, "Terminal / untitled folder")
+      XCTAssertEqual(view.accessibilityValue() as? String, url)
+    }
+  }
+
   func testRestingPresentationMatchesTitleFriendlyPathHoverAndSearchAxioms() {
     let titled = RadiusNativeOmniboxRestingContent.resolve(
       presentation: RadiusNativeAddressBarPresentation(

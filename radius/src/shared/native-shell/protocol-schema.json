@@ -1,6 +1,6 @@
 {
   "name": "RadiusNativeBrowserShell",
-  "protocolVersion": 46,
+  "protocolVersion": 48,
   "channels": {
     "show": "native-browser-shell:show",
     "update": "native-browser-shell:update",
@@ -58,11 +58,6 @@
       "out",
       "reset"
     ],
-    "chatPanel": [
-      "new-chat",
-      "expand",
-      "close"
-    ],
     "dropPosition": [
       "before",
       "after"
@@ -81,6 +76,7 @@
       "nativeLayoutRevision",
       "shellId",
       "profileName",
+      "spaces",
       "accentColor",
       "dark",
       "sidebarCollapsed",
@@ -90,7 +86,6 @@
       "contentFullscreen",
       "contentFullscreenWebContentsId",
       "browserContentHidden",
-      "chatPanel",
       "singlePaneLayout",
       "splitPaneToolbars",
       "addressBarPresentation",
@@ -187,12 +182,6 @@
       "x",
       "y"
     ],
-    "chatPanel": [
-      "mode",
-      "surfaceId",
-      "browserViewId",
-      "conversationId"
-    ],
     "singlePaneLayout": [
       "layoutRevision",
       "enabled",
@@ -207,7 +196,6 @@
       "pwaInstallActionVisible",
       "pwaInstallActionEnabled",
       "pwaInstallAppName",
-      "chatActionVisible",
       "bookmarkActionVisible",
       "bookmarkActionEnabled",
       "bookmarkActionBookmarked",
@@ -235,8 +223,6 @@
       "pwaInstallActionVisible",
       "pwaInstallActionEnabled",
       "pwaInstallAppName",
-      "chatActionVisible",
-      "chatActionEnabled",
       "bookmarkActionVisible",
       "bookmarkActionEnabled",
       "bookmarkActionBookmarked",
@@ -254,7 +240,6 @@
       "trailingExtensionActionCount",
       "trailingTerminalActionVisible",
       "trailingDiffActionVisible",
-      "trailingChatActionOccupied",
       "trailingCloseSplitVisible"
     ],
     "extensionAction": [
@@ -296,8 +281,6 @@
       "mainRendererFrame",
       "sidebarFrame",
       "browserCardFrame",
-      "chatPanelFrame",
-      "chatResizeHandleFrame",
       "toolbarFrame",
       "addressBarFrame",
       "omniboxActivationFrame",
@@ -324,12 +307,13 @@
     ]
   },
   "stateFixture": {
-    "protocolVersion": 46,
+    "protocolVersion": 48,
     "revision": 17,
     "nativeRevision": 13,
     "nativeLayoutRevision": 5,
     "shellId": "shell-contract-fixture",
     "profileName": "Contract Profile",
+    "spaces": [{"id": "work", "name": "Work", "color": "#7c5cff", "active": true}],
     "accentColor": "#7c5cff",
     "dark": true,
     "sidebarCollapsed": false,
@@ -339,12 +323,6 @@
     "contentFullscreen": false,
     "contentFullscreenWebContentsId": null,
     "browserContentHidden": false,
-    "chatPanel": {
-      "mode": "docked",
-      "surfaceId": "sidechat:browser-view-contract",
-      "browserViewId": "browser-view-contract",
-      "conversationId": "conversation-contract"
-    },
     "singlePaneLayout": {
       "layoutRevision": 4,
       "enabled": false,
@@ -359,8 +337,18 @@
           "enabled": true,
           "toolbarOrder": 0,
           "badgeText": "2",
-          "badgeBackgroundColor": [220, 38, 38, 255],
-          "badgeTextColor": [255, 255, 255, 255],
+          "badgeBackgroundColor": [
+            220,
+            38,
+            38,
+            255
+          ],
+          "badgeTextColor": [
+            255,
+            255,
+            255,
+            255
+          ],
           "hasPopup": true,
           "popupOpen": false,
           "iconUrl": "data:image/png;base64,AA=="
@@ -372,8 +360,18 @@
           "enabled": false,
           "toolbarOrder": 1,
           "badgeText": "",
-          "badgeBackgroundColor": [0, 0, 0, 0],
-          "badgeTextColor": [255, 255, 255, 255],
+          "badgeBackgroundColor": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "badgeTextColor": [
+            255,
+            255,
+            255,
+            255
+          ],
           "hasPopup": false,
           "popupOpen": false,
           "iconUrl": ""
@@ -386,7 +384,6 @@
       "pwaInstallActionVisible": true,
       "pwaInstallActionEnabled": true,
       "pwaInstallAppName": "Radius Test App",
-      "chatActionVisible": true,
       "bookmarkActionVisible": true,
       "bookmarkActionEnabled": true,
       "bookmarkActionBookmarked": true,
@@ -428,8 +425,18 @@
             "enabled": true,
             "toolbarOrder": 0,
             "badgeText": "",
-            "badgeBackgroundColor": [0, 0, 0, 0],
-            "badgeTextColor": [255, 255, 255, 255],
+            "badgeBackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "badgeTextColor": [
+              255,
+              255,
+              255,
+              255
+            ],
             "hasPopup": false,
             "popupOpen": false,
             "iconUrl": ""
@@ -442,8 +449,6 @@
         "pwaInstallActionVisible": false,
         "pwaInstallActionEnabled": false,
         "pwaInstallAppName": "Focused App",
-        "chatActionVisible": true,
-        "chatActionEnabled": true,
         "bookmarkActionVisible": true,
         "bookmarkActionEnabled": true,
         "bookmarkActionBookmarked": false,
@@ -461,7 +466,6 @@
         "trailingExtensionActionCount": 1,
         "trailingTerminalActionVisible": true,
         "trailingDiffActionVisible": false,
-        "trailingChatActionOccupied": true,
         "trailingCloseSplitVisible": true
       },
       {
@@ -493,8 +497,18 @@
             "enabled": true,
             "toolbarOrder": 0,
             "badgeText": "",
-            "badgeBackgroundColor": [0, 0, 0, 0],
-            "badgeTextColor": [255, 255, 255, 255],
+            "badgeBackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "badgeTextColor": [
+              255,
+              255,
+              255,
+              255
+            ],
             "hasPopup": true,
             "popupOpen": false,
             "iconUrl": ""
@@ -507,8 +521,6 @@
         "pwaInstallActionVisible": false,
         "pwaInstallActionEnabled": false,
         "pwaInstallAppName": null,
-        "chatActionVisible": false,
-        "chatActionEnabled": false,
         "bookmarkActionVisible": true,
         "bookmarkActionEnabled": true,
         "bookmarkActionBookmarked": false,
@@ -526,7 +538,6 @@
         "trailingExtensionActionCount": 2,
         "trailingTerminalActionVisible": true,
         "trailingDiffActionVisible": false,
-        "trailingChatActionOccupied": false,
         "trailingCloseSplitVisible": true
       }
     ],
@@ -686,64 +697,134 @@
   "intents": [
     {
       "action": "activate-tab",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "close-tab",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "focus-split-cell",
-      "fields": ["tabId", "cellId"],
-      "example": { "tabId": 11, "cellId": "cell-primary" }
+      "fields": [
+        "tabId",
+        "cellId"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary"
+      }
     },
     {
       "action": "close-split-cell",
-      "fields": ["tabId", "cellId"],
-      "example": { "tabId": 11, "cellId": "cell-primary" }
+      "fields": [
+        "tabId",
+        "cellId"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary"
+      }
     },
     {
       "action": "hover-tab",
-      "fields": ["tabId", "anchorRect"],
+      "fields": [
+        "tabId",
+        "anchorRect"
+      ],
       "example": {
         "tabId": 11,
-        "anchorRect": { "x": 8, "y": 90, "width": 210, "height": 34 }
+        "anchorRect": {
+          "x": 8,
+          "y": 90,
+          "width": 210,
+          "height": 34
+        }
       }
     },
     {
       "action": "leave-tab",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "open-tab-context-menu",
-      "fields": ["tabId", "groupId", "anchorRect", "point"],
+      "fields": [
+        "tabId",
+        "groupId",
+        "anchorRect",
+        "point"
+      ],
       "example": {
         "tabId": 11,
         "groupId": "group-contract",
-        "anchorRect": { "x": 8, "y": 90, "width": 210, "height": 34 },
-        "point": { "x": 28, "y": 102 }
+        "anchorRect": {
+          "x": 8,
+          "y": 90,
+          "width": 210,
+          "height": 34
+        },
+        "point": {
+          "x": 28,
+          "y": 102
+        }
       }
     },
     {
       "action": "open-group-context-menu",
-      "fields": ["groupId", "anchorRect", "point"],
+      "fields": [
+        "groupId",
+        "anchorRect",
+        "point"
+      ],
       "example": {
         "groupId": "group-contract",
-        "anchorRect": { "x": 8, "y": 90, "width": 210, "height": 34 },
-        "point": { "x": 28, "y": 102 }
+        "anchorRect": {
+          "x": 8,
+          "y": 90,
+          "width": 210,
+          "height": 34
+        },
+        "point": {
+          "x": 28,
+          "y": 102
+        }
       }
     },
     {
       "action": "open-section-context-menu",
-      "fields": ["sectionId", "collapsed", "anchorRect", "point"],
+      "fields": [
+        "sectionId",
+        "collapsed",
+        "anchorRect",
+        "point"
+      ],
       "example": {
         "sectionId": "section-contract",
         "collapsed": false,
-        "anchorRect": { "x": 160, "y": 90, "width": 20, "height": 20 },
-        "point": { "x": 160, "y": 110 }
+        "anchorRect": {
+          "x": 160,
+          "y": 90,
+          "width": 20,
+          "height": 20
+        },
+        "point": {
+          "x": 160,
+          "y": 110
+        }
       }
     },
     {
@@ -753,68 +834,104 @@
     },
     {
       "action": "set-sidebar-collapsed",
-      "fields": ["collapsed"],
-      "example": { "collapsed": true }
+      "fields": [
+        "collapsed"
+      ],
+      "example": {
+        "collapsed": true
+      }
     },
     {
       "action": "navigate-back",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "navigate-forward",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "reload-active-tab",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "focus-address",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
+      "fields": [
+        "tabId"
+      ],
+      "example": {
+        "tabId": 11
+      }
     },
     {
       "action": "open-extensions",
-      "fields": ["tabId"],
-      "example": { "tabId": 11 }
-    },
-    {
-      "action": "open-chat-panel",
-      "fields": ["tabId", "cellId"],
-      "nullableFields": ["cellId"],
-      "example": { "tabId": 11, "cellId": "cell-primary" }
-    },
-    {
-      "action": "chat-panel-command",
-      "fields": ["command", "surfaceId", "browserViewId", "conversationId"],
+      "fields": [
+        "tabId"
+      ],
       "example": {
-        "command": "expand",
-        "surfaceId": "sidechat:browser-view-contract",
-        "browserViewId": "browser-view-contract",
-        "conversationId": "conversation-contract"
+        "tabId": 11
       }
     },
     {
       "action": "toggle-terminal",
-      "fields": ["tabId", "cellId", "focusIfOpen"],
-      "nullableFields": ["cellId"],
-      "optionalFields": ["focusIfOpen"],
-      "example": { "tabId": 11, "cellId": "cell-primary", "focusIfOpen": false }
+      "fields": [
+        "tabId",
+        "cellId",
+        "focusIfOpen"
+      ],
+      "nullableFields": [
+        "cellId"
+      ],
+      "optionalFields": [
+        "focusIfOpen"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "focusIfOpen": false
+      }
     },
     {
       "action": "open-project-git-diff",
-      "fields": ["tabId", "cellId"],
-      "nullableFields": ["cellId"],
-      "example": { "tabId": 11, "cellId": "cell-primary" }
+      "fields": [
+        "tabId",
+        "cellId"
+      ],
+      "nullableFields": [
+        "cellId"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary"
+      }
     },
     {
       "action": "install-pwa",
-      "fields": ["tabId", "cellId"],
-      "nullableFields": ["cellId"],
-      "example": { "tabId": 11, "cellId": "cell-primary" }
+      "fields": [
+        "tabId",
+        "cellId"
+      ],
+      "nullableFields": [
+        "cellId"
+      ],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary"
+      }
     },
     {
       "action": "open-bookmark-editor",
@@ -836,8 +953,14 @@
     },
     {
       "action": "open-bookmark-bar-item",
-      "fields": ["tabId", "cellId", "bookmarkId"],
-      "nullableFields": ["cellId"],
+      "fields": [
+        "tabId",
+        "cellId",
+        "bookmarkId"
+      ],
+      "nullableFields": [
+        "cellId"
+      ],
       "example": {
         "tabId": 11,
         "cellId": "cell-primary",
@@ -846,9 +969,20 @@
     },
     {
       "action": "bookmark-bar-command",
-      "fields": ["tabId", "cellId", "bookmarkId", "command", "value"],
-      "nullableFields": ["cellId", "bookmarkId"],
-      "optionalFields": ["value"],
+      "fields": [
+        "tabId",
+        "cellId",
+        "bookmarkId",
+        "command",
+        "value"
+      ],
+      "nullableFields": [
+        "cellId",
+        "bookmarkId"
+      ],
+      "optionalFields": [
+        "value"
+      ],
       "example": {
         "tabId": 11,
         "cellId": "cell-primary",
@@ -903,7 +1037,9 @@
         "extensionId",
         "anchorRect"
       ],
-      "nullableFields": ["cellId"],
+      "nullableFields": [
+        "cellId"
+      ],
       "example": {
         "tabId": 11,
         "cellId": "cell-primary",
@@ -925,7 +1061,9 @@
         "anchorRect",
         "point"
       ],
-      "nullableFields": ["cellId"],
+      "nullableFields": [
+        "cellId"
+      ],
       "example": {
         "tabId": 11,
         "cellId": "cell-primary",
@@ -944,17 +1082,34 @@
     },
     {
       "action": "open-split-menu",
-      "fields": ["tabId", "cellId", "anchorRect"],
+      "fields": [
+        "tabId",
+        "cellId",
+        "anchorRect"
+      ],
       "example": {
         "tabId": 11,
         "cellId": "cell-primary",
-        "anchorRect": { "x": 948, "y": 12, "width": 24, "height": 24 }
+        "anchorRect": {
+          "x": 948,
+          "y": 12,
+          "width": 24,
+          "height": 24
+        }
       }
     },
     {
       "action": "split-menu-command",
-      "fields": ["tabId", "cellId", "command", "targetTabId"],
-      "nullableFields": ["cellId", "targetTabId"],
+      "fields": [
+        "tabId",
+        "cellId",
+        "command",
+        "targetTabId"
+      ],
+      "nullableFields": [
+        "cellId",
+        "targetTabId"
+      ],
       "example": {
         "tabId": 11,
         "cellId": "cell-primary",
@@ -973,58 +1128,118 @@
       "example": {}
     },
     {
+      "action": "select-space",
+      "fields": ["profileId"],
+      "example": {"profileId": "work"}
+    },
+    {
       "action": "open-profile-menu",
-      "fields": ["anchorRect"],
+      "fields": [
+        "anchorRect"
+      ],
       "example": {
-        "anchorRect": { "x": 8, "y": 8, "width": 28, "height": 28 }
+        "anchorRect": {
+          "x": 8,
+          "y": 8,
+          "width": 28,
+          "height": 28
+        }
       }
     },
     {
       "action": "open-tab-search",
-      "fields": ["anchorRect"],
+      "fields": [
+        "anchorRect"
+      ],
       "example": {
-        "anchorRect": { "x": 184, "y": 8, "width": 28, "height": 28 }
+        "anchorRect": {
+          "x": 184,
+          "y": 8,
+          "width": 28,
+          "height": 28
+        }
       }
     },
     {
       "action": "open-downloads",
-      "fields": ["anchorRect"],
+      "fields": [
+        "anchorRect"
+      ],
       "example": {
-        "anchorRect": { "x": 142, "y": 8, "width": 42, "height": 32 }
+        "anchorRect": {
+          "x": 142,
+          "y": 8,
+          "width": 42,
+          "height": 32
+        }
       }
     },
     {
       "action": "new-worktree-in-section",
-      "fields": ["sectionId"],
-      "example": { "sectionId": "section-contract" }
+      "fields": [
+        "sectionId"
+      ],
+      "example": {
+        "sectionId": "section-contract"
+      }
     },
     {
       "action": "resize-sidebar",
-      "fields": ["width"],
-      "example": { "width": 248 }
+      "fields": [
+        "width"
+      ],
+      "example": {
+        "width": 248
+      }
     },
     {
       "action": "resize-split",
-      "fields": ["sessionId", "sequence", "phase", "splitId", "beforeIndex", "sizes"],
+      "fields": [
+        "sessionId",
+        "sequence",
+        "phase",
+        "splitId",
+        "beforeIndex",
+        "sizes"
+      ],
       "example": {
         "sessionId": "native-split-resize-contract",
         "sequence": 2,
         "phase": "update",
         "splitId": "split-contract",
         "beforeIndex": 0,
-        "sizes": [0.6, 0.4]
+        "sizes": [
+          0.6,
+          0.4
+        ]
       }
     },
     {
       "action": "tab-command",
-      "fields": ["tabId", "command", "value"],
-      "optionalFields": ["value"],
-      "example": { "tabId": 11, "command": "rename-tab", "value": "Renamed Tab" }
+      "fields": [
+        "tabId",
+        "command",
+        "value"
+      ],
+      "optionalFields": [
+        "value"
+      ],
+      "example": {
+        "tabId": 11,
+        "command": "rename-tab",
+        "value": "Renamed Tab"
+      }
     },
     {
       "action": "group-command",
-      "fields": ["groupId", "command", "value"],
-      "optionalFields": ["value"],
+      "fields": [
+        "groupId",
+        "command",
+        "value"
+      ],
+      "optionalFields": [
+        "value"
+      ],
       "example": {
         "groupId": "group-contract",
         "command": "rename-group",
@@ -1033,14 +1248,29 @@
     },
     {
       "action": "tab-tear-out",
-      "fields": ["operationId", "tabId", "sequence", "phase", "pointer", "tabRect"],
+      "fields": [
+        "operationId",
+        "tabId",
+        "sequence",
+        "phase",
+        "pointer",
+        "tabRect"
+      ],
       "example": {
         "operationId": "native-tab-tear-out-contract",
         "tabId": 11,
         "sequence": 0,
         "phase": "begin",
-        "pointer": { "x": 420, "y": 180 },
-        "tabRect": { "x": 20, "y": 96, "width": 210, "height": 34 }
+        "pointer": {
+          "x": 420,
+          "y": 180
+        },
+        "tabRect": {
+          "x": 20,
+          "y": 96,
+          "width": 210,
+          "height": 34
+        }
       }
     },
     {
@@ -1056,10 +1286,17 @@
         "targetPosition",
         "index"
       ],
-      "nullableFields": ["targetGroupId", "targetGroupTabIndex", "targetPinnedIndex"],
+      "nullableFields": [
+        "targetGroupId",
+        "targetGroupTabIndex",
+        "targetPinnedIndex"
+      ],
       "example": {
         "tabId": 11,
-        "tabIds": [11, 12],
+        "tabIds": [
+          11,
+          12
+        ],
         "targetTabId": 13,
         "targetGroupId": null,
         "targetGroupTabIndex": null,
@@ -1071,7 +1308,12 @@
     },
     {
       "action": "reorder-group",
-      "fields": ["groupId", "index", "targetPinned", "targetSectionIndex"],
+      "fields": [
+        "groupId",
+        "index",
+        "targetPinned",
+        "targetSectionIndex"
+      ],
       "example": {
         "groupId": "group-contract",
         "index": 1,

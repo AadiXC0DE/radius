@@ -9,7 +9,6 @@ import {
   DEFAULT_CHAT_CHROME_TITLE,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
-import type { ChatPanelMode } from '../context/chat-panel-context'
 import {
   dedupeConversations,
   generateConversationId,
@@ -44,7 +43,7 @@ import {
 } from './renderer-chat-host-store'
 import { rendererChatRuntimeService } from './renderer-chat-runtime-service'
 
-export type ChatSurfaceKind = 'chat-page' | 'sidechat'
+export type ChatSurfaceKind = 'chat-page'
 
 export interface ChatSurfaceBinding {
   surfaceId: string
@@ -52,20 +51,6 @@ export interface ChatSurfaceBinding {
   conversationId: string
   browserTabId: number
   browserViewId?: string
-}
-
-export interface RendererChatPanelCommands {
-  openDocked: (
-    seedPrompt?: string,
-    browserTabId?: number | null,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-  ) => ActiveConversationIdentity | null
-  openFullscreen: (
-    seedPrompt?: string,
-    browserTabId?: number | null,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-  ) => ActiveConversationIdentity | null
-  close: () => boolean
 }
 
 interface RendererChatConversationStateStore {
@@ -78,10 +63,6 @@ interface RendererChatConversationTabExtrasStore {
   getExtras: (tabId: number) => BrowserShellTabExtras | undefined
   updateExtras: (tabId: number, patch: Partial<BrowserShellTabExtras>) => BrowserShellTabExtras
   removeExtras: (tabId: number) => void
-}
-
-interface CreateConversationBindingOptions {
-  bindToTab?: boolean
 }
 
 interface RendererChatRuntimeMutationService {
@@ -243,88 +224,6 @@ export function fallbackBrowserViewContextForTab(
   }
 }
 
-export function closeActiveChatPanelState(
-  previous: BrowserShellChatHostState,
-): BrowserShellChatHostState {
-  const activeBrowserTabId = previous.activeBrowserTabId
-  const viewId = previous.activeBrowserViewContext?.id
-    ?? (activeBrowserTabId === null
-      ? null
-      : fallbackBrowserViewContextForTab(activeBrowserTabId).id)
-  if (!viewId && activeBrowserTabId === null) return previous
-  const currentMode = viewId
-    ? previous.modeByBrowserViewId[viewId] ?? 'closed'
-    : activeBrowserTabId === null
-      ? 'closed'
-      : previous.modeByBrowserTabId[activeBrowserTabId] ?? 'closed'
-  if (currentMode === 'closed') return previous
-
-  return {
-    ...previous,
-    ...(viewId
-      ? { modeByBrowserViewId: { ...previous.modeByBrowserViewId, [viewId]: 'closed' } }
-      : {}),
-    ...(activeBrowserTabId !== null
-      ? {
-          modeByBrowserTabId: {
-            ...previous.modeByBrowserTabId,
-            [activeBrowserTabId]: 'closed',
-          },
-          pendingSeedByBrowserTabId: {
-            ...previous.pendingSeedByBrowserTabId,
-            [activeBrowserTabId]: null,
-          },
-          pendingSeedMentionContextsByBrowserTabId: {
-            ...previous.pendingSeedMentionContextsByBrowserTabId,
-            [activeBrowserTabId]: [],
-          },
-          pendingSeedHtmlContentByBrowserTabId: {
-            ...previous.pendingSeedHtmlContentByBrowserTabId,
-            [activeBrowserTabId]: undefined,
-          },
-          pendingSeedImageAttachmentsByBrowserTabId: {
-            ...previous.pendingSeedImageAttachmentsByBrowserTabId,
-            [activeBrowserTabId]: [],
-          },
-        }
-      : {}),
-  }
-}
-
-function browserTabUrlFromState(
-  state: BrowserShellChatHostState,
-  browserTabId: number,
-): string | undefined {
-  return state.browserTabs.find((tab) => tab.tabId === browserTabId)?.url
-}
-
-function isChatPageContextUrl(rawUrl: string | undefined): boolean {
-  return /^radius:\/\/chat(?:[/?#]|$)/i.test(rawUrl?.trim() ?? '')
-}
-
-function chatPageConversationIdFromUrl(rawUrl: string | undefined): string | null {
-  const url = rawUrl?.trim()
-  if (!url || !isChatPageContextUrl(url)) return null
-  try {
-    return new URL(url).searchParams.get('id')?.trim() || null
-  } catch {
-    return null
-  }
-}
-
-export function preferredSideChatOwnerTabId(
-  state: BrowserShellChatHostState,
-  requestedTabId: number,
-  browserViewContext: BrowserShellBrowserViewContext,
-): number {
-  const requestedUrl = browserTabUrlFromState(state, requestedTabId)
-  if (!isChatPageContextUrl(requestedUrl)) return requestedTabId
-  return browserViewContext.visibleBrowserTabIds.find((tabId) => {
-    const tabUrl = browserTabUrlFromState(state, tabId)
-    return tabId !== requestedTabId && !isChatPageContextUrl(tabUrl) && Boolean(tabUrl?.trim())
-  }) ?? requestedTabId
-}
-
 export function chatPageSurfaceBinding(
   browserTabId: number,
   conversationId: string,
@@ -337,29 +236,15 @@ export function chatPageSurfaceBinding(
   }
 }
 
-export function sideChatSurfaceBinding(
-  browserViewContext: BrowserShellBrowserViewContext,
-  browserTabId: number,
-  conversationId: string,
-): ChatSurfaceBinding {
-  return {
-    surfaceId: `sidechat:${browserViewContext.id}`,
-    surfaceKind: 'sidechat',
-    conversationId,
-    browserTabId,
-    browserViewId: browserViewContext.id,
-  }
-}
-
 /**
  * Renderer-window chat application service.
  *
- * It owns conversation materialization and panel-opening transactions without
+ * It owns conversation materialization and tab bindings without
  * depending on a mounted React provider. The chat store remains authoritative
  * for Radius conversation state and Electron remains authoritative for browser
- * tabs; this service only joins those identities into a sidechat binding.
+ * tabs; this service joins conversations to explicit chat-page bindings.
  */
-export class RendererChatConversationService implements RendererChatPanelCommands {
+export class RendererChatConversationService {
   constructor(
     private readonly state: RendererChatConversationStateStore = rendererChatHostStore,
     private readonly tabExtras: RendererChatConversationTabExtrasStore = browserShellTabExtrasStore,
@@ -378,100 +263,6 @@ export class RendererChatConversationService implements RendererChatPanelCommand
     ...request,
     conversationId: this.makeConversationId(request.browserTabId),
   })
-
-  readonly openConversationForSurfaceBinding = (
-    request: EnsureConversationRequest & { conversationId?: string },
-  ): ActiveConversationIdentity => {
-    const scopeId = getBrowserShellConversationScopeId(request)
-    const currentState = this.currentState()
-    if (request.conversationId) {
-      const found = findConversationById(currentState, request.conversationId, scopeId)
-      if (found) {
-        return {
-          browserTabId: request.browserTabId,
-          scopeId: found.scopeId,
-          conversation: found.conversation,
-        }
-      }
-      return this.createConversationWithIdForBinding(
-        { ...request, conversationId: request.conversationId },
-        { bindToTab: false },
-      )
-    }
-
-    return this.createConversationWithIdForBinding(
-      { ...request, conversationId: this.makeConversationId(request.browserTabId) },
-      { bindToTab: false },
-    )
-  }
-
-  readonly createConversationForBrowserView = (
-    request: EnsureConversationRequest,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-    mode?: Exclude<ChatPanelMode, 'closed'>,
-  ): ActiveConversationIdentity => {
-    const currentState = this.currentState()
-    const targetViewContext = browserViewContext
-      ?? currentState.activeBrowserViewContext
-      ?? fallbackBrowserViewContextForTab(request.browserTabId)
-    const ownerTabId = preferredSideChatOwnerTabId(
-      currentState,
-      request.browserTabId,
-      targetViewContext,
-    )
-    const ownerExtras = this.tabExtras.getExtras(ownerTabId)
-      ?? currentState.tabExtrasById[ownerTabId]
-    const identity = this.openConversationForSurfaceBinding({
-      ...request,
-      browserTabId: ownerTabId,
-      profileId: request.profileId ?? ownerExtras?.profileId,
-      projectPath: request.projectPath ?? ownerExtras?.projectPath,
-      projectLabel: request.projectLabel ?? ownerExtras?.projectLabel,
-      browsingSessionId: request.browsingSessionId ?? ownerExtras?.browsingSessionId,
-      persistenceRootPath: request.persistenceRootPath ?? ownerExtras?.persistenceRootPath,
-    })
-    const binding = sideChatSurfaceBinding(
-      targetViewContext,
-      ownerTabId,
-      identity.conversation.id,
-    )
-    this.state.setState((previous) => ({
-      ...previous,
-      activeBrowserTabId: binding.browserTabId,
-      activeBrowserViewContext: targetViewContext,
-      activeConversationIdByBrowserViewId: {
-        ...previous.activeConversationIdByBrowserViewId,
-        [targetViewContext.id]: binding.conversationId,
-      },
-      ...(mode
-        ? { modeByBrowserViewId: { ...previous.modeByBrowserViewId, [targetViewContext.id]: mode } }
-        : {}),
-      modeByBrowserTabId: mode
-        ? { ...previous.modeByBrowserTabId, [binding.browserTabId]: mode }
-        : previous.modeByBrowserTabId,
-    }))
-    return {
-      ...identity,
-      browserTabId: binding.browserTabId,
-      browserViewContext: targetViewContext,
-    }
-  }
-
-  readonly openDocked: RendererChatPanelCommands['openDocked'] = (
-    seedPrompt,
-    browserTabId,
-    browserViewContext,
-  ) => this.openPanel('docked', seedPrompt, browserTabId, browserViewContext)
-
-  readonly openFullscreen: RendererChatPanelCommands['openFullscreen'] = (
-    seedPrompt,
-    browserTabId,
-    browserViewContext,
-  ) => this.openPanel('fullscreen', seedPrompt, browserTabId, browserViewContext)
-
-  readonly close: RendererChatPanelCommands['close'] = () => (
-    this.state.setState(closeActiveChatPanelState)
-  )
 
   readonly clearPendingSeedForBrowserTab = (browserTabId: number): boolean => (
     this.state.setState((previous) => ({
@@ -771,7 +562,6 @@ export class RendererChatConversationService implements RendererChatPanelCommand
       const { [browserTabId]: _removed, ...activeConversationIdByBrowserTabId } =
         previous.activeConversationIdByBrowserTabId
       const { [browserTabId]: _removedExtras, ...tabExtrasById } = previous.tabExtrasById
-      const { [browserTabId]: _removedMode, ...modeByBrowserTabId } = previous.modeByBrowserTabId
       const activeBrowserViewContext = previous.activeBrowserViewContext
         ? (() => {
             const visibleBrowserTabIds = previous.activeBrowserViewContext.visibleBrowserTabIds
@@ -790,7 +580,6 @@ export class RendererChatConversationService implements RendererChatPanelCommand
         ...previous,
         activeConversationIdByBrowserTabId,
         tabExtrasById,
-        modeByBrowserTabId,
         ...removePendingSeedMaps(previous, browserTabId),
         activeBrowserTabId: previous.activeBrowserTabId === browserTabId
           ? null
@@ -992,12 +781,8 @@ export class RendererChatConversationService implements RendererChatPanelCommand
 
   private createConversationWithIdForBinding(
     request: EnsureConversationRequest & { conversationId: string },
-    options: CreateConversationBindingOptions = {},
   ): ActiveConversationIdentity {
-    const bindToTab = options.bindToTab !== false
-    const binding = bindToTab
-      ? chatPageSurfaceBinding(request.browserTabId, request.conversationId)
-      : null
+    const binding = chatPageSurfaceBinding(request.browserTabId, request.conversationId)
     const scopeId = getBrowserShellConversationScopeId(request)
     const now = this.now()
     const currentState = this.currentState()
@@ -1126,7 +911,6 @@ export class RendererChatConversationService implements RendererChatPanelCommand
           [scopeId]: nextHistory,
         },
       }
-      if (!binding) return nextState
 
       const liveExtras = this.tabExtras.getExtras(binding.browserTabId)
       return {
@@ -1155,99 +939,6 @@ export class RendererChatConversationService implements RendererChatPanelCommand
       }
     })
     return { browserTabId: request.browserTabId, scopeId, conversation: nextConversation }
-  }
-
-  private openPanel(
-    mode: Exclude<ChatPanelMode, 'closed'>,
-    seedPrompt?: string,
-    browserTabId?: number | null,
-    browserViewContext?: BrowserShellBrowserViewContext | null,
-  ): ActiveConversationIdentity | null {
-    const normalizedSeed = seedPrompt?.trim() || null
-    const currentState = this.currentState()
-    const requestedViewContext = browserViewContext ?? null
-    const targetTabId = browserTabId
-      ?? requestedViewContext?.focusedBrowserTabId
-      ?? requestedViewContext?.visibleBrowserTabIds[0]
-      ?? currentState.activeBrowserTabId
-    if (targetTabId === null || targetTabId === undefined) return null
-    const activeViewContainsTarget =
-      currentState.activeBrowserViewContext?.visibleBrowserTabIds.includes(targetTabId) === true
-      || currentState.activeBrowserViewContext?.focusedBrowserTabId === targetTabId
-    const targetViewContext = requestedViewContext
-      ?? (activeViewContainsTarget ? currentState.activeBrowserViewContext : null)
-      ?? fallbackBrowserViewContextForTab(targetTabId)
-    const ownerTabId = preferredSideChatOwnerTabId(
-      currentState,
-      targetTabId,
-      targetViewContext,
-    )
-    const extras = this.tabExtras.getExtras(ownerTabId)
-      ?? currentState.tabExtrasById[ownerTabId]
-    const triggeringTabUrl = browserTabUrlFromState(currentState, targetTabId)
-    const existingViewConversationId =
-      currentState.activeConversationIdByBrowserViewId[targetViewContext.id]
-    const triggeringChatConversationId = chatPageConversationIdFromUrl(triggeringTabUrl)
-    const reusableViewConversationId = existingViewConversationId === triggeringChatConversationId
-      ? undefined
-      : existingViewConversationId
-    const identity = this.openConversationForSurfaceBinding({
-      browserTabId: ownerTabId,
-      profileId: extras?.profileId,
-      projectPath: extras?.projectPath,
-      projectLabel: extras?.projectLabel,
-      browsingSessionId: extras?.browsingSessionId,
-      persistenceRootPath: extras?.persistenceRootPath,
-      label: DEFAULT_CHAT_CHROME_TITLE,
-      ...(reusableViewConversationId ? { conversationId: reusableViewConversationId } : {}),
-    })
-    const binding = sideChatSurfaceBinding(
-      targetViewContext,
-      ownerTabId,
-      identity.conversation.id,
-    )
-    this.state.setState((previous) => ({
-      ...previous,
-      activeBrowserTabId: binding.browserTabId,
-      activeBrowserViewContext: targetViewContext,
-      activeConversationIdByBrowserViewId: {
-        ...previous.activeConversationIdByBrowserViewId,
-        [targetViewContext.id]: binding.conversationId,
-      },
-      modeByBrowserViewId: {
-        ...previous.modeByBrowserViewId,
-        [targetViewContext.id]: mode,
-      },
-      modeByBrowserTabId: {
-        ...previous.modeByBrowserTabId,
-        [binding.browserTabId]: mode,
-      },
-      ...(normalizedSeed
-        ? {
-            pendingSeedByBrowserTabId: {
-              ...previous.pendingSeedByBrowserTabId,
-              [binding.browserTabId]: normalizedSeed,
-            },
-            pendingSeedMentionContextsByBrowserTabId: {
-              ...previous.pendingSeedMentionContextsByBrowserTabId,
-              [binding.browserTabId]: [],
-            },
-            pendingSeedHtmlContentByBrowserTabId: {
-              ...previous.pendingSeedHtmlContentByBrowserTabId,
-              [binding.browserTabId]: undefined,
-            },
-            pendingSeedImageAttachmentsByBrowserTabId: {
-              ...previous.pendingSeedImageAttachmentsByBrowserTabId,
-              [binding.browserTabId]: [],
-            },
-          }
-        : {}),
-    }))
-    return {
-      ...identity,
-      browserTabId: binding.browserTabId,
-      browserViewContext: targetViewContext,
-    }
   }
 
   private currentState(): BrowserShellChatHostState {

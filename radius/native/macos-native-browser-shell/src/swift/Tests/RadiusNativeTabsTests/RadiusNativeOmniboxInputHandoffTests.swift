@@ -185,7 +185,8 @@ final class RadiusNativeOmniboxInputHandoffTests: XCTestCase {
       ]
       XCTAssertTrue(editor.update(.init(suggestions: suggestions, resultSeq: 1, sessionId: "search")))
       let second = try row("two", in: editor)
-      try enter(second, in: window)
+      // A real pointer move, not a tracking-area reentry after the text edit.
+      try move(second, in: window, by: 2)
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.moveUp(_:))))
       XCTAssertEqual(editor.debugSelectedIndex, 0)
       XCTAssertTrue(editor.update(.init(suggestions: suggestions, resultSeq: 2, sessionId: "search")))
@@ -215,6 +216,120 @@ final class RadiusNativeOmniboxInputHandoffTests: XCTestCase {
       XCTAssertEqual(editor.debugSelectedIndex, 1)
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.cancelOperation(_:))))
       XCTAssertFalse(editor.isSessionActive)
+    }
+  }
+
+  private func fieldEditor(in editor: NSView) throws -> NSTextView {
+    let field = try XCTUnwrap(descendants(editor).first {
+      $0.accessibilityIdentifier() == "radius.omnibar.input"
+    } as? NSTextField)
+    return try XCTUnwrap(field.currentEditor() as? NSTextView)
+  }
+
+  private func searchResults(in editor: RadiusNativeOmniboxEditorView, sequence: Int = 1) throws -> NSView {
+    XCTAssertTrue(editor.update(.init(suggestions: [
+      .init(id: "first", title: "First result", url: "https://first.example.test"),
+      .init(id: "second", title: "Second result", url: "https://second.example.test")
+    ], defaultIndex: 0, resultSeq: sequence, sessionId: "typing")))
+    editor.layoutSubtreeIfNeeded()
+    return try row("second", in: editor)
+  }
+
+  func testTypingAfterActionHoverOwnsSelectionAcrossResultUpdates() throws {
+    for dark in [false, true] {
+      try withEditor(dark: dark) { window, editor, inputs, responses in
+        try enter(row("chat", in: editor), in: window)
+        let field = try fieldEditor(in: editor)
+        field.insertText("m", replacementRange: field.selectedRange())
+        let second = try searchResults(in: editor)
+        let count = inputs().count
+        try enter(second, in: window)
+        XCTAssertEqual(editor.debugSelectedIndex, 0)
+        XCTAssertEqual(field.string, "m", "A result appearing under a stationary pointer must not replace typing")
+        XCTAssertEqual(inputs().count, count)
+        field.insertText("on", replacementRange: field.selectedRange())
+        _ = try searchResults(in: editor, sequence: 2)
+        second.updateTrackingAreas()
+        try enter(second, in: window)
+        XCTAssertEqual(field.string, "mon")
+        XCTAssertEqual(inputs().last?.value, "mon")
+        XCTAssertTrue(window.firstResponder === field)
+        editor.debugSubmit()
+        XCTAssertEqual(responses().first?.selectedSuggestion?.id, "first")
+      }
+    }
+  }
+
+  func testTypingAfterSearchHoverBlocksReentryButAllowsRealPointerMotion() throws {
+    try withEditor { window, editor, inputs, _ in
+      editor.debugReplaceText("m")
+      let second = try searchResults(in: editor)
+      try move(second, in: window, by: 2)
+      XCTAssertEqual(editor.debugSelectedIndex, 1)
+      let field = try fieldEditor(in: editor)
+      field.insertText("mo", replacementRange: NSRange(location: 0, length: (field.string as NSString).length))
+      _ = try searchResults(in: editor, sequence: 2)
+      let count = inputs().count
+      try enter(second, in: window)
+      try move(second, in: window, by: 2)
+      XCTAssertEqual(editor.debugSelectedIndex, 0)
+      XCTAssertEqual(field.string, "mo")
+      XCTAssertEqual(inputs().count, count)
+      XCTAssertEqual(second.layer?.backgroundColor?.alpha, 0)
+      try move(second, in: window, by: 4)
+      XCTAssertEqual(editor.debugSelectedIndex, 1, "Actual pointer motion must still select a result")
+      XCTAssertEqual(inputs().count, count + 1)
+    }
+  }
+
+  func testPasteAfterHoverOwnsSelectionAcrossResultUpdates() throws {
+    try withEditor { window, editor, inputs, _ in
+      try enter(row("chat", in: editor), in: window)
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
+      pasteboard.setString("pasted query", forType: .string)
+      XCTAssertTrue(editor.debugCommitExternalText(from: pasteboard))
+      let second = try searchResults(in: editor)
+      let count = inputs().count
+      try enter(second, in: window)
+      XCTAssertEqual(editor.debugSelectedIndex, 0)
+      XCTAssertEqual(editor.debugTextValue, "pasted query")
+      XCTAssertEqual(inputs().count, count)
+    }
+  }
+
+  func testDeletionBackToDefaultActionsDoesNotRestoreOldHover() throws {
+    try withEditor { window, editor, inputs, _ in
+      let chat = try row("chat", in: editor)
+      try enter(chat, in: window)
+      let field = try fieldEditor(in: editor)
+      field.insertText("m", replacementRange: field.selectedRange())
+      field.deleteBackward(nil)
+      let count = inputs().count
+      try enter(chat, in: window)
+      XCTAssertEqual(editor.debugTextValue, "")
+      XCTAssertEqual(editor.debugSelectedIndex, 0)
+      XCTAssertEqual(inputs().count, count)
+      XCTAssertEqual(chat.layer?.backgroundColor?.alpha, 0)
+    }
+  }
+
+  func testCompositionCommitKeepsTypingOwnershipOverStationaryPointer() throws {
+    try withEditor { window, editor, inputs, _ in
+      try enter(row("chat", in: editor), in: window)
+      let field = try fieldEditor(in: editor)
+      field.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0),
+        replacementRange: NSRange(location: NSNotFound, length: 0))
+      XCTAssertTrue(field.hasMarkedText())
+      field.insertText("日本", replacementRange: NSRange(location: NSNotFound, length: 0))
+      XCTAssertFalse(field.hasMarkedText())
+      let second = try searchResults(in: editor)
+      let count = inputs().count
+      try enter(second, in: window)
+      XCTAssertEqual(field.string, "日本")
+      XCTAssertEqual(editor.debugSelectedIndex, 0)
+      XCTAssertEqual(inputs().count, count)
+      XCTAssertTrue(window.firstResponder === field)
     }
   }
 }

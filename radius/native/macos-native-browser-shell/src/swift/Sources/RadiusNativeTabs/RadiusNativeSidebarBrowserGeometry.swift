@@ -34,7 +34,7 @@ enum RadiusNativeSidebarBrowserGeometry {
     return .init(omniboxSurfaceFrame: field, omniboxActivationFrame: field,
       splitControlFrame: action(1), pwaControlFrame: nil, bookmarkControlFrame: nil,
       siteControlFrame: action(0), extensionToolbarFrame: nil, terminalControlFrame: nil,
-      diffControlFrame: nil, chatControlFrame: nil, closeSplitControlFrame: closeFrame)
+      diffControlFrame: nil, closeSplitControlFrame: closeFrame)
   }
 
   static func toolbar(sidebarWidth: CGFloat, origin: CGPoint = .zero) -> RadiusNativeToolbarGeometryLayout {
@@ -45,7 +45,7 @@ enum RadiusNativeSidebarBrowserGeometry {
       splitControlFrame: nil, pwaControlFrame: nil, bookmarkControlFrame: nil,
       siteControlFrame: CGRect(x: field.maxX - 30, y: field.midY - 12, width: 24, height: 24),
       extensionToolbarFrame: nil, terminalControlFrame: nil, diffControlFrame: nil,
-      chatControlFrame: nil, closeSplitControlFrame: nil)
+      closeSplitControlFrame: nil)
   }
 
   /// Keep a constant editor origin while results stream. The top is centered

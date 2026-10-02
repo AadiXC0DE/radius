@@ -174,6 +174,8 @@ export class RendererNewtabCommandService {
     this.unsubscribeTabRemoved = binding.manager.onTabRemoved((webContents) => {
       if (!this.currentBinding(owner, generation)) return
       this.readyTabIds.delete(webContents.id)
+      // A destroyed page cannot reliably publish its unmount cleanup.
+      setTerminalTabDisplayState(webContents.id, { title: null, cliAppId: null })
     })
     this.syncAuthCompletionListener(owner, generation)
     this.consumePendingAuthCompleted(owner, generation, 'runtime-ready')
@@ -218,9 +220,9 @@ export class RendererNewtabCommandService {
         if (!this.currentBinding(owner, generation)) return
         setTerminalTabCommandRunning(browserTabId, running)
       },
-      onTerminalDisplayChanged: ({ browserTabId, title, cliAppId }) => {
+      onTerminalDisplayChanged: ({ browserTabId, ...display }) => {
         if (!this.currentBinding(owner, generation)) return
-        setTerminalTabDisplayState(browserTabId, { title, cliAppId })
+        setTerminalTabDisplayState(browserTabId, display)
       },
       onStartChat: (request) => {
         if (this.currentBinding(owner, generation)) dispatchNewtabStartChat(request)

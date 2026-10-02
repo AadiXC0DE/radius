@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { getRadiusConfig } from './radius-config'
 
 import { app, session, type Session } from 'electron'
 
@@ -1585,6 +1586,11 @@ export async function buildNativeSettingsSnapshot(
           toolbarIcon: pane.toolbarIcon,
           rows: [
             sectionHeader('files-header', 'Files'),
+            infoRow('radius-config', 'Open config.toml', {
+              description: getRadiusConfig().diagnostic ?? 'One file for settings, shortcuts and Actions. Changes reload automatically.',
+              value: getRadiusConfig().path,
+              actionPayload: { type: 'open-radius-config' },
+            }),
             infoRow('preferred-editor', 'Default IDE', {
               value: getPreferredEditorLabel(preferences.preferredEditor),
               menuOptions: buildPreferredEditorMenuOptions(preferences.preferredEditor),
@@ -1601,13 +1607,13 @@ export async function buildNativeSettingsSnapshot(
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
             infoRow('default-chat-model', 'Default model', {
-              description: 'Model new agent chats start with. Saved to ~/.radius/settings.toml.',
+              description: 'Model new agent chats start with. Saved to ~/.radius/config.toml.',
               value: defaultChatModelMenu.value,
               menuOptions: defaultChatModelMenu.menuOptions,
             }),
             ...(defaultChatEffortMenu
               ? [infoRow('default-chat-effort', 'Default effort', {
-                  description: 'Reasoning effort new agent chats start with. Saved to ~/.radius/settings.toml.',
+                  description: 'Reasoning effort new agent chats start with. Saved to ~/.radius/config.toml.',
                   value: defaultChatEffortMenu.value,
                   menuOptions: defaultChatEffortMenu.menuOptions,
                 })]
@@ -1704,6 +1710,8 @@ export async function buildNativeSettingsSnapshot(
     metadata: {
       profileId: options?.profileId,
       workspacePath: options?.workspacePath,
+      createProfile: options?.createProfile,
+      sourceWindowId: options?.sourceWindowId,
     },
   }
 }

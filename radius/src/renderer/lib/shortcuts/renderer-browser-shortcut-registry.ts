@@ -37,6 +37,12 @@ export class RendererBrowserShortcutRegistry {
     Map<object, Registration>
   >()
   private nextSequence = 0
+  private readonly listeners = new Set<() => void>()
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
 
   register(
     id: BrowserShortcutId,
@@ -44,6 +50,7 @@ export class RendererBrowserShortcutRegistry {
     handler: BrowserShortcutHandler,
     priority: RendererBrowserShortcutPriority = 'application',
   ): () => void {
+    const wasAvailable = this.registrations.has(id)
     const token = Symbol(id)
     const registrations = this.registrations.get(id) ?? new Map<object, Registration>()
     registrations.set(owner, {
@@ -54,11 +61,15 @@ export class RendererBrowserShortcutRegistry {
       token,
     })
     this.registrations.set(id, registrations)
+    if (!wasAvailable) this.notifyAvailabilityChanged()
     return () => {
       const current = this.registrations.get(id)
       if (current?.get(owner)?.token !== token) return
       current.delete(owner)
-      if (current.size === 0) this.registrations.delete(id)
+      if (current.size === 0) {
+        this.registrations.delete(id)
+        this.notifyAvailabilityChanged()
+      }
     }
   }
 
@@ -84,6 +95,10 @@ export class RendererBrowserShortcutRegistry {
       }
     }
     return winner
+  }
+
+  private notifyAvailabilityChanged(): void {
+    for (const listener of this.listeners) listener()
   }
 }
 

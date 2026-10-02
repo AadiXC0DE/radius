@@ -37,7 +37,6 @@ import {
   shouldCommitPinnedTabReorderOnRelease,
   tabMetadataWithChatRestore,
   tabToActivateAfterClosingTabGroup,
-  tabToActivateAfterTabGroupCollapse,
   toggleTabGroupCollapsed,
   type TabGroup,
   type SidebarTabGroupSlot,
@@ -1136,42 +1135,6 @@ test('pinned tab reorder commits from pinned drop-zone release', () => {
     }),
     false,
   )
-})
-
-test('tab group collapse selects the next tab when its active tab is in the group', () => {
-  const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [2], collapsed: false, createdAt: 1 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3], 2, 'group'), 3)
-})
-
-test('tab group collapse falls back to previous tab at the end of the strip', () => {
-  const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [3, 4], collapsed: false, createdAt: 1 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4], 3, 'group'), 2)
-})
-
-test('tab group collapse selects outside the group for active multi-tab groups', () => {
-  const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [2, 3], collapsed: false, createdAt: 1 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4], 2, 'group'), 4)
-})
-
-test('tab group collapse leaves selection alone when collapse should not steal focus', () => {
-  const groups: TabGroup[] = [
-    { id: 'single', name: 'Single', tabIds: [2], collapsed: false, createdAt: 1 },
-    { id: 'multi', name: 'Multi', tabIds: [3, 4], collapsed: false, createdAt: 2 },
-    { id: 'collapsed', name: 'Collapsed', tabIds: [5], collapsed: true, createdAt: 3 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4, 5], 1, 'single'), null)
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [3, 4], 3, 'multi'), null)
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4, 5], 5, 'collapsed'), null)
 })
 
 test('closing active tab group selects the next tab outside the group', () => {

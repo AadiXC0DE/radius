@@ -60,9 +60,6 @@ function chatState(overrides: Partial<BrowserShellChatHostState> = {}): BrowserS
       focusedBrowserTabId: 7,
       visibleBrowserTabIds: [7],
     },
-    activeConversationIdByBrowserViewId: {},
-    modeByBrowserViewId: {},
-    modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
     pendingSeedMentionContextsByBrowserTabId: {},
     pendingSeedHtmlContentByBrowserTabId: {},
@@ -79,160 +76,6 @@ function chatState(overrides: Partial<BrowserShellChatHostState> = {}): BrowserS
     ...overrides,
   }
 }
-
-test('docked chat materializes and binds a conversation without a React owner', () => {
-  const state = new MutableChatState(chatState())
-  const extras = new MutableTabExtras({
-    7: {
-      profileId: 'profile-1',
-      browsingSessionId: 'session-1',
-      persistenceRootPath: '/tmp/chat-7',
-    },
-  })
-  const service = new RendererChatConversationService(
-    state,
-    extras,
-    () => 100,
-    () => 'chat:generated',
-  )
-
-  const identity = service.openDocked('  explain this page  ', 7)
-
-  assert.equal(identity?.browserTabId, 7)
-  assert.equal(identity?.conversation.id, 'chat:generated')
-  assert.equal(identity?.conversation.label, 'New Chat')
-  assert.equal(identity?.conversation.workspace?.kind, 'scratch')
-  assert.equal(identity?.conversation.workspace?.persistenceRootPath, '/tmp/chat-7')
-  assert.equal(state.getSnapshot().activeConversationIdByBrowserViewId['view-1'], 'chat:generated')
-  assert.equal(state.getSnapshot().modeByBrowserViewId['view-1'], 'docked')
-  assert.equal(state.getSnapshot().modeByBrowserTabId[7], 'docked')
-  assert.equal(state.getSnapshot().pendingSeedByBrowserTabId[7], 'explain this page')
-  assert.equal(extras.getExtras(7)?.activeConversationId, undefined)
-})
-
-test('sidechat opened from a chat page binds to the visible browser page', () => {
-  const state = new MutableChatState(chatState({
-    activeBrowserTabId: 11,
-    activeBrowserViewContext: {
-      id: 'split-view',
-      slotId: 'split-slot',
-      focusedBrowserTabId: 11,
-      visibleBrowserTabIds: [11, 12],
-    },
-    browserTabs: [
-      {
-        tabId: 11,
-        title: 'Chat page',
-        url: buildChatPageUrl('chat:page'),
-        active: true,
-      },
-      {
-        tabId: 12,
-        title: 'Reference',
-        url: 'https://example.com/reference',
-        active: false,
-      },
-    ],
-  }))
-  const extras = new MutableTabExtras({
-    11: { profileId: 'profile-1' },
-    12: { profileId: 'profile-1', projectPath: '/repo', projectLabel: 'Repo' },
-  })
-  const service = new RendererChatConversationService(
-    state,
-    extras,
-    () => 200,
-    () => 'chat:side',
-  )
-
-  const identity = service.openDocked(undefined, 11, state.getSnapshot().activeBrowserViewContext)
-
-  assert.equal(identity?.browserTabId, 12)
-  assert.equal(identity?.conversation.id, 'chat:side')
-  assert.equal(identity?.conversation.workspace?.kind, 'project')
-  assert.equal(state.getSnapshot().activeConversationIdByBrowserViewId['split-view'], 'chat:side')
-  assert.equal(state.getSnapshot().modeByBrowserTabId[12], 'docked')
-})
-
-test('panel opening reuses the view conversation but never aliases its chat page', () => {
-  const existingConversation = {
-    id: 'chat:existing',
-    label: 'Existing',
-    createdAt: 1,
-    lastUsedAt: 2,
-  }
-  const state = new MutableChatState(chatState({
-    activeConversationIdByBrowserViewId: { 'view-1': 'chat:existing' },
-    conversationsByScopeId: {
-      'no-project:profile-1:conversation': [existingConversation],
-    },
-  }))
-  const extras = new MutableTabExtras({ 7: { profileId: 'profile-1' } })
-  const service = new RendererChatConversationService(
-    state,
-    extras,
-    () => 300,
-    () => 'chat:new',
-  )
-
-  const reused = service.openFullscreen(undefined, 7)
-  assert.equal(reused?.conversation.id, 'chat:existing')
-  assert.equal(state.getSnapshot().modeByBrowserViewId['view-1'], 'fullscreen')
-
-  state.setState((previous) => ({
-    ...previous,
-    browserTabs: [{
-      tabId: 7,
-      title: 'Existing chat page',
-      url: buildChatPageUrl('chat:existing'),
-      active: true,
-    }],
-  }))
-  const separate = service.openDocked(undefined, 7)
-  assert.equal(separate?.conversation.id, 'chat:new')
-  assert.equal(state.getSnapshot().activeConversationIdByBrowserViewId['view-1'], 'chat:new')
-})
-
-test('panel opening is a no-op without a live browser target', () => {
-  const state = new MutableChatState(chatState({
-    activeBrowserTabId: null,
-    activeBrowserViewContext: null,
-    browserTabs: [],
-  }))
-  const service = new RendererChatConversationService(
-    state,
-    new MutableTabExtras({}),
-    () => 400,
-    () => 'chat:unused',
-  )
-
-  assert.equal(service.openDocked(), null)
-  assert.deepEqual(state.getSnapshot().conversationsByScopeId, {})
-})
-
-test('closing the active panel clears its view and tab modes outside React', () => {
-  const state = new MutableChatState(chatState({
-    modeByBrowserViewId: { 'view-1': 'docked' },
-    modeByBrowserTabId: { 7: 'docked' },
-    pendingSeedByBrowserTabId: { 7: 'pending' },
-    pendingSeedMentionContextsByBrowserTabId: { 7: [{ kind: 'file', path: '/tmp/a' }] },
-    pendingSeedHtmlContentByBrowserTabId: { 7: '<p>pending</p>' },
-    pendingSeedImageAttachmentsByBrowserTabId: { 7: [] },
-  }))
-  const service = new RendererChatConversationService(
-    state,
-    new MutableTabExtras({ 7: { profileId: 'profile-1' } }),
-  )
-
-  assert.equal(service.close(), true)
-  assert.equal(state.getSnapshot().modeByBrowserViewId['view-1'], 'closed')
-  assert.equal(state.getSnapshot().modeByBrowserTabId[7], 'closed')
-  assert.equal(state.getSnapshot().pendingSeedByBrowserTabId[7], null)
-  assert.deepEqual(state.getSnapshot().pendingSeedMentionContextsByBrowserTabId[7], [])
-  assert.equal(state.getSnapshot().pendingSeedHtmlContentByBrowserTabId[7], undefined)
-  assert.deepEqual(state.getSnapshot().pendingSeedImageAttachmentsByBrowserTabId[7], [])
-  assert.equal(service.close(), false)
-})
 
 test('conversation presentation and draft mutations are owned outside React', () => {
   const conversation = {
@@ -290,7 +133,6 @@ test('conversation presentation and draft mutations are owned outside React', ()
 test('browser context sync and tab cleanup are owned outside React', () => {
   const state = new MutableChatState(chatState({
     activeConversationIdByBrowserTabId: { 7: 'chat:existing' },
-    modeByBrowserTabId: { 7: 'docked' },
     pendingSeedByBrowserTabId: { 7: 'draft' },
     pendingSeedMentionContextsByBrowserTabId: { 7: [] },
     pendingSeedHtmlContentByBrowserTabId: { 7: '<p>draft</p>' },

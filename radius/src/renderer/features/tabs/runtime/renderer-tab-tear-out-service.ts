@@ -1,21 +1,13 @@
 import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
-import {
-  pruneTabGroups,
-  type TabGroup,
-} from '../groups/tab-groups'
 import { getBrowserTabChromeTitle } from '../lib/browser-tab-title'
 import {
   cloneTabSlotsState,
   findLeaf,
   findLeafByTabId,
   findSlotContainingTab,
-  orderTabSlotsByTabIds,
-  removeTabFromSlots,
-  tabToActivateAfterClosingTabSlot,
   visibleTabIds,
-  type TabSlotsState,
 } from '../lib/tab-slots'
-import type { TabManager, WebContentsHandle } from './tab-manager'
+import type { TabManager } from './tab-manager'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
 import type {
   BeginTearOutPreviewRequest,
@@ -31,8 +23,6 @@ import type {
   TearOutTabSnapshot,
   UpdateTearOutPreviewRequest,
 } from '@shared/tabs/tab-tearout'
-
-const TEAR_OUT_IN_FLIGHT_CLEAR_MS = 15_000
 
 type RendererTabTearOutManager = Pick<
   TabManager,
@@ -90,8 +80,8 @@ type UpdatePreviewOptions = {
  * Window-lifetime source-side tab tear-out coordinator.
  *
  * AppKit or the legacy tab strip owns pointer tracking and preview geometry.
- * This service owns the transferable snapshots, source handle detachment,
- * source-close latch, reconcile exclusion, main-process handoff, and rollback.
+ * This service owns transferable snapshots and the source-close latch while
+ * the destination accepts them. Native snapshots own handle removal/layout.
  * Electron remains authoritative for the actual cross-window transfer.
  */
 export class RendererTabTearOutService {
@@ -225,6 +215,7 @@ export class RendererTabTearOutService {
     tabId: number,
   ): Promise<void> => {
     const binding = this.binding
+    const owner = this.owner
     if (!binding) return
     const workspace = binding.workspaceModel.getLatest()
     const sourceHandle = binding.tabManager.list().find((candidate) => candidate.id === tabId)
@@ -241,11 +232,6 @@ export class RendererTabTearOutService {
       ?? tabSnapshots[0]
     if (!tabSnapshot) return
 
-    const originalHandles = binding.tabManager.list()
-    const originalHandleIds = originalHandles.map((handle) => handle.id)
-    const originalActiveTabId = workspace.activeTabId
-    const originalGroups = workspace.groups
-    const originalSplits = workspace.splits
     const focusedCellId = sourceSlot && workspace.splits.focusedCellId &&
       findLeaf(sourceSlot.root, workspace.splits.focusedCellId)
       ? workspace.splits.focusedCellId
@@ -260,42 +246,13 @@ export class RendererTabTearOutService {
         })
       : undefined
     const blockTabIdSet = new Set(tabSnapshots.map((snapshot) => snapshot.tabId))
-    const nextActiveTabId = originalActiveTabId !== null && blockTabIdSet.has(originalActiveTabId)
-      ? (() => {
-          const candidate = tabToActivateAfterClosingTabSlot(
-            originalSplits,
-            tabId,
-            originalHandleIds,
-          )
-          if (candidate !== null && !blockTabIdSet.has(candidate)) return candidate
-          return originalHandleIds.find((handleId) => !blockTabIdSet.has(handleId)) ?? null
-        })()
-      : originalActiveTabId
-    const detachedEntries: Array<{ handle: WebContentsHandle; index: number }> = []
-    for (const tab of tabSnapshots) {
-      const handle = originalHandles.find((candidate) => candidate.id === tab.tabId)
-      if (!handle) continue
-      const detached = binding.tabManager.removeWithoutDestroy(handle)
-      if (detached) detachedEntries.push({ handle: detached, index: originalHandles.indexOf(handle) })
-    }
-    if (detachedEntries.length === 0) return
-
-    const departingTabIds = tabSnapshots.map((tab) => tab.tabId)
-    this.markTabsInFlight(binding, departingTabIds)
-    const remainingTabIds = binding.tabManager.list().map((handle) => handle.id)
-    const closeSourceWindow = remainingTabIds.length === 0
+    const closeSourceWindow = binding.tabManager.list()
+      .every((handle) => blockTabIdSet.has(handle.id))
     this.sourceClosePending = closeSourceWindow
-    let nextSplits = originalSplits
-    for (const tab of tabSnapshots) {
-      nextSplits = removeTabFromSlots(nextSplits, tab.tabId).state
-    }
-    this.foldAndPresentSource(binding, {
-      activeTabId: nextActiveTabId,
-      groups: pruneTabGroups(originalGroups, remainingTabIds),
-      reason: 'tearout-source-detach',
-      splits: nextSplits,
-    })
-
+    // Keep the live handle, layout and shortcut target until Chromium emits
+    // the accepted transfer. Main resolves only after the destination ACK.
+    // An allocation receipt is not a native ownership change, and filtering
+    // an in-flight tab out of reconciliation would prematurely detach it too.
     try {
       await binding.browserShell.commitTabTearOut({
         closeSourceWindow,
@@ -306,20 +263,8 @@ export class RendererTabTearOutService {
         ...(tabSnapshots.length > 1 ? { tabs: tabSnapshots } : {}),
         transferToken: `tab:${tabId}:${Date.now()}`,
       })
-    } catch (error) {
-      this.sourceClosePending = false
-      for (const tab of tabSnapshots) this.inFlightTabIds.delete(tab.tabId)
-      for (const entry of detachedEntries) {
-        binding.tabManager.adopt(entry.handle)
-        binding.tabManager.move(entry.handle, entry.index)
-      }
-      this.foldAndPresentSource(binding, {
-        activeTabId: originalActiveTabId,
-        groups: originalGroups,
-        reason: 'tearout-source-rollback',
-        splits: originalSplits,
-      })
-      throw error
+    } finally {
+      if (this.owner === owner) this.sourceClosePending = false
     }
   }
 
@@ -328,6 +273,7 @@ export class RendererTabTearOutService {
     groupId: string,
   ): Promise<void> => {
     const binding = this.binding
+    const owner = this.owner
     if (!binding) return
     const workspace = binding.workspaceModel.getLatest()
     const group = this.buildGroupSnapshot(binding, groupId)
@@ -344,31 +290,9 @@ export class RendererTabTearOutService {
         sourceRevision: workspace.nativeRevision,
         transferToken: `group:${group.id}:${Date.now()}`,
       })
-    } catch (error) {
-      if (closeSourceWindow) this.sourceClosePending = false
-      throw error
+    } finally {
+      if (this.owner === owner) this.sourceClosePending = false
     }
-
-    const handlesToDetach = binding.tabManager.list()
-      .filter((handle) => groupTabIds.has(handle.id))
-    for (const handle of handlesToDetach) binding.tabManager.removeWithoutDestroy(handle)
-    this.markTabsInFlight(binding, handlesToDetach.map((handle) => handle.id))
-    const remainingHandles = binding.tabManager.list()
-    const remainingIds = remainingHandles.map((handle) => handle.id)
-    let nextSplits = binding.workspaceModel.getLatest().splits
-    for (const tabId of groupTabIds) {
-      nextSplits = removeTabFromSlots(nextSplits, tabId).state
-    }
-    this.foldAndPresentSource(binding, {
-      activeTabId: remainingHandles[0]?.id ?? null,
-      groups: pruneTabGroups(
-        binding.workspaceModel.getLatest().groups
-          .filter((candidate) => candidate.id !== group.id),
-        remainingIds,
-      ),
-      reason: 'tearout-source-detach',
-      splits: orderTabSlotsByTabIds(nextSplits, remainingIds),
-    })
   }
 
   private buildTabSnapshot(
@@ -414,34 +338,4 @@ export class RendererTabTearOutService {
     }
   }
 
-  private markTabsInFlight(
-    binding: RendererTabTearOutRuntimeBinding,
-    tabIds: readonly number[],
-  ): void {
-    for (const tabId of tabIds) this.inFlightTabIds.add(tabId)
-    const clearIds = [...tabIds]
-    binding.scheduleInFlightClear(() => {
-      for (const tabId of clearIds) this.inFlightTabIds.delete(tabId)
-    }, TEAR_OUT_IN_FLIGHT_CLEAR_MS)
-  }
-
-  private foldAndPresentSource(
-    binding: RendererTabTearOutRuntimeBinding,
-    input: {
-      activeTabId: number | null
-      groups: readonly TabGroup[]
-      reason: RendererTabTearOutProjection['reason']
-      splits: TabSlotsState
-    },
-  ): void {
-    binding.workspaceModel.foldWorkspaceChange({
-      groups: input.groups,
-      splits: input.splits,
-    }, { source: 'radius', label: input.reason })
-    binding.presentSourceProjection({
-      activeTabId: input.activeTabId,
-      reason: input.reason,
-      snapshot: binding.workspaceModel.getLatest(),
-    })
-  }
 }

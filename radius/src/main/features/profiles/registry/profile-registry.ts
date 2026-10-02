@@ -1,7 +1,8 @@
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { isProfileColorId } from '@shared/profiles/palette'
 
-import { loadProfiles, saveProfiles } from './profile-store'
+import { loadProfiles, saveProfiles, saveProfileRuntimeState } from './profile-store'
+import { configuredProfile, configuredDefaultProfile } from '@main/features/settings/profile-config'
 import type { ProfileStoreData } from './types'
 
 export type ProfileRegistry = {
@@ -56,6 +57,10 @@ export function createProfileRegistry(
   let profiles = initialData.profiles.map((profile) => ({ ...profile }))
   let defaultProfileId = resolveDefaultProfileId(profiles, initialData.defaultProfileId)
   profiles = sortProfiles(profiles, defaultProfileId)
+  const view = (profile: BrowserShellProfileRecord) => options.initialData || options.persist ? { ...profile } : configuredProfile(profile)
+  const refreshDefault = () => {
+    if (!options.initialData && !options.persist) defaultProfileId = resolveDefaultProfileId(profiles, configuredDefaultProfile(defaultProfileId) ?? undefined)
+  }
 
   const persist = () => {
     defaultProfileId = resolveDefaultProfileId(profiles, defaultProfileId ?? undefined)
@@ -69,16 +74,20 @@ export function createProfileRegistry(
 
   return {
     listProfiles() {
-      return profiles.map((profile) => ({ ...profile }))
+      refreshDefault()
+      return sortProfiles(profiles.map(view), defaultProfileId)
     },
     getProfile(profileId) {
       const profile = profiles.find((entry) => entry.id === profileId)
-      return profile ? { ...profile } : null
+      return profile ? view(profile) : null
     },
     getDefaultProfileId() {
+      refreshDefault()
       return defaultProfileId
     },
     upsertProfile(profile) {
+      refreshDefault()
+      profiles = profiles.map(view)
       const existingIndex = profiles.findIndex((entry) => entry.id === profile.id)
       if (existingIndex >= 0) {
         profiles[existingIndex] = { ...profile }
@@ -92,7 +101,7 @@ export function createProfileRegistry(
       return { ...profile }
     },
     renameProfile(profileId, name) {
-      const existing = profiles.find((entry) => entry.id === profileId)
+      const existing = this.getProfile(profileId)
       const trimmedName = name.trim()
       if (!existing || trimmedName.length === 0) {
         return null
@@ -104,7 +113,7 @@ export function createProfileRegistry(
       })
     },
     setProfileColor(profileId, color) {
-      const existing = profiles.find((entry) => entry.id === profileId)
+      const existing = this.getProfile(profileId)
       if (!existing || !isProfileColorId(color)) {
         return null
       }
@@ -123,11 +132,14 @@ export function createProfileRegistry(
         return null
       }
 
+      profiles = profiles.map(view)
       defaultProfileId = profileId
       persist()
       return this.getProfile(profileId)
     },
     removeProfile(profileId) {
+      refreshDefault()
+      profiles = profiles.map(view)
       const removed = profiles.find((entry) => entry.id === profileId) ?? null
       if (!removed) {
         return null
@@ -141,15 +153,16 @@ export function createProfileRegistry(
       return { ...removed }
     },
     markOpened(profileId, openedAtMs = Date.now()) {
-      const existing = profiles.find((entry) => entry.id === profileId)
-      if (!existing) {
-        return null
-      }
-      const next = {
-        ...existing,
-        lastOpenedAtMs: openedAtMs,
-      }
-      return this.upsertProfile(next)
+      const index = profiles.findIndex(profile => profile.id === profileId)
+      const existing = profiles[index]
+      if (!existing) return null
+      if (existing.lastOpenedAtMs === openedAtMs) return view(existing)
+      const next = { ...existing, lastOpenedAtMs: openedAtMs }
+      profiles[index] = next
+      ;(options.persist ?? saveProfileRuntimeState)({
+        version: 1, profiles, defaultProfileId: defaultProfileId ?? undefined,
+      })
+      return view(next)
     },
   }
 }

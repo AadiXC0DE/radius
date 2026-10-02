@@ -20,6 +20,9 @@ final class RadiusNativePerformanceTrace {
     case tabReveal
     case dragUpdate
     case splitResize
+    case spaceDismiss
+    case spacePrepare
+    case spaceVisibility
   }
 
   /// A synchronous decision/request, never proof of a displayed frame, scroll

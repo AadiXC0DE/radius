@@ -1,6 +1,5 @@
 import {
   NATIVE_BROWSER_SHELL_BOOKMARK_BAR_COMMANDS,
-  NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS,
   NATIVE_BROWSER_SHELL_GROUP_COMMANDS,
   NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
   NATIVE_BROWSER_SHELL_TAB_COMMANDS,
@@ -41,6 +40,11 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
       sourceNativeLayoutRevision,
       shellId,
     } as const
+    if (value.action === 'select-space') {
+      const profileId = typeof value.profileId === 'string' ? value.profileId : ''
+      return profileId && profileId.length <= 256
+        ? { ...envelope, action: 'select-space', profileId } : null
+    }
     if (
       value.action === 'activate-tab' ||
       value.action === 'close-tab' ||
@@ -283,43 +287,6 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
           : ''
       return Number.isInteger(tabId) && tabId > 0 && cellId !== ''
         ? { ...envelope, action: 'open-project-git-diff', tabId, cellId }
-        : null
-    }
-    if (value.action === 'open-chat-panel') {
-      const tabId = Number(value.tabId)
-      const cellId = value.cellId === null
-        ? null
-        : typeof value.cellId === 'string'
-          ? value.cellId.slice(0, 256)
-          : ''
-      return Number.isInteger(tabId) && tabId > 0 && cellId !== ''
-        ? { ...envelope, action: 'open-chat-panel', tabId, cellId }
-        : null
-    }
-    if (value.action === 'chat-panel-command') {
-      const command = value.command
-      const surfaceId = typeof value.surfaceId === 'string' ? value.surfaceId.slice(0, 512) : ''
-      const browserViewId = typeof value.browserViewId === 'string'
-        ? value.browserViewId.slice(0, 512)
-        : ''
-      const conversationId = typeof value.conversationId === 'string'
-        ? value.conversationId.slice(0, 512)
-        : ''
-      return typeof command === 'string'
-        && NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS.includes(
-          command as (typeof NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS)[number],
-        )
-        && surfaceId === `sidechat:${browserViewId}`
-        && browserViewId
-        && conversationId
-        ? {
-            ...envelope,
-            action: 'chat-panel-command',
-            command: command as (typeof NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS)[number],
-            surfaceId,
-            browserViewId,
-            conversationId,
-          }
         : null
     }
     if (value.action === 'install-pwa') {

@@ -15,7 +15,7 @@ const path = require('node:path')
 
 // Bump when the build args/inputs or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 3
+const STAMP_VERSION = 4
 const STAMP_FILENAME = '.radius-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -65,6 +65,7 @@ const SHARED_INPUT_DIRS = [
   '../packages/chat-core/src',
   '../packages/chat-ui/src',
   '../packages/contracts/src',
+  '../packages/ghostty-terminal',
 ]
 
 const SHARED_INPUT_FILES = [

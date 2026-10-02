@@ -45,7 +45,7 @@ final class RadiusNativePageTopWindowDragTests: XCTestCase {
     var geometry: RadiusNativeBrowserGeometry?
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
       intentHandler: { _ in }, geometryHandler: { geometry = $0 },
-      sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults))
+      sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     canvas.layoutSubtreeIfNeeded()

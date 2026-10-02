@@ -1,4 +1,6 @@
 import { BrowserWindow, ipcMain } from 'electron'
+import { MAX_ACTION_CATALOG_SIZE } from '@shared/actions/contracts'
+import { parseOmnibarSubactionRequest } from './omnibar-native-payload'
 import { getNativeOmnibarOverlayBridge } from '@main/features/navigation/native-omnibar-overlay-bridge'
 import { createOmnibarPresentationController } from '@main/features/navigation/omnibar-presentation-controller'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
@@ -179,6 +181,9 @@ function sanitizeRequest(
     defaultActions: Array.isArray(request?.defaultActions)
       ? request.defaultActions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
       : undefined,
+    actions: Array.isArray(request?.actions) ? request.actions.slice(0, MAX_ACTION_CATALOG_SIZE) : undefined,
+    actionsTabEnabled: request?.actionsTabEnabled === true,
+    initialActionsMode: request?.initialActionsMode === true,
     anchorRect: {
       x: typeof anchor?.x === 'number' && Number.isFinite(anchor.x) ? anchor.x : 0,
       y: typeof anchor?.y === 'number' && Number.isFinite(anchor.y) ? anchor.y : 0,
@@ -366,7 +371,19 @@ export function registerOmnibarOverlayHandlers(): void {
     const promptId = String(request?.promptId ?? '')
     const presenter = activePresenters.get(promptId)
     if (!presenter) return false
+    if (presenter.kind === 'swift' && getNativeBrowserShellIdForWebContents(event.sender) !== presenter.shellId) return false
     if (presenter.kind === 'swift' && !nativeShellBridge.isOmniboxAvailable()) return false
+    if (request.subaction !== undefined) {
+      const subaction = parseOmnibarSubactionRequest(request.subaction)
+      if (!subaction || presenter.kind !== 'swift') return false
+      return nativeShellBridge.updateOmnibox(presenter.shellId, {
+        promptId, subaction, suggestions: Array.isArray(request.suggestions)
+          ? request.suggestions.slice(0, MAX_ACTION_CATALOG_SIZE) : [],
+      })
+    }
+    if (presenter.kind === 'swift' && Array.isArray(request.actions)) {
+      return nativeShellBridge.updateOmnibox(presenter.shellId, { promptId, suggestions: [], actions: request.actions.slice(0, MAX_ACTION_CATALOG_SIZE) })
+    }
     if (presenter.kind === 'objective-c' && !bridge.isAvailable()) return false
     const suggestions = Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)

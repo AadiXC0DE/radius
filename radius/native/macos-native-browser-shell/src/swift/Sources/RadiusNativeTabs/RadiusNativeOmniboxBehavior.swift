@@ -188,13 +188,15 @@ public struct RadiusNativeOmniboxInteractionState: Equatable, Sendable {
 public struct RadiusNativeOmniboxAccessibilityAppearance: Equatable, Sendable {
   public let increasedContrast: Bool
   public let reduceMotion: Bool
+  public let reduceTransparency: Bool
   public let cardBorderWidth: Double
   public let selectedRowBorderWidth: Double
   public let actionBorderWidth: Double
 
-  public init(increasedContrast: Bool, reduceMotion: Bool) {
+  public init(increasedContrast: Bool, reduceMotion: Bool, reduceTransparency: Bool = false) {
     self.increasedContrast = increasedContrast
     self.reduceMotion = reduceMotion
+    self.reduceTransparency = reduceTransparency
     cardBorderWidth = increasedContrast ? 1 : 0
     selectedRowBorderWidth = increasedContrast ? 1.5 : 0
     actionBorderWidth = increasedContrast ? 1 : 0

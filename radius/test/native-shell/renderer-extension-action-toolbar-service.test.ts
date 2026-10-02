@@ -133,65 +133,127 @@ test('projects ordered visible pinned actions for the active Chromium tab', asyn
   service.releaseTarget()
 })
 
-test('executes against browserTabId and anchors Chromium popup to the AppKit button', async () => {
+for (const pinned of [true, false]) {
+  test(`executes ${pinned ? 'pinned' : 'unpinned'} actions against browserTabId and anchors Chromium popup`, async () => {
+    const fixture = createHost({
+      list: async () => ({ supported: true, actions: [action({ pinned })] }),
+      execute: async (request) => {
+        fixture.calls.execute.push(request)
+        return {
+          success: true,
+          result: {
+            extensionId: request.extensionId,
+            extensionName: 'Extension A',
+            type: 'action',
+            action: 'popup',
+            tabId: request.tabId,
+            windowId: 7,
+            popupUrl: 'chrome-extension://extension-a/popup.html',
+          },
+        }
+      },
+    })
+    const service = new RendererExtensionActionToolbarService(fixture.host)
+    service.updateTarget({ tabId: 11, browserTabId: 101, openUrl: () => {} })
+    await waitFor(() => service.getSnapshot().visibleActions.length === 1)
+
+    const anchorRect = { x: 900, y: 10, width: 28, height: 28 }
+    assert.equal(await service.execute('extension-a', anchorRect), true)
+    assert.deepEqual(fixture.calls.execute, [{ extensionId: 'extension-a', tabId: 101 }])
+    assert.deepEqual(fixture.calls.showPopup, [{
+      extensionId: 'extension-a',
+      extensionName: 'Extension A',
+      type: 'action',
+      tabId: 101,
+      windowId: 7,
+      popupUrl: 'chrome-extension://extension-a/popup.html',
+      popupSurface: undefined,
+      anchorRect,
+    }])
+    assert.equal(service.getSnapshot().openPopupExtensionId, 'extension-a')
+    assert.equal(service.getSnapshot().pinnedActions.length, pinned ? 1 : 0)
+
+    fixture.emitPopupClosed({ extensionId: 'extension-a', reason: 'dismissed' })
+    assert.equal(service.getSnapshot().openPopupExtensionId, null)
+    service.releaseTarget()
+  })
+}
+
+for (const pinned of [true, false]) {
+  test(`routes ${pinned ? 'pinned' : 'unpinned'} action context menus and rejects stale identities`, async () => {
+    const fixture = createHost({
+      list: async () => ({ supported: true, actions: [action({ pinned })] }),
+    })
+    const service = new RendererExtensionActionToolbarService(fixture.host)
+    service.updateTarget({ tabId: 11, browserTabId: 101, openUrl: () => {} })
+    await waitFor(() => service.getSnapshot().visibleActions.length === 1)
+
+    assert.equal(await service.openContextMenu('missing', { x: 20, y: 30 }), false)
+    assert.equal(await service.openContextMenu('extension-a', { x: 20, y: 30 }), true)
+    assert.equal(fixture.calls.showContextMenu.length, 1)
+    assert.deepEqual(
+      (fixture.calls.showContextMenu[0] as { screenX: number; screenY: number }),
+      {
+        ...(fixture.calls.showContextMenu[0] as object),
+        screenX: 120,
+        screenY: 230,
+      },
+    )
+    assert.equal((fixture.calls.showContextMenu[0] as { pinned: boolean }).pinned, pinned)
+    service.releaseTarget()
+  })
+}
+
+test('rejects hidden, disabled, and missing actions without dispatching', async () => {
   const fixture = createHost({
-    execute: async (request) => {
-      fixture.calls.execute.push(request)
-      return {
-        success: true,
-        result: {
-          extensionId: request.extensionId,
-          extensionName: 'Extension A',
-          type: 'action',
-          action: 'popup',
-          tabId: request.tabId,
-          windowId: 7,
-          popupUrl: 'chrome-extension://extension-a/popup.html',
-        },
-      }
-    },
+    list: async () => ({
+      supported: true,
+      actions: [
+        action({ extensionId: 'hidden', visible: false }),
+        action({ extensionId: 'disabled', enabled: false, pinned: false }),
+      ],
+    }),
   })
   const service = new RendererExtensionActionToolbarService(fixture.host)
   service.updateTarget({ tabId: 11, browserTabId: 101, openUrl: () => {} })
-  await waitFor(() => service.getSnapshot().pinnedActions.length === 1)
+  await waitFor(() => service.getSnapshot().actions.length === 2)
 
-  const anchorRect = { x: 900, y: 10, width: 28, height: 28 }
-  assert.equal(await service.execute('extension-a', anchorRect), true)
-  assert.deepEqual(fixture.calls.execute, [{ extensionId: 'extension-a', tabId: 101 }])
-  assert.deepEqual(fixture.calls.showPopup, [{
-    extensionId: 'extension-a',
-    extensionName: 'Extension A',
-    type: 'action',
-    tabId: 101,
-    windowId: 7,
-    popupUrl: 'chrome-extension://extension-a/popup.html',
-    popupSurface: undefined,
-    anchorRect,
-  }])
-  assert.equal(service.getSnapshot().openPopupExtensionId, 'extension-a')
-
-  fixture.emitPopupClosed({ extensionId: 'extension-a', reason: 'dismissed' })
-  assert.equal(service.getSnapshot().openPopupExtensionId, null)
+  for (const extensionId of ['hidden', 'disabled', 'missing']) {
+    assert.equal(await service.execute(extensionId, { x: 0, y: 0, width: 28, height: 28 }), false)
+  }
+  assert.equal(await service.openContextMenu('hidden', { x: 0, y: 0 }), false)
+  assert.deepEqual(fixture.calls.execute, [])
+  assert.deepEqual(fixture.calls.showPopup, [])
   service.releaseTarget()
 })
 
-test('routes native context menu coordinates and rejects stale identities', async () => {
-  const fixture = createHost()
+test('publishes newly loaded unpinned actions and removes unloaded actions', async () => {
+  let actions: BrowserShellExtensionActionMetadata[] = []
+  let listCalls = 0
+  const fixture = createHost({
+    list: async () => {
+      listCalls += 1
+      return { supported: true, actions }
+    },
+    setPinned: async () => assert.fail('opening an unpinned action must not pin it'),
+  })
   const service = new RendererExtensionActionToolbarService(fixture.host)
   service.updateTarget({ tabId: 11, browserTabId: 101, openUrl: () => {} })
-  await waitFor(() => service.getSnapshot().pinnedActions.length === 1)
+  await waitFor(() => listCalls > 0)
+  assert.deepEqual(service.getSnapshot().visibleActions, [])
 
-  assert.equal(await service.openContextMenu('missing', { x: 20, y: 30 }), false)
-  assert.equal(await service.openContextMenu('extension-a', { x: 20, y: 30 }), true)
-  assert.equal(fixture.calls.showContextMenu.length, 1)
-  assert.deepEqual(
-    (fixture.calls.showContextMenu[0] as { screenX: number; screenY: number }),
-    {
-      ...(fixture.calls.showContextMenu[0] as object),
-      screenX: 120,
-      screenY: 230,
-    },
-  )
+  actions = [action({ pinned: false, hasPopup: false, popupUrl: '' })]
+  fixture.emitChanged({ reason: 'extension-loaded', extensionId: 'extension-a' })
+  await waitFor(() => service.getSnapshot().visibleActions.length === 1)
+  assert.deepEqual(service.getSnapshot().pinnedActions, [])
+  assert.equal(await service.execute('extension-a', { x: 0, y: 0, width: 28, height: 28 }), true)
+  assert.deepEqual(fixture.calls.execute, [{ extensionId: 'extension-a', tabId: 101 }])
+
+  actions = []
+  fixture.emitChanged({ reason: 'extension-unloaded', extensionId: 'extension-a' })
+  await waitFor(() => service.getSnapshot().visibleActions.length === 0)
+  assert.equal(await service.execute('extension-a', { x: 0, y: 0, width: 28, height: 28 }), false)
+  assert.equal(fixture.calls.execute.length, 1)
   service.releaseTarget()
 })
 
@@ -224,49 +286,51 @@ test('late list results cannot overwrite a newer target', async () => {
   service.releaseTarget()
 })
 
-test('registry preserves inactive split actions and executes against the exact tab', async () => {
-  const executed: unknown[] = []
-  const registry = new RendererExtensionActionToolbarRegistry(() => {
-    const fixture = createHost({
-      execute: async (request) => {
-        executed.push(request)
-        return {
-          success: true,
-          result: {
-            extensionId: request.extensionId,
-            extensionName: 'Extension A',
-            type: 'action',
-            action: 'clicked',
-            tabId: request.tabId,
-            windowId: 7,
-          },
-        }
-      },
-      list: async ({ tabId }) => ({
-        supported: true,
-        actions: [action({ extensionId: `extension-${tabId}`, tabId })],
-      }),
+for (const pinned of [true, false]) {
+  test(`registry preserves ${pinned ? 'pinned' : 'unpinned'} inactive split actions and executes against the exact tab`, async () => {
+    const executed: unknown[] = []
+    const registry = new RendererExtensionActionToolbarRegistry(() => {
+      const fixture = createHost({
+        execute: async (request) => {
+          executed.push(request)
+          return {
+            success: true,
+            result: {
+              extensionId: request.extensionId,
+              extensionName: 'Extension A',
+              type: 'action',
+              action: 'clicked',
+              tabId: request.tabId,
+              windowId: 7,
+            },
+          }
+        },
+        list: async ({ tabId }) => ({
+          supported: true,
+          actions: [action({ extensionId: `extension-${tabId}`, pinned, tabId })],
+        }),
+      })
+      return new RendererExtensionActionToolbarService(fixture.host)
     })
-    return new RendererExtensionActionToolbarService(fixture.host)
+    const targets = [
+      { tabId: 11, browserTabId: 101, openUrl: () => {} },
+      { tabId: 12, browserTabId: 202, openUrl: () => {} },
+    ]
+    registry.updateTargets(targets, 12)
+
+    await waitFor(() => registry.getSnapshotForTab(11).visibleActions.length === 1)
+    await waitFor(() => registry.getSnapshotForTab(12).visibleActions.length === 1)
+    assert.equal(registry.getSnapshot().tabId, 12)
+    assert.equal(registry.getSnapshotForTab(11).visibleActions[0]?.extensionId, 'extension-101')
+
+    registry.updateTargets(targets, 11)
+    assert.equal(registry.getSnapshotForTab(12).visibleActions[0]?.extensionId, 'extension-202')
+    assert.equal(await registry.execute(
+      12,
+      'extension-202',
+      { x: 900, y: 10, width: 28, height: 28 },
+    ), true)
+    assert.deepEqual(executed, [{ extensionId: 'extension-202', tabId: 202 }])
+    registry.releaseTarget()
   })
-  const targets = [
-    { tabId: 11, browserTabId: 101, openUrl: () => {} },
-    { tabId: 12, browserTabId: 202, openUrl: () => {} },
-  ]
-  registry.updateTargets(targets, 12)
-
-  await waitFor(() => registry.getSnapshotForTab(11).pinnedActions.length === 1)
-  await waitFor(() => registry.getSnapshotForTab(12).pinnedActions.length === 1)
-  assert.equal(registry.getSnapshot().tabId, 12)
-  assert.equal(registry.getSnapshotForTab(11).pinnedActions[0]?.extensionId, 'extension-101')
-
-  registry.updateTargets(targets, 11)
-  assert.equal(registry.getSnapshotForTab(12).pinnedActions[0]?.extensionId, 'extension-202')
-  assert.equal(await registry.execute(
-    12,
-    'extension-202',
-    { x: 900, y: 10, width: 28, height: 28 },
-  ), true)
-  assert.deepEqual(executed, [{ extensionId: 'extension-202', tabId: 202 }])
-  registry.releaseTarget()
-})
+}

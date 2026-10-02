@@ -9,7 +9,7 @@ final class RadiusNativePageCornerBackdropTests: XCTestCase {
     for card in [CGRect(x: 6, y: 6, width: 988, height: 688),
       CGRect(x: 254.4, y: 6.3, width: 739.2, height: 687.3),
       CGRect(x: 6.6, y: 6.6, width: 600.8, height: 500.8)] {
-      let mask = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: nil)
+      let mask = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card)
       let page = RadiusNativeBrowserCardPath.rounded(card, radius: RadiusNativePageCorners.radius)
       let hosted = CGRect(x: card.minX.rounded(), y: card.minY.rounded(),
         width: card.maxX.rounded() - card.minX.rounded(), height: card.maxY.rounded() - card.minY.rounded())
@@ -30,18 +30,17 @@ final class RadiusNativePageCornerBackdropTests: XCTestCase {
     }
   }
 
-  func testOverlappingChatAndInvalidGeometryNeverReenableProtectedPixels() {
+  func testInvalidGeometryNeverReenablesProtectedPixels() {
     let bounds = CGRect(x: 0, y: 0, width: 900, height: 600)
     let card = bounds.insetBy(dx: 6, dy: 6)
-    let chat = CGRect(x: 700, y: 0, width: 200, height: 600)
-    let mask = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: chat)
-    XCTAssertFalse(mask.contains(.init(x: card.maxX - 1, y: card.minY + 1)))
+    let mask = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card)
+    XCTAssertTrue(mask.contains(.init(x: card.maxX - 1, y: card.minY + 1)))
     XCTAssertFalse(mask.contains(.init(x: 800, y: 300)))
     XCTAssertTrue(mask.contains(.init(x: card.minX + 1, y: card.minY + 1)))
-    XCTAssertTrue(RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: chat, hidden: true).isEmpty)
+    XCTAssertTrue(RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card,  hidden: true).isEmpty)
     for invalid in [CGRect(x: CGFloat.nan, y: 0, width: 100, height: 100),
       CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 100)] {
-      XCTAssertTrue(RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: invalid, chat: nil).isEmpty)
+      XCTAssertTrue(RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: invalid).isEmpty)
     }
   }
 
@@ -51,7 +50,7 @@ final class RadiusNativePageCornerBackdropTests: XCTestCase {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 180)
     let card = bounds.insetBy(dx: 6, dy: 6)
     let page = RadiusNativeBrowserCardPath.rounded(card, radius: RadiusNativePageCorners.radius)
-    let fixed = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card, chat: nil)
+    let fixed = RadiusNativeWindowBackdropGeometry.path(bounds: bounds, card: card)
     let before = CGMutablePath()
     before.addRects(RadiusNativeBrowserCardChromePlan.regions(in: bounds, excluding: [card]))
     for dark in [false, true] {
@@ -108,7 +107,7 @@ final class RadiusNativePageCornerBackdropTests: XCTestCase {
           singlePaneLayout: .init(enabled: true, targetWebContentsId: 1),
           tabs: [.init(tabId: 1, title: "Page", url: "https://example.test", active: true)]),
         intentHandler: { _ in }, geometryHandler: { geometry = $0 },
-        sidebarPreferenceStore: .init(defaults: defaults), chatPanelPreferenceStore: .init(defaults: defaults))
+        sidebarPreferenceStore: .init(defaults: defaults))
       controller.debugSetReducedMotion(true)
       XCTAssertTrue(controller.attach())
       defer { controller.detach() }

@@ -174,11 +174,10 @@ enum RadiusNativeBrowserProjection {
         address: address(tab, annotation: a.addressBarPresentation))
     }
     return .init(revision: revision, nativeRevision: modelRevision, nativeLayoutRevision: layoutRevision,
-      shellId: base.shellId, profileName: base.profileName, accentColor: base.accentColor, dark: base.dark,
+      shellId: base.shellId, profileName: base.profileName, spaces: base.spaces, accentColor: base.accentColor, dark: base.dark,
       sidebarCollapsed: base.sidebarCollapsed, activeTabId: activeID, sidebarWidth: base.sidebarWidth,
       sidebarMinimumWidth: base.sidebarMinimumWidth, contentFullscreen: base.contentFullscreen,
       contentFullscreenWebContentsId: base.contentFullscreenWebContentsId, browserContentHidden: base.browserContentHidden,
-      chatPanel: base.chatPanel,
       singlePaneLayout: base.singlePaneLayout.nativeProjection(revision: revision, enabled: single, target: activeID),
       splitPaneToolbars: toolbars, addressBarPresentation: addressBar,
       nativeSplitControlEnabled: base.nativeSplitControlEnabled, projectsCollapsed: base.projectsCollapsed,
@@ -196,7 +195,6 @@ private extension RadiusNativeSplitPaneToolbar {
       terminalActionEnabled: terminalActionEnabled, diffActionVisible: diffActionVisible,
       diffActionEnabled: diffActionEnabled, pwaInstallActionVisible: pwaInstallActionVisible,
       pwaInstallActionEnabled: pwaInstallActionEnabled, pwaInstallAppName: pwaInstallAppName,
-      chatActionVisible: chatActionVisible, chatActionEnabled: chatActionEnabled,
       bookmarkActionVisible: bookmarkActionVisible, bookmarkActionEnabled: bookmarkActionEnabled,
       bookmarkActionBookmarked: bookmarkActionBookmarked, permissionPromptHost: permissionPromptHost,
       permissionPromptId: permissionPromptId, permissionPromptKind: permissionPromptKind,
@@ -205,7 +203,7 @@ private extension RadiusNativeSplitPaneToolbar {
       splitActionEnabled: splitActionEnabled, closeSplitVisible: closeSplitVisible, closeSplitEnabled: closeSplitEnabled,
       trailingExtensionActionCount: trailingExtensionActionCount,
       trailingTerminalActionVisible: trailingTerminalActionVisible, trailingDiffActionVisible: trailingDiffActionVisible,
-      trailingChatActionOccupied: trailingChatActionOccupied, trailingCloseSplitVisible: trailingCloseSplitVisible)
+      trailingCloseSplitVisible: trailingCloseSplitVisible)
   }
 }
 
@@ -219,7 +217,7 @@ private extension RadiusNativeSinglePaneLayout {
       terminalActionEnabled: a.terminalActionEnabled, diffActionVisible: a.diffActionVisible,
       diffActionEnabled: a.diffActionEnabled, pwaInstallActionVisible: a.pwaInstallActionVisible,
       pwaInstallActionEnabled: a.pwaInstallActionEnabled, pwaInstallAppName: a.pwaInstallAppName,
-      chatActionVisible: a.chatActionVisible, bookmarkActionVisible: a.bookmarkActionVisible,
+      bookmarkActionVisible: a.bookmarkActionVisible,
       bookmarkActionEnabled: a.bookmarkActionEnabled, bookmarkActionBookmarked: a.bookmarkActionBookmarked,
       permissionPromptHost: a.permissionPromptHost, permissionPromptId: a.permissionPromptId,
       permissionPromptKind: a.permissionPromptKind, siteMenuVisible: a.siteMenuVisible,

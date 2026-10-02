@@ -340,6 +340,7 @@ function getRadiusCoreSurfaceScope(
     chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
     surfaceId: typeof wc.id === 'number' && wc.id > 0 ? `radius-core:${wc.id}` : null,
     surfaceName: resolvedSurfaceName,
+    webContentsId: typeof wc.id === 'number' && wc.id > 0 ? wc.id : undefined,
     href: wc.url ?? null,
     ...(browserTabId !== undefined ? { browserTabId } : {}),
   }

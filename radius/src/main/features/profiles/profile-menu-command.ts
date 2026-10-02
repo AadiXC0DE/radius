@@ -4,9 +4,10 @@ import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 
 export type NativeProfileMenuCommands = {
-  openProfileWindow: (profileId: string) => OpenProfileWindowResult
+  openProfileWindow: (profileId: string) => OpenProfileWindowResult | Promise<OpenProfileWindowResult>
   openPrivateWindow: () => BrowserShellOpenPrivateWindowResponse | Promise<BrowserShellOpenPrivateWindowResponse>
   openSettings: (options: SettingsWindowShowOptions) => unknown
+  createSpace?: () => Promise<void>
 }
 
 /** Executes a Swift profile-menu result against the main-process authorities. */
@@ -15,8 +16,13 @@ export async function dispatchNativeProfileMenuResponse(
   currentProfileId: string | null,
   commands: NativeProfileMenuCommands,
 ): Promise<void> {
+  if (response.action === 'create-space') {
+    if (!commands.createSpace) throw new Error('Space creation is unavailable.')
+    await commands.createSpace()
+    return
+  }
   if (response.action === 'select-profile') {
-    commands.openProfileWindow(response.profileId)
+    await commands.openProfileWindow(response.profileId)
     return
   }
   if (response.action === 'open-private-window') {

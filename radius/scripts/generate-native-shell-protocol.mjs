@@ -98,7 +98,6 @@ assertStringArray(schema.commands?.tab, 'commands.tab')
 assertStringArray(schema.commands?.group, 'commands.group')
 assertStringArray(schema.commands?.bookmarkBar, 'commands.bookmarkBar')
 assertStringArray(schema.commands?.pageZoom, 'commands.pageZoom')
-assertStringArray(schema.commands?.chatPanel, 'commands.chatPanel')
 assertStringArray(schema.commands?.dropPosition, 'commands.dropPosition')
 assertStringArray(schema.commands?.commandStatus, 'commands.commandStatus')
 assertStringArray(schema.intentEnvelopeFields, 'intentEnvelopeFields')
@@ -166,7 +165,6 @@ export const NATIVE_BROWSER_SHELL_TAB_COMMANDS = ${renderTypescript(schema.comma
 export const NATIVE_BROWSER_SHELL_GROUP_COMMANDS = ${renderTypescript(schema.commands.group)} as const
 export const NATIVE_BROWSER_SHELL_BOOKMARK_BAR_COMMANDS = ${renderTypescript(schema.commands.bookmarkBar)} as const
 export const NATIVE_BROWSER_SHELL_PAGE_ZOOM_COMMANDS = ${renderTypescript(schema.commands.pageZoom)} as const
-export const NATIVE_BROWSER_SHELL_CHAT_PANEL_COMMANDS = ${renderTypescript(schema.commands.chatPanel)} as const
 export const NATIVE_BROWSER_SHELL_DROP_POSITIONS = ${renderTypescript(schema.commands.dropPosition)} as const
 export const NATIVE_BROWSER_SHELL_COMMAND_STATUSES = ${renderTypescript(schema.commands.commandStatus)} as const
 export const NATIVE_BROWSER_SHELL_INTENT_ACTIONS = ${renderTypescript(intentActions)} as const
@@ -201,7 +199,6 @@ ${renderSwiftEnum('RadiusNativeBookmarkBarCommand', schema.commands.bookmarkBar)
 
 ${renderSwiftEnum('RadiusNativePageZoomCommand', schema.commands.pageZoom)}
 
-${renderSwiftEnum('RadiusNativeChatPanelCommand', schema.commands.chatPanel)}
 
 ${renderSwiftEnum('RadiusNativeDropPosition', schema.commands.dropPosition)}
 

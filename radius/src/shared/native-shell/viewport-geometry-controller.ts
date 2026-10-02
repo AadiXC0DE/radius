@@ -110,11 +110,6 @@ function normalizedRendererBounds(
   return { x, y: 0, width: Math.max(0, width - x), height }
 }
 
-const DEFAULT_NATIVE_CHAT_PANEL_WIDTH = 420
-const MINIMUM_NATIVE_CHAT_PANEL_WIDTH = 340
-const MAXIMUM_NATIVE_CHAT_PANEL_WIDTH = 800
-const MINIMUM_NATIVE_BROWSER_WIDTH = 280
-const NATIVE_CHAT_PANEL_GAP = 6
 
 export function nativeBrowserShellMainRendererBoundsForState(
   state: NativeBrowserShellState,
@@ -123,26 +118,8 @@ export function nativeBrowserShellMainRendererBoundsForState(
   const leadingInset = state.contentFullscreen || state.sidebarCollapsed
     ? 0
     : Math.max(state.sidebarMinimumWidth, state.sidebarWidth)
-  const browserRegion = normalizedRendererBounds(windowContentBounds, leadingInset)
-  if (state.contentFullscreen || state.chatPanel.mode !== 'docked') return browserRegion
-  const maximumWidth = Math.min(
-    browserRegion.width,
-    Math.min(
-      MAXIMUM_NATIVE_CHAT_PANEL_WIDTH,
-      Math.max(
-        MINIMUM_NATIVE_CHAT_PANEL_WIDTH,
-        browserRegion.width - MINIMUM_NATIVE_BROWSER_WIDTH - NATIVE_CHAT_PANEL_GAP,
-      ),
-    ),
-  )
-  const minimumWidth = Math.min(MINIMUM_NATIVE_CHAT_PANEL_WIDTH, maximumWidth)
-  const width = Math.min(maximumWidth, Math.max(minimumWidth, DEFAULT_NATIVE_CHAT_PANEL_WIDTH))
-  return {
-    x: browserRegion.x + browserRegion.width - width,
-    y: browserRegion.y,
-    width,
-    height: browserRegion.height,
-  }
+  return normalizedRendererBounds(windowContentBounds, leadingInset)
+
 }
 
 export function nativeBrowserShellMainRendererBoundsForGeometry(
@@ -221,7 +198,6 @@ export class NativeBrowserShellViewportGeometryController {
   private latestGeometry: NativeBrowserShellGeometry | null = null
   private lastReceivedSequence = -1
   private readonly lastBoundsByWebContentsId = new Map<number, NativeBrowserShellRect>()
-  private auxiliaryViewports: NativeBrowserShellBrowserTabViewport[] = []
   private lastReadyIdentity: string | null = null
   // Presentation only: the last batch actually accepted by the native host.
   // Never use this to infer tab membership, selection, or new pane bounds.
@@ -231,16 +207,6 @@ export class NativeBrowserShellViewportGeometryController {
     private readonly target: NativeBrowserShellViewportHostTarget,
     private readonly onViewportsReady?: (receipt: NativeBrowserShellViewportsReady) => void,
   ) {}
-
-  setAuxiliaryViewports(
-    viewports: readonly NativeBrowserShellBrowserTabViewport[],
-  ): void {
-    this.auxiliaryViewports = viewports.map((viewport) => ({
-      webContentsHandleId: viewport.webContentsHandleId,
-      bounds: { ...viewport.bounds },
-      visible: viewport.visible,
-    }))
-  }
 
   receive(
     geometry: NativeBrowserShellGeometry,
@@ -397,7 +363,7 @@ export class NativeBrowserShellViewportGeometryController {
       const rightFocused = right.webContentsHandleId === focusedTabId
       return Number(leftFocused) - Number(rightFocused)
     })
-    const applied = this.applyViewports([...viewports, ...this.auxiliaryViewports])
+    const applied = this.applyViewports(viewports)
     if (!applied) {
       this.lastReadyIdentity = null
       return 'pending'
@@ -445,7 +411,7 @@ export class NativeBrowserShellViewportGeometryController {
           ? viewport.webContentsHandleId === state.contentFullscreenWebContentsId
           : !state.browserContentHidden
       ) }))
-    const next = [...retained, ...this.auxiliaryViewports]
+    const next = retained
     if (next.length !== this.appliedViewports.length
       || next.some((viewport, index) => !sameViewport(viewport, this.appliedViewports[index]))) {
       this.applyViewports(next)

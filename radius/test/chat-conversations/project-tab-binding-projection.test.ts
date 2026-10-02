@@ -29,9 +29,6 @@ function hostState(): BrowserShellChatHostState {
       focusedBrowserTabId: 7,
       visibleBrowserTabIds: [7],
     },
-    activeConversationIdByBrowserViewId: { 'view-1': 'side-conversation' },
-    modeByBrowserViewId: { 'view-1': 'docked' },
-    modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
     pendingSeedMentionContextsByBrowserTabId: {},
     pendingSeedHtmlContentByBrowserTabId: {},
@@ -43,7 +40,7 @@ function hostState(): BrowserShellChatHostState {
   }
 }
 
-test('project attachment migrates only the tab-bound conversation and preserves sidechat binding', () => {
+test('project attachment migrates the tab-bound conversation', () => {
   const state = hostState()
   const previousExtras = {
     profileId: 'profile-1',
@@ -84,7 +81,6 @@ test('project attachment migrates only the tab-bound conversation and preserves 
   assert.equal(next.conversationsByScopeId[targetScopeId]?.[0]?.workspace?.kind, 'project')
   assert.equal(next.tabExtrasById[7]?.workspaceId, 'workspace-1')
   assert.equal(next.runtimeByConversationId['tab-conversation']?.agentExecutionMode, 'project')
-  assert.deepEqual(next.activeConversationIdByBrowserViewId, { 'view-1': 'side-conversation' })
 })
 
 test('worktree rename updates project and tab labels without moving conversation scopes', () => {
@@ -122,5 +118,4 @@ test('worktree rename updates project and tab labels without moving conversation
   assert.equal(next.projectsById['project:%2Frepo']?.label, 'Renamed')
   assert.equal(next.tabExtrasById[7]?.projectLabel, 'Renamed')
   assert.strictEqual(next.conversationsByScopeId[scopeId], state.conversationsByScopeId[scopeId])
-  assert.deepEqual(next.activeConversationIdByBrowserViewId, state.activeConversationIdByBrowserViewId)
 })

@@ -17,7 +17,7 @@ final class RadiusTabLayoutTests: XCTestCase {
     XCTAssertEqual(items[0].frame.height, 34)
   }
 
-  func testCollapsedGroupKeepsHeaderAndHidesChildren() {
+  func testCollapsedGroupKeepsHeaderAndSelectedChild() {
     let state = RadiusNativeBrowserShellState(
       shellId: "test",
       activeTabId: 2,
@@ -36,7 +36,8 @@ final class RadiusTabLayoutTests: XCTestCase {
     )
     let items = RadiusTabLayoutEngine.presentationItems(state: state, contentWidth: 220)
 
-    XCTAssertEqual(items.map(\.id), ["group:group-a"])
+    XCTAssertEqual(items.map(\.id), ["group:group-a", "slot:tab:2", "group-spacer:group-a"])
+    XCTAssertEqual(items.filter { $0.kind == .tab }.map(\.tabIds), [[2]])
     XCTAssertTrue(items[0].active)
     XCTAssertTrue(items[0].collapsed)
     XCTAssertEqual(items[0].frame.origin.x, 8)

@@ -6,7 +6,6 @@ import {
   NATIVE_BROWSER_SHELL_SIDEBAR_WIDTH,
   type NativeBrowserShellCommandResult,
   type NativeBrowserShellBookmarkBarItem,
-  type NativeBrowserShellChatPanelPresentation,
   type NativeBrowserShellExtensionAction,
   type NativeBrowserShellFocusedSplitPaneToolbar,
   type NativeBrowserShellGeometry,
@@ -80,28 +79,6 @@ export function sanitizeNativeBrowserShellCommandResult(
 
 function identifier(value: unknown, maximumLength = 256): string {
   return String(value ?? '').slice(0, maximumLength)
-}
-
-function sanitizeChatPanelPresentation(
-  value: unknown,
-): NativeBrowserShellChatPanelPresentation {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { mode: 'closed', surfaceId: null, browserViewId: null, conversationId: null }
-  }
-  const input = value as Partial<NativeBrowserShellChatPanelPresentation>
-  const mode = input.mode === 'docked' || input.mode === 'fullscreen'
-    ? input.mode
-    : 'closed'
-  if (mode === 'closed') {
-    return { mode, surfaceId: null, browserViewId: null, conversationId: null }
-  }
-  const browserViewId = identifier(input.browserViewId)
-  const conversationId = identifier(input.conversationId)
-  const surfaceId = identifier(input.surfaceId, 512)
-  if (!browserViewId || !conversationId || surfaceId !== `sidechat:${browserViewId}`) {
-    return { mode: 'closed', surfaceId: null, browserViewId: null, conversationId: null }
-  }
-  return { mode, surfaceId, browserViewId, conversationId }
 }
 
 function nullablePositiveInteger(value: unknown): number | null {
@@ -184,7 +161,6 @@ function sanitizePaneToolbarLayout(value: unknown): NativeBrowserShellPaneToolba
         pwaInstallActionVisible: Boolean(input.pwaInstallActionVisible),
         pwaInstallActionEnabled: Boolean(input.pwaInstallActionEnabled),
         pwaInstallAppName,
-        chatActionVisible: Boolean(input.chatActionVisible),
         bookmarkActionVisible: Boolean(input.bookmarkActionVisible),
         bookmarkActionEnabled: Boolean(input.bookmarkActionEnabled),
         bookmarkActionBookmarked: Boolean(input.bookmarkActionBookmarked),
@@ -210,7 +186,6 @@ function sanitizePaneToolbarLayout(value: unknown): NativeBrowserShellPaneToolba
         pwaInstallActionVisible: false,
         pwaInstallActionEnabled: false,
         pwaInstallAppName: null,
-        chatActionVisible: false,
         bookmarkActionVisible: false,
         bookmarkActionEnabled: false,
         bookmarkActionBookmarked: false,
@@ -390,8 +365,6 @@ export function sanitizeNativeBrowserShellGeometry(
 
   const sidebarFrame = optionalGeometryRect(input.sidebarFrame)
   const browserCardFrame = optionalGeometryRect(input.browserCardFrame)
-  const chatPanelFrame = optionalGeometryRect(input.chatPanelFrame)
-  const chatResizeHandleFrame = optionalGeometryRect(input.chatResizeHandleFrame)
   const toolbarFrame = optionalGeometryRect(input.toolbarFrame)
   const addressBarFrame = optionalGeometryRect(input.addressBarFrame)
   const omniboxActivationFrame = optionalGeometryRect(input.omniboxActivationFrame)
@@ -411,8 +384,6 @@ export function sanitizeNativeBrowserShellGeometry(
   if (
     (input.sidebarFrame != null && !sidebarFrame) ||
     (input.browserCardFrame != null && !browserCardFrame) ||
-    (input.chatPanelFrame != null && !chatPanelFrame) ||
-    (input.chatResizeHandleFrame != null && !chatResizeHandleFrame) ||
     (input.toolbarFrame != null && !toolbarFrame) ||
     (input.addressBarFrame != null && !addressBarFrame) ||
     (input.omniboxActivationFrame != null && !omniboxActivationFrame) ||
@@ -458,8 +429,6 @@ export function sanitizeNativeBrowserShellGeometry(
     mainRendererFrame,
     sidebarFrame,
     browserCardFrame,
-    chatPanelFrame,
-    chatResizeHandleFrame,
     toolbarFrame,
     addressBarFrame,
     omniboxActivationFrame,
@@ -584,8 +553,6 @@ function sanitizeSplitPaneToolbar(
     pwaInstallAppName: typeof input.pwaInstallAppName === 'string'
       ? input.pwaInstallAppName.trim().slice(0, 160) || null
       : null,
-    chatActionVisible: Boolean(input.chatActionVisible),
-    chatActionEnabled: Boolean(input.chatActionEnabled),
     bookmarkActionVisible: Boolean(input.bookmarkActionVisible),
     bookmarkActionEnabled: Boolean(input.bookmarkActionEnabled),
     bookmarkActionBookmarked: Boolean(input.bookmarkActionBookmarked),
@@ -609,7 +576,6 @@ function sanitizeSplitPaneToolbar(
     )),
     trailingTerminalActionVisible: Boolean(input.trailingTerminalActionVisible),
     trailingDiffActionVisible: Boolean(input.trailingDiffActionVisible),
-    trailingChatActionOccupied: Boolean(input.trailingChatActionOccupied),
     trailingCloseSplitVisible: Boolean(input.trailingCloseSplitVisible),
   }
 }
@@ -622,7 +588,6 @@ function sanitizeSplitPaneToolbars(
   const leaves = activeSplitPaneLeaves(options)
   if (leaves.length === 0) return []
   const leafByCellId = new Map(leaves.map((leaf) => [leaf.id, leaf]))
-  const lastVisibleCellId = leaves.at(-1)?.id ?? null
   const seenCellIds = new Set<string>()
   const seenTabIds = new Set<number>()
   const toolbarByCellId = new Map<string, NativeBrowserShellFocusedSplitPaneToolbar>()
@@ -637,11 +602,8 @@ function sanitizeSplitPaneToolbars(
     seenCellIds.add(leaf.id)
     seenTabIds.add(leaf.tabId)
     const focused = leaf.id === options.focusedCellId && leaf.tabId === options.activeTabId
-    const chatActionVisible = toolbar.chatActionVisible && leaf.id === lastVisibleCellId
     const paneToolbar = {
       ...toolbar,
-      chatActionVisible,
-      chatActionEnabled: chatActionVisible && toolbar.chatActionEnabled,
     }
     toolbarByCellId.set(leaf.id, focused ? paneToolbar : {
       ...paneToolbar,
@@ -888,6 +850,12 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     nativeLayoutRevision: finiteNumber(input.nativeLayoutRevision, 0, 0, Number.MAX_SAFE_INTEGER),
     shellId,
     profileName: String(input.profileName ?? 'Profile').slice(0, 160),
+    spaces: Array.isArray(input.spaces) ? input.spaces.slice(0, 100).flatMap((space, index, all) => {
+      if (!space || typeof space.id !== 'string' || !space.id || space.id.length > 256
+        || all.findIndex(other => other?.id === space.id) !== index) return []
+      return [{ id: space.id, name: String(space.name ?? 'Space').slice(0, 160),
+        color: /^#[0-9a-f]{6}$/i.test(space.color) ? space.color : '#808080', active: space.active === true }]
+    }) : [],
     accentColor: String(input.accentColor ?? '#7c5cff').slice(0, 16),
     dark: Boolean(input.dark),
     sidebarCollapsed: Boolean(input.sidebarCollapsed),
@@ -902,7 +870,6 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     contentFullscreen: contentFullscreenWebContentsId !== null,
     contentFullscreenWebContentsId,
     browserContentHidden: Boolean(input.browserContentHidden),
-    chatPanel: sanitizeChatPanelPresentation(input.chatPanel),
     singlePaneLayout: sanitizedSinglePaneLayout,
     splitPaneToolbars,
     addressBarPresentation,

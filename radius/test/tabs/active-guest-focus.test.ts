@@ -15,7 +15,7 @@ test('active close transfers only a removed input owner to its committed success
     assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent: { requestId: 1, targetTabId: 1, target } }), true)
   }
   assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent: null }), true)
-  for (const target of ['address-bar', 'sidechat'] as const) {
+  for (const target of ['address-bar', ] as const) {
     assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent: { requestId: 2, targetTabId: 1, target } }), false)
   }
   const focusIntent = { requestId: 3, targetTabId: 2, target: 'page' as const }

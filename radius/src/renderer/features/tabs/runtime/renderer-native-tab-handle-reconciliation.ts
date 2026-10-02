@@ -1,5 +1,6 @@
 import {
   cloneTabSlotsState,
+  flattenLeaves,
   tabSlotsStateEqual,
   type TabSlotsState,
 } from '../lib/tab-slots'
@@ -63,6 +64,53 @@ function tabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): 
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
+type NativeVisibleTabProjection = {
+  ids: readonly number[]
+  activeTabId: number | null
+  layout: TabSlotsState
+}
+
+/** Selection of background rows is not visibility. Only the native active
+ * slot needs renderer handles, including its nonfocused restored siblings. */
+export function missingNativeVisibleTabHandleIds(
+  handles: readonly WebContentsHandle[],
+  projection: NativeVisibleTabProjection,
+): number[] {
+  const { activeTabId, ids, layout } = projection
+  if (activeTabId === null || !ids.includes(activeTabId)) return []
+  const slot = layout.slots.find(candidate => (
+    flattenLeaves(candidate.root).some(leaf => leaf.tabId === activeTabId)
+  ))
+  const visibleIds = slot ? flattenLeaves(slot.root).map(leaf => leaf.tabId) : [activeTabId]
+  const membership = new Set(ids)
+  const registered = new Set(handles.filter(handle => !handle.isDestroyed).map(handle => handle.id))
+  return [...new Set(visibleIds)].filter(id => (
+    Number.isInteger(id) && id > 0 && membership.has(id) && !registered.has(id)
+  ))
+}
+
+/** Compact activation can materialize an entire restored slot, but returns
+ * only the focused handle. Read a complete snapshot only on this cold path,
+ * before the compact revision makes its observer echo eligible to be skipped. */
+export function reconcileNativeActivationHandles(
+  handles: readonly WebContentsHandle[],
+  accepted: NativeVisibleTabProjection & { revision: number; layoutRevision: number },
+  readSnapshot: () => BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  reconcile: (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => void,
+): boolean {
+  if (missingNativeVisibleTabHandleIds(handles, accepted).length === 0) return true
+  const snapshot = readSnapshot()
+  if (
+    !snapshot.validation.valid || snapshot.membershipComplete !== true ||
+    snapshot.revision < accepted.revision || snapshot.layoutRevision < accepted.layoutRevision
+  ) return false
+  reconcile(snapshot)
+  // A newer native selection or layout wins; never project the obsolete
+  // activation over it, even if the same tab remains active in a changed split.
+  return snapshot.activeTabId === accepted.activeTabId &&
+    snapshot.layoutRevision === accepted.layoutRevision
+}
+
 export function reconcileNativeTabHandles(
   manager: RendererNativeTabHandleManager,
   input: RendererNativeTabHandleReconciliationInput,
@@ -74,16 +122,10 @@ export function reconcileNativeTabHandles(
   const snapshotStatesById = new Map<number, WebContentsObservedState>(
     input.nativeSnapshot?.states.map((state) => [state.id, state]) ?? [],
   )
-  const visibleNativeIds = input.nativeSnapshot
-    ? input.nativeSnapshot.states
-        .filter((state) => (
-          state.id === input.eventActiveTabId ||
-          state.id === input.nativeSnapshot?.activeTabId ||
-          state.highlighted === true
-        ))
-        .map((state) => state.id)
-    : candidateNativeIds ?? []
-  const unresolvedVisibleIds = visibleNativeIds.filter((id) => !beforeIds.includes(id))
+  const unresolvedVisibleIds = (input.nativeSnapshot
+    ? missingNativeVisibleTabHandleIds(beforeHandles, input.nativeSnapshot)
+    : (candidateNativeIds ?? []).filter(id => !beforeIds.includes(id))
+  ).filter(id => !input.isClosing(id) && !input.tearOutInFlightTabIds.has(id))
   let rawNativeHandles: readonly WebContentsHandle[] | null = null
   if (input.namespace) {
     const knownById = new Map(beforeHandles.map((handle) => [handle.id, handle]))
@@ -95,14 +137,14 @@ export function reconcileNativeTabHandles(
             hydrate: false,
             initialHydration: 'none',
             initialObservedStates: snapshotStatesById,
-            rebindEventClient: false,
+            rebindEventClient: true,
           }).map((handle) => {
             const known = knownById.get(handle.id)
             return known && !known.isDestroyed ? known : handle
           })
         : []
       rawNativeHandles = [
-        ...beforeHandles.filter((handle) => candidateNativeIdSet.has(handle.id)),
+        ...beforeHandles.filter((handle) => !handle.isDestroyed && candidateNativeIdSet.has(handle.id)),
         ...resolvedVisibleHandles,
       ].filter((handle, index, handles) => (
         handles.findIndex((candidate) => candidate.id === handle.id) === index
@@ -166,12 +208,15 @@ export function reconcileNativeTabHandles(
   const nativeHandlesById = new Map(nativeHandles.map((handle) => [handle.id, handle]))
   let changed = false
   for (const handle of beforeHandles) {
-    if (!nativeIdSet.has(handle.id)) {
+    if (handle.isDestroyed || !nativeIdSet.has(handle.id)) {
       changed = Boolean(manager.removeWithoutDestroy(handle)) || changed
     }
   }
   for (const handle of nativeHandles) {
     if (!manager.has(handle)) {
+      // Installation sends the internal-page ready handshake. Establish the
+      // event pipe first, for every visible sibling rather than just focus.
+      handle.ensureEventClientBinding()
       manager.adopt(handle)
       changed = true
     }

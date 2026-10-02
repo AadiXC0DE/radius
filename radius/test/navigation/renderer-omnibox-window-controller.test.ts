@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { filePickerAction } from '../../src/renderer/features/navigation/services/renderer-omnibox-subactions'
 import test from 'node:test'
 
 import { RendererOmniboxActivationService } from '../../src/renderer/features/navigation/services/renderer-omnibox-activation-service.ts'
@@ -34,6 +35,7 @@ import type {
 } from '../../src/shared/omnibar-overlay/contracts.ts'
 import { buildRadiusCoreExtensionSurfaceUrl } from '../../src/shared/radius-core-surfaces/index.ts'
 import { getBrowserFocusIntent, requestBrowserFocus } from '../../src/renderer/features/navigation/lib/browser-focus-intent.ts'
+import { settingsPreferencesStore } from '../../src/renderer/features/settings/state/settings-preferences-store.ts'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -45,6 +47,7 @@ function deferred<T>() {
 
 function createHarness(options: {
   groupId?: string
+  projectChat?: { projectPath: string; projectLabel?: string }
   overlayAvailable?: boolean | Promise<boolean>
   overlayResponse?: OmnibarOverlayShowResponse | Promise<OmnibarOverlayShowResponse>
   handleResponse?: (response: OmnibarOverlayShowResponse) => Promise<boolean>
@@ -162,11 +165,12 @@ function createHarness(options: {
   const surfaceCalls: string[] = []
   const defaultActionContexts: Parameters<RendererOmniboxWindowControllerHost['performDefaultAction']>[1][] = []
   const host: RendererOmniboxWindowControllerHost = {
-    readDefaultActionContext: (anchorTabId) => ({ anchorTabId, groupId: options.groupId ?? null }),
+    readDefaultActionContext: (anchorTabId) => ({ anchorTabId, groupId: options.groupId ?? null,
+      ...(options.projectChat ? { projectChat: options.projectChat } : {}) }),
     performDefaultAction: async (action, context, commandHeld, createTabInGroup) => {
       defaultActionContexts.push(context)
       surfaceCalls.push(`default:${action}:${context.anchorTabId}:${commandHeld}`)
-      if (action === 'new-tab-in-group' && context.groupId) await createTabInGroup?.(context.groupId)
+      if (action === 'new-chat-in-group' && context.groupId) await createTabInGroup?.(context.groupId)
     },
     captureSearch: () => { searchCaptures += 1 },
     focusChat: (tabId) => { surfaceCalls.push(`focus-chat:${tabId ?? 'none'}`) },
@@ -350,10 +354,34 @@ test('address and New Tab menus preserve the project-aware group creation port',
     else await harness.controller.activateSurface(owner)
     const session = harness.sessionBegins[0]
     assert.deepEqual(session.defaultActions?.map(row => row.title),
-      ['New Tab in Group', 'New Terminal', 'New Chat'])
+      ['New Chat in Group', 'New Terminal in Group', 'New Terminal', 'New Chat', 'Contact the team'])
     assert.equal(session.initialValue, 'https://example.test/path')
-    await session.performDefaultAction?.('new-tab-in-group', false)
+    await session.performDefaultAction?.('new-chat-in-group', false)
     assert.deepEqual(groups, ['project-group'])
+  }
+})
+
+test('Cmd+L and Cmd+T enable Tab for Actions and advertise it unless disabled in config', async (t) => {
+  const snapshot = settingsPreferencesStore.getSnapshot()
+  let tabToActivate: boolean | undefined
+  t.mock.method(settingsPreferencesStore, 'getSnapshot', () => ({
+    ...snapshot,
+    preferences: { ...snapshot.preferences, actionsConfiguration: { tab_to_activate: tabToActivate } },
+  }))
+  for (tabToActivate of [undefined, true, false]) {
+    for (const newTab of [false, true]) {
+      const harness = createHarness()
+      const owner = {}
+      harness.controller.update(owner, harness.binding())
+      if (newTab) await harness.controller.activateForNewTab(owner, () => {})
+      else await harness.controller.activateSurface(owner)
+      const request = harness.overlayRequests[0]
+      assert.equal(request.actionsTabEnabled, tabToActivate !== false)
+      assert.equal(request.placeholder, tabToActivate !== false
+        ? 'Search or enter URL. Tab for actions' : 'Search or enter URL')
+      assert.equal(request.initialValue, 'https://example.test/path')
+      assert.equal(request.selectInitialText, true)
+    }
   }
 })
 
@@ -369,11 +397,26 @@ test('new-tab search selects the source URL without navigating or creating until
   assert.equal(begin.currentUrl, 'https://example.test/path')
   assert.equal(begin.opensNewTab, true)
   assert.equal(begin.isShowingFriendlyUrlValue, false)
-  assert.equal(harness.overlayRequests.at(-1)?.placeholder, 'Search or Enter URL…')
+  assert.equal(harness.overlayRequests.at(-1)?.placeholder, 'Search or enter URL. Tab for actions')
   assert.equal(harness.overlayRequests.at(-1)?.initialValue, 'https://example.test/path')
   assert.equal(harness.overlayRequests.at(-1)?.selectInitialText, true)
   begin.navigate('https://new.example/')
   assert.deepEqual(destinations, ['https://new.example/'])
+})
+
+test('both project menus offer the same deduplicated group actions', async () => {
+  for (const newTab of [false, true]) {
+    const h = createHarness({ groupId: 'project-group', projectChat: { projectPath: '/repos/radius' } })
+    const owner = {}
+    h.controller.update(owner, h.binding({ currentUrl: 'radius://chat/?id=original' }))
+    if (newTab) await h.controller.activateForNewTab(owner, () => {})
+    else await h.controller.activateSurface(owner)
+    const rows = h.sessionBegins[0].defaultActions!
+    assert.deepEqual(rows.map(row => row.paletteAction),
+      ['new-chat-in-group', 'new-terminal-in-group', 'new-terminal', 'new-chat', 'contact-team'])
+    assert.equal(h.sessionBegins[0].initialValue, '')
+    assert.deepEqual(h.overlayRequests[0].defaultActions, rows)
+  }
 })
 
 test('address selector and Command-T keep internal pages empty and document URLs fully selected', async () => {
@@ -438,6 +481,8 @@ test('split picker cancels its placeholder once on Escape, outside dismissal, or
     let cancellations = 0
     h.controller.update(owner, h.binding({ currentUrl: 'about:blank' }))
     await h.controller.activateForSplit(owner, 7, async () => { cancellations++ })
+    assert.equal(h.overlayRequests[0].actionsTabEnabled, false)
+    assert.equal(h.overlayRequests[0].placeholder, 'Search or enter URL')
     h.controller.release(owner)
     assert.equal(cancellations, 1)
     assert.deepEqual(h.contentViewCalls, ['blur'], 'never refocus the cancelled blank guest')
@@ -673,6 +718,9 @@ test('activation owns launch, lifecycle, session, and interaction orchestration'
   assert.equal(harness.surfaceCalls.includes('switch:19'), true)
 
   assert.deepEqual(harness.overlayRequests, [{
+    actions: [filePickerAction(sessionBegin.promptId)],
+    actionsTabEnabled: true,
+    initialActionsMode: false,
     promptId: sessionBegin.promptId,
     targetTabId: 7,
     targetCellId: 'cell-7',
@@ -680,7 +728,7 @@ test('activation owns launch, lifecycle, session, and interaction orchestration'
     anchorRect: { x: 10, y: 20, width: 600, height: 456 },
     initialValue: 'https://example.test/path',
     selectInitialText: true,
-    placeholder: 'Search or Enter URL…',
+    placeholder: 'Search or enter URL. Tab for actions',
     accentColor: '#123456',
     scope: null,
     suggestions: [],

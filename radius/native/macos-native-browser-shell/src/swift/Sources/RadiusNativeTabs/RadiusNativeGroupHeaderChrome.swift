@@ -34,6 +34,18 @@ public struct RadiusNativeGroupFaviconPreview: Equatable, Sendable {
   }
 }
 
+/// Shared trailing column for section plus, project New Chat and group close actions.
+enum RadiusNativeProjectSectionControls {
+  static let actionSize: CGFloat = 20
+  static let actionRightInset: CGFloat = 8
+  static var actionCenterRightInset: CGFloat { actionRightInset + actionSize / 2 }
+
+  static func actionFrame(in bounds: CGRect) -> CGRect {
+    CGRect(x: max(bounds.minX, bounds.maxX - actionRightInset - actionSize),
+      y: bounds.midY - actionSize / 2, width: actionSize, height: actionSize)
+  }
+}
+
 struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   let groupID: String
   let title: String
@@ -83,13 +95,16 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
       variant: .normal, appearance: appearance)
     let leading = CGRect(x: bounds.minX + normal.iconFrame.midX - 13, y: y - 12, width: 26, height: 24)
     let titleX = bounds.minX + normal.titleFrame.minX
-    // The header spans the group container, while child rows have an extra
-    // outer inset and an inset close control. Share that control's centerline
-    // instead of leaving the New Tab action flush against the group border.
-    let actionCenterInset = CGFloat(metrics.groupedRightInset - metrics.groupHeaderRightInset
+    // Group close and project New Chat share the section plus's centerline,
+    // correcting for the rows' outer insets without changing the click targets.
+    // Preserve the project disclosure position independently of that column.
+    let childControlCenterInset = CGFloat(metrics.groupedRightInset - metrics.groupHeaderRightInset
       + appearance.trailingControlRightInset + appearance.closeControlSize / 2)
+    let actionCenterInset = CGFloat(metrics.normalRightInset - metrics.groupHeaderRightInset)
+      + RadiusNativeProjectSectionControls.actionCenterRightInset
     let trailing = CGRect(x: right - actionCenterInset - 11, y: y - 11, width: 22, height: 22)
-    let disclosure = project ? CGRect(x: trailing.minX - 26, y: y - 11, width: 22, height: 22) : .zero
+    let disclosure = project ? CGRect(x: right - childControlCenterInset - 37,
+      y: y - 11, width: 22, height: 22) : .zero
     let titleEnd = project ? disclosure.minX : trailing.minX
     let badge = worktree ? CGRect(x: titleEnd - 18, y: y - 7, width: 14, height: 14) : .zero
     return .init(leading: leading, title: CGRect(x: titleX, y: bounds.minY,

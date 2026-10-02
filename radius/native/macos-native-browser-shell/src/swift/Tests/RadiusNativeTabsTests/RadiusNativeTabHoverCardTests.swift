@@ -34,19 +34,7 @@ final class RadiusNativeTabHoverCardTests: XCTestCase {
     XCTAssertEqual(request.items.map(\.displayTitle), ["New Tab", "Diff"])
     XCTAssertEqual(request.items[1].diffStats?.additions, 0)
     XCTAssertEqual(request.items[1].diffStats?.deletions, 8)
-    XCTAssertEqual(
-      RadiusNativeTabHoverCardPresentation.actionSpecs(
-        pinned: request.pinned,
-        bookmarkFilled: request.bookmarkFilled,
-        showBookmarkAction: request.showBookmarkAction,
-        showChatAction: request.showChatAction
-      ),
-      [
-        .init(id: "pin", symbolName: "pin.slash", tooltip: "Unpin tab"),
-        .init(id: "bookmark", symbolName: "bookmark.fill", tooltip: "Bookmarked"),
-        .init(id: "split", symbolName: "rectangle.split.2x1", tooltip: "Split tab"),
-      ]
-    )
+
   }
 
   func testPanelGeometryMatchesTheLegacyRightAndBelowContracts() {
@@ -150,12 +138,13 @@ final class RadiusNativeTabHoverCardTests: XCTestCase {
       promptId: "hover-card",
       request: request,
       sourceView: sourceView,
+      reducedMotion: { true },
       onEvent: { _ in }
     )
 
     XCTAssertTrue(session.present())
     XCTAssertTrue(session.debugIsPresented)
-    XCTAssertEqual(session.debugActionButtonIDs, ["pin", "bookmark", "split", "comment"])
+    XCTAssertEqual(session.debugActionButtonIDs, ["pin", "bookmark", "split"])
     let initialHeight = try XCTUnwrap(session.debugPanelFrame?.height)
 
     let updateData = try JSONSerialization.data(withJSONObject: [

@@ -155,3 +155,19 @@ test('profile store routes create/open commands through main-process authority',
   assert.equal(created?.id, 'created')
   assert.deepEqual(calls, ['create:Work', 'open:created'])
 })
+
+test('a transient refresh failure retains all known Spaces and current identity', async () => {
+  let fails = false
+  const source = new RendererProfilesStore(host({
+    getCurrentProfileSync: () => ({ profile: profile('b') }),
+    getCurrentProfile: async () => { if (fails) throw new Error('temporary'); return { profile: profile('b') } },
+    listProfiles: async () => { if (fails) throw new Error('temporary'); return ['a', 'b', 'c'].map(id => profile(id)) },
+  }))
+  await source.refreshProfiles()
+  const initial = source.getSnapshot()
+  fails = true
+  await source.refreshProfiles()
+  assert.equal(source.getSnapshot(), initial)
+  assert.equal(source.getSnapshot().currentProfile?.id, 'b')
+  assert.deepEqual(source.getSnapshot().profiles.map(profile => profile.id), ['a', 'b', 'c'])
+})

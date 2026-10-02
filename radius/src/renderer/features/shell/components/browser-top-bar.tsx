@@ -1,5 +1,5 @@
 import React from 'react'
-import { MessageCircle, RotateCw, SquareTerminal, X } from 'lucide-react'
+import { RotateCw, SquareTerminal, X } from 'lucide-react'
 import AddressBar from '@renderer/features/navigation/components/address-bar'
 import BookmarksBar, { type BookmarkBarItem } from '@renderer/features/bookmarks/components/bookmarks-bar'
 import { ExtensionActionToolbar } from '@renderer/features/browser-extensions/components/extension-action-toolbar'
@@ -99,10 +99,8 @@ interface BrowserTopBarProps {
   onAddLeftSplit?: (tabId?: number | null) => Promise<void> | void
   onAddRightSplit?: (tabId?: number | null) => Promise<void> | void
   onSeparateSplitTab?: (tabId?: number | null) => Promise<void> | void
-  onToggleChatPanel?: () => void
   onToggleDiffPanel?: () => void
   onToggleTerminal?: () => void
-  reserveChatButtonSlot?: boolean
   showTerminalToggleButton?: boolean
   terminalToggleDisabled?: boolean
   showSidebarToggle?: boolean
@@ -173,10 +171,8 @@ export default function BrowserTopBar({
   onAddLeftSplit,
   onAddRightSplit,
   onSeparateSplitTab,
-  onToggleChatPanel,
   onToggleDiffPanel,
   onToggleTerminal,
-  reserveChatButtonSlot = false,
   showTerminalToggleButton = false,
   terminalToggleDisabled = false,
   showSidebarToggle = false,
@@ -427,7 +423,6 @@ export default function BrowserTopBar({
             {showTerminalToggleButton ? (
               <Tooltip
                 title="Toggle terminal"
-                shortcutId="terminal.toggle"
               >
                 <button
                   type="button"
@@ -451,32 +446,6 @@ export default function BrowserTopBar({
                   <DiffViewerIcon className="size-[17px]" />
                 </button>
               </Tooltip>
-            ) : null}
-            {onToggleChatPanel ? (
-              <Tooltip title="Open chat">
-                <button
-                  type="button"
-                  className="browser-top-bar__chat-button"
-                  onClick={onToggleChatPanel}
-                  aria-label="Open chat"
-                >
-                  <MessageCircle
-                    className="size-[15px]"
-                    fill="currentColor"
-                    stroke="currentColor"
-                    strokeWidth={1.8}
-                    style={{
-                      color: 'var(--profile-loader-color, var(--profile-color, var(--chat-input-send-bg)))',
-                    }}
-                  />
-                  <span>Chat</span>
-                </button>
-              </Tooltip>
-            ) : reserveChatButtonSlot ? (
-              <div
-                aria-hidden="true"
-                className="h-7 w-[68px] shrink-0"
-              />
             ) : null}
             {showSplitClose && onCloseSplit ? (
               <Tooltip title="Close split tab">

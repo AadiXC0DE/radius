@@ -43,8 +43,7 @@ final class RadiusNativeSplitHeaderWindowDragTests: XCTestCase {
           .leaf(id: "cell-11", tabId: 11), .leaf(id: "cell-12", tabId: 12)
         ], sizes: [0.5, 0.5]))], activeSlotId: "slot", focusedCellId: "cell-12"))
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
-      chatPanelPreferenceStore: .init(defaults: defaults))
+      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     if collapsed { XCTAssertTrue(controller.requestSidebarToggleFromShortcut()) }

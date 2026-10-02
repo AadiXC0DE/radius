@@ -6,6 +6,7 @@ export const TEAROUT_PREVIEW_CANCEL_CHANNEL = 'browser-shell:tearout:preview-can
 export const TEAROUT_PREVIEW_COMMIT_CHANNEL = 'browser-shell:tearout:preview-commit'
 export const TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL = 'browser-shell:tearout:preview-get-split-intent'
 export const TEAROUT_TARGET_ADOPTED_CHANNEL = 'browser-shell:tearout:target-adopted'
+export const TEAROUT_TARGET_FAILED_CHANNEL = 'browser-shell:tearout:target-failed'
 export const TEAROUT_CONSUME_PENDING_CHANNEL = 'browser-shell:tearout:consume-pending'
 export const TEAROUT_HAS_PENDING_CHANNEL = 'browser-shell:tearout:has-pending'
 export const TEAROUT_PENDING_AVAILABLE_EVENT = 'browser-shell:tearout:pending-available'

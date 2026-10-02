@@ -1,7 +1,7 @@
 import AppKit
 
 enum RadiusNativeSidebarPageAction: Equatable {
-  case copyLink, share, split, bookmark, bookmarks, install, chat, terminal, diff, siteSettings, manageExtensions
+  case copyLink, share, split, bookmark, bookmarks, install, terminal, diff, siteSettings, manageExtensions
   case extensionAction(String)
 }
 
@@ -160,10 +160,8 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
     heading.font = .systemFont(ofSize: 13, weight: .semibold); heading.textColor = .labelColor
     heading.setAccessibilityIdentifier("radius.page-actions.heading.extensions")
     let manage = button("Manage", "", .manageExtensions, height: 16)
-    let manageFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-    manage.font = manageFont
-    manage.attributedTitle = NSAttributedString(string: "Manage", attributes: [
-      .font: manageFont, .foregroundColor: NSColor.secondaryLabelColor])
+    manage.font = .systemFont(ofSize: 12, weight: .medium)
+    manage.update(dark: dark, surface: .text)
     manage.imagePosition = .noImage; manage.alignment = .right
     manage.widthAnchor.constraint(equalToConstant: 54).isActive = true
     manage.setAccessibilityIdentifier("radius.page-actions.manage-extensions")

@@ -373,6 +373,7 @@
 }
 
 - (void)closeProfileSheet {
+  self.profileSheetSourceWindowId = nil;
   if (!self.profileSheet || !self.window) {
     self.profileSheet = nil;
     self.profileSheetInput = nil;
@@ -430,6 +431,10 @@
 
 - (void)showCreateProfileSheet:(id)sender {
   if (!self.window) return;
+  if ([self.profileSheetMode isEqualToString:@"create"] && self.profileSheet) {
+    [self.profileSheet makeFirstResponder:self.profileSheetInput];
+    return;
+  }
   [self closeProfileSheet];
 
   NSPanel* sheet = [self makeProfileSheetWithSize:NSMakeSize(455, 220)];
@@ -459,6 +464,8 @@
   self.profileSheetInput = input;
   self.profileSheetConfirmButton = confirmButton;
   self.profileSheetMode = @"create";
+  id sourceWindowId = DictionaryValue(DictionaryValue(self.snapshot, @"metadata"), @"sourceWindowId");
+  self.profileSheetSourceWindowId = [sourceWindowId isKindOfClass:NSNumber.class] ? sourceWindowId : nil;
   self.profileSheetProfileItem = nil;
   [self updateProfileSheetConfirmButtonState];
 
@@ -466,7 +473,7 @@
         completionHandler:^(NSModalResponse returnCode) {
           [sheet orderOut:nil];
         }];
-  [self.window makeFirstResponder:input];
+  [sheet makeFirstResponder:input];
   (void)sender;
 }
 

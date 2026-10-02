@@ -149,6 +149,10 @@ function createHarness(
       markTabTearOutTargetAdopted: async (request) => {
         calls.push(['ack', request])
       },
+      markTabTearOutTargetFailed: async (request) => {
+        calls.push(['nack', request])
+        return true
+      },
       onTabTearOutPendingAdoption: (listener) => {
         calls.push(['subscribe-pending'])
         pendingListener = listener
@@ -356,6 +360,20 @@ test('failed transfer preserves target state and does not acknowledge', async ()
   assert.deepEqual(harness.managerHandles().map((entry) => entry.id), [1])
   assert.equal(harness.calls.filter((call) => call[0] === 'transfer').length, 1)
   assert.equal(harness.calls.some((call) => call[0] === 'ack'), false)
+  assert.equal(harness.calls.filter((call) => call[0] === 'nack').length, 1)
+})
+
+test('a native session rejection is reported so main can release the source', async () => {
+  const harness = createHarness(pendingTab([42]))
+  harness.binding.nativeWindow.transferTabsIntoCurrentWindow = () => {
+    throw new Error('Cannot transfer tabs across sessions')
+  }
+  const service = new RendererTabTearOutAdoptionService()
+  service.bind({}, harness.binding)
+  assert.equal(await service.consumePendingAdoption(), false)
+  assert.equal(harness.calls.filter((call) => call[0] === 'nack').length, 1)
+  assert.equal(harness.calls.some((call) => call[0] === 'ack'), false)
+  assert.deepEqual(harness.managerHandles().map((entry) => entry.id), [1])
 })
 
 test('split-block adoption forwards the exact source layout and focused tab in one call', async () => {

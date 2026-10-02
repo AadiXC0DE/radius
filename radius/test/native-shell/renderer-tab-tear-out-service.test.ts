@@ -212,19 +212,18 @@ test('preview snapshots come from the latest source and preserve split-slot acti
   ]])
 })
 
-test('tab commit detaches a complete split block and guards it from reconciliation', async () => {
+test('tab commit leaves handles and split geometry owned by native snapshots', async () => {
   const harness = createBinding(snapshot())
   const service = new RendererTabTearOutService()
   service.bind({}, harness.binding)
 
   await service.commitTabTearOut('preview-split', 2)
 
-  assert.deepEqual(harness.handles().map((entry) => entry.id), [])
-  assert.deepEqual([...service.getInFlightTabIds()], [1, 2])
-  assert.equal(service.isSourceClosePending(), true)
-  assert.equal(harness.projections.length, 1)
-  assert.equal(harness.projections[0]?.activeTabId, null)
-  assert.deepEqual(harness.workspace().splits.slots, [])
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2])
+  assert.deepEqual([...service.getInFlightTabIds()], [])
+  assert.equal(service.isSourceClosePending(), false)
+  assert.equal(harness.projections.length, 0)
+  assert.deepEqual(harness.workspace().splits, snapshot().splitLayout)
   const request = harness.hostCalls[0]?.[1] as CommitTearOutPreviewRequest
   assert.equal(harness.hostCalls[0]?.[0], 'commit')
   assert.deepEqual(request.tabs?.map((entry) => entry.tabId), [1, 2])
@@ -254,7 +253,7 @@ test('tab commit detaches a complete split block and guards it from reconciliati
   assert.deepEqual([...service.getInFlightTabIds()], [])
 })
 
-test('failed tab commit restores handles, groups, split geometry, and active presentation', async () => {
+test('failed tab commit leaves handles, groups, geometry and shortcut target intact', async () => {
   const original = snapshot({
     tabGroups: [{
       id: 'group-1',
@@ -277,13 +276,13 @@ test('failed tab commit restores handles, groups, split geometry, and active pre
   assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2])
   assert.deepEqual([...service.getInFlightTabIds()], [])
   assert.equal(service.isSourceClosePending(), false)
-  assert.equal(harness.projections.at(-1)?.reason, 'tearout-source-rollback')
+  assert.equal(harness.projections.length, 0)
   assert.deepEqual(harness.workspace().groups, original.tabGroups)
   assert.deepEqual(harness.workspace().splits, original.splitLayout)
-  assert.equal(harness.projections.at(-1)?.activeTabId, 1)
+  assert.equal(harness.workspace().activeTabId, 1)
 })
 
-test('group commit waits for main acceptance before detaching source handles', async () => {
+test('group commit never detaches source handles ahead of the native observer', async () => {
   let resolveCommit!: () => void
   const commitPromise = new Promise<void>((resolve) => {
     resolveCommit = resolve
@@ -317,15 +316,15 @@ test('group commit waits for main acceptance before detaching source handles', a
   resolveCommit()
   await resultPromise
 
-  assert.deepEqual(harness.handles().map((entry) => entry.id), [3])
-  assert.deepEqual([...service.getInFlightTabIds()], [1, 2])
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2, 3])
+  assert.deepEqual([...service.getInFlightTabIds()], [])
   assert.equal(service.isSourceClosePending(), false)
-  assert.deepEqual(harness.workspace().groups, [])
+  assert.deepEqual(harness.workspace().groups, sourceSnapshot.tabGroups)
   assert.deepEqual(
     harness.workspace().splits.slots.map((entry) => entry.id),
-    ['slot-3'],
+    ['slot-1', 'slot-2', 'slot-3'],
   )
-  assert.equal(harness.projections.at(-1)?.activeTabId, 3)
+  assert.equal(harness.projections.length, 0)
 })
 
 test('release disables preview commands and clears source reconcile guards', async () => {
@@ -334,7 +333,7 @@ test('release disables preview commands and clears source reconcile guards', asy
   const owner = {}
   service.bind(owner, harness.binding)
   await service.commitTabTearOut('preview-release', 1)
-  assert.equal(service.getInFlightTabIds().size, 2)
+  assert.equal(service.getInFlightTabIds().size, 0)
 
   assert.equal(service.release(owner), true)
   assert.equal(service.getInFlightTabIds().size, 0)
@@ -344,4 +343,25 @@ test('release disables preview commands and clears source reconcile guards', asy
     { x: 0, y: 0 },
     { x: 0, y: 0, width: 10, height: 10 },
   ), null)
+})
+
+test('a delayed destination keeps the last tab usable and clears the close latch after a binding refresh', async () => {
+  let rejectCommit!: (error: Error) => void
+  const harness = createBinding(snapshot(), {
+    commit: () => new Promise<void>((_resolve, reject) => { rejectCommit = reject }),
+  })
+  const service = new RendererTabTearOutService()
+  const owner = {}
+  service.bind(owner, harness.binding)
+  const pending = service.commitTabTearOut('slow-destination', 1)
+  assert.equal(service.isSourceClosePending(), true)
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2])
+  assert.equal(harness.workspace().activeTabId, 1)
+  assert.equal(harness.workspace().splits.slots.length, 1)
+  assert.deepEqual([...service.getInFlightTabIds()], [])
+  service.bind(owner, { ...harness.binding })
+  rejectCommit(new Error('destination rejected transfer'))
+  await assert.rejects(pending, /destination rejected/)
+  assert.equal(service.isSourceClosePending(), false)
+  assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2])
 })

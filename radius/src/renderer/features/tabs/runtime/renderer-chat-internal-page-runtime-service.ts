@@ -16,7 +16,6 @@ import {
   type ChatCommandBridgeDeps,
 } from '../hooks/chat-command-bridge'
 import {
-  type ChatInternalPageBridgeAuxiliarySurface,
   type RendererChatInternalPageBridgeService,
 } from './renderer-chat-internal-page-bridge-service'
 
@@ -31,8 +30,6 @@ type ChatInternalPageStaticDeps = Pick<
   | 'openChatInCurrentTab'
   | 'openChatLink'
   | 'openChatSplit'
-  | 'openConversationForSurfaceBinding'
-  | 'openDocked'
   | 'resolveChatContext'
   | 'selectConversationForTab'
   | 'setConversationFaviconStatus'
@@ -58,7 +55,6 @@ export interface RendererChatInternalPageRuntimeBinding {
 
 export interface RendererChatInternalPageRuntimeDependencies {
   appearance: RendererChatInternalPageStateSource<AppearanceSnapshot>
-  auxiliarySurface: RendererChatInternalPageStateSource<ChatInternalPageBridgeAuxiliarySurface | null>
   available: () => boolean
   bridge: Pick<RendererChatInternalPageBridgeService, 'release' | 'update'>
   chatState: RendererChatInternalPageStateSource<BrowserShellChatHostState>
@@ -94,7 +90,6 @@ export class RendererChatInternalPageRuntimeService {
       this.releases = [
         binding.source.subscribe(this.refresh),
         this.dependencies.appearance.subscribe(this.refresh),
-        this.dependencies.auxiliarySurface.subscribe(this.refresh),
         this.dependencies.chatState.subscribe(this.refresh),
         this.dependencies.profiles.subscribe(this.refresh),
       ]
@@ -151,15 +146,16 @@ export class RendererChatInternalPageRuntimeService {
         setDefaultChatPermissions: binding.setDefaultChatPermissions,
       },
       runtimeSelectionRevision: chatState.runtimeSelectionRevision,
-      auxiliarySurface: this.dependencies.auxiliarySurface.getSnapshot(),
     })
   }
 
   private stop(): void {
     const owner = this.owner
-    for (const release of this.releases.splice(0)) release()
-    if (owner) this.dependencies.bridge.release(owner)
+    // Fence refresh before cleanup: releasing a bridge can synchronously
+    // publish store changes or complete an already-dispatched notification.
     this.owner = null
     this.binding = null
+    for (const release of this.releases.splice(0)) release()
+    if (owner) this.dependencies.bridge.release(owner)
   }
 }
