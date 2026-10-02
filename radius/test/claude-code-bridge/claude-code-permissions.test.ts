@@ -9,6 +9,7 @@ import type {
 import { resolvePermissionReply } from '../../src/main/lib/agent-runtime/permission-router.ts'
 import { ClaudeCodeSessionManager } from '../../src/main/lib/claude-code/session-manager.ts'
 import { resolveClaudeCodePlanResponse } from '../../src/main/lib/claude-code/permissions.ts'
+import type { ClaudeCodeCanUseToolOptions } from '../../src/main/lib/claude-code/permissions.ts'
 import { FakeSdkClient } from './fake-sdk-client.ts'
 
 interface SinkRecorder {
@@ -64,7 +65,7 @@ interface CanUseTool {
   (
     toolName: string,
     input: Record<string, unknown>,
-    options: { toolUseID: string; agentID?: string; signal?: AbortSignal },
+    options: ClaudeCodeCanUseToolOptions,
   ): Promise<{
     behavior: string
     message?: string
@@ -91,6 +92,7 @@ function promptingHarness(): {
     sessionStore: () => ({
       getClaudeSessionId: () => null,
       setClaudeSessionId: () => {},
+      commitRefusalRetry: () => {},
     }),
   })
   return { manager, clients, capturedOptions }
@@ -379,4 +381,33 @@ test('deny without guidance keeps the plain denial message', async () => {
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await turn
   await manager.closeAll()
+})
+
+test('Claude permission constraints reach the card and cannot be bypassed by host auto-approval', async () => {
+  const { manager, clients, capturedOptions } = promptingHarness()
+  const human = recordingSink()
+  const request = startRequest({ conversationId: 'conv-guarded', permissionMode: 'bypass' })
+  const turn = manager.startTurn({ requestId: request.requestId, chatId: request.sessionId, cwd: '/tmp', request, sink: human.sink })
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  const canUseTool = (capturedOptions[0].sdkOptions as { canUseTool: CanUseTool }).canUseTool
+  try {
+    for (const constraint of [
+      { defaultToNo: true, suppressAlwaysAllowRule: true },
+      { matchedAskRule: { source: 'user', toolName: 'Bash' } },
+    ]) {
+      human.events.length = 0
+      const response = canUseTool('Bash', { command: 'echo permission-check' }, { toolUseID: `guarded-${human.events.length}`, ...constraint })
+      await waitUntil(() => pendingPermission(human) !== null)
+      const event = human.events.find((entry) => entry.kind === 'permission.requested')!
+      const card = event.payload.request as { defaultToNo?: boolean; decisions: { id: string }[] }
+      if ('defaultToNo' in constraint) {
+        assert.equal(card.defaultToNo, true)
+        assert.deepEqual(card.decisions.map((decision) => decision.id), ['allow_once', 'deny'])
+      }
+      resolvePermissionReply({ requestId: request.requestId, permissionId: pendingPermission(human)!.permissionId, decision: 'deny' })
+      assert.equal((await response).behavior, 'deny')
+    }
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+    await turn
+  } finally { await manager.closeAll() }
 })

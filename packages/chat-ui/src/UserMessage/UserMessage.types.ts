@@ -163,6 +163,8 @@ export interface UserMessageProps {
   onProviderChange?: (provider: string) => ReadonlyArray<ChatInputModelOption> | void
 
   // Content
+  /** Structured display content; text remains the accessible copy representation. */
+  readOnlyContent?: React.ReactNode
   contentAsHTML?: boolean
   showToolbar?: boolean
   attachments?: ChatAttachment[]

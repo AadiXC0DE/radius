@@ -200,7 +200,7 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
     }
   }
 
-  func testActualCardLayersLeaveGlassVisibleBesideTheFocusedPaneAtBothScales() throws {
+  func testActualCardLayersKeepTheThreePointFocusRingAndClearOuterGlassAtBothScales() throws {
     try withShell { controller, backdrop, _, geometries in
       for axis in [RadiusNativeSplitAxis.horizontal, .vertical] {
         for dark in [false, true] {
@@ -215,11 +215,11 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
           // alpha, but neither the shared slab nor an opaque inner ring may.
           let focused = frames[1]
           let transparentGap = axis == .horizontal
-            ? CGPoint(x: focused.minX - 1.5, y: focused.midY)
-            : CGPoint(x: focused.midX, y: focused.minY - 1.5)
-          let focusRing = axis == .horizontal
             ? CGPoint(x: focused.minX - 4.5, y: focused.midY)
             : CGPoint(x: focused.midX, y: focused.minY - 4.5)
+          let focusRing = axis == .horizontal
+            ? CGPoint(x: focused.minX - 1.5, y: focused.midY)
+            : CGPoint(x: focused.midX, y: focused.minY - 1.5)
           for scale in [1, 2] {
             let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
               pixelsWide: Int(chrome.bounds.width)*scale, pixelsHigh: Int(chrome.bounds.height)*scale,
@@ -236,14 +236,14 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
                 y: Int(point.y*CGFloat(scale)))?.usingColorSpace(.deviceRGB))
             }
             XCTAssertLessThan(try pixel(transparentGap).alphaComponent, 0.25,
-              "\(axis), dark=\(dark), \(scale)x: space inside the outline must show glass")
+              "\(axis), dark=\(dark), \(scale)x: space outside the three-point outline must show glass")
             XCTAssertGreaterThan(try pixel(focusRing).alphaComponent, 0.4, "Keep the active outline")
             XCTAssertLessThan(try pixel(focusRing).alphaComponent, 0.8, "The outline remains translucent")
             for edge in [
-              CGPoint(x: focused.minX - 4.5, y: focused.midY),
-              CGPoint(x: focused.maxX + 4.5, y: focused.midY),
-              CGPoint(x: focused.midX, y: focused.minY - 4.5),
-              CGPoint(x: focused.midX, y: focused.maxY + 4.5),
+              CGPoint(x: focused.minX - 1.5, y: focused.midY),
+              CGPoint(x: focused.maxX + 1.5, y: focused.midY),
+              CGPoint(x: focused.midX, y: focused.minY - 1.5),
+              CGPoint(x: focused.midX, y: focused.maxY + 1.5),
             ] {
               XCTAssertGreaterThan(try pixel(edge).alphaComponent, 0.4,
                 "Compact split margins must not clip the active outline at \(edge)")

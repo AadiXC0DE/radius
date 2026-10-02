@@ -20,6 +20,8 @@ export type BrowserRunLocatorOptions = {
   selected?: boolean
   disabled?: boolean
   level?: number
+  /** getByRole: also match elements hidden for ARIA (default false, as in Playwright). */
+  includeHidden?: boolean
 }
 
 export type BrowserRunLocatorFilterOptions = {
@@ -37,6 +39,7 @@ export function roleStateFromOptions(options: BrowserRunLocatorOptions): Partial
   if (typeof options.selected === 'boolean') state.selected = options.selected
   if (typeof options.disabled === 'boolean') state.disabled = options.disabled
   if (typeof options.level === 'number') state.level = options.level
+  if (options.includeHidden === true) state.includeHidden = true
   return state
 }
 

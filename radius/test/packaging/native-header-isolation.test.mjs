@@ -13,6 +13,10 @@ function createFixture(context) {
   context.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(path.join(root, 'scripts'))
   copyFileSync(path.join(radiusRoot, 'scripts', 'rebuild-native-addons.cjs'), path.join(root, 'scripts', 'rebuild-native-addons.cjs'))
+  mkdirSync(path.join(root, 'scripts', 'lib'))
+  copyFileSync(path.join(radiusRoot, 'scripts', 'lib', 'local-electron-headers.cjs'), path.join(root, 'scripts', 'lib', 'local-electron-headers.cjs'))
+  // node-gyp is faked below, but the real header fingerprint reads its input.
+  writeFileSync(path.join(root, 'headers.tar.gz'), 'fixture-header-archive')
   mkdirSync(path.join(root, 'node_modules', 'electron'), { recursive: true })
   writeFileSync(path.join(root, 'node_modules', 'electron', 'package.json'), JSON.stringify({
     version: '43.0.0-sandbox.1.0.16',

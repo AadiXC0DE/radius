@@ -78,6 +78,7 @@ function makeHarness(): Harness {
       const wc = browserTabs.get(id)
       return wc && !wc.isDestroyed() ? wc.asWebContents() : null
     },
+    candidates: () => [...tracked.values()].filter((wc) => !wc.isDestroyed()).map((wc) => wc.asWebContents()),
     releaseRendererPage: async (page, options) => {
       releases.push({ wcId: page.wc.id, closeOwned: options.closeOwned })
     },
@@ -649,4 +650,115 @@ test('seeding never guesses from the renderer handle or the chat host identity',
   assert.equal(page.kind, 'owned')
   assert.notEqual(page.wc.id, 7)
   assert.notEqual(page.wc.id, 1)
+})
+
+
+// --- first-call seeding: a fresh `radius tab open` tab that is still materializing or has redirected ---
+
+test('seeding retries briefly for a tab whose main-process lookups lag the renderer reply', async () => {
+  const harness = makeHarness()
+  const late = new FakeWebContents(9, 'https://example.com/start')
+  // The browser-tab map learns about the tab 1 s after the context named it,
+  // inside the 12 × 150 ms seed window. The window only absorbs lookup
+  // latency: a CLI-opened tab is registered synchronously by the fork
+  // (attach-probe-fresh measured 6–8 ms first calls with zero retries).
+  setTimeout(() => { harness.addTracked(late); harness.mapBrowserTab(9, late) }, 1000)
+  const started = Date.now()
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
+  }), { allowCreate: false })
+  assert.equal(created, false)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(page.wc.id, 9)
+  assert.ok(Date.now() - started >= 900, 'waited for the late tab instead of failing')
+})
+
+test('seeding finds a tab by fork identity before the browser-tab map registers it', async () => {
+  const harness = makeHarness()
+  const registering = new FakeWebContents(31, 'https://example.com/start')
+  Object.assign(registering, { browserTabId: 9 })
+  harness.addTracked(registering)
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
+  }), { allowCreate: false })
+  assert.equal(created, false)
+  assert.equal(page.wc.id, 31)
+})
+
+test('seeding accepts a start tab that already redirected within the same site', async () => {
+  const harness = makeHarness()
+  const redirected = new FakeWebContents(9, 'https://sfbay.craigslist.org/search/sss?query=bike')
+  harness.addTracked(redirected)
+  harness.mapBrowserTab(9, redirected)
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'craigslist', url: 'https://craigslist.org/' },
+  }), { allowCreate: false })
+  assert.equal(created, false)
+  assert.equal(page.wc.id, 9)
+})
+
+test('seeding accepts a start tab still on its initial empty document', async () => {
+  const harness = makeHarness()
+  const blank = new FakeWebContents(9, 'about:blank')
+  harness.addTracked(blank)
+  harness.mapBrowserTab(9, blank)
+  const { page } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '9', browserTabId: '9', title: '', url: 'https://www.ups.com/' },
+  }), { allowCreate: false })
+  assert.equal(page.wc.id, 9)
+})
+
+test('seeding still refuses a tab whose live page is on another site', async () => {
+  const harness = makeHarness()
+  const other = new FakeWebContents(9, 'https://unrelated.example/landing')
+  harness.addTracked(other)
+  harness.mapBrowserTab(9, other)
+  await assert.rejects(
+    () => harness.session.ensureActivePageWithInfo(makeHarnessContext({
+      currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
+    }), { allowCreate: false }),
+    /browserTabId 9\) is on https:\/\/unrelated\.example\/landing while the chat context describes https:\/\/example\.com\/start.*browser_claim_tab with browserTabId 9/,
+  )
+})
+
+test('seeding corroborates against the live browserUrl when the card URL lags a cross-path redirect', async () => {
+  const harness = makeHarness()
+  // Fork identity unavailable (restored WebContents without an exposed id):
+  // the URL guard applies. The card says the start URL, the live tab has
+  // redirected to another site entirely, and `browserUrl` (which follows the
+  // live tab) names where it really is.
+  const moved = new FakeWebContents(9, 'https://shop.partner.example/landing')
+  harness.addTracked(moved)
+  harness.mapBrowserTab(9, moved)
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
+    browserUrl: 'https://shop.partner.example/landing',
+  }), { allowCreate: false })
+  assert.equal(created, false)
+  assert.equal(page.wc.id, 9)
+})
+
+test('first-call failure names the tab even when its id cannot be resolved into a lookup', async () => {
+  const harness = makeHarness()
+  await assert.rejects(
+    () => harness.session.ensureActivePageWithInfo(makeHarnessContext({
+      currentBrowserTab: { tabId: 'tab_9', browserTabId: 'not-a-number', title: 'Example', url: 'https://example.com/start' },
+    }), { allowCreate: false }),
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      assert.match(message, /The current browser tab \(browserTabId not-a-number, https:\/\/example\.com\/start\) is still materializing/)
+      assert.doesNotMatch(message, /full-screen chat|From a full-screen/)
+      return true
+    },
+  )
+})
+
+test('first-call failure on a tab that never materializes names the tab instead of the full-screen-chat instructions', async () => {
+  const harness = makeHarness()
+  await assert.rejects(
+    () => harness.session.ensureActivePageWithInfo(makeHarnessContext({
+      currentBrowserTab: { tabId: '9', browserTabId: '9', title: 'Example', url: 'https://example.com/start' },
+    }), { allowCreate: false }),
+    /browserTabId 9, https:\/\/example\.com\/start\) is still materializing in the main process after 1800 ms\. Retry in a moment, or call browser_claim_tab with browserTabId 9/,
+  )
 })

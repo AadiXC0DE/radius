@@ -31,7 +31,9 @@ final class RadiusNativeSpacePageView: NSView {
     // controls and selected web/chat/file/terminal content stay interactive.
     guard transitionOwner == nil,
       RadiusNativeSpaceTransition.region(in: bounds).contains(convert(point, from: superview)) else { return nil }
-    return super.hitTest(point)
+    let hit = super.hitTest(point)
+    // Blank page chrome belongs to the sidebar's background drag/hover owner.
+    return hit === self ? nil : hit
   }
 }
 

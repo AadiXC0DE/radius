@@ -255,7 +255,7 @@ final class RadiusTabInteractionConformanceTests: XCTestCase {
     ])
   }
 
-  func testNormalTabDoesNotEnterReorderFromHorizontalMovementAlone() {
+  func testHorizontalMovementLiftsTheTabWithoutSelectingANeighbor() {
     let source = item(
       "slot:tab:1",
       tabIds: [1],
@@ -269,8 +269,8 @@ final class RadiusTabInteractionConformanceTests: XCTestCase {
     var machine = RadiusTabInteractionMachine()
     machine.begin(item: source, point: CGPoint(x: 20, y: 25))
 
-    XCTAssertNil(machine.update(point: CGPoint(x: 80, y: 27), items: [source, trailing]))
-    XCTAssertEqual(machine.phase, .pressed)
+    XCTAssertEqual(machine.update(point: CGPoint(x: 80, y: 27), items: [source, trailing])?.itemID, source.id)
+    XCTAssertEqual(machine.phase, .reordering)
   }
 
   func testTabProjectionDoesNotDisappearAtAGroupBoundary() {

@@ -33,6 +33,9 @@ test('project tab binding publishes the previous extras after updating the share
     workspaceKind: 'project',
     workspaceId: undefined,
     sourceProjectPath: undefined,
+    worktreeStatus: undefined,
+    worktreeError: undefined,
+    worktreeRetrying: undefined,
   })
   assert.deepEqual(events, [{
     kind: 'attached',

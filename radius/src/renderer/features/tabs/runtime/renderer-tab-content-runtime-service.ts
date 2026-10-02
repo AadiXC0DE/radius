@@ -121,6 +121,7 @@ import {
   type RendererProjectGitDiffTabStatsService,
 } from './renderer-project-git-diff-tab-stats-service'
 import { RendererTabMetadataSyncService } from './renderer-tab-metadata-sync-service'
+import { rendererJavaScriptDialogFocusService, type RendererJavaScriptDialogFocusService } from './renderer-javascript-dialog-focus-service'
 import {
   rendererPagePopupFocusService,
   type RendererPagePopupFocusService,
@@ -1031,6 +1032,7 @@ export class RendererTabContentRuntimeService {
       | 'release'
       | 'subscribeHighlightedTabId'
     > = rendererTabSwitcherService,
+    private readonly javaScriptDialogFocus: Pick<RendererJavaScriptDialogFocusService, 'bind' | 'release'> = rendererJavaScriptDialogFocusService,
   ) {}
 
   update(owner: object, binding: RendererTabContentRuntimeBinding): void {
@@ -1183,6 +1185,7 @@ export class RendererTabContentRuntimeService {
     this.projectGitBridge.bind(owner, binding.source)
     this.projectGitDiffTabStats.bind(owner, binding.source)
     this.pagePopupFocus.bind(owner, binding.source)
+    this.javaScriptDialogFocus.bind(owner, binding.source)
     this.internalPageShortcutForwarding.bind(owner, binding.source)
     if (binding.contentFetch) {
       this.contentFetch.bind(owner, binding.source)
@@ -1263,6 +1266,7 @@ export class RendererTabContentRuntimeService {
     this.tabMetadataSync.release(owner)
     this.tabSessionPersistence.release(owner)
     this.pagePopupFocus.release(owner)
+    this.javaScriptDialogFocus.release(owner)
     this.internalPageShortcutForwarding.release(owner)
     this.contentFetch.release(owner)
     this.tabDisplayMetadata.release(owner)
@@ -1567,6 +1571,7 @@ export class RendererTabContentRuntimeService {
         options,
       ),
       deleteNativeTabGroup: snapshot.deleteTabGroup,
+      closeTab: (tabId) => snapshot.closeTabs([tabId]),
       getWebContentsById: snapshot.getWebContentsById,
       nativeRevision: snapshot.nativeRevision,
       renameNativeTabGroup: (groupId, name) => Boolean(

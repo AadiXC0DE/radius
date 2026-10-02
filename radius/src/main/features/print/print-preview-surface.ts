@@ -268,6 +268,7 @@ export function registerPrintPreviewSurfaceHandlers(): void {
     previewBrowserTabId?: number,
     ownerTabId?: number,
     rawSurface?: unknown,
+    nativePreviewCreated = false,
   ): Promise<PrintPreviewShowSurfaceResponse> => {
     const previewWebContentsId = previewWebContents.id
     if (hostedPreviewWebContentsIds.has(previewWebContentsId)) {
@@ -279,7 +280,7 @@ export function registerPrintPreviewSurfaceHandlers(): void {
     if (previewWebContents.isDestroyed()) {
       return { success: false, error: 'Print preview WebContents is not available.' }
     }
-    if (!previewWebContents.getURL().startsWith('chrome://print')) {
+    if (!nativePreviewCreated && !previewWebContents.getURL().startsWith('chrome://print')) {
       return { success: false, error: 'WebContents is not a print preview surface.' }
     }
 
@@ -291,7 +292,21 @@ export function registerPrintPreviewSurfaceHandlers(): void {
     )
     const dimensions: BrowserSurfacePopupDimensions = browserSurface
 
+    let surfaceHosted = false
     try {
+      if (previewBrowserTabId !== undefined) {
+        // Claim the preview before creating its popup view. The browser tab
+        // viewport can otherwise bind during popupHost.show() and move the
+        // shared native view back into the owner window.
+        surfaceHosted = (ownerWindow as BrowserWindowWithBrowserTabs)
+          .setBrowserTabSurfaceHosted?.(previewBrowserTabId, true) === true
+        if (!surfaceHosted) {
+          console.warn(
+            '[browser-shell] print preview BrowserSurface could not hide native tab',
+            JSON.stringify({ previewBrowserTabId, previewWebContentsId }),
+          )
+        }
+      }
       const result = await popupHost.show({
         ownerWindow,
         browserSession: previewWebContents.session,
@@ -314,18 +329,13 @@ export function registerPrintPreviewSurfaceHandlers(): void {
       })
       if (!result.success) {
         hostedPreviewWebContentsIds.delete(previewWebContentsId)
-      }
-      if (result.success && previewBrowserTabId !== undefined) {
-        const surfaceHosted = (ownerWindow as BrowserWindowWithBrowserTabs)
-          .setBrowserTabSurfaceHosted?.(previewBrowserTabId, true) === true
-        if (!surfaceHosted) {
-          console.warn(
-            '[browser-shell] print preview BrowserSurface could not hide native tab',
-            JSON.stringify({
-              previewBrowserTabId,
-              previewWebContentsId,
-            }),
-          )
+        if (surfaceHosted && previewBrowserTabId !== undefined && !previewWebContents.isDestroyed()) {
+          if (nativePreviewCreated) {
+            (ownerWindow as BrowserWindowWithBrowserTabs).closeBrowserTab?.(previewBrowserTabId)
+          } else {
+            (ownerWindow as BrowserWindowWithBrowserTabs)
+              .setBrowserTabSurfaceHosted?.(previewBrowserTabId, false)
+          }
         }
       }
       if (result.success) {
@@ -338,6 +348,14 @@ export function registerPrintPreviewSurfaceHandlers(): void {
       }
     } catch (error) {
       hostedPreviewWebContentsIds.delete(previewWebContentsId)
+      if (surfaceHosted && previewBrowserTabId !== undefined && !previewWebContents.isDestroyed()) {
+        if (nativePreviewCreated) {
+          (ownerWindow as BrowserWindowWithBrowserTabs).closeBrowserTab?.(previewBrowserTabId)
+        } else {
+          (ownerWindow as BrowserWindowWithBrowserTabs)
+            .setBrowserTabSurfaceHosted?.(previewBrowserTabId, false)
+        }
+      }
       console.error('[browser-shell] print preview BrowserSurface failed', error)
       return { success: false, browserSurface, error: errorMessage(error) }
     }
@@ -381,13 +399,30 @@ export function registerPrintPreviewSurfaceHandlers(): void {
   const observeWindowPrintPreviewTabs = (ownerWindow: BrowserWindow): void => {
     if (observedWindows.has(ownerWindow)) return
     observedWindows.add(ownerWindow)
+    const ownerWebContents = ownerWindow.webContents
     const onTabEvent = (_event: Electron.Event, tab: BrowserTabWithWebContents) => {
       maybeHostNativePrintPreviewTab(ownerWindow, tab)
     }
+    const onPreviewCreated = (
+      event: Electron.Event,
+      previewBrowserTabId: number,
+      previewWebContents: WebContents,
+      ownerTabId: number,
+    ) => {
+      // The fork offers the preview before navigation and tab publication.
+      // Claim it synchronously so the page stays active throughout printing.
+      event.preventDefault()
+      void showPrintPreviewSurfaceForTab(
+        ownerWindow, previewWebContents, previewBrowserTabId, ownerTabId,
+        undefined, true,
+      )
+    }
+    ownerWebContents.on('print-preview-created', onPreviewCreated)
     ownerWindow.on('browser-tab-created', onTabEvent)
     ownerWindow.on('browser-tab-navigated', onTabEvent)
     ownerWindow.on('browser-tab-updated', onTabEvent)
     ownerWindow.once('closed', () => {
+      ownerWebContents.off('print-preview-created', onPreviewCreated)
       ownerWindow.off('browser-tab-created', onTabEvent)
       ownerWindow.off('browser-tab-navigated', onTabEvent)
       ownerWindow.off('browser-tab-updated', onTabEvent)
@@ -422,8 +457,8 @@ export function registerPrintPreviewSurfaceHandlers(): void {
 
       const previewBrowserTabId = integerFromUnknown(request?.previewBrowserTabId)
       const previewWebContents =
-        webContents.fromId(previewWebContentsId) ??
-        getBrowserTabWebContents(ownerWindow, previewBrowserTabId)
+        getBrowserTabWebContents(ownerWindow, previewBrowserTabId) ??
+        webContents.fromId(previewWebContentsId)
       if (!previewWebContents || previewWebContents.isDestroyed()) {
         return { success: false, error: 'Print preview WebContents is not available.' }
       }

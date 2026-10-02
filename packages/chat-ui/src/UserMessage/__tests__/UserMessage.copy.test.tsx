@@ -6,6 +6,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { UserMessage } from '../UserMessage'
+import { ChatMessageEditingContext } from '../../contexts/ChatMessageEditingContext'
 
 const resizeObserverCallbacks: Array<() => void> = []
 
@@ -58,6 +59,31 @@ describe('UserMessage copy button', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     writeText.mockReset()
+  })
+
+  it('restores the original prompt in the editor when a refusal requests editing', async () => {
+    const acknowledged: number[] = []
+    const createRange = document.createRange.bind(document)
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = createRange()
+      range.getClientRects = () => [] as unknown as DOMRectList
+      range.getBoundingClientRect = () => new DOMRect()
+      return range
+    })
+    await act(async () => {
+      root.render(
+        <ChatMessageEditingContext.Provider value={{
+          editingKey: null, editingIndex: null, setEditingState() {},
+          requestedEdit: { key: 'user-original', nonce: 1 },
+          acknowledgeEditRequest: (nonce) => acknowledged.push(nonce),
+        }}>
+          <UserMessage text="Original refused question" messageKey="user-original" messageIndex={0}
+            enableEditing providerOptions={[]} modelOptions={[]} turnIndex={0} />
+        </ChatMessageEditingContext.Provider>,
+      )
+    })
+    expect(container.querySelector('[contenteditable="true"]')?.textContent).toContain('Original refused question')
+    expect(acknowledged).toEqual([1])
   })
 
   it('copies the host-provided full turn text instead of only the user bubble text', async () => {
@@ -476,11 +502,11 @@ describe('UserMessage copy button', () => {
       )
     })
 
-    const previewSwatch = container.querySelector<HTMLElement>(
-      'button[aria-label="Preview screenshot.png"] span[aria-hidden="true"]',
+    const previewImage = container.querySelector<HTMLImageElement>(
+      'button[aria-label="Preview screenshot.png"] img',
     )
 
-    expect(previewSwatch?.style.backgroundImage).toContain('data:image/png;base64,preview')
+    expect(previewImage?.getAttribute('src')).toBe('data:image/png;base64,preview')
   })
 
   it('renders sent page references outside the read-only bubble with attachments', async () => {

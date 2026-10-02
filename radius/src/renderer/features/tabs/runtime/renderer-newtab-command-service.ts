@@ -16,6 +16,7 @@ import {
   dispatchNewtabRemoveProject,
   dispatchNewtabSelectRecentProject,
   dispatchNewtabStartChat,
+  dispatchWorktreeFailureAction,
 } from '../internal-pages/newtab-events'
 import {
   postAuthCompletedToNewtabPage,
@@ -235,6 +236,9 @@ export class RendererNewtabCommandService {
       },
       onRemoveProject: (request) => {
         if (this.currentBinding(owner, generation)) dispatchNewtabRemoveProject(request)
+      },
+      onWorktreeFailureAction: (request) => {
+        if (this.currentBinding(owner, generation)) dispatchWorktreeFailureAction(request)
       },
       onArchiveRecentProject: ({ path }) => {
         if (this.currentBinding(owner, generation)) recentProjectsStore.remove(path)

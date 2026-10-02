@@ -1,6 +1,7 @@
 import type { NativeBrowserShellBrowserTabViewport } from '@shared/native-shell/viewport-geometry-controller'
 
 interface FocusWebContents {
+  readonly id?: number
   isDestroyed(): boolean
   on(event: 'focus' | 'destroyed', listener: () => void): unknown
   removeListener(event: 'focus' | 'destroyed', listener: () => void): unknown

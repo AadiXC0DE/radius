@@ -682,11 +682,13 @@ test('Radius Core API paths are scoped to their first-party surface', () => {
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('terminal', 'credentials.getSuggestions', 'request'), false)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('terminal', 'agent.replyToPermission', 'request'), false)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('terminal', 'agent.resolveQuestion', 'request'), false)
 
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'runtime.getContext', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'runtime.onSurfaceStateChanged', 'subscription'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'agent.hydrateConversation', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'agent.replyToPermission', 'request'), true)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'agent.resolveQuestion', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'agent.turnEvents', 'subscription'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'profiles.list', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'credentials.getSuggestions', 'request'), true)

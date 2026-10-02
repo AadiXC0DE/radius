@@ -15,7 +15,7 @@
   },
   "motion": {
     "rowDurationMilliseconds": 200,
-    "fastDurationMilliseconds": 120,
+    "fastDurationMilliseconds": 80,
     "collapseDurationMilliseconds": 220,
     "springResponse": 0.3,
     "springDampingRatio": 0.82

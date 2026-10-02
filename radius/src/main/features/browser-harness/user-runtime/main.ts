@@ -148,6 +148,7 @@ function createBrowserRuntimeApi(
     cursor: options.cursor,
     getVisibleDom: options.getVisibleDom,
     recordAction: options.recordAction,
+    cellGuard: options.cellGuard,
   })
   const radiuswright = createRadiuswrightFacade({
     wc,

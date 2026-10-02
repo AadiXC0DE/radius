@@ -91,7 +91,7 @@ final class RadiusNativeTabHoverAnchorTests: XCTestCase {
   }
 
   func testAnchorTracksLiveRowGeometryAndRejectsHiddenOrDetachedRows() throws {
-    try withShell { controller, _, row, _, intents in
+    try withShell { controller, window, row, _, intents in
       let original = try XCTUnwrap(controller.debugRowFrameInRoot(for: row.item.id))
       row.frame.size.width += 40
       row.layoutSubtreeIfNeeded()
@@ -106,6 +106,7 @@ final class RadiusNativeTabHoverAnchorTests: XCTestCase {
         XCTAssertEqual(try rect(intents().last?["anchorRect"]), expected)
         XCTAssertEqual(controller.nativeHoverAnchor(for: Int32(segment.tabId)), expected)
       }
+      XCTAssertTrue(window.makeFirstResponder(row))
       row.isHidden = true
       XCTAssertNil(controller.nativeHoverAnchor(for: 1))
       row.isHidden = false

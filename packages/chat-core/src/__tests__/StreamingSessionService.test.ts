@@ -92,6 +92,27 @@ function createMessageBuilder(): MessageBuilder<ChatMessage, ChatMessageMetadata
 }
 
 describe('StreamingSessionServiceImpl', () => {
+  it('removes retracted compatibility text without deleting the replacement or unrelated segments', async () => {
+    const chunks = createControlledChunks<UIMessageChunk<ChatMessage>>()
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport: { async send() { throw new Error('unused') }, async sendEvents() { return chunks.iterable } },
+      hostCapabilities: {}, messageBuilder: createMessageBuilder(),
+    })
+    const sent = service.sendMessage('scope', 'session', { text: 'question' })
+    for (const [id, text] of [['keep', 'Keep.'], ['withdraw', 'Withdraw.']]) {
+      chunks.push({ type: 'text-start', id })
+      chunks.push({ type: 'text-delta', id, delta: text })
+      chunks.push({ type: 'text-end', id })
+    }
+    await waitFor(() => service.getMessages('scope', 'session').some((message) => getText(message).includes('Withdraw.')), 'partial text')
+    chunks.push({ type: 'data-retractedTextSegments', data: { ids: ['withdraw', 'unknown'] } })
+    chunks.push({ type: 'text-start', id: 'replacement' })
+    chunks.push({ type: 'text-delta', id: 'replacement', delta: 'Replacement.' })
+    chunks.push({ type: 'finish' })
+    chunks.finish()
+    await sent
+    expect(service.getMessages('scope', 'session').map(getText)).toEqual(['question', 'Keep.Replacement.'])
+  })
   it('reports transport acceptance before the response stream completes', async () => {
     const chunks = createControlledChunks<UIMessageChunk<ChatMessage>>()
     const transport: ChatTransport<ChatRequest<ChatMessage>, ChatMessage, ChatMessageMetadata> = {
@@ -296,6 +317,7 @@ describe('StreamingSessionServiceImpl', () => {
 
     expect(requests).toHaveLength(1)
     expect(requests[0].restartPolicy).toBe('replace-active')
+    expect(requests[0].replacesMessageId).toBe('user-stale')
     expect(requests[0].activeTurnIndex).toBe(1)
     expect(requests[0].messages.map(getText)).toEqual([
       'original',

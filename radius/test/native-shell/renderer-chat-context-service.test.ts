@@ -96,3 +96,23 @@ test('dismissed chat page context does not remove explicit open-tab context', ()
   assert.equal(context?.visibleBrowserTabs, undefined)
   assert.deepEqual(context?.openBrowserTabs.map((tab) => tab.tabId), ['9'])
 })
+
+test('sticky page cards retain native identity while the harness follows the live redirect', () => {
+  const conversation = { id: 'chat:redirect', label: 'Redirect', createdAt: 1, lastUsedAt: 2 }
+  const state = {
+    ...createInitialBrowserShellChatHostState(),
+    browserTabs: [{ tabId: 8, browserTabId: 108, title: 'Live', url: 'https://example.test/redirected', active: true }],
+    displayedCurrentTabByConversationId: {
+      [conversation.id]: { tabId: '8', title: 'Sticky', url: 'https://example.test/' },
+    },
+  }
+  const service = new RendererChatContextService(
+    { getSnapshot: () => state },
+    { getExtras: () => undefined },
+    { getRuntimeSelection: () => runtime },
+  )
+  const context = service.resolveChatContext({ browserTabId: 8, scopeId: 'scope', conversation })
+  assert.equal(context?.currentBrowserTab?.url, 'https://example.test/')
+  assert.equal(context?.currentBrowserTab?.browserTabId, '108')
+  assert.equal(context?.browserUrl, 'https://example.test/redirected')
+})

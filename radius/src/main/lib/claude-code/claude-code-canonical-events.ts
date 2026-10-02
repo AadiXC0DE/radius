@@ -14,6 +14,7 @@ import type { ClaudeCodeBrowserToolResultMetadata } from './dynamic-tools.ts'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import { claudeCodeNotices } from './claude-code-notices.ts'
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
@@ -69,6 +70,7 @@ interface ClaudeAssistantLikeMessage {
   }
   is_error?: boolean
   result?: string
+  errors?: string[]
   session_id?: string
   /** Structured tool output (e.g. BashOutput/AgentOutput) on tool_result user messages. */
   tool_use_result?: unknown
@@ -719,6 +721,7 @@ function toolEvent(args: {
  * Mirrors {@link CodexCanonicalEventNormalizer}.
  */
 export class ClaudeCodeCanonicalEventNormalizer {
+  private lastRateLimitNotice: string | undefined
   private readonly toolInfoByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
   /**
    * Structured browser results reported by the MCP executor, waiting for the
@@ -739,6 +742,10 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * the id and emit a duplicate row, possibly into a fresh turn.
    */
   private readonly cancelledTaskIds = new Set<string>()
+  private liveTaskIds: Set<string> | undefined
+  private readonly snapshotKnownTaskIds = new Set<string>()
+  private readonly snapshotSettledTaskIds = new Set<string>()
+  private readonly terminalTaskIds = new Set<string>()
   /**
    * tool_use ids that launched a background task. Their rows are NOT completed
    * by the launch tool_result — they stay running (live labels) until
@@ -761,6 +768,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private reasoningOpen = false
   /** Streaming (`stream_event`) state: the id of the message currently streaming. */
   private streamMessageId: string | undefined
+  private readonly streamFinalizedBlocks = new Set<number>()
+  private readonly messageTargets = new Map<string, Array<{ kind: string; id: string }>>()
+  private readonly retractedMessageUuids = new Set<string>()
   /** Block kind per content-block index, learned from `content_block_start`. */
   private readonly streamBlockKindByIndex = new Map<number, string>()
   /** Streaming tool-call state: content-block index → tool_use id. */
@@ -799,6 +809,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
    */
   setRunId(runId: string): void {
     this.runId = runId
+    // Deduplicate within a turn, but explain the same limit again on a new turn.
+    this.lastRateLimitNotice = undefined
     // A new turn is attaching; any wait row belonged to the previous turn and
     // was completed on its way out (finishTurn / task settlement). Drop stale
     // state defensively so a leftover id can never repaint across turns.
@@ -861,7 +873,96 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
-    return this.routeMessage(message)
+    if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      for (const task of message.tasks) this.snapshotKnownTaskIds.add(task.task_id)
+      const ambientTaskIds = new Set(message.tasks.filter((task) => task.ambient).map((task) => task.task_id))
+      this.liveTaskIds = new Set(message.tasks.filter((task) => !task.ambient && !this.terminalTaskIds.has(task.task_id)).map((task) => task.task_id))
+      const events: RuntimeAgentCanonicalEventInput[] = []
+      for (const [taskId, info] of this.taskInfoByTaskId) {
+        if (this.liveTaskIds.has(taskId)) {
+          const wasHidden = info.skipTranscript
+          info.skipTranscript = false
+          if (this.snapshotSettledTaskIds.delete(taskId) || wasHidden) {
+            events.push(this.buildToolUpdate({ toolId: info.toolId, toolName: info.toolName,
+              label: `Running in background: ${info.description}`, background: true,
+              args: withBackgroundTaskId(undefined, taskId), raw: message }))
+          }
+          continue
+        }
+        if (info.skipTranscript || this.snapshotSettledTaskIds.has(taskId)) continue
+        this.snapshotSettledTaskIds.add(taskId)
+        info.skipTranscript = ambientTaskIds.has(taskId)
+        events.push(this.buildToolUpdate({
+          toolId: info.toolId, toolName: info.toolName,
+          kind: 'tool.completed', status: 'expired',
+          label: `${info.skipTranscript ? 'Continuing in background' : 'No longer running'}: ${info.description}`,
+          result: { status: 'unknown' }, background: true,
+          raw: { ...message, __adapter: CLAUDE_CODE_EVENT_SOURCE, inspector_run_id: this.runId },
+        }))
+      }
+      if (!this.liveTaskIds.size) events.push(...this.endBackgroundHold('No active background tasks'))
+      else if (this.backgroundWaitRow) events.push(...this.beginBackgroundHold())
+      return events
+    }
+    if ((message.type === 'assistant' || message.type === 'user') && this.retractedMessageUuids.has(message.uuid ?? '')) return []
+    const retractedUuids = message.type === 'assistant' ? message.supersedes
+      : message.type === 'system' && message.subtype === 'model_refusal_fallback' ? message.retracted_message_uuids : undefined
+    const targets = (retractedUuids ?? []).flatMap((uuid) => {
+      if (this.retractedMessageUuids.has(uuid)) return []
+      this.retractedMessageUuids.add(uuid)
+      return this.messageTargets.get(uuid) ?? []
+    })
+    const events: RuntimeAgentCanonicalEventInput[] = [
+      ...(targets.length ? [{ kind: 'transcript.retracted' as const, source: CLAUDE_CODE_EVENT_SOURCE, payload: { targets } }] : []),
+      ...this.routeMessage(message),
+    ]
+    if ((message.type === 'assistant' || message.type === 'user') && message.uuid && !message.parent_tool_use_id) {
+      const targets = events.flatMap((event) => {
+        const kind = event.kind.startsWith('message.') ? 'message'
+          : event.kind.startsWith('reasoning.') ? 'reasoning'
+            : event.kind.startsWith('tool.') ? 'tool' : undefined
+        const id = kind === 'tool' ? event.payload?.toolId : event.payload?.itemId
+        return kind && typeof id === 'string' ? [{ kind, id }] : []
+      })
+      // Thinking aggregates do not repeat streamed deltas. Still retain their
+      // native UUID association so withdrawing a thinking-only partial works.
+      if (message.type === 'assistant' && this.streamText) {
+        for (const block of message.message.content) {
+          if (block.type !== 'thinking') continue
+          const index = this.takeStreamBlockIndex(message.message.id, 'thinking', 0)
+          targets.push({ kind: 'reasoning', id: this.blockItemId(message.message.id, index) })
+        }
+      }
+      if (message.type === 'assistant') {
+        for (const block of message.message.content) {
+          if (block.type === 'tool_use' && !isHiddenInternalTool(block.name)) targets.push({ kind: 'tool', id: block.id })
+        }
+      } else if (Array.isArray(message.message.content)) {
+        // A background launch result may not emit a completion yet. Its wire
+        // UUID must still identify the row if fallback tombstones that result.
+        for (const block of message.message.content) {
+          if (block.type === 'tool_result') targets.push({ kind: 'tool', id: block.tool_use_id })
+        }
+      }
+      this.messageTargets.set(message.uuid, targets)
+    }
+    return events
+  }
+
+  private blockItemId(messageId: string | undefined, index: number): string {
+    return index === 0 ? messageId ?? `${this.runId}:message` : `${messageId ?? this.runId}:block:${index}`
+  }
+
+  private takeStreamBlockIndex(messageId: string | undefined, kind: string, fallback: number): number {
+    if (messageId === this.streamMessageId) {
+      for (const [index, blockKind] of this.streamBlockKindByIndex) {
+        if (blockKind === kind && !this.streamFinalizedBlocks.has(index)) {
+          this.streamFinalizedBlocks.add(index)
+          return index
+        }
+      }
+    }
+    return fallback
   }
 
   private routeMessage(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
@@ -880,6 +981,15 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const parentToolUseId = record.parent_tool_use_id
     if (typeof parentToolUseId === 'string' && parentToolUseId.trim()) {
       return this.normalizeSubagentMessage(parentToolUseId, evt, raw)
+    }
+    const notices = claudeCodeNotices(message)
+    if (message.type === 'rate_limit_event') {
+      const key = notices.map((notice) => notice.message).join('\n')
+      if (key === this.lastRateLimitNotice) return []
+      this.lastRateLimitNotice = key
+    }
+    if (notices.length > 0) {
+      return notices.map((notice) => this.systemNotice(notice.message, raw, notice.level, notice.display))
     }
     switch (evt.type) {
       case 'stream_event':
@@ -917,6 +1027,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       case 'message_start': {
         const id = event.message?.id
         this.streamMessageId = typeof id === 'string' && id.trim() ? id : undefined
+        this.streamFinalizedBlocks.clear()
         // A new assistant message begins; per-message stream tool state resets.
         // (The prior message's aggregate `assistant` was already processed.)
         this.streamBlockKindByIndex.clear()
@@ -980,8 +1091,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
           return [{
             kind: 'message.delta',
             source: CLAUDE_CODE_EVENT_SOURCE,
-            parentId: this.streamMessageId,
-            payload: { itemId: this.streamMessageId, text: delta.text, role: 'assistant' },
+            parentId: this.blockItemId(this.streamMessageId, event.index ?? 0),
+            payload: { itemId: this.blockItemId(this.streamMessageId, event.index ?? 0), text: delta.text, role: 'assistant' },
             raw,
           }]
         }
@@ -993,14 +1104,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
               kind: 'reasoning.started',
               status: 'running',
               source: CLAUDE_CODE_EVENT_SOURCE,
-              payload: { text: '' },
+              payload: { itemId: this.blockItemId(this.streamMessageId, event.index ?? 0), text: '' },
               raw,
             })
           }
           events.push({
             kind: 'reasoning.delta',
             source: CLAUDE_CODE_EVENT_SOURCE,
-            payload: { text: delta.thinking },
+            payload: { itemId: this.blockItemId(this.streamMessageId, event.index ?? 0), text: delta.thinking },
             raw,
           })
           return events
@@ -1187,11 +1298,12 @@ export class ClaudeCodeCanonicalEventNormalizer {
     if (!Array.isArray(content) || content.length === 0) return []
     // Must match the id used by the streamed message.delta events so the reducer
     // reconciles them into one item (the completed text then replaces the deltas).
-    const itemId = evt.message?.id ?? this.streamMessageId ?? evt.uuid
+    const messageId = evt.message?.id ?? this.streamMessageId ?? evt.uuid
     const events: RuntimeAgentCanonicalEventInput[] = []
 
-    for (const block of content) {
+    for (const [blockIndex, block] of content.entries()) {
       if (block.type === 'text') {
+        const itemId = this.blockItemId(messageId, this.takeStreamBlockIndex(messageId, 'text', blockIndex))
         const text = typeof block.text === 'string' ? block.text : ''
         if (!text || text.trim().toLowerCase() === 'none') continue
         if (this.pendingCompactErrorEcho && text.trim() === this.pendingCompactErrorEcho) {
@@ -1210,6 +1322,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         // When partial streaming is on, thinking already arrived as
         // reasoning.delta stream events; re-emitting it here would double it.
         if (this.streamText) continue
+        const itemId = this.blockItemId(messageId, blockIndex)
         const text = typeof block.thinking === 'string' ? block.thinking : ''
         if (!text) continue
         if (!this.reasoningOpen) {
@@ -1218,14 +1331,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
             kind: 'reasoning.started',
             status: 'running',
             source: CLAUDE_CODE_EVENT_SOURCE,
-            payload: { text: '' },
+            payload: { itemId, text: '' },
             raw,
           })
         }
         events.push({
           kind: 'reasoning.delta',
           source: CLAUDE_CODE_EVENT_SOURCE,
-          payload: { text },
+          payload: { itemId, text },
           raw,
         })
       } else if (block.type === 'tool_use') {
@@ -1358,8 +1471,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
     this.reasoningOpen = false
     // A successful result ends the turn; the runner owns turn completion. Only a
     // hard error needs to surface as a turn.error so the UI shows the message.
-    if (evt.is_error && typeof evt.result === 'string' && evt.result.trim()) {
-      return [this.turnErrorFromMessage(evt.result, raw)]
+    if (evt.is_error) {
+      const message = evt.result?.trim() || evt.errors?.filter((error) => error.trim()).join('\n')
+      if (message) return [this.turnErrorFromMessage(message, raw)]
     }
     return []
   }
@@ -1729,6 +1843,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   private normalizeTaskStarted(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.task_id && (this.terminalTaskIds.has(evt.task_id) || this.cancelledTaskIds.has(evt.task_id))) return []
+    if (evt.task_id && this.liveTaskIds && !this.liveTaskIds.has(evt.task_id)) {
+      // A new start may precede its level update. An older snapshot cannot
+      // veto it, but a late start for an already-known task must not undo a
+      // snapshot that removed that task or classified it as ambient.
+      if (this.snapshotKnownTaskIds.has(evt.task_id) || this.taskInfoByTaskId.has(evt.task_id)) return []
+      if (!evt.ambient && !evt.skip_transcript) this.liveTaskIds.add(evt.task_id)
+    }
     const info = this.ensureTaskInfo(evt)
     if (!info) return []
     // The spawning tool's launch result must not complete the row (see
@@ -1765,6 +1887,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   private normalizeTaskProgress(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.task_id && this.liveTaskIds && !this.liveTaskIds.has(evt.task_id)) return []
     // task_progress carries the live activity line ("Reading package.json") in
     // its description field — it must not overwrite the task's real
     // description, which names completion rows ("Finished in background: …").
@@ -1801,6 +1924,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
   private normalizeTaskNotification(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
     if (evt.task_id && this.cancelledTaskIds.delete(evt.task_id)) return []
+    if (evt.task_id) this.terminalTaskIds.add(evt.task_id)
     const info = this.ensureTaskInfo(evt)
     if (!info) return []
     if (evt.task_id) this.taskInfoByTaskId.delete(evt.task_id)
@@ -1876,13 +2000,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * text (background rows keep creation order). Safe to call while a row is
    * active: it re-emits the same row with a fresh label.
    */
-  beginBackgroundHold(): RuntimeAgentCanonicalEventInput[] {
-    const visible = [...this.taskInfoByTaskId.values()].filter((info) => !info.skipTranscript)
-    const label = visible.length === 1
+  beginBackgroundHold(labelOverride?: string): RuntimeAgentCanonicalEventInput[] {
+    const visible = this.visibleBackgroundTasks()
+    const label = labelOverride ?? (visible.length === 1
       ? `Waiting on background task: ${visible[0].description}`
       : visible.length > 1
         ? `Waiting on ${visible.length} background tasks`
-        : 'Waiting on background work'
+        : 'Waiting on background work')
     if (!this.backgroundWaitRow) {
       this.backgroundWaitRow = { toolId: `claude-bgwait-${++this.backgroundWaitSeq}` }
     }
@@ -1907,8 +2031,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * row re-emit; task_progress keeps `lastActivity` current.
    */
   private backgroundWaitArgs(): Record<string, unknown> {
-    const tasks = [...this.taskInfoByTaskId.values()]
-      .filter((info) => !info.skipTranscript)
+    const tasks = this.visibleBackgroundTasks()
       .map((info) => ({
         id: info.toolId,
         description: info.description,
@@ -1917,17 +2040,22 @@ export class ClaudeCodeCanonicalEventNormalizer {
     return { backgroundWait: { tasks } }
   }
 
+  private visibleBackgroundTasks(): ClaudeTaskInfo[] {
+    return [...this.taskInfoByTaskId.entries()]
+      .filter(([id, info]) => !info.skipTranscript && (!this.liveTaskIds || this.liveTaskIds.has(id)))
+      .map(([, info]) => info)
+  }
+
   /**
    * The held turn is ending before its tasks settled (displaced by a new
    * human turn, or the session died): close the wait row so it never lingers
    * as a running spinner inside a finished transcript. No-op when task
    * settlement already completed it.
    */
-  endBackgroundHold(): RuntimeAgentCanonicalEventInput[] {
+  endBackgroundHold(label = 'Continuing in background'): RuntimeAgentCanonicalEventInput[] {
     const row = this.backgroundWaitRow
     if (!row) return []
     this.backgroundWaitRow = null
-    const label = 'Continuing in background'
     return [this.buildToolUpdate({
       toolName: 'Agent',
       toolId: row.toolId,
@@ -2002,7 +2130,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       this.toolInfoByCallId.delete(info.toolId)
       this.subagentActivityByParentId.delete(info.toolId)
       this.backgroundToolUseIds.delete(info.toolId)
-      if (info.skipTranscript) continue
+      if (info.skipTranscript || this.snapshotSettledTaskIds.has(taskId)) continue
       stoppedTasks.push({ id: info.toolId, description: info.description })
       const label = `Stopped background task: ${info.description}`
       const raw = {
@@ -2045,6 +2173,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   private normalizeTaskUpdated(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.task_id && (this.terminalTaskIds.has(evt.task_id) || (this.liveTaskIds && !this.liveTaskIds.has(evt.task_id)))) return []
     const info = evt.task_id ? this.taskInfoByTaskId.get(evt.task_id) : undefined
     if (!info) return []
     if (evt.patch?.description?.trim()) info.description = evt.patch.description.trim()

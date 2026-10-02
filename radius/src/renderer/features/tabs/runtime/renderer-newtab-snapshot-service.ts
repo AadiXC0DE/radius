@@ -158,6 +158,9 @@ export function buildNewtabTabSnapshot(
       workspaceKind: extras?.workspaceKind ?? null,
       workspaceId: extras?.workspaceId ?? null,
       sourceProjectPath: extras?.sourceProjectPath ?? null,
+      worktreeStatus: extras?.worktreeStatus ?? null,
+      worktreeError: extras?.worktreeError ?? null,
+      worktreeRetrying: extras?.worktreeRetrying ?? false,
     },
   }
 }
@@ -173,6 +176,9 @@ function tabSnapshotSignature(snapshot: NewtabTabSnapshot): string {
     attachment.workspaceKind ?? null,
     attachment.workspaceId ?? null,
     attachment.sourceProjectPath ?? null,
+    attachment.worktreeStatus ?? null,
+    attachment.worktreeError ?? null,
+    attachment.worktreeRetrying ?? false,
   ])
 }
 
@@ -180,7 +186,7 @@ function tabSnapshotSignature(snapshot: NewtabTabSnapshot): string {
  * Window-lifetime owner of host-to-newtab snapshot projection and delivery.
  *
  * The service owns no committed browser state. It re-reads the Electron-backed
- * tab source for the active tab, then projects
+ * tab source for the active tab and explicitly ready background pages, then projects
  * shared renderer stores into the two typed page snapshots. React is not part
  * of target selection, retry timing, ready replay, or cleanup.
  */
@@ -188,7 +194,7 @@ export class RendererNewtabSnapshotService {
   private owner: object | null = null
   private source: NewtabSnapshotSource | null = null
   private releases: Array<() => void> = []
-  private records = new Map<'active', NewtabSnapshotRecord>()
+  private records = new Map<'active' | number, NewtabSnapshotRecord>()
   private globalCache: GlobalSnapshotCache | null = null
 
   constructor(private readonly dependencies: RendererNewtabSnapshotDependencies) {}
@@ -230,6 +236,16 @@ export class RendererNewtabSnapshotService {
     const activeTabId = sourceSnapshot.activeTabId
       ?? sourceSnapshot.tabs.find((tab) => tab.active)?.tabId
       ?? null
+    // A ready/reloaded background chat needs the same catalog as the active
+    // page. Keep only explicitly ready, still-live targets in this window.
+    for (const slot of [...this.records.keys()]) {
+      if (slot === 'active') continue
+      if (slot === activeTabId) {
+        this.releaseRecord(slot)
+        continue
+      }
+      this.reconcileTarget(slot, this.targetForTab(sourceSnapshot, slot), sourceSnapshot, global)
+    }
     this.reconcileTarget(
       'active',
       activeTabId === null
@@ -246,16 +262,18 @@ export class RendererNewtabSnapshotService {
     sourceSnapshot: NativeBrowserShellTabsSourceSnapshot,
     browserTabId: number,
   ): NewtabSnapshotTarget | null {
+    if (!sourceSnapshot.tabs.some((tab) => tab.tabId === browserTabId)) return null
     const webContents = sourceSnapshot.getWebContentsById(browserTabId) as NewtabHostWebContents | null
     if (!webContents || webContents.isDestroyed) return null
     return { browserTabId, webContents }
   }
 
-  private currentGlobalSnapshot(): Pick<GlobalSnapshotCache, 'revision' | 'snapshot'> {
+  private currentGlobalSnapshot(): Pick<GlobalSnapshotCache, 'revision' | 'snapshot'> | null {
     const skills = this.dependencies.skills.getSnapshot().skills
     const recentProjects = this.dependencies.recentProjects.getSnapshot()
     const archivedProjects = this.dependencies.archivedProjects.getSnapshot()
     const settings = this.dependencies.settings.getSnapshot()
+    if (!settings.hydrated) return null
     const agentAuthStatuses = this.dependencies.agentAuth.getSnapshot().statuses
     const previous = this.globalCache
     if (
@@ -294,10 +312,10 @@ export class RendererNewtabSnapshotService {
   }
 
   private reconcileTarget(
-    slot: 'active',
+    slot: 'active' | number,
     target: NewtabSnapshotTarget | null,
     sourceSnapshot: NativeBrowserShellTabsSourceSnapshot,
-    global: Pick<GlobalSnapshotCache, 'revision' | 'snapshot'>,
+    global: Pick<GlobalSnapshotCache, 'revision' | 'snapshot'> | null,
   ): void {
     if (!target) {
       this.releaseRecord(slot)
@@ -319,20 +337,20 @@ export class RendererNewtabSnapshotService {
       this.releaseRecord(slot)
       const record: NewtabSnapshotRecord = {
         ...target,
-        globalRevision: global.revision,
+        globalRevision: global?.revision ?? 0,
         globalRetryHandles: [],
         tabRetryHandles: [],
         tabSignature,
         tabSnapshot,
       }
       this.records.set(slot, record)
-      this.pushGlobal(record, global.snapshot, true)
+      if (global) this.pushGlobal(record, global.snapshot, true)
       this.pushTab(record, tabSnapshot, true)
       return
     }
 
     previous.browserTabId = target.browserTabId
-    if (previous.globalRevision !== global.revision) {
+    if (global && previous.globalRevision !== global.revision) {
       previous.globalRevision = global.revision
       this.pushGlobal(previous, global.snapshot, false)
     }
@@ -344,12 +362,17 @@ export class RendererNewtabSnapshotService {
   }
 
   private readonly handleReady = ({ browserTabId }: NewtabReadyRequest): void => {
-    const global = this.currentGlobalSnapshot().snapshot
+    if (!this.owner || !this.source) return
+    this.reconcile()
+    const global = this.currentGlobalSnapshot()
     for (const record of this.records.values()) {
       if (record.webContents.id !== browserTabId || record.webContents.isDestroyed) continue
-      this.pushGlobal(record, global, true)
+      if (global) this.pushGlobal(record, global.snapshot, true)
       this.pushTab(record, record.tabSnapshot, true)
+      return
     }
+    const sourceSnapshot = this.source.getSnapshot()
+    this.reconcileTarget(browserTabId, this.targetForTab(sourceSnapshot, browserTabId), sourceSnapshot, global)
   }
 
   private pushGlobal(
@@ -357,11 +380,12 @@ export class RendererNewtabSnapshotService {
     snapshot: NewtabGlobalSnapshot,
     retry: boolean,
   ): void {
-    this.clearRetries(record.globalRetryHandles)
+    if (retry) this.clearRetries(record.globalRetryHandles)
     this.dependencies.postGlobal(record.webContents, snapshot)
     if (retry) {
       record.globalRetryHandles = this.scheduleRetries(record, () => {
-        this.dependencies.postGlobal(record.webContents, snapshot)
+        const latest = this.currentGlobalSnapshot()
+        if (latest) this.dependencies.postGlobal(record.webContents, latest.snapshot)
       })
     }
   }
@@ -371,11 +395,11 @@ export class RendererNewtabSnapshotService {
     snapshot: NewtabTabSnapshot,
     retry: boolean,
   ): void {
-    this.clearRetries(record.tabRetryHandles)
+    if (retry) this.clearRetries(record.tabRetryHandles)
     this.dependencies.postTab(record.webContents, snapshot)
     if (retry) {
       record.tabRetryHandles = this.scheduleRetries(record, () => {
-        this.dependencies.postTab(record.webContents, snapshot)
+        this.dependencies.postTab(record.webContents, record.tabSnapshot)
       })
     }
   }
@@ -397,7 +421,7 @@ export class RendererNewtabSnapshotService {
     for (const handle of handles.splice(0)) this.dependencies.timers.clearTimeout(handle)
   }
 
-  private releaseRecord(slot: 'active'): void {
+  private releaseRecord(slot: 'active' | number): void {
     const record = this.records.get(slot)
     if (!record) return
     this.records.delete(slot)
@@ -407,7 +431,7 @@ export class RendererNewtabSnapshotService {
 
   private stop(): void {
     for (const release of this.releases.splice(0)) release()
-    this.releaseRecord('active')
+    for (const slot of [...this.records.keys()]) this.releaseRecord(slot)
     this.owner = null
     this.source = null
     this.globalCache = null

@@ -97,6 +97,39 @@ test('setCombobox returns the observed option list when nothing commits', async 
   assert.match(String(result.error), /not set until an option is selected|No suggestion options/)
 })
 
+test('a plain string target falls back to the accessible name when it matches no CSS selector', async () => {
+  const field = makeInput('')
+  const cssMiss = { ...makeInput(''), count: async () => { throw new Error("'Start date' is not a valid selector") } }
+  const roots = {
+    locator: () => cssMiss,
+    getByRole: (_role: string, options?: { name?: unknown }) => (options?.name === 'Start date' ? field : { ...makeInput(''), count: async () => 0 }),
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    'Start date', '2026-03-15',
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, '2026-03-15')
+})
+
+test('a string that matches a CSS selector is used as that selector', async () => {
+  const field = makeInput('')
+  const named = makeInput('')
+  const roots = {
+    locator: (selector: string) => (selector === '#depart' ? field : { ...makeInput(''), count: async () => 0 }),
+    getByRole: () => named,
+    getByText: () => named,
+  }
+  const { facade } = facadeWith(roots)
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    '#depart', '2026-03-15',
+  )
+  assert.equal(result.ok, true)
+  assert.equal(field.state.value, '2026-03-15')
+  assert.equal(named.state.value, '')
+})
+
 test('setDate uses a direct fill when the input accepts it', async () => {
   const field = makeInput('')
   const roots = { locator: () => field, getByRole: () => field, getByText: () => field }
@@ -256,4 +289,88 @@ test('setCombobox refuses to click when options cannot be attributed to the fiel
   // The sibling option's click sets "WRONG SIBLING"; refusing means it never fires.
   assert.notEqual(field.state.value, 'WRONG SIBLING', 'no sibling option should have been clicked')
   assert.match(String(result.error), /cannot be attributed|Multiple suggestion panels/)
+})
+
+// --- target forms (Mind2Web traces passed all of these; only locators/strings used to resolve) ---
+
+function recordingRoots(field: ReturnType<typeof makeInput>) {
+  const calls: Array<[string, unknown, unknown]> = []
+  const roots = {
+    locator: (selector: string) => { calls.push(['locator', selector, undefined]); return field },
+    getByRole: (role: string, options?: unknown) => { calls.push(['getByRole', role, options]); return field },
+    getByText: (text: unknown, options?: unknown) => { calls.push(['getByText', text, options]); return field },
+    getByLabel: (text: unknown, options?: unknown) => { calls.push(['getByLabel', text, options]); return field },
+    getByPlaceholder: (text: unknown, options?: unknown) => { calls.push(['getByPlaceholder', text, options]); return field },
+  }
+  return { roots, calls }
+}
+
+test('setDate accepts a { role, name } descriptor and resolves it through getByRole', async () => {
+  const field = makeInput('')
+  const { roots, calls } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  const result = await setDate({ role: 'textbox', name: 'Start date', exact: true }, '2026-03-15')
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls[0], ['getByRole', 'textbox', { name: 'Start date', exact: true }])
+})
+
+test('setDate accepts a RegExp naming the control and tries combobox, textbox, searchbox, label, placeholder roots', async () => {
+  const field = makeInput('')
+  const { roots, calls } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  const result = await setDate(/start date/i, '2026-03-15')
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls.map((c) => c[0]), ['getByRole', 'getByRole', 'getByRole', 'getByLabel', 'getByPlaceholder'])
+  assert.equal(String(calls[0][2] && (calls[0][2] as { name: RegExp }).name), String(/start date/i))
+})
+
+test('setDate accepts { label } and { placeholder } descriptors', async () => {
+  const field = makeInput('')
+  const { roots, calls } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  await setDate({ label: 'Check-in' }, '2026-03-15')
+  await setDate({ placeholder: 'MM/DD/YYYY' }, '2026-03-15')
+  assert.deepEqual(calls.map((c) => [c[0], c[1]]), [['getByLabel', 'Check-in'], ['getByPlaceholder', 'MM/DD/YYYY']])
+})
+
+test('setDate accepts a promise of a locator and a locator without evaluate()', async () => {
+  const field = makeInput('')
+  const { roots } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  const awaited = await setDate(Promise.resolve(field), '2026-03-15')
+  assert.equal(awaited.ok, true)
+  const { evaluate: _omit, ...withoutEvaluate } = field
+  void _omit
+  const thin = await setDate(withoutEvaluate, '2026-03-15')
+  // Without evaluate() the committed value cannot be re-read; the setter must
+  // still accept the locator instead of rejecting it as "not a locator".
+  assert.equal(typeof thin.ok, 'boolean')
+})
+
+test('widget setters reject unusable targets with a message that lists the accepted forms', async () => {
+  const field = makeInput('')
+  const { roots } = recordingRoots(field)
+  const { facade } = facadeWith(roots)
+  const setDate = facade.setDate as (target: unknown, value: string) => Promise<Record<string, unknown>>
+  await assert.rejects(() => setDate(42, '2026-03-15'), /expects a locator, a string \(tried as a CSS selector.* \{ role, name \}/)
+})
+
+test('setCombobox matches the chosen option with a RegExp created in another realm (browser_run vm)', async () => {
+  const vm = await import('node:vm')
+  const foreignRegExp = vm.runInNewContext('/Las Vegas/') as RegExp
+  assert.equal(foreignRegExp instanceof RegExp, false, 'precondition: cross-realm RegExp fails instanceof')
+  const field = makeInput('')
+  const chosen: string[] = []
+  const options = [makeOption('Las Vegas (LAS)', () => { chosen.push('Las Vegas (LAS)'); field.state.value = 'Las Vegas (LAS)' }), makeOption('Los Angeles (LAX)', () => { chosen.push('LAX') })]
+  const optionsLocator = { all: async () => options, first: () => options[0] }
+  const { facade } = facadeWith({ locator: () => field, getByRole: (role: string) => (role === 'option' ? optionsLocator : field), getByText: () => field })
+  const setCombobox = facade.setCombobox as (target: unknown, text: string, options?: Record<string, unknown>) => Promise<Record<string, unknown>>
+  const result = await setCombobox(field, 'Las', { choose: foreignRegExp })
+  assert.deepEqual(chosen, ['Las Vegas (LAS)'])
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, 'Las Vegas (LAS)')
 })

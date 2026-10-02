@@ -95,6 +95,41 @@ test('chat turn journal appends, dedupes, and replays after seq', async () => {
   })
 })
 
+test('a post-turn question resolution invalidates its cached projection and survives replay', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1', conversationId: 'conversation-1', requestId: 'request-1',
+      status: 'running', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, createdAt: 1,
+    })
+    journal.appendEvents([
+      event(1, 'turn.started'),
+      event(2, 'message.completed', {
+        itemId: 'question-1', text: 'Which format?',
+        asyncQuestions: [{ question: 'Which format?', header: 'Format', answerKey: '0', options: [{ label: 'Markdown' }] }],
+      }),
+      event(3, 'turn.completed'),
+    ])
+    journal.completeTurn('turn-1', 'completed')
+    const initial = projectChatTurnForViewport(0, journal.getEventsAfter('turn-1', 0))
+    journal.storeViewportProjection('turn-1', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify(initial))
+    assert.ok(journal.getStoredViewportProjection('conversation-1', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION))
+
+    journal.appendEvents([event(4, 'question.resolved', { itemId: 'question-1', resolution: 'dismissed' })])
+    journal.flushTurn('turn-1')
+    assert.equal(journal.getStoredViewportProjection('conversation-1', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION), null)
+    const restored = projectChatTurnForViewport(0, journal.getEventsAfter('turn-1', 0))
+    const question = restored.agentRuns.flatMap((run) => run.items).find((item) => item.kind === 'assistant')
+    assert.ok(question?.kind === 'assistant')
+    assert.equal(question.asyncQuestions?.[0].question, 'Which format?')
+    assert.equal(question.questionResolution, 'dismissed')
+    journal.appendEvents([event(5, 'question.resolved', { itemId: 'question-1', resolution: 'answered' })])
+    journal.flushTurn('turn-1')
+    const answered = projectChatTurnForViewport(0, journal.getEventsAfter('turn-1', 0))
+      .agentRuns.flatMap((run) => run.items).find((item) => item.kind === 'assistant')
+    assert.equal(answered?.questionResolution, 'answered', 'an answer from the transcript replaces the earlier dismissal')
+  })
+})
+
 test('chat turn journal exposes terminal end payloads', async () => {
   await withJournal((journal) => {
     journal.createTurn({

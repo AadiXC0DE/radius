@@ -75,10 +75,10 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE))
   assert.ok(catalog?.models.slice(1).every((model) => model.supportedThinkingLevels?.includes('off')))
   assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
-  assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
   assert.deepEqual(agentHarnessModelPresentationPolicy(CODEX_BRIDGE_PROVIDER_ID), {
     maxPrimaryModels: 3,
-    primaryCanonicalModelIds: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra'],
+    primaryCanonicalModelIds: [],
   })
   assert.deepEqual(catalog?.models.slice(0, 3).map((model) => model.canonicalModelId), [
     'gpt-6-astra',
@@ -90,7 +90,7 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
 test('Codex fast mode follows the supported model catalog', () => {
   assert.equal(
     supportsCodexBridgePrioritySpeedForRuntimeModel('codex-bridge/gpt-6-astra'),
-    false,
+    true,
   )
 
   for (const modelId of [
@@ -141,6 +141,14 @@ test('Codex harness model catalog follows the active CLI or API-key setup lane',
 })
 
 test('Codex harness reasoning levels treat minimal as thinking off', () => {
+  for (const model of ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra']) {
+    assert.equal(clampCodexBridgeIntelligenceLevelForRuntimeModel(`codex-bridge/${model}`, 'ultra'), 'ultra')
+    assert.ok(intelligenceOptionsForCodexBridgeRuntimeModel(`codex-bridge/${model}`).some((option) => option.id === 'ultra'))
+  }
+  for (const model of ['gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini']) {
+    assert.ok(!intelligenceOptionsForCodexBridgeRuntimeModel(`codex-bridge/${model}`).some((option) => option.id === 'ultra'))
+  }
+  assert.equal(codexReasoningEffortFromIntelligenceLevel('ultra'), 'ultra')
   assert.deepEqual(
     intelligenceOptionsForCodexBridgeRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
       .map((option) => option.id),
@@ -253,7 +261,7 @@ test('Radius reapplies its current presentation policy over cached provider meta
 
   assert.deepEqual(catalog.presentationPolicy, {
     maxPrimaryModels: 3,
-    primaryCanonicalModelIds: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra'],
+    primaryCanonicalModelIds: [],
   })
   assert.deepEqual(catalog.models.map((model) => model.label), [
     'GPT-5.6 Sol',

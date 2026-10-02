@@ -272,9 +272,13 @@ test('BrowserPageSession attaches once, enables CDP domains, and preserves cdp.s
 
   assert.equal(fakeDebugger.attachCount, 1)
   assert.deepEqual(
-    fakeDebugger.commands.slice(0, 5).map((command) => command.method),
-    ['Page.enable', 'Runtime.enable', 'DOM.enable', 'Network.enable', 'Target.setAutoAttach'],
+    fakeDebugger.commands.slice(0, 4).map((command) => command.method),
+    ['Page.enable', 'Runtime.enable', 'DOM.enable', 'Target.setAutoAttach'],
   )
+  // Network has no consumer in the harness yet and is enabled lazily (see
+  // CdpTransport.ensureNetworkDomain) rather than streaming every request of
+  // every page into main.
+  assert.equal(fakeDebugger.commands.some((command) => command.method === 'Network.enable'), false)
   assert.ok(fakeDebugger.commands.some((command) => command.method === 'Page.setLifecycleEventsEnabled'))
   assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Runtime.evaluate').length, 2)
 
@@ -332,7 +336,6 @@ test('BrowserPageSession initializes attached CDP target sessions for OOPIFs', a
       'Page.enable',
       'Runtime.enable',
       'DOM.enable',
-      'Network.enable',
       'Page.setLifecycleEventsEnabled',
       'Page.getFrameTree',
       'Page.addScriptToEvaluateOnNewDocument',
@@ -859,4 +862,191 @@ test('a same-process iframe starting to load does not clear main-document readin
   // The main frame itself starting to load, by contrast, does reset readiness.
   fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' }, '')
   assert.equal((session as unknown as { transport: { hasLifecycleState: (s: string) => boolean } }).transport.hasLifecycleState('load'), false)
+})
+
+test('BrowserPageSession check() clicks natively and re-reads state after the round trip', async () => {
+  const { fakeDebugger, session } = makeSession()
+  const base = { ok: true, nodeId: 'css:#cb', point: { x: 44, y: 55 }, box: { x: 10, y: 20, width: 68, height: 70 }, isRadio: false }
+  let state = 'unchecked'
+  // The fake answers every helper call with locatorActionResult; make the
+  // state flip only after the native click has been dispatched, and only on
+  // the second read (framework flushing asynchronously).
+  let readsAfterClick = 0
+  let clicked = false
+  const original = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased') clicked = true
+    if (method === 'Runtime.evaluate' && String(params.expression || '').includes('"checkedStateInfo"')) {
+      if (clicked) {
+        readsAfterClick += 1
+        if (readsAfterClick >= 2) state = 'checked'
+      }
+      fakeDebugger.locatorActionResult = { ...base, state }
+    } else {
+      fakeDebugger.locatorActionResult = { ...base, state }
+    }
+    return original(method, params, sessionId)
+  }
+  const result = await session.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(clicked, true)
+  assert.ok(readsAfterClick >= 2)
+  assert.deepEqual(
+    fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').map((command) => command.params.type),
+    ['mouseMoved', 'mousePressed', 'mouseReleased'],
+  )
+})
+
+test('BrowserPageSession check() is a no-op when already checked and refuses to uncheck a radio', async () => {
+  const { fakeDebugger, session } = makeSession()
+  fakeDebugger.locatorActionResult = { ok: true, state: 'checked', isRadio: false, nodeId: 'css:#cb', point: { x: 1, y: 1 }, box: { x: 0, y: 0, width: 2, height: 2 } }
+  const already = await session.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
+  assert.equal(already.ok, true)
+  assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').length, 0)
+
+  fakeDebugger.locatorActionResult = { ok: true, state: 'checked', isRadio: true, nodeId: 'css:#r', point: { x: 1, y: 1 }, box: { x: 0, y: 0, width: 2, height: 2 } }
+  const radio = await session.performLocatorAction({ kind: 'css', value: '#r' }, 'uncheck') as Record<string, unknown>
+  assert.equal(radio.ok, false)
+  assert.match(String(radio.error), /Cannot uncheck radio button/)
+})
+
+test('BrowserPageSession check() reports a state that never flips, without a synthetic re-click', async () => {
+  const { fakeDebugger, session } = makeSession()
+  fakeDebugger.locatorActionResult = { ok: true, state: 'unchecked', isRadio: false, nodeId: 'css:#cb', point: { x: 1, y: 1 }, box: { x: 0, y: 0, width: 2, height: 2 } }
+  const result = await session.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'element is not checked')
+  assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').length, 3)
+})
+
+test('BrowserPageSession skips the native click when a forced prep already dispatched in-page', async () => {
+  const { fakeDebugger, session } = makeSession()
+  fakeDebugger.locatorActionResult = { ok: true, dispatched: true, nodeId: 'css:#covered', point: { x: 5, y: 5 }, box: { x: 0, y: 0, width: 10, height: 10 } }
+  const result = await session.performLocatorAction({ kind: 'css', value: '#covered' }, 'click', { force: true }) as Record<string, unknown>
+  assert.equal(result.ok, true)
+  assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').length, 0)
+})
+
+test('BrowserPageSession rescales CDP mouse coordinates under a scaled viewport override', async () => {
+  const { fakeDebugger, session } = makeSession()
+  await session.applyViewportEmulation({
+    width: 1024,
+    height: 640,
+    deviceScaleFactor: 0,
+    mobile: false,
+    scale: 0.5,
+    screenWidth: 1024,
+    screenHeight: 640,
+  }, 0.5)
+  assert.equal(session.inputScale, 0.5)
+  assert.equal(session.hasViewportEmulation(), true)
+
+  await session.dispatchMouseClick({ x: 950, y: 590 })
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Input.dispatchMouseEvent')
+      .map((command) => ({ x: command.params.x, y: command.params.y })),
+    [{ x: 475, y: 295 }, { x: 475, y: 295 }, { x: 475, y: 295 }],
+  )
+  await session.dispatchWheel({ x: 300, y: 200, deltaX: 0, deltaY: 100 })
+  const wheel = fakeDebugger.commands.findLast((command) => command.params.type === 'mouseWheel')
+  assert.deepEqual({ x: wheel?.params.x, y: wheel?.params.y, deltaY: wheel?.params.deltaY }, { x: 150, y: 100, deltaY: 100 })
+
+  await session.clearViewportEmulation()
+  assert.equal(session.inputScale, 1)
+  await session.dispatchMouseClick({ x: 950, y: 590 })
+  const last = fakeDebugger.commands.findLast((command) => command.method === 'Input.dispatchMouseEvent')
+  assert.deepEqual({ x: last?.params.x, y: last?.params.y }, { x: 950, y: 590 })
+})
+
+test('BrowserPageSession restores the owned viewport override after a temporary one', async () => {
+  const { fakeDebugger, session } = makeSession()
+  const owned = { width: 1024, height: 640, deviceScaleFactor: 0, mobile: false, scale: 0.6 }
+  await session.applyViewportEmulation(owned, 0.6)
+  const temporary = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }
+  const result = await session.withTemporaryViewportOverride(temporary, async () => 'shot')
+  assert.equal(result, 'shot')
+  const metrics = fakeDebugger.commands
+    .filter((command) => command.method.includes('DeviceMetricsOverride'))
+    .map((command) => [command.method, command.params])
+  // Every override keeps the native view at its real size (dontSetVisibleSize),
+  // including the temporary screenshot one and the restore of the owned one.
+  const keepView = { dontSetVisibleSize: true }
+  assert.deepEqual(metrics, [
+    ['Emulation.setDeviceMetricsOverride', { ...keepView, ...owned }],
+    ['Emulation.setDeviceMetricsOverride', { ...keepView, ...temporary }],
+    ['Emulation.setDeviceMetricsOverride', { ...keepView, ...owned }],
+  ])
+  assert.equal(session.inputScale, 0.6)
+
+  // With no owned override the temporary one is simply cleared.
+  await session.clearViewportEmulation()
+  await session.withTemporaryViewportOverride(temporary, async () => undefined)
+  assert.equal(fakeDebugger.commands.at(-1)?.method, 'Emulation.clearDeviceMetricsOverride')
+})
+
+// Route `document.readyState` reads to a scripted value; every other command
+// keeps the fake's behavior. Models a session that attached after the page
+// finished loading (borrowed tab), where no lifecycle event was ever recorded.
+function scriptReadyState(fakeDebugger: FakeDebugger, readyState: () => string) {
+  const original = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params = {}, sessionId) => {
+    if (method === 'Runtime.evaluate' && String(params.expression ?? '').includes('document.readyState')) {
+      fakeDebugger.commands.push({ method, params, sessionId })
+      return { result: { value: readyState() } }
+    }
+    return original(method, params, sessionId)
+  }
+}
+
+test('BrowserPageSession waitForLoadState resolves from document.readyState when no lifecycle event was recorded', async () => {
+  const { fakeDebugger, session } = makeSession()
+  scriptReadyState(fakeDebugger, () => 'interactive')
+
+  // No Page.lifecycleEvent ever arrives (late attach); readyState alone must satisfy DCL...
+  const startedAt = Date.now()
+  await session.waitForLoadState('domcontentloaded', 1_000, 20)
+  assert.ok(Date.now() - startedAt < 500, 'DCL wait should return on the first readyState poll')
+
+  // ...but not `load` while the document is still interactive.
+  await assert.rejects(() => session.waitForLoadState('load', 120, 20), /waitForLoadState timed out after 120ms/)
+})
+
+test('tab.playwright.waitForLoadState honors the object call shape and clamps to the cell budget', async () => {
+  const { fakeDebugger } = makeSession()
+  let readyState = 'complete'
+  scriptReadyState(fakeDebugger, () => readyState)
+  const wc = {
+    id: 790,
+    debugger: fakeDebugger,
+    getURL: () => 'https://example.test/spa',
+    isDestroyed: () => false,
+    once: () => undefined,
+  } as unknown as WebContents
+  let remainingMs = 8_000
+  const playwright = createPlaywrightFacade({
+    wc,
+    getVisibleDom: async () => ({}),
+    cellGuard: { remainingMs: () => remainingMs },
+  }) as { waitForLoadState: (...args: unknown[]) => Promise<void>; waitForURL: (...args: unknown[]) => Promise<void> }
+
+  // The shape 91% of model cells use: an object first. Page already past DCL → immediate.
+  const startedAt = Date.now()
+  await playwright.waitForLoadState({ state: 'domcontentloaded', timeout: 7_000 })
+  assert.ok(Date.now() - startedAt < 500, 'object-form wait must return at once on a loaded document')
+
+  // A still-loading document with a long requested wait inside a nearly spent
+  // cell: the wait ends before the cell does and says so.
+  readyState = 'loading'
+  remainingMs = 400
+  const clampedAt = Date.now()
+  await assert.rejects(
+    () => playwright.waitForLoadState('load', { timeout: 25_000 }),
+    /waitForLoadState \(clamped to the cell's remaining budget; asked for 25000ms\) timed out after 150ms/,
+  )
+  assert.ok(Date.now() - clampedAt < 1_000, 'clamped wait must not run past the cell budget')
+
+  // waitForURL accepts { url, timeout } and matches the current URL immediately.
+  await playwright.waitForURL({ url: /\/spa$/, timeout: 5_000 })
+  await assert.rejects(() => playwright.waitForURL(undefined), /requires a URL pattern/)
 })

@@ -38,6 +38,8 @@ import {
   type WorkspaceTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { rendererTabProductService } from './renderer-tab-product-service'
+import { RendererWorktreeLifecycleService } from './renderer-worktree-lifecycle-service'
+import { subscribeToWorktreeFailureAction, type WorktreeFailureActionRequest } from '../internal-pages/newtab-events'
 import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
 
 export type RendererProjectCommandRuntimeContext =
@@ -48,6 +50,7 @@ export type RendererProjectCommandRuntimeContext =
       options?: { placement?: BrowserShellElectronWebContentsPlacement },
     ) => Promise<number | null>
     deleteNativeTabGroup: (groupId: string) => Promise<void> | void
+    closeTab?: (tabId: number) => Promise<unknown> | unknown
     getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
     renameNativeTabGroup: (groupId: string, name: string) => boolean
     setActiveTab: (tabId: number) => Promise<void>
@@ -119,6 +122,9 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
   private getBoundContext: (() => RendererProjectCommandRuntimeContext | null) | null = null
   private readonly attachment: RendererProjectTabAttachmentService
   private readonly workspace: RendererProjectWorkspaceService
+  private readonly lifecycle: RendererWorktreeLifecycleService
+  private releaseFailureActions: (() => void) | null = null
+  private readonly failureDialogs = new Set<number>()
 
   constructor(
     host: RendererProjectWorkspaceHost = createWindowRendererProjectWorkspaceHost(),
@@ -128,6 +134,7 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
     private readonly prepareProjectTab: (tabId: number) => void =
       rendererTabProductService.prepareProjectTab,
   ) {
+    this.lifecycle = new RendererWorktreeLifecycleService(() => this.getContext(), bindings)
     this.attachment = new RendererProjectTabAttachmentService(
       () => this.requireContext(),
       bindings,
@@ -140,6 +147,12 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
   }
 
   bind(owner: object, getContext: () => RendererProjectCommandRuntimeContext | null): () => void {
+    if (this.owner !== owner) {
+      this.releaseFailureActions?.()
+      this.releaseFailureActions = typeof window === 'undefined' ? null : subscribeToWorktreeFailureAction((request) => {
+        void this.handleWorktreeFailureAction(request).catch((error: unknown) => console.warn('[worktrees] failure action:', error))
+      })
+    }
     this.owner = owner
     this.getBoundContext = getContext
     return () => this.clear(owner)
@@ -150,6 +163,8 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
     if (owner && this.owner !== owner) return false
     this.owner = null
     this.getBoundContext = null
+    this.releaseFailureActions?.()
+    this.releaseFailureActions = null
     return true
   }
 
@@ -186,6 +201,38 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
   ): Promise<ProjectWorkspaceCommandResult<CreatedWorktreeCommandValue>> => {
     if (!this.getContext()) return this.unavailable()
     return this.workspace.createFromSource(source, options)
+  }
+
+  readonly handleWorktreeFailureAction = async ({ browserTabId, workspaceId, action }: WorktreeFailureActionRequest): Promise<void> => {
+    const target = this.lifecycle.resolveFailure(browserTabId, workspaceId)
+    if (!target) return
+    const { context, group, extras } = target
+    if (action === 'show-error') {
+      if (this.failureDialogs.has(browserTabId)) return
+      this.failureDialogs.add(browserTabId)
+      const owner = this.owner
+      let decision
+      try {
+        decision = await window.browserShell.worktrees.showFailureDialog({ label: extras.projectLabel ?? 'Worktree',
+          error: extras.worktreeError ?? 'Worktree creation failed without additional details.' })
+      } finally { this.failureDialogs.delete(browserTabId) }
+      if (decision !== 'dismiss' && owner === this.owner) await this.handleWorktreeFailureAction({ browserTabId, workspaceId, action: decision })
+      return
+    }
+    if (action === 'close-group') {
+      if (group) await context.deleteNativeTabGroup(group.id)
+      else await context.closeTab?.(browserTabId)
+      return
+    }
+    if (!extras.sourceProjectPath || !extras.projectPath) return
+    await this.createWorktreeFromProjectSource({ rootPath: extras.sourceProjectPath,
+      label: context.projectsById[projectIdForRootPath(extras.sourceProjectPath)]?.label }, {
+      promptForName: false,
+      retryWorkspace: { result: { tabId: browserTabId, groupId: group?.id ?? null }, workspace: {
+        id: workspaceId, kind: 'worktree', rootPath: extras.projectPath, label: extras.projectLabel ?? 'Worktree',
+        sourceProjectPath: extras.sourceProjectPath, createdAt: 0, updatedAt: 0, lastUsedAt: 0,
+      } },
+    })
   }
 
   readonly createWorktreeFromProjectGroup: RendererProjectCommandPort['createWorktreeFromProjectGroup'] =
@@ -357,6 +404,18 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
       ...this.requireContext(),
       openWorkspaceTab: this.openWorkspaceTab,
       onWorktreeDeleted: this.handleWorktreeDeleted,
+      onWorktreePreparing: (result, workspace) => this.lifecycle.publish(result, workspace, 'creating'),
+      onWorktreeReady: (result, workspace) => this.lifecycle.publish(result, workspace, 'ready'),
+      onWorktreeCreationFailed: async (result, workspace, failure) => {
+        if (failure.errorType === 'cancelled') {
+          const context = this.getContext()
+          if (!context?.getWebContentsById(result.tabId)) return
+          if (result.groupId) await context.deleteNativeTabGroup(result.groupId)
+          else await context.closeTab?.(result.tabId)
+          return
+        }
+        await this.lifecycle.publish(result, workspace, 'failed', failure.error)
+      },
     }
   }
 

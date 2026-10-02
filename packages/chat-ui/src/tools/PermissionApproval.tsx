@@ -107,7 +107,7 @@ function targetIsGuidanceInput(target: EventTarget | null): boolean {
 export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ item }) => {
   const { onPermissionReply } = useToolHostContext()
   const request = item.permissionRequest
-  const defaultDecision = request?.decisions[0]?.id ?? 'allow_once'
+  const defaultDecision = request?.defaultToNo ? 'deny' : request?.decisions[0]?.id ?? 'allow_once'
   // Local state intentionally has no reset-on-prop-change effect.
   // Callers that surface a fresh prompt (e.g. `chat-surface.tsx`'s
   // anchored permission slot) should pass `key={permissionRequest.permissionId}`
@@ -203,6 +203,9 @@ export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ 
       }
 
       if (event.key === 'Enter') {
+        // A guarded prompt must not approve from a stray global Enter key,
+        // even after arrow navigation. Explicit button activation still works.
+        if (request?.defaultToNo) return
         event.preventDefault()
         event.stopPropagation()
         submitRef.current()
@@ -211,7 +214,7 @@ export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ 
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [disabled, permissionId])
+  }, [disabled, permissionId, request?.defaultToNo])
 
   if (!request) return null
 
@@ -273,7 +276,7 @@ export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ 
         }`}
       >
         <span>{submitLabel}</span>
-        <CornerDownLeft className="size-3.5 opacity-70" />
+        {!request.defaultToNo ? <CornerDownLeft className="size-3.5 opacity-70" /> : null}
       </button>
     </div>
   )

@@ -1,4 +1,5 @@
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import { settingsPreferencesStore } from '@renderer/features/settings/state/settings-preferences-store'
 
 export interface RendererAgentAuthStatusSnapshot {
   statuses: BrowserShellAgentAuthStatuses | null
@@ -11,6 +12,30 @@ export interface RendererAgentAuthStatusApi {
   onAgentAuthChanged: (
     listener: (statuses: BrowserShellAgentAuthStatuses) => void,
   ) => () => void
+}
+
+export interface RendererAgentAuthRefreshEvents {
+  settingsSignature: () => string
+  subscribeSettings: (listener: () => void) => () => void
+  subscribeFocus: (listener: () => void) => () => void
+}
+
+function browserRefreshEvents(): RendererAgentAuthRefreshEvents | undefined {
+  if (typeof window === 'undefined') return undefined
+  return {
+    settingsSignature: () => {
+      const snapshot = settingsPreferencesStore.getSnapshot()
+      return JSON.stringify([
+        snapshot.agentHarnessRuntimeCatalogs,
+        snapshot.preferences.agentHarnessActiveSetupLanes,
+      ])
+    },
+    subscribeSettings: settingsPreferencesStore.subscribe,
+    subscribeFocus: (listener) => {
+      window.addEventListener('focus', listener)
+      return () => window.removeEventListener('focus', listener)
+    },
+  }
 }
 
 function browserAgentAuthApi(): RendererAgentAuthStatusApi | null {
@@ -33,10 +58,14 @@ export class RendererAgentAuthStatusStore {
   private started = false
   private requestRevision = 0
   private unsubscribeApi: (() => void) | null = null
+  private refreshSubscriptions: Array<() => void> = []
   private readonly listeners = new Set<() => void>()
   private readonly changeListeners = new Set<(statuses: BrowserShellAgentAuthStatuses) => void>()
 
-  constructor(private readonly api: RendererAgentAuthStatusApi | null = browserAgentAuthApi()) {}
+  constructor(
+    private readonly api: RendererAgentAuthStatusApi | null = browserAgentAuthApi(),
+    private readonly refreshEvents = browserRefreshEvents(),
+  ) {}
 
   readonly getSnapshot = (): RendererAgentAuthStatusSnapshot => this.snapshot
 
@@ -60,6 +89,19 @@ export class RendererAgentAuthStatusStore {
       this.publish(statuses)
       for (const listener of this.changeListeners) listener(statuses)
     })
+    const events = this.refreshEvents
+    if (events) {
+      let signature = events.settingsSignature()
+      this.refreshSubscriptions = [
+        events.subscribeSettings(() => {
+          const next = events.settingsSignature()
+          if (next === signature) return
+          signature = next
+          this.refresh()
+        }),
+        events.subscribeFocus(this.refresh),
+      ]
+    }
     this.refresh()
     return true
   }
@@ -72,7 +114,8 @@ export class RendererAgentAuthStatusStore {
       this.publish(statuses)
     }).catch(() => {
       if (revision !== this.requestRevision) return
-      this.publish(null)
+      // A transient probe failure is not an account disconnect.
+      if (!this.snapshot.hydrated) this.publish(null)
     })
   }
 
@@ -82,6 +125,7 @@ export class RendererAgentAuthStatusStore {
     this.requestRevision += 1
     this.unsubscribeApi?.()
     this.unsubscribeApi = null
+    for (const unsubscribe of this.refreshSubscriptions.splice(0)) unsubscribe()
     return true
   }
 

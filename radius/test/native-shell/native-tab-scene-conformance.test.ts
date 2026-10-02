@@ -48,6 +48,12 @@ type Fixture = {
     expectedRows: FixtureRow[]
     expectedSurfaces: FixtureSurface[]
     expectedContentHeight: number
+    legacyWeb?: {
+      reason: string
+      rows: FixtureRow[]
+      surfaces: FixtureSurface[]
+      contentHeight: number
+    }
   }>
 }
 
@@ -221,14 +227,15 @@ function projectWebScene(state: NativeBrowserShellState): {
   }
 }
 
-test('web and native tab scene fixtures describe the same geometry', () => {
+test('web and native tab scenes retain shared geometry and documented native enhancements', () => {
   const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as Fixture
   assert.equal(fixture.version, 1)
   for (const scenario of fixture.scenarios) {
     const state = sanitizeNativeBrowserShellState(scenario.state)
     const actual = projectWebScene(state)
-    assert.deepEqual(actual.rows, scenario.expectedRows, scenario.name)
-    assert.deepEqual(actual.surfaces, scenario.expectedSurfaces, scenario.name)
-    assert.equal(actual.contentHeight, scenario.expectedContentHeight, scenario.name)
+    if (scenario.legacyWeb) assert.ok(scenario.legacyWeb.reason.trim())
+    assert.deepEqual(actual.rows, scenario.legacyWeb?.rows ?? scenario.expectedRows, scenario.name)
+    assert.deepEqual(actual.surfaces, scenario.legacyWeb?.surfaces ?? scenario.expectedSurfaces, scenario.name)
+    assert.equal(actual.contentHeight, scenario.legacyWeb?.contentHeight ?? scenario.expectedContentHeight, scenario.name)
   }
 })

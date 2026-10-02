@@ -1,3 +1,4 @@
+import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
@@ -283,6 +284,7 @@ export class AgentRuntimeProvisioner extends EventEmitter<AgentRuntimeProvisione
 
   private async ensureAgentForExplicitUse(agentId: DownloadableAgentRuntimeId): Promise<string> {
     const trigger = 'explicit-use' as const
+    const mark = firstTurnPhaseTimer('agent-runtime', { agentId, trigger })
     this.emitStatus({ agentId, phase: 'checking', trigger })
     const options = this.installerOptions(agentId)
     const metadata = this.resolveMetadata(options)
@@ -293,6 +295,7 @@ export class AgentRuntimeProvisioner extends EventEmitter<AgentRuntimeProvisione
       lastUsedAt: usedAt,
       evictedAt: undefined,
     }))
+    mark('state-marked-used')
     this.emitStatus({
       agentId,
       phase: 'installing',
@@ -302,6 +305,7 @@ export class AgentRuntimeProvisioner extends EventEmitter<AgentRuntimeProvisione
     })
     try {
       const executablePath = await this.ensureRuntime(options)
+      mark('runtime-ensured')
       const provisionedAt = this.now()
       await this.updateAgentState(metadata.runtimeRoot, agentId, (current) => ({
         ...current,
@@ -312,6 +316,7 @@ export class AgentRuntimeProvisioner extends EventEmitter<AgentRuntimeProvisione
         evictedAt: undefined,
       }))
       await this.pruneSupersededTargetVersions(metadata)
+      mark('state-finalized')
       this.emitStatus({
         agentId,
         phase: 'ready',

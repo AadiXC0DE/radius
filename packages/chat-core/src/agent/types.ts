@@ -33,6 +33,7 @@ export interface AgentEventBase {
  * Known event types across all agent implementations
  */
 export type AgentEventType =
+  | 'question_resolved'
   | 'thinking'
   | 'assistant'
   | 'tool_call'
@@ -64,6 +65,8 @@ export interface AgentAssistantEvent extends AgentEventBase {
   isFinal: boolean
   /** Memory files that informed this assistant message, parsed from hidden citation tags. */
   memoryCitation?: AgentMemoryCitation
+  /** Nonblocking questions delivered as assistant messages. */
+  asyncQuestions?: AgentQuestion[]
 }
 
 export interface AgentMemoryCitationEntry {
@@ -156,6 +159,8 @@ export interface AgentPermissionRequest {
   }
   /** Available decisions, in display order. */
   decisions: AgentPermissionDecisionOption[]
+  /** Default to decline and disable the global one-key approval shortcut. */
+  defaultToNo?: boolean
   /**
    * Discriminates the blocking-interaction card. Absent or
    * `'permission'` renders the approval card (back-compat with
@@ -204,6 +209,12 @@ export interface AgentPlanProposal {
   actions: AgentPlanAction[]
 }
 
+/** Completed blocking question history, retained after the live prompt closes. */
+export interface AgentQuestionResponse {
+  questions: AgentQuestion[]
+  answers: Record<string, string>
+}
+
 /**
  * Tool call event - agent invoking a tool
  */
@@ -222,6 +233,7 @@ export interface AgentToolCallEvent extends AgentEventBase {
    * labels — an event with a defaulted label must not stomp good text.
    */
   labelAuthoritative?: boolean
+  questionResponse?: AgentQuestionResponse
   /** Tool arguments */
   args?: Record<string, unknown>
   /** Project root associated with this tool call, when the host provides one. */
@@ -327,7 +339,14 @@ export interface AgentUnknownEvent extends AgentEventBase {
 /**
  * Union of all normalized agent events
  */
+export interface AgentQuestionResolvedEvent extends AgentEventBase {
+  type: 'question_resolved'
+  itemId: string
+  resolution: 'answered' | 'dismissed'
+}
+
 export type AgentEvent =
+  | AgentQuestionResolvedEvent
   | AgentThinkingEvent
   | AgentAssistantEvent
   | AgentToolCallEvent

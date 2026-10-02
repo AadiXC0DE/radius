@@ -23,6 +23,7 @@ import {
   getProjectForConversation,
   projectPathFromScopeId,
   projectWorkspaceTabExtras,
+  scratchPersistenceRootForConversation,
   upsertProjectRecord,
   withProjectWorkspace,
   withScratchWorkspace,
@@ -527,7 +528,6 @@ export class RendererChatConversationService {
       profileId: request.profileId ?? extras?.profileId,
       projectPath: request.projectPath ?? extras?.projectPath,
       browsingSessionId: request.browsingSessionId ?? extras?.browsingSessionId,
-      persistenceRootPath: request.persistenceRootPath ?? extras?.persistenceRootPath,
     })
     const conversationId = currentState.activeConversationIdByBrowserTabId[request.browserTabId]
       ?? extras?.activeConversationId

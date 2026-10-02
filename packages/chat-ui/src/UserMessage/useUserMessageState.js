@@ -448,6 +448,16 @@ export const useUserMessageState = (props) => {
             return next;
         });
     }, []);
+    const requestedEdit = editingContext?.requestedEdit;
+    const acknowledgeEditRequest = editingContext?.acknowledgeEditRequest;
+    const consumedEditRequest = React.useRef(undefined);
+    React.useEffect(() => {
+        if (!requestedEdit || requestedEdit.key !== messageKey || consumedEditRequest.current === requestedEdit.nonce)
+            return;
+        consumedEditRequest.current = requestedEdit.nonce;
+        handleStartEditing();
+        acknowledgeEditRequest?.(requestedEdit.nonce);
+    }, [requestedEdit, messageKey, handleStartEditing, acknowledgeEditRequest]);
     const activeExistingAttachments = React.useMemo(() => existingAttachmentsState.filter((attachment) => !removedExistingAttachmentIds.has(attachment.id)), [existingAttachmentsState, removedExistingAttachmentIds]);
     const hasAttachmentContext = activeExistingAttachments.length > 0 || attachmentsFeature.readyAttachments.length > 0;
     const hasAnyAttachments = activeExistingAttachments.length > 0 || attachmentsFeature.attachments.length > 0;

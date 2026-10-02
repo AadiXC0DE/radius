@@ -51,6 +51,7 @@ export function resolveNativeBrowserShellViewportRect(
   state: NativeBrowserShellState,
   geometry: NativeBrowserShellGeometry | null,
   targetWebContentsId: number,
+  options: { includeUnfocused?: boolean } = {},
 ): NativeBrowserShellRect | null {
   if (
     !geometry
@@ -85,7 +86,9 @@ export function resolveNativeBrowserShellViewportRect(
   }
 
   if (geometry.enabled || geometry.viewportRect !== null) return null
-  const leaf = focusedLeaf(state)
+  const leaf = options.includeUnfocused
+    ? activeLeaves(state).find((candidate) => candidate.tabId === targetWebContentsId)
+    : focusedLeaf(state)
   if (!leaf || leaf.tabId !== targetWebContentsId) return null
   const viewport = geometry.splitViewports.find((candidate) => (
     candidate.cellId === leaf.cellId

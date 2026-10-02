@@ -367,6 +367,8 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
    * must replace it with a fresh run over the edited transcript.
    */
   restartPolicy?: 'replace-active'
+  /** Original Radius user message replaced by an edit, before generating a new id. */
+  replacesMessageId?: string
   mentionContexts?: MentionContextDescriptor[]
   /** Tab attachment descriptors (unresolved); main runs the content-fetch pipeline. */
   tabAttachments?: BrowserTabAttachmentDescriptor[]

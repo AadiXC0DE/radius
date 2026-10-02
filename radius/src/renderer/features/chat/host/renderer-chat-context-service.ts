@@ -127,10 +127,11 @@ export class RendererChatContextService {
       ? (() => {
           const tabId = overrideTab.tabId ?? String(identity.browserTabId)
           if (browserViewContext && !visibleTabIdSet.has(tabId)) return undefined
-          const favicon = overrideTab.favicon
-            ?? openBrowserTabs.find((tab) => tab.tabId === tabId)?.favicon
+          const known = openBrowserTabs.find((tab) => tab.tabId === tabId)
+          const favicon = overrideTab.favicon ?? known?.favicon
           return {
             tabId,
+            ...(known?.browserTabId !== undefined ? { browserTabId: known.browserTabId } : {}),
             title: overrideTab.title,
             url: overrideTab.url,
             ...(favicon ? { favicon } : {}),
@@ -146,6 +147,11 @@ export class RendererChatContextService {
           .filter((tab) => !isBrowserTabDismissed(tab))
           .find(isImplicitBrowserContextEligibleTab)
     const implicitVisibleBrowserTabs = dismissedGroup ? undefined : eligibleVisibleTabs
+    // Cards can retain their prior title/URL while navigation settles. The
+    // harness must still target the live URL and native browser identity.
+    const liveCurrentTab = currentBrowserTab
+      ? openBrowserTabs.find((tab) => tab.tabId === currentBrowserTab.tabId)
+      : undefined
     const runtime = this.runtime.getRuntimeSelection(identity.conversation.id)
     const agentExecutionMode = project ? 'project' : runtime.agentExecutionMode
     return {
@@ -172,7 +178,7 @@ export class RendererChatContextService {
       visibleBrowserTabs: implicitVisibleBrowserTabs,
       browserViewContext,
       openBrowserTabs,
-      browserUrl: currentBrowserTab?.url,
+      browserUrl: liveCurrentTab?.url || currentBrowserTab?.url,
       capabilities: capabilitiesForRuntimeProvider(runtime.provider),
     }
   }

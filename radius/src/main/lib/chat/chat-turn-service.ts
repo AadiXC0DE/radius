@@ -47,6 +47,7 @@ import {
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPlanReplyPayload,
+  type BrowserShellQuestionResolvePayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellRuntimeProvider,
   PI_RUNTIME_PROVIDER_ID,
@@ -108,6 +109,7 @@ import {
   getRuntimeManagedAgentExtensionForProvider,
   getRuntimeManagedAgentSecretValuesForTurn,
 } from '@main/lib/agent-runtime/extensions/service.ts'
+import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { ensureAgentRuntimeReadyForProvider } from '@main/lib/agent-runtime/runtime-provisioner.ts'
 import type { AgentHarnessTranscriptCapabilities } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
@@ -118,6 +120,14 @@ import type {
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
+import {
+  checkTurnStall,
+  createTurnStallState,
+  noteTurnActivity,
+  type TurnStallContext,
+  type TurnStallState,
+} from '@main/lib/observability/agent-turn-stall-monitor'
+import { reportTurnStallToSentry } from '@main/lib/observability/agent-turn-stall-sentry'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -134,6 +144,7 @@ import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
+import { claudeCodeSessionManager } from '../claude-code/session-manager'
 import {
   CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION,
   ChatTurnViewportProjector,
@@ -386,6 +397,8 @@ interface ActiveTurn {
   pendingPermissions: Map<string, PendingPermission>
   worktreeBaselinePromise: Promise<TurnWorktreeSnapshot | null>
   heartbeat: NodeJS.Timeout
+  /** Silence tracking: reports a turn with no events for the stall threshold to Sentry. */
+  stall: TurnStallState
 }
 
 interface PendingPermission {
@@ -393,6 +406,17 @@ interface PendingPermission {
   toolName?: string
   tool?: unknown
   request?: unknown
+}
+
+function turnStallContext(active: ActiveTurn): TurnStallContext {
+  return {
+    requestId: active.requestId,
+    turnId: active.turnId,
+    runId: active.runId,
+    conversationId: active.conversationId,
+    provider: active.source,
+    model: active.modelId,
+  }
 }
 
 function trackPendingPermissionEvent(active: ActiveTurn, event: CanonicalRadiusAgentEvent): void {
@@ -611,6 +635,18 @@ export class ChatTurnService {
       }
     }
     const modelId = modelIdForRequest(request, source)
+    if (source === 'claude-code') {
+      // A newer host request supersedes an in-flight retry even before its
+      // runtime is attached (for example, while the surface is subscribing).
+      claudeCodeSessionManager.recordConversationActivity(request.conversationId)
+    }
+    if (source === 'claude-code' && request.request.restartPolicy === 'replace-active') {
+      try {
+        await claudeCodeSessionManager.prepareRefusalRetry(request)
+      } catch (error) {
+        return { ok: false, requestId: request.requestId, error: error instanceof Error ? error.message : String(error) }
+      }
+    }
     const existingActive = this.findActiveTurnForRequest(request, cwd, source, modelId)
     if (existingActive) {
       if (request.request.restartPolicy === 'replace-active') {
@@ -688,7 +724,9 @@ export class ChatTurnService {
       }),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
+        checkTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry)
       }, HEARTBEAT_INTERVAL_MS),
+      stall: createTurnStallState(),
     }
     active.heartbeat.unref()
 
@@ -803,7 +841,9 @@ export class ChatTurnService {
       worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
+        checkTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry)
       }, HEARTBEAT_INTERVAL_MS),
+      stall: createTurnStallState(),
     }
     active.heartbeat.unref()
 
@@ -1473,6 +1513,36 @@ export class ChatTurnService {
     return true
   }
 
+  /** Acceptance can race turn completion; persist an accepted answer even after execution ends. */
+  resolveAsyncQuestion(payload: BrowserShellQuestionResolvePayload): boolean {
+    if (!payload || typeof payload.conversationId !== 'string' || typeof payload.turnId !== 'string'
+      || typeof payload.itemId !== 'string' || !['answered', 'dismissed'].includes(payload.resolution)) return false
+    if (this.journal.getTurnConversationId(payload.turnId) !== payload.conversationId) return false
+    const events = this.journal.getEventsAfter(payload.turnId, 0)
+    const question = events.find((event) => event.kind === 'message.completed'
+      && event.payload.itemId === payload.itemId && Array.isArray(event.payload.asyncQuestions)
+      && event.payload.asyncQuestions.length > 0)
+    if (!question) return false
+    const resolution = events.findLast((event) => event.kind === 'question.resolved' && event.payload.itemId === payload.itemId)
+    // Dismissal only hides the card; an answer accepted during that turn can replace it.
+    // An accepted answer is final and must never be downgraded or duplicated.
+    if (resolution?.payload.resolution === 'answered' || resolution?.payload.resolution === payload.resolution) return true
+    const active = this.activeByTurnId.get(payload.turnId)
+    const event = createCanonicalRadiusAgentEvent({
+      conversationId: payload.conversationId,
+      turnId: payload.turnId,
+      seq: active ? active.nextSeq++ : events.reduce((last, entry) => Math.max(last, entry.seq), 0) + 1,
+      kind: 'question.resolved',
+      source: question.source,
+      runId: question.runId,
+      payload: { itemId: payload.itemId, resolution: payload.resolution },
+    })
+    if (active) this.persistAndBroadcast(active, [event])
+    else this.journal.appendEvents([event])
+    this.journal.flushTurn(payload.turnId)
+    return true
+  }
+
   /** Persist a post-turn plan decision so replay cannot reopen a resolved gate. */
   recordPlanResolved(
     payload: BrowserShellPlanReplyPayload,
@@ -1601,14 +1671,21 @@ export class ChatTurnService {
       modelId: active.modelId,
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
+    const mark = firstTurnPhaseTimer('chat-turn-service', {
+      requestId: active.requestId,
+      provider: extension.provider,
+    })
     await ensureAgentRuntimeReadyForProvider(extension.provider)
+    mark('runtime-ready')
     const secretValues = await getRuntimeManagedAgentSecretValuesForTurn(
       extension.provider,
       request.context.runtime.credentialSource,
     )
+    mark('secrets-resolved')
     // External-process harnesses (codex, cursor) execute browser tools over the RPC
     // server; the in-process browser-harness service is unreachable from the worker.
     const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
+    mark('rpc-started')
     let radiusProductSkills: RadiusProductSkillRuntimeContext | undefined
     if (extension.rawAdapter === 'codex' || extension.rawAdapter === 'claude-code') {
       try {
@@ -1621,6 +1698,7 @@ export class ChatTurnService {
         })
       }
     }
+    mark('dispatching-turn-start', { skillPaths: radiusProductSkills?.skillPaths.length ?? 0 })
     await extension.turn.start({
       requestId: request.requestId,
       chatId: request.sessionId,
@@ -2674,6 +2752,9 @@ export class ChatTurnService {
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
+    for (const event of events) {
+      noteTurnActivity(active.stall, event as { kind: string; seq?: number; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
+    }
     // File-back large inline image bytes ONCE here, at the single fan-out point,
     // so BOTH the journal and the live renderer stream carry small refs instead
     // of inline base64. Previously extraction ran only inside the journal insert

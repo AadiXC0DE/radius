@@ -79,6 +79,36 @@ function binding(
   }
 }
 
+test('pane resize observations follow the current binding and stop after host replacement', () => {
+  const callbacks: Array<() => void> = []
+  const notified: Array<{ webContentsId: number; width: number; height: number }> = []
+  let disconnects = 0
+  const service = new RendererContentViewHostService({
+    observe: (_element, callback) => {
+      callbacks.push(callback)
+      return { disconnect: () => { disconnects += 1 } }
+    },
+    notify: (event) => notified.push(event),
+  })
+  const owner = {}
+  const view = new FakeContentView()
+  service.mount('pane', owner, element(view))
+  callbacks[0]()
+  assert.equal(notified.length, 0)
+  service.bind({ hostId: 'pane', webContentsId: 1 }, owner, binding(webContents(1)))
+  callbacks[0]()
+  service.bind({ hostId: 'pane', webContentsId: 2 }, owner, binding(webContents(2)))
+  callbacks[0]()
+  assert.deepEqual(notified.map((event) => event.webContentsId), [1, 2])
+  assert.deepEqual(notified[1], { webContentsId: 2, width: 200, height: 100 })
+  const release = service.mount('pane', {}, element(new FakeContentView()))
+  callbacks[0]()
+  assert.equal(notified.length, 2)
+  assert.equal(disconnects, 1)
+  release()
+  assert.equal(disconnects, 2)
+})
+
 test('contentview host rebinds atomically and detaches only on host teardown', async () => {
   const service = new RendererContentViewHostService()
   const owner = {}

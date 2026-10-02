@@ -71,7 +71,7 @@
   --window-scrollbar-width: 12px;
   --window-mac-titlebar-controls-margin: 85px;
   --window-background-transition-duration: 0.3s;
-  --sidebar-motion-fast-duration: 120ms;
+  --sidebar-motion-fast-duration: var(--sidebar-interaction-duration);
   /* Short interaction feedback; matches RadiusNativeMotionConfiguration. */
   --sidebar-interaction-duration: 80ms;
   --sidebar-motion-row-duration: 200ms;

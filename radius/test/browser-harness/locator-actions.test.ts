@@ -112,20 +112,39 @@ test('hoverPrep resolves an actionable point without focusing the target', async
   }, { patchBox: true })
 })
 
-test('check toggles a checkbox and verifies the resulting state', async () => {
-  await withHelper('<input type="checkbox" id="cb">', async (helper, doc) => {
-    const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
-    assert.equal(res.ok, true)
-    assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
+// check()/uncheck() now run in the page session (real click, state re-read
+// after the input round trip); the in-page half is the state probe.
+test('checkedStateInfo reports the control state, following a label to its control', async () => {
+  await withHelper('<label id="lbl" for="cb">Terms</label><input type="checkbox" id="cb"><input type="radio" id="r" checked><div id="sw" role="switch" aria-checked="true"></div>', async (helper, doc) => {
+    const unchecked = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.deepEqual({ ok: unchecked.ok, state: unchecked.state, isRadio: unchecked.isRadio }, { ok: true, state: 'unchecked', isRadio: false })
+    const viaLabel = await helper.performLocatorAction({ kind: 'css', value: '#lbl' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(viaLabel.state, 'unchecked')
+    ;(doc.getElementById('cb') as HTMLInputElement).checked = true
+    const checked = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(checked.state, 'checked')
+    const radio = await helper.performLocatorAction({ kind: 'css', value: '#r' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.deepEqual({ state: radio.state, isRadio: radio.isRadio }, { state: 'checked', isRadio: true })
+    const aria = await helper.performLocatorAction({ kind: 'css', value: '#sw' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(aria.state, 'checked')
+    const plain = await helper.performLocatorAction({ kind: 'css', value: 'label' }, 'checkedStateInfo') as Record<string, unknown>
+    assert.equal(plain.state, 'checked', 'label follows to its (now checked) control')
   }, { patchBox: true })
 })
 
-test('check is a no-op when the box is already checked', async () => {
-  await withHelper('<input type="checkbox" id="cb" checked>', async (helper, doc) => {
-    const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
-    assert.equal(res.ok, true)
-    assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
-  }, { patchBox: true })
+test('clickPrep on a visually hidden checkbox uses its label as the pointer surface', async () => {
+  await withHelper(
+    '<label id="lbl"><input type="checkbox" id="cb" style="display:none"><span id="box">☐</span> Terms</label>',
+    async (helper, doc) => {
+      const label = doc.getElementById('lbl')!
+      Object.defineProperty(doc, 'elementFromPoint', { value: () => doc.getElementById('box'), configurable: true })
+      const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'clickPrep') as Record<string, unknown>
+      assert.equal(res.ok, true, JSON.stringify(res))
+      assert.equal(res.nodeId, 'css:#cb', 'the reported target is still the input')
+      assert.ok(label)
+    },
+    { patchBox: true },
+  )
 })
 
 // Obstruction hint: when an overlay intercepts a click, the engine describes

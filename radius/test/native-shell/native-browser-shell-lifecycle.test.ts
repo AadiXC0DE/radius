@@ -12,6 +12,8 @@ import * as viewportGeometry from '../../src/main/features/native-shell/native-b
 import * as viewportFocus from '../../src/main/features/native-shell/native-browser-shell-viewport-focus'
 import * as pageWindowDrag from '../../src/main/features/window/page-window-drag-policy'
 import * as shellReadiness from '../../src/main/features/native-shell/native-shell-readiness'
+import * as spaceCommandRouter from '../../src/main/features/native-shell/native-space-command-router'
+import * as paneResize from '../../src/main/features/native-shell/native-browser-shell-pane-resize'
 
 const source = readFileSync(new URL('../../src/main/features/native-shell/native-browser-shell.ts', import.meta.url), 'utf8')
 const executable = ts.transpileModule(source, {
@@ -61,6 +63,12 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     },
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
     './native-shell-readiness': shellReadiness,
+    './native-space-command-router': spaceCommandRouter,
+    './native-browser-shell-pane-resize': paneResize,
+    '../browser-harness/session/pane-resize-events': {
+      hasBrowserHarnessPaneResizeListeners: () => false,
+      emitBrowserHarnessPaneResized: () => false,
+    },
     '@shared/native-shell/contracts': contracts,
     '@shared/native-shell/sanitize': sanitize,
     '@shared/native-shell/viewport-geometry-controller': geometry,

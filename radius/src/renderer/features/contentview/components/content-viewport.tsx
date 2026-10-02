@@ -345,14 +345,15 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     // service owns its native attachment and exact teardown lifetime.
     useLayoutEffect(() => {
       if (!element) return
-      return rendererContentViewHostService.mount(hostId, hostOwner, element, {
+      const release = rendererContentViewHostService.mount(hostId, hostOwner, element, {
         onBindError: (error) => onBindErrorRef.current?.(error),
       })
+      return () => { release() }
     }, [element, hostId, hostOwner])
 
     useLayoutEffect(() => {
       if (!element || webContents.isDestroyed) return
-      return rendererContentViewHostService.bind(
+      const release = rendererContentViewHostService.bind(
         {
           hostId,
           webContentsId: webContents.id,
@@ -372,6 +373,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           },
         },
       )
+      return () => { release() }
     }, [bindDelayMs, element, hostId, hostOwner, webContents])
 
     useEffect(() => {

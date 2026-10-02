@@ -944,6 +944,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
 }
 
 final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
+  private var isUpdatingPresentation = false
   var hitTestingEnabled = true
   var selectionManagedExternally = false {
     didSet {
@@ -1167,8 +1168,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   }
   override func resignFirstResponder() -> Bool {
     let resigned = super.resignFirstResponder()
-    updatePresentation()
-    if resigned { DispatchQueue.main.async { [weak self] in self?.groupHeaderView?.refreshFocus() } }
+    // AppKit still owns the responder transition here. Hiding a child while
+    // it searches for the next responder can synchronously call us again.
+    if resigned { DispatchQueue.main.async { [weak self] in
+      self?.updatePresentation()
+      self?.groupHeaderView?.refreshFocus()
+    } }
     return resigned
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1497,6 +1502,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   }
 
   private func updatePresentation() {
+    guard !isUpdatingPresentation else { return }
+    isUpdatingPresentation = true
+    defer { isUpdatingPresentation = false }
     debugPresentationUpdateCount += 1
     updateGroupHeader()
     let isHeader = item.kind == .groupHeader

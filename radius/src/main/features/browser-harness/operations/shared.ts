@@ -83,8 +83,9 @@ export async function observe(
   wc: WebContents,
   context: RadiusAgentHostBrowserHarnessContext | undefined,
   maxTextChars = BROWSER_VISIBLE_DOM_TEXT_LIMIT,
+  options: { preserveAxBaseline?: boolean } = {},
 ): Promise<BrowserHarnessObservation> {
-  return buildBrowserHarnessObservation(wc, context, { maxTextChars })
+  return buildBrowserHarnessObservation(wc, context, { maxTextChars, preserveAxBaseline: options.preserveAxBaseline })
 }
 
 /**

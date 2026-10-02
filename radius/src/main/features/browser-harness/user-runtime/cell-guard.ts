@@ -15,6 +15,9 @@ export type CellGuard = {
   // Grants extra runway on the cell deadline for runtime-owned work the model
   // should not have to budget for (decisive checkpoint evaluation).
   extendDeadline: (ms: number) => void
+  // Milliseconds until the (possibly extended) cell deadline. Waits clamp to
+  // this so a wait can never outlive the cell that issued it.
+  remainingMs: () => number
 }
 
 export function staleCellRefusal(operation: string): Record<string, unknown> {
@@ -50,6 +53,7 @@ export function createCellGuard(
     extendDeadline: (ms) => {
       deadline.extend(ms)
     },
+    remainingMs: () => deadline.remainingMs(),
   }
   return guard
 }

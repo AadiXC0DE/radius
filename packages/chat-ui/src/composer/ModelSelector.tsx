@@ -44,6 +44,28 @@ type ModelSelectorProps = {
 }
 
 type RuntimeSettingsSubmenu = 'model' | 'speed' | null
+type ModelMenuCatalog = Pick<ModelSelectorProps, 'options' | 'groups' | 'presentationPolicy'>
+
+function modelMenuCatalogStillAvailable(snapshot: ModelMenuCatalog, current: ModelMenuCatalog): boolean {
+  const containsOptions = (previous: readonly ChatInputModelOption[], next: readonly ChatInputModelOption[]) => {
+    const byId = new Map(next.map((option) => [option.id, option]))
+    return previous.every((option) => {
+      const latest = byId.get(option.id)
+      return latest && Boolean(latest.hidden) === Boolean(option.hidden)
+        && (latest.available === false) === (option.available === false)
+        && Boolean(latest.disabled) === Boolean(option.disabled)
+        && latest.credentialSource === option.credentialSource
+        && latest.provider === option.provider
+    })
+  }
+  const groupsById = new Map(current.groups?.map((group) => [group.id, group]))
+  return containsOptions(snapshot.options, current.options) && (snapshot.groups ?? []).every((group) => {
+    const latest = groupsById.get(group.id)
+    return latest && Boolean(latest.disabled) === Boolean(group.disabled)
+      && containsOptions(group.options, latest.options)
+  })
+}
+
 type GroupedModelEntry = {
   group: ChatInputModelGroup
   option: ChatInputModelOption
@@ -297,9 +319,9 @@ function ModelDefaultStar({
 
 export function ModelSelector({
   value,
-  options,
-  groups,
-  presentationPolicy,
+  options: latestOptions,
+  groups: latestGroups,
+  presentationPolicy: latestPresentationPolicy,
   defaultModel,
   disabled,
   onChange,
@@ -316,8 +338,33 @@ export function ModelSelector({
   speed,
 }: ModelSelectorProps) {
   const [open, setOpen] = React.useState(false)
+  const [menuCatalog, setMenuCatalog] = React.useState<ModelMenuCatalog | null>(null)
+  const latestCatalog = React.useMemo(() => ({
+    options: latestOptions, groups: latestGroups, presentationPolicy: latestPresentationPolicy,
+  }), [latestOptions, latestGroups, latestPresentationPolicy])
+  // Catalog discovery continues in the background. Keep additions/reordering
+  // out of the open menu, but apply removals and credential changes immediately.
+  const { options, groups, presentationPolicy } = open && menuCatalog
+    && modelMenuCatalogStillAvailable(menuCatalog, latestCatalog)
+    ? menuCatalog : latestCatalog
+  const openModelMenu = React.useCallback(() => {
+    if (!open) setMenuCatalog(latestCatalog)
+    setOpen(true)
+  }, [latestCatalog, open])
   const [searchQuery, setSearchQuery] = React.useState('')
-  const [highlightedIndex, setHighlightedIndex] = React.useState(-1)
+  const [highlight, setHighlight] = React.useState<{
+    index: number
+    source: 'pointer' | 'keyboard'
+  }>({ index: -1, source: 'pointer' })
+  const highlightedIndex = highlight.index
+  const setHighlightedIndex = React.useCallback((
+    nextIndex: React.SetStateAction<number>, source: 'pointer' | 'keyboard' = 'pointer',
+  ) => {
+    setHighlight((previous) => {
+      const index = typeof nextIndex === 'function' ? nextIndex(previous.index) : nextIndex
+      return previous.index === index && previous.source === source ? previous : { index, source }
+    })
+  }, [])
   const [dropdownPos, setDropdownPos] = React.useState<{ top: number; left: number; openUp: boolean } | null>(null)
   const [activeSubmenu, setActiveSubmenu] = React.useState<RuntimeSettingsSubmenu>(null)
   const [showOtherModels, setShowOtherModels] = React.useState(false)
@@ -690,10 +737,11 @@ export function ModelSelector({
   }, [open])
 
   React.useEffect(() => {
-    if (open && highlightedIndex >= 0 && itemRefs.current[highlightedIndex]) {
-      itemRefs.current[highlightedIndex]?.scrollIntoView({ block: 'nearest' })
+    // Pointer hover may highlight a clipped row without moving it under the cursor.
+    if (open && highlight.source === 'keyboard' && highlight.index >= 0) {
+      itemRefs.current[highlight.index]?.scrollIntoView({ block: 'nearest' })
     }
-  }, [open, highlightedIndex])
+  }, [open, highlight])
 
   React.useEffect(() => {
     if (!open || !showOtherModels) return undefined
@@ -883,7 +931,7 @@ export function ModelSelector({
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault()
         event.stopPropagation()
-        setHighlightedIndex(activeGroupedMoreRow.index)
+        setHighlightedIndex(activeGroupedMoreRow.index, 'keyboard')
         closeGroupedMoreRow()
         return true
       } else if (event.key === 'ArrowRight') {
@@ -904,7 +952,7 @@ export function ModelSelector({
       setHighlightedIndex((previousIndex) => {
         if (previousIndex < 0) return 0
         return (previousIndex + 1) % totalItems
-      })
+      }, 'keyboard')
       return true
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
@@ -912,7 +960,7 @@ export function ModelSelector({
       setHighlightedIndex((previousIndex) => {
         if (previousIndex < 0) return totalItems - 1
         return (previousIndex - 1 + totalItems) % totalItems
-      })
+      }, 'keyboard')
       return true
     } else if (event.key === 'ArrowRight') {
       const groupedRow = useGroupedHarnessMenu ? groupedModelMenuRows[highlightedIndex] : null
@@ -967,7 +1015,7 @@ export function ModelSelector({
         onActivate?.()
         setActiveGroupedMoreMenu(null)
         focusWithoutScrolling(buttonRef.current)
-        setOpen(true)
+        openModelMenu()
       }
     }
 
@@ -975,7 +1023,7 @@ export function ModelSelector({
     return () => {
       document.removeEventListener('keydown', handleKeyDown, true)
     }
-  }, [enableShortcut, disabled, onActivate])
+  }, [enableShortcut, disabled, onActivate, openModelMenu])
 
   React.useEffect(() => {
     if (!open) return
@@ -1034,7 +1082,8 @@ export function ModelSelector({
           onActivate?.()
           closeGroupedMoreRow()
           focusWithoutScrolling(buttonRef.current)
-          setOpen((previous) => !previous)
+          if (open) setOpen(false)
+          else openModelMenu()
         }}
         onFocus={() => onActivate?.()}
         className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${

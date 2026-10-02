@@ -49,7 +49,7 @@ export interface NativeSplitPaneTrailingOccupancy {
 
 function normalizedTrailingOccupancy(
   occupancy: NativeSplitPaneTrailingOccupancy | undefined,
-): NativeSplitPaneTrailingOccupancy {
+): Required<NativeSplitPaneTrailingOccupancy> {
   const extensionActionCount = Number(occupancy?.extensionActionCount)
   return {
     bookmarksVisible: occupancy?.bookmarksVisible === true,
@@ -186,8 +186,8 @@ function resolvedToolbar(
 }
 
 function presentationMatches(
-  current: NativeBrowserShellFocusedSplitPaneToolbar | null,
-  resolved: Omit<NativeBrowserShellFocusedSplitPaneToolbar, 'presentationRevision'> | null,
+  current: NativeBrowserShellSplitPaneToolbar | null,
+  resolved: Omit<NativeBrowserShellSplitPaneToolbar, 'presentationRevision'> | null,
 ): boolean {
   if (!current || !resolved) return current === null && resolved === null
   const { presentationRevision: _, ...currentPresentation } = current

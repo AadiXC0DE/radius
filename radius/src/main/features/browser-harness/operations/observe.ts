@@ -28,10 +28,10 @@ export async function observeBrowser(
   if (parsed.screenshot) {
     const screenshotResult = await statePart(
       'browser_observe screenshot',
-      captureBrowserScreenshot(wc, context, parsed.screenshotInput, 'browser_observe screenshot'),
+      captureBrowserScreenshot(wc, context, parsed.screenshotInput, 'browser_observe screenshot', { preserveAxBaseline: parsed.preserveAxBaseline }),
     )
     if ('error' in screenshotResult) {
-      const observation = await statePart('browser_observe observation', observe(wc, context, parsed.maxChars))
+      const observation = await statePart('browser_observe observation', observe(wc, context, parsed.maxChars, { preserveAxBaseline: parsed.preserveAxBaseline }))
       return {
         ok: false,
         tab: normalizeBrowserHarnessTab(context, wc),
@@ -63,7 +63,7 @@ export async function observeBrowser(
   }
 
   const observation = await withTimeout(
-    observe(wc, context, parsed.maxChars),
+    observe(wc, context, parsed.maxChars, { preserveAxBaseline: parsed.preserveAxBaseline }),
     BROWSER_STATE_TIMEOUT_MS,
     'browser_observe',
   )

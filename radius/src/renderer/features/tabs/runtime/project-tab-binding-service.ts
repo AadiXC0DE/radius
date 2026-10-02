@@ -11,6 +11,7 @@ import type { WorkspaceTabDescriptor } from '@renderer/features/tabs/lib/workspa
 import {
   workspaceIdForTabDescriptor,
   workspaceLabelForTabDescriptor,
+  worktreeStatusForTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { normalizeProjectRootPath } from '@renderer/features/chat/lib/chat-project-domain'
 
@@ -78,7 +79,10 @@ export class RendererProjectTabBindingService implements ProjectTabBindingPublis
     const previousExtrasByTabId = {
       [tabId]: browserShellTabExtrasStore.getExtras(tabId),
     }
-    browserShellTabExtrasStore.updateExtras(tabId, workspaceExtras(workspace))
+    browserShellTabExtrasStore.updateExtras(tabId, {
+      ...workspaceExtras(workspace), worktreeStatus: worktreeStatusForTabDescriptor(descriptor),
+      worktreeError: undefined, worktreeRetrying: undefined,
+    })
     this.recordRecent(workspace)
     this.emit({ kind: 'attached', previousExtrasByTabId, tabIds: [tabId], workspace })
   }

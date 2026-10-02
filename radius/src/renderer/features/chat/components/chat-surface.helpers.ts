@@ -6,6 +6,7 @@
  */
 
 import type * as React from 'react'
+import { parseAsyncQuestionReplies, asyncQuestionRepliesDisplayText, type AsyncQuestionReply } from '@shared/chat/async-question-replies'
 
 import type { ChatInputPromptHistoryEntry, PageReferenceLike } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatQuoteAttachment } from '@inspector/contracts'
@@ -36,6 +37,7 @@ export interface UserMessageEntry {
   turnId?: string
   messageIndex: number
   text: string
+  questionReplies?: AsyncQuestionReply[]
   htmlContent?: string
   contentAsHTML: boolean
   delivery?: 'steer'
@@ -187,6 +189,8 @@ function getMessageDisplayText(message: ChatMessage, quotes: readonly ChatQuoteA
   if (htmlContent) return htmlContent
 
   let text = extractTextFromParts(message.parts)
+  const questionReplies = parseAsyncQuestionReplies(text)
+  if (questionReplies) return asyncQuestionRepliesDisplayText(questionReplies)
   for (const quote of quotes) {
     text = text.replace(
       `<selected_text_context>\n${quote.text}\n</selected_text_context>`,
@@ -319,6 +323,7 @@ function shouldReuseUserMessageEntry(
   }
 
   return previousEntry.text === getMessageDisplayText(message, quoteAttachments)
+    && JSON.stringify(previousEntry.questionReplies) === JSON.stringify(parseAsyncQuestionReplies(extractTextFromParts(message.parts)) ?? undefined)
 }
 
 function createUserMessageEntry(
@@ -338,6 +343,7 @@ function createUserMessageEntry(
     ...(turnId ? { turnId } : {}),
     messageIndex,
     text: htmlContent ?? text,
+    questionReplies: parseAsyncQuestionReplies(extractTextFromParts(message.parts)) ?? undefined,
     htmlContent,
     contentAsHTML: Boolean(htmlContent),
     delivery: isSteeringUserMessage(message) ? 'steer' : undefined,
@@ -758,11 +764,15 @@ function findPendingPermissionToolInItem(item: AgentEventItem): ToolItem | null 
   }
 }
 
-function isSyntheticPermissionLifecycleTool(item: ToolItem): boolean {
-  return (
-    item.permissionRequest != null ||
-    item.callId.startsWith('permission-')
-  )
+function transcriptPermissionTool(item: ToolItem): ToolItem | null {
+  if (item.permissionRequest?.kind === 'question') {
+    // The actionable card lives above the composer; the native request still
+    // has an activity row in Working until its answer is received.
+    const count = item.permissionRequest.questions?.length ?? 1
+    return { ...item, permissionRequest: undefined, label: count === 1 ? 'Asking question' : 'Asking questions' }
+  }
+  if (item.permissionRequest || item.callId.startsWith('permission-')) return null
+  return item
 }
 
 function filterPermissionToolItems<TItem extends ToolItem | ThinkingChildItem | InterleavedExploreItem['items'][number]>(
@@ -771,11 +781,13 @@ function filterPermissionToolItems<TItem extends ToolItem | ThinkingChildItem | 
   let changed = false
   const filtered: TItem[] = []
   for (const item of items) {
-    if (item.kind === 'tool' && isSyntheticPermissionLifecycleTool(item)) {
-      changed = true
-      continue
+    if (item.kind === 'tool') {
+      const next = transcriptPermissionTool(item)
+      if (next !== item) changed = true
+      if (next) filtered.push(next as TItem)
+    } else {
+      filtered.push(item)
     }
-    filtered.push(item)
   }
   return { changed, items: filtered }
 }
@@ -792,8 +804,10 @@ function filterThinkingChildren(
   let changed = false
   const filtered: ThinkingChildItem[] = []
   for (const child of children) {
-    if (child.kind === 'tool' && isSyntheticPermissionLifecycleTool(child)) {
-      changed = true
+    if (child.kind === 'tool') {
+      const next = transcriptPermissionTool(child)
+      if (next !== child) changed = true
+      if (next) filtered.push(next)
       continue
     }
     if (child.kind === 'explore') {
@@ -809,7 +823,7 @@ function filterThinkingChildren(
 
 function stripPendingPermissionItem(item: AgentEventItem): AgentEventItem | null {
   if (item.kind === 'tool') {
-    return isSyntheticPermissionLifecycleTool(item) ? null : item
+    return transcriptPermissionTool(item)
   }
 
   if (item.kind === 'explore') {

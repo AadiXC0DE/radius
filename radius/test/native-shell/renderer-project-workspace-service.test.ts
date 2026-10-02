@@ -177,7 +177,7 @@ test('project workspace service distinguishes cancellation and partial success',
   })
 })
 
-test('project workspace service serializes operations and awaits deletion cleanup', async () => {
+test('project workspace service serializes native dialogs and delegates accepted deletion to main', async () => {
   let resolveCreate!: (value: ReturnType<typeof workspace>) => void
   const pendingWorkspace = new Promise<BrowserShellWorkspaceRecord>((resolve) => {
     resolveCreate = resolve
@@ -201,7 +201,7 @@ test('project workspace service serializes operations and awaits deletion cleanu
     status: 'completed',
     value: undefined,
   })
-  assert.equal(result.calls.at(-1), 'close-group')
+  assert.equal(result.calls.includes('close-group'), false)
 })
 
 test('confirmed deletion retires a stale group when its worktree is already missing', async () => {

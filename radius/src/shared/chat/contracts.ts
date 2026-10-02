@@ -25,6 +25,7 @@ export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
 export const CHAT_PICK_FILES_CHANNEL = 'browser-shell:agent-chat:pick-files'
 export const CHAT_PERMISSION_REPLY_CHANNEL = 'browser-shell:agent-chat:permission-reply'
+export const CHAT_QUESTION_RESOLVE_CHANNEL = 'browser-shell:agent-chat:question-resolve'
 export const CHAT_PLAN_REPLY_CHANNEL = 'browser-shell:agent-chat:plan-reply'
 export const CHAT_AUTH_FALLBACK_EVENT = 'browser-shell:agent-chat:auth-fallback'
 export const BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL = 'browser-shell:clipboard:write-text'
@@ -155,6 +156,14 @@ export interface BrowserShellPermissionReplyPayload {
 export type BrowserShellPermissionReplyResponse =
   | { ok: true }
   | { ok: false; error: string }
+
+/** Resolves a nonblocking assistant question after native input delivery or dismissal. */
+export interface BrowserShellQuestionResolvePayload {
+  conversationId: string
+  turnId: string
+  itemId: string
+  resolution: 'answered' | 'dismissed'
+}
 
 /** Provider-neutral plan reply relayed to the proposal's originating harness. */
 export interface BrowserShellPlanReplyPayload {

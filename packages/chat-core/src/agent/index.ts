@@ -71,6 +71,7 @@ export {
   isCanonicalRadiusAgentEvent,
   projectCanonicalRadiusEventToAgentEvents,
   projectCanonicalRadiusEventsToAgentEvents,
+  visibleCanonicalRadiusEvents,
 } from './canonical-radius-events'
 
 export {

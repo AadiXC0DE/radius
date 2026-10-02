@@ -20,7 +20,8 @@ import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrappe
 import { RollingDiffStats } from '../components/RollingDiffStats';
 import { ProjectionTextSkeleton } from '../components/ProjectionTextSkeleton';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
-import { isCompactionTool } from '../tools/helpers';
+import { isCompactionTool, isQuestionTool } from '../tools/helpers';
+import { useAsyncQuestionControls } from '../tools/AsyncQuestionChip';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyAgentResponseButton } from './CopyAgentResponseButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
@@ -184,6 +185,8 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
 function estimateAgentItemHeight(item, charactersPerLine, includeAgentRunActions = true) {
     switch (item.kind) {
         case 'assistant':
+            if (item.asyncQuestions?.length)
+                return 40;
             return 24 + estimateWrappedTextLineCount(item.text, charactersPerLine) * 24;
         case 'thinking':
             return item.isComplete ? 44 : 52 + Math.min(8, estimateWrappedTextLineCount(item.text, charactersPerLine)) * 20;
@@ -585,7 +588,7 @@ function hasRenderableAgentItemSurface(item) {
         return false;
     switch (item.kind) {
         case 'assistant':
-            return item.text.trim().length > 0;
+            return Boolean(item.asyncQuestions?.length) || item.text.trim().length > 0;
         case 'thinking':
             return item.text.trim().length > 0 || Boolean(item.children?.some(hasRenderableAgentItemSurface));
         case 'interleaved-explore':
@@ -1144,9 +1147,7 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
       {shouldShowHeaderDivider && (<div data-streaming-style-part="worked-disclosure-divider" className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"/>)}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer
-            (shared toggle); pinned segments — steer bubbles and their steering
-            boundary labels — stay visible, so the boundary always sits between
-            the user message and the disclosure's footer divider. */}
+            (shared toggle); pinned reply bubbles stay visible in arrival order. */}
       {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
           </div>) : (<AnimatePresence key={segment.key} initial={false}>
@@ -1290,6 +1291,7 @@ function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
 }
 function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyResponseButton = false, }) {
     const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
+    const asyncQuestionControls = useAsyncQuestionControls();
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
     const isLastAgentRun = lastAgentRunKey === itemKey;
@@ -1346,11 +1348,16 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
             // lives inside the Working block, and the true final answer only settles
             // out below the collapsed "Worked" block once the turn ends.
             const isFinalAssistantText = orderedAgentItem.kind === 'assistant' &&
+                !orderedAgentItem.asyncQuestions?.length &&
                 orderedAgentItem.text.trim().length > 0 &&
                 (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
                 !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
                 !(isStreaming && isLastAgentRun);
             const isWorkItem = !isFinalAssistantText &&
+                // Only the recovery action stays outside work. Open and answered
+                // questions are normal activity, not permanent transcript badges.
+                !(orderedAgentItem.kind === 'assistant' && orderedAgentItem.asyncQuestions?.length
+                    && asyncQuestionControls?.state(orderedAgentItem) === 'pending') &&
                 !isPlanDocumentItem(orderedAgentItem) &&
                 !isCompactionToolItem(orderedAgentItem) &&
                 // Steering and reconnect notices belong to the active work region;
@@ -1368,11 +1375,11 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
             });
         }
     }
-    const workEntries = renderedEntries.filter((entry) => entry.isWorkItem);
+    const workEntries = renderedEntries.filter((entry) => entry.isWorkItem && !isSteeringTranscriptStatusItem(entry.agentItem));
     const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem);
     const finalAgentResponseParts = [];
     for (const entry of finalEntries) {
-        if (entry.agentItem.kind !== 'assistant')
+        if (entry.agentItem.kind !== 'assistant' || entry.agentItem.asyncQuestions?.length)
             continue;
         const responsePart = entry.agentItem.text.trim();
         if (responsePart)
@@ -1532,7 +1539,7 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
                         node: renderIntraTurnUserEntry(bubble),
                     });
                 }
-                pendingSegments.push({ kind: 'boundary', entry });
+                // The marker orders the reply but has no visible row or divider.
                 continue;
             }
             if (isReconnectTranscriptStatusItem(entry.agentItem)) {
@@ -1619,7 +1626,8 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
     if (hasIntraTurnUserEntries && lastRenderedContentKind === 'agent') {
         renderedItems.push(<AgentRunCopyButton key={`${itemKey}-copy-response`} itemKey={itemKey} responseText={finalAgentResponseText} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} suppressCopyResponseButton={suppressCopyResponseButton}/>);
     }
-    const showPlanningDuringGap = isLastAgentRun && (isAwaitingAgentEvent || isCompacting) && !hasCompactionBoundary;
+    const hasPendingQuestion = workEntries.some(({ agentItem }) => agentItem.kind === 'tool' && agentItem.status === 'pending' && isQuestionTool(agentItem));
+    const showPlanningDuringGap = isLastAgentRun && (isAwaitingAgentEvent || isCompacting) && !hasCompactionBoundary && !hasPendingQuestion;
     return (<AgentRunContent itemKey={itemKey} responseText={finalAgentResponseText} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} visualStyle={visualStyle} timeLabel={timeLabel} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} suppressCopyResponseButton={suppressCopyResponseButton} renderTrailingCopyButton={!hasIntraTurnUserEntries}>
       <PlanningTransition hasContent={renderedItems.length > 0} isAwaitingMore={showPlanningDuringGap} planningShellClassName={workShellClassName} planningShellStyle={dimmedStyle}>
         {renderedItems}
@@ -3332,6 +3340,30 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         key: null,
         index: null,
     });
+    const [requestedEdit, setRequestedEdit] = React.useState();
+    const editRequestSequence = React.useRef(0);
+    const acknowledgeEditRequest = React.useCallback((nonce) => {
+        setRequestedEdit((current) => current?.nonce === nonce ? undefined : current);
+    }, []);
+    const requestEditMessage = React.useCallback((key) => {
+        const entry = userMessageEntries.find((candidate) => candidate.key === key);
+        if (!entry)
+            return;
+        // Requests address transcript entries; the editor uses the rendered row key.
+        setRequestedEdit({ key: `user-${key}`, nonce: ++editRequestSequence.current });
+        const container = scrollContainerRef.current;
+        if (container) {
+            const index = renderedTurnGroups.findIndex((group) => group.userEntry.turnIndex === entry.turnIndex);
+            if (index >= 0 && virtualizeTurnGroupsEnabled) {
+                container.scrollTop = (virtualRowOffsets[index] ?? 0) + virtualHistorySentinelHeight;
+            }
+            else {
+                const element = container.querySelector(`[data-message-key="user-${CSS.escape(key)}"]`);
+                element?.scrollIntoView({ block: 'center' });
+            }
+            container.dispatchEvent(new Event('scroll'));
+        }
+    }, [userMessageEntries, renderedTurnGroups, virtualizeTurnGroupsEnabled, virtualRowOffsets, virtualHistorySentinelHeight]);
     const setEditingStateStable = React.useCallback((state) => {
         setEditingState((prev) => {
             if (prev.key === state.key && prev.index === state.index) {
@@ -3344,7 +3376,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         editingKey: editingState.key,
         editingIndex: editingState.index,
         setEditingState: setEditingStateStable,
-    }), [editingState, setEditingStateStable]);
+        requestedEdit,
+        requestEditMessage,
+        acknowledgeEditRequest,
+        canEditMessage: (key) => userMessageEntries.some((entry) => entry.key === key),
+    }), [editingState, setEditingStateStable, requestedEdit, requestEditMessage, acknowledgeEditRequest, userMessageEntries]);
     React.useEffect(() => {
         onEditingStateChange?.(editingState.key !== null);
     }, [editingState.key, onEditingStateChange]);

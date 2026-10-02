@@ -188,7 +188,9 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
     XCTAssertTrue(layers.allSatisfy { !$0.isHidden }, file: file, line: line)
     let fill = try XCTUnwrap(layers.compactMap { $0 as? CAGradientLayer }.first, file: file, line: line)
     if let selectedTab {
-      let selection = try XCTUnwrap(selectedTab.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }.first)
+      let selection = try XCTUnwrap(selectedTab.selectionManagedExternally
+        ? selectedTab.superview?.subviews.first { $0.identifier?.rawValue == "radius.tab.selection-glide.document" } as? RadiusNativeTabSelectionSurface
+        : selectedTab.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }.first)
       let selectedFill = try XCTUnwrap(selection.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
       XCTAssertEqual(fill.colors as? [CGColor], selectedFill.colors as? [CGColor], file: file, line: line)
       XCTAssertEqual(fill.cornerRadius, selectedFill.cornerRadius, file: file, line: line)

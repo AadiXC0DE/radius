@@ -221,7 +221,7 @@ test('renderer project command service preserves project-section placement for w
     6,
   )
   assert.deepEqual(result.attachmentPinnedGroupIndexes, [2])
-  assert.equal(result.calls[0], 'create:/repo:Repo_2')
+  assert.equal(result.calls[0], 'create:/repo:Repo')
 })
 
 test('renderer project command service preserves an active streaming chat when opening a worktree', async () => {

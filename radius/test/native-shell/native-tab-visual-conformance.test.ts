@@ -65,7 +65,8 @@ test('HTML and native tabs independently implement the visual parity fixture', (
   assert.match(css, new RegExp(`--sidebar-row-gap:\\s*${fixture.row.spacing}px`))
   assert.match(css, new RegExp(`--sidebar-group-radius:\\s*${fixture.row.cornerRadius}px`))
   assert.match(css, new RegExp(`--sidebar-motion-row-duration:\\s*${fixture.motion.rowDurationMilliseconds}ms`))
-  assert.match(css, new RegExp(`--sidebar-motion-fast-duration:\\s*${fixture.motion.fastDurationMilliseconds}ms`))
+  assert.match(css, /--sidebar-motion-fast-duration:\s*var\(--sidebar-interaction-duration\)/)
+  assert.match(css, new RegExp(`--sidebar-interaction-duration:\\s*${fixture.motion.fastDurationMilliseconds}ms`))
   assert.match(css, new RegExp(`--sidebar-motion-collapse-duration:\\s*${fixture.motion.collapseDurationMilliseconds}ms`))
 
   assert.match(tabRule, new RegExp(`gap:\\s*${fixture.row.iconTitleGap}px`))

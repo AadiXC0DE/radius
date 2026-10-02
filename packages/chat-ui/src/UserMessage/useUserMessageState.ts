@@ -615,6 +615,16 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     })
   }, [])
 
+  const requestedEdit = editingContext?.requestedEdit
+  const acknowledgeEditRequest = editingContext?.acknowledgeEditRequest
+  const consumedEditRequest = React.useRef<number | undefined>(undefined)
+  React.useEffect(() => {
+    if (!requestedEdit || requestedEdit.key !== messageKey || consumedEditRequest.current === requestedEdit.nonce) return
+    consumedEditRequest.current = requestedEdit.nonce
+    handleStartEditing()
+    acknowledgeEditRequest?.(requestedEdit.nonce)
+  }, [requestedEdit, messageKey, handleStartEditing, acknowledgeEditRequest])
+
   const activeExistingAttachments = React.useMemo(
     () =>
       existingAttachmentsState.filter(

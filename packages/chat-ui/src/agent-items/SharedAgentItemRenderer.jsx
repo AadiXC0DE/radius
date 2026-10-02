@@ -23,6 +23,7 @@ import { bytesWrittenFromToolContent, commandOutputToString, deriveFileResultVie
 import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './setiFileIcon';
 import { useToolHostContext } from '../tools/ToolHostContext';
+import { AsyncQuestionChip } from '../tools/AsyncQuestionChip';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 function SharedAgentItemRendererImpl({ item, isStreaming = false, radiusRendererRegistry, nestedInSharedHeading = false, }) {
     const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext();
@@ -35,8 +36,13 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, radiusRenderer
         : defaultAssistantMarkdownComponents, [fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref]);
     const renderDefault = () => {
         switch (item.kind) {
-            case 'assistant':
-                return (<SharedAssistantTextView text={item.text} segmentId={item.segmentId} runId={item.runId} isFinal={item.isFinal || !isStreaming} memoryCitation={item.memoryCitation} components={assistantMarkdownComponents}/>);
+            case 'assistant': {
+                const text = item.asyncQuestions?.length
+                    ? item.asyncQuestions.map((question) => question.question).join('\n\n')
+                    : item.text;
+                const content = (<SharedAssistantTextView text={text} segmentId={item.segmentId} runId={item.runId} isFinal={item.isFinal || !isStreaming} memoryCitation={item.memoryCitation} components={assistantMarkdownComponents}/>);
+                return item.asyncQuestions?.length ? <AsyncQuestionChip item={item}>{content}</AsyncQuestionChip> : content;
+            }
             case 'thinking':
                 if (!item.text)
                     return null;
@@ -46,6 +52,8 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, radiusRenderer
             case 'tool':
                 return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading}/>;
             case 'system':
+                if (item.display === 'status' && (item.presentation === 'steering' || item.message.trim() === 'Steered conversation'))
+                    return null;
                 return <SystemNoticeView item={item} isStreaming={isStreaming}/>;
             case 'error':
                 return <SharedErrorNoticeView item={item}/>;

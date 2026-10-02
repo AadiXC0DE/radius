@@ -300,3 +300,328 @@ test('background input emulation disables throttling and focus-emulates without 
   assert.equal(page.hasBackgroundInputEmulation(), false)
   assert.equal(wc.backgroundThrottling, true)
 })
+
+type PaneResizeListener = (pane?: { width: number; height: number }) => void
+
+function makeNarrowPanePage(options: { onPaneResize?: (listener: PaneResizeListener) => () => void } = {}) {
+  const wc = new FakeWebContents(21, 'https://example.com/')
+  const cdp = new FakeCdp()
+  cdp.evaluatePageFunctionImpl = async () => ({ width: 616, height: 778 })
+  const page = new AgentPage({
+    wc: wc.asWebContents(),
+    kind: 'borrowed',
+    presentation: 'projected',
+    cdp,
+    ...(options.onPaneResize ? { onPaneResize: options.onPaneResize } : {}),
+  })
+  page.markReady()
+  return { wc, cdp, page }
+}
+
+test('ensureDesktopViewport letterboxes a narrow borrowed pane and rescales input', async () => {
+  const { cdp, page } = makeNarrowPanePage()
+  assert.equal(await page.ensureDesktopViewport(), true)
+  assert.equal(page.hasDesktopViewport(), true)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), ['Emulation.setDeviceMetricsOverride'])
+  assert.deepEqual(cdp.sent[0]?.params, {
+    width: 1024,
+    height: 640,
+    deviceScaleFactor: 0,
+    mobile: false,
+    scale: 616 / 1024,
+    screenWidth: 1024,
+    screenHeight: 640,
+    // Never resize the native view: it sits beside the docked chat view.
+    dontSetVisibleSize: true,
+  })
+  assert.deepEqual(cdp.inputScales, [616 / 1024])
+
+  // Idempotent: a second call neither re-measures nor re-applies.
+  assert.equal(await page.ensureDesktopViewport(), true)
+  assert.equal(cdp.sent.length, 1)
+
+  await page.clearDesktopViewport()
+  assert.equal(page.hasDesktopViewport(), false)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.clearDeviceMetricsOverride',
+  ])
+  // Clearing twice is a no-op.
+  await page.clearDesktopViewport()
+  assert.equal(cdp.sent.length, 2)
+})
+
+test('ensureDesktopViewport leaves a desktop-width pane alone and stops probing', async () => {
+  const { cdp, page } = makeNarrowPanePage()
+  let probes = 0
+  cdp.evaluatePageFunctionImpl = async () => {
+    probes += 1
+    return { width: 1280, height: 800 }
+  }
+  assert.equal(await page.ensureDesktopViewport(), false)
+  assert.equal(await page.ensureDesktopViewport(), false)
+  assert.equal(probes, 1)
+  assert.deepEqual(cdp.sent, [])
+})
+
+test('ensureDesktopViewport retries while the pane cannot be measured', async () => {
+  const { cdp, page } = makeNarrowPanePage()
+  let probes = 0
+  cdp.evaluatePageFunctionImpl = async () => {
+    probes += 1
+    return probes < 2 ? 'https://example.com/' : { width: 616, height: 778 }
+  }
+  assert.equal(await page.ensureDesktopViewport(), false)
+  assert.equal(await page.ensureDesktopViewport(), true)
+  assert.equal(probes, 2)
+})
+
+test('ensureDesktopViewport yields to background emulation and to the kill switch', async () => {
+  const background = makeNarrowPanePage()
+  await background.page.applyBackgroundEmulation()
+  assert.equal(await background.page.ensureDesktopViewport(), false)
+  assert.equal(background.cdp.sent.filter((entry) => entry.method === 'Emulation.setDeviceMetricsOverride').length, 1)
+
+  const previous = process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+  process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT = '0'
+  try {
+    const disabled = makeNarrowPanePage()
+    assert.equal(await disabled.page.ensureDesktopViewport(), false)
+    assert.deepEqual(disabled.cdp.sent, [])
+  } finally {
+    if (previous === undefined) delete process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+    else process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT = previous
+  }
+})
+
+test('a pane resize re-measures the letterbox and drops it once the pane is wide', async () => {
+  let resize: (() => void) | null = null
+  let unsubscribed = 0
+  const { cdp, page } = makeNarrowPanePage({
+    onPaneResize: (listener) => {
+      resize = listener
+      return () => {
+        unsubscribed += 1
+      }
+    },
+  })
+  assert.equal(await page.ensureDesktopViewport(), true)
+  assert.ok(resize)
+
+  cdp.evaluatePageFunctionImpl = async () => ({ width: 1300, height: 800 })
+  resize()
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(page.hasDesktopViewport(), false)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.clearDeviceMetricsOverride',
+  ])
+
+  cdp.evaluatePageFunctionImpl = async () => ({ width: 700, height: 778 })
+  resize()
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(page.hasDesktopViewport(), true)
+  assert.equal(page.desktopViewportPlan?.inputScale, 700 / 1024)
+
+  await page.clearDesktopViewport()
+  assert.equal(unsubscribed, 1)
+})
+
+// Docked chat toggled or a split divider dragged: the shell reports the pane's
+// new size (the page cannot see it under the override), so the letterbox is
+// re-planned in place — one override update, no clear, no phone-layout flash.
+test('a shell-reported pane size re-plans the letterbox in place and drops it once wide', async () => {
+  let resize: PaneResizeListener | null = null
+  const { cdp, page } = makeNarrowPanePage({
+    onPaneResize: (listener) => {
+      resize = listener
+      return () => undefined
+    },
+  })
+  assert.equal(await page.ensureDesktopViewport(), true)
+  assert.ok(resize)
+  // The page must never be asked to re-measure: its metrics are emulated.
+  cdp.evaluatePageFunctionImpl = async () => { throw new Error('pane re-measured through the page') }
+
+  resize({ width: 800, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(page.hasDesktopViewport(), true)
+  assert.equal(page.desktopViewportPlan?.inputScale, 800 / 1024)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.setDeviceMetricsOverride',
+  ])
+  assert.deepEqual(cdp.inputScales, [616 / 1024, 800 / 1024])
+
+  // Same size again: nothing to do.
+  resize({ width: 800, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(cdp.sent.length, 2)
+
+  // Chat closed → desktop-width pane → the override goes away.
+  resize({ width: 1300, height: 800 })
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(page.hasDesktopViewport(), false)
+  assert.equal(cdp.sent.at(-1)?.method, 'Emulation.clearDeviceMetricsOverride')
+
+  // Chat reopened → narrow again → letterbox comes back from the reported size.
+  resize({ width: 616, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(page.hasDesktopViewport(), true)
+  assert.equal(page.desktopViewportPlan?.inputScale, 616 / 1024)
+  await page.clearDesktopViewport()
+})
+
+// A wide-pane report racing a slow apply (first claim still applying when the
+// user closes the docked chat): the late apply must not re-letterbox the pane.
+test('a wide pane reported during an in-flight apply ends with no override', async () => {
+  let resize: PaneResizeListener | null = null
+  const { cdp, page } = makeNarrowPanePage({
+    onPaneResize: (listener) => {
+      resize = listener
+      return () => undefined
+    },
+  })
+  // Slower than the 250 ms resize debounce, so the sized refresh runs while
+  // the first apply is still in flight (the ordering the race needs).
+  const apply = cdp.applyViewportEmulation.bind(cdp)
+  cdp.applyViewportEmulation = async (params, inputScale) => {
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    return apply(params, inputScale)
+  }
+  const applying = page.ensureDesktopViewport()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(resize)
+  resize({ width: 1300, height: 800 })
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  // Viewport work is serialized: the first apply completes (true) and the
+  // queued clear runs after it. The final state is what matters.
+  await applying
+  assert.equal(page.hasDesktopViewport(), false)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.clearDeviceMetricsOverride',
+  ])
+  await page.clearDesktopViewport()
+})
+
+// Two sized refreshes whose applies overlap (divider dragged twice while the
+// override is slow to apply): the later plan must win on the page AND in the
+// recorded state; the earlier apply must never clear the newer override.
+test('overlapping sized refreshes leave the latest plan applied and recorded', async () => {
+  let resize: PaneResizeListener | null = null
+  const { cdp, page } = makeNarrowPanePage({
+    onPaneResize: (listener) => {
+      resize = listener
+      return () => undefined
+    },
+  })
+  assert.equal(await page.ensureDesktopViewport(), true)
+  assert.ok(resize)
+  cdp.evaluatePageFunctionImpl = async () => { throw new Error('pane re-measured through the page') }
+  // Applies outlast the 250 ms debounce so the second refresh starts while the
+  // first is still applying.
+  const apply = cdp.applyViewportEmulation.bind(cdp)
+  cdp.applyViewportEmulation = async (params, inputScale) => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    return apply(params, inputScale)
+  }
+  resize({ width: 700, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 300))   // first refresh is applying (700)
+  resize({ width: 800, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 1400))  // both settle
+  assert.equal(page.hasDesktopViewport(), true)
+  assert.equal(page.desktopViewportPlan?.inputScale, 800 / 1024)
+  // The page's last override is the recorded one: no trailing clear, and the
+  // final set carries the 800-wide scale.
+  const metrics = cdp.sent.filter((entry) => entry.method.includes('DeviceMetricsOverride'))
+  assert.equal(metrics.at(-1)?.method, 'Emulation.setDeviceMetricsOverride')
+  assert.equal(cdp.inputScales.at(-1), 800 / 1024)
+  await page.clearDesktopViewport()
+})
+
+// Two sized reports arrive while the FIRST apply is still in flight: both
+// refreshes queue behind it, the first one plans from the latest size, the
+// second finds nothing to do. Exactly one re-plan, recorded and applied.
+test('sized refreshes queued behind a slow first apply coalesce to the latest pane', async () => {
+  let resize: PaneResizeListener | null = null
+  const { cdp, page } = makeNarrowPanePage({
+    onPaneResize: (listener) => {
+      resize = listener
+      return () => undefined
+    },
+  })
+  const apply = cdp.applyViewportEmulation.bind(cdp)
+  cdp.applyViewportEmulation = async (params, inputScale) => {
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    return apply(params, inputScale)
+  }
+  const applying = page.ensureDesktopViewport()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(resize)
+  resize({ width: 700, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  resize({ width: 800, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 1900))
+  await applying
+  assert.equal(page.hasDesktopViewport(), true)
+  assert.equal(page.desktopViewportPlan?.inputScale, 800 / 1024)
+  assert.deepEqual(cdp.inputScales, [616 / 1024, 800 / 1024])
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.setDeviceMetricsOverride',
+  ])
+  await page.clearDesktopViewport()
+})
+
+// A sized refresh is queued behind a slow apply when the tab is released: the
+// release disarms the listener, so the refresh no-ops when its turn comes and
+// the queued clear leaves the tab with no override.
+test('release while a sized refresh is queued ends with no override', async () => {
+  let resize: PaneResizeListener | null = null
+  const { cdp, page } = makeNarrowPanePage({
+    onPaneResize: (listener) => {
+      resize = listener
+      return () => undefined
+    },
+  })
+  const apply = cdp.applyViewportEmulation.bind(cdp)
+  cdp.applyViewportEmulation = async (params, inputScale) => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    return apply(params, inputScale)
+  }
+  const applying = page.ensureDesktopViewport()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(resize)
+  resize({ width: 700, height: 778 })
+  await new Promise((resolve) => setTimeout(resolve, 300))   // refresh is now queued behind the apply
+  const releasing = page.clearDesktopViewport()
+  await Promise.all([applying, releasing])
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(page.hasDesktopViewport(), false)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.clearDeviceMetricsOverride',
+  ])
+})
+
+// Release racing a slow apply: the user's tab must not stay letterboxed.
+test('clearDesktopViewport during an in-flight apply undoes the override', async () => {
+  const { cdp, page } = makeNarrowPanePage()
+  const apply = cdp.applyViewportEmulation.bind(cdp)
+  cdp.applyViewportEmulation = async (params, inputScale) => {
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    return apply(params, inputScale)
+  }
+  const applying = page.ensureDesktopViewport()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  await page.clearDesktopViewport()
+  // Viewport work is serialized: the first apply completes (true) and the
+  // queued clear runs after it. The final state is what matters.
+  await applying
+  assert.equal(page.hasDesktopViewport(), false)
+  assert.deepEqual(cdp.sent.map((entry) => entry.method), [
+    'Emulation.setDeviceMetricsOverride',
+    'Emulation.clearDeviceMetricsOverride',
+  ])
+})

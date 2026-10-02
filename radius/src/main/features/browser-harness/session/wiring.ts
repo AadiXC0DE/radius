@@ -10,8 +10,10 @@ import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 
 import { AgentPage } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
+import { onBrowserHarnessPaneResized } from './pane-resize-events.ts'
 import type { AgentBrowserSessionDeps, CreateOwnedPageOptions } from './agent-browser-session.ts'
 import {
+  browserTabIdentityOf,
   rendererTabIdentity,
   resolveOwnedPageWebContents,
   type OwnedPageResolveProviders,
@@ -38,27 +40,90 @@ export function resolveSnapshotWebContents(
   return resolveOwnedPageWebContents(snapshot, resolveProviders, options)
 }
 
+type ForkBrowserTabDetails = {
+  webContents?: WebContents | null
+  webContentsHandleId?: number
+  materialized?: boolean
+  discarded?: boolean
+  loading?: boolean
+  url?: string
+}
+
 type BrowserWindowWithBrowserTabs = BrowserWindow & {
-  getBrowserTab?: (tabId: number) => { webContents?: WebContents | null } | null
+  getBrowserTab?: (tabId: number) => ForkBrowserTabDetails | null
+}
+
+/**
+ * Failure-path diagnostic for a browserTabId the session could not resolve:
+ * what each lookup the seed path relies on actually returned, so a
+ * "still materializing" report can be traced to the fork's tab model state
+ * (tab unknown vs. known-but-no-wrapper vs. wrapper on another id) instead
+ * of inferred from timing.
+ */
+export function describeBrowserTabLookup(browserTabId: number): Record<string, unknown> {
+  const direct = webContents.fromId(browserTabId)
+  let directState: Record<string, unknown> | null = null
+  if (direct) {
+    try {
+      directState = {
+        destroyed: direct.isDestroyed(),
+        identity: direct.isDestroyed() ? null : browserTabIdentityOf(direct),
+        url: direct.isDestroyed() ? null : direct.getURL(),
+      }
+    } catch {
+      directState = { destroyed: true }
+    }
+  }
+  const forkTabs: Array<Record<string, unknown>> = []
+  if (typeof BrowserWindow?.getAllWindows === 'function') {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      let details: ForkBrowserTabDetails | null = null
+      try {
+        details = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId) ?? null
+      } catch (error) {
+        forkTabs.push({ windowId: window.id, error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      if (!details) continue
+      const wc = details.webContents ?? null
+      forkTabs.push({
+        windowId: window.id,
+        webContentsHandleId: details.webContentsHandleId ?? null,
+        materialized: details.materialized ?? null,
+        discarded: details.discarded ?? null,
+        loading: details.loading ?? null,
+        url: details.url ?? null,
+        webContents: wc ? (wc.isDestroyed() ? 'destroyed' : `id:${wc.id}`) : null,
+      })
+    }
+  }
+  return { fromId: directState, forkTabs, trackedCandidates: getAllTrackedWebContents().length }
 }
 
 /**
  * Authoritative lookup: browserTabId → main-process WebContents.
  *
  * A browser tab id is globally unique (Chromium's SessionID), so, as in
- * Chrome's own tab lookup, the window is not part of the key. `webContents.fromId`
- * resolves the id directly; the per-window scan remains for a tab whose
- * Electron wrapper has not been created yet.
+ * Chrome's own tab lookup, the window is not part of the key. The fork's
+ * `BrowserWindow.getBrowserTab` is the authority for that id: whatever it
+ * returns IS the tab, whether or not the WebContents exposes its identity.
+ * `webContents.fromId` indexes Electron WebContents ids, a namespace the fork
+ * numbers alongside browser tab ids but does not guarantee to align (the
+ * renderer handle id and the SessionID differ by one on some builds), so its
+ * answer is accepted only when the WebContents itself carries this browser
+ * tab identity. A WebContents that matches by number alone is never a tab.
  */
 function forkBrowserTabTarget(browserTabId: number): WebContents | null {
-  const direct = webContents.fromId(browserTabId)
-  if (direct && !direct.isDestroyed()) return direct
-  if (typeof BrowserWindow?.getAllWindows !== 'function') return null
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (window.isDestroyed()) continue
-    const wc = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId)?.webContents
-    if (wc && !wc.isDestroyed()) return wc
+  if (typeof BrowserWindow?.getAllWindows === 'function') {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      const wc = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(browserTabId)?.webContents
+      if (wc && !wc.isDestroyed()) return wc
+    }
   }
+  const direct = webContents.fromId(browserTabId)
+  if (direct && !direct.isDestroyed() && browserTabIdentityOf(direct) === browserTabId) return direct
   return null
 }
 
@@ -141,6 +206,28 @@ function createSessionDeps(): AgentBrowserSessionDeps {
         kind: 'borrowed',
         presentation: 'projected',
         cdp: getBrowserPageSession(wc),
+        onPaneResize: (listener) => {
+          // Two signals. The shell reports the pane's real size whenever its
+          // ContentView box changes (docked chat toggled, divider dragged):
+          // that carries the size, so the page re-plans without re-measuring.
+          const unsubscribePane = onBrowserHarnessPaneResized(wc.id, (pane) => listener(pane))
+          // A window resize also moves the pane; without a size attached the
+          // page re-measures it in its real layout.
+          const window = BrowserWindow.fromWebContents(wc)
+            ?? (lastShellWebContents && !lastShellWebContents.isDestroyed()
+              ? BrowserWindow.fromWebContents(lastShellWebContents)
+              : null)
+          const onWindowResize = () => listener()
+          if (window && !window.isDestroyed()) window.on('resize', onWindowResize)
+          return () => {
+            unsubscribePane()
+            try {
+              window?.removeListener('resize', onWindowResize)
+            } catch {
+              // A destroyed window already dropped its listeners.
+            }
+          }
+        },
       })
       wireVisibilityEmulation(page)
       page.markReady()
@@ -150,6 +237,10 @@ function createSessionDeps(): AgentBrowserSessionDeps {
     findWebContentsById: findLiveWebContentsById,
 
     findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id),
+
+    candidates: getAllTrackedWebContents,
+
+    describeLookup: describeBrowserTabLookup,
 
     async describeClaimableTabs(context) {
       const live = await agentTabsController.list(context)

@@ -26,7 +26,6 @@ const CHAT_INLINE_ATTACHMENT_STACK_HEIGHT_PX = 126;
 const ASSISTANT_FONT_SIZE_PX = 14;
 const ASSISTANT_LINE_HEIGHT_PX = 22.75;
 const STATUS_LINE_HEIGHT_PX = 24;
-const WORK_TEXT_LINE_HEIGHT_PX = 24;
 const MONO_FONT_SIZE_PX = 13;
 const MONO_LINE_HEIGHT_PX = 20;
 const MAX_CODE_BODY_HEIGHT_PX = 288;
@@ -562,10 +561,8 @@ function layoutTurnSource(source, width, options) {
                 // the first row below the disclosure header/divider.
                 if (segment.kind === 'reconnecting')
                     return 28;
-                // Steering boundaries use a 24px line inside a pb-1 shell.
-                // The previous 28px base plus a line counted that line twice, adding
-                // 24px for every steering/reconnecting boundary in historical rows.
-                return 4 + wrappedLineCount(segment.status, contentWidth, `400 ${ASSISTANT_FONT_SIZE_PX}px ${options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif')}`, options.measurer ?? getBrowserChatTextMeasurer()) * STATUS_LINE_HEIGHT_PX;
+                // Steering only positions the user reply; it has no status geometry.
+                return 0;
             });
             const workBodyHeight = block.toolRowCount * 38 + block.expandedTextBlocks.reduce((total, text) => total + 16 + layoutChatMarkdownHeight(text, contentWidth, options), 0);
             const pinnedHeight = workSegmentHeights.reduce((total, segmentHeight, index) => (block.segments[index]?.kind === 'work' ? total : total + segmentHeight), 0);
@@ -574,7 +571,7 @@ function layoutTurnSource(source, width, options) {
                 blockIndex: blockRef.blockIndex,
                 // 24px disclosure title + 8px disclosure padding + 8px transcript-shell
                 // padding. These are shared with WorkedActivityDisclosure below.
-                height: 40 + pinnedHeight + (block.hasError ? 8 + workBodyHeight : 0),
+                height: (block.itemCount > 0 ? 40 : 0) + pinnedHeight + (block.hasError ? 8 + workBodyHeight : 0),
                 workBodyHeight,
                 workSegmentHeights,
             });

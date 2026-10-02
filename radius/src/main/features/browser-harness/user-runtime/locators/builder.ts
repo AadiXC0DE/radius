@@ -18,7 +18,7 @@ import {
 } from '../action-trace.ts'
 import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 
-import { candidateHint, obstructionHint } from './error-hints.ts'
+import { candidateHint, hiddenHint, obstructionHint } from './error-hints.ts'
 import {
   browserRunLocatorDescriptorFromTarget,
   isRegExpLike,
@@ -193,7 +193,7 @@ export function createBrowserRunLocator(
     let failureDetail: string | undefined
     if (!ok) {
       failureDetail = typeof record.error === 'string' ? record.error : 'could not resolve a matching element.'
-      const hint = obstructionHint(record.hitTarget) ?? candidateHint(record.candidates)
+      const hint = obstructionHint(record.hitTarget) ?? hiddenHint(record.hiddenTarget) ?? candidateHint(record.candidates)
       if (hint) failureDetail += ` ${hint}`
       failureDetail = `locator.${action} ${failureDetail}`
     }

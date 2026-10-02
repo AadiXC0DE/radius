@@ -44,6 +44,7 @@ import {
   type PasswordSaveDecision,
 } from '../../passwords/password-save-prompt-request'
 import { radiusContentWebPreferences } from './content-web-preferences'
+import { legacyJavaScriptDialogContext } from './legacy-javascript-dialog-viewport'
 
 export {
   RADIUS_CONTENT_PANE_BACKGROUND_DARK,
@@ -2725,6 +2726,7 @@ export class TabManager {
       }
       if (respondToBrowserSurfacePrompt(prompt, {
         ownerTabId: wc.id,
+        ...legacyJavaScriptDialogContext(wc.id),
       })) {
         return
       }

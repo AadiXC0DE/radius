@@ -21,6 +21,8 @@ const browserPageHelperFactory = () => {
     level?: number
     visible?: boolean
     has?: LocatorDescriptor
+    /** getByRole only: also match elements hidden for ARIA (Playwright's includeHidden). */
+    includeHidden?: boolean
   }
 
   type TextMatcher = {
@@ -107,6 +109,106 @@ const browserPageHelperFactory = () => {
     return rect.width > 0 && rect.height > 0
   }
   const isVisible = (node: Element) => computeVisible(node)
+  // Playwright's getByRole default: skip elements the accessibility tree drops
+  // (display:none / visibility:hidden / closed <details> / aria-hidden subtree).
+  // Deliberately NOT a bounding-box test — a visually-hidden 1px checkbox input
+  // is still in the tree and must stay matchable (its label is the surface).
+  const isHiddenForAria = (node: Element): boolean => {
+    if (node.closest('[aria-hidden="true"]')) return true
+    const style = computedStyleOf(node)
+    if (!style) return false
+    if (style.display === 'none') return true
+    return !passesStyleVisibility(node, style)
+  }
+  // --- Composed-tree geometry (shadow DOM aware) ---
+  // `document.elementFromPoint` stops at a shadow host and `Node.contains` does
+  // not cross shadow boundaries, so a hit test built on them reports every web
+  // component as intercepting its own children (Stencil/Lit "hydrated" hosts
+  // were the top interceptors in the Sep 26 2026 benchmark). Walk into open
+  // shadow roots for the hit and climb slots/hosts for containment.
+  // Realm-safe element check: nodes owned by a same-origin iframe document are
+  // instances of THAT window's Element, so `instanceof Element` from the top
+  // frame's isolated world is false for them — which turned every in-frame hit
+  // into "no element is hit".
+  const isElementNode = (value: unknown): value is Element => (
+    Boolean(value) && typeof value === 'object' && (value as Node).nodeType === 1
+  )
+  const composedParentOf = (node: Element): Element | null => {
+    const slot = (node as Element & { assignedSlot?: Element | null }).assignedSlot
+    if (slot) return slot
+    if (node.parentElement) return node.parentElement
+    const root = node.getRootNode()
+    const host = (root as ShadowRoot & { host?: Element }).host
+    return isElementNode(host) ? host : null
+  }
+  const composedContains = (ancestor: Element, node: Element | null): boolean => {
+    let current: Element | null = node
+    for (let depth = 0; current && depth < 256; depth += 1) {
+      if (current === ancestor) return true
+      current = composedParentOf(current)
+    }
+    return false
+  }
+  const deepElementFromPoint = (doc: Document, x: number, y: number): Element | null => {
+    let root: Document | ShadowRoot = doc
+    let hit: Element | null = null
+    for (let depth = 0; depth < 32; depth += 1) {
+      const candidate = root.elementFromPoint(x, y)
+      if (!isElementNode(candidate) || candidate === hit) break
+      hit = candidate
+      const shadow = (candidate as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot
+      if (!shadow || typeof shadow.elementFromPoint !== 'function') break
+      root = shadow
+    }
+    return hit
+  }
+  const viewportSizeOf = (doc: Document) => {
+    const view = doc.defaultView
+    return {
+      width: Math.max(0, (view && view.innerWidth) || doc.documentElement.clientWidth || 0),
+      height: Math.max(0, (view && view.innerHeight) || doc.documentElement.clientHeight || 0),
+    }
+  }
+  // Click point = centre of the largest rendered fragment that is inside the
+  // viewport (Playwright: content quads ∩ viewport), in the element's own
+  // frame coordinates. Null when nothing of the element is on screen. The
+  // bounding-box centre is wrong for wrapped inline links (centre falls in the
+  // gap between lines) and for partially scrolled elements (centre off screen
+  // → "no element is hit").
+  const visibleLocalPointFor = (node: Element): { x: number; y: number } | null => {
+    const viewport = viewportSizeOf(node.ownerDocument)
+    const rects = typeof node.getClientRects === 'function' ? Array.from(node.getClientRects()) : []
+    const candidates = rects.length ? rects : [node.getBoundingClientRect()]
+    let best: { x: number; y: number; area: number } | null = null
+    for (const rect of candidates) {
+      const left = Math.max(rect.left, 0)
+      const top = Math.max(rect.top, 0)
+      const right = Math.min(rect.right, viewport.width)
+      const bottom = Math.min(rect.bottom, viewport.height)
+      const width = right - left
+      const height = bottom - top
+      if (width <= 0 || height <= 0) continue
+      const area = width * height
+      if (!best || area > best.area) best = { x: left + width / 2, y: top + height / 2, area }
+    }
+    return best ? { x: best.x, y: best.y } : null
+  }
+  // Native label associations of a control (for/id, wrapping, `labels`), used
+  // both for the label-as-pointer-surface fallback and hit acceptance.
+  const labelsOf = (node: Element): Element[] => {
+    const labels: Element[] = []
+    const list = (node as HTMLInputElement).labels
+    if (list) labels.push(...Array.from(list))
+    const id = node.getAttribute('id')
+    if (id) {
+      for (const label of Array.from(node.ownerDocument.querySelectorAll(`label[for="${escapeCss(id)}"]`))) {
+        if (!labels.includes(label)) labels.push(label)
+      }
+    }
+    const wrapping = node.closest('label')
+    if (wrapping && wrapping !== node && !labels.includes(wrapping)) labels.push(wrapping)
+    return labels
+  }
   // Associated label text for getByLabel matching and form inventories — native
   // <label> associations only (distinct from the full accessible name below).
   const labelTextFor = (node: Element) => {
@@ -801,7 +903,7 @@ const browserPageHelperFactory = () => {
     if (node.id) return `#${escapeCss(node.id)}`
     const parts: string[] = []
     let current: Element | null = node
-    while (current && current instanceof Element) {
+    while (current && isElementNode(current)) {
       const tag = current.tagName.toLowerCase()
       if (tag === 'html') {
         parts.unshift('html')
@@ -873,12 +975,33 @@ const browserPageHelperFactory = () => {
   const scrollNodeIntoViewIfNeeded = (node: Element) => {
     const element = node as HTMLElement
     const before = element.getBoundingClientRect()
-    const viewportWidth = Math.max(0, window.innerWidth || document.documentElement.clientWidth || 0)
-    const viewportHeight = Math.max(0, window.innerHeight || document.documentElement.clientHeight || 0)
-    const needsScroll = before.top < 0 ||
+    // Measure against the element's OWN window: a node inside a same-origin
+    // iframe has frame-local rects, and comparing those with the top viewport
+    // said "in view" for a frame sitting 1800 px below the fold.
+    const ownDocument = element.ownerDocument
+    const ownWindow = ownDocument.defaultView
+    const viewportWidth = Math.max(0, (ownWindow && ownWindow.innerWidth) || ownDocument.documentElement.clientWidth || 0)
+    const viewportHeight = Math.max(0, (ownWindow && ownWindow.innerHeight) || ownDocument.documentElement.clientHeight || 0)
+    let needsScroll = before.top < 0 ||
       before.left < 0 ||
       before.bottom > viewportHeight ||
       before.right > viewportWidth
+    // Walk the same-origin frame chain: any ancestor frame element that is
+    // itself out of its window's view needs the scroll too (scrollIntoView
+    // propagates through same-origin frames).
+    try {
+      let frameWindow: Window | null = ownWindow
+      while (!needsScroll && frameWindow?.frameElement) {
+        const frameRect = frameWindow.frameElement.getBoundingClientRect()
+        const parentWindow = frameWindow.frameElement.ownerDocument?.defaultView || null
+        const parentWidth = Math.max(0, (parentWindow && parentWindow.innerWidth) || 0)
+        const parentHeight = Math.max(0, (parentWindow && parentWindow.innerHeight) || 0)
+        if (frameRect.bottom <= 0 || frameRect.right <= 0 || frameRect.top >= parentHeight || frameRect.left >= parentWidth) needsScroll = true
+        frameWindow = parentWindow
+      }
+    } catch {
+      // Cross-origin ancestor: the CDP layer scrolls the frame owner.
+    }
     if (needsScroll && typeof element.scrollIntoView === 'function') {
       element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' })
     }
@@ -930,6 +1053,7 @@ const browserPageHelperFactory = () => {
       case 'role':
         nodes = allElementsDeep(scope).filter((node) => {
           if (roleFor(node).toLowerCase() !== descriptor.value.toLowerCase()) return false
+          if (descriptor.includeHidden !== true && isHiddenForAria(node)) return false
           if (!roleStateMatches(node, descriptor)) return false
           if (descriptor.namePattern) return matchesPattern(accessibleNameFor(node), descriptor.namePattern)
           return descriptor.name ? matchesText(accessibleNameFor(node), descriptor.name, descriptor.exact) : true
@@ -1242,24 +1366,141 @@ const browserPageHelperFactory = () => {
       recovery,
     }
   }
-  const hitTargetInfoFor = (node: Element): { error: string | null; target: Element | null } => {
-    const rect = node.getBoundingClientRect()
-    const x = rect.x + rect.width / 2
-    const y = rect.y + rect.height / 2
-    const target = node.ownerDocument.elementFromPoint(x, y)
-    if (!(target instanceof Element)) {
-      return { error: 'element does not receive pointer events at the click point; no element is hit', target: null }
+  // --- Hit acceptance (what counts as "the click reaches the target") ---
+  // Goes as far as the Codex Chrome plugin's AX click: the hit may be the
+  // target, anything inside it (composed tree), an ancestor (pointer-events:
+  // none targets), the target's label or anything inside it (a styled radio
+  // span next to a visually-hidden input), a label's control, or any element
+  // that shares the target's nearest interactive owner (an SVG path or heading
+  // inside the same button/link/card). Anything else is a real cover.
+  const HIT_OWNER_SELECTOR = `${INTERACTIVE_SELECTOR}, label, [onclick], [tabindex]`
+  const closestHitOwner = (node: Element): Element | null => {
+    let current: Element | null = node
+    for (let depth = 0; current && depth < 64; depth += 1) {
+      if (typeof current.matches === 'function' && current.matches(HIT_OWNER_SELECTOR)) return current
+      current = composedParentOf(current)
     }
-    if (target === node || node.contains(target) || target.contains(node)) return { error: null, target: null }
-    return {
-      error: `element does not receive pointer events at the click point; ${elementStartTagFor(target).slice(0, 160)} intercepts the click`,
-      target,
-    }
+    return null
   }
-  const performLocatorPrep = async (
-    descriptor: LocatorDescriptor,
-    options: { focus?: boolean; force?: boolean; requireEnabled?: boolean; checkHitTarget?: boolean; waitForStable?: boolean } = {},
-  ) => {
+  const hitAccepted = (target: Element, hit: Element): boolean => {
+    if (hit === target || composedContains(target, hit) || composedContains(hit, target)) return true
+    for (const label of labelsOf(target)) {
+      if (label === hit || composedContains(label, hit)) return true
+    }
+    if (tagNameOf(target) === 'LABEL') {
+      const control = (target as HTMLLabelElement).control
+      if (control && (control === hit || composedContains(control, hit))) return true
+    }
+    const targetOwner = closestHitOwner(target)
+    const hitOwner = closestHitOwner(hit)
+    return Boolean(targetOwner && hitOwner && targetOwner === hitOwner)
+  }
+  // Pointer surfaces to try for an action, in order: the element, then (for
+  // native check controls, whose input is routinely visually hidden behind a
+  // styled label) its labels.
+  const pointerCandidatesFor = (node: Element): Element[] => {
+    const candidates = [node]
+    if (tagNameOf(node) === 'INPUT') {
+      const type = (node as HTMLInputElement).type
+      if (type === 'checkbox' || type === 'radio') {
+        for (const label of labelsOf(node)) if (!candidates.includes(label)) candidates.push(label)
+      }
+    }
+    return candidates
+  }
+  // Top-level offset of an element's frame chain (same-origin frames only;
+  // OOPIF offsets are added by the CDP layer).
+  const frameOffsetFor = (node: Element) => {
+    const box = boxFor(node)
+    const rect = node.getBoundingClientRect()
+    return { x: box.x - rect.x, y: box.y - rect.y }
+  }
+  // Why a target is hidden, when a collapsed container explains it: the
+  // control that reveals it (aria-controls trigger or closed <details>), so the
+  // caller opens the parent instead of polling a hidden element.
+  const describeHiddenTarget = (node: Element) => {
+    const doc = node.ownerDocument
+    let current: Element | null = node
+    for (let depth = 0; current && depth < 48; depth += 1) {
+      if (tagNameOf(current) === 'DETAILS' && !(current as HTMLDetailsElement).open) {
+        const summary = current.querySelector('summary') ?? current
+        return { reason: 'closed-details', recovery: { kind: 'expand', cssPath: cssPathFor(summary), elementHtml: elementStartTagFor(summary) } }
+      }
+      const id = current.getAttribute('id')
+      if (id) {
+        const trigger = Array.from(doc.querySelectorAll('[aria-controls]')).find((candidate) => (
+          (candidate.getAttribute('aria-controls') || '').split(/\s+/).includes(id) && isVisible(candidate)
+        ))
+        if (trigger) {
+          return { reason: 'collapsed', recovery: { kind: 'expand', cssPath: cssPathFor(trigger), elementHtml: elementStartTagFor(trigger) } }
+        }
+      }
+      current = composedParentOf(current)
+    }
+    return null
+  }
+  // Finds a pointer point for `node`: the first surface with an on-screen
+  // fragment whose deep hit test is accepted. Retries alternate scroll
+  // alignments before giving up (a sticky header/footer may clear the point at
+  // another scroll position). Returns the top-level point plus the surface box.
+  const resolvePointerPoint = (
+    node: Element,
+    surfaces: Element[],
+    checkHit: boolean,
+  ): { ok: true; point: { x: number; y: number }; box: { x: number; y: number; width: number; height: number } } | { ok: false; error: string; hitTarget: ReturnType<typeof describeHitTarget> | null } => {
+    let lastError = 'element is outside the viewport'
+    let lastHit: Element | null = null
+    const attempt = () => {
+      for (const surface of surfaces) {
+        const local = visibleLocalPointFor(surface)
+        if (!local) continue
+        const offset = frameOffsetFor(surface)
+        const point = { x: local.x + offset.x, y: local.y + offset.y }
+        if (!checkHit) return { ok: true as const, point, box: boxFor(surface) }
+        const hit = deepElementFromPoint(surface.ownerDocument, local.x, local.y)
+        if (!hit) {
+          lastError = 'element does not receive pointer events at the click point; no element is hit'
+          lastHit = null
+          continue
+        }
+        if (hitAccepted(node, hit) || (surface !== node && hitAccepted(surface, hit))) {
+          return { ok: true as const, point, box: boxFor(surface) }
+        }
+        lastError = `element does not receive pointer events at the click point; ${elementStartTagFor(hit).slice(0, 160)} intercepts the click`
+        lastHit = hit
+      }
+      return null
+    }
+    let found = attempt()
+    if (!found) {
+      const scrollable = node as HTMLElement
+      for (const block of ['start', 'end', 'center'] as const) {
+        if (typeof scrollable.scrollIntoView === 'function') {
+          scrollable.scrollIntoView({ block, inline: 'center', behavior: 'auto' })
+        }
+        found = attempt()
+        if (found) break
+      }
+    }
+    if (found) return found
+    return { ok: false as const, error: lastError, hitTarget: lastHit ? describeHitTarget(lastHit) : null }
+  }
+  type PrepOptions = {
+    focus?: boolean
+    force?: boolean
+    requireEnabled?: boolean
+    checkHitTarget?: boolean
+    waitForStable?: boolean
+    /**
+     * What `{ force: true }` does when the pointer path is blocked (covered,
+     * hidden, off screen): act on the element programmatically instead of
+     * dispatching a real click onto whatever covers it. 'click' →
+     * element.click() on the nearest interactive owner, 'focus' → focus() the
+     * element (text input), 'none' → fall back to the centre point.
+     */
+    forceDispatch?: 'click' | 'focus' | 'none'
+  }
+  const performLocatorPrep = async (descriptor: LocatorDescriptor, options: PrepOptions = {}) => {
     const target = resolveActionTarget(descriptor)
     if (target.ok !== true) return target
     const node = target.node
@@ -1272,49 +1513,60 @@ const browserPageHelperFactory = () => {
       box,
       nodeId: nodeIdFor(node),
     }
-    if (!options.force && !isVisible(node)) return { ok: false, error: 'element is not visible', ...metadata }
-    if (box.width <= 0 || box.height <= 0) return { ok: false, error: 'element does not have a clickable bounding box', ...metadata }
-    if (!options.force && options.requireEnabled && isDisabled(node)) return { ok: false, error: 'element is not enabled', ...metadata }
-    if (!options.force && options.checkHitTarget) {
-      let hit = hitTargetInfoFor(node)
-      if (hit.error) {
-        // Before declaring obstruction, retry alternate scroll alignments — a
-        // sticky header, footer, or banner may clear the click point at a
-        // different scroll position. Recompute the box on success so the
-        // dispatched point matches the settled geometry.
-        const scrollable = node as HTMLElement
-        for (const block of ['start', 'end', 'center'] as const) {
-          if (typeof scrollable.scrollIntoView === 'function') {
-            scrollable.scrollIntoView({ block, inline: 'center', behavior: 'auto' })
-          }
-          hit = hitTargetInfoFor(node)
-          if (!hit.error) {
-            box = boxFor(node)
-            break
-          }
-        }
-      }
-      if (hit.error) {
-        return {
-          ok: false,
-          error: hit.error,
-          hitTarget: hit.target ? describeHitTarget(hit.target) : null,
-          ...metadata,
-        }
-      }
-    }
-    const focusable = node as Element & { focus?: () => void }
-    if (options.focus && typeof focusable.focus === 'function') focusable.focus()
-    return {
-      ok: true,
+    const describeNode = () => ({
       nodeId: nodeIdFor(node),
       role: roleFor(node),
       name: accessibleNameFor(node).slice(0, 200),
       elementHtml: elementStartTagFor(node),
       matchCount: target.matchCount,
       visibleMatchCount: target.visibleMatchCount,
-      box,
-      point: pointForBox(box),
+    })
+    // Pointer surfaces: the element, then its labels for native check controls.
+    const candidates = pointerCandidatesFor(node)
+    const visibleSurfaces = candidates.filter((candidate) => isVisible(candidate))
+    if (!options.force && visibleSurfaces.length === 0) {
+      const hiddenTarget = describeHiddenTarget(node)
+      return { ok: false, error: 'element is not visible', ...(hiddenTarget ? { hiddenTarget } : {}), ...metadata }
+    }
+    const surface = visibleSurfaces[0] ?? node
+    if (surface !== node) box = options.waitForStable ? await waitForStableBox(surface) : boxFor(surface)
+    if (!options.force && (box.width <= 0 || box.height <= 0)) {
+      return { ok: false, error: 'element does not have a clickable bounding box', ...metadata, box }
+    }
+    if (!options.force && options.requireEnabled && isDisabled(node)) return { ok: false, error: 'element is not enabled', ...metadata }
+    const surfaces = visibleSurfaces.length ? visibleSurfaces : [node]
+    // The hit test runs even under force: a forced click on a reachable target
+    // is a normal pointer click, and only a blocked one falls back to the
+    // in-page dispatch below.
+    const resolved = resolvePointerPoint(node, surfaces, options.checkHitTarget === true)
+    if (resolved.ok !== true) {
+      if (!options.force) {
+        return { ok: false, error: resolved.error, ...(resolved.hitTarget ? { hitTarget: resolved.hitTarget } : {}), ...metadata }
+      }
+      // Forced and the pointer path is blocked: act on the element itself. A
+      // real click at the point would land on the cover, never on the target.
+      const owner = closestHitOwner(node) ?? node
+      if (options.forceDispatch === 'click') {
+        const clickable = owner as HTMLElement
+        if (typeof clickable.focus === 'function') clickable.focus()
+        if (typeof clickable.click === 'function') clickable.click()
+        return { ok: true, dispatched: true, ...describeNode(), box, point: pointForBox(box) }
+      }
+      if (options.forceDispatch === 'focus') {
+        const focusable = node as HTMLElement
+        if (typeof focusable.focus === 'function') focusable.focus()
+        return { ok: true, dispatched: true, ...describeNode(), box, point: pointForBox(box) }
+      }
+    }
+    const point = resolved.ok === true ? resolved.point : pointForBox(box)
+    const surfaceBox = resolved.ok === true ? resolved.box : box
+    const focusable = node as Element & { focus?: () => void }
+    if (options.focus && typeof focusable.focus === 'function') focusable.focus()
+    return {
+      ok: true,
+      ...describeNode(),
+      box: surfaceBox,
+      point,
     }
   }
   // Inlined, byte-equivalent copy of page-session/settle-loop.ts. This factory
@@ -1339,26 +1591,39 @@ const browserPageHelperFactory = () => {
     pollMs: number
     now: () => number
     wait: (ms: number) => Promise<void>
+    hiddenGraceMs?: number
   }): Promise<Record<string, unknown>> => {
     const { probe, timeoutMs, pollMs, now, wait } = options
+    const hiddenGraceMs = typeof options.hiddenGraceMs === 'number' && options.hiddenGraceMs > 0 ? options.hiddenGraceMs : 0
+    const startedAt = now()
     let last = await probe()
     if (last && last.ok === true) return last
     if (isFatalPrepError(last)) return last
     const budget = timeoutMs > 0 ? timeoutMs : 0
     if (budget <= 0) return last
-    const deadline = now() + budget
+    const deadline = startedAt + budget
     while (now() < deadline) {
       await wait(pollMs > 0 ? pollMs : 0)
       last = await probe()
       if (last && last.ok === true) return last
       if (isFatalPrepError(last)) return last
+      // A target still hidden after the grace almost never appears by waiting
+      // longer (eval data Sep 26–29 2026: no successful action waited between
+      // 2.5 s and 5 s for visibility): give up with the reveal hint instead of
+      // burning the rest of the budget.
+      if (hiddenGraceMs > 0 && typeof last.error === 'string' && last.error.indexOf('element is not visible') === 0 && now() - startedAt >= hiddenGraceMs) {
+        return { ...last, ok: false, error: `Timed out after ${now() - startedAt}ms waiting for element to be actionable: ${last.error}` }
+      }
     }
     const cause = last && typeof last.error === 'string' ? last.error : 'element not actionable'
     return { ...last, ok: false, error: `Timed out after ${budget}ms waiting for element to be actionable: ${cause}` }
   }
+  // 2.5 s: above every visibility wait a successful action took in the full-budget
+  // eval runs (max 2.4 s, 15 of 3,248 actions >1.5 s), well below the 5 s default.
+  const HIDDEN_TARGET_GRACE_MS = 2_500
   const performLocatorActionable = (
     descriptor: LocatorDescriptor,
-    options: { focus?: boolean; force?: boolean; requireEnabled?: boolean; checkHitTarget?: boolean; waitForStable?: boolean },
+    options: PrepOptions,
     settle: { timeoutMs: number; pollMs: number },
   ) => runSettleLoop({
     probe: () => performLocatorPrep(descriptor, options) as Promise<Record<string, unknown>>,
@@ -1366,6 +1631,7 @@ const browserPageHelperFactory = () => {
     pollMs: settle.pollMs,
     now: () => Date.now(),
     wait: sleepInPage,
+    hiddenGraceMs: HIDDEN_TARGET_GRACE_MS,
   })
   const selectModernControlOption = (controlMatcher: TextMatcher, optionMatcher: TextMatcher) => {
     const clickNode = (node: Element) => {
@@ -1591,6 +1857,7 @@ const browserPageHelperFactory = () => {
           force: payload.force === true,
           requireEnabled: true,
           waitForStable: true,
+          forceDispatch: 'click',
         }, {
           timeoutMs: Number(payload.settleTimeoutMs) || 0,
           pollMs: 100,
@@ -1602,10 +1869,75 @@ const browserPageHelperFactory = () => {
           force: payload.force === true,
           requireEnabled: false,
           waitForStable: true,
+          forceDispatch: 'none',
         }, {
           timeoutMs: Number(payload.settleTimeoutMs) || 0,
           pollMs: 100,
         })
+      case 'checkedStateInfo': {
+        if (!first) return { ok: false, error: 'element not found', matchCount: 0 }
+        const control = retargetForState(first, true)
+        const state = checkedState(control)
+        const isRadio = (tagNameOf(control) === 'INPUT' && (control as HTMLInputElement).type === 'radio') || roleFor(control) === 'radio'
+        return {
+          ok: true,
+          state: state === true ? 'checked' : state === false ? 'unchecked' : state === 'mixed' ? 'mixed' : 'error',
+          isRadio,
+          matchCount: nodes.length,
+        }
+      }
+      // Why a frame-scoped locator matched nothing: frames whose document is
+      // still the initial about:blank / loading (`pending`) or already lives in
+      // another process (`opaque`) will resolve later, so the caller retries
+      // instead of treating the miss as final.
+      case 'frameScopeState': {
+        const frameSelectors = Array.isArray(payload.frameSelectors) ? payload.frameSelectors.map(String) : []
+        let scopes: ParentNode[] = [document]
+        let frames = 0
+        let pending = 0
+        let opaque = 0
+        for (const frameSelector of frameSelectors) {
+          const nextScopes: ParentNode[] = []
+          for (const frameScope of scopes) {
+            for (const frame of queryAllDeep(frameScope, frameSelector)) {
+              if (tagNameOf(frame) !== 'IFRAME' && tagNameOf(frame) !== 'FRAME') continue
+              frames += 1
+              let frameDocument: Document | null = null
+              try {
+                frameDocument = (frame as HTMLIFrameElement).contentDocument
+              } catch {
+                frameDocument = null
+              }
+              if (!frameDocument) {
+                opaque += 1
+                continue
+              }
+              const src = frame.getAttribute('src') || ''
+              const placeholder = frameDocument.URL === 'about:blank' && src !== '' && !/^about:blank/.test(src)
+              if (frameDocument.readyState === 'loading' || placeholder) pending += 1
+              else nextScopes.push(frameDocument)
+            }
+          }
+          scopes = nextScopes
+          if (scopes.length === 0) break
+        }
+        return { frames, pending, opaque }
+      }
+      case 'describeTarget': {
+        if (!first) return { ok: false, error: 'element not found', matchCount: 0 }
+        const box = boxFor(first)
+        return {
+          ok: true,
+          nodeId: nodeIdFor(first),
+          role: roleFor(first),
+          name: accessibleNameFor(first).slice(0, 200),
+          elementHtml: elementStartTagFor(first),
+          matchCount: nodes.length,
+          visibleMatchCount: isVisible(first) ? 1 : 0,
+          box,
+          point: pointForBox(box),
+        }
+      }
       case 'fillPrep': {
         const prepared = await performLocatorActionable(descriptor, {
           checkHitTarget: true,
@@ -1613,6 +1945,7 @@ const browserPageHelperFactory = () => {
           force: payload.force === true,
           requireEnabled: true,
           waitForStable: true,
+          forceDispatch: 'focus',
         }, {
           timeoutMs: Number(payload.settleTimeoutMs) || 0,
           pollMs: 100,
@@ -1742,21 +2075,6 @@ const browserPageHelperFactory = () => {
         const ariaChecked = first.getAttribute('aria-checked')
         if (ariaChecked !== null) return ariaChecked === 'true'
         return Boolean((first as HTMLInputElement).checked)
-      }
-      case 'check':
-      case 'uncheck': {
-        if (!first) return { ok: false, error: 'element not found', matchCount: 0 }
-        const want = action === 'check'
-        const before = checkedState(first)
-        if (before !== 'error' && (before === true) === want) return performLocatorPrep(descriptor)
-        scrollNodeIntoViewIfNeeded(first)
-        if (typeof first.focus === 'function') first.focus()
-        first.click()
-        const after = checkedState(first)
-        if (after !== 'error' && (after === true) !== want) {
-          return { ok: false, error: want ? 'element is not checked' : 'element is still checked' }
-        }
-        return performLocatorPrep(descriptor)
       }
       default:
         throw new Error(`Unsupported locator action: ${action}`)
@@ -2061,7 +2379,10 @@ const browserPageHelperFactory = () => {
     for (const i of addedIdx) pushWithContext(current, i, '+')
     return { text: out.join('\n'), added: addedIdx.length, removed: removedIdx.length }
   }
-  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' } = {}) => {
+  // `updateBaseline: false` renders the tree without making it the reference
+  // for the next diff: observations taken on behalf of someone other than the
+  // agent (eval evidence captures) must not move the agent's baseline.
+  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; updateBaseline?: boolean } = {}) => {
     const maxChars = Math.max(500, Math.min(Number(options.maxChars) || 16_000, 60_000))
     const mode = options.mode === 'diff' || options.mode === 'auto' ? options.mode : 'full'
     const rootNode = options.root !== undefined && options.root !== null && options.root !== '' ? axNodeForRef(options.root) : null
@@ -2196,7 +2517,7 @@ const browserPageHelperFactory = () => {
     }
     if (start) visit(start, 0)
     const previous = axLastLines.get(diffKey)
-    axLastLines.set(diffKey, lines)
+    if (options.updateBaseline !== false) axLastLines.set(diffKey, lines)
     if (mode !== 'full' && previous) {
       const diff = axDiff(previous, lines)
       if (diff && diff.added === 0 && diff.removed === 0) {
@@ -2240,7 +2561,7 @@ const browserPageHelperFactory = () => {
     }
     return { text, truncated, nodeCount, refCount: refs.size, lineCount: lines.length, maxChars, mode: 'full' as const, changed: null }
   }
-  const observe = (maxTextChars = 4_000, axMaxChars = 16_000) => {
+  const observe = (maxTextChars = 4_000, axMaxChars = 16_000, observeOptions: { preserveAxBaseline?: boolean } = {}) => {
     const textLimit = Math.max(0, Math.min(Number(maxTextChars) || 4_000, 20_000))
     const controls = collectVisible(INTERACTIVE_SELECTOR, 160, controlFromNode)
     const links = controls.filter((control) => control.role === 'link' || control.tag === 'a').slice(0, 80).map((control) => ({
@@ -2323,7 +2644,7 @@ const browserPageHelperFactory = () => {
       title: document.title,
       viewport: viewport(),
       text: clean(document.body?.innerText || '', textLimit),
-      ax: axSnapshot({ maxChars: axMaxChars }),
+      ax: axSnapshot({ maxChars: axMaxChars, updateBaseline: observeOptions && observeOptions.preserveAxBaseline ? false : true }),
       activeElement: active,
       focusedElement: active,
       headings,
@@ -2530,7 +2851,17 @@ const browserPageHelperFactory = () => {
     // Exposed for the obstruction-hint test (see locator-actions.test.ts); the
     // hit-test itself needs a layout engine, but the dismiss-control detection
     // is layout-independent and unit-testable.
-    _obstructionInternals: { describeHitTarget, overlayContainerFor, dismissControlWithin },
+    _obstructionInternals: {
+      describeHitTarget,
+      overlayContainerFor,
+      dismissControlWithin,
+      hitAccepted,
+      deepElementFromPoint,
+      visibleLocalPointFor,
+      describeHiddenTarget,
+      isHiddenForAria,
+      composedContains,
+    },
     // Exposed for the no-match candidate-suggestion test (see locator-actions.test.ts).
     _resolveInternals: { suggestCandidates },
     // Exposed for the accessibility-tree snapshot test (see ax-snapshot.test.ts).

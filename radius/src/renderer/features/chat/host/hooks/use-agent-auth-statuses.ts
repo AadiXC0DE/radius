@@ -7,11 +7,9 @@ import { rendererAgentAuthStatusStore } from '../renderer-agent-auth-status-stor
 /**
  * Subscribe to the host's agent-auth status feed.
  *
- * Owns:
- *   - Initial fetch via `window.browserShell.getAgentAuthStatuses()`.
- *   - Live subscription via `window.browserShell.onAgentAuthChanged(...)`.
- *   - The `onChange` callback (e.g. clear an auth-fallback banner once
- *     `inspector.connected` flips back to `true`).
+ * The renderer-window store owns fetching, the IPC subscription, and catalog /
+ * focus revalidation. This hook owns only its React subscription and onChange
+ * callback (e.g. clearing an auth-fallback banner once connected).
  *
  * The returned `refresh` is stable so callers can pass it as an
  * `onBeforeOpen` handler on provider dropdowns without re-subscribing.

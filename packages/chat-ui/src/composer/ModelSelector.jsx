@@ -3,6 +3,25 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, Check, ChevronDown, ChevronRight, Star, Zap } from 'lucide-react';
 import * as modelPickerResolver from '@inspector/chat-core/model-picker';
+function modelMenuCatalogStillAvailable(snapshot, current) {
+    const containsOptions = (previous, next) => {
+        const byId = new Map(next.map((option) => [option.id, option]));
+        return previous.every((option) => {
+            const latest = byId.get(option.id);
+            return latest && Boolean(latest.hidden) === Boolean(option.hidden)
+                && (latest.available === false) === (option.available === false)
+                && Boolean(latest.disabled) === Boolean(option.disabled)
+                && latest.credentialSource === option.credentialSource
+                && latest.provider === option.provider;
+        });
+    };
+    const groupsById = new Map(current.groups?.map((group) => [group.id, group]));
+    return containsOptions(snapshot.options, current.options) && (snapshot.groups ?? []).every((group) => {
+        const latest = groupsById.get(group.id);
+        return latest && Boolean(latest.disabled) === Boolean(group.disabled)
+            && containsOptions(group.options, latest.options);
+    });
+}
 const MODEL_SELECTOR_DROPDOWN_Z_INDEX = 50;
 const MODEL_SELECTOR_SUBMENU_Z_INDEX = 51;
 const MODEL_SELECTOR_TOOLTIP_Z_INDEX = 52;
@@ -148,10 +167,31 @@ function ModelDefaultStar({ label, isDefault, forceVisible, onClick, }) {
       <Star className={`size-3.5 ${isDefault ? 'fill-current text-neutral-500 dark:text-neutral-400' : ''}`} strokeWidth={1.9}/>
     </button>);
 }
-export function ModelSelector({ value, options, groups, presentationPolicy, defaultModel, disabled, onChange, onDefaultModelChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
+export function ModelSelector({ value, options: latestOptions, groups: latestGroups, presentationPolicy: latestPresentationPolicy, defaultModel, disabled, onChange, onDefaultModelChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
     const [open, setOpen] = React.useState(false);
+    const [menuCatalog, setMenuCatalog] = React.useState(null);
+    const latestCatalog = React.useMemo(() => ({
+        options: latestOptions, groups: latestGroups, presentationPolicy: latestPresentationPolicy,
+    }), [latestOptions, latestGroups, latestPresentationPolicy]);
+    // Catalog discovery continues in the background. Keep additions/reordering
+    // out of the open menu, but apply removals and credential changes immediately.
+    const { options, groups, presentationPolicy } = open && menuCatalog
+        && modelMenuCatalogStillAvailable(menuCatalog, latestCatalog)
+        ? menuCatalog : latestCatalog;
+    const openModelMenu = React.useCallback(() => {
+        if (!open)
+            setMenuCatalog(latestCatalog);
+        setOpen(true);
+    }, [latestCatalog, open]);
     const [searchQuery, setSearchQuery] = React.useState('');
-    const [highlightedIndex, setHighlightedIndex] = React.useState(-1);
+    const [highlight, setHighlight] = React.useState({ index: -1, source: 'pointer' });
+    const highlightedIndex = highlight.index;
+    const setHighlightedIndex = React.useCallback((nextIndex, source = 'pointer') => {
+        setHighlight((previous) => {
+            const index = typeof nextIndex === 'function' ? nextIndex(previous.index) : nextIndex;
+            return previous.index === index && previous.source === source ? previous : { index, source };
+        });
+    }, []);
     const [dropdownPos, setDropdownPos] = React.useState(null);
     const [activeSubmenu, setActiveSubmenu] = React.useState(null);
     const [showOtherModels, setShowOtherModels] = React.useState(false);
@@ -435,10 +475,11 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
         return () => window.clearTimeout(focusTimer);
     }, [open]);
     React.useEffect(() => {
-        if (open && highlightedIndex >= 0 && itemRefs.current[highlightedIndex]) {
-            itemRefs.current[highlightedIndex]?.scrollIntoView({ block: 'nearest' });
+        // Pointer hover may highlight a clipped row without moving it under the cursor.
+        if (open && highlight.source === 'keyboard' && highlight.index >= 0) {
+            itemRefs.current[highlight.index]?.scrollIntoView({ block: 'nearest' });
         }
-    }, [open, highlightedIndex]);
+    }, [open, highlight]);
     React.useEffect(() => {
         if (!open || !showOtherModels)
             return undefined;
@@ -610,7 +651,7 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
             else if (event.key === 'ArrowLeft') {
                 event.preventDefault();
                 event.stopPropagation();
-                setHighlightedIndex(activeGroupedMoreRow.index);
+                setHighlightedIndex(activeGroupedMoreRow.index, 'keyboard');
                 closeGroupedMoreRow();
                 return true;
             }
@@ -633,7 +674,7 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
                 if (previousIndex < 0)
                     return 0;
                 return (previousIndex + 1) % totalItems;
-            });
+            }, 'keyboard');
             return true;
         }
         else if (event.key === 'ArrowUp') {
@@ -643,7 +684,7 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
                 if (previousIndex < 0)
                     return totalItems - 1;
                 return (previousIndex - 1 + totalItems) % totalItems;
-            });
+            }, 'keyboard');
             return true;
         }
         else if (event.key === 'ArrowRight') {
@@ -700,14 +741,14 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
                 onActivate?.();
                 setActiveGroupedMoreMenu(null);
                 focusWithoutScrolling(buttonRef.current);
-                setOpen(true);
+                openModelMenu();
             }
         };
         document.addEventListener('keydown', handleKeyDown, true);
         return () => {
             document.removeEventListener('keydown', handleKeyDown, true);
         };
-    }, [enableShortcut, disabled, onActivate]);
+    }, [enableShortcut, disabled, onActivate, openModelMenu]);
     React.useEffect(() => {
         if (!open)
             return;
@@ -758,7 +799,10 @@ export function ModelSelector({ value, options, groups, presentationPolicy, defa
             onActivate?.();
             closeGroupedMoreRow();
             focusWithoutScrolling(buttonRef.current);
-            setOpen((previous) => !previous);
+            if (open)
+                setOpen(false);
+            else
+                openModelMenu();
         }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${open
             ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
             : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" aria-describedby={tooltipId} aria-keyshortcuts={MODEL_SELECTOR_SHORTCUT_ARIA}>

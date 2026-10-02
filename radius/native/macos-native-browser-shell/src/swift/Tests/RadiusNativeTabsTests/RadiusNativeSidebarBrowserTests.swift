@@ -366,7 +366,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
       XCTAssertEqual(footer.frame, before)
       XCTAssertEqual(controller.state.tabs.count, 2, "View dispatch does not invent a tab")
       let downloads = try XCTUnwrap(descendants(canvas).first { $0 is RadiusNativeDownloadsControlView })
-      XCTAssertEqual(downloads.frame.minX, 46, "Downloads occupies the freed left-hand slot")
+      XCTAssertEqual(downloads.frame.minX, 4, "Downloads occupies the left-hand slot after removal of the profile icon")
       XCTAssertTrue(descendants(canvas).contains { $0.accessibilityIdentifier() == "radius.native-shell.new-tab" },
         "Keep the New Tab action in the tab list")
       try image(canvas, name: "footer-search-right")

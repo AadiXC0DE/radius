@@ -1690,6 +1690,7 @@ export class TabWorkspaceModel {
     groupId: string
     name: string
     operationId: string
+    project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>
     tabMetadata: readonly { tabId: number; metadata: unknown }[]
   }): Promise<WorkspaceGroupRenameOutcome | null> {
     if (!this.native) return null
@@ -1706,7 +1707,13 @@ export class TabWorkspaceModel {
     )
     if (!nativeGroupExists) return null
 
-    const renamedGroups = renameTabGroupModel(this.pending.groups, input.groupId, name)
+    const renamedProjection = (groups: readonly TabGroup[]) =>
+      renameTabGroupModel(groups, input.groupId, name).map((group) =>
+        group.id === input.groupId && input.project
+          ? { ...group, ...input.project,
+              savedGroupId: group.projectId === input.project.projectId ? group.savedGroupId : undefined }
+          : group)
+    const renamedGroups = renamedProjection(this.pending.groups)
     const renamedGroup = renamedGroups.find((candidate) => candidate.id === input.groupId) ?? null
     if (!renamedGroup) return null
     const liveTabIds = new Set(commitBase.ids)
@@ -1736,7 +1743,7 @@ export class TabWorkspaceModel {
       return null
     }
 
-    const latestRenamedGroups = renameTabGroupModel(this.pending.groups, input.groupId, name)
+    const latestRenamedGroups = renamedProjection(this.pending.groups)
     const nextGroups = projectGroupsFromCommittedSnapshot(
       nativeResult.snapshot,
       latestRenamedGroups,

@@ -28,7 +28,8 @@ export interface ChatTurnViewportProjection {
 
 // Version 2 could erase structural strings when its content budget ran out.
 // Rebuild those disposable projections from the original event journal.
-export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 3
+// Version 4 also retains structured async questions and their resolution.
+export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 8
 
 export function parseChatTurnViewportProjection(value: string): ChatTurnViewportProjection | null {
   try {

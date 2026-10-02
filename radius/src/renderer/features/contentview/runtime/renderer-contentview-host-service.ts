@@ -24,6 +24,26 @@ interface RendererContentViewHostRecord {
   mountGeneration: number
   onBindError?: (error: unknown) => void
   owner: object
+  resizeObserver?: { disconnect: () => void }
+}
+
+interface RendererContentViewPaneEvents {
+  observe: (element: ContentViewElement, listener: () => void) => { disconnect: () => void }
+  notify: (event: { webContentsId: number; width: number; height: number }) => void
+}
+
+function browserPaneEvents(): RendererContentViewPaneEvents | undefined {
+  if (typeof window === 'undefined' || typeof ResizeObserver === 'undefined') return undefined
+  const api = window.browserShell?.browserHarnessPane
+  if (!api) return undefined
+  return {
+    observe: (element, listener) => {
+      const observer = new ResizeObserver(listener)
+      observer.observe(element)
+      return observer
+    },
+    notify: (event) => api.notifyResized(event),
+  }
 }
 
 interface RendererContentViewHostRequest {
@@ -73,6 +93,8 @@ function boundWebContentsId(element: ContentViewElement): number | null {
 export class RendererContentViewHostService {
   private readonly hosts = new Map<string, RendererContentViewHostRecord>()
 
+  constructor(private readonly paneEvents = browserPaneEvents()) {}
+
   mount(
     hostId: string,
     owner: object,
@@ -90,15 +112,27 @@ export class RendererContentViewHostService {
       current.onBindError = options.onBindError
       mountGeneration = ++current.mountGeneration
     } else {
-      this.hosts.set(hostId, {
+      const host: RendererContentViewHostRecord = {
         binding: null,
         element,
         generation: 0,
         mountGeneration: 1,
         onBindError: options.onBindError,
         owner,
-      })
+      }
+      this.hosts.set(hostId, host)
       mountGeneration = 1
+      host.resizeObserver = this.paneEvents?.observe(element, () => {
+        const request = host.binding
+        if (!request || !this.isCurrent(hostId, host, request)) return
+        if (boundWebContentsId(element) !== request.identity.webContentsId) return
+        const rect = element.getBoundingClientRect()
+        this.paneEvents?.notify({
+          webContentsId: request.identity.webContentsId,
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        })
+      })
     }
 
     try {
@@ -411,6 +445,7 @@ export class RendererContentViewHostService {
     if (this.hosts.get(hostId) !== host) return false
     const debug = host.binding?.binding.debug
     this.cancelBinding(hostId, host, host.binding)
+    host.resizeObserver?.disconnect()
     this.hosts.delete(hostId)
     this.unbindElement(hostId, host.element, host.onBindError, debug, reason)
     return true

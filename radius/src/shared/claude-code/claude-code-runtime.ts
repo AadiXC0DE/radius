@@ -9,7 +9,7 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CLAUDE_CODE_PROVIDER_ID = 'claude-code' as const
-export const CLAUDE_CODE_DEFAULT_MODEL_ID = 'opus-5' as const
+export const CLAUDE_CODE_DEFAULT_MODEL_ID = 'opus-5-5' as const
 export const CLAUDE_CODE_RUNTIME_MODEL_PREFIX = `${CLAUDE_CODE_PROVIDER_ID}/`
 export const CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID =
   `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}${CLAUDE_CODE_DEFAULT_MODEL_ID}` as const
@@ -58,13 +58,23 @@ export interface ClaudeCodeModelDefinition {
 
 export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
   {
+    modelId: 'opus-5-5',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-5-5`,
+    sdkModel: 'claude-opus-5-5',
+    canonicalModelId: 'claude-opus-5-5',
+    label: 'Opus 5.5',
+    description: 'For complex work and everyday tasks through the Claude Code harness.',
+    rank: 'Default',
+    supportsPrioritySpeed: true,
+    supportedIntelligenceLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
     modelId: 'opus-5',
     runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-5`,
     sdkModel: 'claude-opus-5',
     canonicalModelId: 'claude-opus-5',
     label: 'Opus 5',
     description: 'Use Claude Opus 5 for complex agentic coding and long-horizon work through the Claude Code harness.',
-    rank: 'Default',
     supportsPrioritySpeed: true,
     supportedIntelligenceLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
   },
@@ -99,6 +109,16 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     rank: 'Featured',
     supportsThinkingOff: false,
     fallbackSdkModel: 'claude-opus-5',
+  },
+  {
+    modelId: 'sonnet-5-5',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}sonnet-5-5`,
+    sdkModel: 'claude-sonnet-5-5',
+    canonicalModelId: 'claude-sonnet-5-5',
+    label: 'Sonnet 5.5',
+    description: 'Efficient for simpler tasks through the Claude Code harness.',
+    rank: 'Featured',
+    supportedIntelligenceLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   {
     modelId: 'sonnet-5',
@@ -158,8 +178,8 @@ function normalizedClaudeCodeModelIdentity(value?: string | null): string | unde
 
 /**
  * Resolve Radius's stable model ids and Claude's lane-specific aliases to the
- * same canonical model family. For example, `opus-5`, `opus`, and `opus[1m]`
- * all identify Claude Opus 5 even when the active auth lane exposes a
+ * same canonical model family. For example, `opus-5-5`, `opus`, and `opus[1m]`
+ * all identify Claude Opus 5.5 even when the active auth lane exposes a
  * different provider-native alias.
  */
 export function claudeCodeCanonicalModelIdFromRuntimeModel(

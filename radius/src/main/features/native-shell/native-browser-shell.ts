@@ -8,6 +8,11 @@ import {
 import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
 import { NativeShellReadiness } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
+import { NativeBrowserShellPaneResizeController } from './native-browser-shell-pane-resize'
+import {
+  emitBrowserHarnessPaneResized,
+  hasBrowserHarnessPaneResizeListeners,
+} from '../browser-harness/session/pane-resize-events'
 import {
   NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
   NATIVE_BROWSER_SHELL_HIDE_CHANNEL,
@@ -70,6 +75,23 @@ type NativeBrowserShellOwner = {
 }
 
 const owners = new Map<string, NativeBrowserShellOwner>()
+const presentationListeners = new Map<number, Set<() => void>>()
+
+export function subscribeNativeBrowserShellPresentation(sender: WebContents, listener: () => void): () => void {
+  const listeners = presentationListeners.get(sender.id) ?? new Set<() => void>()
+  presentationListeners.set(sender.id, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) presentationListeners.delete(sender.id)
+  }
+}
+
+function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  for (const listener of presentationListeners.get(owner.sender.id) ?? []) {
+    try { listener() } catch (error) { console.warn('[native-shell] presentation listener failed', error) }
+  }
+}
 const shellReadiness = new NativeShellReadiness()
 const GEOMETRY_RETRY_DELAY_MILLISECONDS = 25
 const GEOMETRY_RETRY_LIMIT = 80
@@ -109,6 +131,17 @@ export function getNativeBrowserShellViewportRect(
     owner.latestGeometry,
     targetWebContentsId,
   )
+}
+
+/** Page dialogs remain visible in unfocused split panes, but must not take keyboard focus. */
+export function getNativeBrowserShellDialogPresentation(sender: WebContents, targetWebContentsId: number) {
+  const owner = ownerForSender(sender)
+  if (!owner) return undefined
+  const pageViewportBounds = resolveNativeBrowserShellViewportRect(
+    owner.state, owner.latestGeometry, targetWebContentsId, { includeUnfocused: true },
+  ) ?? undefined
+  return { pageViewportBounds, visible: Boolean(pageViewportBounds),
+    keyboardActive: Boolean(pageViewportBounds) && owner.state.activeTabId === targetWebContentsId }
 }
 
 function screenRect(
@@ -200,10 +233,18 @@ function createViewportGeometryController(
   onViewportsReady: (receipt: NativeBrowserShellViewportsReady) => void,
 ): NativeBrowserShellViewportGeometryController | null {
   if (typeof window.setBrowserTabViewports !== 'function') return null
+  const paneResize = new NativeBrowserShellPaneResizeController({
+    getBrowserTabs: () => window.getBrowserTabs?.() ?? [],
+  }, {
+    hasListeners: hasBrowserHarnessPaneResizeListeners,
+    emit: emitBrowserHarnessPaneResized,
+  })
   return new NativeBrowserShellViewportGeometryController({
-    setBrowserTabViewports: (viewports) => (
-      viewportFocus.setViewports(viewports)
-    ),
+    setBrowserTabViewports: (viewports) => {
+      const applied = viewportFocus.setViewports(viewports)
+      if (applied) paneResize.publish(viewports)
+      return applied
+    },
     focusBrowserTabViewport: (webContentsId) => (
       window.focusBrowserTabViewport?.(webContentsId) === true
     ),
@@ -284,6 +325,7 @@ function scheduleGeometryRetry(owner: NativeBrowserShellOwner): void {
     if (owners.get(owner.state.shellId) !== owner) return
     const mainRendererResult = applyMainRendererGeometry(owner)
     const viewportResult = owner.viewportGeometry.reconcile(owner.state)
+    notifyPresentation(owner)
     if (mainRendererResult === 'pending' || viewportResult === 'pending') {
       scheduleGeometryRetry(owner)
     } else owner.geometryRetryAttempts = 0
@@ -300,6 +342,7 @@ function applyMainRendererGeometry(
 function reconcileGeometry(owner: NativeBrowserShellOwner): void {
   const mainRendererResult = applyMainRendererGeometry(owner)
   const viewportResult = owner.viewportGeometry.reconcile(owner.state)
+  notifyPresentation(owner)
   if (mainRendererResult === 'pending' || viewportResult === 'pending') {
     scheduleGeometryRetry(owner)
   } else {
@@ -371,6 +414,7 @@ export function registerNativeBrowserShellHandlers(options: {
       owner.viewportGeometry.release()
       owner.sender.removeListener('destroyed', owner.onDestroyed)
       owners.delete(shellId)
+      notifyPresentation(owner)
     }
     return hide ? bridge.hide(shellId) : owner !== undefined
   }
@@ -457,6 +501,7 @@ export function registerNativeBrowserShellHandlers(options: {
             clearGeometryRetry(owner)
             owner.geometryRetryAttempts = 0
             const viewportResult = owner.viewportGeometry.receive(geometry, owner.state)
+            notifyPresentation(owner)
             if (mainRendererResult === 'pending' || viewportResult === 'pending') {
               scheduleGeometryRetry(owner)
             }

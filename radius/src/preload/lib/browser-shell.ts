@@ -391,6 +391,7 @@ import {
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
   CHAT_PLAN_REPLY_CHANNEL,
+  CHAT_QUESTION_RESOLVE_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
@@ -423,6 +424,7 @@ import {
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
   type BrowserShellPlanReplyPayload,
+  type BrowserShellQuestionResolvePayload,
   type BrowserShellPlanReplyResponse,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -867,6 +869,7 @@ import {
 import {
   agentHarnessApi,
   browserHarnessCursorApi,
+  browserHarnessPaneApi,
   browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
@@ -2903,6 +2906,8 @@ export const browserShell = {
 
   browserHarnessCursor: browserHarnessCursorApi,
 
+  browserHarnessPane: browserHarnessPaneApi,
+
   browserHarnessSyntheticInput: browserHarnessSyntheticInputApi,
 
   tabIdentity: {
@@ -3380,6 +3385,9 @@ export const browserShell = {
       CHAT_PERMISSION_REPLY_CHANNEL,
       payload,
     ) as Promise<BrowserShellPermissionReplyResponse>
+  },
+  chatQuestionResolve: (payload: BrowserShellQuestionResolvePayload) => {
+    return ipcRenderer.invoke(CHAT_QUESTION_RESOLVE_CHANNEL, payload) as Promise<BrowserShellPermissionReplyResponse>
   },
   chatPlanReply: (payload: BrowserShellPlanReplyPayload) => {
     return ipcRenderer.invoke(CHAT_PLAN_REPLY_CHANNEL, payload) as Promise<BrowserShellPlanReplyResponse>

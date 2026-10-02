@@ -497,6 +497,7 @@ test('commitGroupRename writes group and tab metadata in one revision-fenced asy
     groupId: 'group-a',
     name: ' New ',
     operationId: 'rename-op-1',
+    project: { projectId: 'project:new-root', workspaceKind: 'worktree' },
     tabMetadata: [
       { tabId: 1, metadata: { label: 'New' } },
       { tabId: 2, metadata: { label: 'New' } },
@@ -513,6 +514,8 @@ test('commitGroupRename writes group and tab metadata in one revision-fenced asy
   )
   assert.equal(result.nativeResult.acceptedRevision, 9)
   assert.equal(result.snapshot.groups[0]?.name, 'New')
+  assert.equal(result.snapshot.groups[0]?.projectId, 'project:new-root')
+  assert.equal(result.snapshot.groups[0]?.workspaceKind, 'worktree')
 })
 
 test('commitGroupRename leaves workspace state untouched when Electron rejects it', async () => {

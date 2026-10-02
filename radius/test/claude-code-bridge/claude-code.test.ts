@@ -98,10 +98,10 @@ test('runtime model maps to native SDK model id', () => {
   assert.equal(claudeCodeUsesNativeConfigurationDefaults(CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID), true)
   assert.equal(claudeCodeSdkModelFromRuntimeModel('claude-code/bedrock-custom-model'), 'bedrock-custom-model')
   // Default follows Claude Code's current Opus model.
-  assert.equal(claudeCodeSdkModelFromRuntimeModel(null), 'claude-opus-5')
+  assert.equal(claudeCodeSdkModelFromRuntimeModel(null), 'claude-opus-5-5')
 })
 
-test('fast mode is offered for Opus 5 and Opus 4.8 only and speed clamps elsewhere', () => {
+test('fast mode is offered for supported Opus models and speed clamps elsewhere', () => {
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/opus-5', 'fast'), 'fast')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/opus-4-8', 'fast'), 'fast')
   assert.equal(clampClaudeCodeSpeedForRuntimeModel('claude-code/fable-5-1', 'fast'), 'standard')
@@ -314,10 +314,12 @@ test('model catalog exposes concrete fallback models for the CLI lane', () => {
   assert.ok(catalog.models.every((model) => model.credentialSource === CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE))
   assert.equal(catalog.defaultModel, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(catalog.models.map((model) => model.label), [
+    'Opus 5.5',
     'Opus 5',
     'Opus 4.8',
     'Fable 5.1',
     'Fable 5',
+    'Sonnet 5.5',
     'Sonnet 5',
     'Haiku 4.5',
   ])
@@ -334,10 +336,10 @@ test('API-key fallback catalog retains runtime metadata without claiming provide
   assert.equal(catalog.defaultModel, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
   assert.equal(catalog.models.every((model) => model.available === false), true)
   const labels = catalog.models.map((model) => model.label)
-  assert.deepEqual(labels, ['Opus 5', 'Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
+  assert.deepEqual(labels, ['Opus 5.5', 'Opus 5', 'Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5.5', 'Sonnet 5', 'Haiku 4.5'])
   assert.equal(catalog.models.every((model) => model.thinking === true), true)
   const byLabel = new Map(catalog.models.map((model) => [model.label, model]))
-  assert.equal(byLabel.get('Opus 5')?.rank, 'Default')
+  assert.equal(byLabel.get('Opus 5.5')?.rank, 'Default')
   assert.equal(byLabel.get('Opus 5')?.supportsPrioritySpeed, true)
   assert.deepEqual(byLabel.get('Opus 5')?.supportedThinkingLevels, ['off', 'low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(byLabel.get('Opus 4.8')?.rank, undefined)
@@ -360,11 +362,11 @@ test('Claude model identity stays stable across CLI and API-key aliases', () => 
   )
   assert.equal(
     claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/opus'),
-    'claude-opus-5',
+    'claude-opus-5-5',
   )
   assert.equal(
     claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/opus[1m]'),
-    'claude-opus-5',
+    'claude-opus-5-5',
   )
   assert.equal(
     claudeCodeCanonicalModelIdFromRuntimeModel('claude-code/claude-haiku-4-5-20251001'),
@@ -384,7 +386,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
       CLAUDE_CODE_USE_BEDROCK: '1',
       AWS_PROFILE: 'native-profile',
     },
-    ensureExecutable: async () => '/tmp/pinned-claude-2.1.257',
+    ensureExecutable: async () => '/tmp/pinned-claude-2.1.286',
     createClient: (options) => {
       clientEnv = options.env
       clientExecutablePath = options.executablePath
@@ -458,7 +460,7 @@ test('live Claude model discovery uses the active CLI configuration and concrete
   assert.equal(clientEnv?.CLAUDE_CONFIG_DIR, '/tmp/native-claude-home')
   assert.equal(clientEnv?.CLAUDE_CODE_USE_BEDROCK, '1')
   assert.equal(clientEnv?.AWS_PROFILE, 'native-profile')
-  assert.equal(clientExecutablePath, '/tmp/pinned-claude-2.1.257')
+  assert.equal(clientExecutablePath, '/tmp/pinned-claude-2.1.286')
   assert.equal(catalog.credentialSource, CLAUDE_CODE_NATIVE_CONFIG_CREDENTIAL_SOURCE)
   assert.equal(catalog.schemaVersion, 3)
   assert.match(catalog.cacheFingerprint ?? '', /^[a-f0-9]{24}$/)

@@ -293,7 +293,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, activityContent, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, activityContent, questionContent, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -812,7 +812,7 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
         : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
     const hasInputOverlayContent = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
-    const hasAboveComposerContent = Boolean(activityContent || hasInputOverlayContent);
+    const hasAboveComposerContent = Boolean(activityContent || questionContent || hasInputOverlayContent);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
@@ -843,6 +843,7 @@ export function ChatInput({ value, onChange, activityContent, placeholder = 'Pla
             {activityContent ? (<div data-chat-composer-activity="">
                 {activityContent}
               </div>) : null}
+            {questionContent ? <div data-chat-composer-questions="" className="px-2">{questionContent}</div> : null}
             {hasInputOverlayContent ? (<div className="px-2">
                 <div className="flex flex-col">
                   {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}

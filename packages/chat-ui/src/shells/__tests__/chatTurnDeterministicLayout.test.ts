@@ -250,6 +250,10 @@ describe('deterministic chat turn layout', () => {
       measurer: deterministicMeasurer,
       fontFamily: 'Test Sans',
     })
+    const withoutSteering = buildChatTurnLayoutPlan([{ ...baseRun, items: baseRun.items.slice(0, 1) }], 260, {
+      measurer: deterministicMeasurer, fontFamily: 'Test Sans',
+    })
+    expect(collapsed.height).toBe(withoutSteering.height)
     expect(failed.height).toBeGreaterThan(collapsed.height)
     expect(collapsed.blocks[0]?.workBodyHeight).toBeGreaterThan(0)
   })

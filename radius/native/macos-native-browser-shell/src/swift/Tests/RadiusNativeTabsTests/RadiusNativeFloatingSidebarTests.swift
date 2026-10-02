@@ -280,7 +280,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           })
           XCTAssertTrue(backdrop.frame.contains(footer.convert(footer.bounds, to: canvas)))
           let sidebar = try XCTUnwrap(footer.superview)
-          let scroll = try XCTUnwrap(sidebar.subviews.first { $0 is NSScrollView })
+          let scroll = try XCTUnwrap(descendants(sidebar).first { ($0 as? NSScrollView)?.documentView?.accessibilityLabel() == "Open tabs" })
           assertFooterLayout(try footerViews(in: sidebar), scroll: scroll, sidebar: sidebar, tolerance: 0.001)
           XCTAssertTrue(controller.hideCollapsedSidebarOverlay())
           XCTAssertTrue(controller.debugSidebarCollapsed)
@@ -389,7 +389,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         $0.accessibilityIdentifier() == "radius.native-shell.sidebar"
       })
       let footer = try footerViews(in: sidebar)
-      let scroll = try XCTUnwrap(sidebar.subviews.first { $0 is NSScrollView })
+      let scroll = try XCTUnwrap(descendants(sidebar).first { ($0 as? NSScrollView)?.documentView?.accessibilityLabel() == "Open tabs" })
       let initialFrame = sidebar.frame
       let scrollTop = scroll.frame.minY
       let frames = footer.map(\.frame)
@@ -493,7 +493,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
       } as? NSButton)
       let footer = try footerViews(in: sidebar)
-      let scroll = try XCTUnwrap(sidebar.subviews.first { $0 is NSScrollView })
+      let scroll = try XCTUnwrap(descendants(sidebar).first { ($0 as? NSScrollView)?.documentView?.accessibilityLabel() == "Open tabs" })
       let footerX = footer.map(\.frame.minX)
       let scrollWidth = scroll.frame.width
       controller.debugSetReducedMotion(false)

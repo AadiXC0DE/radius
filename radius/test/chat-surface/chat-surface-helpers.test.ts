@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import { serializeAsyncQuestionReplies, asyncQuestionItemId } from '../../src/shared/chat/async-question-replies.ts'
 import type { ChatMessage } from '@inspector/contracts'
-import type { AgentRunEntry } from '@inspector/chat-core'
+import type { AgentRunEntry, ToolItem } from '@inspector/chat-core'
 import { CODEX_BRIDGE_PROVIDER_ID } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import { CURSOR_AGENT_PROVIDER_ID } from '../../src/shared/cursor/cursor-agent-runtime.ts'
 
@@ -675,6 +676,23 @@ test('buildPendingPermissionSurface strips resolved synthetic permission lifecyc
   )
 })
 
+test('buildPendingPermissionSurface hoists a question card while preserving its pending activity row', () => {
+  const question: ToolItem = {
+    kind: 'tool', key: 'question', callId: 'question-call', runId: 'run',
+    toolName: 'CodexRequestUserInput', status: 'pending', label: 'Choose a color',
+    permissionRequest: {
+      permissionId: 'question-call', requestId: 'request', provider: 'codex',
+      kind: 'question', summary: 'Choose a color', decisions: [],
+      questions: [{ question: 'Choose a color', header: 'Color', options: [] }],
+    },
+  }
+  const run: AgentRunEntry = { key: 'run', runId: 'run', turnIndex: 0, items: [question] }
+  const surface = buildPendingPermissionSurface([run])
+  assert.equal(surface.pendingPermissionItem, question)
+  assert.deepEqual(surface.transcriptAgentRuns[0].items, [{ ...question, permissionRequest: undefined, label: 'Asking question' }])
+  assert.ok(question.permissionRequest, 'the card retains the original native request')
+})
+
 test('buildPendingPermissionSurface preserves completed question history rows', () => {
   const completedQuestionTool = {
     kind: 'tool',
@@ -973,4 +991,21 @@ test('resolvePendingReplacementIndex keeps the failed-card and idle guards', () 
   )
   assert.equal(resolvePendingReplacementIndex(null), null)
   assert.equal(resolvePendingReplacementIndex(undefined), null)
+})
+
+
+test('structured question answers retain native IDs while display, copy and prompt history use readable text', () => {
+  const replies = [{ questionItemId: asyncQuestionItemId('native-item', 0), question: 'Which format?', answer: '**Markdown**' }]
+  const message: ChatMessage = { id: 'answer', role: 'user', parts: [{ type: 'text', text: serializeAsyncQuestionReplies(replies) }], metadata: { delivery: 'steer', turnId: 'original' } }
+  const records = buildUserMessageEntryRecords([message], [])
+  const entry = records[0].entry
+  assert.deepEqual(entry.questionReplies, replies)
+  assert.equal(entry.text, 'Which format?\n**Markdown**')
+  assert.equal(entry.delivery, 'steer')
+  assert.equal(entry.turnId, 'original')
+  assert.deepEqual(buildChatInputPromptHistoryEntries([entry]), [{ id: 'answer', text: entry.text }])
+  assert.equal(buildUserMessageEntryRecords([message], records)[0].entry, entry)
+  const replacement = { ...message, parts: [{ type: 'text' as const, text: serializeAsyncQuestionReplies([{ ...replies[0], questionItemId: asyncQuestionItemId('other-item', 0) }]) }] }
+  message.parts = replacement.parts
+  assert.notEqual(buildUserMessageEntryRecords([message], records)[0].entry, entry)
 })

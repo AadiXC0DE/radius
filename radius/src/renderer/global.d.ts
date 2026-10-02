@@ -258,6 +258,7 @@ import type {
   BrowserShellPermissionReplyPayload,
   BrowserShellPermissionReplyResponse,
   BrowserShellPlanReplyPayload,
+  BrowserShellQuestionResolvePayload,
   BrowserShellPlanReplyResponse,
   BrowserShellSaveTextFileRequest,
   BrowserShellSaveTextFileResponse,
@@ -570,6 +571,8 @@ declare global {
     readonly VITE_RADIUS_TAB_FLICKER_DEBUG?: string
     readonly VITE_RADIUS_TAB_FLICKER_DEBUG_URL?: string
     readonly VITE_RADIUS_NATIVE_SHELL?: string
+    readonly VITE_RADIUS_VERBOSE_CONTENTVIEW_FOCUS_DEBUG?: string
+    readonly VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW?: string
     readonly VITE_RADIUS_PROJECT_GROUP_ORDER_DEBUG?: string
     readonly VITE_RADIUS_SHORTCUT_DEBUG?: string
     readonly VITE_RADIUS_SHORTCUT_DEBUG_URL?: string
@@ -2631,6 +2634,11 @@ declare global {
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
       }
 
+      /** Shell reports a bound ContentView's on-screen pane size; see pane-contracts. */
+      browserHarnessPane?: {
+        notifyResized: (event: { webContentsId: number; width: number; height: number }) => void
+      }
+
       /** Main announces CDP-injected keyboard input per target WebContents; see synthetic-input-contracts. */
       browserHarnessSyntheticInput?: {
         onEvent: (
@@ -2792,6 +2800,7 @@ declare global {
       chatPermissionReply: (
         payload: BrowserShellPermissionReplyPayload,
       ) => Promise<BrowserShellPermissionReplyResponse>
+      chatQuestionResolve: (payload: BrowserShellQuestionResolvePayload) => Promise<BrowserShellPermissionReplyResponse>
       chatPlanReply: (payload: BrowserShellPlanReplyPayload) => Promise<BrowserShellPlanReplyResponse>
       onChatAuthFallback: (
         callback: (payload: BrowserShellChatAuthFallbackPayload) => void,

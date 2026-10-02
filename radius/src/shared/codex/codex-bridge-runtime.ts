@@ -57,6 +57,7 @@ const CODEX_BRIDGE_REASONING_LEVELS: readonly PiCodexIntelligenceLevel[] = [
   'ultra',
 ]
 const CODEX_BRIDGE_PRIORITY_MODEL_IDS = new Set([
+  'gpt-6-astra',
   'gpt-5.6-sol',
   'gpt-5.6-terra',
   'gpt-5.6-luna',
@@ -192,9 +193,14 @@ export function codexReasoningEffortFromIntelligenceLevel(
 export function supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
   runtimeModelId?: string | null,
 ): readonly PiCodexIntelligenceLevel[] {
-  return isCodexBridgeRuntimeModel(runtimeModelId)
-    ? CODEX_BRIDGE_REASONING_LEVELS
-    : [PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL]
+  if (!isCodexBridgeRuntimeModel(runtimeModelId)) return [PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL]
+  const modelId = codexModelFromRuntimeModel(runtimeModelId)
+  if (modelId === 'gpt-6-astra') return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'off')
+  if (modelId === 'gpt-5.6-sol' || modelId === 'gpt-5.6-terra') return CODEX_BRIDGE_REASONING_LEVELS
+  if (modelId === 'gpt-5.6-luna') return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'ultra')
+  // Live discovery supplies capabilities for other/custom models. The static
+  // fallback must not advertise delegation or max effort for every Codex model.
+  return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'max' && level !== 'ultra')
 }
 
 export function intelligenceOptionsForCodexBridgeRuntimeModel(runtimeModelId?: string | null) {

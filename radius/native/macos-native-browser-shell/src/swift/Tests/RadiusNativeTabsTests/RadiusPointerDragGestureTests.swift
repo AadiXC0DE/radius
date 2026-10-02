@@ -332,7 +332,8 @@ final class RadiusPointerDragGestureTests: XCTestCase {
         windowNumber: window.windowNumber
       ))
 
-    XCTAssertEqual(descendants(of: RadiusNativeTabRowView.self, in: contentView).count, 3)
+    // Two projections, one ghost, and the retained hidden event receiver.
+    XCTAssertEqual(descendants(of: RadiusNativeTabRowView.self, in: contentView).count, 4)
     XCTAssertEqual(source.layer?.opacity, 0)
 
     window.sendEvent(

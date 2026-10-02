@@ -27,6 +27,7 @@ import type {
   BrowserShellWorkspaceRecord,
   BrowserShellWorktreeSetupRequest,
   BrowserShellWorktreeSetupResponse,
+  BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
 import {
   projectCommandErrorMessage,
@@ -75,6 +76,7 @@ export type WorktreeWorkspaceOpenOptions = {
 }
 
 export type CreateWorktreeOptions = {
+  retryWorkspace?: { result: OpenedWorktreeWorkspaceTab; workspace: BrowserShellWorkspaceRecord }
   promptForName?: boolean
   onWorkspaceOpened?: (
     result: OpenedWorktreeWorkspaceTab,
@@ -83,10 +85,14 @@ export type CreateWorktreeOptions = {
 } & WorktreeWorkspaceOpenOptions
 
 export interface RendererProjectWorkspaceContext {
+  onWorktreePreparing?: (result: OpenedWorktreeWorkspaceTab, workspace: BrowserShellWorkspaceRecord | null) => void | Promise<void>
+  onWorktreeCreationFailed?: (result: OpenedWorktreeWorkspaceTab, workspace: BrowserShellWorkspaceRecord, failure: Extract<BrowserShellCreateWorktreeResponse, { success: false }>) => void | Promise<void>
+  onWorktreeReady?: (result: OpenedWorktreeWorkspaceTab, workspace: BrowserShellWorkspaceRecord) => void | Promise<void>
   commitNativeWorktreeRename: (input: {
     groupId: string
     name: string
     operationId: string
+    project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>
     tabMetadata: readonly { tabId: number; metadata: unknown }[]
   }) => Promise<WorkspaceGroupRenameOutcome | null>
   openWorkspaceTab: (
@@ -101,6 +107,7 @@ export interface RendererProjectWorkspaceContext {
 }
 
 export interface RendererProjectWorkspaceHost {
+  onCreationPrepared?: (listener: (payload: BrowserShellWorktreeCreationPreparedPayload) => void) => () => void
   create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
   createWithDialog: (
     request: BrowserShellCreateWorktreeWithDialogRequest,
@@ -119,6 +126,7 @@ export interface RendererProjectWorkspaceSnapshot {
 
 export function createWindowRendererProjectWorkspaceHost(): RendererProjectWorkspaceHost {
   return {
+    onCreationPrepared: (listener) => window.browserShell.worktrees.onCreationPrepared(listener),
     create: (request) => window.browserShell.worktrees.create(request),
     createWithDialog: (request) => window.browserShell.worktrees.createWithDialog(request),
     deleteWithConfirmation: (request) => (
@@ -137,6 +145,8 @@ export function createWindowRendererProjectWorkspaceHost(): RendererProjectWorks
  */
 export class RendererProjectWorkspaceService {
   private pending = false
+  private readonly retryingTabIds = new Set<number>()
+  private readonly creatingRoots = new Map<string, string>()
   private snapshot: RendererProjectWorkspaceSnapshot = {
     creatingWorktreeRootPath: null,
   }
@@ -163,16 +173,47 @@ export class RendererProjectWorkspaceService {
     if (!sourceProjectPath) {
       return { status: 'rejected', message: 'The project path is invalid.' }
     }
-    if (this.pending) {
+    const retryWorkspace = options?.retryWorkspace
+    const promptForName = options?.promptForName !== false
+    if ((promptForName && this.pending) || (retryWorkspace && this.retryingTabIds.has(retryWorkspace.result.tabId))) {
       return { status: 'rejected', message: 'Another worktree operation is already in progress.' }
     }
-    this.pending = true
+    if (promptForName) this.pending = true
+    if (retryWorkspace) this.retryingTabIds.add(retryWorkspace.result.tabId)
+    const requestId = crypto.randomUUID()
+    this.creatingRoots.set(requestId, sourceProjectPath)
     this.setCreatingWorktreeRootPath(sourceProjectPath)
 
     const baseLabel = source.label?.trim() || projectLabelForRootPath(sourceProjectPath)
+    let preparedWorkspace: BrowserShellWorkspaceRecord | null = retryWorkspace?.workspace ?? null
+    let openedWorkspacePromise: Promise<OpenedWorktreeWorkspaceTab | null> | null = retryWorkspace
+      ? Promise.resolve(retryWorkspace.result) : null
+    let preparing = Promise.resolve()
+    const openWorkspaceOnce = (workspace: BrowserShellWorkspaceRecord) => {
+      preparedWorkspace = workspace
+      if (retryWorkspace) preparing = preparing.then(() => this.getContext().onWorktreePreparing?.(retryWorkspace.result, workspace))
+      openedWorkspacePromise ??= this.getContext().openWorkspaceTab(workspace, {
+        projectGroupPlacement: options?.projectGroupPlacement,
+      })
+      return openedWorkspacePromise
+    }
+    const settlePreparedWorkspaceFailure = async (failure: Extract<BrowserShellCreateWorktreeResponse, { success: false }>) => {
+      await preparing
+      if (!openedWorkspacePromise || !preparedWorkspace) return
+      const result = await openedWorkspacePromise
+      if (result) await this.getContext().onWorktreeCreationFailed?.(result, preparedWorkspace, failure)
+    }
+    let stopListening = () => {}
     try {
+      stopListening = this.host.onCreationPrepared?.((payload) => {
+        if (payload.requestId !== requestId) return
+        void openWorkspaceOnce(payload.workspace).catch((error: unknown) => {
+          console.warn('[worktrees] failed to open prepared worktree:', error)
+        })
+      }) ?? stopListening
+      if (retryWorkspace) await this.getContext().onWorktreePreparing?.(retryWorkspace.result, null)
       let takenLabels = new Set<string>()
-      try {
+      if (promptForName) try {
         const response = await this.host.list()
         if (response.success) {
           takenLabels = new Set(response.worktrees.map((worktree) => worktreeNameKey(worktree.label)))
@@ -189,48 +230,33 @@ export class RendererProjectWorkspaceService {
           .filter((projectPath): projectPath is string => Boolean(projectPath)),
       ]))
 
-      const promptForName = options?.promptForName !== false
-      let defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
       const response = promptForName
         ? await this.host.createWithDialog({
+            requestId,
             sourceProjectPath,
-            defaultLabel,
+            defaultLabel: defaultWorktreeName(baseLabel, takenLabels),
             startingState: 'head',
             protectedRootPaths,
           })
-        : await (async () => {
-            for (let attempt = 0; attempt < 5; attempt += 1) {
-              const createResponse = await this.host.create({
-                sourceProjectPath,
-                label: defaultLabel,
-                startingState: 'head',
-                protectedRootPaths,
-                showErrorDialog: true,
-                suppressErrorDialogTypes: ['duplicate-label'],
-              })
-              if (createResponse.success) return createResponse
-              if (createResponse.errorType !== 'duplicate-label') return createResponse
-              takenLabels.add(worktreeNameKey(defaultLabel))
-              defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
-            }
-            return this.host.create({
-              sourceProjectPath,
-              label: defaultLabel,
-              startingState: 'head',
-              protectedRootPaths,
-              showErrorDialog: true,
-            })
-          })()
+        : await this.host.create({
+            requestId,
+            sourceProjectPath,
+            label: baseLabel,
+            autoLabel: true,
+            startingState: 'head',
+            protectedRootPaths,
+            showErrorDialog: !retryWorkspace,
+            suppressErrorDialogTypes: ['remote-sync-failed'],
+          })
       if (!response.success) {
+        await settlePreparedWorkspaceFailure(response)
         if (response.errorType === 'cancelled') return { status: 'cancelled' }
         console.warn('[worktrees] failed to create worktree:', response.error)
         return { status: 'rejected', message: response.error }
       }
 
-      const currentContext = this.getContext()
-      const result = await currentContext.openWorkspaceTab(response.workspace, {
-        projectGroupPlacement: options?.projectGroupPlacement,
-      })
+      const result = await openWorkspaceOnce(response.workspace)
+      await preparing
       if (result === null) {
         const warning = 'The worktree was created, but Radius could not open a tab for it.'
         console.warn(`[worktrees] ${warning}`)
@@ -241,6 +267,7 @@ export class RendererProjectWorkspaceService {
         }
       }
 
+      await this.getContext().onWorktreeReady?.(result, response.workspace)
       let setupStarted = false
       let warning: string | undefined
       try {
@@ -274,11 +301,16 @@ export class RendererProjectWorkspaceService {
       }
     } catch (error: unknown) {
       const message = projectCommandErrorMessage(error)
+      await settlePreparedWorkspaceFailure({ success: false, error: message, errorType: 'git-command-failed' })
+        .catch((settleError: unknown) => console.warn('[worktrees] failed to settle worktree:', settleError))
       console.warn('[worktrees] failed to create worktree:', error)
       return { status: 'rejected', message }
     } finally {
-      this.pending = false
-      this.setCreatingWorktreeRootPath(null)
+      stopListening()
+      if (promptForName) this.pending = false
+      if (retryWorkspace) this.retryingTabIds.delete(retryWorkspace.result.tabId)
+      this.creatingRoots.delete(requestId)
+      this.setCreatingWorktreeRootPath([...this.creatingRoots.values()].at(-1) ?? null)
     }
   }
 
@@ -411,6 +443,7 @@ export class RendererProjectWorkspaceService {
       const committed = await currentContext.commitNativeWorktreeRename({
         groupId: currentGroup.id,
         name: workspace.label,
+        project: { projectId: projectIdForRootPath(workspace.rootPath), workspaceKind: workspace.kind },
         operationId: nextWorktreeRenameOperationId(workspace.id),
         tabMetadata,
       })
@@ -491,7 +524,9 @@ export class RendererProjectWorkspaceService {
         return { status: 'rejected', message: response.error }
       }
       try {
-        await this.getContext().onWorktreeDeleted(groupId, rootPath)
+        // Accepted deletion is closed by main, including activity shutdown.
+        // Only a missing checkout needs a renderer-requested stale-group close.
+        if (!response.success) await this.getContext().onWorktreeDeleted(groupId, rootPath)
         return { status: 'completed', value: undefined }
       } catch (error) {
         const warning = `The worktree was deleted, but its tabs could not be closed: ${projectCommandErrorMessage(error)}`

@@ -13,6 +13,10 @@ import {
   type BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
 import {
+  BROWSER_HARNESS_PANE_RESIZED_CHANNEL,
+  type BrowserHarnessPaneResizedEvent,
+} from '@shared/browser-harness/pane-contracts'
+import {
   BROWSER_HARNESS_SYNTHETIC_INPUT_EVENT,
   type BrowserHarnessSyntheticInputEvent,
 } from '@shared/browser-harness/synthetic-input-contracts'
@@ -54,6 +58,13 @@ export const browserHarnessCursorApi = {
   },
   hideNative: (request: BrowserHarnessCursorNativeHideRequest) => {
     return ipcRenderer.invoke(BROWSER_HARNESS_CURSOR_NATIVE_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+}
+
+export const browserHarnessPaneApi = {
+  /** The shell reports a bound ContentView's on-screen size (see pane-contracts). */
+  notifyResized: (event: BrowserHarnessPaneResizedEvent) => {
+    ipcRenderer.send(BROWSER_HARNESS_PANE_RESIZED_CHANNEL, event)
   },
 }
 

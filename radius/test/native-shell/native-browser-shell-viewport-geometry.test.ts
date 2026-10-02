@@ -103,6 +103,20 @@ function manyPanes(ids: number[], revision = 7) {
   return { state, geometry }
 }
 
+test('page-dialog geometry accepts visible unfocused split panes without weakening focused-only consumers', () => {
+  const { state, geometry } = splitFixture()
+  assert.equal(resolveNativeBrowserShellViewportRect(state, geometry, 2), null)
+  assert.deepEqual(resolveNativeBrowserShellViewportRect(state, geometry, 2, { includeUnfocused: true }),
+    geometry.splitViewports[0].viewportRect)
+  for (const unavailable of [
+    { ...geometry, nativeLayoutRevision: geometry.nativeLayoutRevision - 1 },
+    { ...geometry, visibleViewportTargetWebContentsIds: [3] },
+    { ...geometry, viewportVisibilityAuthoritative: false },
+  ]) assert.equal(resolveNativeBrowserShellViewportRect(state, unavailable, 2, { includeUnfocused: true }), null)
+  assert.equal(resolveNativeBrowserShellViewportRect({ ...state, browserContentHidden: true }, geometry, 2,
+    { includeUnfocused: true }), null)
+})
+
 for (const closing of [2, 5, 9]) {
   test(`closing split ${closing} keeps all surviving native viewports attached during the geometry handoff`, () => {
     const ids = [2, 3, 4, 5, 6, 7, 8, 9]

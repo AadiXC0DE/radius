@@ -1,6 +1,8 @@
 export { ToolEventRenderer } from './ToolEventRenderer'
 export { PermissionApprovalCard } from './PermissionApproval'
-export { QuestionPromptCard } from './QuestionPrompt'
+export { QuestionPromptCard, QuestionPrompt } from './QuestionPrompt'
+export type { QuestionPromptDrafts } from './QuestionPrompt'
+export { AsyncQuestionChip, AsyncQuestionProvider, type AsyncQuestionControls } from './AsyncQuestionChip'
 export {
   ToolHostProvider,
   useDefaultInspectorScreenshotData,

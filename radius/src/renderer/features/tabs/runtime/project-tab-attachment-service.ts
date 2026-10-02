@@ -16,6 +16,7 @@ import type { WorkspaceTabDescriptor } from '@renderer/features/tabs/lib/workspa
 import {
   workspaceIdForTabDescriptor,
   workspaceLabelForTabDescriptor,
+  worktreeStatusForTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
   projectCommandErrorMessage,
@@ -83,6 +84,9 @@ export class RendererProjectTabAttachmentService {
       workspaceKind: input.workspace.kind,
       workspaceId,
       sourceProjectPath: input.workspace.sourceProjectPath,
+      worktreeStatus: worktreeStatusForTabDescriptor(input.workspace),
+      worktreeError: undefined,
+      worktreeRetrying: undefined,
     }
     const existingGroup = context.tabGroups.find((group) =>
       group.kind === 'project-chat' && group.projectId === projectId

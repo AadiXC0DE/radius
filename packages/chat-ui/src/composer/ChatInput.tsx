@@ -70,6 +70,7 @@ type ChatInputProps = {
   value: string
   onChange: (value: string) => void
   activityContent?: React.ReactNode
+  questionContent?: React.ReactNode
   placeholder?: string
   disabled?: boolean
   sendDisabled?: boolean
@@ -627,6 +628,7 @@ export function ChatInput({
   value,
   onChange,
   activityContent,
+  questionContent,
   placeholder = 'Plan, @ for context, / for skills, ...',
   disabled = false,
   sendDisabled = false,
@@ -1248,7 +1250,7 @@ export function ChatInput({
   const hasInputOverlayContent = Boolean(
     reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature,
   )
-  const hasAboveComposerContent = Boolean(activityContent || hasInputOverlayContent)
+  const hasAboveComposerContent = Boolean(activityContent || questionContent || hasInputOverlayContent)
   const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments)
 
   const containerClasses = minimal
@@ -1356,6 +1358,7 @@ export function ChatInput({
                 {activityContent}
               </div>
             ) : null}
+            {questionContent ? <div data-chat-composer-questions="" className="px-2">{questionContent}</div> : null}
             {hasInputOverlayContent ? (
               <div className="px-2">
                 <div className="flex flex-col">

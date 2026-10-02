@@ -63,12 +63,25 @@
       },
       "expectedRows": [
         { "id": "group:group-a", "kind": "groupHeader", "x": 8, "y": 8, "width": 210, "height": 34 },
-        { "id": "slot:tab:3", "kind": "tab", "x": 8, "y": 46, "width": 210, "height": 34 }
+        { "id": "slot:tab:2", "kind": "tab", "x": 32, "y": 46, "width": 180, "height": 34 },
+        { "id": "group-spacer:group-a", "kind": "groupSpacer", "x": 8, "y": 84, "width": 210, "height": 4 },
+        { "id": "slot:tab:3", "kind": "tab", "x": 8, "y": 92, "width": 210, "height": 34 }
       ],
       "expectedSurfaces": [
-        { "id": "group-surface:group-a", "x": 8, "y": 8, "width": 210, "height": 34 }
+        { "id": "group-surface:group-a", "x": 8, "y": 8, "width": 210, "height": 80 }
       ],
-      "expectedContentHeight": 84
+      "expectedContentHeight": 130,
+      "legacyWeb": {
+        "reason": "The local native sidebar keeps the selected child visible inside a collapsed group. The legacy React fallback hides every child.",
+        "rows": [
+          { "id": "group:group-a", "kind": "groupHeader", "x": 8, "y": 8, "width": 210, "height": 34 },
+          { "id": "slot:tab:3", "kind": "tab", "x": 8, "y": 46, "width": 210, "height": 34 }
+        ],
+        "surfaces": [
+          { "id": "group-surface:group-a", "x": 8, "y": 8, "width": 210, "height": 34 }
+        ],
+        "contentHeight": 84
+      }
     },
     {
       "name": "pinned-grid-and-stable-split",

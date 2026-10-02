@@ -97,6 +97,9 @@ test('newtab snapshot builders preserve global defaults and per-tab native ident
       workspaceKind: 'project',
       workspaceId: null,
       sourceProjectPath: null,
+      worktreeStatus: null,
+      worktreeError: null,
+      worktreeRetrying: false,
     },
   })
 })
@@ -208,6 +211,20 @@ test('newtab snapshot service drives the active surface without React', () => {
   tabExtras.publish({ ...tabExtras.getSnapshot(), 1: { ...tabExtras.getSnapshot()[1], chatPageContext } })
   assert.equal(tabPosts.length, 1, 'Late context attachment is pushed even when the active tab did not change')
   assert.deepEqual(tabPosts[0]?.snapshot.chatPageContext, chatPageContext)
+
+  for (const worktree of [
+    { worktreeStatus: 'creating' as const, worktreeError: null, worktreeRetrying: true },
+    { worktreeStatus: 'failed' as const, worktreeError: 'setup failed', worktreeRetrying: false },
+    { worktreeStatus: 'ready' as const, worktreeError: null, worktreeRetrying: false },
+  ]) {
+    tabPosts.length = 0
+    tabExtras.publish({ ...tabExtras.getSnapshot(), 1: { ...tabExtras.getSnapshot()[1], ...worktree } })
+    assert.equal(tabPosts.length, 1, 'lifecycle-only changes invalidate the tab snapshot')
+    const attachment = tabPosts[0].snapshot.projectAttachment
+    assert.equal(attachment.worktreeStatus, worktree.worktreeStatus)
+    assert.equal(attachment.worktreeError, worktree.worktreeError)
+    assert.equal(attachment.worktreeRetrying, worktree.worktreeRetrying)
+  }
 
   assert.equal(service.release({}), false)
   assert.equal(service.release(owner), true)
