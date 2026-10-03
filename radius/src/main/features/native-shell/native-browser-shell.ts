@@ -220,10 +220,15 @@ function createMainRendererGeometryController(
   window: NativeShellBrowserWindow,
 ): NativeBrowserShellMainRendererGeometryController | null {
   if (typeof window.setMainWebContentsViewBoundsOverride !== 'function') return null
+  const primaryWebContents = window.webContents
   return new NativeBrowserShellMainRendererGeometryController({
-    setMainWebContentsViewBoundsOverride: (rect) => (
-      window.setMainWebContentsViewBoundsOverride?.(rect) === true
-    ),
+    setMainWebContentsViewBoundsOverride: (rect) => {
+      // WebContents emits destroyed before BrowserWindow always reports it.
+      // Its primary view is already gone; clearing that view must be a no-op
+      // so teardown can still release viewport subscriptions and shell owners.
+      if (window.isDestroyed() || primaryWebContents.isDestroyed()) return rect === null
+      return window.setMainWebContentsViewBoundsOverride?.(rect) === true
+    },
   })
 }
 

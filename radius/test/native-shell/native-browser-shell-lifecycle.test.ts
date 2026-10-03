@@ -35,11 +35,13 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const handlers = new Map<string, Handler>()
   const window = {
     isDestroyed: () => false,
+    webContents: sender,
     getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
     getNativeWindowHandle: () => Buffer.alloc(8),
     getBrowserTabs: () => [],
     setBrowserTabHighlighted: () => null,
     setMainWebContentsViewBoundsOverride: (rect: contracts.NativeBrowserShellRect | null) => {
+      if (destroyed) throw new TypeError('Object has been destroyed')
       bounds.push(rect)
       return true
     },
@@ -102,7 +104,9 @@ function assertReleased(runtime: ReturnType<typeof setup>) {
   assert.equal(runtime.owner(), null)
   assert.equal(runtime.sender.listenerCount('destroyed'), 0)
   assert.equal(runtime.timers.size, 0, 'pending geometry retries must be cancelled')
-  assert.equal(runtime.bounds.at(-1), null, 'release the main renderer bounds override')
+  if (!runtime.sender.isDestroyed()) {
+    assert.equal(runtime.bounds.at(-1), null, 'release the live main renderer bounds override')
+  }
   assert.deepEqual(runtime.viewports.at(-1), [], 'release the entire native viewport batch')
 }
 
@@ -110,7 +114,9 @@ test('destroying the shell renderer releases ownership without an uncaught excep
   const runtime = setup()
   assert.equal(runtime.show(), true)
   assert.equal(runtime.timers.size, 1)
+  const boundsBeforeDestruction = runtime.bounds.length
   assert.doesNotThrow(runtime.destroy)
+  assert.equal(runtime.bounds.length, boundsBeforeDestruction, 'never call the destroyed primary view during release')
   assertReleased(runtime)
   assert.deepEqual(runtime.hidden, ['lifecycle-test'])
   runtime.destroy()
