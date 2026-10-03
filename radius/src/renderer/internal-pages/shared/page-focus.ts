@@ -41,8 +41,7 @@ export class PageFocusController {
 
   canFocus(revision = this.revision): boolean {
     return revision === this.revision && this.documentHasFocus() &&
-      this.intent?.target !== 'address-bar' && this.intent?.target !== 'browser-chrome' &&
-      this.intent?.target !== 'sidechat'
+      this.intent?.target !== 'address-bar' && this.intent?.target !== 'browser-chrome'
   }
 
   bind(focusTarget: () => boolean): () => void {

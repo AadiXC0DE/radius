@@ -1,0 +1,135 @@
+import AppKit
+
+/// The resting label and its field editor share one row-owned geometry box.
+/// Browser snapshots may refresh the label without replacing an in-flight draft.
+@MainActor
+final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegate {
+  private var field: RadiusNativeTextField?
+  var renameField: RadiusNativeTextField {
+    if let field { return field }
+    let field = makeRenameField()
+    self.field = field
+    addSubview(field)
+    needsLayout = true
+    return field
+  }
+  private(set) var isEditing = false
+  var onEditingChanged: (() -> Void)?
+  private var completion: ((String?) -> Void)?
+  private var outsideClickMonitor: Any?
+
+  private func makeRenameField() -> RadiusNativeTextField {
+    let renameField = RadiusNativeTextField(frame: .zero)
+    renameField.isEditable = true
+    renameField.isSelectable = true
+    renameField.isBordered = false
+    renameField.isBezeled = false
+    renameField.drawsBackground = true
+    renameField.backgroundColor = .textBackgroundColor
+    renameField.textColor = .textColor
+    renameField.focusRingType = .none
+    renameField.usesSingleLineMode = true
+    renameField.cell?.isScrollable = true
+    renameField.delegate = self
+    renameField.layer?.cornerRadius = 3
+    renameField.layer?.borderWidth = 1
+    renameField.layer?.borderColor = NSColor.controlAccentColor.cgColor
+    renameField.setAccessibilityLabel("Tab name")
+    renameField.setAccessibilityIdentifier("radius.rename-tab.field")
+    renameField.isHidden = true
+    return renameField
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    if !isEditing { super.draw(dirtyRect) }
+  }
+
+  override func layout() {
+    super.layout()
+    guard let renameField = field else { return }
+    let height = min(bounds.height, ceil(font.ascender - font.descender) + 4)
+    renameField.frame = CGRect(x: 0, y: floor((bounds.height - height) / 2),
+      width: bounds.width, height: height)
+    renameField.font = font
+  }
+
+  @discardableResult
+  func beginRename(value: String, completion: @escaping (String?) -> Void) -> Bool {
+    guard let window, !isEditing else { return false }
+    self.completion = completion
+    isEditing = true
+    renameField.stringValue = value
+    renameField.isHidden = false
+    needsLayout = true
+    onEditingChanged?()
+    superview?.layoutSubtreeIfNeeded()
+    layoutSubtreeIfNeeded()
+    guard !isHiddenOrHasHiddenAncestor, bounds.width > 0,
+      window.makeFirstResponder(renameField) else {
+      finishRename(commit: false)
+      return false
+    }
+    renameField.currentEditor()?.selectAll(nil)
+    outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    ) { [weak self] event in
+      guard let self, self.isEditing else { return event }
+      if event.window !== self.window ||
+        !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+        // End only our edit; the original event still reaches its destination.
+        self.finishRename(commit: true)
+      }
+      return event
+    }
+    needsDisplay = true
+    return true
+  }
+
+  func finishRename(commit: Bool, restoreRowFocus: Bool = false) {
+    guard isEditing else { return }
+    let value = (renameField.currentEditor()?.string ?? renameField.stringValue)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let completion = self.completion
+    self.completion = nil
+    isEditing = false // Reentrant end-edit notifications cannot submit twice.
+    if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+    outsideClickMonitor = nil
+    if let editor = renameField.currentEditor(), window?.firstResponder === editor {
+      if restoreRowFocus { window?.makeFirstResponder(superview) }
+      else { _ = renameField.abortEditing() }
+    }
+    renameField.isHidden = true
+    onEditingChanged?()
+    needsDisplay = true
+    completion?(commit && !value.isEmpty ? value : nil)
+  }
+
+  func controlTextDidEndEditing(_ notification: Notification) {
+    finishRename(commit: true)
+  }
+
+  func control(_ control: NSControl, textView: NSTextView,
+               doCommandBy commandSelector: Selector) -> Bool {
+    // Let the input method consume Return/Escape while composing marked text.
+    guard !textView.hasMarkedText() else { return false }
+    if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+      finishRename(commit: false, restoreRowFocus: true)
+      return true
+    }
+    if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+      finishRename(commit: true, restoreRowFocus: true)
+      return true
+    }
+    return false
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { finishRename(commit: false) }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override func removeFromSuperview() {
+    finishRename(commit: false)
+    super.removeFromSuperview()
+  }
+}

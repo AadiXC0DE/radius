@@ -86,11 +86,8 @@ export interface BrowserShellFrameContextValue {
   sidebar: BrowserShellFrameSidebar
 
   /** True when the panel is closed AND we're not in the opening reserve window. */
-  chatButtonAvailable: boolean
   /** True only during the opening reserve window. */
-  reserveChatButtonSlot: boolean
   /** Toggle the chat panel for the active page. */
-  toggleChatPanel: () => void
 
   /** Resolve the leaf within the active slot (used by cells/branches). */
   findLeaf: (cellId: string) => TabSlotLeaf | null

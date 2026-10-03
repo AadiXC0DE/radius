@@ -43,9 +43,16 @@ export function SentryErrorBoundary({ boundaryName, children }: Props): React.Re
   return (
     <ErrorBoundary
       fallback={Fallback}
-      beforeCapture={(scope) => {
+      beforeCapture={(scope, error, componentStack) => {
         scope.setTag('component', 'react')
         scope.setTag('boundary', boundaryName)
+        // Preserve frames in the local terminal even when Sentry is disabled
+        // or Electron's console-message event only forwards formatted strings.
+        console.error(
+          `[browser-shell] renderer boundary failed: ${boundaryName}`,
+          error instanceof Error ? error.stack ?? error.message : String(error),
+          componentStack,
+        )
       }}
     >
       {children}

@@ -1,7 +1,7 @@
 /**
  * THE queue for chat messages, host-renderer-wide: one per-conversation store
  * (keyed scopeId:conversationId) and one drain loop serving every surface —
- * host composers (sidechat/dock) and internal chat pages (via the chat
+ * host composers and internal chat pages (via the chat
  * command bridge's queue commands, projected back as snapshot chips).
  *
  * Queued messages used to live in per-surface component state, which meant
@@ -32,6 +32,7 @@ import type {
 
 import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
+import { pageReferencesFromTabAttachments } from '@renderer/features/chat/input/browser-shell-page-references'
 
 import { BrowserShellStreamingSessionService } from './browser-shell-streaming-session'
 import type { PreparedChatSend } from './hooks/use-chat-send'
@@ -380,6 +381,7 @@ export function enqueuePageChatMessage(
       displayText: message.displayText,
       ...(message.runtime ? { runtime: message.runtime } : {}),
       metadata: {
+        pageReferences: pageReferencesFromTabAttachments(message.tabAttachments ?? []),
         ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
         ...(message.htmlContent ? { htmlContent: message.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),

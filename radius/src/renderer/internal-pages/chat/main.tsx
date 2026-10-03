@@ -37,6 +37,9 @@ import {
 } from '@shared/internal-pages/contracts/chat'
 import { shouldPersistChatRuntimeDefault } from '@shared/internal-pages/chat-runtime-default-routing'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import { pageContextForChat, withPageContextMention } from '@shared/chat/chat-page-context'
+import { withPageContextAttachment } from '@renderer/features/chat/input/chat-page-context-attachment'
+import { pageReferencesFromTabAttachments } from '@renderer/features/chat/input/browser-shell-page-references'
 import type { ChatLinkNavigationTarget } from '@shared/chat/link-navigation'
 import {
   clearStagedNewtabPresentationSeed,
@@ -115,6 +118,9 @@ import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoun
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
+import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
+import { usePageInputFocus } from '../shared/use-page-input-focus'
+import { blurPageEditor, focusPageEditor } from '../shared/page-editor-focus'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import {
   ChatComposerCore,
@@ -140,7 +146,6 @@ import {
   TRANSPARENT_IMAGE_PLACEHOLDER,
   buildAttachmentNote,
   buildChatSurfaceAccentStyle,
-  buildChatSurfaceLayoutStyle,
   buildChatInputPromptHistoryEntries,
   buildModelChangeEvents,
   buildPendingPermissionSurface,
@@ -237,6 +242,7 @@ import {
 } from './historical-agent-runs'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
 import { chatBootstrapSnapshot } from './bootstrap-snapshot'
+import { chatPageContextBootstrap } from './page-context-bootstrap'
 import {
   dismissPrelaunchBootShell,
   isPrelaunchBootShellDismissed,
@@ -662,6 +668,7 @@ function pendingMessageToEntry(
     sentAt: message.createdAt,
     imageAttachments: message.imageAttachments,
     quoteAttachments: message.quoteAttachments,
+    pageReferences: message.pageReferences,
   }
 }
 
@@ -788,9 +795,19 @@ function joinEditorHtmlFragments(...fragments: string[]): string {
   return fragments.map((fragment) => fragment.trim()).filter(Boolean).join('')
 }
 
-function ChatInternalPage({ chatId }: { chatId: string | null }) {
-  const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(() => chatBootstrapSnapshot.read(chatId))
+function ChatInternalPage({
+  chatId,
+  surfaceId,
+}: {
+  chatId: string | null
+  surfaceId: string | null
+}) {
+  const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
+  const pageContextBootstrap = React.useSyncExternalStore(
+    chatPageContextBootstrap.subscribe, chatPageContextBootstrap.read, chatPageContextBootstrap.read,
+  )
   const [draft, setDraft] = React.useState('')
+  const [dismissedPageContextId, setDismissedPageContextId] = React.useState<string | null>(null)
   const draftHtmlRef = React.useRef<string | undefined>(undefined)
   const [showMissingChat, setShowMissingChat] = React.useState(false)
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
@@ -831,6 +848,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   } = useTerminalFocusIntent()
   const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
+  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
+  const pendingChatInputFocusRef = React.useRef(false)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -896,6 +915,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const focusChatInput = React.useCallback(() => {
     if (!pageFocus.canFocus()) return false
+    if (omnibarFocusLeaseRef.current.isActive()) {
+      pendingChatInputFocusRef.current = true
+      return false
+    }
     cancelTerminalFocus()
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
     const editorDom = editor?.view?.dom ??
@@ -903,16 +926,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       null
     if (!editor && !editorDom) return false
 
-    editor?.view?.focus?.()
-    editorDom?.focus({ preventScroll: true })
-    const activeElement = document.activeElement
-    if (
-      editorDom &&
-      (activeElement === editorDom || (activeElement instanceof Node && editorDom.contains(activeElement)))
-    ) {
-      return true
-    }
-    return false
+    pendingChatInputFocusRef.current = !focusPageEditor(
+      editor ?? { view: { dom: editorDom ?? undefined } },
+      'end',
+    )
+    return !pendingChatInputFocusRef.current
   }, [cancelTerminalFocus])
 
   React.useEffect(() => {
@@ -922,11 +940,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
+  const restorePageInputFocus = usePageInputFocus({
+    focusDefault: focusChatInput,
+    isBlocked: () => omnibarFocusLeaseRef.current.isActive(),
+    cancelPendingFocus: () => {
+      pendingChatInputFocusRef.current = false
+      cancelTerminalFocus()
+    },
+  })
 
   const focusComposerFromShortcut = React.useCallback(() => {
     closeMenuRef.current()
     pageFocus.requestComposerFocus()
   }, [closeMenuRef])
+  const focusComposerFromShortcutRef = useLatestValue(focusComposerFromShortcut)
 
   React.useEffect(() => {
     // Fallback for the in-page case when the `chat.focus-composer`
@@ -972,8 +999,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (isTerminalOpenRef.current) {
       if (options.focusIfOpen === true && !terminalFocusedRef.current) {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
-        editor?.commands?.blur?.()
-        window.getSelection()?.removeAllRanges()
+        blurPageEditor(editor)
         requestTerminalFocus()
         return
       }
@@ -986,8 +1012,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
 
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
-    editor?.commands?.blur?.()
-    window.getSelection()?.removeAllRanges()
+    blurPageEditor(editor)
     isTerminalOpenRef.current = true
     setIsTerminalOpen(true)
     requestTerminalFocus()
@@ -1016,6 +1041,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
+    },
+    'newtab:focus-input': (payload) => {
+      if (payload?.restore === true) restorePageInputFocus()
+      else focusComposerFromShortcutRef.current()
+    },
+    'newtab:omnibar-focus-changed': (payload) => {
+      const wasActive = omnibarFocusLeaseRef.current.isActive()
+      const active = omnibarFocusLeaseRef.current.update(payload)
+      if (active) {
+        const editor = editorRef.current as BrowserShellRichEditorHandle | null
+        blurPageEditor(editor)
+      } else if (wasActive && pendingChatInputFocusRef.current) {
+        focusChatInputRef.current()
+      }
     },
     'terminal:new-tab': () => {
       terminalDockRef.current?.newTerminal()
@@ -1218,6 +1257,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     drainingQueuedMessageRef.current = null
     queuedMessageIdRef.current = 0
     if (!nextChatId) {
+      setDismissedPageContextId(null)
       attachments.clearAttachments()
       clearQuoteAttachments()
       setQueuedMessages([])
@@ -1231,7 +1271,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return
     }
 
-    const stored = loadChatPageState(nextChatId)
+    const stored = loadChatPageState(nextChatId, surfaceId)
+    setDismissedPageContextId(stored?.composer.dismissedPageContextId ?? null)
     const storedDraft = stored?.composer.draft ?? ''
     setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
     setDraft(storedDraft)
@@ -1249,7 +1290,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (storedDraft) {
       postChatCommand({ type: 'set-draft', chatId: nextChatId, value: storedDraft })
     }
-  }, [attachments, clearQuoteAttachments, postChatCommand])
+  }, [attachments, clearQuoteAttachments, postChatCommand, surfaceId])
 
   // --- Warm newtab adoption (Cmd+T primary path) ---------------------------
   // The hidden warm surface is a fully hydrated bare start page. On
@@ -1590,21 +1631,24 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         queuedMessages,
         imageAttachments: persistedComposerImageAttachments,
         quoteAttachments,
+        dismissedPageContextId: dismissedPageContextId ?? undefined,
       },
       ui: {
         terminalOpen: isTerminalOpen,
         terminalHeightPx,
         dismissedErrorMessage,
       },
-    })
+    }, surfaceId)
   }, [
     dismissedErrorMessage,
+    dismissedPageContextId,
     draft,
     isTerminalOpen,
     persistedComposerImageAttachments,
     quoteAttachments,
     queuedMessages,
     resolvedChatId,
+    surfaceId,
     terminalHeightPx,
   ])
 
@@ -1968,7 +2012,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
   // hero; it would briefly replace the chat on every reload. A chat with no id
   // yet is a genuine new chat and should show the start surface immediately.
-  const isResolvingExistingChat = snapshot === null && Boolean(resolvedChatId)
+  const isFreshPageChat = pageContextBootstrap.fresh && pageContextBootstrap.seed?.chatId === resolvedChatId
+  const isResolvingExistingChat = snapshot === null && Boolean(resolvedChatId) && !isFreshPageChat
   const isStartSurface = (
     !isResolvingExistingChat
     && state?.exists !== false
@@ -2269,13 +2314,41 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [handleMentionTabPreviewChange, isStreamingRef, mentionTabsRef, mentionWorkspaceRootsRef, runtimeProviderRef],
   )
 
+  const attachedPageContext = pageContextForChat(
+    newtabTabSnapshot.chatPageContext ?? pageContextBootstrap.seed,
+    resolvedChatId,
+    dismissedPageContextId ?? (pageContextBootstrap.seed?.chatId === resolvedChatId
+      ? pageContextBootstrap.dismissedPageContextId : null),
+  )
+  const dismissPageContext = React.useCallback((id: string) => {
+    if (pageContextBootstrap.seed?.chatId === resolvedChatId) chatPageContextBootstrap.dismiss(id)
+    setDismissedPageContextId(id)
+  }, [pageContextBootstrap.seed?.chatId, resolvedChatId])
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
     try {
-      return extractMentionContextsFromJSON(editorRef.current?.getJSON())
+      return withPageContextMention(extractMentionContextsFromJSON(editorRef.current?.getJSON()), attachedPageContext)
     } catch {
-      return []
+      return withPageContextMention([], attachedPageContext)
     }
-  }, [])
+  }, [attachedPageContext])
+
+  // The seed is an unsent attachment owned by this surface. Consume it only
+  // after its exact snapshot has been handed to send/queue, never on a blocked
+  // submission or a provider command that deliberately excludes attachments.
+  const consumePageContext = React.useCallback((mentions: readonly MentionContextDescriptor[]) => {
+    if (attachedPageContext && mentions.some(mention => mention.kind === 'browser-tab' &&
+      (mention.tabId ?? mention.id) === attachedPageContext.tabId)) {
+      dismissPageContext(attachedPageContext.id)
+    }
+  }, [attachedPageContext, dismissPageContext])
+
+  const restoreQueuedPageContext = React.useCallback((mentions: readonly MentionContextDescriptor[]) => {
+    const seed = newtabTabSnapshot.chatPageContext ?? pageContextBootstrap.seed
+    if (seed?.chatId !== resolvedChatId || !mentions.some(mention => mention.kind === 'browser-tab' &&
+      (mention.tabId ?? mention.id) === seed.page.tabId)) return
+    chatPageContextBootstrap.restore(seed.page.id)
+    setDismissedPageContextId(null)
+  }, [newtabTabSnapshot.chatPageContext, pageContextBootstrap.seed, resolvedChatId])
 
   const updateDraft = React.useCallback((value: string) => {
     draftHydratedRef.current = true
@@ -2294,15 +2367,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     addQuoteAttachment(text)
     focusChatInput()
   }, [addQuoteAttachment, focusChatInput])
-
-  const handleAskSelectionInSideChat = React.useCallback((text: string) => {
-    if (!resolvedChatId) return
-    postChatCommand({
-      type: 'ask-in-side-chat',
-      chatId: resolvedChatId,
-      text,
-    })
-  }, [postChatCommand, resolvedChatId])
 
   const beginStartTransition = React.useCallback(() => {
     const frameRect = inputShellRef.current?.getBoundingClientRect()
@@ -2496,6 +2560,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
     const mentionContexts = options.mentionContexts ?? getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
+    const pageReferences = pageReferencesFromTabAttachments(tabAttachments)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
     const displayText = trimmed || attachmentNote || (quoteContext ? 'Selected text' : 'Attachment')
     const sendRuntime = runtimeForModelSelection(content.modelSelection)
@@ -2518,6 +2583,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
           quoteAttachments: quoteAttachmentsForSend,
+          pageReferences,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2557,6 +2623,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
         ...(tabAttachments.length ? { tabAttachments } : {}),
       })
+      if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
+        consumePageContext(mentionContexts)
+      }
       return true
     }
 
@@ -2599,6 +2668,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
           quoteAttachments: quoteAttachmentsForSend,
+          pageReferences,
           providerId: sendRuntime.provider,
           modelId: sendRuntime.model,
         },
@@ -2642,12 +2712,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         throw new Error(commandResult.error ?? 'Host rejected the edited message.')
       }
     }
+    if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
+      consumePageContext(mentionContexts)
+    }
     return true
   }, [
     attachments,
     chatCommandResultWaiter,
     clearQuoteAttachments,
     confirmedMessages,
+    consumePageContext,
     getMentionContexts,
     beginStartTransition,
     isStreaming,
@@ -2854,6 +2928,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       imageAttachments,
       quoteAttachments: queuedQuoteAttachments,
     })) {
+      consumePageContext(mentionContexts)
       updateDraft('')
       clearEditorContent(editorRef.current)
       attachments.clearAttachments()
@@ -2878,6 +2953,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         quoteAttachments: queuedQuoteAttachments,
       },
     ])
+    consumePageContext(mentionContexts)
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
@@ -2887,6 +2963,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     clearQuoteAttachments,
     getMentionContexts,
     hostOwnsQueue,
+    consumePageContext,
     postQueueCommand,
     quoteAttachments,
     updateDraft,
@@ -3014,6 +3091,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
         quoteAttachments: [...quoteAttachments],
+        pageReferences: pageReferencesFromTabAttachments(tabAttachments),
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
@@ -3153,11 +3231,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         editor?.commands?.setContent?.(html || bufferedText, { emitUpdate: true })
         const selectionStart = snapshot?.selectionStart ?? bufferedText.length
         const selectionEnd = snapshot?.selectionEnd ?? bufferedText.length
-        if (!bufferedText.includes('\n')) {
-          editor?.commands?.setTextSelection?.({ from: selectionStart + 1, to: selectionEnd + 1 })
+        const caretInsideSingleParagraph =
+          selectionStart === selectionEnd
+          && selectionStart < bufferedText.length
+          && !bufferedText.includes('\n')
+        if (caretInsideSingleParagraph) {
+          // Plain single-paragraph text maps 1:1 into ProseMirror (+1 for the
+          // paragraph open token). Multi-paragraph carets fall back to 'end'.
+          if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, selectionStart + 1)
         } else {
-          editor?.commands?.setTextSelection?.(editor.state?.doc.content.size ?? bufferedText.length + 1)
+          if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
         }
+      } else {
+        // Take focus synchronously before the shell (and its focused
+        // textarea) unmounts. A background page finishing hydration must
+        // never queue focus that can steal input back from the selected tab.
+        if (!omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
       }
       if (snapshot?.focused && pageFocus.canFocus()) focusChatInputRef.current()
       if (snapshot?.submitRequested && bufferedText.trim()) {
@@ -3333,9 +3422,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     window.requestAnimationFrame(() => {
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-      if (pageFocus.canFocus(focusRevision)) focusChatInputRef.current()
+      if (pageFocus.canFocus(focusRevision) && !omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
     })
-  }, [attachments, draft, focusChatInputRef, updateDraft])
+  }, [attachments, draft, updateDraft])
 
   const baseAttachmentFeature = React.useMemo(
     () => buildChatInputAttachmentFeature(attachments, {
@@ -3345,12 +3434,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [attachments, capabilities.images, handleOpenAttachment],
   )
   const attachmentFeature = React.useMemo(
-    () => mergeQuoteAttachmentsIntoFeature(
-      baseAttachmentFeature,
-      quoteAttachments,
-      removeQuoteAttachment,
+    () => withPageContextAttachment(
+      mergeQuoteAttachmentsIntoFeature(baseAttachmentFeature, quoteAttachments, removeQuoteAttachment),
+      attachedPageContext,
+      dismissPageContext,
     ),
-    [baseAttachmentFeature, quoteAttachments, removeQuoteAttachment],
+    [attachedPageContext, baseAttachmentFeature, dismissPageContext, quoteAttachments, removeQuoteAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 
@@ -3502,6 +3591,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             draft.trim() ? editorHtmlFromContent(draftHtmlRef.current, draft) : '',
           )
           updateDraft(nextDraft)
+          restoreQueuedPageContext(queued.mentionContexts ?? [])
           if (queued.imageAttachments.length > 0) {
             void attachments.restoreAttachments(queued.imageAttachments)
           }
@@ -3521,7 +3611,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           window.requestAnimationFrame(() => {
             const editor = editorRef.current as BrowserShellRichEditorHandle | null
             editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-            if (pageFocus.canFocus(focusRevision)) focusChatInputRef.current()
+            if (pageFocus.canFocus(focusRevision) && !omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
           })
         },
         onSteer: (id: string) => {
@@ -3564,6 +3654,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           draft.trim() ? editorHtmlFromContent(draftHtmlRef.current, draft) : '',
         )
         updateDraft(nextDraft)
+        restoreQueuedPageContext(queued.mentionContexts)
         if (queued.imageAttachments.length > 0) {
           void attachments.restoreAttachments(queued.imageAttachments)
         }
@@ -3575,7 +3666,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         window.requestAnimationFrame(() => {
           const editor = editorRef.current as BrowserShellRichEditorHandle | null
           editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
-          if (pageFocus.canFocus(focusRevision)) focusChatInputRef.current()
+          if (pageFocus.canFocus(focusRevision) && !omnibarFocusLeaseRef.current.isActive()) focusPageEditor(editor, 'end')
         })
       },
       onSteer: (id: string) => {
@@ -3630,7 +3721,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     attachments,
     canSteerActiveTurn,
     draft,
-    focusChatInputRef,
+    restoreQueuedPageContext,
     handleModelChange,
     hostOwnsQueue,
     hostQueuedMessages,
@@ -4112,7 +4203,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
 
   const chatLayoutStyle = React.useMemo(
-    () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
+    () => buildChatSurfaceAccentStyle(profileColorHex),
     [profileColorHex],
   )
 
@@ -4176,7 +4267,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         messagesContent: surfaceMessagesContent,
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
-          onAskInSideChat: handleAskSelectionInSideChat,
         },
         permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
           ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
@@ -4216,6 +4306,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
 function ChatPageRoot() {
   const [chatId, setChatId] = React.useState(() => parseChatPageUrl(window.location.href))
+  const [surfaceId, setSurfaceId] = React.useState(() => {
+    try {
+      return new URL(window.location.href).searchParams.get('surfaceId')?.trim() || null
+    } catch {
+      return null
+    }
+  })
   const [isBenchmarkMode, setIsBenchmarkMode] = React.useState(() => isChatRenderBenchmarkMode())
 
   React.useEffect(() => {
@@ -4225,6 +4322,11 @@ function ChatPageRoot() {
       setIsBenchmarkMode(isChatRenderBenchmarkMode(rawUrl))
       const nextChatId = detail?.chatId?.trim() || parseChatPageUrl(rawUrl)
       setChatId(nextChatId)
+      try {
+        setSurfaceId(new URL(rawUrl).searchParams.get('surfaceId')?.trim() || null)
+      } catch {
+        setSurfaceId(null)
+      }
     }
 
     window.addEventListener(CHAT_ROUTE_REPLACED_EVENT, handleRouteReplaced)
@@ -4237,7 +4339,9 @@ function ChatPageRoot() {
 
   React.useLayoutEffect(() => {
     document.documentElement.dataset.page = 'chat'
-  }, [])
+    if (surfaceId) document.documentElement.dataset.chatSurfaceId = surfaceId
+    else delete document.documentElement.dataset.chatSurfaceId
+  }, [surfaceId])
 
   if (isBenchmarkMode) {
     return (
@@ -4247,7 +4351,7 @@ function ChatPageRoot() {
     )
   }
 
-  return <ChatInternalPage chatId={chatId} />
+  return <ChatInternalPage chatId={chatId} surfaceId={surfaceId} />
 }
 
 const appElement = document.getElementById('app')

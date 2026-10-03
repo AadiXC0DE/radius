@@ -6,6 +6,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as printContracts from '../../src/shared/print/contracts'
+import * as printOwner from '../../src/main/features/print/print-preview-owner'
 
 const SOURCE_TAB_ID = 17
 const PREVIEW_TAB_ID = 23
@@ -47,7 +48,7 @@ function harness() {
     webContents: ownerWebContents,
     isDestroyed: () => false,
     getContentBounds: () => ({ width: 1200, height: 800 }),
-    getBrowserTabs: () => [],
+    getBrowserTabs: () => [{ id: SOURCE_TAB_ID, active: true, webContents: { id: 117, isDestroyed: () => false, getURL: () => 'https://example.test' } }],
     setBrowserTabSurfaceHosted: (id: number, hosted: boolean) => {
       calls.push(`host:${id}:${hosted}`)
       return true
@@ -76,6 +77,7 @@ function harness() {
       },
     },
     '@shared/print/contracts': printContracts,
+    './print-preview-owner': printOwner,
   }
   // Execute the production handler, mocking only Electron and the popup host.
   const source = readFileSync(resolve(import.meta.dirname, '../../src/main/features/print/print-preview-surface.ts'), 'utf8')

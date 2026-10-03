@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "name": "normal-tabs",
+      "state": {
+        "shellId": "normal-tabs",
+        "sidebarWidth": 220,
+        "tabs": [
+          { "tabId": 1, "title": "One" },
+          { "tabId": 2, "title": "Two", "active": true }
+        ],
+        "activeTabId": 2
+      },
+      "expectedRows": [
+        { "id": "slot:tab:1", "kind": "tab", "x": 8, "y": 8, "width": 210, "height": 34 },
+        { "id": "slot:tab:2", "kind": "tab", "x": 8, "y": 46, "width": 210, "height": 34 }
+      ],
+      "expectedSurfaces": [],
+      "expectedContentHeight": 84
+    },
+    {
+      "name": "open-group-with-spacer",
+      "state": {
+        "shellId": "open-group",
+        "sidebarWidth": 220,
+        "tabs": [
+          { "tabId": 1, "title": "One" },
+          { "tabId": 2, "title": "Two", "active": true },
+          { "tabId": 3, "title": "Three" }
+        ],
+        "activeTabId": 2,
+        "tabGroups": [
+          { "id": "group-a", "name": "Research", "tabIds": [1, 2] }
+        ]
+      },
+      "expectedRows": [
+        { "id": "group:group-a", "kind": "groupHeader", "x": 8, "y": 8, "width": 210, "height": 34 },
+        { "id": "slot:tab:1", "kind": "tab", "x": 32, "y": 46, "width": 180, "height": 34 },
+        { "id": "slot:tab:2", "kind": "tab", "x": 32, "y": 84, "width": 180, "height": 34 },
+        { "id": "group-spacer:group-a", "kind": "groupSpacer", "x": 8, "y": 122, "width": 210, "height": 4 },
+        { "id": "slot:tab:3", "kind": "tab", "x": 8, "y": 130, "width": 210, "height": 34 }
+      ],
+      "expectedSurfaces": [
+        { "id": "group-surface:group-a", "x": 8, "y": 8, "width": 210, "height": 118 }
+      ],
+      "expectedContentHeight": 168
+    },
+    {
+      "name": "collapsed-group",
+      "state": {
+        "shellId": "collapsed-group",
+        "sidebarWidth": 220,
+        "tabs": [
+          { "tabId": 1, "title": "One" },
+          { "tabId": 2, "title": "Two", "active": true },
+          { "tabId": 3, "title": "Three" }
+        ],
+        "activeTabId": 2,
+        "tabGroups": [
+          { "id": "group-a", "name": "Research", "tabIds": [1, 2], "collapsed": true }
+        ]
+      },
+      "expectedRows": [
+        { "id": "group:group-a", "kind": "groupHeader", "x": 8, "y": 8, "width": 210, "height": 34 },
+        { "id": "slot:tab:2", "kind": "tab", "x": 32, "y": 46, "width": 180, "height": 34 },
+        { "id": "group-spacer:group-a", "kind": "groupSpacer", "x": 8, "y": 84, "width": 210, "height": 4 },
+        { "id": "slot:tab:3", "kind": "tab", "x": 8, "y": 92, "width": 210, "height": 34 }
+      ],
+      "expectedSurfaces": [
+        { "id": "group-surface:group-a", "x": 8, "y": 8, "width": 210, "height": 80 }
+      ],
+      "expectedContentHeight": 130,
+      "legacyWeb": {
+        "reason": "The local native sidebar keeps the selected child visible inside a collapsed group. The legacy React fallback hides every child.",
+        "rows": [
+          { "id": "group:group-a", "kind": "groupHeader", "x": 8, "y": 8, "width": 210, "height": 34 },
+          { "id": "slot:tab:3", "kind": "tab", "x": 8, "y": 46, "width": 210, "height": 34 }
+        ],
+        "surfaces": [
+          { "id": "group-surface:group-a", "x": 8, "y": 8, "width": 210, "height": 34 }
+        ],
+        "contentHeight": 84
+      }
+    },
+    {
+      "name": "pinned-grid-and-stable-split",
+      "state": {
+        "shellId": "pinned-split",
+        "sidebarWidth": 220,
+        "tabs": [
+          { "tabId": 1, "title": "One", "pinned": true },
+          { "tabId": 2, "title": "Two", "pinned": true },
+          { "tabId": 3, "title": "Three" },
+          { "tabId": 4, "title": "Four", "active": true }
+        ],
+        "activeTabId": 4,
+        "splitLayout": {
+          "slots": [
+            {
+              "id": "split-slot",
+              "root": {
+                "kind": "split",
+                "id": "split-root",
+                "axis": "horizontal",
+                "children": [
+                  { "kind": "leaf", "id": "cell-three", "tabId": 3 },
+                  { "kind": "leaf", "id": "cell-four", "tabId": 4 }
+                ],
+                "sizes": [0.5, 0.5]
+              }
+            }
+          ],
+          "activeSlotId": "split-slot",
+          "focusedCellId": "cell-four"
+        }
+      },
+      "expectedRows": [
+        { "id": "slot:tab:1", "kind": "pinnedTab", "x": 8, "y": 8, "width": 102, "height": 40 },
+        { "id": "slot:tab:2", "kind": "pinnedTab", "x": 116, "y": 8, "width": 102, "height": 40 },
+        { "id": "slot:split-slot", "kind": "tab", "x": 8, "y": 56, "width": 210, "height": 34 }
+      ],
+      "expectedSurfaces": [],
+      "expectedContentHeight": 94
+    },
+    {
+      "name": "empty-project-group",
+      "state": {
+        "shellId": "empty-project-group",
+        "sidebarWidth": 220,
+        "tabs": [
+          { "tabId": 9, "title": "Outside" }
+        ],
+        "tabGroups": [
+          {
+            "id": "project-a",
+            "name": "Radius",
+            "tabIds": [],
+            "kind": "project-chat",
+            "managed": true,
+            "projectId": "project:radius",
+            "emptyGroupOrderIndex": 0
+          }
+        ]
+      },
+      "expectedRows": [
+        { "id": "group:project-a", "kind": "groupHeader", "x": 8, "y": 8, "width": 210, "height": 34 },
+        { "id": "group-empty:project-a", "kind": "groupEmpty", "x": 32, "y": 46, "width": 180, "height": 34 },
+        { "id": "group-spacer:project-a", "kind": "groupSpacer", "x": 8, "y": 84, "width": 210, "height": 4 },
+        { "id": "slot:tab:9", "kind": "tab", "x": 8, "y": 92, "width": 210, "height": 34 }
+      ],
+      "expectedSurfaces": [
+        { "id": "group-surface:project-a", "x": 8, "y": 8, "width": 210, "height": 80 }
+      ],
+      "expectedContentHeight": 130
+    },
+    {
+      "name": "narrow-multi-row-pinned-grid",
+      "state": {
+        "shellId": "narrow-pinned",
+        "sidebarWidth": 180,
+        "tabs": [
+          { "tabId": 1, "title": "One", "pinned": true },
+          { "tabId": 2, "title": "Two", "pinned": true },
+          { "tabId": 3, "title": "Three", "pinned": true },
+          { "tabId": 4, "title": "Four", "pinned": true },
+          { "tabId": 5, "title": "Five" }
+        ]
+      },
+      "expectedRows": [
+        { "id": "slot:tab:1", "kind": "pinnedTab", "x": 8, "y": 8, "width": 53, "height": 40 },
+        { "id": "slot:tab:2", "kind": "pinnedTab", "x": 67, "y": 8, "width": 53, "height": 40 },
+        { "id": "slot:tab:3", "kind": "pinnedTab", "x": 126, "y": 8, "width": 53, "height": 40 },
+        { "id": "slot:tab:4", "kind": "pinnedTab", "x": 8, "y": 54, "width": 53, "height": 40 },
+        { "id": "slot:tab:5", "kind": "tab", "x": 8, "y": 102, "width": 170, "height": 34 }
+      ],
+      "expectedSurfaces": [],
+      "expectedContentHeight": 140
+    }
+  ]
+}

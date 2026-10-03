@@ -50,7 +50,14 @@ export class SidebarNativeTransactionSnapshotGate<
     if (!operationId || !this.pending.has(operationId)) return false
 
     const current = this.pending.get(operationId)
-    if (!current || snapshot.revision >= current.revision) {
+    if (
+      !current ||
+      snapshot.revision > current.revision ||
+      (
+        snapshot.revision === current.revision &&
+        snapshot.layoutRevision >= current.layoutRevision
+      )
+    ) {
       this.pending.set(operationId, snapshot)
     }
     return true
@@ -72,5 +79,13 @@ export class SidebarNativeTransactionSnapshotGate<
     const snapshot = this.pending.get(operationId) ?? null
     this.pending.delete(operationId)
     return snapshot
+  }
+
+  drain(): TSnapshot[] {
+    const snapshots = [...this.pending.values()].filter(
+      (snapshot): snapshot is TSnapshot => snapshot !== null,
+    )
+    this.pending.clear()
+    return snapshots
   }
 }

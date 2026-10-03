@@ -1,0 +1,14 @@
+{
+  "sourceFingerprint": "e301e7f018260a29e511cae7639cfa8ea8ef658dc0335da804eb91c467266332",
+  "sha256": "d64d5ca63cbcd2875221c997af6d7173d89577f17a07512ddb8bdeea7b286cd8",
+  "patchSha256": [
+    {
+      "path": "vendor/ghostty-web/ghostty-wasm-api.patch",
+      "sha256": "a579f64a371d64d8f139bc76fb76bff77549d406236ca1153a32b3ff0eb87b90"
+    },
+    {
+      "path": "patches/radius-wasm-api.patch",
+      "sha256": "630dfae3c5a9adfe65b381a1223037112df0ae1840c3d1ecd0664fa119c3285e"
+    }
+  ]
+}

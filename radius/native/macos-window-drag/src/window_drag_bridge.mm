@@ -32,9 +32,23 @@
 #import <AppKit/AppKit.h>
 
 #include <node_api.h>
+#include <cmath>
 #include <string>
+#include "page_window_drag.h"
 
 namespace {
+
+// Page requests arrive asynchronously, after Chromium dispatches the pointer
+// events. Keep the real AppKit press, but revoke it on release. A page cannot
+// manufacture a drag by sending coordinates or by replaying an old message.
+NSEvent* pageMouseDown = nil;
+id pageMouseMonitor = nil;
+
+void RemovePageMouseMonitor(void*) {
+  if (pageMouseMonitor) [NSEvent removeMonitor:pageMouseMonitor];
+  pageMouseMonitor = nil;
+  pageMouseDown = nil;
+}
 
 NSView* SourceViewFromHandleBuffer(napi_env env, napi_value value) {
   void* data = nullptr;
@@ -126,8 +140,35 @@ napi_value BeginWindowDrag(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value BeginPageWindowDrag(napi_env env, napi_callback_info info) {
+  size_t argc = 5;
+  napi_value args[5];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc != 5 || ![NSThread isMainThread]) return CreateBoolean(env, false);
+  NSView* sourceView = SourceViewFromHandleBuffer(env, args[0]);
+  double x = GetDoubleArgument(env, args[1], NAN);
+  double y = GetDoubleArgument(env, args[2], NAN);
+  double width = GetDoubleArgument(env, args[3], NAN);
+  double height = GetDoubleArgument(env, args[4], NAN);
+  NSPoint bottomLeft = ConvertDomScreenPointToCocoa(x, y + height);
+  NSRect allowed = NSMakeRect(bottomLeft.x, bottomLeft.y, width, height);
+  return CreateBoolean(env, RadiusBeginPageWindowDrag(sourceView, pageMouseDown, allowed,
+      {[NSEvent mouseLocation], [NSEvent pressedMouseButtons], [NSEvent modifierFlags]}));
+}
+
 napi_value Init(napi_env env, napi_value exports) {
+  if (!pageMouseMonitor) {
+    pageMouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
+        handler:^NSEvent*(NSEvent* event) {
+          pageMouseDown = event.type == NSEventTypeLeftMouseDown ? event : nil;
+          return event;
+        }];
+    napi_add_env_cleanup_hook(env, RemovePageMouseMonitor, nullptr);
+  }
   napi_property_descriptor properties[] = {
+      {"beginPageWindowDrag", nullptr, BeginPageWindowDrag, nullptr, nullptr,
+       nullptr, napi_default, nullptr},
       {"beginWindowDrag", nullptr, BeginWindowDrag, nullptr, nullptr,
        nullptr, napi_default, nullptr},
   };

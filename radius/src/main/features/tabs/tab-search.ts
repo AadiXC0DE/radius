@@ -9,6 +9,11 @@
 
 import { BrowserWindow, ipcMain } from 'electron'
 
+import {
+  getNativeBrowserShellBridge,
+  type NativeBrowserShellTabSearchRequest,
+} from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
 import {
   TAB_SEARCH_HIDE_POPOVER_CHANNEL,
@@ -20,6 +25,10 @@ import {
   type TabSearchPopoverShowResponse,
 } from '@shared/tab-search/contracts'
 import { getNativeTabSearchPopoverBridge } from '@main/features/tabs/native-tab-search-popover-bridge'
+import {
+  TabSearchPromptRegistry,
+  type TabSearchPromptRecord,
+} from '@main/features/tabs/tab-search-prompt-registry'
 
 const DISMISSED_RESPONSE: TabSearchPopoverShowResponse = {
   action: 'dismiss',
@@ -27,7 +36,9 @@ const DISMISSED_RESPONSE: TabSearchPopoverShowResponse = {
 }
 
 export function registerTabSearchHandlers(): void {
-  const bridge = getNativeTabSearchPopoverBridge()
+  const legacyBridge = getNativeTabSearchPopoverBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
+  const prompts = new TabSearchPromptRegistry()
 
   ipcMain.handle(
     TAB_SEARCH_SHOW_POPOVER_CHANNEL,
@@ -42,14 +53,9 @@ export function registerTabSearchHandlers(): void {
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return DISMISSED_RESPONSE
       }
-      if (!bridge.isAvailable()) {
-        return DISMISSED_RESPONSE
-      }
-
-      const sourceWindowHandle = sourceWindow.getNativeWindowHandle()
-
       try {
-        const promptId = String(request?.promptId ?? '')
+        const promptId = String(request?.promptId ?? '').slice(0, 256)
+        if (!promptId) return DISMISSED_RESPONSE
         const sender = event.sender
         // Forward each highlight change as a one-way event back to the
         // calling renderer. The TabSearchButton subscribes to this and
@@ -60,10 +66,8 @@ export function registerTabSearchHandlers(): void {
           const payload: TabSearchHoverPreviewEvent = { promptId, tabId }
           sender.send(TAB_SEARCH_HOVER_PREVIEW_EVENT, payload)
         }
-        const intent = await bridge.showTabSearchPopover(
+        const payload: NativeBrowserShellTabSearchRequest = {
           promptId,
-          sourceWindowHandle,
-          {
             anchorRect: {
               x: Number(request?.anchorRect?.x) || 0,
               y: Number(request?.anchorRect?.y) || 0,
@@ -107,22 +111,65 @@ export function registerTabSearchHandlers(): void {
             // dropping `placement` here is what made the sidebar
             // popover always open with the default right-edge
             // alignment regardless of what the renderer requested.
-            placement: request?.placement === 'left' ? 'left' : 'below',
+            placement: request?.placement === 'above'
+              ? 'above'
+              : request?.placement === 'left' ? 'left' : 'below',
+            presentationTarget:
+              request?.presentationTarget === 'native-shell-tab-search-control'
+                ? 'native-shell-tab-search-control'
+                : undefined,
             appearance: getNativeAppearanceForWindow(sourceWindow),
-          },
-          onPreview,
-        )
-        // The native menu can be opened while an embedded contentview owns
-        // first responder. When keyboard selection closes the menu, AppKit
-        // may restore that now-hidden guest view as the responder; subsequent
-        // mouse movement over browser chrome is then routed inconsistently.
-        // Return focus to the chrome renderer before it applies the tab switch.
-        // TabSearchButton requests `focus: 'preserve'` so the new guest does
-        // not immediately take ownership back.
-        if (intent.action === 'select' && !sender.isDestroyed()) {
-          sender.focus()
         }
-        return intent
+        const nativeShellId = getNativeBrowserShellIdForWebContents(sender)
+        const useSwift =
+          process.env.RADIUS_SWIFT_TAB_SEARCH !== '0'
+          && payload.presentationTarget === 'native-shell-tab-search-control'
+          && nativeShellId !== null
+          && nativeShellBridge.isTabSearchAvailable()
+        let record: TabSearchPromptRecord
+        let showIntent: () => Promise<TabSearchPopoverShowResponse | null>
+        if (useSwift && nativeShellId) {
+          record = {
+            promptId,
+            senderId: sender.id,
+            hide: () => nativeShellBridge.hideTabSearch(nativeShellId, promptId),
+          }
+          showIntent = () => nativeShellBridge.showTabSearch(
+            nativeShellId,
+            payload,
+            onPreview,
+          )
+        } else {
+          if (!legacyBridge.isAvailable()) return DISMISSED_RESPONSE
+          record = {
+            promptId,
+            senderId: sender.id,
+            hide: () => legacyBridge.hideTabSearchPopover(promptId),
+          }
+          showIntent = () => legacyBridge.showTabSearchPopover(
+            promptId,
+            sourceWindow.getNativeWindowHandle(),
+            payload,
+            onPreview,
+          )
+        }
+        prompts.replace(record)
+        try {
+          let intent = await showIntent()
+          if (intent === null && useSwift) {
+            if (!legacyBridge.isAvailable()) return DISMISSED_RESPONSE
+            record.hide = () => legacyBridge.hideTabSearchPopover(promptId)
+            intent = await legacyBridge.showTabSearchPopover(
+              promptId,
+              sourceWindow.getNativeWindowHandle(),
+              payload,
+              onPreview,
+            )
+          }
+          return intent ?? DISMISSED_RESPONSE
+        } finally {
+          prompts.release(record)
+        }
       } catch (error) {
         console.error('[browser-shell] tab-search popover bridge error', error)
         return DISMISSED_RESPONSE
@@ -132,9 +179,10 @@ export function registerTabSearchHandlers(): void {
 
   ipcMain.handle(
     TAB_SEARCH_HIDE_POPOVER_CHANNEL,
-    (_event, request: TabSearchPopoverHideRequest): boolean => {
-      if (!bridge.isAvailable()) return false
-      return bridge.hideTabSearchPopover(String(request?.promptId ?? ''))
+    (event, request: TabSearchPopoverHideRequest): boolean => {
+      const promptId = String(request?.promptId ?? '').slice(0, 256)
+      if (!promptId) return false
+      return prompts.dismiss(event.sender.id, promptId)
     },
   )
 }

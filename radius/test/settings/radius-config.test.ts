@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { parse } from 'smol-toml'
+import { RadiusConfigFile, validateRadiusConfiguration } from '../../src/main/features/settings/radius-config-file'
+import { patchConfigToml } from '../../src/main/features/settings/config-toml-edit'
+import { migrateRetiredTerminalConfig } from '../../src/main/features/settings/retired-terminal-config'
+
+test('editing settings preserves comments, multiline values, quoted IDs and unrelated tables', () => {
+  const source = '# keep\n[appearance]\ntheme = "dark" # appearance\n[shortcuts]\n"tabs.close" = [\n "CommandOrControl+W", # key\n]\n[notes]\ntext = """[appearance]\ntheme = \\"unchanged\\"\n"""\n'
+  const next = patchConfigToml(source, ['appearance', 'theme'], 'light')
+  assert.equal(next, source.replace('theme = "dark"', 'theme = "light"'))
+  const rebound = patchConfigToml(next, ['shortcuts', 'tabs.close'], [])
+  assert.deepEqual(parse(rebound).shortcuts, { 'tabs.close': [] })
+  assert.ok(rebound.includes('[notes]\ntext ='))
+})
+
+test('edits support dotted keys, inline tables, insertions, deletion and false values', () => {
+  let source = 'appearance = { theme = "dark", other = true } # keep\n[actions]\ntab_to_activate = true\n'
+  source = patchConfigToml(source, ['appearance', 'theme'], 'light')
+  source = patchConfigToml(source, ['actions', 'tab_to_activate'], false)
+  source = patchConfigToml(source, ['shortcuts', 'tabs.close'], [])
+  source = patchConfigToml(source, ['actions', 'pinned'], ['tabs.close'])
+  source = patchConfigToml(source, ['actions', 'tab_to_activate'], undefined)
+  assert.deepEqual(parse(source).appearance, { theme: 'light', other: true })
+  assert.deepEqual(parse(source).actions, { pinned: ['tabs.close'] })
+  assert.ok(source.includes('# keep'))
+  assert.equal(patchConfigToml('appearance.theme = "dark"\n', ['appearance', 'theme'], 'light'), 'appearance.theme = "light"\n')
+})
+
+test('one-time migration backs up original files and config wins thereafter', t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-config-')); t.after(() => rmSync(home, { recursive: true, force: true }))
+  const settings = join(home, 'settings.toml'), preferences = join(home, 'settings-preferences.json'), keys = join(home, 'keybindings.json')
+  writeFileSync(settings, '# my chat\n[chat]\neffort = "high"\n')
+  writeFileSync(preferences, JSON.stringify({ themePreference: 'dark', agentCompletionSound: true, hideOpenAIReasoningEvents: false, tabLayout: 'horizontal', agentHarnessModelCatalogs: { secret: 'runtime' } }))
+  writeFileSync(keys, JSON.stringify({ platforms: { [process.platform]: { overrides: { 'tabs.close': null } } } }))
+  const file = new RadiusConfigFile(join(home, 'config.toml'), [{ path: settings, kind: 'settings' }, { path: preferences, kind: 'preferences' }, { path: keys, kind: 'keybindings' }])
+  const config = file.read()
+  assert.equal(config.appearance?.theme, 'dark')
+  assert.equal(config.preferences?.agent_completion_sound, true)
+  assert.equal(config.preferences?.hide_reasoning_events, false)
+  assert.equal(config.preferences?.tab_layout, 'sidebar')
+  assert.equal(config.chat?.effort, 'high')
+  assert.deepEqual(config.shortcuts?.['tabs.close'], [])
+  assert.ok(!readFileSync(file.path, 'utf8').includes('runtime'))
+  for (const path of [settings, preferences, keys]) assert.ok(existsSync(path + '.pre-config-toml.bak'))
+  writeFileSync(settings, '[chat]\neffort = "low"')
+  assert.equal(new RadiusConfigFile(file.path, [{ path: settings, kind: 'settings' }]).read().chat?.effort, 'high')
+  rmSync(file.path)
+  assert.equal(new RadiusConfigFile(file.path, [{ path: settings, kind: 'settings' }]).read().chat?.effort, undefined, 'a deliberate config reset must not reimport old stores')
+})
+
+test('GUI object settings update and reset hand-written tables without touching siblings', () => {
+  const source = '[profiles.default]\nname = "Work"\n[profiles.default.search_provider]\nid = "google" # engine\nname = "Google"\nsearchUrlTemplate = "https://example.com?q={searchTerms}"\n[notes]\ntext = "keep"\n'
+  const provider = { id: 'example', name: 'Example', searchUrlTemplate: 'https://example.com/search?q={searchTerms}' }
+  const next = patchConfigToml(source, ['profiles', 'default', 'search_provider'], provider)
+  assert.deepEqual((parse(next).profiles as Record<string, Record<string, unknown>>).default.search_provider, provider)
+  assert.ok(next.includes('# engine'))
+  const cleared = patchConfigToml(next, ['profiles', 'default', 'search_provider'], undefined)
+  assert.deepEqual(parse(cleared), { profiles: { default: { name: 'Work' } }, notes: { text: 'keep' } })
+})
+
+test('malformed manual edits retain last good config and cannot be overwritten by Settings', t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-config-')); t.after(() => rmSync(home, { recursive: true, force: true }))
+  const file = new RadiusConfigFile(join(home, 'config.toml'))
+  file.update([{ path: ['appearance', 'theme'], value: 'dark' }])
+  writeFileSync(file.path, '[appearance]\ntheme = "unfinished')
+  assert.equal(file.read(true).appearance?.theme, 'dark')
+  assert.match(file.diagnostic!, /config.toml/)
+  assert.throws(() => file.update([{ path: ['appearance', 'theme'], value: 'light' }]))
+  assert.equal(readFileSync(file.path, 'utf8'), '[appearance]\ntheme = "unfinished')
+  writeFileSync(file.path, '[appearance]\ntheme = "light"')
+  assert.equal(file.read(true).appearance?.theme, 'light')
+  assert.equal(file.diagnostic, null)
+})
+
+test('config validates action identities, URL safety, duplicates and shortcut ownership', () => {
+  assert.throws(() => validateRadiusConfiguration({ shortcuts: { missing: ['Command+K'] } }), /Unknown shortcut/)
+  assert.throws(() => validateRadiusConfiguration({ shortcuts: { 'tabs.close': ['X'] } }), /modifier/)
+  assert.throws(() => validateRadiusConfiguration({ shortcuts: { 'tabs.close': ['Command+K'], 'tabs.next': ['Command+K'] } }), /conflict/)
+  assert.throws(() => validateRadiusConfiguration({ shortcuts: { 'tabs.close': ['CommandOrControl+Shift+-'] } }), /page.zoom-out/)
+  assert.throws(() => validateRadiusConfiguration({ actions: { custom: [{ id: 'custom.bad', label: 'Bad', command: 'browser.open-url', args: { url: 'javascript:alert(1)', target: 'new-tab' } }] } }), /HTTP/)
+  assert.throws(() => validateRadiusConfiguration({ actions: { overrides: { 'tabs.close': { shortcuts: [] } } } }), /\[shortcuts\]/)
+  assert.doesNotThrow(() => validateRadiusConfiguration({ actions: { custom: [{ id: 'custom.dashboard', label: 'Dashboard', command: 'browser.open-url', args: { url: 'https://example.com', target: 'new-tab' } }] }, shortcuts: { 'custom.dashboard': ['Command+Alt+J'] } }))
+})
+
+test('retired terminal config becomes split bindings without invalidating settings or rewriting reads', t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-terminal-config-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const source = '# keep my settings\nversion = 1\n[appearance]\ntheme = "dark"\n[shortcuts]\n"terminal.toggle" = ["Control+Alt+T"]\n[shortcut_conflicts]\n"terminal.toggle" = "website-first"\n[actions]\npinned = ["terminal.toggle", "terminal.split-down"]\n[actions.overrides."terminal.toggle"]\nlabel = "Toggle Terminal"\n'
+  const migrated = migrateRetiredTerminalConfig(source, 'darwin')
+  const parsed = parse(migrated)
+  assert.deepEqual(parsed.shortcuts, { 'terminal.split-down': ['Command+J', 'Control+Alt+T'] })
+  assert.deepEqual(parsed.shortcut_conflicts, { 'terminal.split-down': 'website-first' })
+  assert.deepEqual((parsed.actions as { pinned: string[] }).pinned, ['terminal.split-down'])
+  assert.ok(!migrated.includes('terminal.toggle'))
+  assert.ok(!migrated.includes('Toggle Terminal'))
+  assert.ok(migrated.includes('# keep my settings'))
+  assert.equal(migrateRetiredTerminalConfig(migrated, 'darwin'), migrated)
+  const file = new RadiusConfigFile(join(home, 'config.toml'))
+  writeFileSync(file.path, source)
+  assert.equal(file.read().appearance?.theme, 'dark')
+  assert.equal(file.diagnostic, null)
+  assert.equal(readFileSync(file.path, 'utf8'), source, 'Reading alone never rewrites user settings')
+  file.update([{ path: ['appearance', 'theme'], value: 'light' }])
+  assert.ok(!readFileSync(file.path, 'utf8').includes('terminal.toggle'))
+  assert.ok(readFileSync(file.path, 'utf8').includes('# keep my settings'))
+})
+
+test('explicit split bindings or disabling take precedence over a retired terminal override', () => {
+  for (const value of ['[]', '["Command+Alt+J"]']) {
+    const source = `[shortcuts]\n"terminal.toggle" = ["Control+Alt+T"]\n"terminal.split-down" = ${value}\n`
+    assert.deepEqual(parse(migrateRetiredTerminalConfig(source, 'darwin')).shortcuts,
+      { 'terminal.split-down': value === '[]' ? [] : ['Command+Alt+J'] })
+  }
+  assert.deepEqual(parse(migrateRetiredTerminalConfig('[shortcuts]\n"terminal.toggle" = []\n', 'darwin')).shortcuts,
+    { 'terminal.split-down': ['Command+J'] })
+  assert.deepEqual(parse(migrateRetiredTerminalConfig('[shortcuts]\n"terminal.toggle" = []\n', 'linux')).shortcuts,
+    { 'terminal.split-down': [] })
+})
+
+test('invalid legacy TOML preserves files, reports a diagnostic and can be repaired', t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-config-')); t.after(() => rmSync(home, { recursive: true, force: true }))
+  const legacy = join(home, 'settings.toml')
+  writeFileSync(legacy, '[chat]\neffort = "unfinished')
+  const file = new RadiusConfigFile(join(home, 'config.toml'), [{ path: legacy, kind: 'settings' }])
+  assert.deepEqual(file.read(), {})
+  assert.match(file.diagnostic!, /migrate/)
+  assert.equal(existsSync(file.path), false)
+  writeFileSync(legacy, '[chat]\neffort = "high"')
+  assert.equal(file.read().chat?.effort, 'high')
+})
+
+test('watcher publishes manual edits and diagnostics without publishing invalid values', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-config-')); t.after(() => rmSync(home, { recursive: true, force: true }))
+  const file = new RadiusConfigFile(join(home, 'config.toml'))
+  const stop = file.startWatching(); t.after(stop)
+  const event = () => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => { unsubscribe(); reject(new Error('no config change event')) }, 3000)
+    const unsubscribe = file.subscribe(() => { clearTimeout(timer); unsubscribe(); resolve() })
+  })
+  let changed = event()
+  writeFileSync(file.path, '[appearance]\ntheme = "dark"\n')
+  await changed
+  assert.equal(file.read().appearance?.theme, 'dark')
+  changed = event()
+  writeFileSync(file.path, '[appearance]\ntheme = "invalid"\n')
+  await changed
+  assert.equal(file.read().appearance?.theme, 'dark')
+  assert.match(file.diagnostic!, /appearance.theme/)
+})

@@ -30,7 +30,7 @@ export function registerTabDestroyedCleanup(
     return
   }
 
-  const fromId = window.webContents?.fromId
+  const fromId = typeof window === 'undefined' ? undefined : window.webContents?.fromId
   if (!fromId) return
   // This registry needs stable handle identity plus the global `destroyed`
   // dispatch only. A default fromId lookup hydrates browser-tab, media, and

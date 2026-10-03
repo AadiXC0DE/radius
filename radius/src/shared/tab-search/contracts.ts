@@ -56,11 +56,7 @@ export interface TabSearchRecentlyClosedEntry {
 }
 
 /**
- * Where the popover sits relative to the chevron anchor. Both
- * placements drop the popover BELOW the chevron — the difference is
- * which horizontal edge of the popover aligns with the chevron, so
- * that the popover opens away from the closest window edge in either
- * layout.
+ * Where the popover sits relative to the chevron anchor.
  *  - `below` (default): popover hangs down from the anchor with its
  *    RIGHT edge aligned to the anchor's right edge (extends leftward).
  *    Used by the top-of-window tab bar where the chevron lives at the
@@ -69,8 +65,10 @@ export interface TabSearchRecentlyClosedEntry {
  *    aligned to the anchor's left edge (extends rightward). Used by
  *    the sidebar layout where the chevron lives in the top-left of
  *    the window.
+ *  - `above`: popover opens UPWARD with its LEFT edge aligned to the
+ *    anchor's left edge. Used by the bottom-of-sidebar tab-search button.
  */
-export type TabSearchPopoverPlacement = 'below' | 'left'
+export type TabSearchPopoverPlacement = 'below' | 'left' | 'above'
 
 export interface TabSearchPopoverShowRequest {
   /** Caller-supplied id paired with hide() for programmatic dismissal. */
@@ -89,6 +87,11 @@ export interface TabSearchPopoverShowRequest {
   recentlyClosedEntries?: TabSearchRecentlyClosedEntry[]
   /** Optional placement hint. Defaults to `below` when omitted. */
   placement?: TabSearchPopoverPlacement
+  /**
+   * Integrated native-shell callers anchor to the AppKit tab-search control.
+   * Omitted for legacy DOM and sidebar-overlay callers.
+   */
+  presentationTarget?: 'native-shell-tab-search-control'
 }
 
 export type TabSearchPopoverAction =

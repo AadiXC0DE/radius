@@ -7,9 +7,8 @@
  * `browserShellTabExtrasStore` and remain inline in the provider.
  */
 
-import type {
-  BrowserShellChatHostState,
-} from './browser-shell-chat-host'
+import type { BrowserShellChatHostState } from './browser-shell-chat-host-state'
+import { getBrowserShellConversationScopeId } from '@shared/chat/conversation-scope'
 import type {
   BrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection,
@@ -20,6 +19,13 @@ import type {
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import type { BrowserShellChatConversation } from '../context/chat-conversations-state'
+import type { BrowserShellChatTabExtras } from '../context/chat-conversations-state'
+import {
+  createProjectRecord,
+  projectIdForRootPath,
+  withProjectWorkspace,
+} from '../lib/chat-project-domain'
+import type { ProjectTabBindingEvent } from '@renderer/features/tabs/runtime/project-tab-binding-service'
 import { normalizeBrowserShellChatMode } from '../runtime/browser-shell-runtime-selection'
 
 /**
@@ -40,6 +46,111 @@ export interface ChatHostReducerDeps {
   ) => string | undefined
   normalizeIntelligenceLevel: (level?: string | null, model?: string | null) => PiCodexIntelligenceLevel
   normalizeSpeed: (speed?: string | null, model?: string | null) => PiCodexSpeed
+}
+
+function dedupeConversations(
+  conversations: readonly BrowserShellChatConversation[],
+): BrowserShellChatConversation[] {
+  const seen = new Set<string>()
+  return conversations.filter((conversation) => {
+    if (seen.has(conversation.id)) return false
+    seen.add(conversation.id)
+    return true
+  })
+}
+
+/**
+ * Temporary React projection for the framework-independent project-tab binding
+ * stream. It deliberately changes only tab-page bindings and conversation
+ * scope; unrelated tab bindings remain untouched.
+ */
+export function applyProjectTabBindingEventToChatHostState(
+  state: BrowserShellChatHostState,
+  event: ProjectTabBindingEvent,
+  deps: ChatHostReducerDeps,
+  now = Date.now(),
+): BrowserShellChatHostState {
+  const project = createProjectRecord(
+    event.workspace.rootPath,
+    event.workspace.label,
+    now,
+    state.projectsById[projectIdForRootPath(event.workspace.rootPath)],
+    {
+      kind: event.workspace.kind,
+      workspaceId: event.workspace.id,
+      sourceProjectPath: event.workspace.sourceProjectPath,
+    },
+  )
+  const workspaceExtras: Partial<BrowserShellChatTabExtras> = {
+    projectPath: project.rootPath,
+    projectLabel: project.label,
+    persistenceRootPath: project.rootPath,
+    workspaceKind: event.workspace.kind,
+    workspaceId: event.workspace.id,
+    sourceProjectPath: event.workspace.sourceProjectPath,
+  }
+  const tabExtrasById = event.tabIds.reduce<BrowserShellChatHostState['tabExtrasById']>(
+    (next, tabId) => ({
+      ...next,
+      [tabId]: { ...next[tabId], ...workspaceExtras },
+    }),
+    state.tabExtrasById,
+  )
+  let nextState: BrowserShellChatHostState = {
+    ...state,
+    projectsById: { ...state.projectsById, [project.id]: project },
+    tabExtrasById,
+  }
+
+  if (event.kind !== 'attached') return nextState
+
+  const browserTabId = event.tabIds[0]
+  const hasPreviousExtras = Object.prototype.hasOwnProperty.call(
+    event.previousExtrasByTabId,
+    browserTabId,
+  )
+  const previousExtras = hasPreviousExtras
+    ? event.previousExtrasByTabId[browserTabId]
+    : state.tabExtrasById[browserTabId]
+  const sourceScopeId = getBrowserShellConversationScopeId({
+    browserTabId,
+    profileId: previousExtras?.profileId,
+    projectPath: previousExtras?.projectPath,
+    browsingSessionId: previousExtras?.browsingSessionId,
+  })
+  const targetScopeId = getBrowserShellConversationScopeId({
+    browserTabId,
+    projectPath: project.rootPath,
+  })
+  const conversationId = state.activeConversationIdByBrowserTabId[browserTabId]
+  const conversation = state.conversationsByScopeId[sourceScopeId]?.find(
+    (candidate) => candidate.id === conversationId,
+  )
+  if (!conversation) return nextState
+
+  const migratedConversation = withProjectWorkspace(conversation, project)
+  const sourceConversations = (state.conversationsByScopeId[sourceScopeId] ?? []).filter(
+    (candidate) => candidate.id !== conversation.id,
+  )
+  const targetConversations = sourceScopeId === targetScopeId
+    ? sourceConversations
+    : state.conversationsByScopeId[targetScopeId] ?? []
+  nextState = {
+    ...nextState,
+    conversationsByScopeId: {
+      ...state.conversationsByScopeId,
+      [sourceScopeId]: sourceConversations,
+      [targetScopeId]: dedupeConversations([
+        migratedConversation,
+        ...targetConversations,
+      ]),
+    },
+  }
+  return chatHostReducer(nextState, {
+    kind: 'setRuntimeSelection',
+    conversationId,
+    patch: { agentExecutionMode: 'project' },
+  }, deps)
 }
 
 export function dismissedCurrentTabKey(

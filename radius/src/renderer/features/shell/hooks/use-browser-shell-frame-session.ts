@@ -1,22 +1,14 @@
 import * as React from 'react'
-import { requestBrowserFocus } from '@renderer/features/navigation/lib/browser-focus-intent'
 
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
 import { useTabsFrame } from '@renderer/features/tabs/context/tabs-context'
 import { flattenLeaves, findLeaf, type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
-import { useTimedFlag } from '@renderer/shared/hooks/use-timed-flag'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import {
   FIND_COMMAND_EVENT,
   type FindCommand,
 } from '@renderer/features/shell/lib/find-in-page-result'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
-import {
-  CONTENTVIEW_HTML_FULLSCREEN_CHANGE_EVENT,
-  parseContentViewHtmlFullscreenChangeDetail,
-} from '@renderer/features/contentview/lib/html-fullscreen-events'
-import { permissionSiteTrace } from '@renderer/shared/permission-site-trace'
 import type {
   BrowserShellChromeVariant,
   BrowserShellFrameContextValue,
@@ -24,28 +16,8 @@ import type {
 } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import type { BrowserShellFrameSurface } from '@renderer/features/shell/lib/browser-shell-frame-surface'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { getWindowRendererContentFullscreenController } from '@renderer/features/contentview/runtime/renderer-content-fullscreen-controller'
 
-const CHAT_BUTTON_OPENING_RESERVE_MS = 800
-
-function htmlFullscreenWindowMetricsForDebug(): Record<string, unknown> {
-  const root = document.documentElement
-  return {
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    outerWidth: window.outerWidth,
-    outerHeight: window.outerHeight,
-    devicePixelRatio: window.devicePixelRatio,
-    screenWidth: window.screen.width,
-    screenHeight: window.screen.height,
-    screenAvailWidth: window.screen.availWidth,
-    screenAvailHeight: window.screen.availHeight,
-    rootClientWidth: root.clientWidth,
-    rootClientHeight: root.clientHeight,
-    rootDatasetFullscreen: root.dataset.contentviewHtmlFullscreen ?? null,
-    rootDatasetFullscreenWebContentsId:
-      root.dataset.contentviewHtmlFullscreenWebcontentsId ?? null,
-  }
-}
 
 type BrowserFrameRenderCauseInputs = Record<string, unknown>
 
@@ -92,7 +64,7 @@ export interface BrowserShellFrameSession {
 
 /**
  * Composes the browser-shell frame's runtime: tab routing, profile,
- * chat-panel, contentview registry, and global
+ * contentview registry, and global
  * find shortcuts. Hands back a `frameContext` for the split tree to
  * consume and a `surface` model for the visual shell to render.
  */
@@ -123,12 +95,14 @@ export function useBrowserShellFrameSession({
     separateTabFromSplit,
     setSplitSizes,
     bindContentView,
-    openChatPanelForActiveTab,
   } = useTabsFrame()
   const currentProfile = useCurrentProfile()
-  const { close: closeChatPanel, mode: chatPanelMode } = useChatPanelSurfaceState()
-  const chatPanelOpen = chatPanelMode !== 'closed'
-  const [htmlFullscreenWebContentsId, setHtmlFullscreenWebContentsId] = React.useState<number | null>(null)
+  const contentFullscreenController = getWindowRendererContentFullscreenController()
+  const htmlFullscreenWebContentsId = React.useSyncExternalStore(
+    contentFullscreenController.subscribe,
+    contentFullscreenController.getSnapshot,
+    contentFullscreenController.getSnapshot,
+  )
 
   const activeSlot = (
     activeTabId === null
@@ -148,104 +122,6 @@ export function useBrowserShellFrameSession({
   const isSplit = visibleLeaves.length > 1
   const firstVisibleCellId = visibleLeaves[0]?.id ?? null
   const lastVisibleCellId = visibleLeaves[visibleLeaves.length - 1]?.id ?? null
-
-  const {
-    active: chatButtonOpening,
-    start: startChatButtonOpening,
-    clear: clearChatButtonOpening,
-  } = useTimedFlag(CHAT_BUTTON_OPENING_RESERVE_MS)
-
-  React.useEffect(() => {
-    if (chatPanelOpen) clearChatButtonOpening()
-  }, [chatPanelOpen, clearChatButtonOpening])
-
-  React.useEffect(() => {
-    const handleHtmlFullscreenChange = (event: Event) => {
-      const detail = parseContentViewHtmlFullscreenChangeDetail(
-        event instanceof CustomEvent ? event.detail : null,
-      )
-      if (!detail) return
-      setHtmlFullscreenWebContentsId((current) => {
-        const next = detail.fullscreen
-          ? detail.webContentsId
-          : current === detail.webContentsId
-            ? null
-            : current
-        permissionSiteTrace('radius.renderer.fullscreen', '[H18][H19] frame html fullscreen state observed', {
-          ...detail,
-          previousWebContentsId: current,
-          nextWebContentsId: next,
-          metrics: htmlFullscreenWindowMetricsForDebug(),
-        })
-        return next
-      })
-    }
-    window.addEventListener(
-      CONTENTVIEW_HTML_FULLSCREEN_CHANGE_EVENT,
-      handleHtmlFullscreenChange,
-    )
-    return () => {
-      window.removeEventListener(
-        CONTENTVIEW_HTML_FULLSCREEN_CHANGE_EVENT,
-        handleHtmlFullscreenChange,
-      )
-    }
-  }, [])
-
-  React.useEffect(() => {
-    if (htmlFullscreenWebContentsId === null) return
-    const fullscreenOwnerVisible = visibleTabIds.some((tabId) => {
-      const webContents = getWebContentsById(tabId)
-      return webContents?.id === htmlFullscreenWebContentsId
-    })
-    if (fullscreenOwnerVisible) return
-
-    permissionSiteTrace('radius.renderer.fullscreen', '[H19] clear stale html fullscreen owner', {
-      webContentsId: htmlFullscreenWebContentsId,
-      visibleTabIds,
-      metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-    })
-    setHtmlFullscreenWebContentsId(null)
-  }, [getWebContentsById, htmlFullscreenWebContentsId, visibleTabIds])
-
-  React.useEffect(() => {
-    const root = document.documentElement
-    if (htmlFullscreenWebContentsId === null) {
-      permissionSiteTrace('radius.renderer.fullscreen', '[H19] clear root html fullscreen dataset', {
-        metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-      })
-      delete root.dataset.contentviewHtmlFullscreen
-      delete root.dataset.contentviewHtmlFullscreenWebcontentsId
-      return undefined
-    }
-    const id = String(htmlFullscreenWebContentsId)
-    permissionSiteTrace('radius.renderer.fullscreen', '[H19] set root html fullscreen dataset:start', {
-      webContentsId: htmlFullscreenWebContentsId,
-      metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-    })
-    root.dataset.contentviewHtmlFullscreen = 'true'
-    root.dataset.contentviewHtmlFullscreenWebcontentsId = id
-    permissionSiteTrace('radius.renderer.fullscreen', '[H19] set root html fullscreen dataset:applied', {
-      webContentsId: htmlFullscreenWebContentsId,
-      metricsAfter: htmlFullscreenWindowMetricsForDebug(),
-    })
-    const raf = window.requestAnimationFrame(() => {
-      permissionSiteTrace('radius.renderer.fullscreen', '[H19] set root html fullscreen dataset:after-raf', {
-        webContentsId: htmlFullscreenWebContentsId,
-        metricsAfterRaf: htmlFullscreenWindowMetricsForDebug(),
-      })
-    })
-    return () => {
-      window.cancelAnimationFrame(raf)
-      if (root.dataset.contentviewHtmlFullscreenWebcontentsId !== id) return
-      permissionSiteTrace('radius.renderer.fullscreen', '[H19] cleanup root html fullscreen dataset', {
-        webContentsId: htmlFullscreenWebContentsId,
-        metricsBefore: htmlFullscreenWindowMetricsForDebug(),
-      })
-      delete root.dataset.contentviewHtmlFullscreen
-      delete root.dataset.contentviewHtmlFullscreenWebcontentsId
-    }
-  }, [htmlFullscreenWebContentsId])
 
   const focusCell = React.useCallback(
     (cellId: string, options?: Parameters<typeof focusSplitCell>[1]) => {
@@ -313,30 +189,6 @@ export function useBrowserShellFrameSession({
     [splitTabWithUrl],
   )
 
-  const toggleChatPanel = React.useCallback(
-    () => {
-      if (chatPanelOpen) {
-        clearChatButtonOpening()
-        closeChatPanel()
-        return
-      }
-      startChatButtonOpening()
-      requestBrowserFocus(null, 'sidechat')
-      void openChatPanelForActiveTab()
-        .then((tabId) => {
-          if (tabId === null) clearChatButtonOpening()
-        })
-        .catch(clearChatButtonOpening)
-    },
-    [
-      chatPanelOpen,
-      clearChatButtonOpening,
-      closeChatPanel,
-      openChatPanelForActiveTab,
-      startChatButtonOpening,
-    ],
-  )
-
   const dispatchFindCommand = React.useCallback((command: FindCommand) => {
     if (!chromeVisible) return
     window.dispatchEvent(
@@ -349,11 +201,6 @@ export function useBrowserShellFrameSession({
   useBrowserShortcut('page.find', () => dispatchFindCommand('open'))
   useBrowserShortcut('page.find-next', () => dispatchFindCommand('next'))
   useBrowserShortcut('page.find-prev', () => dispatchFindCommand('previous'))
-  useBrowserShortcut('chat.toggle-side-panel', () => {
-    if (!chromeVisible || chromeVariant === 'page-popup') return
-    toggleChatPanel()
-  })
-
   const findLeafInActiveSlot = React.useCallback(
     (cellId: string) => (activeSlot ? findLeaf(activeSlot.root, cellId) : null),
     [activeSlot],
@@ -421,9 +268,6 @@ export function useBrowserShellFrameSession({
     openUrlInSplit,
     setSplitSizes,
     sidebar,
-    chatPanelOpen,
-    chatButtonOpening,
-    toggleChatPanel,
     findLeafInActiveSlot,
   })
 
@@ -458,9 +302,6 @@ export function useBrowserShellFrameSession({
       openUrlInSplit,
       setSplitSizes,
       sidebar,
-      chatButtonAvailable: chromeVariant !== 'page-popup' && !chatPanelOpen && !chatButtonOpening,
-      reserveChatButtonSlot: chromeVariant !== 'page-popup' && !chatPanelOpen && chatButtonOpening,
-      toggleChatPanel,
       findLeaf: findLeafInActiveSlot,
     }),
     [
@@ -471,8 +312,6 @@ export function useBrowserShellFrameSession({
       chromeVariant,
       chromeVisible,
       closeWindowOnLastTab,
-      chatButtonOpening,
-      chatPanelOpen,
       closeCell,
       findLeafInActiveSlot,
       firstVisibleCellId,
@@ -496,7 +335,6 @@ export function useBrowserShellFrameSession({
       splitWithNewTab,
       splitWithTab,
       tabs,
-      toggleChatPanel,
     ],
   )
 

@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { RendererWorktreeLifecycleService } from '../../src/renderer/features/tabs/runtime/renderer-worktree-lifecycle-service'
+import { browserShellTabExtrasStore as extras } from '../../src/renderer/features/tabs/state/tab-extras-store'
+import { projectIdForRootPath } from '../../src/renderer/features/chat/lib/chat-project-domain'
+import type { RendererProjectCommandContext } from '../../src/renderer/features/tabs/runtime/renderer-project-command-service'
+import type { BrowserShellWorkspaceRecord } from '../../src/shared/worktrees/contracts'
+
+function fixture() {
+  extras.clear()
+  for (const id of [7, 8]) extras.updateExtras(id, { projectPath: '/old', projectLabel: 'Old',
+    workspaceKind: 'worktree', workspaceId: 'old', worktreeStatus: 'failed', worktreeError: 'failure' })
+  extras.updateExtras(9, { workspaceId: 'unrelated' })
+  let commit!: (value: unknown) => void
+  const transactions: unknown[] = []
+  const publications: unknown[] = []
+  const group = { id: 'group', name: 'Old', tabIds: [7, 8, 9], kind: 'project-chat',
+    projectId: projectIdForRootPath('/old') }
+  const context = { tabGroups: [group], tabs: [7, 8, 9].map(tabId => ({ tabId, metadata: {}, pinned: false })),
+    getWebContentsById: (id: number) => group.tabIds.includes(id) ? { id } : null,
+    commitNativeWorktreeRename: (input: unknown) => {
+      transactions.push(input)
+      return new Promise(resolve => { commit = resolve })
+    },
+  } as unknown as RendererProjectCommandContext
+  const workspace: BrowserShellWorkspaceRecord = { id: 'new', kind: 'worktree', rootPath: '/new', label: 'New',
+    sourceProjectPath: '/source', createdAt: 1, updatedAt: 1, lastUsedAt: 1 }
+  const service = new RendererWorktreeLifecycleService(() => context, {
+    attach: () => { assert.fail('retry must not clear the draft through reattachment') },
+    rename: (ids, record) => { publications.push({ ids, record }) },
+  })
+  return { service, workspace, transactions, publications, group, commit: (value: unknown) => commit(value) }
+}
+
+test('worktree replacement commits its project identity before publishing lifecycle and chat bindings', async () => {
+  const f = fixture()
+  const pending = f.service.publish({ tabId: 7, groupId: 'group' }, f.workspace, 'ready')
+  assert.equal(extras.getExtras(7)?.workspaceId, 'old')
+  assert.deepEqual(f.publications, [])
+  const transaction = f.transactions[0] as { project: unknown; tabMetadata: Array<{ tabId: number }> }
+  assert.deepEqual(transaction.project, { projectId: projectIdForRootPath('/new'), workspaceKind: 'worktree' })
+  assert.deepEqual(transaction.tabMetadata.map(tab => tab.tabId), [7, 8])
+  f.commit({})
+  await pending
+  assert.equal(extras.getExtras(7)?.workspaceId, 'new')
+  assert.equal(extras.getExtras(7)?.worktreeStatus, 'ready')
+  assert.equal(extras.getExtras(7)?.worktreeError, undefined)
+  assert.equal(extras.getExtras(9)?.workspaceId, 'unrelated')
+  assert.deepEqual(f.publications, [{ ids: [7, 8], record: f.workspace }])
+})
+
+test('rejected native lifecycle commits cannot publish optimistic workspace state', async () => {
+  const f = fixture()
+  const pending = f.service.publish({ tabId: 7, groupId: 'group' }, f.workspace, 'ready')
+  f.commit(null)
+  await assert.rejects(pending, /rejected/)
+  assert.equal(extras.getExtras(7)?.workspaceId, 'old')
+  assert.deepEqual(f.publications, [])
+})
+
+test('closed, moved, or reattached worktree owners are not resurrected after a pending commit', async () => {
+  for (const change of ['closed', 'moved', 'reattached']) {
+    const f = fixture()
+    const pending = f.service.publish({ tabId: 7, groupId: 'group' }, f.workspace, 'failed', 'error')
+    if (change === 'reattached') extras.updateExtras(7, { workspaceId: 'someone-else' })
+    else f.group.tabIds = [8, 9]
+    f.commit({})
+    await pending
+    assert.deepEqual(f.publications, [], change)
+    assert.notEqual(extras.getExtras(7)?.workspaceId, 'new', change)
+  }
+})
+
+test('failure actions require the live failed workspace and reject duplicate retry or wrong-group requests', () => {
+  const f = fixture()
+  assert.ok(f.service.resolveFailure(7, 'old'))
+  assert.equal(f.service.resolveFailure(7, 'stale'), null)
+  extras.updateExtras(7, { worktreeRetrying: true })
+  assert.equal(f.service.resolveFailure(7, 'old'), null)
+  extras.updateExtras(7, { worktreeRetrying: false })
+  f.group.projectId = 'another-project'
+  assert.equal(f.service.resolveFailure(7, 'old'), null)
+})

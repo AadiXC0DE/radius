@@ -169,6 +169,7 @@ function tabFromWebContents(
       : readNativeNumber(active, () => typed.loadProgress, loading ? 0.1 : 1)
   return {
     tabId: webContents.id,
+    webContentsId: webContents.id,
     openerTabId,
     browserTabId,
     browserOpenerTabId: openerTabId,

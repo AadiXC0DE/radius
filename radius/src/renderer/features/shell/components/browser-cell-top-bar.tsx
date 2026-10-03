@@ -13,7 +13,6 @@ import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-boo
 import { useBookmarkBarVisibilityPreference } from '@renderer/features/bookmarks/hooks/use-bookmark-bar-visibility-preference'
 import { buildRadiusCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
-import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import {
@@ -101,17 +100,6 @@ function postTerminalToggleToWebContents(
   return false
 }
 
-function FocusedTerminalShortcut({
-  onToggleTerminal,
-}: {
-  onToggleTerminal: (options?: TerminalToggleOptions) => void
-}) {
-  useBrowserShortcut('terminal.toggle', () => {
-    onToggleTerminal({ focusIfOpen: true })
-  })
-  return null
-}
-
 type BrowserCellTopBarRenderCauseInputs = Record<string, unknown>
 
 function useBrowserCellTopBarRenderCauseDiagnostics(
@@ -149,8 +137,14 @@ function useBrowserCellTopBarRenderCauseDiagnostics(
 export function BrowserCellTopBar() {
   const cell = useBrowserCell()
   return isChatPageUrl(cell.cellUrl)
-    ? <BrowserCellTopBarWithChat />
-    : <BrowserCellTopBarBody chatChromeState={EMPTY_CHAT_CHROME_STATE} />
+    ? (
+        <BrowserCellTopBarWithChat />
+      )
+    : (
+        <BrowserCellTopBarBody
+          chatChromeState={EMPTY_CHAT_CHROME_STATE}
+        />
+      )
 }
 
 function BrowserCellTopBarWithChat() {
@@ -160,7 +154,11 @@ function BrowserCellTopBarWithChat() {
     cellUrl: cell.cellUrl,
   })
 
-  return <BrowserCellTopBarBody chatChromeState={chatChromeState} />
+  return (
+    <BrowserCellTopBarBody
+      chatChromeState={chatChromeState}
+    />
+  )
 }
 
 function BrowserCellTopBarBody({
@@ -249,10 +247,14 @@ function BrowserCellTopBarBody({
         projectLabel: terminalProjectLabel,
       },
     }))
-  }, [cell.webContents, frame, newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
-  const handleToggleChatPanel = React.useCallback(() => {
-    cell.chatButton.onToggle?.()
-  }, [cell.chatButton])
+  }, [
+    cell.webContents,
+    frame,
+    newtab,
+    tab?.tabId,
+    terminalProjectLabel,
+    terminalProjectPath,
+  ])
 
   React.useEffect(() => {
     const handlePageZoomIndicator = (event: Event) => {
@@ -262,6 +264,7 @@ function BrowserCellTopBarBody({
         sequence: detail.sequence,
         command: detail.command,
         zoomPercent: detail.zoomPercent,
+        occurredAtMs: detail.occurredAtMs,
       })
     }
     window.addEventListener(PAGE_ZOOM_INDICATOR_EVENT, handlePageZoomIndicator)
@@ -282,9 +285,6 @@ function BrowserCellTopBarBody({
     webContentsTopEdgeColor,
     pendingPermission: cell.permissions.pending,
     bookmark: cell.bookmark,
-    chatButtonEligible: cell.chatButton.eligible,
-    chatButtonReserveSlot: cell.chatButton.reserveSlot,
-    chatButtonToggle: cell.chatButton.onToggle,
     isFocused: cell.isFocused,
     isFirstVisible: cell.isFirstVisible,
     isSplit: cell.isSplit,
@@ -322,7 +322,6 @@ function BrowserCellTopBarBody({
         canGoForward={tab?.canGoForward ?? fallback.canGoForward}
         onSubmit={cell.actions.submit}
         webContents={cell.webContents}
-        getContentViewElement={frame.getContentViewElement}
         onReload={cell.actions.reload}
         goBack={cell.actions.goBack}
         goForward={cell.actions.goForward}
@@ -345,7 +344,6 @@ function BrowserCellTopBarBody({
         splitMenuExcludedTabIds={frame.visibleTabIds}
         extensionActionTab={tab}
         onPopoverPreviewTab={frame.onPopoverPreviewTab}
-        onSwitchToTab={frame.switchToTab}
         onSplitWithTab={frame.splitWithTab}
         onSplitWithNewTab={frame.splitWithNewTab}
         onMoveSplitLeft={frame.moveSplitLeft}
@@ -353,10 +351,8 @@ function BrowserCellTopBarBody({
         onAddLeftSplit={frame.addLeftSplit}
         onAddRightSplit={frame.addRightSplit}
         onSeparateSplitTab={frame.separateSplitTab}
-        onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
         onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
-        reserveChatButtonSlot={cell.chatButton.reserveSlot}
         showTerminalToggleButton={showTerminalChromeButton}
         terminalToggleDisabled={!canToggleTerminal}
         showSidebarToggle={frame.sidebar.showToggle && cell.isFirstVisible}
@@ -368,9 +364,6 @@ function BrowserCellTopBarBody({
         bookmarkBarItems={bookmarkBarItems}
         bookmarkBarVisibility={bookmarkBarVisibility}
       />
-      {cell.isFocused && canToggleTerminal ? (
-        <FocusedTerminalShortcut onToggleTerminal={handleToggleTerminal} />
-      ) : null}
     </>
   )
 }

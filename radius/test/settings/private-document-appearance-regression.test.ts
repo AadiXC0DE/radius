@@ -23,7 +23,7 @@ function installGlobal(name: string, value: unknown): void {
   })
 }
 
-test('a private provider makes the authoritative document appearance dark', async () => {
+test('a private provider resolves consumer appearance while document ownership stays external', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'https://radius.test/',
   })
@@ -86,12 +86,9 @@ test('a private provider makes the authoritative document appearance dark', asyn
       )
     })
 
-    // PR #634 left forced dark visible only to a consumer while its provider
-    // committed the global light snapshot to <html>. Private mode must instead
-    // make the provider snapshot and authoritative document state agree.
+    // The provider is now a compatibility value adapter. The renderer-window
+    // appearance service owns authoritative document and internal-page commits.
     assert.equal(consumerTheme, 'dark')
-    assert.equal(dom.window.document.documentElement.dataset.theme, 'dark')
-    assert.equal(dom.window.document.documentElement.classList.contains('dark'), true)
 
     await act(async () => {
       settingsListener?.({
@@ -103,9 +100,6 @@ test('a private provider makes the authoritative document appearance dark', asyn
       })
     })
     assert.equal(consumerTheme, 'dark')
-    assert.equal(dom.window.document.documentElement.dataset.theme, 'dark')
-    assert.equal(dom.window.document.documentElement.dataset.themePreference, 'system')
-    assert.equal(dom.window.document.documentElement.classList.contains('dark'), true)
   } finally {
     await act(async () => {
       root.unmount()

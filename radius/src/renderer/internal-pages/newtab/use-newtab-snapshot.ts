@@ -3,7 +3,7 @@
  * Replaces the trio of per-feature hooks (`useNewtabSkills`,
  * `useRecentProjects`, `useProjectAttachment`) with a single state
  * holder that mirrors the two snapshots fanned out from
- * `useNewtabSnapshotBridge` on the host side.
+ * `RendererNewtabSnapshotService` on the host side.
  *
  * Snapshots are delivered through the typed internal-page bridge; the
  * page's channel handlers call `applyGlobalSnapshot`/`applyTabSnapshot`.
@@ -34,10 +34,8 @@ import {
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
-import {
-  useSettingsPreferencesSnapshot,
-  type SettingsPreferencesSnapshot,
-} from '@renderer/features/settings/state/settings-preferences-store'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
+import type { SettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
 
 export { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'

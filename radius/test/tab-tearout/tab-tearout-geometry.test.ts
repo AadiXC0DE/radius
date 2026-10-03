@@ -38,7 +38,7 @@ test('getTargetWindowBoundsForSourceBounds preserves the pointer offset from the
   })
 })
 
-test('preview bounds stay anchored near the pointer but clamp to the proxy card insets', () => {
+test('detached preview uses a fixed width and stays centered on its drag position', () => {
   const previewSize = getPreviewSizeForSourceBounds({
     x: 40,
     y: 50,
@@ -47,8 +47,8 @@ test('preview bounds stay anchored near the pointer but clamp to the proxy card 
   })
 
   assert.deepEqual(previewSize, {
-    width: 192,
-    height: 126,
+    width: 210,
+    height: 125,
   })
 
   const previewOffset = getPreviewOffset(
@@ -66,19 +66,19 @@ test('preview bounds stay anchored near the pointer but clamp to the proxy card 
   )
 
   assert.deepEqual(previewOffset, {
-    x: 28,
-    y: 28,
+    x: 105,
+    y: 62.5,
   })
 
   assert.deepEqual(getPreviewBounds({ x: 302, y: 85 }, previewOffset, previewSize), {
-    x: 274,
-    y: 57,
-    width: 192,
-    height: 126,
+    x: 197,
+    y: 23,
+    width: 210,
+    height: 125,
   })
 })
 
-test('vertical sidebar previews clamp across the strip and reorder along Y', () => {
+test('detached sidebar preview is centered without changing the docked grab point', () => {
   const tabRect = {
     x: 12,
     y: 100,
@@ -95,8 +95,8 @@ test('vertical sidebar previews clamp across the strip and reorder along Y', () 
   }
 
   assert.deepEqual(getPreviewOffset(pointer, tabRect, previewSize, 'vertical'), {
-    x: 42,
-    y: 80,
+    x: 96,
+    y: 63,
   })
 
   const pointerOffset = getDockedReplicaPointerOffset(pointer, tabRect, false, 'vertical')
@@ -110,4 +110,32 @@ test('vertical sidebar previews clamp across the strip and reorder along Y', () 
       height: 36,
     },
   )
+})
+
+test('preview width does not grow with a large source window', () => {
+  for (const width of [320, 640, 1280, 2560, 5120]) {
+    const size = getPreviewSizeForSourceBounds({ x: -1600, y: -400, width, height: width * 0.66 + 80 })
+    assert.deepEqual(size, { width: 210, height: 139 })
+  }
+})
+
+test('invalid or unusable source dimensions cannot produce an invalid native panel', () => {
+  for (const [width, height] of [[0, 840], [-1, 840], [NaN, 840], [Infinity, 840],
+    [1280, NaN], [1280, Infinity], [1280, -1], [1280, 80], [Number.MIN_VALUE, 840]]) {
+    assert.deepEqual(getPreviewSizeForSourceBounds({ x: 0, y: 0, width, height }),
+      { width: 210, height: 139 })
+  }
+})
+
+test('centering is independent of grab offset, orientation, and display origin', () => {
+  const size = { width: 210, height: 125 }
+  const rect = { x: -1400, y: -300, width: 240, height: 34 }
+  for (const orientation of ['vertical', 'horizontal'] as const) {
+    for (const pointer of [{ x: -1390, y: -290 }, { x: -800, y: 120 }, { x: 35, y: -170 }]) {
+      const offset = getPreviewOffset(pointer, rect, size, orientation)
+      const bounds = getPreviewBounds(pointer, offset, size)
+      assert.equal(bounds.x + bounds.width / 2, pointer.x)
+      assert.ok(Math.abs(bounds.y + bounds.height / 2 - pointer.y) <= 0.5)
+    }
+  }
 })

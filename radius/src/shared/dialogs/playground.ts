@@ -31,7 +31,7 @@ export const PLAYGROUND_SECURITY_KINDS = {
 
 export const PLAYGROUND_CHOOSER_KINDS = {
   'client-certificate': 'Client certificate',
-} satisfies Record<BrowserShellChooserKind, string>
+} satisfies Partial<Record<BrowserShellChooserKind, string>>
 
 function scenario(
   id: string,

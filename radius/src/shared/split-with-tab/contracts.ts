@@ -10,18 +10,33 @@ export interface SplitWithTabMenuShowRequest {
   promptId: string
   anchorRect: { x: number; y: number; width: number; height: number }
   coordinateSpace?: 'view' | 'screen'
+  sourceCellId?: string | null
+  sourceTabId?: number
   tabs: TabSearchPopoverEntry[]
   placement?: TabSearchPopoverPlacement
   commands?: SplitWithTabMenuCommand[]
 }
 
+export const SPLIT_WITH_TAB_MENU_COMMAND_ACTIONS = [
+  'new-tab',
+  'move-tab-left',
+  'move-tab-right',
+  'add-left-split',
+  'add-right-split',
+  'add-down-split',
+  'separate-tab-from-split',
+] as const
+
 export type SplitWithTabMenuCommandAction =
-  | 'new-tab'
-  | 'move-tab-left'
-  | 'move-tab-right'
-  | 'add-left-split'
-  | 'add-right-split'
-  | 'separate-tab-from-split'
+  typeof SPLIT_WITH_TAB_MENU_COMMAND_ACTIONS[number]
+
+export const SPLIT_WITH_TAB_MENU_MUTATION_ACTIONS = [
+  'select',
+  ...SPLIT_WITH_TAB_MENU_COMMAND_ACTIONS,
+] as const
+
+export type SplitWithTabMenuMutationAction =
+  typeof SPLIT_WITH_TAB_MENU_MUTATION_ACTIONS[number]
 
 export interface SplitWithTabMenuCommand {
   action: SplitWithTabMenuCommandAction
@@ -31,8 +46,7 @@ export interface SplitWithTabMenuCommand {
 }
 
 export type SplitWithTabMenuAction =
-  | 'select'
-  | SplitWithTabMenuCommandAction
+  | SplitWithTabMenuMutationAction
   | 'cancel'
   | 'dismiss'
 

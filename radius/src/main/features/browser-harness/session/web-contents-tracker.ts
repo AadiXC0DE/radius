@@ -1,21 +1,17 @@
 import { app, webContents, type WebContents } from 'electron'
 
-type TrackedWebContents = {
-  wc: WebContents
-  destroyed: boolean
-}
-
 let lifecycleInstalled = false
-const trackedWebContents = new Map<number, TrackedWebContents>()
+const trackedWebContents = new Map<number, WebContents>()
 
 function installWebContentsLifecycleTracker(): void {
   if (lifecycleInstalled) return
   lifecycleInstalled = true
   app.on('web-contents-created', (_event, wc) => {
-    trackedWebContents.set(wc.id, { wc, destroyed: false })
+    const id = wc.id
+    trackedWebContents.set(id, wc)
     wc.once('destroyed', () => {
-      const tracked = trackedWebContents.get(wc.id)
-      if (tracked) tracked.destroyed = true
+      // Do not retain a tombstone: it keeps the entire closed page reachable.
+      if (trackedWebContents.get(id) === wc) trackedWebContents.delete(id)
     })
   })
 }
@@ -30,10 +26,10 @@ export function getAllTrackedWebContents(): WebContents[] {
     candidates.push(wc)
   }
 
-  for (const entry of trackedWebContents.values()) {
-    if (entry.destroyed || seen.has(entry.wc.id)) continue
-    seen.add(entry.wc.id)
-    candidates.push(entry.wc)
+  for (const wc of trackedWebContents.values()) {
+    if (seen.has(wc.id)) continue
+    seen.add(wc.id)
+    candidates.push(wc)
   }
 
   return candidates

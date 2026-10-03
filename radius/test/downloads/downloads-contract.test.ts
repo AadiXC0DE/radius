@@ -107,6 +107,9 @@ test('download records expose authoritative snapshot state', () => {
   const typesSource = readSource('src/shared/downloads/types.ts')
   const serviceSource = readSource('src/main/features/downloads/download-service.ts')
   const hookSource = readSource('src/renderer/features/downloads/hooks/useDownloadsHistory.ts')
+  const presentationServiceSource = readSource(
+    'src/renderer/features/downloads/renderer-downloads-presentation-service.ts',
+  )
   const visibilitySource = readSource('src/shared/downloads/visibility.ts')
 
   assert.match(typesSource, /DownloadSnapshotState = 'active' \| 'paused' \| 'completed' \| 'cancelled' \| 'interrupted' \| 'failed'/)
@@ -134,8 +137,12 @@ test('download records expose authoritative snapshot state', () => {
   assert.match(visibilitySource, /DOWNLOADS_TRAY_RECENCY_MS = 24 \* 60 \* 60 \* 1000/)
   assert.match(visibilitySource, /DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS = DOWNLOADS_TRAY_RECENCY_MS/)
   assert.match(visibilitySource, /return getVisibleTrayDownloads\(downloads, now, 1\)\.length > 0/)
-  assert.match(hookSource, /activeDownload\.progress\.fraction/)
-  assert.doesNotMatch(hookSource, /receivedBytes\s*<\s*item\.totalBytes/)
+  assert.match(presentationServiceSource, /activeDownload\.progress\.fraction/)
+  assert.doesNotMatch(presentationServiceSource, /from 'react'/)
+  assert.match(hookSource, /useSyncExternalStore/)
+  assert.match(hookSource, /rendererDownloadsPresentationService/)
+  assert.doesNotMatch(hookSource, /useState/)
+  assert.doesNotMatch(presentationServiceSource, /receivedBytes\s*<\s*item\.totalBytes/)
 })
 
 test('native item eviction preserves terminal downloads for tray recency', () => {

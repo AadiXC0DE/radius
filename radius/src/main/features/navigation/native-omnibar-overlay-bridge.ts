@@ -7,10 +7,13 @@ import type {
   OmnibarOverlayInputEvent,
   OmnibarOverlayScope,
   OmnibarOverlaySelection,
-  OmnibarOverlaySelectedSuggestion,
   OmnibarOverlayShowRequest,
   OmnibarOverlayShowResponse,
 } from '@shared/omnibar-overlay/contracts'
+import {
+  parseNativeOmnibarInputEvent,
+  parseNativeOmnibarResponse,
+} from '@main/features/navigation/omnibar-native-payload'
 
 type NativeOmnibarOverlayModule = {
   showOmnibarOverlay: (
@@ -56,10 +59,6 @@ const FALLBACK_RESPONSE: OmnibarOverlayShowResponse = {
 
 let cachedBridgeModule: NativeOmnibarOverlayModule | null | undefined
 
-function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
 function getCandidatePaths(): string[] {
   const moduleRelativePath = join(
     'native',
@@ -102,100 +101,6 @@ function loadBridgeModule(): NativeOmnibarOverlayModule | null {
   return cachedBridgeModule
 }
 
-function parseSelectedSuggestion(value: unknown): OmnibarOverlaySelectedSuggestion | null {
-  if (!value || typeof value !== 'object') return null
-  const candidate = value as Record<string, unknown>
-  const id = optionalString(candidate.id)
-  const rawIndex = candidate.index
-  if (!id || typeof rawIndex !== 'number' || !Number.isInteger(rawIndex) || rawIndex < 0) {
-    return null
-  }
-  const requestId = optionalString(candidate.requestId)
-  const type = optionalString(candidate.type)
-  const nativeLineIndex =
-    typeof candidate.nativeLineIndex === 'number' &&
-    Number.isInteger(candidate.nativeLineIndex) &&
-    candidate.nativeLineIndex >= 0
-      ? candidate.nativeLineIndex
-      : undefined
-  const actionIndex =
-    typeof candidate.actionIndex === 'number' &&
-    Number.isInteger(candidate.actionIndex) &&
-    candidate.actionIndex >= 0
-      ? candidate.actionIndex
-      : undefined
-  const tabSwitchConfirmed = candidate.tabSwitchConfirmed === true
-  return {
-    id,
-    index: rawIndex,
-    ...(actionIndex !== undefined ? { actionIndex } : {}),
-    ...(tabSwitchConfirmed ? { tabSwitchConfirmed } : {}),
-    ...(requestId ? { requestId } : {}),
-    ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
-    ...(typeof candidate.fillIntoEdit === 'string' ? { fillIntoEdit: candidate.fillIntoEdit } : {}),
-    ...(type ? { type } : {}),
-    ...(nativeLineIndex !== undefined ? { nativeLineIndex } : {}),
-  }
-}
-
-export function parseNativeOmnibarOverlayResponse(json: string): OmnibarOverlayShowResponse {
-  try {
-    const parsed = JSON.parse(json) as Partial<OmnibarOverlayShowResponse>
-    const rawAction = parsed.action as string | undefined
-    const action =
-      rawAction === 'submit' ||
-      rawAction === 'chat' ||
-      rawAction === 'dismiss' ||
-      rawAction === 'fallback'
-        ? rawAction
-        : 'dismiss'
-    const selectedSuggestion = parseSelectedSuggestion(parsed.selectedSuggestion)
-    return {
-      action,
-      value: typeof parsed.value === 'string' ? parsed.value : null,
-      selectedSuggestion,
-    }
-  } catch {
-    return {
-      action: 'dismiss',
-      value: null,
-      selectedSuggestion: null,
-    }
-  }
-}
-
-export function parseNativeOmnibarOverlayInputEvent(
-  json: string,
-  fallbackPromptId: string,
-): OmnibarOverlayInputEvent {
-  try {
-    const parsed = JSON.parse(json) as {
-      promptId?: unknown
-      value?: unknown
-      type?: unknown
-      keywordHintActivated?: unknown
-      preventInlineAutocomplete?: unknown
-      selectedSuggestion?: unknown
-    }
-    const rawType = parsed.type
-    const type =
-      rawType === 'delete-suggestion' || rawType === 'selection' || rawType === 'input'
-        ? rawType
-        : 'input'
-    const selectedSuggestion = parseSelectedSuggestion(parsed.selectedSuggestion)
-    return {
-      promptId: typeof parsed.promptId === 'string' ? parsed.promptId : fallbackPromptId,
-      value: typeof parsed.value === 'string' ? parsed.value : '',
-      type,
-      keywordHintActivated: parsed.keywordHintActivated === true,
-      preventInlineAutocomplete: parsed.preventInlineAutocomplete === true,
-      ...(selectedSuggestion ? { selectedSuggestion } : {}),
-    }
-  } catch {
-    return { promptId: fallbackPromptId, value: '', type: 'input' }
-  }
-}
-
 export function getNativeOmnibarOverlayBridge(): NativeOmnibarOverlayBridge {
   const moduleRef = loadBridgeModule()
   return {
@@ -208,9 +113,9 @@ export function getNativeOmnibarOverlayBridge(): NativeOmnibarOverlayBridge {
             promptId,
             sourceWindowHandle,
             JSON.stringify(payload),
-            (resultJson: string) => resolve(parseNativeOmnibarOverlayResponse(resultJson)),
+            (resultJson: string) => resolve(parseNativeOmnibarResponse(resultJson)),
             (eventJson: string) => {
-              onInput(parseNativeOmnibarOverlayInputEvent(eventJson, promptId))
+              onInput(parseNativeOmnibarInputEvent(eventJson, promptId))
             },
           )
           if (!shown) resolve(FALLBACK_RESPONSE)

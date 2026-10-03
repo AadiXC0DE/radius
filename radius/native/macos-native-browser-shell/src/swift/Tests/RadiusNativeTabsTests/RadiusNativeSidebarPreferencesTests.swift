@@ -1,0 +1,139 @@
+import Foundation
+import XCTest
+
+@testable import RadiusNativeTabs
+
+final class RadiusNativeSidebarPreferencesTests: XCTestCase {
+  private var suiteName: String!
+  private var defaults: UserDefaults!
+
+  override func setUp() {
+    super.setUp()
+    suiteName = "RadiusNativeSidebarPreferencesTests.\(UUID().uuidString)"
+    defaults = UserDefaults(suiteName: suiteName)
+    defaults.removePersistentDomain(forName: suiteName)
+  }
+
+  override func tearDown() {
+    defaults.removePersistentDomain(forName: suiteName)
+    defaults = nil
+    suiteName = nil
+    super.tearDown()
+  }
+
+  func testFirstLoadMigratesLegacyRendererPresentationSeeds() {
+    let store = RadiusNativeSidebarPreferenceStore(defaults: defaults)
+    let seed = RadiusNativeSidebarPresentationState(
+      sidebarCollapsed: true,
+      sidebarWidth: 248,
+      collapsedSectionIDs: [
+        RadiusNativeSidebarPresentationState.projectsSectionID,
+        "project:radius",
+      ]
+    )
+
+    XCTAssertEqual(
+      store.load(seed: seed, minimumWidth: 212, maximumWidth: 360),
+      seed
+    )
+
+    let replacementSeed = RadiusNativeSidebarPresentationState(
+      sidebarCollapsed: false,
+      sidebarWidth: 220
+    )
+    XCTAssertEqual(
+      store.load(seed: replacementSeed, minimumWidth: 212, maximumWidth: 360),
+      seed
+    )
+  }
+
+  func testNativeChangesRemainAuthoritativeAfterRendererUpdates() {
+    let store = RadiusNativeSidebarPreferenceStore(defaults: defaults)
+    var native = store.load(
+      seed: .init(sidebarWidth: 220),
+      minimumWidth: 180,
+      maximumWidth: 360
+    )
+    native.sidebarWidth = 314
+    native.sidebarCollapsed = true
+    native.toggleSection("project:inspector")
+    native.toggleSection(RadiusNativeSidebarPresentationState.projectsSectionID)
+    store.save(native)
+
+    let reloaded = store.load(
+      seed: .init(sidebarWidth: 190, collapsedSectionIDs: ["project:renderer"]),
+      minimumWidth: 212,
+      maximumWidth: 360
+    )
+
+    XCTAssertEqual(reloaded.sidebarWidth, 314)
+    XCTAssertTrue(reloaded.sidebarCollapsed)
+    XCTAssertEqual(
+      reloaded.collapsedSectionIDs,
+      ["project:inspector", RadiusNativeSidebarPresentationState.projectsSectionID]
+    )
+  }
+
+  func testPresentationStateOverridesOnlyNativeSidebarPresentation() {
+    let state = RadiusNativeBrowserShellState(
+      shellId: "preferences",
+      activeTabId: 1,
+      sidebarWidth: 220,
+      projectsCollapsed: false,
+      tabs: [RadiusNativeTab(tabId: 1, title: "One", active: true)],
+      tabGroups: [RadiusNativeTabGroup(id: "group", name: "Group", tabIds: [1])],
+      tabSections: [
+        RadiusNativeTabSection(
+          id: "project:radius",
+          title: "Radius",
+          groupIds: ["group"],
+          collapsed: false
+        )
+      ]
+    )
+    let presentation = RadiusNativeSidebarPresentationState(
+      sidebarCollapsed: true,
+      sidebarWidth: 300,
+      collapsedSectionIDs: [
+        RadiusNativeSidebarPresentationState.projectsSectionID,
+        "project:radius",
+      ]
+    )
+
+    let resolved = presentation.applying(to: state)
+
+    XCTAssertEqual(resolved.sidebarWidth, 300)
+    XCTAssertTrue(resolved.sidebarCollapsed)
+    XCTAssertTrue(resolved.projectsCollapsed)
+    XCTAssertTrue(resolved.tabSections[0].collapsed)
+    XCTAssertEqual(resolved.tabs, state.tabs)
+    XCTAssertEqual(resolved.tabGroups, state.tabGroups)
+    XCTAssertEqual(resolved.splitLayout, state.splitLayout)
+    XCTAssertEqual(resolved.revision, state.revision)
+  }
+
+  func testStoredWidthIsClampedToCurrentNativeBounds() {
+    let store = RadiusNativeSidebarPreferenceStore(defaults: defaults)
+    store.save(.init(sidebarWidth: 900, collapsedSectionIDs: ["", "project:one"]))
+
+    let state = store.load(
+      seed: .init(sidebarWidth: 220),
+      minimumWidth: 212,
+      maximumWidth: 360
+    )
+
+    XCTAssertEqual(state.sidebarWidth, 360)
+    XCTAssertEqual(state.collapsedSectionIDs, ["project:one"])
+  }
+
+  func testLayoutReservationRelayPublishesOnlyNativeWidthChanges() {
+    var relay = RadiusNativeSidebarLayoutReservationRelay(initialWidth: 220)
+
+    XCTAssertNil(relay.nextWidth(220.2))
+    XCTAssertEqual(relay.nextWidth(248), 248)
+    XCTAssertNil(relay.nextWidth(248.2))
+    XCTAssertEqual(relay.nextWidth(314), 314)
+    XCTAssertNil(relay.nextWidth(314.4))
+    XCTAssertEqual(relay.nextWidth(248), 248)
+  }
+}

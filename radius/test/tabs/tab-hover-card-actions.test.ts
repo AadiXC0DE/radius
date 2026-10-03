@@ -6,8 +6,8 @@ import test from 'node:test'
 import {
   addBookmarkToFolder,
   applySplitWithTabMenuResponse,
+  buildSplitWithTabMenuCommands,
   buildSplitWithTabMenuEntries,
-  canChatWithTab,
   dispatchTabHoverCardAction,
   HOVER_CARD_SPLIT_BUTTON_ID,
   isSplitHoverCardButtonId,
@@ -47,7 +47,6 @@ function createDispatcher(
       return host
     },
     hideOpenSplitMenu: () => calls.push(['hideOpenSplitMenu']),
-    openDocked: (prompt, tabId) => calls.push(['openDocked', prompt, tabId]),
     scheduleSplitMenu: (event) => calls.push(['scheduleSplitMenu', event.buttonId, event.tabId]),
     setActiveTab: async (tabId) => {
       calls.push(['setActiveTab', tabId])
@@ -288,7 +287,7 @@ test('split hover schedules and clears the split-with-tab menu', async () => {
   ])
 })
 
-test('split menu response applies existing-tab and new-tab choices', async () => {
+test('split menu response applies every structural split command', async () => {
   const calls: unknown[][] = []
   const handlers = {
     splitSourceWithExistingTab: async (sourceTabId: number, selectedTabId: number) => {
@@ -297,15 +296,54 @@ test('split menu response applies existing-tab and new-tab choices', async () =>
     splitSourceWithNewTab: async (sourceTabId: number) => {
       calls.push(['new', sourceTabId])
     },
+    addSplit: async (sourceTabId: number, direction: 'left' | 'right') => {
+      calls.push(['add', sourceTabId, direction])
+    },
+    moveSplit: async (sourceTabId: number, direction: 'left' | 'right') => {
+      calls.push(['move', sourceTabId, direction])
+    },
+    separateSplit: async (sourceTabId: number) => {
+      calls.push(['separate', sourceTabId])
+    },
   }
 
   await applySplitWithTabMenuResponse({ action: 'select', tabId: 2 }, 1, handlers)
   await applySplitWithTabMenuResponse({ action: 'new-tab', tabId: null }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'add-left-split', tabId: null }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'add-right-split', tabId: null }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'move-tab-left', tabId: null }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'move-tab-right', tabId: null }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'separate-tab-from-split', tabId: null }, 1, handlers)
   await applySplitWithTabMenuResponse({ action: 'dismiss', tabId: null }, 1, handlers)
 
   assert.deepEqual(calls, [
     ['existing', 1, 2],
     ['new', 1],
+    ['add', 1, 'left'],
+    ['add', 1, 'right'],
+    ['move', 1, 'left'],
+    ['move', 1, 'right'],
+    ['separate', 1],
+  ])
+})
+
+test('split menu commands expose only valid operations for the source layout', () => {
+  assert.deepEqual(buildSplitWithTabMenuCommands(1, [1]), [
+    { action: 'new-tab', label: 'New Tab', separatorBefore: false },
+    { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
+    { action: 'add-left-split', label: 'Add Left Split' },
+  ])
+  assert.deepEqual(buildSplitWithTabMenuCommands(2, [1, 2, 3]), [
+    { action: 'move-tab-left', label: 'Move Left', enabled: true },
+    { action: 'move-tab-right', label: 'Move Right', enabled: true },
+    { action: 'new-tab', label: 'New Tab', separatorBefore: true },
+    { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
+    { action: 'add-left-split', label: 'Add Left Split' },
+    {
+      action: 'separate-tab-from-split',
+      label: 'Separate Tab from Split',
+      separatorBefore: true,
+    },
   ])
 })
 
@@ -358,38 +396,4 @@ test('split menu entries exclude every tab already in the source split', () => {
   )
 
   assert.deepEqual(entries.map((entry) => entry.tabId), [1])
-})
-
-test('chat action opens docked chat for any tab surface', async () => {
-  const eligible = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
-  await dispatchTabHoverCardAction(
-    { action: 'click', buttonId: 'comment', tabId: 1 },
-    eligible.dispatcher,
-  )
-  assert.deepEqual(eligible.calls, [
-    ['setActiveTab', 1],
-    ['openDocked', undefined, 1],
-  ])
-
-  assert.equal(canChatWithTab({ tabId: 2, url: 'radius://newtab/' }), true)
-  assert.equal(canChatWithTab({ tabId: 3, url: 'radius://chat/?id=chat-1' }), true)
-
-  const internal = createDispatcher([
-    { tabId: 2, url: 'radius://newtab/' },
-    { tabId: 3, url: 'radius://chat/?id=chat-1' },
-  ])
-  await dispatchTabHoverCardAction(
-    { action: 'click', buttonId: 'comment', tabId: 2 },
-    internal.dispatcher,
-  )
-  await dispatchTabHoverCardAction(
-    { action: 'click', buttonId: 'comment', tabId: 3 },
-    internal.dispatcher,
-  )
-  assert.deepEqual(internal.calls, [
-    ['setActiveTab', 2],
-    ['openDocked', undefined, 2],
-    ['setActiveTab', 3],
-    ['openDocked', undefined, 3],
-  ])
 })

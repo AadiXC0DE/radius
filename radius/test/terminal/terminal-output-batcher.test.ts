@@ -3,6 +3,16 @@ import test from 'node:test'
 
 import { TerminalOutputBatcher } from '../../src/main/lib/terminal/terminal-output-batcher.ts'
 
+test('interactive echo bypasses the bulk batching delay without reordering output', () => {
+  const output: string[] = []
+  const batcher = new TerminalOutputBatcher(data => output.push(data))
+  batcher.enqueue('earlier')
+  batcher.expectInteractiveOutput()
+  batcher.enqueue('echo')
+  assert.deepEqual(output, ['earlier', 'echo'])
+  batcher.flush()
+})
+
 function createManualScheduler() {
   let scheduled: (() => void) | null = null
   let cancelled = false

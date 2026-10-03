@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+import * as channels from '../../src/shared/profiles/channels'
+import { dispatchNativeProfileMenuResponse } from '../../src/main/features/profiles/profile-menu-command'
+
+test('Add Space opens the existing Profile sheet without creating or switching anything', async () => {
+  const source = readFileSync(new URL('../../src/main/features/profiles/ipc/register-profile-ipc.ts', import.meta.url), 'utf8')
+  const executable = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+  const handlers = new Map<string, Function>()
+  const shown: unknown[] = []
+  const window = { id: 17 }
+  const exports = {} as { registerProfileIpc: Function }
+  const forbidden = () => { throw new Error('Creation must wait for confirmation') }
+  vm.runInNewContext(executable, { exports, console, process: { platform: 'darwin', env: {} }, require: (name: string) => {
+    if (name === 'electron') return { BrowserWindow: { fromWebContents: () => window }, ipcMain: {
+      handle: (channel: string, handler: Function) => handlers.set(channel, handler), on() {},
+    } }
+    if (name.endsWith('/channels')) return channels
+    if (name.endsWith('/profile-menu-command')) return { dispatchNativeProfileMenuResponse }
+    if (name.endsWith('/register-profile-space-ipc')) return { registerProfileSpaceIpc() {} }
+    if (name.endsWith('/profile-registry')) return { getProfileRegistry: () => ({ listProfiles: () => [] }) }
+    if (name.endsWith('/profile-window-manager')) return { getProfileWindowManager: () => ({ getWindowProfileId: () => 'work' }) }
+    if (name.endsWith('/native-browser-shell')) return { getNativeBrowserShellIdForWebContents: () => 'shell' }
+    if (name.endsWith('/native-browser-shell-bridge')) return { getNativeBrowserShellBridge: () => ({
+      isProfileMenuAvailable: () => true, showProfileMenu: () => ({ action: 'create-space', profileId: null }),
+    }) }
+    if (name.endsWith('/create-or-import-profile')) return { createProfile: forbidden, prepareProfileBuiltIns: forbidden }
+    return {}
+  } })
+  exports.registerProfileIpc({ openProfileWindow: forbidden, switchSpace: forbidden,
+    openSettings: (options: unknown) => shown.push(JSON.parse(JSON.stringify(options))) })
+  await handlers.get(channels.PROFILE_SHOW_SWITCHER_MENU_CHANNEL)!({ sender: {} }, { presentationTarget: 'native-shell-profile-control' })
+  assert.deepEqual(shown, [{ section: 'profiles', profileId: 'work', sourceWindowId: 17, createProfile: true }])
+})
+
+test('confirmed creation publishes the registry, prepares the Profile, then selects its originating surface', async () => {
+  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('async function createProfileFromPrompt(')
+  const end = source.indexOf('\nasync function renameProfileFromSettings', start)
+  assert(start >= 0 && end > start)
+  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const events: string[] = []
+  const origin = { id: 17 }, current = { id: 18, isDestroyed: () => false }
+  const context = vm.createContext({
+    BrowserWindow: { fromId: (id: number) => { assert.equal(id, 17); return origin } },
+    focusedBrowserShellWindowForShortcut: () => { throw new Error('Must not target a different surface') },
+    createProfile: ({ name }: { name: string }) => { events.push(`create:${name}`); return { id: 'new' } },
+    prepareProfileBuiltIns: async () => { events.push('prepare') },
+    broadcastProfilesUpdated: () => events.push('publish'),
+    profileSpaces: { activeWindowFor: (window: unknown) => { assert.equal(window, origin); return current },
+      switchTo: async (window: unknown, id: string) => { assert.equal(window, current); events.push(`switch:${id}`) } },
+    profileWindowManager: { getWindowProfileId: () => 'work' }, profileRegistry: { getProfile: () => ({ id: 'work' }) },
+    openProfileWindow: () => { throw new Error('Must not open a separate surface') },
+    refreshApplicationMenu() {}, refreshSettingsWindow() {},
+  })
+  vm.runInContext(code, context)
+  assert.equal(await vm.runInContext('createProfileFromPrompt("My Space", 17)', context), 'new')
+  assert.deepEqual(events, ['create:My Space', 'publish', 'prepare', 'switch:new', 'publish'])
+})

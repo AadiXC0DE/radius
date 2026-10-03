@@ -1,0 +1,799 @@
+import AppKit
+
+struct RadiusNativeNavigationChromeGeometry {
+  static let contentInset: CGFloat = 6
+  static let controlInset: CGFloat = 6
+  static let buttonSize = CGFloat(RadiusNativeShellProtocol.navigationControlsHeight)
+  static let gap: CGFloat = 6
+  static let buttonCount: CGFloat = 4
+  static let pageActionButtonCount: CGFloat = 3
+
+  static let width = CGFloat(RadiusNativeShellProtocol.navigationControlsWidth)
+  static let pageActionWidth =
+    (buttonSize * pageActionButtonCount) + (gap * (pageActionButtonCount - 1))
+
+  static func frame(
+    addressBarFrame: CGRect,
+    includesSidebarToggle: Bool = true
+  ) -> CGRect {
+    CGRect(
+      x: addressBarFrame.minX,
+      y: addressBarFrame.minY + ((addressBarFrame.height - buttonSize) / 2),
+      width: includesSidebarToggle ? width : pageActionWidth,
+      height: buttonSize
+    )
+  }
+
+  static func frame(sidebarWidth: CGFloat, sidebarCollapsed: Bool) -> CGRect {
+    frame(
+      addressBarFrame: CGRect(
+        x: (sidebarCollapsed ? 0 : sidebarWidth) + contentInset + controlInset,
+        y: contentInset + RadiusNativeBrowserGeometryEngine.toolbarVerticalInset,
+        width: width,
+        height: RadiusNativeBrowserGeometryEngine.addressBarHeight
+      )
+    )
+  }
+}
+
+struct RadiusNativeNavigationChromePlacement: Equatable {
+  let frame: CGRect
+  let tabId: Int
+  let showsSidebarToggle: Bool
+
+  static func resolve(
+    contentFullscreen: Bool,
+    activeSlotTabIds: [Int],
+    activeTabId: Int?,
+    singlePaneFrame: CGRect?,
+    focusedSplitPaneToolbarContext: RadiusNativeFocusedSplitPaneToolbarContext?
+  ) -> RadiusNativeNavigationChromePlacement? {
+    guard !contentFullscreen else { return nil }
+
+    if activeSlotTabIds.count == 1,
+      let activeTabId,
+      let singlePaneFrame
+    {
+      return RadiusNativeNavigationChromePlacement(
+        frame: singlePaneFrame,
+        tabId: activeTabId,
+        showsSidebarToggle: true
+      )
+    }
+
+    guard activeSlotTabIds.count > 1,
+      let focusedSplitPaneToolbarContext
+    else { return nil }
+    return RadiusNativeNavigationChromePlacement(
+      frame: focusedSplitPaneToolbarContext.navigationFrame,
+      tabId: focusedSplitPaneToolbarContext.presentation.tabId,
+      showsSidebarToggle: focusedSplitPaneToolbarContext.showsSidebarToggle
+    )
+  }
+}
+
+struct RadiusNativeSplitControlPlacement {
+  static func frame(
+    enabled: Bool,
+    activeSlotTabIds: [Int],
+    activeTabId: Int?,
+    contentFullscreen: Bool,
+    editorActive: Bool,
+    singlePaneCandidateFrame: CGRect?,
+    focusedSplitPaneToolbarContext: RadiusNativeFocusedSplitPaneToolbarContext?
+  ) -> CGRect? {
+    guard enabled,
+      let activeTabId,
+      !contentFullscreen,
+      !editorActive
+    else { return nil }
+
+    if activeSlotTabIds == [activeTabId],
+      let singlePaneCandidateFrame,
+      !singlePaneCandidateFrame.isEmpty
+    {
+      return singlePaneCandidateFrame
+    }
+
+    guard activeSlotTabIds.count > 1,
+      let focusedSplitPaneToolbarContext,
+      focusedSplitPaneToolbarContext.presentation.tabId == activeTabId,
+      focusedSplitPaneToolbarContext.presentation.splitActionVisible,
+      let splitFrame = focusedSplitPaneToolbarContext.toolbarGeometry.splitControlFrame,
+      !splitFrame.isEmpty
+    else { return nil }
+    return splitFrame
+  }
+}
+
+struct RadiusNativePermissionPromptPresentationGate {
+  private(set) var presentedPromptKeys = Set<String>()
+
+  private func key(tabId: Int, cellId: String?, promptId: String) -> String {
+    "\(cellId ?? "single"):\(tabId):\(promptId)"
+  }
+
+  mutating func markPresented(tabId: Int, cellId: String?, promptId: String) {
+    guard !promptId.isEmpty else { return }
+    presentedPromptKeys.insert(key(tabId: tabId, cellId: cellId, promptId: promptId))
+  }
+
+  mutating func nextPromptId(
+    tabId: Int,
+    cellId: String?,
+    promptId: String?,
+    anchorAvailable: Bool,
+    commandPending: Bool
+  ) -> String? {
+    guard let promptId, !promptId.isEmpty else { return nil }
+    let promptKey = key(tabId: tabId, cellId: cellId, promptId: promptId)
+    guard anchorAvailable, !commandPending, !presentedPromptKeys.contains(promptKey) else {
+      return nil
+    }
+    presentedPromptKeys.insert(promptKey)
+    return promptId
+  }
+
+  mutating func reset() {
+    presentedPromptKeys.removeAll()
+  }
+}
+
+private final class RadiusNativeNavigationButton: NSButton {
+  var dark = false { didSet { updatePresentation() } }
+  private var hovered = false
+  private var trackingAreaRef: NSTrackingArea?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    isBordered = false
+    imagePosition = .imageOnly
+    imageScaling = .scaleProportionallyDown
+    focusRingType = .none
+    wantsLayer = true
+    layer?.cornerRadius = 6
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(area)
+    trackingAreaRef = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovered = true
+    updatePresentation()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = false
+    updatePresentation()
+  }
+
+  func updatePresentation() {
+    // AppKit can resolve dynamic labelColor against the host/system appearance
+    // while Radius uses a different theme. Keep symbol and layer ink explicit,
+    // like the adjacent URL-bar actions, including before window attachment.
+    let foreground = RadiusNativeURLBarTheme(dark: dark).primary
+    let ink = NSColor(srgbRed: foreground.red, green: foreground.green,
+      blue: foreground.blue, alpha: foreground.alpha)
+    alphaValue = isEnabled ? 1 : 0.38
+    contentTintColor = ink.withAlphaComponent(isEnabled ? 0.72 : 0.46)
+    layer?.backgroundColor =
+      hovered && isEnabled
+      ? ink.withAlphaComponent(dark ? 0.12 : 0.07).cgColor
+      : NSColor.clear.cgColor
+  }
+}
+
+final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
+  var sidebarLayout = false { didSet { needsLayout = true } }
+  /// Extra width for inset-mode alignment, not extra space for sizing buttons.
+  var sidebarTrailingExtension: CGFloat = 0 { didSet { needsLayout = true } }
+  var compactSplit = false { didSet { needsLayout = true } }
+  var onToggleSidebar: (() -> Void)?
+  var onNavigateBack: (() -> Void)?
+  var onNavigateForward: (() -> Void)?
+  var onReload: (() -> Void)?
+
+  private let sidebarButton = RadiusNativeNavigationButton()
+  private let backButton = RadiusNativeNavigationButton()
+  private let forwardButton = RadiusNativeNavigationButton()
+  private let reloadButton = RadiusNativeNavigationButton()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    configure(
+      sidebarButton,
+      symbol: "sidebar.left",
+      label: "Toggle Sidebar",
+      identifier: "radius.toolbar.toggle-sidebar",
+      action: #selector(toggleSidebarPressed)
+    )
+    configure(
+      backButton,
+      symbol: "chevron.left",
+      label: "Back",
+      identifier: "radius.toolbar.navigate-back",
+      action: #selector(navigateBackPressed)
+    )
+    configure(
+      forwardButton,
+      symbol: "chevron.right",
+      label: "Forward",
+      identifier: "radius.toolbar.navigate-forward",
+      action: #selector(navigateForwardPressed)
+    )
+    configure(
+      reloadButton,
+      symbol: "arrow.clockwise",
+      label: "Reload",
+      identifier: "radius.toolbar.reload",
+      action: #selector(reloadPressed)
+    )
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    // The sidebar layout stretches between the toggle and navigation buttons.
+    // Its empty space belongs to the sidebar's existing, gated window-drag
+    // receiver below us; actual controls (including disabled ones) keep hits.
+    return sidebarLayout && hit === self ? nil : hit
+  }
+
+  override func layout() {
+    super.layout()
+    let size = RadiusNativeNavigationChromeGeometry.buttonSize
+    let step = size + RadiusNativeNavigationChromeGeometry.gap
+    let visibleButtons = compactSplit ? [backButton, forwardButton] : sidebarButton.isHidden
+      ? [backButton, forwardButton, reloadButton]
+      : [sidebarButton, backButton, forwardButton, reloadButton]
+    for (index, button) in visibleButtons.enumerated() {
+      button.frame = CGRect(x: CGFloat(index) * step, y: 0, width: size, height: size)
+    }
+    if sidebarLayout {
+      sidebarButton.frame = CGRect(x: 0, y: 0, width: size, height: size)
+      let layoutWidth = max(0, bounds.width - sidebarTrailingExtension)
+      let compactSize = min(size, max(18, (layoutWidth - size - 2) / 3))
+      let navigationX = max(size + 2, layoutWidth - 3 * compactSize) + sidebarTrailingExtension
+      for (index, button) in [backButton, forwardButton, reloadButton].enumerated() {
+        button.frame = CGRect(x: navigationX + CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
+      }
+    }
+  }
+
+  func update(
+    activeTab: RadiusNativeTab?,
+    sidebarCollapsed: Bool,
+    dark: Bool,
+    showsSidebarToggle: Bool = true,
+    accessibilityScope: String? = nil
+  ) {
+    sidebarButton.isHidden = !showsSidebarToggle
+    reloadButton.isHidden = compactSplit
+    let suffix = accessibilityScope.map { ".\($0)" } ?? ""
+    sidebarButton.setAccessibilityIdentifier("radius.toolbar.toggle-sidebar\(suffix)")
+    backButton.setAccessibilityIdentifier("radius.toolbar.navigate-back\(suffix)")
+    forwardButton.setAccessibilityIdentifier("radius.toolbar.navigate-forward\(suffix)")
+    reloadButton.setAccessibilityIdentifier("radius.toolbar.reload\(suffix)")
+    sidebarButton.setAccessibilityValue(sidebarCollapsed ? "Collapsed" : "Expanded")
+    backButton.isEnabled = activeTab?.canGoBack == true
+    forwardButton.isEnabled = activeTab?.canGoForward == true
+    reloadButton.isEnabled = activeTab != nil
+    let loading = activeTab?.loading == true
+    reloadButton.image = NSImage(
+      systemSymbolName: loading ? "xmark" : "arrow.clockwise",
+      accessibilityDescription: loading ? "Stop" : "Reload"
+    )
+    reloadButton.toolTip = loading ? "Stop loading" : "Reload this page"
+    reloadButton.setAccessibilityLabel(loading ? "Stop" : "Reload")
+    for button in [sidebarButton, backButton, forwardButton, reloadButton] {
+      button.dark = dark
+      button.updatePresentation()
+    }
+    needsLayout = true
+  }
+
+  var debugBackEnabled: Bool { backButton.isEnabled }
+  var debugForwardEnabled: Bool { forwardButton.isEnabled }
+  var debugReloadAccessibilityLabel: String? { reloadButton.accessibilityLabel() }
+  var debugSidebarHidden: Bool { sidebarButton.isHidden }
+  var debugBackFrame: CGRect { backButton.frame }
+  var debugBackAccessibilityIdentifier: String? { backButton.accessibilityIdentifier() }
+
+  func debugPerformToggleSidebar() { sidebarButton.performClick(nil) }
+  func debugPerformNavigateBack() { backButton.performClick(nil) }
+  func debugPerformNavigateForward() { forwardButton.performClick(nil) }
+  func debugPerformReload() { reloadButton.performClick(nil) }
+
+  private func configure(
+    _ button: RadiusNativeNavigationButton,
+    symbol: String,
+    label: String,
+    identifier: String,
+    action: Selector
+  ) {
+    button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+    button.toolTip = label
+    button.setAccessibilityLabel(label)
+    button.setAccessibilityIdentifier(identifier)
+    button.target = self
+    button.action = action
+    addSubview(button)
+  }
+
+  @objc private func toggleSidebarPressed() { onToggleSidebar?() }
+  @objc private func navigateBackPressed() { onNavigateBack?() }
+  @objc private func navigateForwardPressed() { onNavigateForward?() }
+  @objc private func reloadPressed() { onReload?() }
+}
+
+final class RadiusNativeSplitControlView: RadiusNativeInteractiveView {
+  var onOpenMenu: ((NSView) -> Void)?
+
+  private let button = RadiusNativeURLBarActionButton(kind: .split)
+  private let accessibilityIdentifierBase = "radius.toolbar.split-with-tab"
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.toolTip = "Split with tab"
+    button.setAccessibilityLabel("Split with tab")
+    button.setAccessibilityIdentifier(accessibilityIdentifierBase)
+    button.target = self
+    button.action = #selector(openMenu)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(dark: Bool, enabled: Bool, accessibilityScope: String? = nil) {
+    button.update(dark: dark, enabled: enabled)
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "\(accessibilityIdentifierBase).\($0)" }
+        ?? accessibilityIdentifierBase
+    )
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+
+  func openMenuFromShortcut() -> Bool {
+    guard button.isEnabled,
+      !isHidden,
+      window != nil,
+      !bounds.isEmpty,
+      onOpenMenu != nil
+    else { return false }
+    onOpenMenu?(button)
+    return true
+  }
+
+  func debugPerformOpenMenu() {
+    button.performClick(nil)
+  }
+
+  @objc private func openMenu() {
+    onOpenMenu?(button)
+  }
+}
+
+final class RadiusNativeCloseSplitControlView: RadiusNativeInteractiveView {
+  var onCloseSplit: (() -> Void)?
+
+  private let button = RadiusNativeNavigationButton()
+  private let accessibilityIdentifierBase = "radius.toolbar.close-split"
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.image = NSImage(
+      systemSymbolName: "xmark",
+      accessibilityDescription: "Close split tab"
+    )
+    button.toolTip = "Close split tab"
+    button.setAccessibilityLabel("Close split tab")
+    button.setAccessibilityIdentifier(accessibilityIdentifierBase)
+    button.target = self
+    button.action = #selector(closeSplit)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(dark: Bool, enabled: Bool, accessibilityScope: String? = nil) {
+    button.dark = dark
+    button.isEnabled = enabled
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "\(accessibilityIdentifierBase).\($0)" }
+        ?? accessibilityIdentifierBase
+    )
+    button.updatePresentation()
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+
+  func debugPerformCloseSplit() {
+    button.performClick(nil)
+  }
+
+  @objc private func closeSplit() {
+    onCloseSplit?()
+  }
+}
+
+final class RadiusNativeBookmarkControlView: RadiusNativeInteractiveView {
+  var onOpenBookmark: ((NSView) -> Void)?
+  private let button = RadiusNativeURLBarActionButton(kind: .bookmark)
+  private let accessibilityIdentifierBase = "radius.toolbar.bookmark"
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.setAccessibilityIdentifier(accessibilityIdentifierBase)
+    button.target = self
+    button.action = #selector(openBookmark)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(
+    dark: Bool,
+    bookmarked: Bool,
+    enabled: Bool,
+    popoverActive: Bool,
+    accessibilityScope: String? = nil
+  ) {
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "\(accessibilityIdentifierBase).\($0)" }
+        ?? accessibilityIdentifierBase
+    )
+    button.update(
+      dark: dark,
+      enabled: enabled,
+      bookmarked: bookmarked,
+      menuOpen: popoverActive
+    )
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+  var debugAccessibilityValue: Any? { button.accessibilityValue() }
+
+  func debugPerformOpenBookmark() {
+    button.performClick(nil)
+  }
+
+  @objc private func openBookmark() {
+    onOpenBookmark?(button)
+  }
+}
+
+final class RadiusNativePwaInstallControlView: RadiusNativeInteractiveView {
+  var onInstall: (() -> Void)?
+  private let button = RadiusNativeURLBarActionButton(kind: .install)
+  private let accessibilityIdentifierBase = "radius.toolbar.install-pwa"
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.setAccessibilityIdentifier(accessibilityIdentifierBase)
+    button.target = self
+    button.action = #selector(install)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(
+    dark: Bool,
+    appName: String?,
+    enabled: Bool,
+    accessibilityScope: String? = nil
+  ) {
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "\(accessibilityIdentifierBase).\($0)" }
+        ?? accessibilityIdentifierBase
+    )
+    button.update(dark: dark, enabled: enabled, appName: appName)
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+
+  func debugPerformInstall() {
+    button.performClick(nil)
+  }
+
+  @objc private func install() {
+    onInstall?()
+  }
+}
+
+final class RadiusNativeSiteControlView: RadiusNativeInteractiveView {
+  var onOpenMenu: ((NSView) -> Void)?
+  private let button = RadiusNativeURLBarActionButton(kind: .site)
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.setAccessibilityIdentifier("radius.toolbar.site-settings")
+    button.target = self
+    button.action = #selector(openMenu)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(
+    dark: Bool,
+    accentColor: NSColor,
+    enabled: Bool,
+    menuOpen: Bool,
+    privateBrowsing: Bool,
+    permissionKind: String?,
+    permissionHost: String?,
+    accessibilityScope: String? = nil
+  ) {
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "radius.toolbar.site-settings.\($0)" }
+        ?? "radius.toolbar.site-settings"
+    )
+    button.update(
+      dark: dark,
+      enabled: enabled,
+      menuOpen: menuOpen,
+      privateBrowsing: privateBrowsing,
+      permissionKind: permissionKind,
+      permissionHost: permissionHost
+    )
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+  var debugAccessibilityValue: Any? { button.accessibilityValue() }
+
+  func debugPerformOpenMenu() {
+    button.performClick(nil)
+  }
+
+  @objc private func openMenu() {
+    onOpenMenu?(button)
+  }
+}
+
+private final class RadiusNativeToolbarPillButton: NSButton {
+  var accentColor = NSColor.controlAccentColor { didSet { updatePresentation() } }
+  var dark = false { didSet { updatePresentation() } }
+  private var hovered = false
+  private var trackingAreaRef: NSTrackingArea?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    isBordered = false
+    imagePosition = .imageLeading
+    imageScaling = .scaleProportionallyDown
+    alignment = .center
+    focusRingType = .none
+    font = .systemFont(ofSize: 12, weight: .medium)
+    wantsLayer = true
+    layer?.cornerRadius = 7
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(area)
+    trackingAreaRef = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovered = true
+    updatePresentation()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = false
+    updatePresentation()
+  }
+
+  func updatePresentation() {
+    let foreground = isEnabled
+      ? accentColor
+      : NSColor.secondaryLabelColor.withAlphaComponent(0.46)
+    contentTintColor = foreground
+    attributedTitle = NSAttributedString(
+      string: title,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: foreground,
+      ]
+    )
+    alphaValue = isEnabled ? 1 : 0.62
+    layer?.backgroundColor = hovered && isEnabled
+      ? NSColor.labelColor.withAlphaComponent(dark ? 0.12 : 0.07).cgColor
+      : NSColor.clear.cgColor
+  }
+}
+
+
+
+final class RadiusNativeTerminalControlView: RadiusNativeInteractiveView {
+  var onToggleTerminal: (() -> Void)?
+
+  private let button = RadiusNativeNavigationButton()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.image = NSImage(
+      systemSymbolName: "terminal",
+      accessibilityDescription: "Toggle terminal"
+    )
+    button.toolTip = "Toggle terminal"
+    button.setAccessibilityLabel("Toggle terminal")
+    button.setAccessibilityIdentifier("radius.toolbar.toggle-terminal")
+    button.target = self
+    button.action = #selector(toggleTerminal)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(dark: Bool, enabled: Bool, accessibilityScope: String? = nil) {
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "radius.toolbar.toggle-terminal.\($0)" }
+        ?? "radius.toolbar.toggle-terminal"
+    )
+    button.dark = dark
+    button.isEnabled = enabled
+    button.updatePresentation()
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+
+  func debugPerformToggleTerminal() {
+    button.performClick(nil)
+  }
+
+  @objc private func toggleTerminal() {
+    onToggleTerminal?()
+  }
+}
+
+final class RadiusNativeDiffControlView: RadiusNativeInteractiveView {
+  var onOpenDiff: (() -> Void)?
+
+  private let button = RadiusNativeNavigationButton()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    button.image = NSImage(
+      systemSymbolName: "doc.text.magnifyingglass",
+      accessibilityDescription: "Open diff viewer"
+    )
+    button.toolTip = "View diffs"
+    button.setAccessibilityLabel("Open diff viewer")
+    button.setAccessibilityIdentifier("radius.toolbar.open-diff")
+    button.target = self
+    button.action = #selector(openDiff)
+    addSubview(button)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+  }
+
+  func update(dark: Bool, enabled: Bool, accessibilityScope: String? = nil) {
+    button.dark = dark
+    button.isEnabled = enabled
+    button.setAccessibilityIdentifier(
+      accessibilityScope.map { "radius.toolbar.open-diff.\($0)" }
+        ?? "radius.toolbar.open-diff"
+    )
+    button.updatePresentation()
+  }
+
+  var debugButtonEnabled: Bool { button.isEnabled }
+  var debugAccessibilityIdentifier: String? { button.accessibilityIdentifier() }
+  var debugAccessibilityLabel: String? { button.accessibilityLabel() }
+
+  func debugPerformOpenDiff() {
+    button.performClick(nil)
+  }
+
+  @objc private func openDiff() {
+    onOpenDiff?()
+  }
+}

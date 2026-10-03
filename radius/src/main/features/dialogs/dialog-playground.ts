@@ -153,7 +153,7 @@ async function presentPreview(
       certificates: Array.from({ length: count }, (_, index) => ({ certIndex: index, subject: copy(`Preview certificate ${index + 1}`), issuer: 'Playground (not a real CA)', validNotBefore: '2026-01-01', validNotAfter: '2027-01-01', serialNumber: `fake-${index}`, fingerprintSha256: 'preview-only' })),
     }
     if (bridge.isAvailable()) {
-      const result = await withPreviewCancellation(signal, () => bridge.hideChooserDialog(promptId), () => bridge.showChooserDialog(promptId, handle, chooser))
+      const result = await withPreviewCancellation(signal, () => bridge.hideChooserDialog(promptId), () => Promise.resolve(bridge.showChooserDialog(promptId, handle, chooser)))
       if (result !== 'show-failed') return result
     }
     if (signal.aborted) return { action: 'cancel' }

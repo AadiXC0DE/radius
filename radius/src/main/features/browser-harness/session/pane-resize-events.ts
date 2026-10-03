@@ -15,6 +15,10 @@ export type PaneSize = { width: number; height: number }
 const paneResizeEmitter = new EventEmitter()
 paneResizeEmitter.setMaxListeners(0)
 
+export function hasBrowserHarnessPaneResizeListeners(): boolean {
+  return paneResizeEmitter.eventNames().length > 0
+}
+
 function finitePositive(value: unknown): number | null {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null

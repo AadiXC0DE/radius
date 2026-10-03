@@ -39,6 +39,7 @@ test('run scripts use terminals while worktree setup runs in the background', as
     recentWorkspaces,
     main,
     worktreeDialogs,
+    projectWorkspaceService,
     newtab,
     setupStatus,
   ] = await Promise.all([
@@ -52,6 +53,7 @@ test('run scripts use terminals while worktree setup runs in the background', as
     source('src/main/features/workspaces/recent-workspaces-service.ts'),
     source('src/main/index.ts'),
     source('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx'),
+    source('src/renderer/features/tabs/runtime/project-workspace-service.ts'),
     source('src/renderer/internal-pages/newtab/NewTab.tsx'),
     source('src/renderer/internal-pages/newtab/components/worktree-setup-status.tsx'),
   ])
@@ -74,9 +76,16 @@ test('run scripts use terminals while worktree setup runs in the background', as
   assert.match(worktreeService, /owners\.setup\.stop\(setupRequest,[\s\S]*?const results = await withTimeout\(/)
   assert.match(recentWorkspaces, /await browserShellWorktreeSetupService\.stop/)
   assert.match(main, /browserShellWorktreeSetupService\.stopAll\(\)/)
-  assert.match(worktreeDialogs, /openWorkspaceOnce\(response\.workspace\)[\s\S]*if \(result === null\)[\s\S]*return[\s\S]*worktrees\.runSetup/)
-  assert.match(worktreeDialogs, /groupId: encodeGroupId\(result\.groupId\)/)
-  assert.match(worktreeDialogs, /tabId: encodeTabId\(result\.tabId\)/)
+  assert.match(
+    worktreeDialogs,
+    /rendererProjectCommandService\.createWorktreeFromProjectGroup/,
+  )
+  assert.match(
+    projectWorkspaceService,
+    /openWorkspaceTab\(response\.workspace[\s\S]*this\.host\.runSetup/,
+  )
+  assert.match(projectWorkspaceService, /groupId: encodeGroupId\(result\.groupId\)/)
+  assert.match(projectWorkspaceService, /tabId: encodeTabId\(result\.tabId\)/)
   assert.match(newtab, /attachedRecentProject\?\.setupStatus !== 'pending'/)
   assert.match(newtab, /window\.browserShell\.worktrees\.runSetup/)
   assert.doesNotMatch(newtab, /attempt < 40|setTimeout\(resolve, 100\)/)

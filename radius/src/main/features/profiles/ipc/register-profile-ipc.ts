@@ -10,8 +10,12 @@ import type {
   ImportBrowserProfileInput,
   ImportChromeProfileInput,
   OpenProfileWindowResult,
+  ProfileSwitcherMenuResult,
+  ProfileSwitcherMenuShowRequest,
   SetProfileColorInput,
 } from '@shared/profiles/contracts'
+import type { BrowserShellOpenPrivateWindowResponse } from '@shared/private-browsing/contracts'
+import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { runBrowserImport } from '@main/features/profiles/import/browser-import-orchestrator'
@@ -25,6 +29,10 @@ import {
 import { pickBrowserProfileDirectory, pickChromeProfileDirectory } from '@main/features/profiles/import/chrome-profile-picker'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { dispatchNativeProfileMenuResponse } from '@main/features/profiles/profile-menu-command'
+import { registerProfileSpaceIpc } from '@main/features/profiles/window-manager/register-profile-space-ipc'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { createMacNativeSettingsBridge } from '@main/features/settings/native-settings-bridge'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { getPrivateBrowsingProfile } from '@main/features/private-browsing/private-browsing'
@@ -48,6 +56,9 @@ import {
 
 type RegisterProfileIpcDeps = {
   openProfileWindow: (profileId: string) => OpenProfileWindowResult
+  switchSpace: (source: BrowserWindow, profileId: string) => Promise<OpenProfileWindowResult>
+  openPrivateWindow: () => BrowserShellOpenPrivateWindowResponse | Promise<BrowserShellOpenPrivateWindowResponse>
+  openSettings: (options: SettingsWindowShowOptions) => unknown
   setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
   decorateProfile?: (profile: BrowserShellProfileRecord | null) => BrowserShellProfileRecord | null
   onProfilesChanged?: () => void
@@ -112,6 +123,8 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     return deps.openProfileWindow(profileId)
   })
 
+  registerProfileSpaceIpc(deps.switchSpace)
+
   ipcMain.handle(PROFILE_PICK_DIRECTORY_CHANNEL, (event): Promise<string | null> => {
     const window = BrowserWindow.fromWebContents(event.sender)
     return pickChromeProfileDirectory(window)
@@ -140,11 +153,8 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
 
   ipcMain.handle(
     PROFILE_SHOW_SWITCHER_MENU_CHANNEL,
-    (event, payload: { screenX: number; screenY: number }) => {
+    async (event, payload: ProfileSwitcherMenuShowRequest): Promise<ProfileSwitcherMenuResult> => {
       if (process.platform !== 'darwin') return null
-
-      const bridge = createMacNativeSettingsBridge()
-      if (!bridge.isAvailable()) return null
 
       const window = BrowserWindow.fromWebContents(event.sender)
       const activeProfileId = window
@@ -157,6 +167,34 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
         isActive: profile.id === activeProfileId,
         colorHex: resolveProfileColor(profile).hex,
       }))
+
+      if (
+        payload?.presentationTarget === 'native-shell-profile-control'
+        && process.env.RADIUS_SWIFT_PROFILE_MENU !== '0'
+      ) {
+        const shellId = getNativeBrowserShellIdForWebContents(event.sender)
+        const nativeShellBridge = getNativeBrowserShellBridge()
+        if (window && shellId && nativeShellBridge.isProfileMenuAvailable()) {
+          const result = nativeShellBridge.showProfileMenu(shellId, { profiles })
+          if (result) {
+            await dispatchNativeProfileMenuResponse(result, activeProfileId, {
+              ...deps,
+              openProfileWindow: id => activeProfileId && getPrivateBrowsingProfile(activeProfileId)
+                ? deps.openProfileWindow(id) : deps.switchSpace(window, id),
+              createSpace: async () => {
+                // Reuse the exact Settings naming/confirmation sheet. No
+                // Profile is persisted until the user confirms that sheet.
+                deps.openSettings({ section: 'profiles', profileId: activeProfileId ?? undefined,
+                  sourceWindowId: window.id, createProfile: true })
+              },
+            })
+            return null
+          }
+        }
+      }
+
+      const bridge = createMacNativeSettingsBridge()
+      if (!bridge.isAvailable()) return null
 
       const result = bridge.showProfileMenu({
         profiles,

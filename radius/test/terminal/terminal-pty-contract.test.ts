@@ -440,10 +440,11 @@ test('terminal session tracks the foreground command name and OSC title', async 
   assert.deepEqual(titles, ['✳ Fix logout issue', 'split title'])
 })
 
-test('terminal toggle shortcut is registered', async () => {
+test('control-backtick opens the terminal split instead of registering a retired toggle', async () => {
   const source = await readFile(shortcutsPath, 'utf8')
 
-  assert.match(source, /'terminal\.toggle'/)
+  assert.doesNotMatch(source, /'terminal\.toggle'/)
+  assert.match(source, /'terminal\.split-down'/)
   assert.match(source, /accelerator: 'Control\+`'/)
 })
 

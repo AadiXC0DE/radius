@@ -46,10 +46,13 @@ type TabPreviewTab = Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'> &
 
 interface EnsureTabPreviewSourceOptions {
   isCurrentIdentity?: (identity: TabPreviewIdentity) => boolean
+  /** Cold captures should have the same aspect ratio as their pane in the card. */
+  previewSize?: { width: number; height: number }
 }
 
-const PREVIEW_WIDTH = 264
-const PREVIEW_HEIGHT = 168
+export const TAB_PREVIEW_SIZE = { width: 264, height: 168 } as const
+const PREVIEW_WIDTH = TAB_PREVIEW_SIZE.width
+const PREVIEW_HEIGHT = TAB_PREVIEW_SIZE.height
 const SYNTHETIC_PREVIEW_DATA_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
 
@@ -342,7 +345,7 @@ export async function ensureTabPreviewSource(
         includeThumbnail: true,
         includePreview: true,
         preferLastFrame: true,
-        previewSize: { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
+        previewSize: options.previewSize ?? { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
       })
       if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
       if (!result) return cache.get(key) ?? null

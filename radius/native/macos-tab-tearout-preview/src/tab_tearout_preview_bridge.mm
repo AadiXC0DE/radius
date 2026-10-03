@@ -6,6 +6,10 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <string>
+#include "preview_image_layout.h"
+#include "preview_motion.h"
+#include "preview_chrome.h"
+#include "split_drop_glass.h"
 
 NSString* const kBoundsKey = @"bounds";
 NSString* const kDebugTuningKey = @"debugTuning";
@@ -14,6 +18,7 @@ NSString* const kTabKey = @"tab";
 NSString* const kTabActiveKey = @"active";
 NSString* const kTabRectKey = @"tabRect";
 NSString* const kWindowSnapshotKey = @"windowSnapshotDataUrl";
+NSString* const kContentSnapshotKey = @"contentSnapshotDataUrl";
 NSString* const kTabSnapshotKey = @"tabSnapshotDataUrl";
 NSString* const kPointerKey = @"pointer";
 NSString* const kAccentColorKey = @"accentColor";
@@ -371,46 +376,32 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
               windowSnapshot:(NSImage*)windowSnapshot
                  tabSnapshot:(NSImage*)tabSnapshot;
 - (void)updateWithPayload:(NSDictionary*)payload animated:(BOOL)animated;
+- (void)updateContentSnapshot:(NSImage*)image;
 - (void)setWindowSnapshotOpacity:(CGFloat)windowOpacity
                 tabSnapshotOpacity:(CGFloat)tabOpacity
                        cornerRadius:(CGFloat)cornerRadius
                           duration:(CFTimeInterval)duration;
 - (void)showDockedReplicaPhase;
 - (void)enterLiftPhase;
+- (void)animateLiftFromRect:(NSRect)sourceRect;
+- (NSRect)visibleCardFrame;
+- (CGFloat)visibleWindowOpacity;
+- (CGFloat)visibleTabOpacity;
+- (BOOL)isMorphSettled;
+- (void)animateMorphFromRect:(NSRect)sourceRect lifted:(BOOL)lifted
+               windowOpacity:(CGFloat)windowOpacity tabOpacity:(CGFloat)tabOpacity;
+- (void)setContentPanePreview:(BOOL)contentPane;
 - (BOOL)hasTabSnapshot;
 @end
 
-static void AddStagedFloatAnimation(
-    CALayer* layer,
-    NSString* key,
-    NSString* keyPath,
-    CGFloat fromValue,
-    CGFloat toValue,
-    CFTimeInterval duration,
-    CGFloat holdFraction,
-    CFTimeInterval beginTime) {
-  [layer removeAnimationForKey:key];
-  CAKeyframeAnimation* animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
-  animation.beginTime = beginTime;
-  animation.duration = duration;
-  animation.values = @[ @(fromValue), @(fromValue), @(toValue) ];
-  animation.keyTimes = @[ @0.0, @(holdFraction), @1.0 ];
-  animation.timingFunctions = @[
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear],
-    [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0],
-  ];
-  animation.fillMode = kCAFillModeBoth;
-  animation.removedOnCompletion = NO;
-  [layer addAnimation:animation forKey:key];
-}
 
 @implementation BSTabTearOutPreviewView {
+  BSDragWindowPreviewView* _miniatureView;
   CALayer* _cardLayer;
   CALayer* _windowSnapshotLayer;
+  CALayer* _windowImageLayer;
   CALayer* _tabSnapshotLayer;
   CALayer* _incomingTabSnapshotLayer;
-  CALayer* _highlightLayer;
-  CALayer* _backdropLayer;
   // CAShapeLayer applied as `_cardLayer.mask` during the docked replica
   // phase so the visible content is clipped to the tab body + flare wings,
   // not the full flare-expanded crop rectangle. Without this the rectangular
@@ -420,11 +411,8 @@ static void AddStagedFloatAnimation(
   // when the lift starts so the panel grows into the standard rounded
   // rectangle chrome card.
   CAShapeLayer* _dockedReplicaMaskLayer;
-  NSInteger _layoutProbeCount;
   BOOL _hasTriggeredFirstVisibleStableLayout;
   CGSize _dockedVisualSize;
-  CGSize _liftStartSize;
-  CGSize _targetPreviewSize;
   BSTabTearOutDebugTuning _debugTuning;
   BOOL _usesFlarelessChromeLiftLayout;
   BOOL _isShowingDockedReplica;
@@ -443,14 +431,6 @@ static void AddStagedFloatAnimation(
   // chrome layers. Read from the start-payload's `orientation` key;
   // defaults to NO so the existing horizontal flow is unaffected.
   BOOL _isVertical;
-  // Set during the lift phase so `-layout` drives ALL crossfade layers
-  // (tab snapshot, chrome window snapshot, highlight stroke, backdrop wash)
-  // from the panel size instead of from time-based staged animations. The
-  // user-facing intent is "tab image fades while it stretches; fully faded
-  // by the time it reaches the size of the chrome" — and the chrome layers
-  // need to move in lockstep so a paused or non-monotonic drag doesn't
-  // desync the layers.
-  BOOL _drivingLiftOpacityFromSize;
   NSInteger _tabSnapshotSwapGeneration;
 }
 
@@ -476,20 +456,11 @@ static void AddStagedFloatAnimation(
   self.layer.geometryFlipped = YES;
   self.layer.masksToBounds = NO;
   self.layer.backgroundColor = NSColor.clearColor.CGColor;
-  _layoutProbeCount = 0;
   _debugTuning = ResolveDebugTuning(payload);
   _hasTriggeredFirstVisibleStableLayout = NO;
   _tabSnapshotSwapGeneration = 0;
   self.firstVisibleStableLayoutObserved = NO;
   _dockedVisualSize = frameRect.size;
-  NSDictionary* tabRectDictionary = payload[kTabRectKey];
-  _liftStartSize = [tabRectDictionary isKindOfClass:[NSDictionary class]]
-      ? CGSizeMake([tabRectDictionary[@"width"] doubleValue], [tabRectDictionary[@"height"] doubleValue])
-      : frameRect.size;
-  NSDictionary* targetBoundsDictionary = payload[kBoundsKey];
-  _targetPreviewSize = [targetBoundsDictionary isKindOfClass:[NSDictionary class]]
-      ? CGSizeMake([targetBoundsDictionary[@"width"] doubleValue], [targetBoundsDictionary[@"height"] doubleValue])
-      : frameRect.size;
   _usesFlarelessChromeLiftLayout = tabSnapshot != nil;
   _isShowingDockedReplica = tabSnapshot != nil;
   // Tab active flag is read from `payload.tab.active`; defaults to YES so
@@ -508,30 +479,21 @@ static void AddStagedFloatAnimation(
   _cardLayer.borderWidth = 0.0;
   _cardLayer.backgroundColor = NSColor.clearColor.CGColor;
   _cardLayer.shadowColor = NSColor.blackColor.CGColor;
-  _cardLayer.shadowOpacity = _debugTuning.shadowOpacity;
+  _cardLayer.shadowOpacity = 0;
   _cardLayer.shadowOffset = CGSizeMake(0, _debugTuning.shadowOffsetY);
   _cardLayer.shadowRadius = _debugTuning.shadowBlurRadius;
   _cardLayer.masksToBounds = NO;
 
-  // Bottom layer: the captured browser-shell window snapshot. `kCAGravityResize`
-  // (= CSS `object-fit: fill`) is what makes the snapshot visibly stretch as
-  // the panel grows from tab-rect to preview-rect, mirroring Radius's
-  // mount-intro morph rather than a center-crop. Hidden during the docked
-  // replica phase so the in-strip reorder shows ONLY the tab + its flare and
-  // does not leak squashed surrounding-chrome pixels through. Faded back in
-  // by the size-driven lift in `-layout` once `enterLiftPhase` runs.
-  _windowSnapshotLayer = [CALayer layer];
-  _windowSnapshotLayer.contentsGravity = kCAGravityResize;
-  _windowSnapshotLayer.contents = windowSnapshot;
-  _windowSnapshotLayer.masksToBounds = YES;
+  // The outer viewport owns clipping and fade; its child always preserves the
+  // captured image's aspect ratio, width-fitted and top-aligned. Separating
+  // these avoids distorting page text while the tab morphs into a preview.
+  _miniatureView = [[BSDragWindowPreviewView alloc] initWithFrame:self.bounds
+      image:windowSnapshot sidebar:_isVertical dark:PayloadUsesDarkAppearance(payload)];
+  [self addSubview:_miniatureView];
+  _windowSnapshotLayer = _miniatureView.layer;
   _windowSnapshotLayer.opacity = tabSnapshot ? 0.0f : 1.0f;
+  _windowImageLayer = _miniatureView.imageLayer;
 
-  // Subtle dark wash above the window snapshot for legibility against light
-  // pages. Same gating as the window snapshot — invisible during the docked
-  // replica so reorder reads as just-the-tab.
-  _backdropLayer = [CALayer layer];
-  _backdropLayer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.05].CGColor;
-  _backdropLayer.opacity = 0.0f;
 
   // Top layer: the rasterised tab DOM. Stretches with the panel during the
   // lift so the morph reads as the tab itself growing into the preview before
@@ -547,18 +509,10 @@ static void AddStagedFloatAnimation(
   _incomingTabSnapshotLayer.masksToBounds = YES;
   _incomingTabSnapshotLayer.opacity = 0.0f;
 
-  _highlightLayer = [CALayer layer];
-  _highlightLayer.borderWidth = _debugTuning.highlightBorderWidth;
-  _highlightLayer.borderColor = [NSColor colorWithWhite:1 alpha:_debugTuning.highlightBorderAlpha].CGColor;
-  _highlightLayer.backgroundColor = NSColor.clearColor.CGColor;
-  // Hidden during docked replica; lift fades it in.
-  _highlightLayer.opacity = tabSnapshot ? 0.0f : 1.0f;
 
-  [_cardLayer addSublayer:_windowSnapshotLayer];
-  [_cardLayer addSublayer:_backdropLayer];
   [_cardLayer addSublayer:_tabSnapshotLayer];
   [_cardLayer addSublayer:_incomingTabSnapshotLayer];
-  [_cardLayer addSublayer:_highlightLayer];
+  _cardLayer.zPosition = 1;
   [self.layer addSublayer:_cardLayer];
 
   // Build the tab + flare mask layer up-front and apply it whenever the
@@ -584,7 +538,7 @@ static void AddStagedFloatAnimation(
 - (void)applyLayoutForCardFrame:(CGRect)cardFrame cornerRadius:(CGFloat)cornerRadius {
   _cardLayer.frame = cardFrame;
   _cardLayer.cornerRadius = cornerRadius;
-  _cardLayer.shadowOpacity = _debugTuning.shadowOpacity;
+  _cardLayer.shadowOpacity = 0;
   _cardLayer.shadowOffset = CGSizeMake(0, _debugTuning.shadowOffsetY);
   _cardLayer.shadowRadius = _debugTuning.shadowBlurRadius;
   // While the docked replica mask is active the shadow follows the tab +
@@ -594,25 +548,23 @@ static void AddStagedFloatAnimation(
   if (_cardLayer.mask == _dockedReplicaMaskLayer && _dockedReplicaMaskLayer != nil) {
     [self updateDockedReplicaMaskAndShadowForCardBounds:_cardLayer.bounds];
   } else {
-    CGPathRef shadowPath = CGPathCreateWithRoundedRect(_cardLayer.bounds, cornerRadius, cornerRadius, nil);
+    CGPathRef shadowPath = radius::tearout::CreatePreviewRoundedRect(_cardLayer.bounds, cornerRadius);
     _cardLayer.shadowPath = shadowPath;
     CGPathRelease(shadowPath);
   }
   const CGRect chromeFrame = [self chromeFrameForCardBounds:_cardLayer.bounds];
-  _windowSnapshotLayer.frame = chromeFrame;
-  _windowSnapshotLayer.cornerRadius = cornerRadius;
+  _miniatureView.frame = chromeFrame;
+  [self layoutWindowSnapshotImage];
   _tabSnapshotLayer.frame = _cardLayer.bounds;
   _tabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
   _tabSnapshotLayer.cornerRadius = cornerRadius;
   _incomingTabSnapshotLayer.frame = _cardLayer.bounds;
   _incomingTabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
   _incomingTabSnapshotLayer.cornerRadius = cornerRadius;
-  _highlightLayer.frame = chromeFrame;
-  _highlightLayer.borderWidth = _debugTuning.highlightBorderWidth;
-  _highlightLayer.borderColor = [NSColor colorWithWhite:1 alpha:_debugTuning.highlightBorderAlpha].CGColor;
-  _highlightLayer.cornerRadius = cornerRadius;
-  _backdropLayer.frame = chromeFrame;
-  _backdropLayer.cornerRadius = cornerRadius;
+}
+
+- (void)layoutWindowSnapshotImage {
+  [_miniatureView layout];
 }
 
 - (CGFloat)chromeLiftProgressForCardBounds:(CGRect)cardBounds {
@@ -622,59 +574,9 @@ static void AddStagedFloatAnimation(
   if (_isShowingDockedReplica) {
     return 0.0;
   }
-  return [self sizeLiftProgressForCardBounds:cardBounds];
+  return 1.0;
 }
 
-- (CGFloat)sizeLiftProgressForCardBounds:(CGRect)cardBounds {
-  // Pure size-based progress: 0 at docked tab size, 1 at chrome size.
-  // Unlike `chromeLiftProgressForCardBounds:`, this does not early-return
-  // for the docked replica phase — it is used for the size-driven tab fade
-  // and must reflect the live panel bounds at all times.
-  const CGFloat widthDelta = MAX(1.0, _targetPreviewSize.width - _dockedVisualSize.width);
-  const CGFloat heightDelta = MAX(1.0, _targetPreviewSize.height - _dockedVisualSize.height);
-  const CGFloat widthProgress = (_targetPreviewSize.width <= _dockedVisualSize.width)
-      ? 1.0
-      : ClampUnit((CGRectGetWidth(cardBounds) - _dockedVisualSize.width) / widthDelta);
-  const CGFloat heightProgress = (_targetPreviewSize.height <= _dockedVisualSize.height)
-      ? 1.0
-      : ClampUnit((CGRectGetHeight(cardBounds) - _dockedVisualSize.height) / heightDelta);
-  return MAX(widthProgress, heightProgress);
-}
-
-- (CGFloat)liftFadeEasedProgressForCardBounds:(CGRect)cardBounds {
-  // Hold for the initial `liftCrossfadeHoldFraction` of size progress, then
-  // ease 0 → 1 with a cubic ease-out so the crossfade barely moves at the
-  // start of the stretch and resolves cleanly as the panel approaches the
-  // chrome's target size. Shared driver for tab/window/highlight/backdrop.
-  const CGFloat rawProgress = [self sizeLiftProgressForCardBounds:cardBounds];
-  const CGFloat hold = MAX(0.0, MIN(0.99, _debugTuning.liftCrossfadeHoldFraction));
-  const CGFloat fadeProgress = ClampUnit((rawProgress - hold) / MAX(0.0001, 1.0 - hold));
-  const CGFloat oneMinus = 1.0 - fadeProgress;
-  return ClampUnit(1.0 - (oneMinus * oneMinus * oneMinus));
-}
-
-- (CGFloat)tabSnapshotOpacityForCardBounds:(CGRect)cardBounds {
-  return ClampUnit(1.0 - [self liftFadeEasedProgressForCardBounds:cardBounds]);
-}
-
-- (CGFloat)windowSnapshotOpacityForCardBounds:(CGRect)cardBounds {
-  // Lift fades the chrome layers in from invisible. Seed is forced to 0 so
-  // the docked replica shows only the tab snapshot — see `init` above.
-  const CGFloat eased = [self liftFadeEasedProgressForCardBounds:cardBounds];
-  return ClampUnit(eased);
-}
-
-- (CGFloat)highlightOpacityForCardBounds:(CGRect)cardBounds {
-  // Highlight stroke matches the window snapshot's opacity curve at lift end.
-  const CGFloat eased = [self liftFadeEasedProgressForCardBounds:cardBounds];
-  return ClampUnit(eased);
-}
-
-- (CGFloat)backdropOpacityForCardBounds:(CGRect)cardBounds {
-  // Backdrop targets `1.0 * backdropOpacityMultiplier` at lift end.
-  const CGFloat eased = [self liftFadeEasedProgressForCardBounds:cardBounds];
-  return ClampUnit(eased * _debugTuning.backdropOpacityMultiplier);
-}
 
 /**
  * Build the docked-replica mask path: a rounded-top tab body with curved
@@ -772,6 +674,10 @@ static void AddStagedFloatAnimation(
 }
 
 - (void)commitIncomingTabSnapshotIfNeeded {
+  // Invalidate the old CATransaction completion even if its animation already
+  // disappeared. Otherwise a delayed reorder swap can resurrect the row after
+  // the lift has faded it out (or after another snapshot replaced it).
+  _tabSnapshotSwapGeneration += 1;
   if (_incomingTabSnapshotLayer.contents == nil) {
     return;
   }
@@ -788,10 +694,7 @@ static void AddStagedFloatAnimation(
     return;
   }
 
-  // Lift opacity is size-driven and assumes one tab-snapshot layer. Commit any
-  // in-flight swap before entering that mode, and use immediate replacement
-  // outside the docked-replica phase.
-  if (!_isShowingDockedReplica || _drivingLiftOpacityFromSize || _tabSnapshotLayer.contents == nil || !animated) {
+  if (!_isShowingDockedReplica || _tabSnapshotLayer.contents == nil || !animated) {
     [self commitIncomingTabSnapshotIfNeeded];
     [_tabSnapshotLayer removeAnimationForKey:@"agent.tabSnapshotSwapOut"];
     _tabSnapshotLayer.contents = updatedTabSnapshot;
@@ -837,7 +740,6 @@ static void AddStagedFloatAnimation(
   }
   [self commitIncomingTabSnapshotIfNeeded];
   _isShowingDockedReplica = NO;
-  _drivingLiftOpacityFromSize = YES;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   // Drop the tab + flare mask so the panel grows into the standard rounded
@@ -847,16 +749,67 @@ static void AddStagedFloatAnimation(
   _cardLayer.mask = nil;
   _tabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
   [self applyLayoutForCardFrame:self.bounds cornerRadius:_cardLayer.cornerRadius];
-  // Seed every crossfade layer from the current size so the first lift frame
-  // already reflects the size-driven curve and there is no jump as -layout
-  // takes over driving them.
-  if (_tabSnapshotLayer.contents != nil) {
-    _tabSnapshotLayer.opacity = (float)[self tabSnapshotOpacityForCardBounds:self.bounds];
-  }
-  _windowSnapshotLayer.opacity = (float)[self windowSnapshotOpacityForCardBounds:self.bounds];
-  _highlightLayer.opacity = (float)[self highlightOpacityForCardBounds:self.bounds];
-  _backdropLayer.opacity = (float)[self backdropOpacityForCardBounds:self.bounds];
   [CATransaction commit];
+}
+
+- (void)animateLiftFromRect:(NSRect)sourceRect {
+  [self animateMorphFromRect:sourceRect lifted:YES windowOpacity:0 tabOpacity:1];
+}
+
+- (NSRect)visibleCardFrame {
+  CALayer* presentation = _windowSnapshotLayer.presentationLayer;
+  if (presentation) return presentation.frame;
+  // A reversal can arrive before the first compositor frame. Preserve the
+  // pending animation's starting geometry, not its already-committed target.
+  CABasicAnimation* animation = (id)[_windowSnapshotLayer animationForKey:@"radius.preview.transform"];
+  if (animation.fromValue) {
+    CATransform3D transform = [animation.fromValue CATransform3DValue];
+    const CGSize size = self.bounds.size;
+    return NSMakeRect(size.width/2 + transform.m41 - size.width*transform.m11/2,
+        size.height/2 + transform.m42 - size.height*transform.m22/2,
+        size.width*transform.m11, size.height*transform.m22);
+  }
+  return self.bounds;
+}
+
+- (CGFloat)visibleOpacityForLayer:(CALayer*)layer {
+  if (layer.presentationLayer) return layer.presentationLayer.opacity;
+  CABasicAnimation* animation = (id)[layer animationForKey:@"radius.preview.opacity"];
+  return animation.fromValue ? [animation.fromValue doubleValue] : layer.opacity;
+}
+
+- (CGFloat)visibleWindowOpacity { return [self visibleOpacityForLayer:_windowSnapshotLayer]; }
+- (CGFloat)visibleTabOpacity { return [self visibleOpacityForLayer:_tabSnapshotLayer]; }
+- (BOOL)isMorphSettled {
+  return [_windowSnapshotLayer animationForKey:@"radius.preview.transform"] == nil &&
+      [_tabSnapshotLayer animationForKey:@"radius.preview.opacity"] == nil;
+}
+
+- (void)animateMorphFromRect:(NSRect)sourceRect lifted:(BOOL)lifted
+               windowOpacity:(CGFloat)windowOpacity tabOpacity:(CGFloat)tabOpacity {
+  if (lifted) [self enterLiftPhase]; else [self showDockedReplicaPhase];
+  const BOOL animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
+      (!NSEqualRects(sourceRect, self.bounds) ||
+       fabs(windowOpacity - (lifted ? 1 : 0)) > 0.001 ||
+       fabs(tabOpacity - (lifted ? 0 : 1)) > 0.001);
+  CATransform3D start = PreviewTransformFromRect(sourceRect, self.bounds.size);
+  for (CALayer* layer in @[_windowSnapshotLayer, _tabSnapshotLayer]) {
+    AnimatePreviewValue(layer, @"transform", [NSValue valueWithCATransform3D:start],
+                        [NSValue valueWithCATransform3D:CATransform3DIdentity], animate);
+  }
+  AnimatePreviewValue(_windowSnapshotLayer, @"opacity", @(windowOpacity), @(lifted ? 1 : 0), animate);
+  AnimatePreviewValue(_tabSnapshotLayer, @"opacity", @(tabOpacity), @(lifted ? 0 : 1), animate);
+  const CGFloat radius = lifted ? kPreviewOuterRadius : _debugTuning.dockedCornerRadius;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _cardLayer.cornerRadius = radius;
+  _tabSnapshotLayer.cornerRadius = radius;
+  _incomingTabSnapshotLayer.cornerRadius = radius;
+  [CATransaction commit];
+}
+
+- (void)setContentPanePreview:(BOOL)contentPane {
+  [_miniatureView setContentPane:contentPane animated:!_isShowingDockedReplica];
 }
 
 - (void)showDockedReplicaPhase {
@@ -864,11 +817,17 @@ static void AddStagedFloatAnimation(
     return;
   }
   _isShowingDockedReplica = YES;
+  [_miniatureView setContentPane:NO animated:NO];
   // Hand opacity control back to the time-based snapback animation that the
   // caller is about to schedule via `setWindowSnapshotOpacity:...`.
-  _drivingLiftOpacityFromSize = NO;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+  [self commitIncomingTabSnapshotIfNeeded];
+  for (CALayer* layer in @[_windowSnapshotLayer, _tabSnapshotLayer]) {
+    [layer removeAnimationForKey:@"radius.preview.transform"];
+    [layer removeAnimationForKey:@"radius.preview.opacity"];
+    layer.transform = CATransform3DIdentity;
+  }
   // Re-apply the tab + flare mask so the docked replica visually matches the
   // strip's tab silhouette again. Re-entering this phase happens both at
   // session start (cancel snapback) and when the user drags the lifted
@@ -898,38 +857,21 @@ static void AddStagedFloatAnimation(
   const CGRect bounds = self.bounds;
   const CGFloat cornerRadius = _cardLayer.cornerRadius;
   _cardLayer.frame = bounds;
-  CGPathRef shadowPath = CGPathCreateWithRoundedRect(_cardLayer.bounds, cornerRadius, cornerRadius, nil);
+  CGPathRef shadowPath = radius::tearout::CreatePreviewRoundedRect(_cardLayer.bounds, cornerRadius);
   _cardLayer.shadowPath = shadowPath;
   CGPathRelease(shadowPath);
   const CGRect chromeFrame = [self chromeFrameForCardBounds:_cardLayer.bounds];
-  _windowSnapshotLayer.frame = chromeFrame;
+  _miniatureView.frame = chromeFrame;
+  [self layoutWindowSnapshotImage];
   _tabSnapshotLayer.frame = _cardLayer.bounds;
   _tabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
   _incomingTabSnapshotLayer.frame = _cardLayer.bounds;
   _incomingTabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
-  _highlightLayer.frame = chromeFrame;
-  _backdropLayer.frame = chromeFrame;
   // While the docked replica mask is active, refresh its path so the tab +
   // flare silhouette tracks the live panel bounds (the panel resizes per
   // pointermove during reordering).
   if (_cardLayer.mask == _dockedReplicaMaskLayer && _dockedReplicaMaskLayer != nil) {
     [self updateDockedReplicaMaskAndShadowForCardBounds:_cardLayer.bounds];
-  }
-  if (_drivingLiftOpacityFromSize) {
-    // Drop any in-flight time-based crossfade animations so the layers track
-    // the live panel size exactly. All four layers move together from the
-    // same eased-progress curve so a paused or non-monotonic drag does not
-    // desync the chrome / highlight / backdrop against the tab snapshot.
-    [_tabSnapshotLayer removeAnimationForKey:@"agent.tabOpacity"];
-    [_windowSnapshotLayer removeAnimationForKey:@"agent.windowOpacity"];
-    [_highlightLayer removeAnimationForKey:@"agent.highlightOpacity"];
-    [_backdropLayer removeAnimationForKey:@"agent.backdropOpacity"];
-    if (_tabSnapshotLayer.contents != nil) {
-      _tabSnapshotLayer.opacity = (float)[self tabSnapshotOpacityForCardBounds:bounds];
-    }
-    _windowSnapshotLayer.opacity = (float)[self windowSnapshotOpacityForCardBounds:bounds];
-    _highlightLayer.opacity = (float)[self highlightOpacityForCardBounds:bounds];
-    _backdropLayer.opacity = (float)[self backdropOpacityForCardBounds:bounds];
   }
   [CATransaction commit];
   if (!_hasTriggeredFirstVisibleStableLayout && self.window.isVisible) {
@@ -949,6 +891,7 @@ static void AddStagedFloatAnimation(
   }
 
   _debugTuning = ResolveDebugTuning(payload);
+  [_miniatureView setDark:PayloadUsesDarkAppearance(payload)];
   NSImage* updatedTabSnapshot = DecodeImageFromDataUrl(payload[kTabSnapshotKey]);
   [self applyUpdatedTabSnapshot:updatedTabSnapshot animated:animated];
 
@@ -958,12 +901,20 @@ static void AddStagedFloatAnimation(
       [boundsDictionary[@"width"] doubleValue],
       [boundsDictionary[@"height"] doubleValue]);
 
-  self.frame = fullCardFrame;
+  [self setFrameSize:fullCardFrame.size];
 
   [CATransaction begin];
-  [CATransaction setAnimationDuration:animated ? _debugTuning.updateDuration : 0.0];
-  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+  [CATransaction setDisableActions:YES];
   [self applyLayoutForCardFrame:fullCardFrame cornerRadius:_cardLayer.cornerRadius];
+  [CATransaction commit];
+}
+
+- (void)updateContentSnapshot:(NSImage*)image {
+  if (!image) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [_miniatureView setSnapshot:image];
+  [_miniatureView layout];
   [CATransaction commit];
 }
 
@@ -971,98 +922,64 @@ static void AddStagedFloatAnimation(
                 tabSnapshotOpacity:(CGFloat)tabOpacity
                        cornerRadius:(CGFloat)cornerRadius
                           duration:(CFTimeInterval)duration {
-  const BOOL shouldStageLiftCrossfade = (
-      duration > 0.0
-      && _tabSnapshotLayer.contents != nil
-      && _tabSnapshotLayer.opacity > tabOpacity
-      && _windowSnapshotLayer.opacity < windowOpacity);
-  if (shouldStageLiftCrossfade) {
-    // Size-driven lift owns all four crossfade layer opacities via -layout;
-    // skip the time-based staged animations entirely so they don't race the
-    // stretch. We still settle corner radii / shadow path here because those
-    // are not driven from size.
-    if (!_drivingLiftOpacityFromSize) {
-      const CGFloat currentWindowOpacity = _windowSnapshotLayer.opacity;
-      const CGFloat currentTabOpacity = _tabSnapshotLayer.opacity;
-      const CGFloat currentHighlightOpacity = _highlightLayer.opacity;
-      const CGFloat currentBackdropOpacity = _backdropLayer.opacity;
-      const CFTimeInterval beginTime = CACurrentMediaTime();
-      AddStagedFloatAnimation(
-          _windowSnapshotLayer,
-          @"agent.windowOpacity",
-          @"opacity",
-          currentWindowOpacity,
-          windowOpacity,
-          duration,
-          _debugTuning.liftCrossfadeHoldFraction,
-          beginTime);
-      AddStagedFloatAnimation(
-          _tabSnapshotLayer,
-          @"agent.tabOpacity",
-          @"opacity",
-          currentTabOpacity,
-          tabOpacity,
-          duration,
-          _debugTuning.liftCrossfadeHoldFraction,
-          beginTime);
-      AddStagedFloatAnimation(
-          _highlightLayer,
-          @"agent.highlightOpacity",
-          @"opacity",
-          currentHighlightOpacity,
-          windowOpacity,
-          duration,
-          _debugTuning.liftCrossfadeHoldFraction,
-          beginTime);
-      AddStagedFloatAnimation(
-          _backdropLayer,
-          @"agent.backdropOpacity",
-          @"opacity",
-          currentBackdropOpacity,
-          windowOpacity * _debugTuning.backdropOpacityMultiplier,
-          duration,
-          _debugTuning.liftCrossfadeHoldFraction,
-          beginTime);
-    }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (!_drivingLiftOpacityFromSize) {
-      _windowSnapshotLayer.opacity = (float)windowOpacity;
-      _tabSnapshotLayer.opacity = (float)tabOpacity;
-      _highlightLayer.opacity = (float)windowOpacity;
-      _backdropLayer.opacity = (float)(windowOpacity * _debugTuning.backdropOpacityMultiplier);
-    }
-    _cardLayer.cornerRadius = cornerRadius;
-    CGPathRef shadowPath = CGPathCreateWithRoundedRect(_cardLayer.bounds, cornerRadius, cornerRadius, nil);
-    _cardLayer.shadowPath = shadowPath;
-    CGPathRelease(shadowPath);
-    _windowSnapshotLayer.cornerRadius = cornerRadius;
-    _tabSnapshotLayer.cornerRadius = cornerRadius;
-    _incomingTabSnapshotLayer.cornerRadius = cornerRadius;
-    _highlightLayer.cornerRadius = cornerRadius;
-    _backdropLayer.cornerRadius = cornerRadius;
-    [CATransaction commit];
-    return;
-  }
+  const BOOL animated = duration > 0 &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  // Persist final model values before attaching spring animations. Layout and
+  // pointer-follow update only geometry; neither can finish/restart the fade.
+  CALayer* windowPresentation = _windowSnapshotLayer.presentationLayer;
+  CALayer* tabPresentation = _tabSnapshotLayer.presentationLayer;
+  AnimatePreviewValue(_windowSnapshotLayer, @"opacity",
+      @(windowPresentation ? windowPresentation.opacity : _windowSnapshotLayer.opacity),
+      @(windowOpacity), animated);
+  AnimatePreviewValue(_tabSnapshotLayer, @"opacity",
+      @(tabPresentation ? tabPresentation.opacity : _tabSnapshotLayer.opacity),
+      @(tabOpacity), animated);
   [CATransaction begin];
-  [CATransaction setAnimationDuration:duration];
-  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0]];
-  _windowSnapshotLayer.opacity = (float)windowOpacity;
-  _tabSnapshotLayer.opacity = (float)tabOpacity;
-  _highlightLayer.opacity = (float)windowOpacity;
-  _backdropLayer.opacity = (float)(windowOpacity * _debugTuning.backdropOpacityMultiplier);
+  [CATransaction setDisableActions:YES];
   _cardLayer.cornerRadius = cornerRadius;
-  CGPathRef shadowPath = CGPathCreateWithRoundedRect(_cardLayer.bounds, cornerRadius, cornerRadius, nil);
-  _cardLayer.shadowPath = shadowPath;
-  CGPathRelease(shadowPath);
-  _windowSnapshotLayer.cornerRadius = cornerRadius;
   _tabSnapshotLayer.cornerRadius = cornerRadius;
   _incomingTabSnapshotLayer.cornerRadius = cornerRadius;
-  _highlightLayer.cornerRadius = cornerRadius;
-  _backdropLayer.cornerRadius = cornerRadius;
   [CATransaction commit];
 }
 
+@end
+
+// The logical drag bounds stay 210 points wide. Only the native panel reserves
+// transparent shadow space; pointer offsets, hit testing and adoption never see
+// this padding. Keeping a separate host also prevents clipped square corners.
+static NSRect PanelFrameForPreviewCard(NSRect card) {
+  return NSInsetRect(card, -kPreviewShadowPadding, -kPreviewShadowPadding);
+}
+
+@interface BSTearOutShadowHost : NSView
+@property(nonatomic, assign) NSEdgeInsets liftOverflow;
+- (void)reserveLiftFromRect:(NSRect)source toRect:(NSRect)target;
+- (NSRect)panelFrameForCard:(NSRect)card;
+@end
+@implementation BSTearOutShadowHost
+- (BOOL)isFlipped { return YES; }
+- (void)reserveLiftFromRect:(NSRect)source toRect:(NSRect)target {
+  const NSRect envelope = NSUnionRect(source, target);
+  self.liftOverflow = NSEdgeInsetsMake(NSMaxY(envelope) - NSMaxY(target),
+      NSMinX(target) - NSMinX(envelope), NSMinY(target) - NSMinY(envelope),
+      NSMaxX(envelope) - NSMaxX(target));
+}
+- (NSRect)panelFrameForCard:(NSRect)card {
+  const NSEdgeInsets inset = self.liftOverflow;
+  return PanelFrameForPreviewCard(NSMakeRect(card.origin.x - inset.left,
+      card.origin.y - inset.bottom, card.size.width + inset.left + inset.right,
+      card.size.height + inset.top + inset.bottom));
+}
+- (void)layout {
+  [super layout];
+  const NSEdgeInsets inset = self.liftOverflow;
+  const NSRect card = NSInsetRect(self.bounds, kPreviewShadowPadding, kPreviewShadowPadding);
+  for (NSView* view in self.subviews) {
+    view.frame = NSMakeRect(card.origin.x + inset.left, card.origin.y + inset.top,
+        MAX(1, card.size.width - inset.left - inset.right),
+        MAX(1, card.size.height - inset.top - inset.bottom));
+  }
+}
 @end
 
 @interface BSTabTearOutPreviewSession : NSObject
@@ -1095,6 +1012,9 @@ static void AddStagedFloatAnimation(
 @property(nonatomic, assign) BOOL liftRequested;
 @property(nonatomic, assign) BOOL liftAnimationStarted;
 @property(nonatomic, assign) BOOL liftAnimationCompleted;
+@property(nonatomic, assign) NSSize targetPreviewSize;
+@property(nonatomic, assign) NSUInteger liftGeometryGeneration;
+@property(nonatomic, assign) BOOL ending;
 @end
 
 @implementation BSTabTearOutPreviewSession
@@ -1117,20 +1037,6 @@ NSColor* SplitDropZoneDashColor(BOOL darkMode, CGFloat alpha) {
       : [NSColor colorWithWhite:0.54 alpha:alpha];
 }
 
-NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor) {
-  NSColor* accent = accentColor ?: ResolvedSystemAccentColor();
-  if (active) {
-    NSColor* base = darkMode
-        ? [NSColor colorWithSRGBRed:0.10 green:0.09 blue:0.14 alpha:1.0]
-        : NSColor.whiteColor;
-    return [accent blendedColorWithFraction:(darkMode ? 0.76 : 0.86)
-                                    ofColor:base];
-  }
-  return darkMode
-      ? [NSColor colorWithSRGBRed:0.12 green:0.11 blue:0.16 alpha:0.96]
-      : [NSColor colorWithWhite:1.0 alpha:0.96];
-}
-
 @interface BSSplitDropZoneView : NSView
 - (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label;
 - (instancetype)initWithFrame:(NSRect)frameRect
@@ -1146,14 +1052,11 @@ NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor
 @end
 
 @implementation BSSplitDropZoneView {
+  BSSplitDropGlassSurface* _glassSurface;
   CALayer* _cardLayer;
   CAShapeLayer* _dashLayer;
   NSImageView* _iconView;
-  NSImageView* _iconShimmerView;
-  CAGradientLayer* _iconShimmerMaskLayer;
   NSTextField* _labelView;
-  NSTextField* _labelShimmerView;
-  CAGradientLayer* _labelShimmerMaskLayer;
   NSColor* _accentColor;
   NSSize _baseVisualSize;
   BOOL _active;
@@ -1164,6 +1067,8 @@ NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor
 - (BOOL)isFlipped {
   return YES;
 }
+
+- (NSView*)hitTest:(NSPoint)point { return nil; }
 
 - (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label {
   const NSRect cardFrame = NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding);
@@ -1250,22 +1155,22 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
       : NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding).size;
   _darkMode = NO;
 
-  _cardLayer = [CALayer layer];
-  _cardLayer.backgroundColor = SplitDropZoneCardColor(_darkMode, NO, nil).CGColor;
+  _glassSurface = [[BSSplitDropGlassSurface alloc] initWithFrame:NSZeroRect];
+  [self addSubview:_glassSurface];
+  _cardLayer = _glassSurface.layer;
   _cardLayer.cornerRadius = 17.0;
   _cardLayer.shadowColor = NSColor.blackColor.CGColor;
-  _cardLayer.shadowOpacity = 0.22;
+  _cardLayer.shadowOpacity = 0.14;
   _cardLayer.shadowOffset = CGSizeMake(0, 10);
   _cardLayer.shadowRadius = 16.0;
   _cardLayer.masksToBounds = NO;
-  [self.layer addSublayer:_cardLayer];
 
   _dashLayer = [CAShapeLayer layer];
   _dashLayer.fillColor = NSColor.clearColor.CGColor;
   _dashLayer.strokeColor = SplitDropZoneDashColor(_darkMode, 0.34).CGColor;
   _dashLayer.lineWidth = 2.5;
   _dashLayer.lineDashPattern = @[ @7, @7 ];
-  [_cardLayer addSublayer:_dashLayer];
+  [_glassSurface.paintLayer addSublayer:_dashLayer];
 
   _iconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
   _iconView.image = SplitDropZoneIconImage(fillLeft);
@@ -1275,27 +1180,6 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
   [self addSubview:_iconView];
 
-  _iconShimmerView = [[NSImageView alloc] initWithFrame:NSZeroRect];
-  _iconShimmerView.image = _iconView.image;
-  _iconShimmerView.symbolConfiguration = _iconView.symbolConfiguration;
-  _iconShimmerView.contentTintColor = [NSColor colorWithWhite:1.0 alpha:0.95];
-  _iconShimmerView.imageScaling = NSImageScaleProportionallyUpOrDown;
-  _iconShimmerView.wantsLayer = YES;
-
-  _iconShimmerMaskLayer = [CAGradientLayer layer];
-  _iconShimmerMaskLayer.startPoint = CGPointMake(0.0, 0.5);
-  _iconShimmerMaskLayer.endPoint = CGPointMake(1.0, 0.5);
-  _iconShimmerMaskLayer.colors = @[
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.86].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:1.0].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.72].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-  ];
-  _iconShimmerMaskLayer.locations = @[ @0.0, @0.24, @0.46, @0.70, @1.0 ];
-  _iconShimmerView.layer.mask = _iconShimmerMaskLayer;
-  [self addSubview:_iconShimmerView];
-
   _labelView = [NSTextField labelWithString:label ?: @""];
   _labelView.alignment = NSTextAlignmentCenter;
   _labelView.font = [NSFont systemFontOfSize:18.0 weight:NSFontWeightMedium];
@@ -1304,31 +1188,10 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   [_labelView setLineBreakMode:NSLineBreakByTruncatingTail];
   [self addSubview:_labelView];
 
-  _labelShimmerView = [NSTextField labelWithString:label ?: @""];
-  _labelShimmerView.alignment = NSTextAlignmentCenter;
-  _labelShimmerView.font = _labelView.font;
-  _labelShimmerView.textColor = [NSColor colorWithWhite:1.0 alpha:0.9];
-  _labelShimmerView.backgroundColor = NSColor.clearColor;
-  [_labelShimmerView setLineBreakMode:NSLineBreakByTruncatingTail];
-  _labelShimmerView.wantsLayer = YES;
-
-  _labelShimmerMaskLayer = [CAGradientLayer layer];
-  _labelShimmerMaskLayer.startPoint = CGPointMake(0.0, 0.5);
-  _labelShimmerMaskLayer.endPoint = CGPointMake(1.0, 0.5);
-  _labelShimmerMaskLayer.colors = @[
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.54].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.72].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.72].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.48].CGColor,
-    (id)[NSColor colorWithWhite:1.0 alpha:0.0].CGColor,
-  ];
-  _labelShimmerMaskLayer.locations = @[ @0.0, @0.20, @0.38, @0.58, @0.78, @1.0 ];
-  _labelShimmerView.layer.mask = _labelShimmerMaskLayer;
-  [self addSubview:_labelShimmerView];
   _accentColor = ResolvedSystemAccentColor();
   _active = NO;
   _magnetProgress = 0.0;
+  [_glassSurface configureDark:_darkMode active:NO accent:_accentColor animated:NO];
 
   return self;
 }
@@ -1337,7 +1200,9 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   if (![accentColor isKindOfClass:[NSColor class]]) {
     return;
   }
+  if ([_accentColor isEqual:accentColor]) return;
   _accentColor = accentColor;
+  [_glassSurface configureDark:_darkMode active:_active accent:_accentColor animated:NO];
 }
 
 - (void)setDarkMode:(BOOL)darkMode {
@@ -1349,8 +1214,8 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   NSColor* resolvedColor = _active ? accentColor : SplitDropZoneNeutralColor(_darkMode);
   _iconView.contentTintColor = resolvedColor;
   _labelView.textColor = resolvedColor;
-  _cardLayer.backgroundColor = SplitDropZoneCardColor(_darkMode, _active, accentColor).CGColor;
-  _cardLayer.shadowOpacity = (_darkMode ? 0.30 : 0.22) + (0.04 * _magnetProgress);
+  [_glassSurface configureDark:_darkMode active:_active accent:accentColor animated:NO];
+  _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * _magnetProgress);
   _dashLayer.strokeColor = (_active
       ? accentColor
       : SplitDropZoneDashColor(_darkMode, 0.34 + (0.22 * _magnetProgress))).CGColor;
@@ -1391,19 +1256,23 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   NSColor* dashColor = active
       ? accentColor
       : SplitDropZoneDashColor(_darkMode, borderAlpha);
-  NSColor* backgroundColor = SplitDropZoneCardColor(_darkMode, active, accentColor);
   const CGFloat contentScale = MAX(0.62, MIN(1.0, _cardLayer.bounds.size.width / MAX(1.0, _baseVisualSize.width)));
+  if (activeChanged) [_glassSurface configureDark:_darkMode active:active accent:accentColor animated:YES];
 
   [CATransaction begin];
-  if (activeChanged) {
-    [CATransaction setAnimationDuration:0.16];
+  if (activeChanged && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [CATransaction setAnimationDuration:kRadiusInteractionDuration];
     [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0]];
   } else {
     [CATransaction setDisableActions:YES];
   }
-  _cardLayer.backgroundColor = backgroundColor.CGColor;
-  _cardLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
-  _cardLayer.shadowOpacity = (_darkMode ? 0.30 : 0.22) + (0.04 * clampedProgress);
+  // NSView backing layers use a different anchor than the former standalone
+  // card layer. Keep magnet growth centered on the same logical drop target.
+  CATransform3D transform = CATransform3DMakeScale(scale, scale, 1.0);
+  transform.m41 = (1 - scale) * (0.5 - _cardLayer.anchorPoint.x) * _cardLayer.bounds.size.width;
+  transform.m42 = (1 - scale) * (0.5 - _cardLayer.anchorPoint.y) * _cardLayer.bounds.size.height;
+  _cardLayer.transform = transform;
+  _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * clampedProgress);
   _cardLayer.shadowOffset = CGSizeMake(0, (10 + (2 * clampedProgress)) * contentScale);
   _cardLayer.shadowRadius = (16.0 + (4.0 * clampedProgress)) * contentScale;
   _dashLayer.strokeColor = dashColor.CGColor;
@@ -1422,10 +1291,11 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
 
 - (void)playSnapWobble {
   [self.layer removeAnimationForKey:@"agent.splitDropZoneSnapWobble"];
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
   CAKeyframeAnimation* wobble = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
   wobble.values = @[ @0.0, @-2.0, @1.1, @-0.45, @0.0 ];
   wobble.keyTimes = @[ @0.0, @0.30, @0.58, @0.82, @1.0 ];
-  wobble.duration = 0.34;
+  wobble.duration = kRadiusInteractionDuration;
   wobble.timingFunctions = @[
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
@@ -1439,10 +1309,11 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
 
 - (void)playSnapReleaseJiggle {
   [self.layer removeAnimationForKey:@"agent.splitDropZoneSnapReleaseJiggle"];
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
   CAKeyframeAnimation* jiggle = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
   jiggle.values = @[ @0.0, @-0.003, @0.0015, @0.0 ];
   jiggle.keyTimes = @[ @0.0, @0.36, @0.72, @1.0 ];
-  jiggle.duration = 0.16;
+  jiggle.duration = kRadiusInteractionDuration;
   jiggle.timingFunctions = @[
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
@@ -1456,24 +1327,26 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   [super layout];
 
   const CGRect bounds = self.bounds;
-  const CGRect cardFrame = CGRectInset(bounds, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding);
+  const CGRect cardFrame = radius::tearout::InsetPreviewRect(bounds, kSplitDropZoneShadowPadding);
   const CGFloat contentScale = MAX(0.62, MIN(1.0, cardFrame.size.width / MAX(1.0, _baseVisualSize.width)));
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  _cardLayer.frame = cardFrame;
+  _glassSurface.frame = cardFrame;
   _cardLayer.cornerRadius = 17.0 * contentScale;
+  [_glassSurface setCornerRadius:_cardLayer.cornerRadius];
+  [_glassSurface layoutSubtreeIfNeeded];
   _cardLayer.shadowOffset = CGSizeMake(0, 10 * contentScale);
   _cardLayer.shadowRadius = 16.0 * contentScale;
-  CGPathRef shadowPath = CGPathCreateWithRoundedRect(_cardLayer.bounds, _cardLayer.cornerRadius, _cardLayer.cornerRadius, nil);
+  CGPathRef shadowPath = radius::tearout::CreatePreviewRoundedRect(_cardLayer.bounds, _cardLayer.cornerRadius);
   _cardLayer.shadowPath = shadowPath;
   CGPathRelease(shadowPath);
 
   const CGFloat dashInset = 8.0 * contentScale;
-  const CGRect dashRect = CGRectInset(_cardLayer.bounds, dashInset, dashInset);
+  const CGRect dashRect = radius::tearout::InsetPreviewRect(_cardLayer.bounds, dashInset);
   _dashLayer.frame = _cardLayer.bounds;
   _dashLayer.lineWidth = 2.5 * contentScale;
   _dashLayer.lineDashPattern = @[ @(7.0 * contentScale), @(7.0 * contentScale) ];
-  CGPathRef dashPath = CGPathCreateWithRoundedRect(dashRect, 13.0 * contentScale, 13.0 * contentScale, nil);
+  CGPathRef dashPath = radius::tearout::CreatePreviewRoundedRect(dashRect, 13.0 * contentScale);
   _dashLayer.path = dashPath;
   CGPathRelease(dashPath);
   [CATransaction commit];
@@ -1492,35 +1365,11 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
       floor(iconY),
       iconSize,
       iconSize);
-  _iconShimmerView.frame = _iconView.frame;
-  const CGFloat iconShimmerWidth = MAX(1.0, _iconShimmerView.bounds.size.width * 1.9);
-  _iconShimmerMaskLayer.frame = NSMakeRect(-iconShimmerWidth, 0, iconShimmerWidth, _iconShimmerView.bounds.size.height);
-  [_iconShimmerMaskLayer removeAnimationForKey:@"agent.splitDropZoneIconShimmer"];
-  CABasicAnimation* iconShimmer = [CABasicAnimation animationWithKeyPath:@"position.x"];
-  iconShimmer.fromValue = @(-iconShimmerWidth * 0.5);
-  iconShimmer.toValue = @(_iconShimmerView.bounds.size.width + (iconShimmerWidth * 0.5));
-  iconShimmer.duration = 2.15;
-  iconShimmer.repeatCount = HUGE_VALF;
-  iconShimmer.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-  [_iconShimmerMaskLayer addAnimation:iconShimmer forKey:@"agent.splitDropZoneIconShimmer"];
   _labelView.frame = NSMakeRect(
       cardFrame.origin.x + 18.0,
       floor(iconY + iconSize + gap),
       MAX(1.0, cardFrame.size.width - 36.0),
       labelHeight);
-  _labelShimmerView.frame = _labelView.frame;
-  _labelShimmerView.font = _labelView.font;
-  _labelShimmerView.stringValue = _labelView.stringValue;
-  const CGFloat shimmerWidth = MAX(1.0, _labelShimmerView.bounds.size.width * 0.42);
-  _labelShimmerMaskLayer.frame = NSMakeRect(-shimmerWidth, 0, shimmerWidth, _labelShimmerView.bounds.size.height);
-  [_labelShimmerMaskLayer removeAnimationForKey:@"agent.splitDropZoneLabelShimmer"];
-  CABasicAnimation* shimmer = [CABasicAnimation animationWithKeyPath:@"position.x"];
-  shimmer.fromValue = @(-shimmerWidth * 0.5);
-  shimmer.toValue = @(_labelShimmerView.bounds.size.width + (shimmerWidth * 0.5));
-  shimmer.duration = 2.15;
-  shimmer.repeatCount = HUGE_VALF;
-  shimmer.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-  [_labelShimmerMaskLayer addAnimation:shimmer forKey:@"agent.splitDropZoneLabelShimmer"];
 }
 
 @end
@@ -1775,6 +1624,7 @@ void UpdateSplitDropZonesForSession(BSTabTearOutPreviewSession* session, NSDicti
       [panel setFrame:targetFrame display:NO];
     }
   }
+  [session.previewView setContentPanePreview:session.liftAnimationStarted && bestActive];
 }
 
 NSPanel* CreateSplitDropZonePanel(BSTabTearOutPreviewSession* session, NSString* side, NSString* label) {
@@ -1950,39 +1800,58 @@ void HideSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL anim
   [CATransaction commit];
 }
 
-/**
- * Fires the lift animation for a session. Idempotent — bails out if the lift
- * has already started or the session has been torn down. Caller is responsible
- * for ensuring the view's first stable layout has been observed (otherwise the
- * NSAnimationContext block would race the panel's initial display).
- */
-void FireLiftForSession(BSTabTearOutPreviewSession* session) {
-  if (!session || session.liftAnimationStarted || session.panel == nil || session.previewView == nil) {
-    return;
-  }
-  session.liftAnimationStarted = YES;
+// Both directions use the current compositor geometry, including an unfinished
+// reverse animation. The NSPanel is just a transparent envelope; its frame must
+// never be used as the visible card's starting shape.
+NSTimeInterval MorphPreviewForSession(BSTabTearOutPreviewSession* session,
+                                      NSRect target, BOOL lifted) {
   BSTabTearOutPreviewView* previewView = session.previewView;
-  ShowSplitDropZonesForSession(session, YES);
-  [previewView enterLiftPhase];
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = session.debugTuning.liftDuration;
-    context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-    session.panel.animator.alphaValue = session.debugTuning.liftPanelAlpha;
-  } completionHandler:^{
-    session.liftAnimationCompleted = YES;
-  }];
+  const NSRect source = [session.panel convertRectToScreen:
+      [previewView convertRect:[previewView visibleCardFrame] toView:nil]];
+  const CGFloat windowOpacity = [previewView visibleWindowOpacity];
+  const CGFloat tabOpacity = [previewView visibleTabOpacity];
+  BSTearOutShadowHost* host = (BSTearOutShadowHost*)session.panel.contentView;
+  // Preserve the entire moving silhouette on either side of the sidebar edge.
+  [host reserveLiftFromRect:source toRect:target];
+  [session.panel setFrame:[host panelFrameForCard:target] display:NO];
+  [host layout];
+  [previewView layout];
+  const NSRect sourceInPreview = NSMakeRect(NSMinX(source)-NSMinX(target),
+      NSMaxY(target)-NSMaxY(source), NSWidth(source), NSHeight(source));
+  [previewView animateMorphFromRect:sourceInPreview lifted:lifted
+                     windowOpacity:windowOpacity tabOpacity:tabOpacity];
+  session.lastDockedFrame = target;
+  session.hasLastDockedFrame = YES;
+  const NSUInteger generation = ++session.liftGeometryGeneration;
+  const NSTimeInterval duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+      ? 0 : PreviewSpring(@"transform").settlingDuration;
+  __weak BSTabTearOutPreviewSession* weakSession = session;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)),
+      dispatch_get_main_queue(), ^{
+    BSTabTearOutPreviewSession* current = weakSession;
+    if (!current || current.ending || current.liftGeometryGeneration != generation) return;
+    BSTearOutShadowHost* currentHost = (BSTearOutShadowHost*)current.panel.contentView;
+    currentHost.liftOverflow = NSEdgeInsetsMake(0, 0, 0, 0);
+    [current.panel setFrame:[currentHost panelFrameForCard:current.lastDockedFrame] display:NO];
+    [currentHost layout];
+  });
+  return duration;
+}
 
-  if ([previewView hasTabSnapshot]) {
-    [previewView setWindowSnapshotOpacity:1.0
-                       tabSnapshotOpacity:0.0
-                              cornerRadius:session.debugTuning.liftedCornerRadius
-                                  duration:session.debugTuning.liftDuration];
-  } else {
-    [previewView setWindowSnapshotOpacity:1.0
-                       tabSnapshotOpacity:0.0
-                              cornerRadius:session.debugTuning.liftedCornerRadius
-                                  duration:0.0];
-  }
+void FireLiftForSession(BSTabTearOutPreviewSession* session) {
+  if (!session || session.ending || session.liftAnimationStarted || session.panel == nil || session.previewView == nil) return;
+  session.liftAnimationStarted = YES;
+  ShowSplitDropZonesForSession(session, YES);
+  NSDictionary* pointer = DictionaryValue(session.lastPayload, kPointerKey);
+  const NSSize size = session.targetPreviewSize;
+  const NSRect target = ScreenRectToCocoaRect(@{
+    @"x": @([pointer[@"x"] doubleValue] - size.width/2),
+    @"y": @([pointer[@"y"] doubleValue] - size.height/2),
+    @"width": @(size.width), @"height": @(size.height),
+  });
+  MorphPreviewForSession(session, target, YES);
+  session.panel.alphaValue = 1;
+  session.liftAnimationCompleted = YES;
 }
 
 /**
@@ -1992,15 +1861,12 @@ void FireLiftForSession(BSTabTearOutPreviewSession* session) {
  * re-dock the tab. Resets the lift bookkeeping so a subsequent
  * `BeginLiftForSessionId` can fire another lift.
  *
- * The panel frame snaps to `targetBoundsDict` instantly; the chrome layers
- * (window snapshot, highlight, backdrop) and the panel alpha animate over
- * `snapbackDuration` so the visual reads as a smooth "tab returning to its
- * slot" rather than a discontinuous jump. The size change itself is hidden
- * by the chrome fade-out.
+ * Retains the preview and reverses its shape/crossfade from the currently
+ * visible frame. Pointer updates can continue while it settles into the row.
  */
 bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* targetBoundsDict) {
   BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
-  if (!session || session.previewView == nil || session.panel == nil) {
+  if (!session || session.ending || session.previewView == nil || session.panel == nil) {
     return false;
   }
   if (![targetBoundsDict isKindOfClass:[NSDictionary class]]) {
@@ -2018,6 +1884,7 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
       ? [session.lastPayload mutableCopy]
       : [[NSMutableDictionary alloc] init];
   dockedPayload[kAlphaOverrideKey] = @(targetPanelAlpha);
+  if (session.isVertical) dockedPayload[kTabRectKey] = targetBoundsDict;
   session.lastPayload = [dockedPayload copy];
   NSAppearance* dockedAppearance = NativeAppearanceForPayload(session.lastPayload);
   if (dockedAppearance) {
@@ -2030,29 +1897,12 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
   // compact "tab is being dragged, not popped out" state.
   ShowSplitDropZonesForSession(session, NO);
 
-  // Snap panel size + position back to docked. Chrome fade-out hides the
-  // size jump; subsequent `updatePreview` reordering calls keep the panel
-  // sliding under the cursor without fighting an in-flight frame animation.
-  [session.panel setFrame:targetFrame display:NO];
-  [session.previewView showDockedReplicaPhase];
-
-  // Reverse-fade the chrome layers back to docked (window/highlight/backdrop
-  // → 0, tab snapshot → 1) using the same time-based code path as the cancel
-  // snapback. `shouldStageLiftCrossfade` is false here (tab opacity going UP),
-  // so this falls through to the standard CATransaction animation.
-  [session.previewView setWindowSnapshotOpacity:0.0
-                            tabSnapshotOpacity:1.0
-                                   cornerRadius:session.debugTuning.dockedCornerRadius
-                                       duration:session.debugTuning.snapbackDuration];
+  MorphPreviewForSession(session, targetFrame, NO);
 
   // Restore or hide the panel-level alpha depending on who owns the in-strip
   // visual. React-owned drags pass alphaOverride=0 and keep only the React
   // ghost visible while native stays alive for split/drop side effects.
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = session.debugTuning.snapbackDuration;
-    context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-    session.panel.animator.alphaValue = targetPanelAlpha;
-  } completionHandler:^{}];
+  session.panel.alphaValue = targetPanelAlpha;
 
   return true;
 }
@@ -2064,7 +1914,7 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
  */
 bool BeginLiftForSessionId(NSString* sessionId) {
   BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
-  if (!session) {
+  if (!session || session.ending) {
     return false;
   }
   // No-op for non-animated lifts (already in lifted state) and for sessions
@@ -2268,6 +2118,9 @@ bool EndPreviewForSessionId(NSString* sessionId) {
   // our strong references. Avoiding `addChildWindow:` / `removeChildWindow:`
   // sidesteps the AppKit BridgedContentView over-release crash that hit during
   // dev hot reload.
+  session.ending = YES;
+  session.liftRequested = NO;
+  session.previewView.onFirstVisibleStableLayout = nil;
   HideSplitDropZonesForSession(session, YES);
   [session.panel orderOut:nil];
   [session.panel close];
@@ -2280,6 +2133,10 @@ bool CancelPreviewForSessionId(NSString* sessionId) {
   if (!session) {
     return false;
   }
+  if (session.ending) return true;
+  session.ending = YES;
+  session.liftRequested = NO;
+  session.previewView.onFirstVisibleStableLayout = nil;
 
   NSDictionary* tabRectDictionary = session.lastPayload[kTabRectKey];
   if (![tabRectDictionary isKindOfClass:[NSDictionary class]]) {
@@ -2295,24 +2152,12 @@ bool CancelPreviewForSessionId(NSString* sessionId) {
   const NSRect targetFrame = (session.isActive && !session.isVertical)
       ? ExpandTabFrameForDockedFlare(snapbackTabFrame, session.debugTuning)
       : snapbackTabFrame;
-  BSTabTearOutPreviewView* previewView = session.previewView;
-  if ([previewView hasTabSnapshot]) {
-    [previewView showDockedReplicaPhase];
-    // Reverse the lift's crossfade: window snapshot fades back into the tab
-    // snapshot while the panel snaps back into the slot in the bar.
-    [previewView setWindowSnapshotOpacity:0.0
-                       tabSnapshotOpacity:1.0
-                              cornerRadius:session.debugTuning.dockedCornerRadius
-                                  duration:session.debugTuning.snapbackDuration];
-  }
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = session.debugTuning.snapbackDuration;
-    context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-    session.panel.animator.alphaValue = session.debugTuning.snapbackPanelAlpha;
-    [[session.panel animator] setFrame:targetFrame display:YES];
-  } completionHandler:^{
-    EndPreviewForSessionId(sessionId);
-  }];
+  const NSTimeInterval duration = MorphPreviewForSession(session, targetFrame, NO);
+  HideSplitDropZonesForSession(session, YES);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)),
+      dispatch_get_main_queue(), ^{
+    if (PreviewSessions()[sessionId] == session) EndPreviewForSessionId(sessionId);
+  });
   return true;
 }
 
@@ -2360,7 +2205,7 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
       : targetFrame;
 
   NSImage* windowSnapshot = DecodeImageFromDataUrl(payload[kWindowSnapshotKey]);
-  if (!windowSnapshot) {
+  if (!windowSnapshot && !isVertical) {
     windowSnapshot = CaptureWindowSnapshot(sourceWindow);
   }
   // The native preview should start with the *real tab pixels* already inside
@@ -2376,14 +2221,14 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
     // renderer for vertical-sidebar sessions.
     tabSnapshot = DecodeImageFromDataUrl(payload[kTabSnapshotKey]);
   }
-  if (!tabSnapshot) {
+  if (!tabSnapshot && !isVertical) {
     tabSnapshot = CropTabSnapshotFromWindowSnapshot(windowSnapshot, sourceWindow, tabRectDictionary, debugTuning, useFlareGeometry);
   }
   if (!tabSnapshot) {
     tabSnapshot = DecodeImageFromDataUrl(payload[kTabSnapshotKey]);
   }
   const CGFloat initialPanelAlpha = MAX(0.0, MIN(1.0, NumberOrDefault(payload, kAlphaOverrideKey, 1.0)));
-  NSPanel* panel = [[NSPanel alloc] initWithContentRect:initialFrame
+  NSPanel* panel = [[NSPanel alloc] initWithContentRect:PanelFrameForPreviewCard(initialFrame)
                                               styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
@@ -2407,10 +2252,16 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
   BSTabTearOutPreviewView* previewView =
       [[BSTabTearOutPreviewView alloc] initWithFrame:NSMakeRect(0, 0, initialFrame.size.width, initialFrame.size.height)
                                              payload:payload
-                                     windowSnapshot:windowSnapshot
+                                     windowSnapshot:DecodeImageFromDataUrl(payload[kContentSnapshotKey])
                                         tabSnapshot:tabSnapshot];
-  previewView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  [panel setContentView:previewView];
+  BSTearOutShadowHost* host = [[BSTearOutShadowHost alloc] initWithFrame:
+      NSMakeRect(0, 0, NSWidth(initialFrame)+2*kPreviewShadowPadding,
+                       NSHeight(initialFrame)+2*kPreviewShadowPadding)];
+  host.wantsLayer = YES;
+  host.layer.masksToBounds = NO;
+  [host addSubview:previewView];
+  [host layout];
+  [panel setContentView:host];
   BSTabTearOutPreviewSession* session = [[BSTabTearOutPreviewSession alloc] init];
   session.lastPayload = payload;
   session.debugTuning = debugTuning;
@@ -2430,6 +2281,7 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
   session.lastDockedFrame = initialFrame;
   session.liftAnimationStarted = NO;
   session.liftAnimationCompleted = !shouldAnimateLift;
+  session.targetPreviewSize = targetFrame.size;
   PreviewSessions()[sessionId] = session;
   ShowSplitDropZonesForSession(session, NO);
   if (shouldAnimateLift) {
@@ -2463,7 +2315,7 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
   [panel setAlphaValue:initialPanelAlpha];
 
   if (!shouldAnimateLift) {
-    [panel setFrame:targetFrame display:NO];
+    [panel setFrame:PanelFrameForPreviewCard(targetFrame) display:NO];
     [previewView setWindowSnapshotOpacity:1.0
                        tabSnapshotOpacity:0.0
                               cornerRadius:session.debugTuning.liftedCornerRadius
@@ -2475,7 +2327,22 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
 bool UpdatePreviewForSessionId(NSString* sessionId, NSDictionary* payload) {
   BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
   NSDictionary* boundsDictionary = payload[kBoundsKey];
-  if (!session || ![boundsDictionary isKindOfClass:[NSDictionary class]]) {
+  // Content capture may complete during reorder, lift, or cross-window hover.
+  // Decode once and replace only the image; never replay a stale panel frame.
+  if (session && !session.ending && payload[kContentSnapshotKey] && !boundsDictionary) {
+    [session.previewView updateContentSnapshot:DecodeImageFromDataUrl(payload[kContentSnapshotKey])];
+    return true;
+  }
+  // Retarget a reversal without first moving the visible card to pointer
+  // coordinates. Metadata-only cancellation also supplies the final row slot.
+  if (session && !session.ending && !boundsDictionary &&
+      (payload[kPointerKey] || payload[kTabRectKey])) {
+    NSMutableDictionary* merged = [session.lastPayload mutableCopy];
+    [merged addEntriesFromDictionary:payload];
+    session.lastPayload = merged;
+    return true;
+  }
+  if (!session || session.ending || ![boundsDictionary isKindOfClass:[NSDictionary class]]) {
     return false;
   }
 
@@ -2507,20 +2374,11 @@ bool UpdatePreviewForSessionId(NSString* sessionId, NSDictionary* payload) {
       session.panel.isVisible;
 
   if (shouldAnimateDockedResize) {
-    const NSTimeInterval resizeDuration = 0.08;
-    NSMutableDictionary* resizePayload = [session.lastPayload mutableCopy];
-    // Preserve the current tab raster while the frame morphs. Swapping the
-    // normal/grouped snapshot during this resize reads as two separate pills
-    // crossfading instead of one tab changing size.
-    [resizePayload removeObjectForKey:kTabSnapshotKey];
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = resizeDuration;
-      context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-      [[session.panel animator] setFrame:nextFrame display:YES];
-    } completionHandler:nil];
-    [session.previewView updateWithPayload:resizePayload animated:YES];
+    MorphPreviewForSession(session, nextFrame, NO);
   } else {
-    [session.panel setFrame:nextFrame display:YES];
+    BSTearOutShadowHost* host = (BSTearOutShadowHost*)session.panel.contentView;
+    [session.panel setFrame:[host panelFrameForCard:nextFrame] display:YES];
+    [host layout];
     [session.previewView updateWithPayload:session.lastPayload animated:NO];
   }
   [session.previewView layoutSubtreeIfNeeded];
@@ -2569,6 +2427,10 @@ bool FinishPreviewForSessionId(NSString* sessionId) {
   if (!session) {
     return false;
   }
+  if (session.ending) return true;
+  session.ending = YES;
+  session.liftRequested = NO;
+  session.previewView.onFirstVisibleStableLayout = nil;
 
   [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
     context.duration = session.debugTuning.commitDuration;
@@ -2576,7 +2438,7 @@ bool FinishPreviewForSessionId(NSString* sessionId) {
     session.panel.animator.alphaValue = 0.0;
     session.previewView.layer.transform = CATransform3DMakeScale(0.985, 0.985, 1.0);
   } completionHandler:^{
-    EndPreviewForSessionId(sessionId);
+    if (PreviewSessions()[sessionId] == session) EndPreviewForSessionId(sessionId);
   }];
   return true;
 }
@@ -2684,18 +2546,33 @@ napi_value GetSplitDropZoneIntent(napi_env env, napi_callback_info info) {
   return result;
 }
 
-napi_value EndPreview(napi_env env, napi_callback_info info) {
+napi_value IsPreviewSettled(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 1) return CreateBoolean(env, false);
+  NSString* sessionId = GetStringArgument(env, args[0]);
+  const bool result = RunBoolOnMainThread(^bool {
+    BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
+    return session && !session.ending && [session.previewView isMorphSettled];
+  });
+  return CreateBoolean(env, result);
+}
+
+napi_value EndPreview(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
   if (argc < 1) {
     return CreateBoolean(env, false);
   }
 
   NSString* sessionId = GetStringArgument(env, args[0]);
+  bool immediate = false;
+  if (argc > 1) napi_get_value_bool(env, args[1], &immediate);
   const bool result = RunBoolOnMainThread(^bool {
     @autoreleasepool {
-      return FinishPreviewForSessionId(sessionId);
+      return immediate ? EndPreviewForSessionId(sessionId) : FinishPreviewForSessionId(sessionId);
     }
   });
   return CreateBoolean(env, result);
@@ -2729,9 +2606,8 @@ napi_value ReturnToDockedReplica(napi_env env, napi_callback_info info) {
   NSString* sessionId = GetStringArgument(env, args[0]);
   NSString* payloadJson = GetStringArgument(env, args[1]);
   NSDictionary* payload = ParseJsonPayload(payloadJson);
-  NSDictionary* boundsDictionary = [payload isKindOfClass:[NSDictionary class]]
-      ? payload[kBoundsKey]
-      : nil;
+  NSMutableDictionary* boundsDictionary = [payload[kBoundsKey] mutableCopy];
+  if (payload[kAlphaOverrideKey]) boundsDictionary[kAlphaOverrideKey] = payload[kAlphaOverrideKey];
   const bool result = RunBoolOnMainThread(^bool {
     @autoreleasepool {
       return ReturnToDockedReplicaForSessionId(sessionId, boundsDictionary);
@@ -2790,6 +2666,7 @@ napi_value Init(napi_env env, napi_value exports) {
       {"endPreview", nullptr, EndPreview, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"getSplitDropZoneIntent", nullptr, GetSplitDropZoneIntent, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"isPreviewReady", nullptr, IsPreviewReady, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"isPreviewSettled", nullptr, IsPreviewSettled, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"performHapticFeedback", nullptr, PerformHapticFeedback, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"returnToDockedReplica", nullptr, ReturnToDockedReplica, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"startPreview", nullptr, StartPreview, nullptr, nullptr, nullptr, napi_default, nullptr},

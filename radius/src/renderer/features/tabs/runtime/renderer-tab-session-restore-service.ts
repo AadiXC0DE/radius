@@ -1,0 +1,494 @@
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import type { BrowserShellTabSessionSnapshot } from '@shared/tabs/tab-session'
+import {
+  mergeNativeAndProductTabGroups,
+  nativeMetadataForGroup,
+  restoreTabLayoutFromSnapshot,
+  restoreTabGroupsFromSnapshot,
+  type NativeTabGroupSnapshot,
+  type TabGroup,
+} from '../groups/tab-groups'
+import {
+  cloneTabSlotsState,
+  tabSlotsStateEqual,
+  type TabSlotsState,
+} from '../lib/tab-slots'
+import { recordBenchmarkEvent } from '../lib/benchmark-diagnostics'
+import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
+import type { TabManager, WebContentsHandle } from './tab-manager'
+import {
+  nativeGroupIdForHandle,
+  resolvePersistedSnapshotLoadUrls,
+  restoredNativeTabGroupsFromSession,
+  restoredObservedStateForTab,
+  runtimeTabIdForPersistedActiveTab,
+  tabSlotsForRestoredNativeOrder,
+} from './tab-session-restore-helpers'
+
+export type RendererNativeTabSessionRestoreResult = {
+  handles: readonly WebContentsHandle[]
+  active: WebContentsHandle | null
+  activeIndex: number
+  groups: readonly NativeTabGroupSnapshot[]
+  groupIdMap: Readonly<Record<string, number>>
+  layout: unknown
+  snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+  errors: readonly string[]
+}
+
+export interface RendererTabSessionRestoreRuntimeBinding {
+  tabManager: Pick<TabManager, 'adopt' | 'batch' | 'foldNativeSnapshotOrder' | 'list' | 'open'> & {
+    readonly partition?: string
+    readonly allowChromeHistory: boolean
+    readonly allowChromeSettings: boolean
+    readonly allowChromeWebUI: boolean
+    readonly browserName: string
+    readonly browserLogo: string
+  }
+  workspaceModel: Pick<TabWorkspaceModel, 'getLatest' | 'publishCoherent' | 'restoreCommittedSnapshot'>
+  getContentViewKeybindingsPreloadPath: () => string | undefined
+  getContentWebPreferences: () => string
+  getNewtabPresentationSeed: () => NewtabPresentationSeed | null
+  applyNativeTransaction: (
+    transaction: BrowserShellElectronWebContentsTabTransaction,
+  ) => BrowserShellElectronWebContentsTabTransactionResult
+  getCurrentWindowSnapshot: (
+    anchor?: WebContentsHandle | null,
+  ) => BrowserShellElectronWebContentsCurrentWindowSnapshot
+  restoreNativeSession: (
+    snapshot: BrowserShellTabSessionSnapshot,
+    options: {
+      partition?: string
+      allowPopups: boolean
+      allowChromeHistory: boolean
+      allowChromeSettings: boolean
+      allowChromeWebUI: boolean
+      browserName: string
+      browserLogo: string
+      webPreferences: string
+      preloadPath?: string
+      maxTabs?: number
+    },
+  ) => RendererNativeTabSessionRestoreResult
+  warmFavicons: (
+    tabs: BrowserShellTabSessionSnapshot['tabs'],
+    handles: readonly WebContentsHandle[],
+  ) => void
+  onCommitted: (outcome: RendererTabSessionRestoreOutcome) => void
+}
+
+export type RendererTabSessionRestoreOutcome = {
+  activeTabId: number | null
+  kind: 'runtime-restore' | 'startup-adoption' | 'startup-bootstrap'
+  nativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+  restoredTabIds: readonly number[]
+  snapshot: WorkspaceSnapshot
+}
+
+export type RendererStartupTabSessionAdoptionOutcome = RendererTabSessionRestoreOutcome & {
+  createdTabId: number | null
+  persistedSnapshot: BrowserShellTabSessionSnapshot | null
+}
+
+function mergeRestoreGroupContext(
+  previousGroups: readonly TabGroup[],
+  restoredGroups: readonly TabGroup[],
+): TabGroup[] {
+  const byId = new Map<string, TabGroup>()
+  for (const group of previousGroups) byId.set(group.id, group)
+  for (const group of restoredGroups) byId.set(group.id, group)
+  return [...byId.values()]
+}
+
+function nativeActiveTabId(
+  snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  fallbackTabId: number | null,
+): number | null {
+  if (snapshot.activeTabId !== null && snapshot.ids.includes(snapshot.activeTabId)) {
+    return snapshot.activeTabId
+  }
+  return snapshot.states.find((state) => state.highlighted === true)?.id ?? fallbackTabId
+}
+
+function serializableValuesEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  try {
+    return JSON.stringify(left) === JSON.stringify(right)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Materializes a persisted tab session with one Electron restore operation,
+ * then folds the returned authoritative order/groups/layout into the workspace
+ * model before any compatibility presentation callback runs.
+ */
+export class RendererTabSessionRestoreService {
+  private owner: object | null = null
+  private binding: RendererTabSessionRestoreRuntimeBinding | null = null
+  private restoreInFlight = false
+
+  bind(owner: object, binding: RendererTabSessionRestoreRuntimeBinding): () => boolean {
+    this.owner = owner
+    this.binding = binding
+    return () => this.release(owner)
+  }
+
+  release(owner: object): boolean {
+    if (this.owner !== owner) return false
+    this.owner = null
+    this.binding = null
+    return true
+  }
+
+  readonly restore = async (
+    persistedSnapshot: BrowserShellTabSessionSnapshot,
+  ): Promise<RendererTabSessionRestoreOutcome | null> => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner || this.restoreInFlight) return null
+    this.restoreInFlight = true
+    try {
+      const snapshot = resolvePersistedSnapshotLoadUrls(
+        persistedSnapshot,
+        binding.getNewtabPresentationSeed(),
+      )
+      if (snapshot.tabs.length === 0 && snapshot.groups.length === 0) return null
+      const restored = binding.restoreNativeSession(snapshot, {
+        partition: binding.tabManager.partition,
+        allowPopups: true,
+        allowChromeHistory: binding.tabManager.allowChromeHistory,
+        allowChromeSettings: binding.tabManager.allowChromeSettings,
+        allowChromeWebUI: binding.tabManager.allowChromeWebUI,
+        browserName: binding.tabManager.browserName,
+        browserLogo: binding.tabManager.browserLogo,
+        webPreferences: binding.getContentWebPreferences(),
+        preloadPath: binding.getContentViewKeybindingsPreloadPath(),
+        ...(snapshot.tabs.length > 0 ? { maxTabs: snapshot.tabs.length } : {}),
+      })
+      recordBenchmarkEvent('recentlyClosed.restore.nativeResult', {
+        diagnostics: (restored as RendererNativeTabSessionRestoreResult & {
+          diagnostics?: Record<string, unknown>
+        }).diagnostics ?? null,
+        errors: restored.errors,
+        restoredIds: restored.handles.map((handle) => handle.id),
+      })
+      if (snapshot.tabs.length > 0 && restored.handles.length === 0) {
+        throw new Error('[browser-shell] native tab session restore returned no handles')
+      }
+
+      const restoredTabIds = restored.handles.map((handle) => handle.id)
+      const restoredActiveTabId = restored.active?.id ??
+        restoredTabIds[restored.activeIndex] ??
+        runtimeTabIdForPersistedActiveTab(snapshot, restoredTabIds) ??
+        restored.snapshot.activeTabId ??
+        restoredTabIds[0] ??
+        null
+      binding.tabManager.batch(() => {
+        for (const [index, handle] of restored.handles.entries()) {
+          const tab = snapshot.tabs[index]
+          binding.tabManager.adopt(handle, {
+            initialObservedState: tab
+              ? restoredObservedStateForTab(
+                  tab,
+                  handle.id,
+                  handle.id === restoredActiveTabId,
+                  nativeGroupIdForHandle(handle),
+                )
+              : undefined,
+            seedFromNative: false,
+          })
+        }
+        binding.tabManager.foldNativeSnapshotOrder(restored.snapshot.ids, restored.handles)
+      })
+      binding.warmFavicons(snapshot.tabs, restored.handles)
+
+      const before = binding.workspaceModel.getLatest()
+      const persistedGroups = restoreTabGroupsFromSnapshot(snapshot, restoredTabIds)
+      const nativeGroups = restored.snapshot.groups.length > 0
+        ? restoredNativeTabGroupsFromSession(
+            restored.snapshot.handles,
+            restored.snapshot.groups,
+            before.groups,
+            restored.snapshot.states,
+          )
+        : []
+      const groups = mergeNativeAndProductTabGroups(
+        mergeRestoreGroupContext(before.groups, persistedGroups),
+        nativeGroups,
+        restored.snapshot.ids,
+      )
+      const splits = cloneTabSlotsState(restored.snapshot.layout as TabSlotsState)
+      binding.workspaceModel.restoreCommittedSnapshot(restored.snapshot, {
+        activeTabId: restoredActiveTabId,
+        groups,
+        splits,
+        cause: { source: 'native', label: 'workspace.restore.recently-closed' },
+      })
+      binding.workspaceModel.publishCoherent()
+
+      const current = this.currentBinding(owner)
+      if (!current) {
+        return {
+          activeTabId: restoredActiveTabId,
+          kind: 'runtime-restore',
+          nativeSnapshot: restored.snapshot,
+          restoredTabIds,
+          snapshot: binding.workspaceModel.getLatest(),
+        }
+      }
+      const outcome = {
+        activeTabId: restoredActiveTabId,
+        kind: 'runtime-restore' as const,
+        nativeSnapshot: restored.snapshot,
+        restoredTabIds,
+        snapshot: current.workspaceModel.getLatest(),
+      }
+      current.onCommitted(outcome)
+      return outcome
+    } catch (error) {
+      console.warn('[browser-shell] failed to materialize restored tab session', error)
+      return null
+    } finally {
+      this.restoreInFlight = false
+    }
+  }
+
+  readonly adoptPrecreated = (
+    handles: readonly WebContentsHandle[],
+    persistedSnapshot: BrowserShellTabSessionSnapshot | null = null,
+  ): RendererStartupTabSessionAdoptionOutcome | null => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner || handles.length === 0) return null
+
+    const snapshot = persistedSnapshot
+      ? resolvePersistedSnapshotLoadUrls(
+          persistedSnapshot,
+          binding.getNewtabPresentationSeed(),
+        )
+      : null
+    const restoredTabIds = handles.map((handle) => handle.id)
+    let nativeSnapshot = binding.getCurrentWindowSnapshot(handles[0])
+    const persistedGroups = snapshot
+      ? restoreTabGroupsFromSnapshot(snapshot, restoredTabIds)
+      : []
+    const repairOperations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
+    const nativeStateById = new Map(nativeSnapshot.states.map((state) => [state.id, state]))
+
+    if (snapshot) {
+      for (const [index, handle] of handles.entries()) {
+        const metadata = snapshot.tabs[index]?.metadata
+        if (
+          metadata !== undefined &&
+          !serializableValuesEqual(nativeStateById.get(handle.id)?.metadata, metadata)
+        ) {
+          repairOperations.push({ type: 'setTabMetadata', tab: handle, metadata })
+        }
+      }
+
+      const persistedLayout = restoreTabLayoutFromSnapshot(snapshot, restoredTabIds)
+      if (
+        persistedLayout &&
+        !tabSlotsStateEqual(nativeSnapshot.layout as TabSlotsState, persistedLayout)
+      ) {
+        repairOperations.push({
+          type: 'setLayout',
+          layout: persistedLayout as BrowserShellElectronWebContentsTabLayoutState,
+          anchor: handles[0],
+        })
+      }
+
+      const nativeGroupIdByTabId = new Map(
+        nativeSnapshot.states.map((state) => [state.id, state.groupId ?? -1]),
+      )
+      for (const [index, group] of persistedGroups.entries()) {
+        if (group.managed === true || group.tabIds.length === 0) continue
+        const nativeGroupIds = new Set(
+          group.tabIds
+            .map((tabId) => nativeGroupIdByTabId.get(tabId) ?? -1)
+            .filter((groupId) => groupId > 0),
+        )
+        if (
+          nativeGroupIds.size === 1 &&
+          group.tabIds.every((tabId) => (nativeGroupIdByTabId.get(tabId) ?? -1) > 0)
+        ) {
+          continue
+        }
+        repairOperations.push({
+          type: 'groupTabs',
+          tabs: group.tabIds,
+          options: {
+            ...(typeof group.nativeGroupId === 'number' && group.nativeGroupId > 0
+              ? { groupId: group.nativeGroupId }
+              : {}),
+            collapsed: group.collapsed,
+            title: group.name,
+            metadata: nativeMetadataForGroup(group, persistedGroups),
+            ...(group.color && group.color !== 'grey' ? { color: group.color } : {}),
+          },
+          ref: `restored-group-${index}`,
+        })
+      }
+    }
+
+    if (repairOperations.length > 0) {
+      nativeSnapshot = binding.applyNativeTransaction({
+        source: 'radius',
+        expectedRevision: nativeSnapshot.revision,
+        label: 'renderer.startup.restore-reconcile',
+        operations: repairOperations,
+      }).snapshot
+    }
+
+    const restoredActiveTabId = snapshot?.tabs.length
+      ? runtimeTabIdForPersistedActiveTab(snapshot, restoredTabIds) ?? restoredTabIds[0] ?? null
+      : nativeActiveTabId(nativeSnapshot, restoredTabIds[0] ?? null)
+    const finalNativeStateById = new Map(nativeSnapshot.states.map((state) => [state.id, state]))
+    binding.tabManager.batch(() => {
+      for (const [index, handle] of handles.entries()) {
+        const tab = snapshot?.tabs[index]
+        binding.tabManager.adopt(handle, {
+          initialObservedState: tab
+            ? restoredObservedStateForTab(
+                tab,
+                handle.id,
+                handle.id === restoredActiveTabId,
+                finalNativeStateById.get(handle.id)?.groupId ?? nativeGroupIdForHandle(handle),
+              )
+            : undefined,
+          seedFromNative: !tab,
+        })
+      }
+      binding.tabManager.foldNativeSnapshotOrder(
+        nativeSnapshot.ids,
+        [...nativeSnapshot.handles, ...handles],
+      )
+    })
+    if (snapshot) binding.warmFavicons(snapshot.tabs, handles)
+
+    const before = binding.workspaceModel.getLatest()
+    const nativeGroups = nativeSnapshot.groups.length > 0
+      ? restoredNativeTabGroupsFromSession(
+          nativeSnapshot.handles,
+          nativeSnapshot.groups,
+          mergeRestoreGroupContext(before.groups, persistedGroups),
+          nativeSnapshot.states,
+        )
+      : []
+    const groups = mergeNativeAndProductTabGroups(
+      mergeRestoreGroupContext(before.groups, persistedGroups),
+      nativeGroups,
+      nativeSnapshot.ids,
+    )
+    const splits = tabSlotsForRestoredNativeOrder(
+      nativeSnapshot.layout as TabSlotsState,
+      nativeSnapshot.ids,
+      restoredActiveTabId,
+      before.splits,
+    )
+    binding.workspaceModel.restoreCommittedSnapshot(nativeSnapshot, {
+      activeTabId: restoredActiveTabId,
+      groups,
+      splits,
+      cause: { source: 'native', label: 'workspace.restore.adopt-native-handles' },
+    })
+    binding.workspaceModel.publishCoherent()
+
+    const current = this.currentBinding(owner)
+    const outcome = {
+      activeTabId: restoredActiveTabId,
+      createdTabId: null,
+      kind: 'startup-adoption' as const,
+      restoredTabIds,
+      snapshot: (current ?? binding).workspaceModel.getLatest(),
+      nativeSnapshot,
+      persistedSnapshot: snapshot,
+    }
+    current?.onCommitted(outcome)
+    return outcome
+  }
+
+  readonly bootstrapEmptyWindow = (options: {
+    initialUrl: string
+    offTheRecord: boolean
+    persistedSnapshot?: BrowserShellTabSessionSnapshot | null
+  }): RendererStartupTabSessionAdoptionOutcome | null => {
+    const binding = this.binding
+    const owner = this.owner
+    if (!binding || !owner) return null
+
+    const persistedSnapshot = options.persistedSnapshot
+      ? resolvePersistedSnapshotLoadUrls(
+          options.persistedSnapshot,
+          binding.getNewtabPresentationSeed(),
+        )
+      : null
+    if (!options.offTheRecord && persistedSnapshot?.tabs.length) {
+      throw new Error(
+        `[browser-shell] native startup restore invariant failed: expected ${persistedSnapshot.tabs.length} ` +
+        'constructor-precreated tabs but the authoritative native model is empty',
+      )
+    }
+
+    const created = binding.tabManager.open(options.initialUrl)
+    const nativeSnapshot = binding.getCurrentWindowSnapshot(created)
+    binding.tabManager.foldNativeSnapshotOrder(nativeSnapshot.ids, [
+      ...nativeSnapshot.handles,
+      created,
+    ])
+
+    const before = binding.workspaceModel.getLatest()
+    const persistedGroups = !options.offTheRecord && persistedSnapshot
+      ? restoreTabGroupsFromSnapshot(persistedSnapshot, [])
+      : []
+    const groupContext = mergeRestoreGroupContext(before.groups, persistedGroups)
+    const nativeGroups = nativeSnapshot.groups.length > 0
+      ? restoredNativeTabGroupsFromSession(
+          nativeSnapshot.handles,
+          nativeSnapshot.groups,
+          groupContext,
+          nativeSnapshot.states,
+        )
+      : []
+    const groups = mergeNativeAndProductTabGroups(
+      groupContext,
+      nativeGroups,
+      nativeSnapshot.ids,
+    )
+    const activeTabId = nativeActiveTabId(nativeSnapshot, created.id)
+    const splits = tabSlotsForRestoredNativeOrder(
+      nativeSnapshot.layout as TabSlotsState,
+      nativeSnapshot.ids,
+      activeTabId,
+      before.splits,
+    )
+    binding.workspaceModel.restoreCommittedSnapshot(nativeSnapshot, {
+      activeTabId,
+      groups,
+      splits,
+      cause: { source: 'native', label: 'workspace.restore.bootstrap-empty-window' },
+    })
+    binding.workspaceModel.publishCoherent()
+
+    const current = this.currentBinding(owner)
+    const outcome = {
+      activeTabId,
+      createdTabId: created.id,
+      kind: 'startup-bootstrap' as const,
+      restoredTabIds: [created.id],
+      snapshot: (current ?? binding).workspaceModel.getLatest(),
+      nativeSnapshot,
+      persistedSnapshot: options.offTheRecord ? null : persistedSnapshot,
+    }
+    current?.onCommitted(outcome)
+    return outcome
+  }
+
+  private currentBinding(owner: object): RendererTabSessionRestoreRuntimeBinding | null {
+    return this.owner === owner ? this.binding : null
+  }
+}
+
+export const rendererTabSessionRestoreService = new RendererTabSessionRestoreService()

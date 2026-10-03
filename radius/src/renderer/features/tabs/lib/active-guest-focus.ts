@@ -1,4 +1,5 @@
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
 import {
   isNewtabUrl,
   parseTerminalPopoutPageUrl,
@@ -8,10 +9,12 @@ export type ActiveGuestFocusMode = 'chat-composer' | 'page' | 'preserve'
 
 export type ActiveGuestFocusReason =
   | 'active-tab-create'
+  | 'active-tab-close'
   | 'active-tab-navigation'
   | 'adjacent-slot-switch'
   | 'indexed-slot-switch'
   | 'explicit-active-tab-focus'
+  | 'page-focus-restore'
   | 'observed-active-tab-navigation'
   | 'tab-switch'
   | 'window-restore'
@@ -21,6 +24,24 @@ export interface ActiveGuestFocusPolicyOptions {
   focusMode?: ActiveGuestFocusMode
   targetTabId?: number | null
   targetUrl?: string | null
+}
+
+/** A close may transfer the removed page's input ownership, never another owner's. */
+export function shouldFocusCloseSuccessor({
+  closedTabIds,
+  previousActiveTabId,
+  nextActiveTabId,
+  focusIntent,
+}: {
+  closedTabIds: readonly number[]
+  previousActiveTabId: number | null
+  nextActiveTabId: number | null
+  focusIntent: BrowserFocusIntent | null
+}): boolean {
+  if (nextActiveTabId === null || closedTabIds.includes(nextActiveTabId)) return false
+  if (!focusIntent) return previousActiveTabId !== null && closedTabIds.includes(previousActiveTabId)
+  return focusIntent.targetTabId !== null && closedTabIds.includes(focusIntent.targetTabId) &&
+    ['page', 'chat-composer', 'browser-chrome'].includes(focusIntent.target)
 }
 
 export function isTerminalPageUrl(rawUrl: string | undefined | null): boolean {
@@ -87,13 +108,33 @@ type BoundContentViewFocusElement = Pick<ContentViewElement, 'focusGuest'> & {
   getBoundWebContentsId?: () => number | undefined
 }
 
+type HolderBackedGuestFocusTarget = {
+  id: number
+  isDestroyed?: boolean
+  focusContentViewGuest?: () => boolean
+}
+
 /** Focus a guest only when the active and bound native tab both match it. */
 export function focusContentViewGuestForTab(
   element: BoundContentViewFocusElement | null | undefined,
   activeTabId: number | null | undefined,
   targetTabId: number,
+  webContents?: HolderBackedGuestFocusTarget | null,
 ): boolean {
-  if (activeTabId !== targetTabId || !element) return false
+  if (activeTabId !== targetTabId) return false
+  if (
+    webContents &&
+    webContents.id === targetTabId &&
+    webContents.isDestroyed !== true &&
+    typeof webContents.focusContentViewGuest === 'function'
+  ) {
+    try {
+      if (webContents.focusContentViewGuest()) return true
+    } catch {
+      // Keep the temporary DOM compatibility focus path available.
+    }
+  }
+  if (!element) return false
   const boundTabId = element.getBoundWebContentsId?.()
   if (boundTabId !== undefined && boundTabId !== targetTabId) return false
   return focusContentViewGuest(element)

@@ -69,10 +69,10 @@ test('Radius plan actions replace the composer input and queue the correct mode'
     resolve(radiusRoot, 'src/renderer/internal-pages/chat/main.tsx'),
   )
   const internalChatBridgeSource = readSource(
-    resolve(radiusRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
+    resolve(radiusRoot, 'src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime.ts'),
   )
-  // The command-dispatch + session logic lives in the chat-command bridge
-  // module (the hook is now just refs + a webContents-keyed connection effect).
+  // The command-dispatch + session logic lives in the chat-command bridge;
+  // the window-lifetime runtime now installs it without a React hook.
   const chatCommandBridgeSource = readSource(
     resolve(radiusRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
   )

@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../../src/main/features/profiles/window-manager/profile-spaces.ts', import.meta.url), 'utf8')
+const executable = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+
+class Window extends EventEmitter {
+  closed = false
+  visible = false
+  full = false
+  simple = false
+  maximized = false
+  minimized = false
+  failShow = false
+  boundsChanges = 0
+  bounds = { x: 40, y: 50, width: 900, height: 700 }
+  transitions: string[] = []
+  loaded = true
+  webContents = Object.assign(new EventEmitter(), {
+    isDestroyed: () => this.closed,
+    getURL: () => this.loaded ? 'file:///owned/index.html' : '',
+    isLoadingMainFrame: () => !this.loaded,
+  })
+  isDestroyed() { return this.closed }
+  isVisible() { return this.visible }
+  isFullScreen() { return this.full }
+  isSimpleFullScreen() { return this.simple }
+  isMaximized() { return this.maximized }
+  isMinimized() { return this.minimized }
+  getNormalBounds() { return { ...this.bounds } }
+  setBounds(bounds: typeof this.bounds) { this.boundsChanges++; this.bounds = bounds }
+  restore() { this.minimized = false }
+  unmaximize() { this.maximized = false }
+  maximize() { this.maximized = true }
+  setSimpleFullScreen(value: boolean) { this.simple = value }
+  setFullScreen(value: boolean) {
+    this.transitions.push(value ? 'enter' : 'leave')
+    queueMicrotask(() => { this.full = value; this.emit(value ? 'enter-full-screen' : 'leave-full-screen') })
+  }
+  hide() { this.visible = false }
+}
+
+function adapter() {
+  const exports = {} as {
+    waitForSpaceWindow: (window: Window) => Promise<void>
+    presentSpaceWindow: (source: Window, target: Window, prepare?: (source: Window, target: Window) => void) => Promise<void>
+  }
+  vm.runInNewContext(executable, { exports, setTimeout, clearTimeout, console,
+    require: (name: string) => {
+      if (name.endsWith('/agent-window-mode')) return {
+        showWindowRespectingActivationMode: (window: Window) => { if (!window.failShow) window.visible = true },
+        testWindowsMustRemainHidden: () => false,
+      }
+      return {}
+    },
+  })
+  return exports
+}
+
+test('Space presentation transfers bounds/maximization and retains both runtimes', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true; source.maximized = true; target.minimized = true
+  await adapter().presentSpaceWindow(source, target)
+  assert.equal(source.visible, false)
+  assert.equal(target.visible, true)
+  assert.equal(target.maximized, true)
+  assert.equal(target.minimized, false)
+  assert.deepEqual(target.bounds, source.bounds)
+  assert.equal(source.closed || target.closed, false)
+})
+
+test('Space animation is prepared at final bounds before visibility/focus handoff', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  source.bounds.width = 1200
+  let prepared = false
+  await adapter().presentSpaceWindow(source, target, (from, to) => {
+    assert.equal(from, source); assert.equal(to, target)
+    assert.equal(source.visible, true); assert.equal(target.visible, false)
+    assert.deepEqual(target.bounds, source.bounds)
+    prepared = true
+  })
+  assert.equal(prepared, true)
+  assert.equal(target.visible, true)
+  assert.equal(target.boundsChanges, 1)
+})
+
+test('warm Space handoff does not resize a window already at the destination bounds', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  await adapter().presentSpaceWindow(source, target)
+  assert.equal(target.boundsChanges, 0)
+  assert.equal(target.visible, true)
+  assert.equal(source.visible, false)
+})
+
+test('an unavailable animation never blocks the Space switch', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  await adapter().presentSpaceWindow(source, target, () => { throw new Error('Owned animation failure') })
+  assert.equal(target.visible, true)
+  assert.equal(source.visible, false)
+})
+
+test('fullscreen awaits both OS transitions and removes its listeners', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true; source.full = true
+  await adapter().presentSpaceWindow(source, target)
+  assert.deepEqual(source.transitions, ['leave'])
+  assert.deepEqual(target.transitions, ['enter'])
+  assert.equal(target.full && target.visible, true)
+  for (const window of [source, target]) {
+    for (const event of ['enter-full-screen', 'leave-full-screen', 'closed']) assert.equal(window.listenerCount(event), 0)
+  }
+})
+
+test('presentation failure restores the source and fullscreen without closing either Space', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true; source.full = true; target.failShow = true
+  await assert.rejects(adapter().presentSpaceWindow(source, target), /could not be shown/)
+  assert.equal(source.full && source.visible, true)
+  assert.equal(target.visible, false)
+  assert.equal(source.closed || target.closed, false)
+})
+
+test('Space readiness resolves on first paint and cleans listeners on load failure and closure', async () => {
+  for (const finish of ['ready', 'load-failed', 'closed']) {
+    const window = new Window(); window.loaded = false
+    const ready = adapter().waitForSpaceWindow(window)
+    const expected = finish === 'ready' ? ready : assert.rejects(ready)
+    if (finish === 'ready') window.emit('ready-to-show')
+    else if (finish === 'closed') window.emit('closed')
+    else window.webContents.emit('did-fail-load', {}, -105, 'Owned load failure', '', true)
+    await expected
+    assert.equal(window.listenerCount('ready-to-show'), 0)
+    assert.equal(window.listenerCount('closed'), 0)
+    assert.equal(window.webContents.listenerCount('did-fail-load'), 0)
+  }
+})

@@ -17,6 +17,17 @@ export type ProfileSwitcherMenuResult =
   | { action: 'edit-profiles' }
   | null
 
+export type ProfileSwitcherMenuShowRequest = {
+  /**
+   * The native sidebar owns its profile-control geometry. The screen point is
+   * retained only so the legacy/horizontal presenter can remain a safe
+   * compatibility fallback during the staged migration.
+   */
+  presentationTarget?: 'screen-point' | 'native-shell-profile-control'
+  screenX: number
+  screenY: number
+}
+
 export type BrowserShellProfilesApi = {
   listProfiles: () => Promise<BrowserShellProfileRecord[]>
   getCurrentProfile: () => Promise<CurrentProfileContext>
@@ -27,6 +38,7 @@ export type BrowserShellProfilesApi = {
   runBrowserImport: (input: BrowserImportRunInput) => Promise<BrowserImportRunResult>
   importChromeProfile: (input: ImportChromeProfileInput) => Promise<BrowserShellProfileRecord>
   openProfileWindow: (profileId: string) => Promise<OpenProfileWindowResult>
+  /** Switch this browser surface's Space, retaining the previous Profile's runtime. */
   switchProfile: (profileId: string) => Promise<OpenProfileWindowResult>
   pickChromeProfileDirectory: () => Promise<string | null>
   pickBrowserProfileDirectory: () => Promise<string | null>
@@ -40,14 +52,12 @@ export type BrowserShellProfilesApi = {
    */
   onProfilesUpdated: (callback: () => void) => () => void
   /**
-   * Shows the macOS native profile switcher NSMenu anchored at the given
-   * screen coordinates. Returns the user's selection so the renderer can
-   * react (open a profile window, jump into Settings, or do nothing if the
-   * menu was dismissed).
+   * Shows the macOS profile switcher. Integrated native-shell callers anchor
+   * to their AppKit control; legacy callers use the supplied screen point.
+   * Returns a semantic selection without mutating profile state.
    */
   showProfileSwitcherMenu: (
-    screenX: number,
-    screenY: number,
+    request: ProfileSwitcherMenuShowRequest,
   ) => Promise<ProfileSwitcherMenuResult>
 }
 

@@ -8,20 +8,10 @@ import type {
 import type { PersistedTabChatRestoreMetadata } from '@renderer/features/tabs/groups/tab-groups'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type {
-  ActiveConversationIdentity,
   BrowserShellChatTabExtras,
-  EnsureConversationRequest,
 } from '../context/chat-conversations-state'
-import type { BrowserShellChatContext } from '../host/browser-shell-chat-host'
-
-type ChatHostForTabRestore = {
-  findConversationForTab: (
-    request: EnsureConversationRequest & { conversationId: string },
-  ) => ActiveConversationIdentity | null
-  getBrowserTabExtras: (browserTabId: number) => BrowserShellChatTabExtras | undefined
-  resolveChatContext: (identity?: ActiveConversationIdentity | null) => BrowserShellChatContext | null
-  updateBrowserTabExtras: (browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => void
-}
+import { rendererChatConversationService } from '../host/renderer-chat-conversation-service'
+import { rendererChatContextService } from '../host/renderer-chat-context-service'
 
 export function resolveTabChatRestoreConversationId(
   tab: Pick<BrowserTab, 'url'>,
@@ -36,20 +26,18 @@ export function resolveTabChatRestoreConversationId(
 }
 
 export function useChatTabRestore({
-  chatHost,
   currentProfileId,
 }: {
-  chatHost: ChatHostForTabRestore
   currentProfileId?: string | null
 }) {
   const getTabChatRestoreMetadata = React.useCallback((tab: BrowserTab): PersistedTabChatRestoreMetadata | null => {
-    const extras = chatHost.getBrowserTabExtras(tab.tabId)
+    const extras = rendererChatConversationService.getBrowserTabExtras(tab.tabId)
     const conversationId = resolveTabChatRestoreConversationId(tab, extras)
     if (!conversationId) {
       return null
     }
 
-    const identity = chatHost.findConversationForTab({
+    const identity = rendererChatConversationService.findConversationForTab({
       browserTabId: tab.tabId,
       conversationId,
       profileId: extras?.profileId ?? currentProfileId ?? null,
@@ -59,7 +47,7 @@ export function useChatTabRestore({
       persistenceRootPath: extras?.persistenceRootPath,
       label: getBrowserTabChromeTitle(tab, DEFAULT_CHAT_CHROME_TITLE),
     })
-    const context = identity ? chatHost.resolveChatContext(identity) : null
+    const context = identity ? rendererChatContextService.resolveChatContext(identity) : null
     const projectPath = context?.identity.projectPath ?? extras?.projectPath
     const projectLabel = context?.identity.projectLabel ?? extras?.projectLabel
     const profileId = context?.identity.profileId ?? extras?.profileId ?? currentProfileId ?? undefined
@@ -87,12 +75,12 @@ export function useChatTabRestore({
       ...(persistenceRootPath ? { persistenceRootPath } : {}),
     }
     return metadata
-  }, [chatHost, currentProfileId])
+  }, [currentProfileId])
 
   const handleRestoredTabSnapshotEntries = React.useCallback((entries: RestoredTabSnapshotEntry[]) => {
     for (const entry of entries) {
       if (!entry.chat) continue
-      chatHost.updateBrowserTabExtras(entry.tabId, {
+      rendererChatConversationService.updateBrowserTabExtras(entry.tabId, {
         activeConversationId: entry.chat.conversationId,
         profileId: entry.chat.profileId ?? currentProfileId ?? undefined,
         projectPath: entry.chat.projectPath,
@@ -104,7 +92,7 @@ export function useChatTabRestore({
         persistenceRootPath: entry.chat.persistenceRootPath,
       })
     }
-  }, [chatHost, currentProfileId])
+  }, [currentProfileId])
 
   return {
     getTabChatRestoreMetadata,

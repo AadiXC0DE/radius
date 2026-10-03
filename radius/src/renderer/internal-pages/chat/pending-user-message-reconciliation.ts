@@ -1,4 +1,5 @@
 import type { ChatAttachment, ChatMessage, ChatQuoteAttachment } from '@inspector/contracts'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 
 export type PendingUserMessage = {
   clientMessageId: string
@@ -7,6 +8,7 @@ export type PendingUserMessage = {
   createdAt: number
   imageAttachments: ChatAttachment[]
   quoteAttachments?: ChatQuoteAttachment[]
+  pageReferences?: PageReferenceLike[]
   providerId?: string
   modelId?: string
   /**

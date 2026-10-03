@@ -40,6 +40,8 @@ import {
   measureChatInputBackingBottomExtensionPx,
 } from '@renderer/features/chat/components/chat-input-backing-geometry'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
+import type { ChatPageContextSeed } from '@shared/chat/chat-page-context'
+import { hostnameOrUrl } from '@renderer/features/chat/input/browser-shell-url-labels'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
 
 const BOOT_SHELL_ELEMENT_ID = 'radius-chat-boot-shell'
@@ -263,7 +265,26 @@ function effortIndicatorMarkup(label: string, filledBars: number, totalBars: num
   )
 }
 
-function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): string {
+// Keep the same dimensions/classes as ChatInput -> PageReferenceCard. This is
+// rendered before React loads, so no card entrance or composer resize is needed.
+function pageContextCardMarkup(page: ChatPageContextSeed['page'] | null | undefined): string {
+  if (!page) return ''
+  const title = escapeHtml(page.label)
+  const subtitle = escapeHtml(hostnameOrUrl(page.url))
+  const fallback = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-6 w-6 text-blue-500"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 21V9"/></svg>'
+  const icon = page.favicon && /^(https?:|radius:|chrome-extension:|data:image\/)/i.test(page.favicon)
+    ? `<img data-radius-boot-context-favicon src="${escapeHtml(page.favicon)}" alt="" class="h-6 w-6 rounded-md">`
+    : fallback
+  return `<div data-radius-boot-page-context class="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">`
+    + `<div data-attachment-card="true" class="group/reference relative flex w-[220px] max-w-full shrink-0 items-center gap-3 rounded-2xl bg-[var(--chat-attachment-card-bg,#f5f5f5)] px-3 py-2 text-left shadow-none dark:shadow-none">`
+    + `<span data-attachment-card-leading="true" class="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--chat-attachment-icon-bg,#fff)] text-neutral-500 shadow-sm dark:text-neutral-300">${icon}<span data-radius-boot-context-fallback hidden>${fallback}</span></span>`
+    + `<span class="min-w-0 flex-1"><span data-attachment-card-title="true" class="block truncate text-[15px] font-medium text-neutral-900 dark:text-neutral-100" title="${title}">${title}</span>`
+    + `<span data-attachment-card-subtitle="true" class="block truncate text-sm text-neutral-500 dark:text-neutral-400" title="${subtitle}">${subtitle}</span></span>`
+    + `<button type="button" data-radius-boot-context-remove aria-label="Remove page reference" class="absolute -right-1 -top-1 inline-flex h-4 w-4 scale-95 items-center justify-center rounded-full bg-neutral-300/95 text-neutral-600 opacity-0 shadow-sm group-hover/reference:scale-100 group-hover/reference:opacity-100 group-focus-within/reference:scale-100 group-focus-within/reference:opacity-100 hover:bg-neutral-300 hover:text-neutral-700 focus-visible:scale-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 dark:bg-neutral-800/95 dark:text-neutral-200 dark:hover:bg-neutral-700">`
+    + `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></div>`
+}
+
+function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null): string {
   const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
   const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
   const intelligenceBars = presentationSeed?.runtime.intelligenceBars ?? DEFAULT_EFFORT_TOTAL_BARS
@@ -282,6 +303,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null): s
     + `<div data-chat-input-shell="" class="${COMPOSER_CARD_CLASS}">`
     + `<div class="flex flex-col">`
     + `<div class="flex flex-col gap-1">`
+    + pageContextCardMarkup(pageContext)
     + `<div data-radius-boot-composer-editor-row="" class="relative [&_.chat-input-scroll]:pr-24">`
     + `<div data-radius-boot-composer-focus-hint="" aria-hidden="true" `
     + `class="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]">${COMPOSER_FOCUS_HINT}</div>`
@@ -340,6 +362,7 @@ function startScreenMarkup(): string {
 function bootShellMarkup(
   startSurface: boolean,
   presentationSeed?: NewtabPresentationSeed | null,
+  pageContext?: ChatPageContextSeed['page'] | null,
 ): string {
   const surfaceClass = startSurface
     ? 'internal-chat-surface internal-chat-surface--start'
@@ -358,7 +381,7 @@ function bootShellMarkup(
     + `<div class="absolute inset-y-0 left-0 min-w-0 overflow-hidden" style="right:0px">`
     + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup() : ''}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
-    + composerCardMarkup(presentationSeed)
+    + composerCardMarkup(presentationSeed, pageContext)
     + (startSurface ? startProjectControlsMarkup() : '<div class="browser-shell-chat-branch-reservation" aria-hidden="true"></div>')
     + `</div>`
     + `</div>`
@@ -495,6 +518,8 @@ export function mountChatBootShell(options: {
   startSurface: boolean
   initialComposerFocus?: boolean
   presentationSeed?: NewtabPresentationSeed | null
+  pageContext?: ChatPageContextSeed['page'] | null
+  onRemovePageContext?: (id: string) => void
 }): void {
   if (document.getElementById(BOOT_SHELL_ELEMENT_ID)) return
 
@@ -507,7 +532,19 @@ export function mountChatBootShell(options: {
   for (const [name, value] of accentStyleVars(accent)) {
     container.style.setProperty(name, value)
   }
-  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed)
+  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed, options.pageContext)
+
+  container.querySelector('[data-radius-boot-context-favicon]')?.addEventListener('error', (event) => {
+    (event.currentTarget as HTMLImageElement).hidden = true
+    const fallback = container.querySelector<HTMLElement>('[data-radius-boot-context-fallback]')
+    if (fallback) fallback.hidden = false
+  })
+  container.querySelector('[data-radius-boot-context-remove]')?.addEventListener('click', () => {
+    if (!options.pageContext) return
+    options.onRemovePageContext?.(options.pageContext.id)
+    container.querySelector('[data-radius-boot-page-context]')?.remove()
+    syncBootShellInputFrameGeometry(container)
+  })
 
   const handleResize = () => syncBootShellInputFrameGeometry(container)
 

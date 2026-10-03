@@ -204,6 +204,7 @@ function prepareReleaseKitSdk() {
 }
 
 function main() {
+  runNode(path.join(repoRoot, 'packages/ghostty-terminal/scripts/build-wasm.mjs'), ['--verify'])
   const manifestScript = path.join(scriptRoot, 'generate-agent-harness-manifests.mjs')
   cachedNodeTask({
     name: 'agent-harness-manifests',

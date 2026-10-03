@@ -1,15 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
-import { app } from 'electron'
-
 import {
   BROWSER_SHORTCUTS,
   buildConflictList,
   formatShortcutForDisplay,
   getDefaultConflictPolicy,
   getDefaultShortcutAccelerator,
-  getShortcut,
+  getShortcut as getBuiltinShortcut,
   isShortcutEnabledOnPlatform,
   isShortcutRemappable,
   normalizeAcceleratorForCompare,
@@ -19,10 +14,12 @@ import {
   type BrowserShortcutConflictPolicy,
   type BrowserShortcutId,
   type BrowserShortcutSnapshotEntry,
+  type BrowserShortcutDefinition,
 } from '@shared/shortcuts/contracts'
-import { writeJsonAtomic } from '../encoding/safe-utf8.ts'
+import { getRadiusConfig } from '@main/features/settings/radius-config'
+import type { RadiusConfiguration } from '@main/features/settings/radius-config-file'
+import { customActionShortcutDefinitions } from '@shared/actions/contracts'
 
-const KEYBINDINGS_FILE = 'keybindings.json'
 const STORE_VERSION = 1
 
 type PlatformKeybindings = {
@@ -42,10 +39,13 @@ export type ShortcutRegistrationStatus = {
 }
 
 const registrationStatuses = new Map<BrowserShortcutId, ShortcutRegistrationStatus>()
-const listeners = new Set<() => void>()
 
-function keybindingsPath(): string {
-  return join(app.getPath('userData'), KEYBINDINGS_FILE)
+function getShortcutDefinitions(config = getRadiusConfig().read()): BrowserShortcutDefinition[] {
+  return [...BROWSER_SHORTCUTS, ...customActionShortcutDefinitions(config.actions ?? {})]
+}
+
+function getShortcut(id: BrowserShortcutId) {
+  return getBuiltinShortcut(id) ?? getShortcutDefinitions().find(entry => entry.id === id)
 }
 
 function emptyStore(): KeybindingsFile {
@@ -103,19 +103,29 @@ function sanitizeStore(input: unknown): KeybindingsFile {
   return { version: STORE_VERSION, platforms }
 }
 
-function readStore(): KeybindingsFile {
-  try {
-    const path = keybindingsPath()
-    if (!existsSync(path)) return emptyStore()
-    return sanitizeStore(JSON.parse(readFileSync(path, 'utf-8')))
-  } catch (error) {
-    console.warn('[keybindings] failed to read keybindings store', error)
-    return emptyStore()
-  }
+function readStore(config = getRadiusConfig().read()): KeybindingsFile {
+  return sanitizeStore({ version: 1, platforms: { [process.platform]: {
+    overrides: Object.fromEntries(Object.entries(config.shortcuts ?? {}).map(([id, keys]) => [id, keys[0] ?? null])),
+    conflictPolicies: config.shortcut_conflicts ?? {},
+  } } })
 }
 
 function writeStore(next: KeybindingsFile): void {
-  writeJsonAtomic(keybindingsPath(), sanitizeStore(next), { space: 2, trailingNewline: false })
+  const file = getRadiusConfig()
+  const config = file.read()
+  const current = sanitizeStore(next).platforms?.[process.platform] ?? {}
+  const changes: Array<{ path: string[]; value: unknown }> = []
+  for (const id of new Set([...Object.keys(config.shortcuts ?? {}), ...Object.keys(current.overrides ?? {})])) {
+    const value = current.overrides?.[id as BrowserShortcutId]
+    const previous = config.shortcuts?.[id]
+    const keys = value === undefined ? undefined : value === null ? []
+      : previous?.[0] === value ? previous : [value]
+    changes.push({ path: ['shortcuts', id], value: keys })
+  }
+  for (const id of new Set([...Object.keys(config.shortcut_conflicts ?? {}), ...Object.keys(current.conflictPolicies ?? {})])) {
+    changes.push({ path: ['shortcut_conflicts', id], value: current.conflictPolicies?.[id as BrowserShortcutId] })
+  }
+  file.update(changes)
 }
 
 function getPlatformStore(
@@ -128,10 +138,11 @@ function getPlatformStore(
 function getEffectiveAccelerators(
   store: KeybindingsFile,
   platform: NodeJS.Platform = process.platform,
+  definitions = getShortcutDefinitions(),
 ): Partial<Record<BrowserShortcutId, string | null>> {
   const platformStore = getPlatformStore(store, platform)
   const result: Partial<Record<BrowserShortcutId, string | null>> = {}
-  for (const shortcut of BROWSER_SHORTCUTS) {
+  for (const shortcut of definitions) {
     if (!isShortcutEnabledOnPlatform(shortcut, platform)) continue
     const override = platformStore.overrides?.[shortcut.id]
     result[shortcut.id] = override === undefined
@@ -141,25 +152,18 @@ function getEffectiveAccelerators(
   return result
 }
 
-function getEffectiveConflictPolicy(
-  id: BrowserShortcutId,
-  store: KeybindingsFile,
-  platform: NodeJS.Platform = process.platform,
-): BrowserShortcutConflictPolicy {
-  const shortcut = getShortcut(id)
-  const defaultPolicy = shortcut ? getDefaultConflictPolicy(shortcut) : 'radius-first'
-  return getPlatformStore(store, platform).conflictPolicies?.[id] ?? defaultPolicy
-}
-
 function getNormalizedAlternateAccelerators(
   id: BrowserShortcutId,
   accelerator: string | null,
   defaultAccelerator: string | null,
   platform: NodeJS.Platform,
+  config: RadiusConfiguration,
+  shortcut: BrowserShortcutDefinition,
 ): string[] {
+  const configured = config.shortcuts?.[id]
+  if (configured) return configured.slice(1).map(key => normalizeAcceleratorForCompare(key, platform)).filter((key): key is string => Boolean(key))
   if (!accelerator || accelerator !== defaultAccelerator) return []
   const normalizedPrimary = normalizeAcceleratorForCompare(accelerator, platform)
-  const shortcut = getShortcut(id)
   const seen = new Set<string>()
   return (shortcut?.alternateAccelerators ?? [])
     .map((alternate) => normalizeAcceleratorForCompare(alternate, platform))
@@ -196,38 +200,27 @@ function ensureShortcutCanUseAccelerator(
   }
 }
 
-function notifyChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener()
-    } catch (error) {
-      console.error('[keybindings] change listener threw', error)
-    }
-  }
-}
-
 export function onKeybindingsChanged(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
+  return getRadiusConfig().subscribe(listener)
 }
 
 export function getEffectiveShortcutEntries(
   platform: NodeJS.Platform = process.platform,
 ): BrowserShortcutSnapshotEntry[] {
-  const store = readStore()
-  const effectiveAccelerators = getEffectiveAccelerators(store, platform)
+  const config = getRadiusConfig().read()
+  const definitions = getShortcutDefinitions(config)
+  const store = readStore(config)
+  const effectiveAccelerators = getEffectiveAccelerators(store, platform, definitions)
   const entries: BrowserShortcutSnapshotEntry[] = []
 
-  for (const shortcut of BROWSER_SHORTCUTS) {
+  for (const shortcut of definitions) {
     if (!isShortcutEnabledOnPlatform(shortcut, platform)) continue
     const accelerator = effectiveAccelerators[shortcut.id] ?? null
     const defaultAccelerator = getDefaultShortcutAccelerator(shortcut.id, platform)
     const status = registrationStatuses.get(shortcut.id)
     entries.push({
       id: shortcut.id,
-      label: shortcut.label,
+      label: config.actions?.overrides?.[shortcut.id]?.label ?? shortcut.label,
       description: shortcut.description,
       category: shortcut.category,
       accelerator,
@@ -240,9 +233,11 @@ export function getEffectiveShortcutEntries(
         accelerator,
         defaultAccelerator,
         platform,
+        config,
+        shortcut,
       ),
       remappable: isShortcutRemappable(shortcut),
-      conflictPolicy: getEffectiveConflictPolicy(shortcut.id, store, platform),
+      conflictPolicy: getPlatformStore(store, platform).conflictPolicies?.[shortcut.id] ?? getDefaultConflictPolicy(shortcut),
       defaultConflictPolicy: getDefaultConflictPolicy(shortcut),
       register: shortcut.register,
       target: shortcut.target,
@@ -321,7 +316,6 @@ export function setKeybindingOverride(
 
   platforms[platform] = { overrides, conflictPolicies }
   writeStore({ version: STORE_VERSION, platforms })
-  notifyChanged()
   return getBrowserKeybindingsSnapshot(platform)
 }
 
@@ -350,7 +344,6 @@ export function setKeybindingConflictPolicy(
     conflictPolicies,
   }
   writeStore({ version: STORE_VERSION, platforms })
-  notifyChanged()
   return getBrowserKeybindingsSnapshot(platform)
 }
 
@@ -367,7 +360,6 @@ export function resetKeybinding(
   delete conflictPolicies[id]
   platforms[platform] = { overrides, conflictPolicies }
   writeStore({ version: STORE_VERSION, platforms })
-  notifyChanged()
   return getBrowserKeybindingsSnapshot(platform)
 }
 
@@ -378,6 +370,5 @@ export function resetAllKeybindings(
   const platforms = { ...(store.platforms ?? {}) }
   delete platforms[platform]
   writeStore({ version: STORE_VERSION, platforms })
-  notifyChanged()
   return getBrowserKeybindingsSnapshot(platform)
 }

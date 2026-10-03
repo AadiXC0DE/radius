@@ -1,5 +1,3 @@
-import React from 'react'
-
 import {
   formatShortcutById,
   normalizeAcceleratorForCompare,
@@ -84,12 +82,4 @@ export function findWebsiteShortcutEntry(
     command.normalizedAccelerator === normalized ||
     command.normalizedAlternateAccelerators.includes(normalized)
   ) ?? null
-}
-
-export function useShortcutDisplay(id?: BrowserShortcutId): string | null {
-  return React.useSyncExternalStore(
-    subscribeKeybindings,
-    () => (id ? getShortcutDisplay(id) : null),
-    () => (id ? formatShortcutById(id) : null),
-  )
 }

@@ -11,8 +11,13 @@
 // pixels) — the same shape as `MouseEvent.screenX` / `screenY`. The
 // native bridge converts to AppKit's bottom-left coordinate space.
 export const WINDOW_DRAG_BEGIN_CHANNEL = 'browser-shell:window-drag:begin'
+export const PAGE_WINDOW_DRAG_CHANNEL = 'browser-shell:page-window-drag'
+export const PAGE_WINDOW_DRAG_TOP_HEIGHT = 32
+export const PAGE_WINDOW_DRAG_THRESHOLD = 6
 
 export interface WindowDragBeginRequest {
   screenX: number
   screenY: number
+  /** Assigned by the host's bound WebContents listener, never by the page. */
+  pageWebContentsId?: number
 }

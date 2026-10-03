@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 
 import {
   FIND_IN_PAGE_EVENT_CHANNEL,
@@ -6,6 +6,7 @@ import {
   FIND_IN_PAGE_SHOW_CHANNEL,
   FIND_IN_PAGE_UPDATE_CHANNEL,
   type FindInPageHideRequest,
+  type FindInPageNativeEvent,
   type FindInPageShowRequest,
   type FindInPageUpdateRequest,
 } from '@shared/find-in-page/contracts'
@@ -15,44 +16,95 @@ import {
 } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { getNativeFindInPageBridge } from '@main/features/find-in-page/native-find-in-page-bridge'
 import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import {
+  getNativeBrowserShellIdForWebContents,
+  getNativeBrowserShellViewportRect,
+} from '@main/features/native-shell/native-browser-shell'
 
 function getFindInPageSurfaceToken(sessionId: string): string {
   return `find-in-page:${sessionId}`
 }
 
+type ActiveFindInPagePresenter =
+  | { kind: 'swift'; shellId: string }
+  | { kind: 'legacy' }
+
+function getFindInPagePresenterKey(senderId: number, sessionId: string): string {
+  return `${senderId}:${sessionId}`
+}
+
 export function registerFindInPageHandlers(): void {
   const bridge = getNativeFindInPageBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
+  const activePresenters = new Map<string, ActiveFindInPagePresenter>()
+  const allowLegacyPresenter =
+    process.env.RADIUS_NATIVE_FIND_IN_PAGE_FALLBACK !== '0'
 
   ipcMain.handle(
     FIND_IN_PAGE_SHOW_CHANNEL,
     (event, request: FindInPageShowRequest): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) {
-        return false
-      }
+      if (!sourceWindow || sourceWindow.isDestroyed()) return false
 
       const sender = event.sender
+      const nativeShellId = getNativeBrowserShellIdForWebContents(sender)
+      const useSwiftPresenter = Boolean(
+        process.env.RADIUS_SWIFT_FIND_IN_PAGE !== '0'
+        && nativeShellId
+        && nativeShellBridge.isFindInPageAvailable(),
+      )
+      if (
+        !useSwiftPresenter
+        && (!allowLegacyPresenter || !bridge.isAvailable())
+      ) return false
+      const viewportRect = resolveFindInPageViewportRect(sender, request)
+      if (viewportRect === null) return false
       const normalizedRequest = normalizeShowRequest(
         request,
         getNativeAppearanceForWindow(sourceWindow),
+        viewportRect,
       )
       const sourceWindowId = sourceWindow.id
       const surfaceToken = getFindInPageSurfaceToken(normalizedRequest.sessionId)
-      const shown = bridge.showFindInPage(
-        sourceWindow.getNativeWindowHandle(),
-        normalizedRequest,
-        (payload) => {
-          if (sender.isDestroyed()) return
-          sender.send(FIND_IN_PAGE_EVENT_CHANNEL, payload)
-        },
+      const presenterKey = getFindInPagePresenterKey(
+        sender.id,
+        normalizedRequest.sessionId,
       )
+      const sendEvent = (payload: FindInPageNativeEvent) => {
+        if (!sender.isDestroyed()) sender.send(FIND_IN_PAGE_EVENT_CHANNEL, payload)
+      }
+      let presenter: ActiveFindInPagePresenter = { kind: 'legacy' }
+      let shown = useSwiftPresenter && nativeShellId
+        ? nativeShellBridge.showFindInPage(nativeShellId, normalizedRequest, sendEvent)
+        : false
+      if (shown && nativeShellId) {
+        presenter = { kind: 'swift', shellId: nativeShellId }
+      }
+      if (!shown && allowLegacyPresenter && bridge.isAvailable()) {
+        presenter = { kind: 'legacy' }
+        shown = bridge.showFindInPage(
+          sourceWindow.getNativeWindowHandle(),
+          normalizedRequest,
+          sendEvent,
+        )
+      }
       if (!shown) return false
+      activePresenters.set(presenterKey, presenter)
 
       enterNativeBrowserSurface(sourceWindowId, {
         kind: 'find-in-page',
         token: surfaceToken,
         close: () => {
-          bridge.hideFindInPage(normalizedRequest.sessionId)
+          activePresenters.delete(presenterKey)
+          if (presenter.kind === 'swift') {
+            nativeShellBridge.hideFindInPage(
+              presenter.shellId,
+              normalizedRequest.sessionId,
+            )
+          } else {
+            bridge.hideFindInPage(normalizedRequest.sessionId)
+          }
           if (!sender.isDestroyed()) {
             sender.send(FIND_IN_PAGE_EVENT_CHANNEL, {
               sessionId: normalizedRequest.sessionId,
@@ -67,18 +119,36 @@ export function registerFindInPageHandlers(): void {
 
   ipcMain.handle(
     FIND_IN_PAGE_UPDATE_CHANNEL,
-    (_event, request: FindInPageUpdateRequest): boolean => {
-      if (!bridge.isAvailable()) return false
-      return bridge.updateFindInPage(normalizeUpdateRequest(request))
+    (event, request: FindInPageUpdateRequest): boolean => {
+      const viewportRect = resolveFindInPageViewportRect(event.sender, request)
+      if (viewportRect === null) return false
+      const normalizedRequest = normalizeUpdateRequest(request, viewportRect)
+      const presenter = activePresenters.get(
+        getFindInPagePresenterKey(event.sender.id, normalizedRequest.sessionId),
+      )
+      if (!presenter) return false
+      if (presenter.kind === 'swift') {
+        return nativeShellBridge.updateFindInPage(
+          presenter.shellId,
+          normalizedRequest,
+        )
+      }
+      return bridge.updateFindInPage(normalizedRequest)
     },
   )
 
   ipcMain.handle(
     FIND_IN_PAGE_HIDE_CHANNEL,
     (event, request: FindInPageHideRequest): boolean => {
-      if (!bridge.isAvailable()) return false
       const sessionId = String(request?.sessionId ?? '')
-      const hidden = bridge.hideFindInPage(sessionId)
+      const presenterKey = getFindInPagePresenterKey(event.sender.id, sessionId)
+      const presenter = activePresenters.get(presenterKey)
+      const hidden = presenter?.kind === 'swift'
+        ? nativeShellBridge.hideFindInPage(presenter.shellId, sessionId)
+        : presenter?.kind === 'legacy'
+          ? bridge.hideFindInPage(sessionId)
+          : false
+      activePresenters.delete(presenterKey)
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (sourceWindow) {
         leaveNativeBrowserSurface(
@@ -96,14 +166,16 @@ export function registerFindInPageHandlers(): void {
 function normalizeShowRequest(
   request: FindInPageShowRequest,
   appearance: FindInPageShowRequest['appearance'],
+  viewportRect: FindInPageShowRequest['viewportRect'],
 ): FindInPageShowRequest {
   return {
     sessionId: String(request?.sessionId ?? ''),
+    targetWebContentsId: normalizeTargetWebContentsId(request?.targetWebContentsId),
     viewportRect: {
-      x: Number(request?.viewportRect?.x) || 0,
-      y: Number(request?.viewportRect?.y) || 0,
-      width: Math.max(0, Number(request?.viewportRect?.width) || 0),
-      height: Math.max(0, Number(request?.viewportRect?.height) || 0),
+      x: Number(viewportRect?.x) || 0,
+      y: Number(viewportRect?.y) || 0,
+      width: Math.max(0, Number(viewportRect?.width) || 0),
+      height: Math.max(0, Number(viewportRect?.height) || 0),
     },
     value: String(request?.value ?? ''),
     matchCount: normalizeFindResultCount(request?.matchCount),
@@ -112,15 +184,19 @@ function normalizeShowRequest(
   }
 }
 
-function normalizeUpdateRequest(request: FindInPageUpdateRequest): FindInPageUpdateRequest {
+function normalizeUpdateRequest(
+  request: FindInPageUpdateRequest,
+  viewportRect: FindInPageUpdateRequest['viewportRect'],
+): FindInPageUpdateRequest {
   return {
     sessionId: String(request?.sessionId ?? ''),
-    viewportRect: request?.viewportRect
+    targetWebContentsId: normalizeTargetWebContentsId(request?.targetWebContentsId),
+    viewportRect: viewportRect
       ? {
-          x: Number(request.viewportRect.x) || 0,
-          y: Number(request.viewportRect.y) || 0,
-          width: Math.max(0, Number(request.viewportRect.width) || 0),
-          height: Math.max(0, Number(request.viewportRect.height) || 0),
+          x: Number(viewportRect.x) || 0,
+          y: Number(viewportRect.y) || 0,
+          width: Math.max(0, Number(viewportRect.width) || 0),
+          height: Math.max(0, Number(viewportRect.height) || 0),
         }
       : undefined,
     value: typeof request?.value === 'string' ? request.value : undefined,
@@ -133,6 +209,20 @@ function normalizeUpdateRequest(request: FindInPageUpdateRequest): FindInPageUpd
         ? undefined
         : normalizeFindResultCount(request.activeMatchOrdinal),
   }
+}
+
+function resolveFindInPageViewportRect(
+  sender: WebContents,
+  request: FindInPageShowRequest | FindInPageUpdateRequest,
+): FindInPageShowRequest['viewportRect'] | null | undefined {
+  const targetWebContentsId = normalizeTargetWebContentsId(request?.targetWebContentsId)
+  const nativeRect = getNativeBrowserShellViewportRect(sender, targetWebContentsId)
+  return nativeRect === undefined ? request.viewportRect : nativeRect
+}
+
+function normalizeTargetWebContentsId(value: unknown): number | undefined {
+  const numeric = Number(value)
+  return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : undefined
 }
 
 function normalizeFindResultCount(value: unknown): number {

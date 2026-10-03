@@ -103,7 +103,7 @@ export { ModalShell, type ModalShellProps } from './modal-shell'
 export { OpacitySlider } from './opacity-slider'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
 export { ProgressBar, type ProgressBarProps } from './progress-bar'
-export { Claude, Cursor, Radius, Radius, OpenAI, ZLM } from './provider-icons'
+export { Claude, Cursor, Radius, OpenAI, ZLM } from './provider-icons'
 export { useFontLoader, useVisibleFontLoader, preloadFonts, isFontLoaded } from './use-font-loader'
 export {
   SearchableMenu,

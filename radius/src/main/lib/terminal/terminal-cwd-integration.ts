@@ -102,6 +102,8 @@ export class TerminalStartupIntegrationOutputFilter {
   private isFiltering = false
   private statusBuffer = ''
 
+  get active(): boolean { return this.isFiltering }
+
   start(): void {
     this.isFiltering = true
     this.statusBuffer = ''

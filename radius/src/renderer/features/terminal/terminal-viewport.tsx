@@ -69,12 +69,12 @@ export function TerminalViewport({
   return (
     <div
       className="relative min-h-0 flex-1 overflow-hidden bg-white px-3 py-2 dark:bg-neutral-950"
-      onPointerDownCapture={() => {
-        onFocusTerminal()
+      onPointerDownCapture={(event) => {
+        if (!(event.target as Element).closest('[data-terminal-controls]')) onFocusTerminal()
         onTerminalFocusChange?.(true)
       }}
-      onFocusCapture={() => {
-        onFocusTerminal()
+      onFocusCapture={(event) => {
+        if (!(event.target as Element).closest('[data-terminal-controls]')) onFocusTerminal()
         onTerminalFocusChange?.(true)
       }}
       onBlurCapture={(event) => {
@@ -100,7 +100,7 @@ export function TerminalViewport({
             tab.instanceId === activeInstanceId
               ? 'pointer-events-auto visible'
               : 'pointer-events-none invisible'
-          } [&_.xterm]:h-full [&_.xterm]:bg-white [&_.xterm-screen]:!bg-white [&_.xterm-viewport]:!overflow-y-auto [&_.xterm-viewport]:!bg-white dark:[&_.xterm]:bg-neutral-950 dark:[&_.xterm-screen]:!bg-neutral-950 dark:[&_.xterm-viewport]:!bg-neutral-950`}
+          } [&_.terminal-view-host]:relative [&_.terminal-view-host]:overflow-hidden [&_.terminal-view-host]:outline-none`}
         />
       ))}
       {isDragOver ? (

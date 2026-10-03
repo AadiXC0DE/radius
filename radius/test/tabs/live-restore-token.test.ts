@@ -10,9 +10,13 @@ import {
 } from '../../src/shared/tabs/recently-closed.ts'
 import { normalizeBrowserShellTabSessionSnapshot } from '../../src/shared/tabs/tab-session.ts'
 
-const runtimeSourcePath = resolve(
+const recentlyClosedServiceSourcePath = resolve(
   import.meta.dirname,
-  '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  '../../src/renderer/features/tabs/runtime/renderer-recently-closed-service.ts',
+)
+const closeServiceSourcePath = resolve(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-tab-close-service.ts',
 )
 
 test('tab session normalization preserves opaque live restore tokens', () => {
@@ -87,43 +91,44 @@ test('recently closed tabs and groups carry live restore tokens into restore sna
   )
 })
 
-test('contentview runtime stashes restore-worthy tabs before native close', () => {
-  const runtime = readFileSync(runtimeSourcePath, 'utf8')
+test('window services stash restore-worthy tabs before native close', () => {
+  const recentlyClosed = readFileSync(recentlyClosedServiceSourcePath, 'utf8')
+  const closeService = readFileSync(closeServiceSourcePath, 'utf8')
 
-  assert.match(runtime, /function createLiveRestoreToken\(wcId: number\): string/)
-  assert.match(runtime, /function liveRestoreSkipReasonForRecentlyClosedTab\(/)
-  assert.match(runtime, /if \(isNewtabUrl\(userFacingUrl\)\) return 'newtab'/)
-  assert.match(runtime, /const restoreToken = liveRestoreSkipReason === null \? createLiveRestoreToken\(wc\.id\) : undefined/)
-  assert.match(runtime, /\.\.\.\(restoreToken \? \{ restoreToken \} : \{\}\)/)
-  assert.match(runtime, /const stashRecentlyClosedTabForRestore = React\.useCallback/)
-  assert.match(runtime, /stashForRestore\.call\(wc, request\.restoreToken\)/)
+  assert.match(recentlyClosed, /function createLiveRestoreToken\(webContentsId: number\): string/)
+  assert.match(recentlyClosed, /function liveRestoreSkipReason\(/)
+  assert.match(recentlyClosed, /if \(isNewtabUrl\(userFacingUrl\)\) return 'newtab'/)
+  assert.match(recentlyClosed, /const restoreToken = skipReason === null \? createLiveRestoreToken\(handle\.id\) : undefined/)
+  assert.match(recentlyClosed, /\.\.\.\(restoreToken \? \{ restoreToken \} : \{\}\)/)
+  assert.match(recentlyClosed, /readonly stash =/)
+  assert.match(recentlyClosed, /stashForRestore\.call\(handle, request\.restoreToken\)/)
 
-  const lastTabStart = runtime.indexOf('const recentlyClosedRequest = isPrintPreviewUrl(onlyTab.url)')
-  const lastTabEnd = runtime.indexOf('void recordRecentlyClosedTabRequest(recentlyClosedRequest)', lastTabStart)
-  const lastTabClose = runtime.slice(lastTabStart, lastTabEnd)
-  assert.ok(lastTabStart >= 0 && lastTabEnd > lastTabStart)
-  assert.match(lastTabClose, /workspaceModel\.closeActiveTab\(\{/)
-  assert.match(lastTabClose, /beforeClose: \(_closingTabId, context\) => \{/)
-  assert.match(lastTabClose, /context\.phase === 'beforeunload-retry'/)
-  assert.match(lastTabClose, /stashRecentlyClosedTabForRestore\(onlyTab, recentlyClosedRequest\)/)
-  assert.match(lastTabClose, /\{ restoreToken: recentlyClosedRequest\.restoreToken \}/)
+  const activeClose = closeService.slice(
+    closeService.indexOf('readonly closeActiveTab = async'),
+    closeService.indexOf('readonly closeOtherTabs = async'),
+  )
+  assert.match(activeClose, /binding\.workspaceModel\.closeActiveTab\(\{/)
+  assert.match(activeClose, /beforeClose: \(_closingTabId, context\) => \{/)
+  assert.match(activeClose, /context\.phase === 'beforeunload-retry'/)
+  assert.match(activeClose, /binding\.stashRecentlyClosed\(handle, recentlyClosedRequest\)/)
+  assert.match(activeClose, /\{ restoreToken: recentlyClosedRequest\.restoreToken \}/)
 
-  const tabStart = runtime.indexOf('const recentlyClosedRequest = isPrintPreviewUrl(wc.url)')
-  const tabEnd = runtime.indexOf('void recordRecentlyClosedTabRequest(recentlyClosedRequest)', tabStart)
-  const tabClose = runtime.slice(tabStart, tabEnd)
-  assert.ok(tabStart >= 0 && tabEnd > tabStart)
+  const batchClose = closeService.slice(
+    closeService.indexOf('private async performClose('),
+    closeService.indexOf('private async activateIfRetained('),
+  )
   assert.ok(
-    tabClose.indexOf('stashRecentlyClosedTabForRestore(wc, recentlyClosedRequest)') <
-      tabClose.indexOf('const closeOutcome = await workspaceModel.closeTabs([tabId]'),
+    batchClose.indexOf('binding.stashRecentlyClosed(handle, request)') <
+      batchClose.indexOf('await binding.workspaceModel.closeTabs(liveClosingTabIds'),
   )
 
-  const groupStart = runtime.indexOf('const recentlyClosedGroupRequest')
-  const groupEnd = runtime.indexOf('const closedTabIds', groupStart)
-  const groupClose = runtime.slice(groupStart, groupEnd)
-  assert.match(groupClose, /for \(const \[handleIndex, handle\] of handlesToClose\.entries\(\)\)/)
-  assert.match(groupClose, /if \(recentlyClosedGroupRequest\)/)
+  const groupClose = closeService.slice(
+    closeService.indexOf('readonly deleteTabGroup = async'),
+    closeService.indexOf('private beginClose('),
+  )
+  assert.match(groupClose, /for \(const \[index, handle\] of handlesToClose\.entries\(\)\)/)
   assert.ok(
-    groupClose.indexOf('stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest.tabs[handleIndex])') <
-      groupClose.indexOf('closeResult = await manager.requestCloseTabs(handlesToClose'),
+    groupClose.indexOf('binding.stashRecentlyClosed(handle, recentlyClosedGroup?.tabs[index] ?? null)') <
+      groupClose.indexOf('await binding.workspaceModel.closeTabs(liveGroupTabIds'),
   )
 })

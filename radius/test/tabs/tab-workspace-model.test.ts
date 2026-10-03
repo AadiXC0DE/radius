@@ -19,6 +19,48 @@ function group(partial: Partial<TabGroup> & { id: string }): TabGroup {
   } as TabGroup
 }
 
+function singleTabSlots(tabIds: readonly number[], activeTabId = tabIds[0] ?? null): TabSlotsState {
+  return {
+    slots: tabIds.map((tabId) => ({
+      id: `slot-${tabId}`,
+      root: { kind: 'leaf', id: `cell-${tabId}`, tabId },
+    })),
+    activeSlotId: activeTabId === null ? null : `slot-${activeTabId}`,
+    focusedCellId: activeTabId === null ? null : `cell-${activeTabId}`,
+  }
+}
+
+function splitPairAndSingleSlots(
+  splitTabIds: readonly [number, number],
+  singleTabId: number,
+  options: { splitFirst?: boolean } = {},
+): TabSlotsState {
+  const splitSlot = {
+    id: `slot-split-${splitTabIds.join('-')}`,
+    root: {
+      kind: 'split' as const,
+      id: `split-${splitTabIds.join('-')}`,
+      axis: 'horizontal' as const,
+      children: splitTabIds.map((tabId) => ({
+        kind: 'leaf' as const,
+        id: `cell-${tabId}`,
+        tabId,
+      })),
+    },
+  }
+  const singleSlot = {
+    id: `slot-${singleTabId}`,
+    root: { kind: 'leaf' as const, id: `cell-${singleTabId}`, tabId: singleTabId },
+  }
+  return {
+    slots: options.splitFirst === false
+      ? [singleSlot, splitSlot]
+      : [splitSlot, singleSlot],
+    activeSlotId: splitSlot.id,
+    focusedCellId: `cell-${splitTabIds[0]}`,
+  }
+}
+
 test('workspace model starts at the empty snapshot with stable identity', () => {
   const model = new TabWorkspaceModel()
   assert.equal(model.getSnapshot(), EMPTY_WORKSPACE_SNAPSHOT)
@@ -381,6 +423,253 @@ test('renameGroup aborts without a workspace-only rename when the native op fail
   assert.equal(model.getLatest(), before)
 })
 
+test('commitGroupRename writes group and tab metadata in one revision-fenced async transaction', async () => {
+  const model = new TabWorkspaceModel()
+  const transactions: BrowserShellElectronWebContentsTabTransaction[] = []
+  const baseSnapshot = {
+    revision: 8,
+    layoutRevision: 3,
+    ids: [1, 2],
+    activeTabId: 1,
+    states: [
+      { id: 1, highlighted: true, groupId: 42, metadata: { label: 'Old' } },
+      { id: 2, highlighted: false, groupId: 42, metadata: { label: 'Old' } },
+    ],
+    groups: [{
+      id: 42,
+      groupId: 42,
+      index: 0,
+      title: 'Old',
+      collapsed: false,
+      metadata: { radius: { group: { id: 'group-a', name: 'Old', createdAt: 1 } } },
+    }],
+    layout: singleTabSlots([1, 2], 1),
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.foldNativeCommit({
+    revision: 8,
+    layoutRevision: 3,
+    ids: [1, 2],
+    statesById: new Map(baseSnapshot.states.map((state) => [state.id, state])),
+    activeTabId: 1,
+  }, {
+    groups: [group({ id: 'group-a', name: 'Old', nativeGroupId: 42, tabIds: [1, 2] })],
+    splits: singleTabSlots([1, 2], 1),
+  })
+  model.bindNativeCapabilities({
+    applyTransaction: () => { throw new Error('unexpected sync transaction') },
+    applyTransactionAsync: async (transaction) => {
+      transactions.push(transaction)
+      const updateOperation = transaction.operations.find((operation) =>
+        operation.type === 'updateTabGroup')
+      const metadata = updateOperation?.type === 'updateTabGroup'
+        ? updateOperation.properties.metadata
+        : undefined
+      return {
+        acceptedRevision: 9,
+        acceptedLayoutRevision: 3,
+        snapshot: {
+          ...baseSnapshot,
+          revision: 9,
+          states: [
+            { id: 1, highlighted: true, groupId: 42, metadata: { label: 'New' } },
+            { id: 2, highlighted: false, groupId: 42, metadata: { label: 'New' } },
+          ],
+          groups: [{
+            id: 42,
+            groupId: 42,
+            index: 0,
+            title: 'New',
+            collapsed: false,
+            metadata,
+          }],
+        },
+        createdTabs: {},
+        createdTabIds: {},
+        groupIds: {},
+      }
+    },
+    readNativeSnapshot: () => baseSnapshot,
+    resolveLiveNativeGroupId: () => 42,
+    deleteNativeGroup: () => false,
+  })
+
+  const result = await model.commitGroupRename({
+    groupId: 'group-a',
+    name: ' New ',
+    operationId: 'rename-op-1',
+    project: { projectId: 'project:new-root', workspaceKind: 'worktree' },
+    tabMetadata: [
+      { tabId: 1, metadata: { label: 'New' } },
+      { tabId: 2, metadata: { label: 'New' } },
+    ],
+  })
+
+  assert.ok(result)
+  assert.equal(transactions.length, 1)
+  assert.equal(transactions[0]?.expectedRevision, 8)
+  assert.equal(transactions[0]?.operationId, 'rename-op-1')
+  assert.deepEqual(
+    transactions[0]?.operations.map((operation) => operation.type),
+    ['updateTabGroup', 'setTabMetadata', 'setTabMetadata'],
+  )
+  assert.equal(result.nativeResult.acceptedRevision, 9)
+  assert.equal(result.snapshot.groups[0]?.name, 'New')
+  assert.equal(result.snapshot.groups[0]?.projectId, 'project:new-root')
+  assert.equal(result.snapshot.groups[0]?.workspaceKind, 'worktree')
+})
+
+test('commitGroupRename leaves workspace state untouched when Electron rejects it', async () => {
+  const model = new TabWorkspaceModel()
+  const baseSnapshot = {
+    revision: 8,
+    layoutRevision: 3,
+    ids: [1],
+    activeTabId: 1,
+    states: [{ id: 1, highlighted: true, groupId: 42, metadata: { label: 'Old' } }],
+    groups: [{
+      id: 42,
+      groupId: 42,
+      index: 0,
+      title: 'Old',
+      collapsed: false,
+      metadata: { radius: { group: { id: 'group-a', name: 'Old', createdAt: 1 } } },
+    }],
+    layout: singleTabSlots([1], 1),
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.foldNativeCommit({
+    revision: 8,
+    layoutRevision: 3,
+    ids: [1],
+    statesById: new Map([[1, baseSnapshot.states[0]]]),
+    activeTabId: 1,
+  }, {
+    groups: [group({ id: 'group-a', name: 'Old', nativeGroupId: 42, tabIds: [1] })],
+    splits: singleTabSlots([1], 1),
+  })
+  const before = model.getLatest()
+  model.bindNativeCapabilities({
+    applyTransaction: () => { throw new Error('unexpected sync transaction') },
+    applyTransactionAsync: async () => { throw new Error('stale revision') },
+    readNativeSnapshot: () => baseSnapshot,
+    resolveLiveNativeGroupId: () => 42,
+    deleteNativeGroup: () => false,
+  })
+
+  assert.equal(await model.commitGroupRename({
+    groupId: 'group-a',
+    name: 'New',
+    operationId: 'rename-op-rejected',
+    tabMetadata: [{ tabId: 1, metadata: { label: 'New' } }],
+  }), null)
+  assert.equal(model.getLatest(), before)
+})
+
+test('commitProjectAttachment groups the tab and writes metadata in one fenced transaction', () => {
+  const model = new TabWorkspaceModel()
+  const transactions: BrowserShellElectronWebContentsTabTransaction[] = []
+  const baseSnapshot = {
+    revision: 4,
+    layoutRevision: 1,
+    ids: [1],
+    activeTabId: 1,
+    states: [{ id: 1, highlighted: true }],
+    groups: [],
+    layout: singleTabSlots([1], 1),
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.foldNativeCommit({
+    revision: 4,
+    layoutRevision: 1,
+    ids: [1],
+    statesById: new Map([[1, baseSnapshot.states[0]]]),
+    activeTabId: 1,
+  }, { splits: singleTabSlots([1], 1) })
+  model.bindNativeCapabilities({
+    applyTransaction: (transaction) => {
+      transactions.push(transaction)
+      const groupOperation = transaction.operations.find((operation) => operation.type === 'groupTabs')
+      const metadata = groupOperation?.type === 'groupTabs'
+        ? groupOperation.options?.metadata
+        : undefined
+      return {
+        acceptedRevision: 5,
+        acceptedLayoutRevision: 1,
+        snapshot: {
+          ...baseSnapshot,
+          revision: 5,
+          states: [{ id: 1, highlighted: true, groupId: 71, metadata: { attached: true } }],
+          groups: [{ id: 71, groupId: 71, index: 0, title: 'Repo', collapsed: false, metadata }],
+        },
+        createdTabs: {},
+        createdTabIds: {},
+        groupIds: { projectGroup: 71 },
+      }
+    },
+    applyTransactionAsync: async () => { throw new Error('unexpected async transaction') },
+    readNativeSnapshot: () => baseSnapshot,
+    resolveLiveNativeGroupId: () => null,
+    deleteNativeGroup: () => false,
+  })
+
+  const result = model.commitProjectAttachment({
+    expectedRevision: 4,
+    group: {
+      name: 'Repo',
+      pinned: true,
+      projectId: 'project-1',
+      workspaceKind: 'project',
+    },
+    tabId: 1,
+    tabMetadata: { attached: true },
+  })
+
+  assert.ok(result)
+  assert.equal(transactions.length, 1)
+  assert.equal(transactions[0]?.expectedRevision, 4)
+  assert.deepEqual(
+    transactions[0]?.operations.map((operation) => operation.type),
+    ['groupTabs', 'setTabMetadata'],
+  )
+  assert.equal(result.nativeResult.acceptedRevision, 5)
+  assert.equal(result.snapshot.groups[0]?.id, result.groupId)
+  assert.deepEqual(result.snapshot.groups[0]?.tabIds, [1])
+})
+
+test('commitProjectAttachment leaves workspace state untouched when Electron rejects it', () => {
+  const model = new TabWorkspaceModel()
+  const baseSnapshot = {
+    revision: 4,
+    layoutRevision: 1,
+    ids: [1],
+    activeTabId: 1,
+    states: [{ id: 1, highlighted: true }],
+    groups: [],
+    layout: singleTabSlots([1], 1),
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.foldNativeCommit({
+    revision: 4,
+    layoutRevision: 1,
+    ids: [1],
+    statesById: new Map([[1, baseSnapshot.states[0]]]),
+    activeTabId: 1,
+  }, { splits: singleTabSlots([1], 1) })
+  const before = model.getLatest()
+  model.bindNativeCapabilities({
+    applyTransaction: () => { throw new Error('stale revision') },
+    applyTransactionAsync: async () => { throw new Error('unexpected async transaction') },
+    readNativeSnapshot: () => baseSnapshot,
+    resolveLiveNativeGroupId: () => null,
+    deleteNativeGroup: () => false,
+  })
+
+  assert.equal(model.commitProjectAttachment({
+    expectedRevision: 3,
+    group: { name: 'Repo', pinned: true, projectId: 'project-1' },
+    tabId: 1,
+    tabMetadata: { attached: true },
+  }), null)
+  assert.equal(model.getLatest(), before)
+})
+
 test('setGroupPinned issues one canonical metadata+placement transaction and re-projects', () => {
   const model = new TabWorkspaceModel()
   const transactions: Array<Record<string, unknown>> = []
@@ -429,6 +718,7 @@ test('setGroupPinned issues one canonical metadata+placement transaction and re-
     activeTabId: 1,
   }, {
     groups: [group({ id: 'group-a', name: 'Pinned Group', nativeGroupId: 9, tabIds: [2] })],
+    splits: singleTabSlots([1, 2], 1),
   })
   const committed = model.setGroupPinned('group-a', true)
   assert.ok(committed)
@@ -446,6 +736,11 @@ test('setGroupPinned issues one canonical metadata+placement transaction and re-
   )
   assert.equal(model.getLatest().groups, committed.groups)
   assert.equal(committed.groups.find((entry) => entry.id === 'group-a')?.pinned, true)
+  assert.deepEqual(
+    model.getLatest().splits.slots.map((slot) => slot.id),
+    ['slot-2', 'slot-1'],
+    'split-slot projection follows the accepted native order in the same workspace change',
+  )
 })
 
 test('setGroupPinned aborts with no workspace change when the native op fails', () => {
@@ -482,6 +777,207 @@ test('setGroupPinned on an unknown group is a no-op', () => {
   })
   const committed = model.setGroupPinned('missing-group', true)
   assert.equal(committed, null)
+  assert.equal(applied, 0)
+})
+
+test('setTabPinned commits one fenced native mutation and folds its split block', () => {
+  const model = new TabWorkspaceModel()
+  const transactions: BrowserShellElectronWebContentsTabTransaction[] = []
+  const initialSplits = splitPairAndSingleSlots([1, 2], 3, { splitFirst: false })
+  model.foldNativeCommit({
+    revision: 5,
+    layoutRevision: 2,
+    ids: [3, 1, 2],
+    statesById: new Map([
+      [1, { pinned: false, groupId: 19 }],
+      [2, { pinned: false, groupId: 19 }],
+      [3, { pinned: false, groupId: -1 }],
+    ]),
+    activeTabId: 1,
+  }, {
+    groups: [group({ id: 'group-a', nativeGroupId: 19, tabIds: [1, 2] })],
+    splits: initialSplits,
+  })
+  model.bindNativeCapabilities({
+    applyTransaction: (transaction) => {
+      transactions.push(transaction)
+      return {
+        acceptedRevision: 6,
+        acceptedLayoutRevision: 2,
+        snapshot: {
+          revision: 6,
+          layoutRevision: 2,
+          ids: [1, 2, 3],
+          activeTabId: 1,
+          states: [
+            { id: 1, pinned: true, groupId: -1 },
+            { id: 2, pinned: true, groupId: -1 },
+            { id: 3, pinned: false, groupId: -1 },
+          ],
+          groups: [],
+          layout: initialSplits,
+          validation: { valid: true, issues: [] },
+        },
+        createdTabs: {},
+        createdTabIds: {},
+        groupIds: {},
+      } as BrowserShellElectronWebContentsTabTransactionResult
+    },
+    resolveLiveNativeGroupId: () => 19,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+
+  const outcome = model.setTabPinned(1, true, { index: 0 })
+
+  assert.ok(outcome)
+  assert.equal(outcome.changed, true)
+  assert.equal(transactions.length, 1)
+  assert.equal(transactions[0]?.expectedRevision, 5)
+  assert.deepEqual(transactions[0]?.operations, [{
+    type: 'setPinned',
+    tab: 1,
+    pinned: true,
+    options: {
+      placement: undefined,
+      preserveOrder: true,
+      order: [1],
+    },
+  }])
+  assert.deepEqual(outcome.snapshot.groups, [], 'pinning removes the complete split from its group')
+  assert.deepEqual(
+    outcome.snapshot.splits.slots.map((slot) => slot.id),
+    ['slot-split-1-2', 'slot-3'],
+    'the split block follows the accepted native order',
+  )
+  assert.equal((outcome.snapshot.statesById.get(2) as { pinned?: boolean }).pinned, true)
+})
+
+test('setTabPinned rejects without changing workspace state when Electron rejects', () => {
+  const model = new TabWorkspaceModel()
+  model.foldNativeCommit({
+    revision: 3,
+    layoutRevision: 1,
+    ids: [1, 2],
+    statesById: new Map([
+      [1, { pinned: false }],
+      [2, { pinned: false }],
+    ]),
+    activeTabId: 1,
+  }, { splits: singleTabSlots([1, 2], 1) })
+  model.bindNativeCapabilities({
+    applyTransaction: () => { throw new Error('stale pin request') },
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  const before = model.getLatest()
+
+  assert.equal(model.setTabPinned(1, true), null)
+  assert.equal(model.getLatest(), before)
+})
+
+test('setTabPinned preserves explicit pinned order and supports anchored unpin placement', () => {
+  const model = new TabWorkspaceModel()
+  const transactions: BrowserShellElectronWebContentsTabTransaction[] = []
+  let committedIds = [2, 1, 3, 4]
+  model.foldNativeCommit({
+    revision: 9,
+    layoutRevision: 1,
+    ids: [1, 2, 3, 4],
+    statesById: new Map([
+      [1, { pinned: true, groupId: -1 }],
+      [2, { pinned: true, groupId: -1 }],
+      [3, { pinned: false, groupId: -1 }],
+      [4, { pinned: false, groupId: -1 }],
+    ]),
+    activeTabId: 2,
+  }, { splits: singleTabSlots([1, 2, 3, 4], 2) })
+  model.bindNativeCapabilities({
+    applyTransaction: (transaction) => {
+      transactions.push(transaction)
+      const pinned = transactions.length === 1
+      return {
+        acceptedRevision: 9 + transactions.length,
+        acceptedLayoutRevision: 1,
+        snapshot: {
+          revision: 9 + transactions.length,
+          layoutRevision: 1,
+          ids: committedIds,
+          activeTabId: 2,
+          states: committedIds.map((id) => ({
+            id,
+            pinned: pinned ? id === 1 || id === 2 : id === 2,
+            groupId: -1,
+          })),
+          groups: [],
+          layout: singleTabSlots(committedIds, 2),
+          validation: { valid: true, issues: [] },
+        },
+        createdTabs: {},
+        createdTabIds: {},
+        groupIds: {},
+      } as BrowserShellElectronWebContentsTabTransactionResult
+    },
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+
+  const reordered = model.setTabPinned(2, true, { order: [2, 1] })
+  assert.ok(reordered)
+  assert.deepEqual(transactions[0]?.operations, [{
+    type: 'setPinned',
+    tab: 2,
+    pinned: true,
+    options: {
+      placement: undefined,
+      preserveOrder: true,
+      order: [2, 1],
+    },
+  }])
+  assert.deepEqual(reordered.snapshot.orderedTabIds, [2, 1, 3, 4])
+
+  committedIds = [2, 3, 4, 1]
+  const unpinned = model.setTabPinned(1, false, {
+    anchorTabId: 4,
+    anchorPosition: 'after',
+  })
+  assert.ok(unpinned)
+  assert.deepEqual(transactions[1]?.operations, [{
+    type: 'setPinned',
+    tab: 1,
+    pinned: false,
+    options: {
+      placement: { after: 4 },
+      preserveOrder: false,
+      order: undefined,
+    },
+  }])
+  assert.equal(transactions[1]?.expectedRevision, 10)
+  assert.deepEqual(unpinned.snapshot.orderedTabIds, [2, 3, 4, 1])
+})
+
+test('setTabPinned skips an unchanged pinned tab without a native transaction', () => {
+  const model = new TabWorkspaceModel()
+  let applied = 0
+  model.foldNativeCommit({
+    revision: 2,
+    layoutRevision: 1,
+    ids: [1, 2],
+    statesById: new Map([
+      [1, { pinned: true }],
+      [2, { pinned: false }],
+    ]),
+    activeTabId: 1,
+  }, { splits: singleTabSlots([1, 2], 1) })
+  model.bindNativeCapabilities({
+    applyTransaction: () => {
+      applied += 1
+      throw new Error('unexpected pin transaction')
+    },
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+
+  const outcome = model.setTabPinned(1, true)
+
+  assert.ok(outcome)
+  assert.equal(outcome.changed, false)
+  assert.equal(outcome.nativeResult, null)
   assert.equal(applied, 0)
 })
 
@@ -693,6 +1189,112 @@ test('addTabToGroup lazily materializes a detached group and binds its native id
   assert.deepEqual(committed.groupTabIds, [3])
 })
 
+test('addTabToGroup folds a moved split block from the committed native order', () => {
+  const model = new TabWorkspaceModel()
+  const initialSplits = splitPairAndSingleSlots([1, 2], 3, { splitFirst: false })
+  const committedSnapshot = {
+    revision: 8,
+    layoutRevision: 3,
+    ids: [1, 2, 3],
+    activeTabId: 1,
+    states: [
+      { id: 1, groupId: 11 },
+      { id: 2, groupId: 11 },
+      { id: 3, groupId: 11 },
+    ],
+    groups: [{ id: 11, groupId: 11, index: 0, title: 'Group', collapsed: false }],
+    layout: initialSplits,
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.foldNativeCommit({
+    revision: 7,
+    layoutRevision: 3,
+    ids: [3, 1, 2],
+    statesById: new Map([
+      [1, { groupId: -1 }],
+      [2, { groupId: -1 }],
+      [3, { groupId: 11 }],
+    ]),
+    activeTabId: 1,
+  }, {
+    groups: [group({ id: 'group-a', nativeGroupId: 11, tabIds: [3] })],
+    splits: initialSplits,
+  })
+  model.bindNativeCapabilities({
+    applyTransaction: () => ({
+      acceptedRevision: 8,
+      acceptedLayoutRevision: 3,
+      snapshot: committedSnapshot,
+      createdTabs: {},
+      createdTabIds: {},
+      groupIds: {},
+    }),
+    resolveLiveNativeGroupId: () => 11,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+
+  const committed = model.addTabToGroup(1, 'group-a', 0)
+
+  assert.ok(committed !== false)
+  assert.deepEqual(committed.groupTabIds, [1, 2], 'the entire split joins the group')
+  assert.deepEqual(committed.committedOrderedTabIds, [1, 2, 3])
+  assert.deepEqual(
+    model.getLatest().splits.slots.map((slot) => slot.id),
+    ['slot-split-1-2', 'slot-3'],
+    'the split remains one slot and follows the accepted native group placement',
+  )
+})
+
+test('reorderGroup folds group metadata and split-slot order as one generation', () => {
+  const model = new TabWorkspaceModel()
+  const initialSplits = splitPairAndSingleSlots([1, 2], 3, { splitFirst: false })
+  const committedSnapshot = {
+    revision: 12,
+    layoutRevision: 4,
+    ids: [1, 2, 3],
+    activeTabId: 1,
+    states: [
+      { id: 1, groupId: 14 },
+      { id: 2, groupId: 14 },
+      { id: 3, groupId: -1 },
+    ],
+    groups: [{ id: 14, groupId: 14, index: 0, title: 'Split Group', collapsed: false }],
+    layout: initialSplits,
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  model.foldNativeCommit({
+    revision: 11,
+    layoutRevision: 4,
+    ids: [3, 1, 2],
+    statesById: new Map([
+      [1, { groupId: 14 }],
+      [2, { groupId: 14 }],
+      [3, { groupId: -1 }],
+    ]),
+    activeTabId: 1,
+  }, {
+    groups: [group({ id: 'group-a', name: 'Split Group', nativeGroupId: 14, tabIds: [1, 2] })],
+    splits: initialSplits,
+  })
+  model.bindNativeCapabilities({
+    applyTransaction: () => ({
+      acceptedRevision: 12,
+      acceptedLayoutRevision: 4,
+      snapshot: committedSnapshot,
+      createdTabs: {},
+      createdTabIds: {},
+      groupIds: {},
+    }),
+    resolveLiveNativeGroupId: () => 14,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+
+  const committed = model.reorderGroup('group-a', 0)
+
+  assert.equal(committed?.kind, 'moved')
+  assert.deepEqual(
+    model.getLatest().splits.slots.map((slot) => slot.id),
+    ['slot-split-1-2', 'slot-3'],
+  )
+  assert.deepEqual(model.getLatest().groups[0]?.tabIds, [1, 2])
+})
+
 test('publishCoherent folds changed containers in the same publish', () => {
   const model = new TabWorkspaceModel()
   model.foldNativeCommit({ revision: 1, layoutRevision: 1, ids: [1, 2], activeTabId: 1 })
@@ -779,11 +1381,16 @@ test('moveTabsToSlot adopts the live native group carrying the record identity',
     ],
   })
   const outcome = await model.moveTabsToSlot([3], 1, { groupId: 'group-b', tabIndex: 0 }, {
+    expectedRevision: 4,
     operationId: 'op-adopt',
-    liveHandleIds: new Set([1, 2, 3]),
   })
   assert.ok(outcome)
   assert.equal(transactions.length, 1)
+  assert.equal(
+    transactions[0].expectedRevision,
+    4,
+    'the gesture source revision must fence the commit even when a newer snapshot is readable',
+  )
   assert.equal(
     transactions[0].label,
     'workspace.sidebar-slot.join-group',
@@ -809,6 +1416,257 @@ test('moveTabsToSlot adopts the live native group carrying the record identity',
   )
   assert.equal(model.getLatest(), outcome.snapshot)
   assert.equal(model.getLatest().groups, outcome.groups)
+})
+
+test('moveTabsToSlot pins a grouped block with one revision-fenced transaction', async () => {
+  const model = new TabWorkspaceModel()
+  const transactions: Array<Record<string, unknown>> = []
+  const commitBaseSnapshot = {
+    revision: 11,
+    layoutRevision: 4,
+    ids: [1, 2, 3, 4],
+    activeTabId: 2,
+    states: [
+      { id: 1, pinned: true, groupId: -1 },
+      { id: 2, pinned: false, groupId: 50 },
+      { id: 3, pinned: false, groupId: 50 },
+      { id: 4, pinned: false, groupId: -1 },
+    ],
+    groups: [{ id: 50, groupId: 50 }],
+    layout: singleTabSlots([1, 2, 3, 4], 2),
+  }
+  const committedSnapshot = {
+    ...commitBaseSnapshot,
+    revision: 12,
+    states: [
+      { id: 1, pinned: true, groupId: -1 },
+      { id: 2, pinned: true, groupId: -1 },
+      { id: 3, pinned: true, groupId: -1 },
+      { id: 4, pinned: false, groupId: -1 },
+    ],
+    groups: [],
+  }
+  model.bindNativeCapabilities({
+    applyTransactionAsync: async (transaction) => {
+      transactions.push(transaction as unknown as Record<string, unknown>)
+      return {
+        acceptedRevision: 12,
+        acceptedLayoutRevision: 4,
+        snapshot: committedSnapshot,
+        createdTabs: {},
+        createdTabIds: {},
+        groupIds: {},
+      } as unknown as Awaited<ReturnType<
+        Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0]['applyTransactionAsync']
+      >>
+    },
+    readNativeSnapshot: () =>
+      commitBaseSnapshot as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot,
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 11,
+    layoutRevision: 4,
+    ids: [1, 2, 3, 4],
+    statesById: new Map(commitBaseSnapshot.states.map((state) => [state.id, state])),
+    activeTabId: 2,
+  }, {
+    groups: [group({ id: 'group-50', nativeGroupId: 50, tabIds: [2, 3] })],
+    splits: singleTabSlots([1, 2, 3, 4], 2),
+  })
+
+  const outcome = await model.moveTabsToSlot([2, 3], 1, null, {
+    operationId: 'op-pin-block',
+    targetPinned: true,
+    targetPinnedIndex: 1,
+  })
+
+  assert.ok(outcome)
+  assert.equal(transactions.length, 1)
+  assert.equal(transactions[0].expectedRevision, 11)
+  assert.equal(transactions[0].operationId, 'op-pin-block')
+  assert.equal(transactions[0].label, 'workspace.sidebar-slot.pin-tabs')
+  const operations = transactions[0].operations as Array<Record<string, unknown>>
+  assert.deepEqual(operations[0], {
+    type: 'setPinned',
+    tabs: [2, 3],
+    pinned: true,
+    options: { index: 1 },
+  })
+  assert.equal(operations[1]?.type, 'setLayout')
+  assert.deepEqual(
+    ((operations[1]?.layout as TabSlotsState).slots).map((slot) => slot.root.kind === 'leaf'
+      ? slot.root.tabId
+      : -1),
+    [1, 2, 3, 4],
+  )
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [1, 2, 3, 4])
+  assert.equal(outcome.snapshot.groups.length, 0)
+  assert.equal((outcome.snapshot.statesById.get(2) as { pinned?: boolean }).pinned, true)
+})
+
+test('moveTabsToSlot unpins and places a block with one revision-fenced transaction', async () => {
+  const model = new TabWorkspaceModel()
+  const transactions: Array<Record<string, unknown>> = []
+  const commitBaseSnapshot = {
+    revision: 20,
+    layoutRevision: 7,
+    ids: [1, 2, 3, 4],
+    activeTabId: 3,
+    states: [
+      { id: 1, pinned: true, groupId: -1 },
+      { id: 2, pinned: true, groupId: -1 },
+      { id: 3, pinned: true, groupId: -1 },
+      { id: 4, pinned: false, groupId: -1 },
+    ],
+    groups: [],
+    layout: singleTabSlots([1, 2, 3, 4], 3),
+  }
+  const committedSnapshot = {
+    ...commitBaseSnapshot,
+    revision: 21,
+    ids: [1, 4, 2, 3],
+    states: [
+      { id: 1, pinned: true, groupId: -1 },
+      { id: 4, pinned: false, groupId: -1 },
+      { id: 2, pinned: false, groupId: -1 },
+      { id: 3, pinned: false, groupId: -1 },
+    ],
+  }
+  model.bindNativeCapabilities({
+    applyTransactionAsync: async (transaction) => {
+      transactions.push(transaction as unknown as Record<string, unknown>)
+      return {
+        acceptedRevision: 21,
+        acceptedLayoutRevision: 7,
+        snapshot: committedSnapshot,
+        createdTabs: {},
+        createdTabIds: {},
+        groupIds: {},
+      } as unknown as Awaited<ReturnType<
+        Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0]['applyTransactionAsync']
+      >>
+    },
+    readNativeSnapshot: () =>
+      commitBaseSnapshot as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot,
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 20,
+    layoutRevision: 7,
+    ids: [1, 2, 3, 4],
+    statesById: new Map(commitBaseSnapshot.states.map((state) => [state.id, state])),
+    activeTabId: 3,
+  }, { splits: singleTabSlots([1, 2, 3, 4], 3) })
+
+  const outcome = await model.moveTabsToSlot([2, 3], 3, null, {
+    operationId: 'op-unpin-block',
+    anchorTabId: 4,
+    anchorPosition: 'after',
+    targetPinned: false,
+    targetPinnedIndex: null,
+  })
+
+  assert.ok(outcome)
+  assert.equal(transactions.length, 1)
+  assert.equal(transactions[0].expectedRevision, 20)
+  assert.equal(transactions[0].label, 'workspace.sidebar-slot.unpin-tabs')
+  const operations = transactions[0].operations as Array<Record<string, unknown>>
+  assert.deepEqual(operations[0], {
+    type: 'setPinned',
+    tabs: [2, 3],
+    pinned: false,
+    options: { index: 2 },
+  })
+  assert.equal(operations[1]?.type, 'setLayout')
+  assert.deepEqual(
+    ((operations[1]?.layout as TabSlotsState).slots).map((slot) => slot.root.kind === 'leaf'
+      ? slot.root.tabId
+      : -1),
+    [1, 4, 2, 3],
+  )
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [1, 4, 2, 3])
+  assert.equal((outcome.snapshot.statesById.get(2) as { pinned?: boolean }).pinned, false)
+})
+
+test('moveTabsToSlot leaves the workspace unchanged when an atomic pin transaction rejects', async () => {
+  const model = new TabWorkspaceModel()
+  const commitBaseSnapshot = {
+    revision: 30,
+    layoutRevision: 8,
+    ids: [1, 2, 3],
+    activeTabId: 2,
+    states: [
+      { id: 1, pinned: true, groupId: -1 },
+      { id: 2, pinned: false, groupId: 90 },
+      { id: 3, pinned: false, groupId: 90 },
+    ],
+    groups: [{ id: 90, groupId: 90 }],
+    layout: singleTabSlots([1, 2, 3], 2),
+  }
+  model.bindNativeCapabilities({
+    applyTransactionAsync: async () => {
+      throw new Error('revision mismatch')
+    },
+    readNativeSnapshot: () =>
+      commitBaseSnapshot as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot,
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({
+    revision: 30,
+    layoutRevision: 8,
+    ids: [1, 2, 3],
+    statesById: new Map(commitBaseSnapshot.states.map((state) => [state.id, state])),
+    activeTabId: 2,
+  }, {
+    groups: [group({ id: 'group-90', nativeGroupId: 90, tabIds: [2, 3] })],
+    splits: singleTabSlots([1, 2, 3], 2),
+  })
+  const before = model.getLatest()
+
+  const outcome = await model.moveTabsToSlot([2, 3], 1, null, {
+    operationId: 'op-rejected-pin',
+    targetPinned: true,
+    targetPinnedIndex: 1,
+  })
+
+  assert.equal(outcome, null)
+  assert.equal(model.getLatest(), before)
+})
+
+test('moveTabsToSlot converts pinned tile cuts before constructing the native transaction', async () => {
+  const model = new TabWorkspaceModel()
+  const transactions: Array<Record<string, unknown>> = []
+  const layout: TabSlotsState = {
+    ...singleTabSlots([3, 4, 5], 5),
+    slots: [...splitPairAndSingleSlots([1, 2], 3).slots, ...singleTabSlots([4, 5]).slots],
+  }
+  const snapshot = {
+    revision: 40, layoutRevision: 8, ids: [1, 2, 3, 4, 5], activeTabId: 5,
+    states: [1, 2, 3, 4, 5].map(id => ({ id, pinned: id < 5, groupId: -1 })),
+    groups: [], layout,
+  }
+  model.bindNativeCapabilities({
+    readNativeSnapshot: () => snapshot,
+    resolveLiveNativeGroupId: () => null,
+    applyTransactionAsync: async (transaction: Record<string, unknown>) => {
+      transactions.push(transaction)
+      return { acceptedRevision: 41, acceptedLayoutRevision: 9,
+        snapshot: { ...snapshot, revision: 41, ids: [1, 2, 3, 5, 4],
+          states: snapshot.states.map(s => ({ ...s, pinned: true })) },
+        createdTabs: {}, createdTabIds: {}, groupIds: {} }
+    },
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({ revision: 40, layoutRevision: 8, ids: snapshot.ids,
+    statesById: new Map(snapshot.states.map(s => [s.id, s])), activeTabId: 5 }, { splits: layout })
+  const result = await model.moveTabsToSlot([5], 2, null, {
+    operationId: 'split-tile-cut', targetPinned: true, targetPinnedIndex: 2,
+  })
+  assert.ok(result)
+  assert.equal(transactions.length, 1)
+  const operations = transactions[0].operations as Array<Record<string, unknown>>
+  assert.deepEqual(operations[0], { type: 'setPinned', tabs: [5], pinned: true, options: { index: 3 } })
+  assert.deepEqual((operations[1].layout as TabSlotsState).slots.map(s => s.id), ['slot-split-1-2', 'slot-3', 'slot-5', 'slot-4'])
 })
 
 test('lazily created native groups carry the record identity in the same commit', async () => {
@@ -876,7 +1734,6 @@ test('lazily created native groups carry the record identity in the same commit'
   })
   const outcome = await model.moveTabsToSlot([3], 1, { groupId: 'group-b', tabIndex: 0 }, {
     operationId: 'op-create',
-    liveHandleIds: new Set([1, 2, 3]),
   })
   assert.ok(outcome)
   assert.equal(transactions.length, 1)
@@ -1177,6 +2034,48 @@ test('closeActiveTab rolls back the draining project marker when native blocks',
   assert.equal(model.getLatest().groups[0].emptyGroupOrderIndex, undefined)
 })
 
+test('adoptCommittedClose projects a compact authoritative close ACK without a snapshot', () => {
+  const model = new TabWorkspaceModel()
+  model.foldNativeCommit({
+    revision: 7,
+    layoutRevision: 4,
+    ids: [1, 2, 3],
+    activeTabId: 2,
+  }, {
+    groups: [group({ id: 'group-1', tabIds: [2, 3] })],
+    splits: singleTabSlots([1, 2, 3], 2),
+  })
+
+  const outcome = model.adoptCommittedClose({
+    acceptedRevision: 8,
+    acceptedLayoutRevision: 5,
+    snapshotDeferred: true,
+    ids: [1, 3],
+    activeTabId: 3,
+    closedTabIds: [2],
+    blockedTabIds: [],
+    results: { 2: { closed: true } },
+  } as BrowserShellElectronWebContentsCloseTabsResult, {
+    cause: { source: 'radius', label: 'main-native-close-shortcut' },
+  })
+
+  assert.ok(outcome)
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [1, 3])
+  assert.equal(outcome.snapshot.activeTabId, 3)
+  assert.equal(outcome.snapshot.nativeRevision, 8)
+  assert.equal(outcome.snapshot.nativeLayoutRevision, 5)
+  assert.deepEqual(outcome.snapshot.groups[0]?.tabIds, [3])
+  assert.deepEqual(
+    outcome.snapshot.splits.slots.map((slot) => slot.root),
+    [
+      { kind: 'leaf', id: 'cell-1', tabId: 1 },
+      { kind: 'leaf', id: 'cell-2', tabId: 3 },
+    ],
+  )
+  assert.equal(outcome.snapshot.splits.activeSlotId, 'slot-2')
+  assert.equal(outcome.snapshot.splits.focusedCellId, 'cell-2')
+})
+
 test('closeTabs commits one batch successor and only drains groups whose tabs closed', async () => {
   const model = new TabWorkspaceModel()
   const calls: Array<Record<string, unknown>> = []
@@ -1254,6 +2153,56 @@ test('closeTabs commits one batch successor and only drains groups whose tabs cl
   assert.ok(survivor)
   assert.deepEqual(survivor.tabIds, [4])
   assert.equal(survivor.nativeGroupId, 52)
+})
+
+test('cancel split closes with the original pane as native successor without stealing a newer selection', async () => {
+  for (const activeTabId of [3, 1]) {
+    for (const preferred of [2, 3, 99]) {
+      const model = new TabWorkspaceModel()
+      const beforeLayout: TabSlotsState = {
+        slots: [{ id: 'slot-split', root: { kind: 'split', id: 'split', axis: 'vertical',
+          children: [1, 2, 3].map(tabId => ({ kind: 'leaf', id: `cell-${tabId}`, tabId })),
+        } }], activeSlotId: 'slot-split', focusedCellId: `cell-${activeTabId}`,
+      }
+      model.foldNativeCommit({ revision: 10, layoutRevision: 5, ids: [1, 2, 3], activeTabId,
+        statesById: new Map([1, 2, 3].map(id => [id, { id, groupId: 7 }])),
+      }, { splits: beforeLayout, groups: [group({ id: 'project', nativeGroupId: 7, tabIds: [1, 2, 3] })] })
+      const calls: Array<{ tabIds: readonly number[]; nextActiveTabId: number | null }> = []
+      model.bindNativeCapabilities({
+        closeTabs: async (options) => {
+          calls.push(options)
+          assert.equal(options.expectedRevision, 10)
+          const survivor = options.nextActiveTabId
+          const snapshot = {
+            revision: 11, layoutRevision: 6, ids: [1, 2], activeTabId: survivor,
+            layout: { slots: [{ id: 'slot-split', root: { kind: 'split', id: 'split', axis: 'vertical',
+              children: [1, 2].map(tabId => ({ kind: 'leaf', id: `cell-${tabId}`, tabId })),
+            } }], activeSlotId: 'slot-split', focusedCellId: `cell-${survivor}` },
+            states: [1, 2].map(id => ({ id, groupId: 7, highlighted: id === survivor })),
+            groups: [{ id: 7, groupId: 7, metadata: { radius: { group: { id: 'project' } } } }],
+          } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+          return { acceptedRevision: 11, acceptedLayoutRevision: 6, snapshot,
+            closedTabIds: [3], blockedTabIds: [], results: { 3: { closed: true } },
+          } as BrowserShellElectronWebContentsCloseTabsResult
+        },
+        resolveLiveNativeGroupId: () => 7,
+      } as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+      const outcome = await model.closeTabs([3], {
+        nextActiveTabId: preferred, expectedRevision: 10,
+        cause: { source: 'radius', label: 'native-shell.cancel-split-placeholder' },
+      })
+      assert.ok(outcome)
+      assert.equal(calls.length, 1)
+      assert.deepEqual(calls[0].tabIds, [3])
+      if (activeTabId === 1) assert.equal(calls[0].nextActiveTabId, 1)
+      else if (preferred === 2) assert.equal(calls[0].nextActiveTabId, 2)
+      else assert.ok([1, 2].includes(calls[0].nextActiveTabId!))
+      assert.deepEqual(outcome.snapshot.orderedTabIds, [1, 2])
+      assert.equal(outcome.snapshot.activeTabId, calls[0].nextActiveTabId)
+      assert.equal(outcome.snapshot.splits.focusedCellId, `cell-${calls[0].nextActiveTabId}`)
+      assert.deepEqual(outcome.snapshot.groups.find(g => g.id === 'project')?.tabIds, [1, 2])
+    }
+  }
 })
 
 test('createActiveTab folds compact native identity into order, active state, and slots', async () => {
@@ -1610,7 +2559,7 @@ test('createTabInExistingGroup rehydrates an empty project group at its native s
   assert.equal(outcome.groups[1].nativeGroupId, 22)
 })
 
-test('closeActiveTab decides last-tab replacement in the model', async () => {
+test('closeActiveTab keeps explicit last-tab replacement opt-in in the model', async () => {
   const model = new TabWorkspaceModel()
   const events: string[] = []
   const emptySnapshot = {
@@ -1650,7 +2599,7 @@ test('closeActiveTab decides last-tab replacement in the model', async () => {
   assert.equal(outcome.lastTabDisposition, 'replace')
 })
 
-test('untouched model-owned last-tab replacement closes the window on its next close', async () => {
+test('an old auto-replacement marker cannot close a normal window on its next close', async () => {
   const model = new TabWorkspaceModel()
   const emptySnapshot = {
     revision: 2,
@@ -1683,7 +2632,9 @@ test('untouched model-owned last-tab replacement closes the window on its next c
 
   const outcome = await model.closeActiveTab()
   assert.ok(outcome)
-  assert.equal(outcome.lastTabDisposition, 'close-window')
+  assert.equal(outcome.lastTabDisposition, 'none')
+  assert.deepEqual(outcome.snapshot.orderedTabIds, [])
+  assert.equal(outcome.snapshot.activeTabId, null)
 })
 
 test('activateTab folds native selection and the matching recursive split cell together', () => {
@@ -1788,6 +2739,43 @@ test('activateAdjacentTabSlot folds Chromium focused-cell identity into workspac
   assert.equal(outcome.snapshot.activeTabId, 2)
   assert.equal(outcome.snapshot.splits.activeSlotId, 'slot-2')
   assert.equal(outcome.snapshot.splits.focusedCellId, 'cell-2')
+})
+
+test('numbered slot activation uses the native result and remembers the selected split pane', () => {
+  const model = new TabWorkspaceModel()
+  const targets: Array<number | 'last'> = []
+  model.bindNativeCapabilities({
+    activateTabSlot: (target: number | 'last') => {
+      targets.push(target)
+      return { success: true, changed: true, handle: null,
+        focusedCellId: 'cell-2', activeTabId: 2, acceptedRevision: 9, acceptedLayoutRevision: 5 }
+    },
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  const splits = splitPairAndSingleSlots([1, 2], 3)
+  model.foldNativeCommit({ revision: 8, layoutRevision: 4, ids: [1, 2, 3], activeTabId: 3 }, { splits })
+  for (const target of [0, 'last'] as const) {
+    const result = model.activateTabSlot(target)
+    assert.ok(result)
+    assert.equal(result.snapshot.activeTabId, 2)
+    assert.equal(result.snapshot.splits.activeSlotId, 'slot-split-1-2')
+    assert.equal(result.snapshot.splits.focusedCellId, 'cell-2')
+    assert.deepEqual(result.snapshot.orderedTabIds, [1, 2, 3])
+  }
+  assert.deepEqual(targets, [0, 'last'])
+})
+
+test('rejected numbered activation cannot invent a local selection', () => {
+  const model = new TabWorkspaceModel()
+  model.bindNativeCapabilities({
+    activateTabSlot: () => ({ success: false, changed: false, handle: null,
+      activeTabId: null, focusedCellId: null, acceptedRevision: 8, acceptedLayoutRevision: 4 }),
+    resolveLiveNativeGroupId: () => null,
+  } as unknown as Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0])
+  model.foldNativeCommit({ revision: 8, layoutRevision: 4, ids: [1, 2], activeTabId: 1 })
+  const before = model.getLatest()
+  assert.equal(model.activateTabSlot(1)?.snapshot, before)
+  assert.equal(model.getLatest(), before)
 })
 
 test('splitTabs commits membership, activation, inherited group membership, and geometry together', () => {
@@ -1934,6 +2922,7 @@ test('splitWithNewTab folds one atomic create/split result with the requested ac
 
 test('unsplit, move, and resize all fold their committed layout snapshots', () => {
   const model = new TabWorkspaceModel()
+  const transactions: BrowserShellElectronWebContentsTabTransaction[] = []
   let revision = 20
   let layoutRevision = 10
   let layout: BrowserShellElectronWebContentsTabLayoutState = {
@@ -1955,6 +2944,7 @@ test('unsplit, move, and resize all fold their committed layout snapshots', () =
   }
   model.bindNativeCapabilities({
     applyTransaction: (transaction) => {
+      transactions.push(transaction)
       revision += 1
       layoutRevision += 1
       const operation = transaction.operations[0]
@@ -2003,14 +2993,19 @@ test('unsplit, move, and resize all fold their committed layout snapshots', () =
     splits: layout as TabSlotsState,
   })
 
-  const moved = model.moveSplitTab(2, 'left')
+  const moved = model.moveSplitTab(2, 'left', { expectedRevision: 20 })
   assert.ok(moved)
   assert.equal(moved.snapshot.nativeLayoutRevision, 11)
+  assert.equal(transactions[0]?.expectedRevision, 20)
 
-  const resized = model.setSplitSizes('split-root', [3, 2], 2)
+  const resized = model.setSplitSizes('split-root', [3, 2], {
+    anchorTabId: 2,
+    expectedRevision: 21,
+  })
   assert.ok(resized)
   const resizedRoot = resized.snapshot.splits.slots[0]?.root
   assert.deepEqual(resizedRoot?.kind === 'split' ? resizedRoot.sizes : null, [3, 2])
+  assert.equal(transactions[1]?.expectedRevision, 21)
 
   const unsplit = model.unsplitTab(2, { closeEmptyWindow: false })
   assert.ok(unsplit)

@@ -23,44 +23,29 @@ function assertOrdered(source: string, first: string, second: string): void {
 
 test('created worktree tabs clear stale chat state before attaching workspace extras', () => {
   const tabsContextSource = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    resolve(repoRoot, 'src/renderer/features/tabs/runtime/renderer-project-command-service.ts'),
     'utf8',
   )
   const openWorkspaceTabSource = sourceBetween(
     tabsContextSource,
-    'const openWorkspaceTabWithProjectGroup = React.useCallback',
-    'const openCreatedWorktreeTab = React.useCallback',
+    'private readonly openWorkspaceTab:',
+    'private readonly handleWorktreeDeleted:',
   )
-  const newGroupBranch = sourceBetween(
-    openWorkspaceTabSource,
-    'if (!existingGroup) {',
-    'const existingProject = createProjectRecord',
-  )
-  const existingGroupBranch = sourceBetween(
-    openWorkspaceTabSource,
-    'const existingProject = createProjectRecord',
-    'return { groupId: created.groupId, project, tabId }',
-  )
-
+  // Both existing and new group attachment now share the window-owned service.
   assertOrdered(
-    newGroupBranch,
-    'removeBrowserTab(created.tabId)',
-    'attachWorkspaceToBrowserTab(created.tabId, workspace)',
-  )
-  assertOrdered(
-    existingGroupBranch,
-    'removeBrowserTab(tabId)',
-    'attachWorkspaceToBrowserTab(tabId, workspace)',
+    openWorkspaceTabSource,
+    'this.prepareProjectTab(tabId)',
+    'this.attachment.attach(',
   )
 })
 
 test('optimistic worktree groups expose creating, ready, and failed lifecycle states', () => {
   const tabsContextSource = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    resolve(repoRoot, 'src/renderer/features/tabs/runtime/renderer-project-command-service.ts'),
     'utf8',
   )
   const worktreeDialogsSource = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx'),
+    resolve(repoRoot, 'src/renderer/features/tabs/runtime/project-workspace-service.ts'),
     'utf8',
   )
   const chatPageSource = readFileSync(
@@ -80,28 +65,28 @@ test('optimistic worktree groups expose creating, ready, and failed lifecycle st
     'utf8',
   )
   const newtabBridgeSource = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts'),
+    resolve(repoRoot, 'src/renderer/features/tabs/runtime/renderer-newtab-snapshot-service.ts'),
     'utf8',
   )
 
-  assert.match(tabsContextSource, /name: workspaceGroupLabelForStatus\(project\.label, worktreeStatus\)/)
-  assert.match(tabsContextSource, /worktreeStatus: 'failed'/)
-  assert.match(tabsContextSource, /worktreeError: failure\.error/)
-  assert.match(tabsContextSource, /workspaceGroupLabelForStatus\(workspace\.label, 'failed'\)/)
-  assert.match(tabsContextSource, /runtime\.renameTabGroup\(group\.id, workspaceLabelForTabDescriptor\(workspace\)\)/)
+  const lifecycleSource = readFileSync(resolve(repoRoot,
+    'src/renderer/features/tabs/runtime/renderer-worktree-lifecycle-service.ts'), 'utf8')
+  for (const status of ['creating', 'ready', 'failed']) {
+    assert.match(tabsContextSource, new RegExp(`this.lifecycle.publish\\(result, workspace, '${status}'`))
+  }
+  assert.match(tabsContextSource, /'failed', failure\.error/)
+  assert.match(lifecycleSource, /workspaceGroupLabelForStatus/)
+  assertOrdered(lifecycleSource, 'await context.commitNativeWorktreeRename', 'this.bindings.rename')
   assert.match(worktreeDialogsSource, /settlePreparedWorkspaceFailure\(response\)/)
-  assert.match(worktreeDialogsSource, /if \(promptForName && worktreeDialogPendingRef\.current\) return/)
-  assert.match(worktreeDialogsSource, /if \(promptForName\) worktreeDialogPendingRef\.current = true/)
-  assert.match(worktreeDialogsSource, /if \(promptForName\) worktreeDialogPendingRef\.current = false/)
-  assert.doesNotMatch(worktreeDialogsSource, /setCreatingWorktreeRootPath/)
+  assert.match(worktreeDialogsSource, /promptForName && this\.pending/)
+  assert.match(worktreeDialogsSource, /if \(promptForName\) this\.pending = true/)
+  assert.match(worktreeDialogsSource, /if \(promptForName\) this\.pending = false/)
   assert.match(worktreeDialogsSource, /autoLabel: true/)
   assert.match(worktreeDialogsSource, /suppressErrorDialogTypes: \['remote-sync-failed'\]/)
   assert.doesNotMatch(worktreeDialogsSource, /attempt < 5/)
   assert.match(tabsContextSource, /failure\.errorType === 'cancelled'/)
-  assert.equal(
-    [...tabsContextSource.matchAll(/if \(!runtime\.getWebContentsById\(result\.tabId\)\) return/g)].length,
-    3,
-  )
+  assert.match(lifecycleSource, /context\?\.getWebContentsById\(result\.tabId\)/)
+  assert.match(lifecycleSource, /liveTabIds\.includes\(result\.tabId\)/)
   assert.doesNotMatch(tabsContextSource, /runtime\.browser\.tabs\.some\(\(tab\) => tab\.tabId === result\.tabId\)/)
   assert.match(chatPageSource, /const isWorktreeUnavailable = isWorktreeCreating \|\| isWorktreeFailed/)
   assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
@@ -123,12 +108,11 @@ test('optimistic worktree groups expose creating, ready, and failed lifecycle st
   assert.match(chatBranchDropdownSource, /data-worktree-status={lifecycleStatus}/)
   assert.match(chatBridgeSource, /worktreeStatus: extras\?\.worktreeStatus \?\? null/)
   assert.match(chatBridgeSource, /extras\?\.worktreeStatus \?\? ''/)
-  assert.match(newtabBridgeSource, /const worktreeError = activeTabExtras\?\.worktreeError \?\? null/)
+  assert.match(newtabBridgeSource, /worktreeError: extras\?\.worktreeError \?\? null/)
   for (const page of [chatPageSource, newtabPageSource]) {
     assert.match(page, /resolveSurfaceWorktreeStatus\([\s\S]*?projectAttachment\.worktreeRetrying/)
   }
-  assert.match(tabsContextSource, /worktreeRetrying: !workspace/)
-  assert.match(tabsContextSource, /worktreeRetrying: undefined/)
+  assert.match(lifecycleSource, /worktreeRetrying: status === 'creating' && !workspace/)
   assert.match(chatBridgeSource, /worktreeRetrying: extras\?\.worktreeRetrying \?\? false/)
-  assert.match(newtabBridgeSource, /worktreeRetrying,/)
+  assert.match(newtabBridgeSource, /worktreeRetrying:/)
 })

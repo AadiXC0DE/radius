@@ -629,4 +629,3 @@ function safeUrl(wc: WebContents): string {
     return ''
   }
 }
-

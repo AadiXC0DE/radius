@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { getDefaultShortcutAccelerator } from '../../src/shared/shortcuts/contracts.ts'
+
+import {
+  buildTabContextMenuModel,
+  tabContextMenuResponseForItem,
+} from '../../src/main/features/tabs/tab-context-menu-model.ts'
+
+test('tab context menu model preserves legacy ordering, capabilities, and targets', () => {
+  const model = buildTabContextMenuModel({
+    tabId: 7,
+    tabPinned: false,
+    tabMuted: true,
+    tabBookmarkable: true,
+    canRenameTab: true,
+    canPinTab: true,
+    groupId: 'current',
+    groups: [
+      { id: 'current', name: 'Current' },
+      { id: 'target', name: 'Target', color: 'blue' },
+    ],
+    bookmarkFolders: [{ id: 'folder-1', name: 'Reading' }],
+    screenX: 10,
+    screenY: 20,
+  })
+
+  assert.deepEqual(model.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
+    'Pin',
+    '-',
+    'Open as Split',
+    '-',
+    'New Group with Tab',
+    'Move to Group',
+    'Move to Window',
+    '-',
+    'Add to Bookmarks...',
+    'Add Bookmark to Folder',
+    '-',
+    'Copy Link',
+    '-',
+    'Rename...',
+    'Unmute',
+    '-',
+    'Close',
+    'Close Other Tabs',
+    'Close Tabs Below',
+  ])
+  const bookmark = model.items.find(item => item.kind === 'action' && item.action === 'bookmark-tab')
+  assert.equal(bookmark?.kind, 'action')
+  if (bookmark?.kind === 'action') {
+    assert.equal(bookmark.accelerator, getDefaultShortcutAccelerator('bookmark.toggle') ?? undefined)
+  }
+  const moveToGroup = model.items.find(
+    (item) => item.kind === 'submenu' && item.label === 'Move to Group',
+  )
+  assert.equal(moveToGroup?.kind, 'submenu')
+  if (moveToGroup?.kind !== 'submenu') return
+  assert.equal(moveToGroup.items.length, 1)
+  assert.deepEqual(tabContextMenuResponseForItem(moveToGroup.items[0]), {
+    action: 'add-tab-to-group',
+    targetGroupId: 'target',
+  })
+})
+
+test('group context menu model follows managed capability flags', () => {
+  const model = buildTabContextMenuModel({
+    groupId: 'group-1',
+    groupPinned: true,
+    groupTabIds: [1, 2],
+    groupMediaCapture: true,
+    canRenameGroup: true,
+    canPinGroup: true,
+    canOpenInFinder: true,
+    canCreateWorktree: true,
+    canDeleteWorktree: true,
+    canDeleteGroup: true,
+    screenX: 10,
+    screenY: 20,
+  })
+
+  assert.deepEqual(model.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
+    'New Tab in Group',
+    'Copy All Links',
+    '-',
+    'Rename Group',
+    'Unpin Group',
+    'Ungroup',
+    '-',
+    'Open in Finder',
+    'Create Worktree',
+    'Delete Worktree...',
+    '-',
+    'Stop Sharing',
+    '-',
+    'Close Group',
+  ])
+})
+
+test('sidebar background and project section menus preserve their existing policy', () => {
+  const background = buildTabContextMenuModel({
+    context: 'sidebar-background',
+    canReopenClosedEntry: false,
+    screenX: 0,
+    screenY: 0,
+  })
+  assert.deepEqual(background.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
+    'New tab',
+    'Reopen closed tab',
+    'New group',
+    '-',
+    'Enter focus mode',
+  ])
+  const reopen = background.items.find(
+    (item) => item.kind === 'action' && item.action === 'reopen-closed-tab',
+  )
+  assert.equal(reopen?.kind, 'action')
+  if (reopen?.kind === 'action') {
+    assert.equal(reopen.enabled, false)
+    assert.equal(reopen.accelerator, 'CommandOrControl+Shift+T')
+  }
+
+  const section = buildTabContextMenuModel({
+    sectionId: 'project:/repo',
+    sectionCollapsed: true,
+    canCreateWorktree: false,
+    canCloseProjectSection: true,
+    screenX: 0,
+    screenY: 0,
+  })
+  assert.deepEqual(section.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
+    'New Worktree',
+    'Settings',
+    'Expand Section',
+    '-',
+    'Close Project',
+  ])
+})

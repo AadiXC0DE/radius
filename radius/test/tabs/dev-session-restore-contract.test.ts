@@ -98,6 +98,9 @@ test('native session ownership has no route-8 rollback modes or file fallback', 
 test('renderer startup adopts constructor-precreated native tabs or fails the invariant clearly', () => {
   const rendererMainSource = readRadiusSource('src/renderer/main.tsx')
   const runtimeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const restoreServiceSource = readRadiusSource(
+    'src/renderer/features/tabs/runtime/renderer-tab-session-restore-service.ts',
+  )
 
   assert.match(rendererMainSource, /const RENDERER_IMPORT_STALL_MS = 8_000/)
   assert.match(
@@ -111,27 +114,33 @@ test('renderer startup adopts constructor-precreated native tabs or fails the in
     runtimeSource.indexOf('const promoteTabToFullscreenSlot = React.useCallback'),
   )
   assert.match(startupRestore, /const nativeWindowHandles = getCurrentWindowWebContentsHandles\(\)/)
-  assert.match(startupRestore, /manager\.adopt\(handle,/)
-  assert.match(startupRestore, /getCurrentWindowSnapshot\(nativeWindowHandles\[0\]\)/)
-  assert.match(startupRestore, /workspaceModel\.restoreCommittedSnapshot\(nativeWindowSnapshot,/)
+  assert.match(startupRestore, /rendererTabContentRuntimeService\.adoptStartupTabSession\(/)
+  assert.doesNotMatch(startupRestore, /manager\.adopt\(handle,/)
+  assert.doesNotMatch(startupRestore, /workspaceModel\.restoreCommittedSnapshot\(nativeWindowSnapshot,/)
+  assert.match(restoreServiceSource, /readonly adoptPrecreated =/)
+  assert.match(restoreServiceSource, /binding\.tabManager\.adopt\(handle,/)
+  assert.match(restoreServiceSource, /binding\.getCurrentWindowSnapshot\(handles\[0\]\)/)
+  assert.match(restoreServiceSource, /expectedRevision: nativeSnapshot\.revision/)
+  assert.match(restoreServiceSource, /binding\.workspaceModel\.restoreCommittedSnapshot\(nativeSnapshot,/)
   assert.match(
-    startupRestore,
-    /native startup restore invariant failed: expected \$\{explicitSnapshot\.tabs\.length\}/,
+    restoreServiceSource,
+    /native startup restore invariant failed: expected \$\{persistedSnapshot\.tabs\.length\}/,
   )
-  assert.match(startupRestore, /workspace\.restore\.empty-product-groups/)
-  assert.match(startupRestore, /const wc = manager\.open\(initialLoadUrl\)/)
+  assert.match(startupRestore, /rendererTabContentRuntimeService\.bootstrapEmptyTabSession\(\{/)
+  assert.doesNotMatch(startupRestore, /workspace\.restore\.empty-product-groups/)
+  assert.doesNotMatch(startupRestore, /const wc = manager\.open\(initialLoadUrl\)/)
   assert.match(
     runtimeSource,
     /if \(manager\.size\(\) > 0\) \{[\s\S]*workspaceModel\.getLatest\(\)\.splits\.slots\.length > 0[\s\S]*foldCommittedNativeSnapshotRef\.current\(nativeWindowSnapshot\)/,
     'startup must recover when native tabs exist before the workspace has an active split',
   )
   assert.match(
-    startupRestore,
-    /const wc = manager\.open\(initialLoadUrl\)[\s\S]*getCurrentWindowSnapshot\(wc\)[\s\S]*foldCommittedNativeSnapshotRef\.current\(nativeWindowSnapshot\)/,
-    'fresh first-tab creation must fold its committed native layout without waiting for a later event',
+    restoreServiceSource,
+    /const created = binding\.tabManager\.open\(options\.initialUrl\)[\s\S]*binding\.getCurrentWindowSnapshot\(created\)[\s\S]*binding\.workspaceModel\.restoreCommittedSnapshot\(nativeSnapshot,/,
+    'the startup service must create one native tab and fold its committed native layout without waiting for a later event',
   )
   assert.doesNotMatch(startupRestore, /if \(manager\.size\(\) > 0\) return/)
-  assert.match(startupRestore, /reason: 'startup-create-initial-tab'/)
+  assert.match(runtimeSource, /\? 'startup-create-initial-tab'/)
 
   assert.doesNotMatch(startupRestore, /RESTORE_BOOTSTRAP_FALLBACK_MS/)
   assert.doesNotMatch(startupRestore, /loadPersistedTabGroupsSnapshot/)

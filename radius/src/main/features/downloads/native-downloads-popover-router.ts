@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 
 import {
   DOWNLOADS_NATIVE_CLEARED_EVENT,
@@ -25,8 +25,14 @@ import {
   type MacNativeDownloadsBridge,
 } from './native-downloads-bridge'
 import { downloadService } from './download-service'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 
 const THROTTLE_MS = 500
+
+type ActiveDownloadsPresenter =
+  | { kind: 'swift'; shellId: string }
+  | { kind: 'legacy' }
 
 function getDownloadSecondaryText(item: DownloadRecord): string {
   if (item.lifecycleStage === 'waiting-for-decision') {
@@ -145,6 +151,7 @@ class NativeDownloadsPopoverRouter {
   private activeScopeId: string | null = null
   private activeWindowId: number | null = null
   private visibleDownloadKeys: string[] = []
+  private activePresenter: ActiveDownloadsPresenter | null = null
 
   private getBridge(): MacNativeDownloadsBridge {
     if (!this.bridge) {
@@ -155,33 +162,59 @@ class NativeDownloadsPopoverRouter {
 
   isAvailable(): boolean {
     if (process.platform !== 'darwin') return false
-    return this.getBridge().isAvailable()
+    return getNativeBrowserShellBridge().isDownloadsPopoverAvailable()
+      || this.getBridge().isAvailable()
   }
 
   async show(
+    sender: WebContents,
     anchorX: number,
     anchorY: number,
     scopeId: string | null,
     browserSurface?: DownloadsBrowserSurface,
   ): Promise<DownloadsShowNativePopoverResponse> {
     const surfaceResponse = browserSurface ? { browserSurface } : {}
-    const bridge = this.getBridge()
-    if (!bridge.isAvailable()) return { success: false, ...surfaceResponse }
-
-    const activeWindow = BrowserWindow.getFocusedWindow()
+    const activeWindow = BrowserWindow.fromWebContents(sender)
+      ?? BrowserWindow.getFocusedWindow()
     if (!activeWindow) return { success: false, ...surfaceResponse }
 
+    this.close()
     this.activeScopeId = scopeId
     this.activeWindowId = activeWindow.id
     const recent = this.getRecentDownloads()
     const snapshot = await this.buildSnapshot(recent)
-    const opened = bridge.showPopover(snapshot, anchorX, anchorY, {
-      onAction: (action) => {
-        void this.handleAction(action)
-      },
-    })
+    const nativeShellBridge = getNativeBrowserShellBridge()
+    const nativeShellId = getNativeBrowserShellIdForWebContents(sender)
+    const useSwiftPresenter = Boolean(
+      process.env.RADIUS_SWIFT_DOWNLOADS !== '0'
+      && nativeShellId
+      && nativeShellBridge.isDownloadsPopoverAvailable(),
+    )
+    let presenter: ActiveDownloadsPresenter | null = null
+    let opened = false
+    if (useSwiftPresenter && nativeShellId) {
+      opened = nativeShellBridge.showDownloadsPopover(
+        nativeShellId,
+        snapshot,
+        (action) => { void this.handleAction(action) },
+      )
+      if (opened) presenter = { kind: 'swift', shellId: nativeShellId }
+    }
+    if (
+      !opened
+      && process.env.RADIUS_NATIVE_DOWNLOADS_FALLBACK !== '0'
+    ) {
+      const bridge = this.getBridge()
+      if (bridge.isAvailable()) {
+        opened = bridge.showPopover(snapshot, anchorX, anchorY, {
+          onAction: (action) => { void this.handleAction(action) },
+        })
+        if (opened) presenter = { kind: 'legacy' }
+      }
+    }
 
-    if (opened) {
+    if (opened && presenter) {
+      this.activePresenter = presenter
       this.visibleDownloadKeys = recent.map((download) => this.getStructureKey(download))
       this.startListening()
     } else {
@@ -192,9 +225,16 @@ class NativeDownloadsPopoverRouter {
   }
 
   close(): { success: boolean } {
-    const bridge = this.getBridge()
+    const presenter = this.activePresenter
     this.stopListening()
-    return { success: bridge.closePopover() }
+    if (presenter?.kind === 'swift') {
+      return {
+        success: getNativeBrowserShellBridge().hideDownloadsPopover(
+          presenter.shellId,
+        ),
+      }
+    }
+    return { success: this.getBridge().closePopover() }
   }
 
   private startListening(): void {
@@ -223,6 +263,7 @@ class NativeDownloadsPopoverRouter {
   private clearActiveContext(): void {
     this.activeScopeId = null
     this.activeWindowId = null
+    this.activePresenter = null
   }
 
   private scheduleUpdate(): void {
@@ -237,8 +278,8 @@ class NativeDownloadsPopoverRouter {
   }
 
   private async flushUpdate(): Promise<void> {
-    const bridge = this.getBridge()
-    if (!bridge.isVisible()) {
+    const presenter = this.activePresenter
+    if (!presenter || !this.isPresenterVisible(presenter)) {
       this.stopListening()
       return
     }
@@ -252,12 +293,34 @@ class NativeDownloadsPopoverRouter {
     if (structureChanged) {
       const snapshot = await this.buildSnapshot(recent)
       this.visibleDownloadKeys = currentKeys
-      bridge.updatePopover(snapshot)
+      this.updatePresenter(presenter, snapshot)
       return
     }
 
     const downloads = await this.buildNativeItems(recent)
-    bridge.updatePopover({ downloads })
+    this.updatePresenter(presenter, { downloads })
+  }
+
+  private isPresenterVisible(presenter: ActiveDownloadsPresenter): boolean {
+    if (presenter.kind === 'swift') {
+      return getNativeBrowserShellBridge().isDownloadsPopoverVisible(
+        presenter.shellId,
+      )
+    }
+    return this.getBridge().isVisible()
+  }
+
+  private updatePresenter(
+    presenter: ActiveDownloadsPresenter,
+    snapshot: NativeDownloadsSnapshot,
+  ): boolean {
+    if (presenter.kind === 'swift') {
+      return getNativeBrowserShellBridge().updateDownloadsPopover(
+        presenter.shellId,
+        snapshot,
+      )
+    }
+    return this.getBridge().updatePopover(snapshot)
   }
 
   private getRecentDownloads(): DownloadRecord[] {
@@ -343,7 +406,7 @@ class NativeDownloadsPopoverRouter {
       }
       case 'popover-closed':
         this.sendToActiveWindow(DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT)
-        this.stopListening()
+        this.close()
         return
       case 'noop':
       default:

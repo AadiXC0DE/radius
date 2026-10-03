@@ -6,6 +6,8 @@ import test from 'node:test'
 import { PageFocusController } from '@renderer/internal-pages/shared/page-focus'
 import type { BrowserFocusIntent, BrowserFocusTarget } from '@shared/tabs/browser-focus-intent'
 
+const source = (path: string): string => readFileSync(resolve(import.meta.dirname, '../..', path), 'utf8')
+
 function intent(requestId: number, target: BrowserFocusTarget): BrowserFocusIntent {
   return { requestId, target, targetTabId: 42 }
 }
@@ -16,6 +18,68 @@ test('mounting or hydrating a composer does not create a focus request', () => {
   controller.bind(() => { focused += 1; return true })
   controller.flush()
   assert.equal(focused, 0)
+})
+
+test('window services publish the focus lease and both chat surfaces honor it', () => {
+  const addressBar = source('src/renderer/features/navigation/components/address-bar.tsx')
+  const controller = source(
+    'src/renderer/features/navigation/services/renderer-omnibox-window-controller.ts',
+  )
+  const applicationController = source(
+    'src/renderer/features/native-shell/native-browser-shell-application-controller.ts',
+  )
+  const lifecycle = source(
+    'src/renderer/features/navigation/services/renderer-omnibox-session-lifecycle.ts',
+  )
+  const contentRuntime = source(
+    'src/renderer/features/tabs/runtime/renderer-tab-content-runtime-service.ts',
+  )
+  const activeContentViewCommands = source(
+    'src/renderer/features/tabs/runtime/renderer-active-contentview-command-service.ts',
+  )
+  const contentRuntimeHook = source(
+    'src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+  const frameContext = source('src/renderer/features/shell/contexts/browser-shell-frame-context.tsx')
+  const newtab = source('src/renderer/internal-pages/newtab/NewTab.tsx')
+  const chat = source('src/renderer/internal-pages/chat/main.tsx')
+  const contract = source('src/shared/internal-pages/contracts/chat.ts')
+  const nativeOverlay = source('native/macos-omnibar-overlay/src/omnibar_overlay_bridge.mm')
+
+  assert.doesNotMatch(addressBar, /notifyPageOfNativeOmnibarFocus/)
+  assert.doesNotMatch(addressBar, /getContentViewElement:/)
+  assert.doesNotMatch(addressBar, /nativeOmniboxActivation|native-application-owned/)
+  assert.match(addressBar, /nativeOmniboxWindowController\.update\(nativeOmniboxSurfaceOwner/)
+  assert.match(applicationController, /this\.environment\.omnibox\.update\(this\.omniboxSurfaceOwner/)
+  assert.match(controller, /notifyPageFocusChanged: \(webContents, promptId, active\)/)
+  assert.match(controller, /getOmniboxContentViewElement\(tabId\)/)
+  assert.match(controller, /onPageFocusSuspended:/)
+  assert.match(controller, /onPageFocusRestored:/)
+  assert.match(lifecycle, /suspendedContentView\?\.blur\(\)/)
+  assert.match(lifecycle, /currentElement\.focusGuest\?\.\(\)/)
+  assert.match(contentRuntime, /getOmniboxContentViewElement/)
+  assert.match(contentRuntimeHook, /rendererContentViewRegistryService\.forOwner\(tabContentRuntimeOwner\)/)
+  assert.match(contentRuntime, /this\.activeContentViewCommands\.bind\(owner, \{\s*buildHandlers,/)
+  assert.doesNotMatch(contentRuntimeHook, /activeContentViewCommandCleanupRef/)
+  assert.doesNotMatch(contentRuntimeHook, /bindNewtabCommandListeners/)
+  assert.match(activeContentViewCommands, /subscribeActiveChange/)
+  assert.match(activeContentViewCommands, /boundWebContentsId === activeTabId/)
+  assert.match(activeContentViewCommands, /bindActiveContentViewCommandListeners/)
+  assert.match(contentRuntimeHook, /omnibox: \{\s*navigate: loadAddress,/)
+  assert.match(contentRuntime, /this\.contentViews\.getActive\(\)/)
+  assert.match(frameContext, /getContentViewElement: \(\) => ContentViewElement \| null/)
+  assert.match(newtab, /omnibarFocusLeaseRef\.current\.isActive\(\)/)
+  assert.match(newtab, /pendingInputFocusRef\.current = true/)
+  assert.match(newtab, /wasActive && pendingInputFocusRef\.current/)
+  assert.match(newtab, /'newtab:omnibar-focus-changed'/)
+  assert.match(chat, /omnibarFocusLeaseRef\.current\.isActive\(\)/)
+  assert.match(chat, /pendingChatInputFocusRef\.current = true/)
+  assert.match(chat, /wasActive && pendingChatInputFocusRef\.current/)
+  assert.match(chat, /'newtab:omnibar-focus-changed'/)
+  assert.match(contract, /'newtab:omnibar-focus-changed'/)
+  assert.match(nativeOverlay, /NSEventMaskKeyDown/)
+  assert.match(nativeOverlay, /@selector\(paste:\)/)
+  assert.match(nativeOverlay, /sendAction:action to:editor/)
 })
 
 test('a composer request waits for both editor readiness and native document focus', () => {
@@ -187,12 +251,14 @@ test('omnibar cleanup and HTML fallback respect the latest focus owner', () => {
   const addressBar = readFileSync(resolve(root, 'src/renderer/features/navigation/components/address-bar.tsx'), 'utf8')
   const nativeOverlay = readFileSync(resolve(root, 'native/macos-omnibar-overlay/src/omnibar_overlay_bridge.mm'), 'utf8')
   const mainOverlay = readFileSync(resolve(root, 'src/main/features/navigation/omnibar-overlay.ts'), 'utf8')
-  assert.match(addressBar, /!isCurrentBrowserFocusIntent\(restoration\)/)
-  assert.match(addressBar, /if \(!isCurrentBrowserFocusIntent\(focusIntent\)\) return false/)
-  assert.match(addressBar, /responseAction === 'fallback'[\s\S]*?restorePageOnClose = false/)
+  const lifecycle = source('src/renderer/features/navigation/services/renderer-omnibox-session-lifecycle.ts')
+  const interaction = source('src/renderer/features/navigation/services/renderer-omnibox-interaction-service.ts')
+  assert.match(lifecycle, /!isCurrentBrowserFocusIntent\(restoration\)/)
+  assert.match(lifecycle, /if \(!isCurrentBrowserFocusIntent\(session\.focusIntent\)\) return/)
+  assert.match(interaction, /restorePageFocus = response\.action !== 'fallback'/)
   assert.match(mainOverlay, /close: \(\) => \{\s*restorePageFocus = false/)
   assert.match(mainOverlay, /return restorePageFocus \? response : \{ \.\.\.response, restorePageFocus: false \}/)
-  assert.match(addressBar, /restorePageOnClose = response\.restorePageFocus !== false/)
+  assert.match(interaction, /response\.restorePageFocus !== false/)
   assert.doesNotMatch(addressBar, /newtab:focus-input|notifyPageOfNativeOmnibarFocus/)
   assert.doesNotMatch(nativeOverlay, /self\.finished \|\| self\.hasUserEditedInput/)
   assert.match(nativeOverlay, /if \(self\.hasUserEditedInput\) \{[\s\S]*?return;\s*\}[\s\S]*?selectInitialEditorText/)

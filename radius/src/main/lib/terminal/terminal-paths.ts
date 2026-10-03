@@ -12,7 +12,7 @@ export function normalizeTerminalProjectPath(projectPath: string): string {
 
 export function resolveTerminalCwd(projectPath?: string | null): string {
   const trimmed = projectPath?.trim() ?? ''
-  if (!trimmed) return homedir()
+  if (!trimmed) return normalizeTerminalProjectPath(homedir())
   return normalizeTerminalProjectPath(trimmed)
 }
 

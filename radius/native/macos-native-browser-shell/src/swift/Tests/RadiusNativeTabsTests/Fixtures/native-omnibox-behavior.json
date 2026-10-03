@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "maximumVisibleSuggestions": 8,
+  "externalText": [
+    {
+      "input": "  https://example.com/path  ",
+      "expected": "https://example.com/path"
+    },
+    {
+      "input": "first\nsecond\tthird",
+      "expected": "first second third"
+    },
+    {
+      "input": "   \n\t  ",
+      "expected": ""
+    }
+  ],
+  "displayCandidates": [
+    {
+      "value": "https://www.example.com/path",
+      "expected": [
+        "https://www.example.com/path",
+        "www.example.com/path",
+        "example.com/path"
+      ]
+    },
+    {
+      "value": "radius://chat/",
+      "expected": [
+        "radius://chat/",
+        "chat/"
+      ]
+    }
+  ],
+  "inlineCompletion": [
+    {
+      "fullValue": "https://www.example.com/path",
+      "typedValue": "exa",
+      "expected": "mple.com/path"
+    },
+    {
+      "fullValue": "https://Release-Kit.dev/docs",
+      "typedValue": "release",
+      "expected": "-Kit.dev/docs"
+    },
+    {
+      "fullValue": "https://example.com",
+      "typedValue": "other",
+      "expected": ""
+    }
+  ],
+  "preserveInlineCompletion": [
+    {
+      "defaultMatchChanged": false,
+      "inlineActive": true,
+      "typedDisplay": "re",
+      "inlineDisplay": "release-kit.dev",
+      "expected": true
+    },
+    {
+      "defaultMatchChanged": true,
+      "inlineActive": true,
+      "typedDisplay": "re",
+      "inlineDisplay": "release-kit.dev",
+      "expected": false
+    },
+    {
+      "defaultMatchChanged": false,
+      "inlineActive": true,
+      "typedDisplay": "release-kit.dev",
+      "inlineDisplay": "release-kit.dev",
+      "expected": false
+    },
+    {
+      "defaultMatchChanged": false,
+      "inlineActive": true,
+      "typedDisplay": "xy",
+      "inlineDisplay": "release-kit.dev",
+      "expected": false
+    }
+  ],
+  "scopeIdentity": [
+    {
+      "current": null,
+      "next": null,
+      "expected": true
+    },
+    {
+      "current": {
+        "keyword": "@history",
+        "label": "History",
+        "placeholder": "Search history"
+      },
+      "next": {
+        "keyword": "@history",
+        "label": "History",
+        "placeholder": "Search history"
+      },
+      "expected": true
+    },
+    {
+      "current": null,
+      "next": {
+        "keyword": "@tabs",
+        "label": "Tabs",
+        "placeholder": "Search tabs"
+      },
+      "expected": false
+    }
+  ],
+  "resultSequence": [
+    {
+      "sessionId": "session-a",
+      "sequence": 7,
+      "expected": true
+    },
+    {
+      "sessionId": "session-a",
+      "sequence": 6,
+      "expected": false
+    },
+    {
+      "sessionId": "session-a",
+      "sequence": 7,
+      "expected": false
+    },
+    {
+      "sessionId": "session-b",
+      "sequence": 1,
+      "expected": true
+    },
+    {
+      "sessionId": "session-b",
+      "sequence": null,
+      "expected": true
+    },
+    {
+      "sessionId": "session-b",
+      "sequence": 2,
+      "expected": true
+    }
+  ]
+}

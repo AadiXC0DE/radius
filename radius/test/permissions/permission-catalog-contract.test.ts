@@ -63,12 +63,27 @@ function readSource(relativePath: string): string {
   return readFileSync(resolve(repoRoot, relativePath), 'utf8')
 }
 
+function resolveWorkspaceSource(relativePath: string): string {
+  const primary = resolve(workspaceRoot, relativePath)
+  if (existsSync(primary)) return primary
+  const electronPrefix = 'electron-dev/src/'
+  const configuredElectronSourceRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT?.trim()
+  if (configuredElectronSourceRoot && relativePath.startsWith(electronPrefix)) {
+    const configured = resolve(
+      configuredElectronSourceRoot,
+      relativePath.slice(electronPrefix.length),
+    )
+    if (existsSync(configured)) return configured
+  }
+  return primary
+}
+
 function readWorkspaceSource(relativePath: string): string {
-  return readFileSync(resolve(workspaceRoot, relativePath), 'utf8')
+  return readFileSync(resolveWorkspaceSource(relativePath), 'utf8')
 }
 
 function skipWhenWorkspaceSourcesMissing(paths: readonly string[]): string | false {
-  const missingPath = paths.find((path) => !existsSync(resolve(workspaceRoot, path)))
+  const missingPath = paths.find((path) => !existsSync(resolveWorkspaceSource(path)))
   return missingPath
     ? `Full Electron source checkout is not available in this workspace. Missing ${missingPath}.`
     : false
@@ -133,7 +148,9 @@ test('Radius permission popover catalog has explicit cross-layer coverage', {
   ]),
 }, () => {
   const radiusContracts = readSource('src/shared/permissions/contracts.ts')
-  const permissionHook = readSource('src/renderer/features/permissions/use-permission-prompts.ts')
+  const permissionSession = readSource(
+    'src/renderer/features/permissions/renderer-permission-prompt-session.ts',
+  )
   const nativePopover = readSource('native/macos-permission-popover/src/permission_popover_bridge.mm')
   const radiusKinds = extractStringArray(radiusContracts, 'PERMISSION_POPOVER_KINDS')
 
@@ -185,7 +202,7 @@ test('Radius permission popover catalog has explicit cross-layer coverage', {
 
     const radiusContentSettingType = CONTENT_SETTING_TYPE_ALIASES[kind] ?? group
     assert.match(
-      permissionHook,
+      permissionSession,
       new RegExp(`(?:'${escapeRegExp(kind)}'|${escapeRegExp(kind)}): '${escapeRegExp(radiusContentSettingType)}'`),
       `${kind} missing Radius content setting persistence mapping`,
     )
@@ -203,7 +220,7 @@ test('Radius permission popover catalog has explicit cross-layer coverage', {
     'protocol-handler should be routed as a special permission prompt',
   )
   assert.match(
-    permissionHook,
+    permissionSession,
     /kind === 'protocol-handler'[\s\S]*?accept: response\.decision === 'grant'/,
     'Radius should answer protocol-handler prompts with the accept/proceed response shape',
   )

@@ -42,7 +42,6 @@
 //                                                   host?: string,
 //                                                   symbolName?: string,
 //                                                   hostIconName?: string }>,
-//                                   showChatAction?: bool,
 //                                   showBookmarkAction?: bool,
 //                                   pinned?: bool,
 //                                   bookmarkFilled?: bool }
@@ -140,11 +139,7 @@ BOOL AnchorRectUsesScreenCoordinates(NSDictionary* payload) {
          [(NSString*)raw isEqualToString:@"screen"];
 }
 
-BOOL ShowChatActionFromPayload(NSDictionary* payload) {
-  id raw = payload[@"showChatAction"];
-  if ([raw isKindOfClass:[NSNumber class]]) return [(NSNumber*)raw boolValue];
-  return YES;
-}
+
 
 BOOL ShowBookmarkActionFromPayload(NSDictionary* payload) {
   id raw = payload[@"showBookmarkAction"];
@@ -805,7 +800,6 @@ static NSImage* GitBranchTemplateImage() {
 @property(nonatomic, copy) NSString* hostText;
 @property(nonatomic, copy) NSArray<NSDictionary*>* previewItems;
 @property(nonatomic, strong, nullable) NSImage* favicon;
-@property(nonatomic, assign) BOOL showChatAction;
 @property(nonatomic, assign) BOOL showBookmarkAction;
 @property(nonatomic, assign) BOOL pinned;
 @property(nonatomic, assign) BOOL bookmarkFilled;
@@ -863,7 +857,6 @@ static NSImage* GitBranchTemplateImage() {
     }
     self.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     self.state = NSVisualEffectStateActive;
-    self.showChatAction = YES;
     self.showBookmarkAction = YES;
     self.pinned = NO;
     self.bookmarkFilled = NO;
@@ -1158,9 +1151,7 @@ static NSImage* GitBranchTemplateImage() {
     [buttons addObject:@{ @"id": @"bookmark", @"symbol": bookmarkSymbol, @"tooltip": bookmarkTooltip }];
   }
   [buttons addObject:@{ @"id": @"split", @"symbol": @"rectangle.split.2x1", @"tooltip": @"Split tab" }];
-  if (self.showChatAction) {
-    [buttons addObject:@{ @"id": @"comment", @"symbol": @"bubble.left", @"tooltip": @"Chat with this tab" }];
-  }
+
   const CGFloat kButtonsAvailable = kCardWidth - kButtonsSidePadding * 2;
   const CGFloat kButtonWidth = kButtonsAvailable / MAX(1.0, (CGFloat)buttons.count);
   for (NSUInteger i = 0; i < buttons.count; i++) {
@@ -1342,7 +1333,6 @@ bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
           ? payload[@"faviconDataUri"]
           : nil;
   NSImage* favicon = DecodeFaviconDataUri(faviconUri);
-  BOOL showChatAction = ShowChatActionFromPayload(payload);
   BOOL showBookmarkAction = ShowBookmarkActionFromPayload(payload);
   BOOL pinned = PinnedFromPayload(payload);
   BOOL bookmarkFilled = BookmarkFilledFromPayload(payload);
@@ -1350,8 +1340,7 @@ bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
       PreviewItemsFromPayload(payload, title, host);
 
   if (existing &&
-      (existing.contentView.showChatAction != showChatAction ||
-       existing.contentView.showBookmarkAction != showBookmarkAction)) {
+      existing.contentView.showBookmarkAction != showBookmarkAction) {
     [[BSHoverCardTooltip sharedInstance] hide];
     if (existing.parentWindow && existing.panel) {
       [existing.parentWindow removeChildWindow:existing.panel];
@@ -1379,7 +1368,6 @@ bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
     contentView.hostText = host;
     contentView.previewItems = previewItems;
     contentView.favicon = favicon;
-    contentView.showChatAction = showChatAction;
     contentView.showBookmarkAction = showBookmarkAction;
     contentView.pinned = pinned;
     contentView.bookmarkFilled = bookmarkFilled;
@@ -1552,6 +1540,15 @@ bool UpdatePopoverImpl(NSString* promptId, NSDictionary* payload) {
                        previewItems:previewItems
                               pinned:pinned
                       bookmarkFilled:bookmarkFilled];
+  // `buildSubviews` changes the content view's natural height. Keep the
+  // card's anchored top edge stable while resizing the hosting panel so a
+  // one-row card can become a split/multi-row card without clipping.
+  NSRect panelFrame = session.panel.frame;
+  const CGFloat anchoredTop = NSMaxY(panelFrame);
+  panelFrame.size = session.contentView.frame.size;
+  panelFrame.origin.y = anchoredTop - panelFrame.size.height;
+  [session.panel setFrame:panelFrame display:YES];
+  [session.panel invalidateShadow];
   return true;
 }
 

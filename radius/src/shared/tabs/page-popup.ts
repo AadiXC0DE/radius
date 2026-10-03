@@ -1,4 +1,5 @@
 export const PAGE_POPUP_OPEN_WINDOW_CHANNEL = 'browser-shell:page-popup:open-window'
+export const PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL = 'browser-shell:page-popup:open-test-browser-window'
 export const PAGE_POPUP_COMPLETED_EVENT = 'browser-shell:page-popup:completed'
 
 export const PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS = 750

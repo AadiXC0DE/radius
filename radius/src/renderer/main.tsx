@@ -132,13 +132,22 @@ async function bootstrapRenderer(): Promise<void> {
     const [
       React,
       { createRoot },
-      { default: App },
+      { default: RendererRoot },
       { SentryErrorBoundary },
       { initSentryRenderer },
+      { initializeWindowRendererAuthSession },
+      { initializeWindowRendererChatHost },
+      { initializeWindowRendererChatRuntime },
+      { initializeWindowRendererAppearanceApplication },
+      { initializeWindowNativeBrowserShellRenderer },
+      { installBrowserHarnessCursorBridge },
     ] = await Promise.all([
       importStartupModule('react', () => import('react')),
       importStartupModule('react-dom/client', () => import('react-dom/client')),
-      importStartupModule('@renderer/app/App', () => import('@renderer/app/App')),
+      importStartupModule(
+        '@renderer/app/renderer-root',
+        () => import('@renderer/app/renderer-root'),
+      ),
       importStartupModule(
         '@renderer/lib/observability/SentryErrorBoundary',
         () => import('@renderer/lib/observability/SentryErrorBoundary'),
@@ -148,19 +157,63 @@ async function bootstrapRenderer(): Promise<void> {
         () => import('@renderer/lib/observability/sentry-runtime'),
       ),
       importStartupModule(
+        '@renderer/features/auth/renderer-auth-session-store',
+        () => import('@renderer/features/auth/renderer-auth-session-store'),
+      ),
+      importStartupModule(
+        '@renderer/features/chat/host/renderer-chat-host-store',
+        () => import('@renderer/features/chat/host/renderer-chat-host-store'),
+      ),
+      importStartupModule(
+        '@renderer/features/chat/host/renderer-chat-runtime-service',
+        () => import('@renderer/features/chat/host/renderer-chat-runtime-service'),
+      ),
+      importStartupModule(
+        '@renderer/shared/appearance/renderer-appearance-application-service',
+        () => import(
+          '@renderer/shared/appearance/renderer-appearance-application-service'
+        ),
+      ),
+      importStartupModule(
+        '@renderer/features/native-shell/native-browser-shell-renderer-bootstrap',
+        () => import(
+          '@renderer/features/native-shell/native-browser-shell-renderer-bootstrap'
+        ),
+      ),
+      importStartupModule(
+        '@renderer/features/browser-harness/browser-harness-cursor-registry',
+        () => import(
+          '@renderer/features/browser-harness/browser-harness-cursor-registry'
+        ),
+      ),
+      importStartupModule(
         '@renderer/shared/styles/browser-shell.css',
         () => import('@renderer/shared/styles/browser-shell.css'),
       ),
-      importStartupModule(
-        '@renderer/shared/styles/auth-gate-assets.css',
-        () => import('@renderer/shared/styles/auth-gate-assets.css'),
-      ),
-    ]).then(([React, reactDomClient, App, sentryBoundary, sentryRuntime]) => [
+    ]).then(([
       React,
       reactDomClient,
-      App,
+      RendererRoot,
       sentryBoundary,
       sentryRuntime,
+      authSessionStore,
+      chatHostStore,
+      chatRuntimeService,
+      appearanceApplicationService,
+      nativeShellRendererBootstrap,
+      cursorRegistry,
+    ]) => [
+      React,
+      reactDomClient,
+      RendererRoot,
+      sentryBoundary,
+      sentryRuntime,
+      authSessionStore,
+      chatHostStore,
+      chatRuntimeService,
+      appearanceApplicationService,
+      nativeShellRendererBootstrap,
+      cursorRegistry,
     ] as const)
     window.clearTimeout(importStallTimer)
     startupDebug('renderer:imports:resolved', {
@@ -169,6 +222,25 @@ async function bootstrapRenderer(): Promise<void> {
 
     initSentryRenderer()
     startupDebug('renderer:sentry-initialized')
+
+    initializeWindowRendererAuthSession()
+    startupDebug('renderer:auth-session-initialized')
+    initializeWindowRendererChatHost()
+    startupDebug('renderer:chat-host-initialized')
+    initializeWindowRendererChatRuntime()
+    startupDebug('renderer:chat-runtime-initialized')
+    initializeWindowRendererAppearanceApplication()
+    startupDebug('renderer:appearance-application-initialized')
+
+    installBrowserHarnessCursorBridge()
+    startupDebug('renderer:browser-harness-cursor-initialized')
+
+    await initializeWindowNativeBrowserShellRenderer({
+      allowLegacyReactFallback: window.browserShell.isTestBridgeEnabled,
+      nativeShellPreference: import.meta.env.VITE_RADIUS_NATIVE_SHELL,
+      nativeSplitControlPreference: import.meta.env.VITE_RADIUS_NATIVE_SPLIT_CONTROL,
+    })
+    startupDebug('renderer:native-shell-initialized')
 
     const appElement = document.getElementById('app')
     if (!appElement) {
@@ -185,7 +257,7 @@ async function bootstrapRenderer(): Promise<void> {
       React.createElement(
         SentryErrorBoundary,
         { boundaryName: 'host-renderer' },
-        React.createElement(App),
+        React.createElement(RendererRoot),
       ),
     )
     startupDebug('renderer:root-render-scheduled')

@@ -48,6 +48,11 @@ export interface PermissionPromptBrowserSurface extends BrowserShellBrowserSurfa
 }
 
 export interface PermissionPopoverRequest {
+  /** Exact native-shell source identity; omitted by legacy DOM callers. */
+  sourceTabId?: number
+  sourceCellId?: string | null
+  /** Chromium prompt identity, distinct from the main-process presentation ID. */
+  sourcePromptId?: string
   /**
    * Display hostname to render in the popover label
    * (e.g. 'browserleaks.com'). Computed from the renderer-side

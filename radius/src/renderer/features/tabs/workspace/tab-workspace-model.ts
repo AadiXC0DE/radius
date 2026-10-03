@@ -30,6 +30,7 @@ import {
   ungroupTab as ungroupTabModel,
 } from '../groups/tab-groups'
 import type { TabSlotsState } from '../lib/tab-slots'
+import { pinnedDropLeafIndex } from '../lib/sidebar-pinned-drop-placement'
 import {
   EMPTY_TAB_SLOTS,
   cloneTabSlotsState,
@@ -173,7 +174,11 @@ export type WorkspaceNativeCapabilities = {
   applyTransaction: (
     transaction: BrowserShellElectronWebContentsTabTransaction,
   ) => BrowserShellElectronWebContentsTabTransactionResult
-  /** Async variant used by gesture commits that carry operation ids. */
+  /**
+   * Async variant used by model-owned gesture commits. Unlike the synchronous
+   * capability, the caller folds the final native result together with its
+   * derived groups/splits so subscribers never observe an intermediate tuple.
+   */
   applyTransactionAsync: (
     transaction: BrowserShellElectronWebContentsTabTransaction,
   ) => Promise<BrowserShellElectronWebContentsTabTransactionResult>
@@ -191,12 +196,14 @@ export type WorkspaceNativeCapabilities = {
     nextActiveTabId: number | null
     cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
     beforeClose?: WorkspaceBeforeClose
+    expectedLayoutRevision?: number
     expectedRevision?: number
   }) => Promise<BrowserShellElectronWebContentsCloseTabsResult>
   closeTabs?: (options: {
     tabIds: readonly number[]
     nextActiveTabId: number | null
     cause: BrowserShellElectronWebContentsCurrentWindowOperationCause
+    expectedLayoutRevision?: number
     expectedRevision?: number
   }) => Promise<BrowserShellElectronWebContentsCloseTabsResult>
   createActiveTab?: (
@@ -309,6 +316,43 @@ export type WorkspaceSplitCreateOutcome = {
   nativeResult: WorkspaceNativeSplitCreateResult
   snapshot: WorkspaceSnapshot
   tabId: number
+}
+
+export type WorkspaceMoveSplitTabOptions = {
+  cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+  expectedRevision?: number
+}
+
+export type WorkspaceSetSplitSizesOptions = {
+  anchorTabId?: number | null
+  expectedRevision?: number
+}
+
+export type WorkspaceProjectAttachmentOutcome = {
+  groupId: string
+  nativeResult: BrowserShellElectronWebContentsTabTransactionResult
+  snapshot: WorkspaceSnapshot
+}
+
+export type WorkspaceGroupRenameOutcome = {
+  groupId: string
+  nativeResult: BrowserShellElectronWebContentsTabTransactionResult
+  snapshot: WorkspaceSnapshot
+}
+
+export type WorkspaceTabPinnedOptions = {
+  anchorPosition?: 'after' | 'before'
+  anchorTabId?: number | null
+  expectedRevision?: number
+  index?: number | null
+  order?: readonly number[]
+  preserveOrder?: boolean
+}
+
+export type WorkspaceTabPinnedOutcome = {
+  changed: boolean
+  nativeResult: BrowserShellElectronWebContentsTabTransactionResult | null
+  snapshot: WorkspaceSnapshot
 }
 
 function statesByIdAfterActivation(
@@ -785,6 +829,7 @@ export class TabWorkspaceModel {
     beforeClose?: WorkspaceBeforeClose
     lastTabPolicy?: Exclude<WorkspaceLastTabDisposition, 'none'>
     closeWindowOnLastTab?: boolean
+    expectedLayoutRevision?: number
     expectedRevision?: number
   } = {}): Promise<WorkspaceCloseOutcome | null> {
     const closeActiveTab = this.native?.closeActiveTab
@@ -796,12 +841,10 @@ export class TabWorkspaceModel {
     if (activeTabId === null || !before.orderedTabIds.includes(activeTabId)) return null
     const orderTraceId = projectGroupOrderTraceIdFromCause(options.cause)
 
+    // An empty normal window is a valid workspace, rendered by the native blank
+    // placeholder. Only explicit popup/legacy policies may replace or close it.
     const lastTabDisposition: WorkspaceLastTabDisposition = before.orderedTabIds.length <= 1
-      ? options.lastTabPolicy ?? (
-          options.closeWindowOnLastTab || this.untouchedAutoReplacementTabId === activeTabId
-            ? 'close-window'
-            : 'replace'
-        )
+      ? options.lastTabPolicy ?? (options.closeWindowOnLastTab ? 'close-window' : 'none')
       : 'none'
     const plannedSuccessorTabId = successorAfterClosingTabs(before, new Set([activeTabId]))
     const drainingGroups = groupsWithDrainingProjectOrder(
@@ -831,6 +874,9 @@ export class TabWorkspaceModel {
         cause: options.cause ?? { source: 'radius', label: 'workspace.close-active-tab' },
         ...(options.expectedRevision !== undefined
           ? { expectedRevision: options.expectedRevision }
+          : {}),
+        ...(options.expectedLayoutRevision !== undefined
+          ? { expectedLayoutRevision: options.expectedLayoutRevision }
           : {}),
         ...(options.beforeClose ? { beforeClose: options.beforeClose } : {}),
       })
@@ -865,6 +911,8 @@ export class TabWorkspaceModel {
     tabIds: readonly number[],
     options: {
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+      nextActiveTabId?: number
+      expectedLayoutRevision?: number
       expectedRevision?: number
     } = {},
   ): Promise<WorkspaceCloseOutcome | null> {
@@ -875,7 +923,12 @@ export class TabWorkspaceModel {
       before.orderedTabIds.includes(tabId))
     if (requestedTabIds.length === 0) return null
     const requestedTabIdSet = new Set(requestedTabIds)
-    const plannedSuccessorTabId = successorAfterClosingTabs(before, requestedTabIdSet)
+    const preferredSuccessor = options.nextActiveTabId
+    const plannedSuccessorTabId = preferredSuccessor !== undefined
+      && before.activeTabId !== null && requestedTabIdSet.has(before.activeTabId)
+      && before.orderedTabIds.includes(preferredSuccessor) && !requestedTabIdSet.has(preferredSuccessor)
+      ? preferredSuccessor
+      : successorAfterClosingTabs(before, requestedTabIdSet)
     const drainingGroups = groupsWithDrainingProjectOrder(
       before.groups,
       before.orderedTabIds,
@@ -905,6 +958,9 @@ export class TabWorkspaceModel {
         ...(options.expectedRevision !== undefined
           ? { expectedRevision: options.expectedRevision }
           : {}),
+        ...(options.expectedLayoutRevision !== undefined
+          ? { expectedLayoutRevision: options.expectedLayoutRevision }
+          : {}),
       })
     } catch (error) {
       if (drainingGroups !== before.groups) {
@@ -923,6 +979,43 @@ export class TabWorkspaceModel {
       requiredClosedTabIds: requestedTabIds,
       cause,
       blockedLabel: 'workspace.close-tabs.blocked',
+      lastTabDisposition: 'none',
+    })
+  }
+
+  /**
+   * Fold a close that Electron committed outside this model, such as the
+   * browser-window Cmd+W fast path. The acknowledgement still has to carry an
+   * authoritative surviving order and accepted revisions; no renderer-side
+   * close simulation is permitted.
+   */
+  adoptCommittedClose(
+    closeResult: BrowserShellElectronWebContentsCloseTabsResult,
+    options: {
+      cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
+    } = {},
+  ): WorkspaceCloseOutcome | null {
+    if (closeResult.closedTabIds.length === 0) return null
+    const before = this.pending
+    const requiredClosedTabIds = closeResult.closedTabIds.filter((tabId) => (
+      before.orderedTabIds.includes(tabId)
+    ))
+    if (requiredClosedTabIds.length === 0) return null
+    const plannedSuccessorTabId = closeResult.activeTabId ??
+      successorAfterClosingTabs(before, new Set(requiredClosedTabIds))
+    return this.finishCloseAttempt({
+      before,
+      closeResult,
+      drainingGroups: groupsWithDrainingProjectOrder(
+        before.groups,
+        before.orderedTabIds,
+        requiredClosedTabIds,
+        pinnedTabIdsFrom(before),
+      ),
+      plannedSuccessorTabId,
+      requiredClosedTabIds,
+      cause: options.cause ?? { source: 'radius', label: 'workspace.adopt-committed-close' },
+      blockedLabel: 'workspace.adopt-committed-close.blocked',
       lastTabDisposition: 'none',
     })
   }
@@ -967,10 +1060,13 @@ export class TabWorkspaceModel {
     }
 
     const committedNativeSnapshot = closeResult.snapshot ?? this.native?.readNativeSnapshot()
-    if (!committedNativeSnapshot) {
+    if (!committedNativeSnapshot && !closeResult.ids) {
       throw new Error('workspace close committed without an authoritative native snapshot')
     }
-    const committedIds = closeResult.ids ?? committedNativeSnapshot.ids
+    const committedIds = closeResult.ids ?? committedNativeSnapshot?.ids
+    if (!committedIds) {
+      throw new Error('workspace close committed without authoritative tab ids')
+    }
     const committedIdSet = new Set(committedIds)
     const acknowledgedActiveTabId = closeResult.activeTabId ??
       activeTabIdFromCloseSnapshot(closeResult.snapshot) ??
@@ -1013,10 +1109,10 @@ export class TabWorkspaceModel {
       acknowledgedActiveTabId,
     )
     this.foldNativeCommit({
-      revision: Math.max(closeResult.acceptedRevision, committedNativeSnapshot.revision),
+      revision: Math.max(closeResult.acceptedRevision, committedNativeSnapshot?.revision ?? 0),
       layoutRevision: Math.max(
         closeResult.acceptedLayoutRevision,
-        committedNativeSnapshot.layoutRevision,
+        committedNativeSnapshot?.layoutRevision ?? 0,
       ),
       ids: committedIds,
       statesById: statesByIdAfterClose(before.statesById, closeResult, acknowledgedActiveTabId),
@@ -1455,15 +1551,19 @@ export class TabWorkspaceModel {
   moveSplitTab(
     tabId: number,
     direction: BrowserShellElectronWebContentsSplitTabMoveDirection,
-    cause: BrowserShellElectronWebContentsCurrentWindowOperationCause = {
-      source: 'radius',
-      label: 'workspace.move-split-tab',
-    },
+    options: WorkspaceMoveSplitTabOptions = {},
   ): WorkspaceSplitOutcome | null {
     if (!this.native || !this.pending.orderedTabIds.includes(tabId)) return null
+    const cause = options.cause ?? {
+      source: 'radius',
+      label: 'workspace.move-split-tab',
+    }
     const nativeResult = this.native.applyTransaction({
       label: cause.label ?? 'workspace.move-split-tab',
       cause,
+      ...(options.expectedRevision !== undefined
+        ? { expectedRevision: options.expectedRevision }
+        : {}),
       operations: [
         { type: 'moveSplitTab', tab: tabId, options: { direction } },
         { type: 'activateTab', tab: tabId },
@@ -1482,18 +1582,21 @@ export class TabWorkspaceModel {
   setSplitSizes(
     splitId: string,
     sizes: readonly number[],
-    anchorTabId?: number | null,
+    options: WorkspaceSetSplitSizesOptions = {},
   ): WorkspaceSplitOutcome | null {
     if (!this.native || sizes.length === 0) return null
     const cause = { source: 'radius' as const, label: 'workspace.set-split-sizes' }
     const nativeResult = this.native.applyTransaction({
       label: cause.label,
       cause,
+      ...(options.expectedRevision !== undefined
+        ? { expectedRevision: options.expectedRevision }
+        : {}),
       operations: [{
         type: 'setSplitSizes',
         splitId,
         sizes,
-        ...(typeof anchorTabId === 'number' ? { anchor: anchorTabId } : {}),
+        ...(typeof options.anchorTabId === 'number' ? { anchor: options.anchorTabId } : {}),
       }],
     })
     this.foldCommittedSplitSnapshot(nativeResult.snapshot, {
@@ -1577,6 +1680,245 @@ export class TabWorkspaceModel {
   }
 
   /**
+   * Commits a live group rename and every affected tab's durable workspace
+   * metadata as one asynchronous, revision-fenced Electron transaction.
+   * Callers must complete any authoritative product-side rename first, then
+   * invoke this method with the stable workspace group id.
+   */
+  async commitGroupRename(input: {
+    expectedRevision?: number
+    groupId: string
+    name: string
+    operationId: string
+    project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>
+    tabMetadata: readonly { tabId: number; metadata: unknown }[]
+  }): Promise<WorkspaceGroupRenameOutcome | null> {
+    if (!this.native) return null
+    const name = input.name.trim()
+    if (!name) return null
+
+    const commitBase = this.native.readNativeSnapshot()
+    const target = this.pending.groups.find((candidate) => candidate.id === input.groupId) ?? null
+    if (!target) return null
+    const nativeGroupId = this.native.resolveLiveNativeGroupId(target)
+    if (nativeGroupId === null || nativeGroupId <= 0) return null
+    const nativeGroupExists = commitBase.groups.some((group) =>
+      Number(group.groupId ?? group.id) === nativeGroupId
+    )
+    if (!nativeGroupExists) return null
+
+    const renamedProjection = (groups: readonly TabGroup[]) =>
+      renameTabGroupModel(groups, input.groupId, name).map((group) =>
+        group.id === input.groupId && input.project
+          ? { ...group, ...input.project,
+              savedGroupId: group.projectId === input.project.projectId ? group.savedGroupId : undefined }
+          : group)
+    const renamedGroups = renamedProjection(this.pending.groups)
+    const renamedGroup = renamedGroups.find((candidate) => candidate.id === input.groupId) ?? null
+    if (!renamedGroup) return null
+    const liveTabIds = new Set(commitBase.ids)
+    const tabMetadata = input.tabMetadata.filter((entry) => liveTabIds.has(entry.tabId))
+
+    let nativeResult: BrowserShellElectronWebContentsTabTransactionResult
+    try {
+      nativeResult = await this.native.applyTransactionAsync({
+        expectedRevision: input.expectedRevision ?? commitBase.revision,
+        label: 'workspace.commit-group-rename',
+        operationId: input.operationId,
+        operations: [
+          {
+            type: 'updateTabGroup',
+            groupId: nativeGroupId,
+            properties: nativeTabGroupTitleProperties(renamedGroup, renamedGroups),
+          },
+          ...tabMetadata.map((entry) => ({
+            type: 'setTabMetadata' as const,
+            tab: entry.tabId,
+            metadata: entry.metadata,
+          })),
+        ],
+      })
+    } catch (error) {
+      console.warn('[workspace-model] failed to commit native group rename', error)
+      return null
+    }
+
+    const latestRenamedGroups = renamedProjection(this.pending.groups)
+    const nextGroups = projectGroupsFromCommittedSnapshot(
+      nativeResult.snapshot,
+      latestRenamedGroups,
+    )
+    this.foldNativeCommit({
+      revision: Math.max(nativeResult.acceptedRevision, nativeResult.snapshot.revision),
+      layoutRevision: Math.max(
+        nativeResult.acceptedLayoutRevision,
+        nativeResult.snapshot.layoutRevision,
+      ),
+      ids: nativeResult.snapshot.ids,
+      statesById: new Map(nativeResult.snapshot.states.map((state) => [state.id, state])),
+      activeTabId: nativeResult.snapshot.activeTabId ?? this.pending.activeTabId,
+      cause: {
+        source: 'radius',
+        label: 'workspace.commit-group-rename',
+        operationId: input.operationId,
+      },
+    }, { groups: nextGroups })
+    return { groupId: input.groupId, nativeResult, snapshot: this.pending }
+  }
+
+  /**
+   * Pin, unpin, or reorder one native tab collection. Chromium expands a tab
+   * in a split to the complete collection and returns the canonical order and
+   * pinned state. The workspace model folds that snapshot with group removal
+   * and split-slot order as one coherent generation; callers must not repair
+   * either container independently.
+   */
+  setTabPinned(
+    tabId: number,
+    pinned: boolean,
+    options: WorkspaceTabPinnedOptions = {},
+  ): WorkspaceTabPinnedOutcome | null {
+    if (!this.native) return null
+    const before = this.pending
+    if (!before.orderedTabIds.includes(tabId)) return null
+
+    const currentPinnedTabIds = pinnedTabIdsFrom(before)
+    const currentPinnedTabIdSet = new Set(currentPinnedTabIds)
+    const isPinned = currentPinnedTabIdSet.has(tabId)
+    const shouldReorderPinned = isPinned && pinned && (
+      (options.index !== null && options.index !== undefined) || options.order !== undefined
+    )
+    const remainingPinnedTabIds = before.orderedTabIds.filter((candidate) =>
+      candidate !== tabId && currentPinnedTabIdSet.has(candidate))
+    const targetPinnedIndex = Math.max(
+      0,
+      Math.min(
+        remainingPinnedTabIds.length,
+        Math.floor(options.index ?? remainingPinnedTabIds.length),
+      ),
+    )
+    const pinnedGroupTabIds = new Set(
+      before.groups
+        .filter((group) => group.pinned === true)
+        .flatMap((group) => group.tabIds),
+    )
+    const remainingPinnedAreaTabCount = before.orderedTabIds.filter((candidate) =>
+      candidate !== tabId && (
+        currentPinnedTabIdSet.has(candidate) || pinnedGroupTabIds.has(candidate)
+      )).length
+    const targetNormalIndex = Math.max(
+      remainingPinnedAreaTabCount,
+      Math.min(
+        Math.max(0, before.orderedTabIds.length - 1),
+        remainingPinnedAreaTabCount + Math.floor(options.index ?? 0),
+      ),
+    )
+    const hasLiveAnchor = typeof options.anchorTabId === 'number' &&
+      before.orderedTabIds.includes(options.anchorTabId)
+    const targetNormalPlacement: BrowserShellElectronWebContentsPlacement =
+      !pinned && hasLiveAnchor && options.anchorPosition === 'before'
+        ? { before: options.anchorTabId as number }
+        : !pinned && hasLiveAnchor && options.anchorPosition === 'after'
+          ? { after: options.anchorTabId as number }
+          : { index: targetNormalIndex }
+    const requestedPinnedTabIds = (() => {
+      if (!pinned) return remainingPinnedTabIds
+      if (!options.order) {
+        return [
+          ...remainingPinnedTabIds.slice(0, targetPinnedIndex),
+          tabId,
+          ...remainingPinnedTabIds.slice(targetPinnedIndex),
+        ]
+      }
+
+      const liveTabIds = new Set(before.orderedTabIds)
+      const nextIds: number[] = []
+      const seen = new Set<number>()
+      for (const orderedTabId of options.order) {
+        if (seen.has(orderedTabId) || !liveTabIds.has(orderedTabId)) continue
+        if (orderedTabId !== tabId && !currentPinnedTabIdSet.has(orderedTabId)) continue
+        nextIds.push(orderedTabId)
+        seen.add(orderedTabId)
+      }
+      if (!seen.has(tabId)) {
+        const fallbackIndex = Math.max(0, Math.min(nextIds.length, targetPinnedIndex))
+        nextIds.splice(fallbackIndex, 0, tabId)
+        seen.add(tabId)
+      }
+      for (const pinnedTabId of remainingPinnedTabIds) {
+        if (seen.has(pinnedTabId)) continue
+        nextIds.push(pinnedTabId)
+        seen.add(pinnedTabId)
+      }
+      return nextIds
+    })()
+    const pinnedOrderUnchanged = pinned &&
+      requestedPinnedTabIds.length === currentPinnedTabIds.length &&
+      requestedPinnedTabIds.every((candidate, index) => candidate === currentPinnedTabIds[index])
+    if (isPinned === pinned && (!shouldReorderPinned || pinnedOrderUnchanged)) {
+      return { changed: false, nativeResult: null, snapshot: before }
+    }
+
+    const nativePinnedOrder = pinned ? requestedPinnedTabIds : options.order
+    let nativeResult: BrowserShellElectronWebContentsTabTransactionResult
+    try {
+      nativeResult = this.native.applyTransaction({
+        expectedRevision: options.expectedRevision ?? before.nativeRevision,
+        label: 'workspace.set-tab-pinned',
+        operations: [{
+          type: 'setPinned',
+          tab: tabId,
+          pinned,
+          options: {
+            placement: !options.preserveOrder && !nativePinnedOrder
+              ? pinned
+                ? { index: targetPinnedIndex }
+                : targetNormalPlacement
+              : undefined,
+            preserveOrder: options.preserveOrder || Boolean(nativePinnedOrder),
+            order: nativePinnedOrder,
+          },
+        }],
+      })
+    } catch (error) {
+      console.warn('[workspace-model] failed to update native pinned tab state', error)
+      return null
+    }
+
+    const movedTabIds = expandTabIdsToContainingSplitSlots(
+      before.splits,
+      [tabId],
+      before.orderedTabIds,
+    )
+    let productGroups = before.groups
+    if (pinned) {
+      for (const movedTabId of movedTabIds) {
+        productGroups = ungroupTabModel(productGroups, movedTabId)
+      }
+      productGroups = preserveEmptyProjectFolderOrderAfterRemovingTabs(
+        before.groups,
+        productGroups,
+        before.orderedTabIds,
+        movedTabIds,
+      )
+    }
+    const groups = projectGroupsFromCommittedSnapshot(nativeResult.snapshot, productGroups)
+    const splits = orderTabSlotsByTabIds(before.splits, nativeResult.snapshot.ids)
+    this.foldNativeCommit({
+      revision: Math.max(nativeResult.acceptedRevision, nativeResult.snapshot.revision),
+      layoutRevision: Math.max(
+        nativeResult.acceptedLayoutRevision,
+        nativeResult.snapshot.layoutRevision,
+      ),
+      ids: nativeResult.snapshot.ids,
+      statesById: new Map(nativeResult.snapshot.states.map((state) => [state.id, state])),
+      activeTabId: nativeResult.snapshot.activeTabId ?? before.activeTabId,
+      cause: { source: 'radius', label: 'workspace.set-tab-pinned' },
+    }, { groups, splits })
+    return { changed: true, nativeResult, snapshot: this.pending }
+  }
+
+  /**
    * Stage-B write-through: pin or unpin a workspace group. Live-bound groups
    * get one native transaction carrying the canonical pinned-band metadata
    * refresh, the target's unpin metadata when unpinning, and the
@@ -1598,6 +1940,7 @@ export class TabWorkspaceModel {
     if (pinned) nextGroups = orderPinnedTabGroupsBySection(nextGroups)
     const nextGroup = nextGroups.find((candidate) => candidate.id === groupId) ?? target
     const nativeGroupId = this.native?.resolveLiveNativeGroupId(target) ?? null
+    let committedOrderedTabIds: readonly number[] | null = null
     if (nativeGroupId !== null && this.native) {
       const operations = pinnedGroupMetadataUpdateOperations(
         nextGroups,
@@ -1629,6 +1972,7 @@ export class TabWorkspaceModel {
           label: 'workspace.set-group-pinned',
           operations: operations as BrowserShellElectronWebContentsTabTransactionOperation[],
         })
+        committedOrderedTabIds = result.snapshot.ids
         nextGroups = projectGroupsFromCommittedSnapshot(result.snapshot, nextGroups)
       } catch (error) {
         console.warn('[workspace-model] failed to update native tab group pinned state', error)
@@ -1636,7 +1980,12 @@ export class TabWorkspaceModel {
       }
     }
     this.foldWorkspaceChange(
-      { groups: nextGroups },
+      {
+        groups: nextGroups,
+        ...(committedOrderedTabIds
+          ? { splits: orderTabSlotsByTabIds(this.pending.splits, committedOrderedTabIds) }
+          : {}),
+      },
       { source: 'radius', label: 'workspace.set-group-pinned' },
     )
     return { groups: nextGroups }
@@ -1694,14 +2043,14 @@ export class TabWorkspaceModel {
    * Stage-B write-through: add a tab (and its split-slot partners — split
    * blocks join groups whole) to a workspace group, lazily materializing the
    * native group for a detached record. A rejected native op aborts with no
-   * workspace change. The caller receives the committed native order for its
-   * split-layout tail, which stays runtime-side until the splits class moves.
+   * workspace change. The committed native order and split-slot projection
+   * are folded with membership as one coherent workspace generation.
    */
   addTabToGroup(
     tabId: number,
     groupId: string,
     tabIndex: number | undefined,
-    options: { pinned?: boolean } = {},
+    options: { pinned?: boolean; expectedRevision?: number } = {},
   ): {
     groups: readonly TabGroup[]
     committedOrderedTabIds: readonly number[]
@@ -1724,12 +2073,19 @@ export class TabWorkspaceModel {
     }
     let committedSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
     let groupedWhileCreating = false
+    let transactionExpectedRevision = options.expectedRevision
     if ((nativeGroupId === null || nativeGroupId <= 0) && existing) {
       const seedTabIds = existing.tabIds.length > 0 ? existing.tabIds : groupTabIds
-      const created = this.createNativeGroupForRecord(existing, seedTabIds, targetGroups)
+      const created = this.createNativeGroupForRecord(
+        existing,
+        seedTabIds,
+        targetGroups,
+        transactionExpectedRevision,
+      )
       if (created) {
         nativeGroupId = created.nativeGroupId
         committedSnapshot = created.snapshot
+        transactionExpectedRevision = created.acceptedRevision
       }
       groupedWhileCreating = existing.tabIds.length === 0 && nativeGroupId !== null
     }
@@ -1770,6 +2126,7 @@ export class TabWorkspaceModel {
       }
       try {
         const result = this.native.applyTransaction({
+          ...(transactionExpectedRevision !== undefined ? { expectedRevision: transactionExpectedRevision } : {}),
           label: 'workspace.add-tab-to-group',
           operations: operations as BrowserShellElectronWebContentsTabTransactionOperation[],
         })
@@ -1805,13 +2162,17 @@ export class TabWorkspaceModel {
           candidate.id === groupId ? { ...candidate, nativeGroupId: boundNativeId } : candidate)
       }
     }
+    const committedOrderedTabIds = committedSnapshot?.ids ?? this.pending.orderedTabIds
     this.foldWorkspaceChange(
-      { groups: nextGroups },
+      {
+        groups: nextGroups,
+        splits: orderTabSlotsByTabIds(this.pending.splits, committedOrderedTabIds),
+      },
       { source: 'radius', label: 'workspace.add-tab-to-group' },
     )
     return {
       groups: nextGroups,
-      committedOrderedTabIds: this.pending.orderedTabIds,
+      committedOrderedTabIds,
       committedSnapshot,
       groupTabIds,
     }
@@ -1822,8 +2183,8 @@ export class TabWorkspaceModel {
    * preserved-empty) groups adjust their slot/pinned-band position and
    * refresh native metadata when a live binding exists; member-backed groups
    * lazily materialize when needed, then move as one native block with the
-   * canonical pinned-band metadata refresh. `kind: 'moved'` results carry the
-   * committed order for the caller's split-layout tail.
+   * canonical pinned-band metadata refresh. Member-backed moves fold group
+   * metadata and split-slot order from the same committed native snapshot.
    */
   reorderGroup(
     groupId: string,
@@ -2032,14 +2393,18 @@ export class TabWorkspaceModel {
     if (committedSnapshot) {
       nextGroups = projectGroupsFromCommittedSnapshot(committedSnapshot, nextGroups)
     }
+    const committedOrderedTabIds = committedSnapshot?.ids ?? this.pending.orderedTabIds
     this.foldWorkspaceChange(
-      { groups: nextGroups },
+      {
+        groups: nextGroups,
+        splits: orderTabSlotsByTabIds(this.pending.splits, committedOrderedTabIds),
+      },
       { source: 'radius', label: 'workspace.reorder-group' },
     )
     return {
       kind: 'moved',
       groups: nextGroups,
-      committedOrderedTabIds: this.pending.orderedTabIds,
+      committedOrderedTabIds,
       committedSnapshot,
     }
   }
@@ -2409,10 +2774,178 @@ export class TabWorkspaceModel {
       projectedGroups: summarizeProjectGroupOrder(nextGroups, committedSnapshot.ids),
     })
     this.foldWorkspaceChange(
-      { groups: nextGroups },
+      {
+        groups: nextGroups,
+        splits: orderTabSlotsByTabIds(this.pending.splits, committedSnapshot.ids),
+      },
       { source: 'radius', label: 'workspace.create-group-with-tab' },
     )
     return { groupId: createdGroupId, groups: nextGroups }
+  }
+
+  /**
+   * Attach project metadata and native group membership in one revision-fenced
+   * Electron transaction. Product/chat stores are updated only after this
+   * committed snapshot has been accepted by the caller.
+   */
+  commitProjectAttachment(input: {
+    expectedRevision?: number
+    group: {
+      name: string
+      pinned: boolean
+      pinnedGroupIndex?: number
+      projectId: string
+      workspaceKind?: TabGroup['workspaceKind']
+    }
+    tabId: number
+    tabMetadata: unknown
+  }): WorkspaceProjectAttachmentOutcome | null {
+    if (!this.native) return null
+    const commitBase = this.native.readNativeSnapshot()
+    if (!commitBase.ids.includes(input.tabId)) return null
+
+    const liveTabIds = commitBase.ids
+    const liveTabIdSet = new Set(liveTabIds)
+    const memberTabIds = expandTabIdsToContainingSplitSlots(
+      this.pending.splits,
+      [input.tabId],
+      liveTabIds,
+    ).filter((tabId) => liveTabIdSet.has(tabId))
+    if (memberTabIds.length === 0) memberTabIds.push(input.tabId)
+
+    const currentGroups = this.pending.groups
+    const existing = currentGroups.find((group) =>
+      group.kind === 'project-chat' && group.projectId === input.group.projectId
+    ) ?? null
+    const groupId = existing?.id ?? createTabGroupId()
+    const createdAt = existing?.createdAt ?? Date.now()
+    let proposedGroups = existing
+      ? setTabGroupPinnedModel(currentGroups, groupId, input.group.pinned)
+      : createGroupWithTabModel(
+          currentGroups,
+          memberTabIds[0] ?? input.tabId,
+          input.group.name,
+          groupId,
+          {
+            kind: 'project-chat',
+            managed: false,
+            createdAt,
+            pinned: input.group.pinned,
+            projectId: input.group.projectId,
+            workspaceKind: input.group.workspaceKind,
+          },
+        )
+    for (const memberTabId of memberTabIds) {
+      proposedGroups = addTabToGroupModel(proposedGroups, memberTabId, groupId)
+    }
+    if (input.group.pinned) {
+      proposedGroups = orderPinnedTabGroupsBySection(proposedGroups)
+      if (typeof input.group.pinnedGroupIndex === 'number') {
+        proposedGroups = orderPinnedTabGroupsBySection(reorderPinnedTabGroupOrder(
+          proposedGroups,
+          groupId,
+          input.group.pinnedGroupIndex,
+        ))
+      }
+    }
+    const proposedGroup = proposedGroups.find((group) => group.id === groupId) ?? null
+    if (!proposedGroup) return null
+
+    let nativeGroupId = this.native.resolveLiveNativeGroupId(existing ?? groupId)
+    if (nativeGroupId === null || nativeGroupId <= 0) {
+      nativeGroupId = nativeGroupIdForRecordIdentity(commitBase, groupId)
+    }
+    const operations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
+    if (nativeGroupId === null || nativeGroupId <= 0) {
+      const desiredOrder = orderTabIdsWithPinnedGroups(
+        liveTabIds,
+        pinnedTabIdsFrom(this.pending),
+        proposedGroups,
+      )
+      const memberSet = new Set(memberTabIds)
+      const desiredIndex = desiredOrder.findIndex((tabId) => memberSet.has(tabId))
+      operations.push({
+        type: 'groupTabs',
+        tabs: memberTabIds,
+        options: {
+          title: input.group.name.trim(),
+          metadata: nativeMetadataForGroup(proposedGroup, proposedGroups),
+          ...(input.group.pinned && desiredIndex >= 0
+            ? { groupPlacement: { index: desiredIndex } }
+            : {}),
+        },
+        ref: 'projectGroup',
+      })
+    } else {
+      const currentMembers = commitBase.states
+        .filter((state) => state.groupId === nativeGroupId)
+        .map((state) => state.id)
+      if (!memberTabIds.every((tabId) => currentMembers.includes(tabId))) {
+        operations.push({
+          type: 'groupTabs',
+          tabs: memberTabIds,
+          options: {
+            groupId: nativeGroupId,
+            index: existing?.tabIds.length ?? currentMembers.length,
+          },
+        })
+      }
+      operations.push({
+        type: 'updateTabGroup',
+        groupId: nativeGroupId,
+        properties: nativeTabGroupTitleProperties(proposedGroup, proposedGroups),
+      })
+    }
+    operations.push({
+      type: 'setTabMetadata',
+      tab: input.tabId,
+      metadata: input.tabMetadata,
+    })
+    operations.push(...pinnedGroupMetadataUpdateOperations(
+      proposedGroups,
+      liveNativeGroupIdsFrom(this.pending),
+      new Set([groupId]),
+    ) as BrowserShellElectronWebContentsTabTransactionOperation[])
+
+    let nativeResult: BrowserShellElectronWebContentsTabTransactionResult
+    try {
+      nativeResult = this.native.applyTransaction({
+        expectedRevision: input.expectedRevision ?? commitBase.revision,
+        label: 'workspace.commit-project-attachment',
+        operations,
+      })
+    } catch (error) {
+      console.warn('[workspace-model] failed to commit project attachment', error)
+      return null
+    }
+    const committedNativeGroupId = nativeGroupId && nativeGroupId > 0
+      ? nativeGroupId
+      : nativeResult.groupIds.projectGroup ?? -1
+    if (committedNativeGroupId <= 0) return null
+
+    const withNativeGroup = proposedGroups.map((group) => group.id === groupId
+      ? { ...group, nativeGroupId: committedNativeGroupId }
+      : group)
+    const nextGroups = projectGroupsFromCommittedSnapshot(nativeResult.snapshot, withNativeGroup)
+    const committedGroup = nextGroups.find((group) => group.id === groupId) ?? null
+    if (!committedGroup || !memberTabIds.every((tabId) => committedGroup.tabIds.includes(tabId))) {
+      return null
+    }
+    this.foldNativeCommit({
+      revision: Math.max(nativeResult.acceptedRevision, nativeResult.snapshot.revision),
+      layoutRevision: Math.max(
+        nativeResult.acceptedLayoutRevision,
+        nativeResult.snapshot.layoutRevision,
+      ),
+      ids: nativeResult.snapshot.ids,
+      statesById: new Map(nativeResult.snapshot.states.map((state) => [state.id, state])),
+      activeTabId: nativeResult.snapshot.activeTabId ?? this.pending.activeTabId,
+      cause: { source: 'radius', label: 'workspace.commit-project-attachment' },
+    }, {
+      groups: nextGroups,
+      splits: orderTabSlotsByTabIds(this.pending.splits, nativeResult.snapshot.ids),
+    })
+    return { groupId, nativeResult, snapshot: this.pending }
   }
 
   /**
@@ -2468,18 +3001,18 @@ export class TabWorkspaceModel {
     targetGroup: TabGroupMembershipTarget,
     options: {
       operationId: string
-      liveHandleIds: ReadonlySet<number>
+      expectedRevision?: number
       anchorTabId?: number | null
       anchorPosition?: 'after' | 'before'
+      targetPinned?: boolean
+      targetPinnedIndex?: number | null
     },
   ): Promise<SlotMoveOutcome | null> {
     if (!this.native) return null
     const uniqueTabIds = Array.from(new Set(tabIds))
     const commitBaseSnapshot = this.native.readNativeSnapshot()
-    const expectedRevision = commitBaseSnapshot.revision > 0
-      ? commitBaseSnapshot.revision
-      : undefined
-    const liveTabIds = commitBaseSnapshot.ids.filter((tabId) => options.liveHandleIds.has(tabId))
+    const expectedRevision = options.expectedRevision ?? commitBaseSnapshot.revision
+    const liveTabIds = [...commitBaseSnapshot.ids]
     const blockTabIds = liveTabIds.filter((tabId) => uniqueTabIds.includes(tabId))
     if (blockTabIds.length === 0) return null
 
@@ -2573,6 +3106,9 @@ export class TabWorkspaceModel {
         const orderedMemberTabIds = nextOrder.filter((tabId) => nativeMemberTabIds.has(tabId))
         nativeJoinMemberTabIds = orderedMemberTabIds.length > 0 ? orderedMemberTabIds : null
       } else if (!targetGroup) {
+        const nativeStateByTabId = new Map(
+          commitBaseSnapshot.states.map((state) => [state.id, state]),
+        )
         const nativeGroupIdByTabId = new Map(
           commitBaseSnapshot.states.map((state) => [state.id, state.groupId ?? -1]),
         )
@@ -2580,20 +3116,67 @@ export class TabWorkspaceModel {
           const memberNativeGroupId = nativeGroupIdByTabId.get(tabId)
           return typeof memberNativeGroupId === 'number' && memberNativeGroupId > 0
         })
+        const shouldSetPinnedBlock = options.targetPinned === true || (
+          options.targetPinned === false &&
+          blockTabIds.some((tabId) => nativeStateByTabId.get(tabId)?.pinned === true)
+        )
+        const transactionLabel = shouldSetPinnedBlock
+          ? options.targetPinned
+            ? 'workspace.sidebar-slot.pin-tabs'
+            : 'workspace.sidebar-slot.unpin-tabs'
+          : 'workspace.sidebar-slot.ungroup-tabs'
+        const targetOrderIndex = options.targetPinned
+          ? pinnedDropLeafIndex(
+              liveTabIds.filter((id) => nativeStateByTabId.get(id)?.pinned === true),
+              commitBaseSnapshot.layout as TabSlotsState,
+              blockTabIdSet,
+              options.targetPinnedIndex ?? 0,
+            )
+          : resolvedIndex
+        const projectedOrder = moveTabIdBlockInOrder(
+          liveTabIds,
+          blockTabIds,
+          targetOrderIndex,
+        )
+        const projectedLayout = orderTabSlotsByTabIds(
+          commitBaseSnapshot.layout as TabSlotsState,
+          projectedOrder,
+        )
+        const operations: BrowserShellElectronWebContentsTabTransactionOperation[] =
+          shouldSetPinnedBlock
+            ? [
+                {
+                  type: 'setPinned',
+                  tabs: blockTabIds,
+                  pinned: options.targetPinned === true,
+                  options: { index: targetOrderIndex },
+                },
+                {
+                  type: 'setLayout',
+                  layout: projectedLayout,
+                  anchor: blockTabIds[0],
+                },
+              ]
+            : [
+                ...(shouldUngroupBlock
+                  ? [{ type: 'ungroupTabs' as const, tabs: blockTabIds }]
+                  : []),
+                {
+                  type: 'moveTabs' as const,
+                  tabs: blockTabIds,
+                  placement: resolvedIndex,
+                },
+                {
+                  type: 'setLayout' as const,
+                  layout: projectedLayout,
+                  anchor: blockTabIds[0],
+                },
+              ]
         const result = await this.native.applyTransactionAsync({
           ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-          label: 'workspace.sidebar-slot.ungroup-tabs',
+          label: transactionLabel,
           operationId: options.operationId,
-          operations: [
-            ...(shouldUngroupBlock
-              ? [{ type: 'ungroupTabs' as const, tabs: uniqueTabIds }]
-              : []),
-            {
-              type: 'moveTabs',
-              tabs: uniqueTabIds,
-              placement: resolvedIndex,
-            },
-          ] as BrowserShellElectronWebContentsTabTransactionOperation[],
+          operations,
         })
         committedResult = result
         committedSnapshot = result.snapshot
@@ -2700,7 +3283,12 @@ export class TabWorkspaceModel {
     group: TabGroup,
     tabIds: readonly number[],
     groups: readonly TabGroup[],
-  ): { nativeGroupId: number; snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot } | null {
+    expectedRevision?: number,
+  ): {
+    acceptedRevision: number
+    nativeGroupId: number
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+  } | null {
     if (tabIds.length === 0 || !this.native) return null
     const color = group.color && group.color !== 'grey' ? group.color : undefined
     const memberRecord = groupRecordWithMemberTabIds(group, tabIds)
@@ -2711,6 +3299,7 @@ export class TabWorkspaceModel {
     )
     try {
       const result = this.native.applyTransaction({
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
         label: 'workspace.create-native-group-for-record',
         operations: [{
           type: 'groupTabs',
@@ -2733,7 +3322,9 @@ export class TabWorkspaceModel {
         )] as BrowserShellElectronWebContentsTabTransactionOperation[],
       })
       const nativeGroupId = result.groupIds.group ?? -1
-      return nativeGroupId > 0 ? { nativeGroupId, snapshot: result.snapshot } : null
+      return nativeGroupId > 0
+        ? { acceptedRevision: result.acceptedRevision, nativeGroupId, snapshot: result.snapshot }
+        : null
     } catch (error) {
       console.warn('[workspace-model] failed to create native tab group', error)
       return null
@@ -2871,4 +3462,16 @@ export class TabWorkspaceModel {
       splits: containers.splits ?? previous.splits,
     }
   }
+}
+
+let rendererTabWorkspaceModel: TabWorkspaceModel | null = null
+
+/**
+ * One workspace authority for this renderer window. Electron gives each
+ * BrowserWindow an isolated renderer world, so module lifetime is window
+ * lifetime rather than React provider lifetime.
+ */
+export function getRendererTabWorkspaceModel(): TabWorkspaceModel {
+  rendererTabWorkspaceModel ??= new TabWorkspaceModel()
+  return rendererTabWorkspaceModel
 }

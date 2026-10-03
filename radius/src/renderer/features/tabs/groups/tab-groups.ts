@@ -998,28 +998,6 @@ export function shouldCommitPinnedTabReorderOnRelease({
   )
 }
 
-export function tabToActivateAfterTabGroupCollapse(
-  groups: readonly TabGroup[],
-  orderedTabIds: readonly number[],
-  activeTabId: number | null,
-  groupId: string,
-): number | null {
-  const group = groups.find((candidate) => candidate.id === groupId)
-  if (!group || group.collapsed || activeTabId === null) return null
-
-  const groupedTabIds = new Set(group.tabIds)
-  if (!groupedTabIds.has(activeTabId)) return null
-
-  const activeIndex = orderedTabIds.indexOf(activeTabId)
-  if (activeIndex < 0) return null
-
-  return (
-    orderedTabIds.slice(activeIndex + 1).find((tabId) => !groupedTabIds.has(tabId)) ??
-    orderedTabIds.slice(0, activeIndex).reverse().find((tabId) => !groupedTabIds.has(tabId)) ??
-    null
-  )
-}
-
 export function tabToActivateAfterClosingTabGroup(
   orderedTabIds: readonly number[],
   activeTabId: number | null,
@@ -2496,6 +2474,69 @@ export function restoreTabGroupsFromSnapshot(
     .filter(keepTabGroupAfterFiltering)
     .map(normalizeTabGroupAfterFiltering)
   return removeDuplicateEmptyProjectFolderTabGroups(restoredGroups)
+}
+
+function restoreTabLayoutNodeFromSnapshot(
+  node: BrowserShellPersistedTabLayoutNode,
+  runtimeTabIdByPersistedId: ReadonlyMap<string, number>,
+): TabSlotNode | null {
+  if (node.kind === 'leaf') {
+    const tabId = runtimeTabIdByPersistedId.get(node.tabId)
+    if (typeof tabId !== 'number') return null
+    const metadata = cloneJsonValue(node.metadata)
+    return {
+      kind: 'leaf',
+      id: node.id,
+      tabId,
+      ...(metadata !== undefined ? { metadata } : {}),
+    }
+  }
+
+  const children = node.children
+    .map((child) => restoreTabLayoutNodeFromSnapshot(child, runtimeTabIdByPersistedId))
+    .filter((child): child is TabSlotNode => Boolean(child))
+  if (children.length === 0) return null
+  if (children.length === 1) return children[0]
+  const metadata = cloneJsonValue(node.metadata)
+  return {
+    kind: 'split',
+    id: node.id,
+    axis: node.axis,
+    children,
+    ...(node.sizes?.length === children.length ? { sizes: [...node.sizes] } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
+  }
+}
+
+export function restoreTabLayoutFromSnapshot(
+  snapshot: PersistedTabGroupsSnapshot,
+  tabIdsByIndex: readonly number[],
+): TabSlotsState | null {
+  if (!snapshot.layout) return null
+  const runtimeTabIdByPersistedId = new Map(
+    snapshot.tabs
+      .map((tab, index) => [tab.id, tabIdsByIndex[index]] as const)
+      .filter((entry): entry is readonly [string, number] => typeof entry[1] === 'number'),
+  )
+  const slots = snapshot.layout.slots
+    .map((slot) => {
+      const root = restoreTabLayoutNodeFromSnapshot(slot.root, runtimeTabIdByPersistedId)
+      if (!root) return null
+      const metadata = cloneJsonValue(slot.metadata)
+      return {
+        id: slot.id,
+        root,
+        ...(metadata !== undefined ? { metadata } : {}),
+      }
+    })
+    .filter((slot): slot is TabSlotsState['slots'][number] => Boolean(slot))
+
+  if (slots.length === 0) return null
+  return {
+    slots,
+    activeSlotId: snapshot.layout.activeSlotId,
+    focusedCellId: snapshot.layout.focusedCellId,
+  }
 }
 
 export function restorePinnedTabIdsFromSnapshot(

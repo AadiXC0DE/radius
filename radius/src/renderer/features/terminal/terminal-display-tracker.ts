@@ -14,11 +14,15 @@ export function deriveTerminalTabDisplayState(
   return {
     title: snapshot?.title?.trim() || null,
     cliAppId: detectTerminalCliAppId(snapshot),
+    ...(snapshot?.cwd?.trim() ? { cwd: snapshot.cwd.trim() } : {}),
+    ...(snapshot?.projectPath?.trim() ? { sessionProjectPath: snapshot.projectPath.trim() } : {}),
   }
 }
 
 function displayEquals(a: TerminalTabDisplayState, b: TerminalTabDisplayState): boolean {
-  return a.title === b.title && a.cliAppId === b.cliAppId
+  return a.title === b.title && a.cliAppId === b.cliAppId &&
+    (a.cwd ?? null) === (b.cwd ?? null) &&
+    (a.sessionProjectPath ?? null) === (b.sessionProjectPath ?? null)
 }
 
 /**

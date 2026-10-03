@@ -2,58 +2,60 @@ import type { BrowserShellRecentlyClosedEntryType } from './recently-closed'
 
 export const TAB_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:tab-context-menu:show'
 
-export type TabContextMenuAction =
-  | 'new-tab'
-  | 'new-group'
-  | 'enter-focus-mode'
-  | 'new-tab-to-right'
-  | 'chat-with-tab'
-  | 'open-as-split'
-  | 'reload-tab'
-  | 'duplicate-tab'
-  | 'rename-tab'
-  | 'bookmark-tab'
-  | 'bookmark-tab-in-folder'
-  | 'mute-tab'
-  | 'unmute-tab'
-  | 'stop-media-capture'
-  | 'move-tab-left'
-  | 'move-tab-right'
-  | 'add-left-split'
-  | 'add-right-split'
-  | 'separate-tab-from-split'
-  | 'pin-tab'
-  | 'unpin-tab'
-  | 'close-tab'
-  | 'close-other-tabs'
-  | 'close-tabs-to-right'
-  | 'copy-tab-url'
-  | 'move-tab-to-new-window'
-  | 'reopen-closed-tab'
-  | 'add-tab-to-group'
-  | 'new-tab-in-group'
-  | 'copy-group-links'
-  | 'new-group-with-tab'
-  | 'open-in-finder'
-  | 'pin-group'
-  | 'unpin-group'
-  | 'rename-group'
-  | 'save-group'
-  | 'remove-saved-group'
-  | 'mute-group'
-  | 'unmute-group'
-  | 'move-group-left'
-  | 'move-group-right'
-  | 'toggle-group-collapsed'
-  | 'ungroup-tab'
-  | 'ungroup-group'
-  | 'close-group'
-  | 'delete-group'
-  | 'create-worktree'
-  | 'delete-worktree'
-  | 'open-project-settings'
-  | 'toggle-section-collapsed'
-  | 'close-project-section'
+export const TAB_CONTEXT_MENU_ACTIONS = [
+  'new-tab',
+  'new-group',
+  'enter-focus-mode',
+  'new-tab-to-right',
+  'open-as-split',
+  'reload-tab',
+  'duplicate-tab',
+  'rename-tab',
+  'bookmark-tab',
+  'bookmark-tab-in-folder',
+  'mute-tab',
+  'unmute-tab',
+  'stop-media-capture',
+  'move-tab-left',
+  'move-tab-right',
+  'add-left-split',
+  'add-right-split',
+  'separate-tab-from-split',
+  'pin-tab',
+  'unpin-tab',
+  'close-tab',
+  'close-other-tabs',
+  'close-tabs-to-right',
+  'copy-tab-url',
+  'move-tab-to-new-window',
+  'reopen-closed-tab',
+  'add-tab-to-group',
+  'new-tab-in-group',
+  'copy-group-links',
+  'new-group-with-tab',
+  'open-in-finder',
+  'pin-group',
+  'unpin-group',
+  'rename-group',
+  'save-group',
+  'remove-saved-group',
+  'mute-group',
+  'unmute-group',
+  'move-group-left',
+  'move-group-right',
+  'toggle-group-collapsed',
+  'ungroup-tab',
+  'ungroup-group',
+  'close-group',
+  'delete-group',
+  'create-worktree',
+  'delete-worktree',
+  'open-project-settings',
+  'toggle-section-collapsed',
+  'close-project-section',
+] as const
+
+export type TabContextMenuAction = (typeof TAB_CONTEXT_MENU_ACTIONS)[number]
 
 export type TabContextMenuGroupOption = {
   id: string
@@ -110,12 +112,47 @@ export type TabContextMenuShowRequest = {
   finderTargetPath?: string | null
   screenX: number
   screenY: number
+  /** Selects direct AppKit anchoring for native-sidebar tab/group/project requests. */
+  presentationTarget?: 'native-shell-tab' | 'native-shell-group' | 'native-shell-section'
+  /** Context-click point in the native shell root view's coordinate space. */
+  nativeAnchorPoint?: { x: number; y: number }
 }
 
 export type TabContextMenuShowResponse = {
   action: TabContextMenuAction | null
   handledInMain?: boolean
+  handledInNative?: boolean
   targetGroupId?: string
   targetSavedGroupId?: string
   targetBookmarkFolderId?: string
+}
+
+export type TabContextMenuActionItem = {
+  kind: 'action'
+  identifier: string
+  label: string
+  enabled: boolean
+  action: TabContextMenuAction
+  accelerator?: string
+  color?: string
+  targetGroupId?: string
+  targetSavedGroupId?: string
+  targetBookmarkFolderId?: string
+}
+
+export type TabContextMenuSubmenuItem = {
+  kind: 'submenu'
+  identifier: string
+  label: string
+  enabled: boolean
+  items: TabContextMenuActionItem[]
+}
+
+export type TabContextMenuItem =
+  | { kind: 'separator' }
+  | TabContextMenuActionItem
+  | TabContextMenuSubmenuItem
+
+export type TabContextMenuModel = {
+  items: TabContextMenuItem[]
 }

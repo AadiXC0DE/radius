@@ -6,7 +6,24 @@ import {
   focusContentViewGuestForTab,
   resolveActiveGuestFocusMode,
   shouldFocusActiveGuest,
+  shouldFocusCloseSuccessor,
 } from '../../src/renderer/features/tabs/lib/active-guest-focus.ts'
+
+test('active close transfers only a removed input owner to its committed successor', () => {
+  const close = { closedTabIds: [1], previousActiveTabId: 1, nextActiveTabId: 2 }
+  for (const target of ['page', 'chat-composer', 'browser-chrome'] as const) {
+    assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent: { requestId: 1, targetTabId: 1, target } }), true)
+  }
+  assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent: null }), true)
+  for (const target of ['address-bar', ] as const) {
+    assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent: { requestId: 2, targetTabId: 1, target } }), false)
+  }
+  const focusIntent = { requestId: 3, targetTabId: 2, target: 'page' as const }
+  assert.equal(shouldFocusCloseSuccessor({ ...close, focusIntent }), false)
+  assert.equal(shouldFocusCloseSuccessor({ ...close, previousActiveTabId: 2, focusIntent: null }), false)
+  assert.equal(shouldFocusCloseSuccessor({ ...close, nextActiveTabId: null, focusIntent: null }), false)
+  assert.equal(shouldFocusCloseSuccessor({ ...close, nextActiveTabId: 1, focusIntent: null }), false)
+})
 
 test('active guest focus policy allows active web pages', () => {
   assert.equal(shouldFocusActiveGuest({
@@ -108,4 +125,30 @@ test('tab-targeted guest focus requires both active and native-bound tab identit
   assert.equal(focusContentViewGuestForTab(element, 7, 8), false)
   assert.equal(focusContentViewGuestForTab(element, 7, 7), true)
   assert.equal(focusCount, 1)
+})
+
+test('tab-targeted guest focus prefers the holder-backed WebContents and does not require DOM', () => {
+  let nativeFocusCount = 0
+  let elementFocusCount = 0
+  const webContents = {
+    id: 7,
+    isDestroyed: false,
+    focusContentViewGuest: () => {
+      nativeFocusCount += 1
+      return true
+    },
+  }
+  const element = {
+    focusGuest: () => {
+      elementFocusCount += 1
+      return true
+    },
+    getBoundWebContentsId: () => 7,
+  }
+
+  assert.equal(focusContentViewGuestForTab(null, 7, 7, webContents), true)
+  assert.equal(focusContentViewGuestForTab(element, 7, 7, webContents), true)
+  assert.equal(focusContentViewGuestForTab(element, 6, 7, webContents), false)
+  assert.equal(nativeFocusCount, 2)
+  assert.equal(elementFocusCount, 0)
 })

@@ -1,4 +1,4 @@
-export type BrowserFocusTarget = 'address-bar' | 'browser-chrome' | 'chat-composer' | 'page' | 'sidechat'
+export type BrowserFocusTarget = 'address-bar' | 'browser-chrome' | 'chat-composer' | 'page'
 
 export interface BrowserFocusIntent {
   requestId: number
@@ -11,5 +11,5 @@ export function isBrowserFocusIntent(value: unknown): value is BrowserFocusInten
   const intent = value as BrowserFocusIntent
   return Number.isSafeInteger(intent.requestId) && intent.requestId > 0 &&
     (intent.targetTabId === null || (Number.isInteger(intent.targetTabId) && intent.targetTabId > 0)) &&
-    ['address-bar', 'browser-chrome', 'chat-composer', 'page', 'sidechat'].includes(intent.target)
+    ['address-bar', 'browser-chrome', 'chat-composer', 'page'].includes(intent.target)
 }

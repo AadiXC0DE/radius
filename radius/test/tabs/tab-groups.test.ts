@@ -30,13 +30,13 @@ import {
   reorderPinnedTabGroupOrder,
   resolveSidebarSlotDropTarget,
   restorePinnedTabIdsFromSnapshot,
+  restoreTabLayoutFromSnapshot,
   restoreTabGroupsFromSnapshot,
   serializeTabGroupsSnapshot,
   setTabGroupPinned,
   shouldCommitPinnedTabReorderOnRelease,
   tabMetadataWithChatRestore,
   tabToActivateAfterClosingTabGroup,
-  tabToActivateAfterTabGroupCollapse,
   toggleTabGroupCollapsed,
   type TabGroup,
   type SidebarTabGroupSlot,
@@ -1135,42 +1135,6 @@ test('pinned tab reorder commits from pinned drop-zone release', () => {
     }),
     false,
   )
-})
-
-test('tab group collapse selects the next tab when its active tab is in the group', () => {
-  const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [2], collapsed: false, createdAt: 1 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3], 2, 'group'), 3)
-})
-
-test('tab group collapse falls back to previous tab at the end of the strip', () => {
-  const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [3, 4], collapsed: false, createdAt: 1 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4], 3, 'group'), 2)
-})
-
-test('tab group collapse selects outside the group for active multi-tab groups', () => {
-  const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [2, 3], collapsed: false, createdAt: 1 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4], 2, 'group'), 4)
-})
-
-test('tab group collapse leaves selection alone when collapse should not steal focus', () => {
-  const groups: TabGroup[] = [
-    { id: 'single', name: 'Single', tabIds: [2], collapsed: false, createdAt: 1 },
-    { id: 'multi', name: 'Multi', tabIds: [3, 4], collapsed: false, createdAt: 2 },
-    { id: 'collapsed', name: 'Collapsed', tabIds: [5], collapsed: true, createdAt: 3 },
-  ]
-
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4, 5], 1, 'single'), null)
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [3, 4], 3, 'multi'), null)
-  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4, 5], 5, 'collapsed'), null)
 })
 
 test('closing active tab group selects the next tab outside the group', () => {
@@ -3461,6 +3425,69 @@ test('snapshot restore remaps persisted tab ids to live tab ids', () => {
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
     { ...groups[0], tabIds: [102, 103] },
   ])
+})
+
+test('snapshot restore remaps persisted split layout to live tab ids', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+      { tabId: 30, url: 'https://c.test' },
+    ],
+    [],
+    20,
+    {
+      layout: {
+        slots: [
+          {
+            id: 'split-slot',
+            root: {
+              kind: 'split',
+              id: 'split-root',
+              axis: 'horizontal',
+              sizes: [0.4, 0.6],
+              children: [
+                { kind: 'leaf', id: 'cell-a', tabId: 10 },
+                { kind: 'leaf', id: 'cell-b', tabId: 20 },
+              ],
+            },
+          },
+          {
+            id: 'single-slot',
+            root: { kind: 'leaf', id: 'cell-c', tabId: 30 },
+          },
+        ],
+        activeSlotId: 'split-slot',
+        focusedCellId: 'cell-b',
+      },
+    },
+  )
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabLayoutFromSnapshot(parsed, [101, 102, 103]), {
+    slots: [
+      {
+        id: 'split-slot',
+        root: {
+          kind: 'split',
+          id: 'split-root',
+          axis: 'horizontal',
+          sizes: [0.4, 0.6],
+          children: [
+            { kind: 'leaf', id: 'cell-a', tabId: 101 },
+            { kind: 'leaf', id: 'cell-b', tabId: 102 },
+          ],
+        },
+      },
+      {
+        id: 'single-slot',
+        root: { kind: 'leaf', id: 'cell-c', tabId: 103 },
+      },
+    ],
+    activeSlotId: 'split-slot',
+    focusedCellId: 'cell-b',
+  })
 })
 
 test('snapshot restore keeps empty project folders', () => {

@@ -70,7 +70,11 @@ export default function ProfileSwitcherButton({
 
     setBusy(true)
     try {
-      const result = await window.browserShell.profiles.showProfileSwitcherMenu(screenX, screenY)
+      const result = await window.browserShell.profiles.showProfileSwitcherMenu({
+        presentationTarget: 'screen-point',
+        screenX,
+        screenY,
+      })
       if (!result) return
       if (result.action === 'select-profile') {
         await openProfileWindow(result.profileId)

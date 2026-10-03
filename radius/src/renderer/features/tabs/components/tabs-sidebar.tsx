@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { FolderPlus } from 'lucide-react'
 
 import { TabsSidebarVisibility, TabsSidebarVisibilityContext } from './tabs-sidebar-visibility'
 
@@ -4521,7 +4522,17 @@ function TabsSidebarComponent({ onEnterFocusMode }: Omit<TabsSidebarProps, 'coll
           >
             {projectsSectionCollapsed ? null : projectsSectionEmpty ? (
               <li className="tabs-sidebar__projects-empty-row">
-                <span className="tabs-sidebar__group-empty-label">No projects</span>
+                <button
+                  type="button"
+                  className="tabs-sidebar__projects-empty-add"
+                  aria-label="Add a project"
+                  aria-busy={addingProject ? true : undefined}
+                  disabled={addingProject}
+                  onClick={handleAddProject}
+                >
+                  <FolderPlus className="tabs-sidebar__projects-empty-icon" size={18} strokeWidth={1.7} aria-hidden="true" />
+                  <span className="tabs-sidebar__projects-empty-title">Add a project</span>
+                </button>
               </li>
             ) : (
               <TabsSidebarRows

@@ -10,21 +10,20 @@ function readRadiusSource(path: string): string {
 }
 
 test('newtab start-chat forces a fresh conversation in the current tab', () => {
-  const subscriptionSource = readRadiusSource(
-    'src/renderer/features/tabs/hooks/use-newtab-start-chat-subscription.ts',
+  const routingSource = readRadiusSource(
+    'src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service.ts',
   )
-  const routingSource = readRadiusSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
   const runtimeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
-  assert.match(subscriptionSource, /initialMessage:/)
-  assert.match(subscriptionSource, /clientMessageId,/)
-  assert.match(routingSource, /const startChatInCurrentTab = React\.useCallback/)
+  assert.match(routingSource, /initialMessage:/)
+  assert.match(routingSource, /clientMessageId,/)
+  assert.match(routingSource, /readonly startChatInCurrentTab/)
   assert.match(routingSource, /forceNewConversation: true/)
   assert.match(routingSource, /transitionInPlace: true/)
   assert.match(routingSource, /forceNewConversation\?:\s*boolean/)
   assert.match(routingSource, /transitionInPlace\?:\s*boolean/)
-  assert.match(routingSource, /import \{ flushSync \} from 'react-dom'/)
-  assert.match(routingSource, /runtime\.replaceAddressInPlace\(chatUrl/)
+  assert.doesNotMatch(routingSource, /from 'react'/)
+  assert.match(routingSource, /snapshot\.replaceAddressInPlace\(chatUrl/)
   assert.match(runtimeSource, /function isRadiusCoreChatInPlaceRouteTransition/)
   assert.match(runtimeSource, /function canReplaceHistoryInPlace/)
   assert.match(
@@ -43,21 +42,21 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   )
   assert.match(
     routingSource,
-    /const commitConversationSelection = \(\) => \{[\s\S]*options\.forceNewConversation && !options\.chatId[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface/,
+    /options\.forceNewConversation && !options\.chatId[\s\S]*\? this\.conversations\.createConversation\(request\)[\s\S]*: this\.conversations\.openConversationForSurface/,
   )
   assert.match(
     routingSource,
-    /if \(options\.transitionInPlace\) \{[\s\S]*flushSync\(commitConversationSelection\)[\s\S]*\} else \{[\s\S]*commitConversationSelection\(\)[\s\S]*\}/,
-    'same-document start-chat must commit the conversation before firing the page route-replaced event',
-  )
-  assert.match(
-    routingSource,
-    /setBrowserShellChatContext\([\s\S]*enqueuePageChatMessage\(context, initialMessage\)[\s\S]*const chatUrl = buildRadiusCoreChatPageUrl/,
+    /await this\.enqueueInitialMessage\(browserTabId, identity, options\.initialMessage\)[\s\S]*const chatUrl = buildRadiusCoreChatPageUrl/,
     'the initial message must enter the host queue before the in-place route transition',
   )
   assert.match(
     routingSource,
-    /const context = resolveChatContext\(identity\)[\s\S]*if \(!context\) \{[\s\S]*throw new Error\('Chat context invariant failed for initial message'\)/,
+    /this\.effects\.publishContext\([\s\S]*await this\.effects\.enqueueMessage\(context, initialMessage\)/,
+    'the initial message transaction must publish context before enqueueing',
+  )
+  assert.match(
+    routingSource,
+    /const context = this\.context\.resolveChatContext\(identity\)[\s\S]*if \(!context\) throw new Error\('Chat context invariant failed for initial message'\)/,
     'modern starts must fail the context invariant instead of losing envelope fields in a legacy seed',
   )
   assert.doesNotMatch(routingSource, /Defensive fallback/)
@@ -141,11 +140,11 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   const stylesSource = readRadiusSource('src/renderer/shared/styles/browser-shell.css')
   const chatSurfaceSource = readRadiusSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatBranchDropdownSource = readRadiusSource('src/renderer/features/chat/components/chat-branch-dropdown.tsx')
-  const chatBridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const chatBridgeSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime.ts')
   const chatCommandBridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const chatTitleRequestSource = readRadiusSource('src/renderer/internal-pages/chat/use-chat-title-request.ts')
   const commandHandlersSource = readRadiusSource('src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts')
-  const projectGitBridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-newtab-project-git-bridge.ts')
+  const projectGitBridgeSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-project-git-bridge-service.ts')
   const projectGitSurfaceStateSource = readRadiusSource('src/renderer/features/tabs/internal-pages/project-git-surface-state.ts')
   const projectBranchWorkflowSource = readRadiusSource('src/renderer/internal-pages/shared/use-project-branch-workflow.ts')
   const inputFrameHeightSource = readRadiusSource(
@@ -156,7 +155,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatContractSource, /'newtab:start-chat': channel/)
   assert.match(chatPageSource, /browser-shell:chat-route-replaced/)
   assert.match(chatPageSource, /const \[chatId, setChatId\]/)
-  assert.match(chatPageSource, /<ChatInternalPage chatId=\{chatId\} \/>/)
+  assert.match(chatPageSource, /<ChatInternalPage chatId=\{chatId\} surfaceId=\{surfaceId\} \/>/)
   assert.match(chatPageSource, /<ChatSurfaceCore/)
   assert.match(chatPageSource, /<ChatScrollableTranscript/)
   assert.match(chatPageSource, /<ChatComposerCore/)
@@ -209,7 +208,10 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatCommandBridgeSource, /function buildProjectSnapshot/)
   assert.match(chatCommandBridgeSource, /function resolveReadyChatIdForActiveTab/)
   assert.match(chatCommandBridgeSource, /getBrowserTabExtras\(activeTab\.tabId\)\?\.activeConversationId/)
-  assert.match(chatCommandBridgeSource, /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab/)
+  assert.match(
+    chatCommandBridgeSource,
+    /const effectiveChatId = getSurfaceBinding\(\)\?\.conversationId[\s\S]*?\?\? chatId[\s\S]*?\?\? resolveReadyChatIdForActiveTab/,
+  )
   assert.match(chatCommandBridgeSource, /getBrowserTabExtras: ChatHost\['getBrowserTabExtras'\]/)
   assert.match(
     chatCommandBridgeSource,
@@ -223,8 +225,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(commandHandlersSource, /'chat:attach-project'/)
   assert.match(commandHandlersSource, /'chat:select-recent-project'/)
   assert.match(commandHandlersSource, /'chat:open-url-in-split'/)
-  assert.match(projectGitBridgeSource, /publishProjectGitLiveStatus\(response\)/)
-  assert.match(projectGitBridgeSource, /subscribeProjectGitLiveStatus\(normalizedProjectPath/)
+  assert.match(projectGitBridgeSource, /this\.host\.cache\(nextResponse\)/)
   assert.match(projectGitSurfaceStateSource, /const STORAGE_KEY = 'browser-shell\.project-git\.surface-state\.v1'/)
   assert.match(chatPageSource, /const surfaceProjectAttachment = React\.useMemo/)
   assert.match(chatPageSource, /const project = snapshot\?\.surface\?\.project/)
@@ -380,12 +381,14 @@ test('rich chat composer is promoted to a reusable core implementation', () => {
 
 test('chat internal-page bridge exposes one snapshot stream and one command lane', () => {
   const bridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
-  const hostBridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const hostBridgeSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime-service.ts')
   const turnHydrationSource = readRadiusSource('src/renderer/features/chat/host/browser-shell-chat-turn-hydration.ts')
   const turnStoreSource = readRadiusSource('src/renderer/features/chat/host/browser-shell-radius-turn-store.ts')
   const chatContractSource = readRadiusSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readRadiusSource('src/renderer/internal-pages/chat/main.tsx')
-  const hostSyncSource = readRadiusSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')
+  const hostSyncSource = readRadiusSource(
+    'src/renderer/features/tabs/runtime/renderer-chat-browser-state-service.ts',
+  )
   const chatHostSelectorsSource = readRadiusSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
 
   assert.match(bridgeSource, /chat:snapshot/)
@@ -415,7 +418,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /updateConversationLabel\(/)
   assert.match(bridgeSource, /chat-bridge:send-message-resolved[\s\S]*sendChatSnapshot/)
   assert.match(bridgeSource, /chat-bridge:send-message-rejected[\s\S]*sendChatSnapshot/)
-  assert.match(hostBridgeSource, /browserTabs,/)
+  assert.match(hostBridgeSource, /browserTabs: chatState\.browserTabs/)
   assert.match(bridgeSource, /resolveChatContext\(selected, \{ browserTabs: getDeps\(\)\.browserTabs \}\)/)
   assert.doesNotMatch(bridgeSource, /refreshSelectedChatSnapshotRef/)
   assert.match(
@@ -485,40 +488,22 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /saveChatPageState/)
   assert.match(
     bridgeSource,
-    /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab\(activeTab, getBrowserTabExtras\)[\s\S]*sendChatSnapshot\(effectiveChatId, Boolean\(selected\), selected\?\.conversation\.label, selected, context, seed\)/,
+    /const effectiveChatId = getSurfaceBinding\(\)\?\.conversationId[\s\S]*?\?\? chatId[\s\S]*?\?\? resolveReadyChatIdForActiveTab\(activeTab, getBrowserTabExtras\)[\s\S]*sendChatSnapshot\(effectiveChatId, Boolean\(selected\), selected\?\.conversation\.label, selected, context, seed\)/,
     'bare radius://chat/ should resolve the conversation without reloading the extension page',
   )
 })
 
 test('newtab explicit Pi browser harness tasks stay full-screen when browser navigation starts', () => {
   const subscriptionSource = readRadiusSource(
-    'src/renderer/features/tabs/hooks/use-newtab-start-chat-subscription.ts',
+    'src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service.ts',
   )
-  const routingSource = readRadiusSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
+  const routingSource = subscriptionSource
 
   assert.doesNotMatch(subscriptionSource, /isExplicitPiBrowserHarnessTask\(prompt\)/)
   assert.doesNotMatch(subscriptionSource, /runtime\?\.provider === 'pi'/)
   assert.doesNotMatch(subscriptionSource, /surface,\s*\n\s*runtime,/)
   assert.doesNotMatch(routingSource, /surface\?: 'current-tab' \| 'docked'/)
   assert.doesNotMatch(routingSource, /options\.surface === 'docked'/)
-})
-
-test('Radius Core chat tabs use the contentview without a shell chat fallback', () => {
-  const cellContentSource = readRadiusSource('src/renderer/features/shell/components/browser-cell-content.tsx')
-  const sidePanelSource = readRadiusSource('src/renderer/features/chat/components/chat-side-panel.tsx')
-
-  assert.match(cellContentSource, /\{webContents \? \(/)
-  assert.match(cellContentSource, /<ContentViewportPane/)
-  assert.doesNotMatch(cellContentSource, /StartChatSplitSurface/)
-  assert.doesNotMatch(cellContentSource, /hasActiveChatConversation/)
-  assert.doesNotMatch(cellContentSource, /shouldShowContentViewport/)
-  assert.doesNotMatch(cellContentSource, /shouldShowStartChat/)
-  assert.doesNotMatch(cellContentSource, /isNewtabUrl/)
-  assert.doesNotMatch(cellContentSource, /import \{ ChatSplitSurface \}/)
-  assert.doesNotMatch(cellContentSource, /<ChatSplitSurface/)
-  assert.doesNotMatch(cellContentSource, /parseRadiusCoreExtensionSurfaceUrl/)
-  assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
-  assert.match(sidePanelSource, /<ChatSurface[\s\S]*presentation="fullscreen"[\s\S]*fadeOutContent=\{isNewChatFading\}/)
 })
 
 test('chat cells do not keep legacy terminal host surfaces', () => {

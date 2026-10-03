@@ -22,6 +22,8 @@ import {
   type AgentHarnessModelCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
+import { getRadiusConfig } from './radius-config'
+import { preferenceConfigPath, RUNTIME_PREFERENCE_KEYS } from './radius-config-file'
 
 export type NativeSettingsPreferences = {
   themePreference: ThemePreference
@@ -186,27 +188,26 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
 }
 
 export function getNativeSettingsPreferences(): NativeSettingsPreferences {
-  try {
-    const path = getPreferencesPath()
-    if (!existsSync(path)) {
-      return DEFAULT_SETTINGS_PREFERENCES
-    }
-
-    const parsed = JSON.parse(readFileSync(path, 'utf-8')) as Partial<NativeSettingsPreferences>
-    return sanitizePreferences(parsed)
-  } catch {
-    return DEFAULT_SETTINGS_PREFERENCES
-  }
+  return sanitizePreferences(getNativeSettingsPreferenceOverrides())
 }
 
 export function getNativeSettingsPreferenceOverrides(): Partial<NativeSettingsPreferences> {
+  const config = getRadiusConfig().read()
+  const result: Record<string, unknown> = {}
   try {
     const path = getPreferencesPath()
-    if (!existsSync(path)) return {}
-    return JSON.parse(readFileSync(path, 'utf-8')) as Partial<NativeSettingsPreferences>
-  } catch {
-    return {}
+    if (existsSync(path)) {
+      const runtime = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+      for (const key of RUNTIME_PREFERENCE_KEYS) if (Object.hasOwn(runtime, key)) result[key] = runtime[key]
+    }
+  } catch { /* Runtime caches are expendable; user preferences are not. */ }
+  for (const key of Object.keys(DEFAULT_SETTINGS_PREFERENCES)) {
+    if (RUNTIME_PREFERENCE_KEYS.has(key)) continue
+    const [section, name] = preferenceConfigPath(key)
+    const values = config[section] as Record<string, unknown> | undefined
+    if (values && Object.hasOwn(values, name)) result[key] = values[name]
   }
+  return result as Partial<NativeSettingsPreferences>
 }
 
 export function updateNativeSettingsPreferences(
@@ -217,6 +218,14 @@ export function updateNativeSettingsPreferences(
     ...updates,
   })
 
-  writeJsonAtomic(getPreferencesPath(), next, { space: 2, trailingNewline: false })
+  const changes = Object.keys(updates)
+    .filter(key => Object.hasOwn(next, key) && !RUNTIME_PREFERENCE_KEYS.has(key))
+    .map(key => ({ path: preferenceConfigPath(key), value: next[key as keyof NativeSettingsPreferences] }))
+  if (changes.length) getRadiusConfig().update(changes)
+  if (Object.keys(updates).some(key => RUNTIME_PREFERENCE_KEYS.has(key))) {
+    writeJsonAtomic(getPreferencesPath(), Object.fromEntries(
+      Object.entries(next).filter(([key]) => RUNTIME_PREFERENCE_KEYS.has(key)),
+    ), { space: 2, trailingNewline: false })
+  }
   return next
 }

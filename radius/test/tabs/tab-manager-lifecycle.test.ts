@@ -137,6 +137,24 @@ function alertEvent(id: string) {
   return { event, responses }
 }
 
+test('subscriber failures preserve their stack in the console transport and do not stop other listeners', t => {
+  const f = fixture(t)
+  const manager = f.manager()
+  const error = new RangeError('Maximum call stack size exceeded')
+  error.stack = 'RangeError: Maximum call stack size exceeded\n    at startupSubscriber (fixture.ts:10:3)'
+  const logged = t.mock.method(console, 'error', () => {})
+  let notifications = 0
+  manager.subscribe(() => { throw error })
+  manager.subscribe(() => { notifications += 1 })
+  const guest = new FakeWebContents().asHandle()
+  manager.adopt(guest)
+  manager.updateObservedState(guest, { title: 'Updated title' })
+  assert.ok(notifications > 0)
+  assert.ok(logged.mock.calls.some(({ arguments: args }) =>
+    args[0] === '[tab-manager] subscribe listener threw' && args[1] === error.stack,
+  ))
+})
+
 test('disconnect releases all guest bindings without destroying tabs or clearing their projection', async t => {
   const f = fixture(t)
   const manager = f.manager()

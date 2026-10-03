@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import { encodeWindowId } from '@sandbox-technologies/radius-cli/protocol'
 import { radiusAutomationEnvironment } from '@main/features/automation/automation-server'
 import { radiusCliTerminalEnvironment } from '@main/features/cli/radius-cli-paths'
@@ -10,6 +10,7 @@ import {
   TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
+  TERMINAL_OUTPUT_PAUSED_CHANNEL,
   TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
@@ -19,6 +20,7 @@ import {
   type BrowserShellTerminalActionResponse,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
+  type BrowserShellTerminalOutputPausedRequest,
   type BrowserShellTerminalRunProjectScriptRequest,
   type BrowserShellTerminalSnapshot,
   type BrowserShellTerminalStartRequest,
@@ -43,6 +45,27 @@ function isTerminalEventChannel(channel: string): boolean {
 }
 
 export function registerTerminalHandlers(): void {
+  const ownersBySender = new Map<number, Map<string, string>>()
+  const ownerFor = (sender: WebContents, ownerId: string | undefined): string | undefined => {
+    if (ownerId === undefined) return undefined
+    if (typeof ownerId !== 'string' || ownerId.length === 0 || ownerId.length > 200) throw new Error('Invalid terminal owner')
+    return `${sender.id}:${ownerId}`
+  }
+  const rememberOwner = (sender: WebContents, ownerId: string | undefined, terminalId: string) => {
+    if (!ownerId) return
+    let owned = ownersBySender.get(sender.id)
+    if (!owned) {
+      owned = new Map()
+      ownersBySender.set(sender.id, owned)
+      sender.once('destroyed', () => {
+        for (const [owner, id] of ownersBySender.get(sender.id) ?? []) browserShellTerminalService.stop(id, owner)
+        ownersBySender.delete(sender.id)
+      })
+    }
+    owned.set(ownerId, terminalId)
+  }
+  ipcMain.handle(TERMINAL_OUTPUT_PAUSED_CHANNEL, (event,request:BrowserShellTerminalOutputPausedRequest) =>
+    browserShellTerminalService.setOutputPaused({...request,ownerId:ownerFor(event.sender,request.ownerId) ?? ''}))
   ipcMain.on(
     TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
     (event, request: BrowserShellTerminalEventSubscriptionRequest) => {
@@ -87,18 +110,21 @@ export function registerTerminalHandlers(): void {
         }),
         ...radiusCliTerminalEnvironment(),
       }
-      return browserShellTerminalService.start({ ...request, environment })
+      const ownerId = ownerFor(event.sender, request.ownerId)
+      const result = browserShellTerminalService.start({ ...request, ownerId, environment })
+      if (result.success) rememberOwner(event.sender, ownerId, result.snapshot.id)
+      return result
     },
   )
   ipcMain.handle(
     TERMINAL_WRITE_CHANNEL,
-    (_event, request: BrowserShellTerminalWriteRequest): BrowserShellTerminalActionResponse =>
-      browserShellTerminalService.write(request),
+    (event, request: BrowserShellTerminalWriteRequest): BrowserShellTerminalActionResponse =>
+      browserShellTerminalService.write({ ...request, ownerId: ownerFor(event.sender, request.ownerId) }),
   )
   ipcMain.handle(
     TERMINAL_RESIZE_CHANNEL,
-    (_event, request: BrowserShellTerminalResizeRequest): BrowserShellTerminalActionResponse =>
-      browserShellTerminalService.resize(request),
+    (event, request: BrowserShellTerminalResizeRequest): BrowserShellTerminalActionResponse =>
+      browserShellTerminalService.resize({ ...request, ownerId: ownerFor(event.sender, request.ownerId) }),
   )
   ipcMain.handle(
     TERMINAL_RUN_PROJECT_SCRIPT_CHANNEL,
@@ -107,13 +133,19 @@ export function registerTerminalHandlers(): void {
   )
   ipcMain.handle(
     TERMINAL_STOP_CHANNEL,
-    (_event, request: BrowserShellTerminalStopRequest): BrowserShellTerminalActionResponse =>
-      browserShellTerminalService.stop(request.terminalId),
+    (event, request: BrowserShellTerminalStopRequest): BrowserShellTerminalActionResponse => {
+      const ownerId = ownerFor(event.sender, request.ownerId)
+      if (ownerId) ownersBySender.get(event.sender.id)?.delete(ownerId)
+      return browserShellTerminalService.stop(request.terminalId, ownerId)
+    },
   )
   ipcMain.handle(
     TERMINAL_STOP_SESSION_CHANNEL,
-    (_event, request: BrowserShellTerminalStopSessionRequest): BrowserShellTerminalActionResponse =>
-      browserShellTerminalService.stopSession(request),
+    (event, request: BrowserShellTerminalStopSessionRequest): BrowserShellTerminalActionResponse => {
+      const ownerId = ownerFor(event.sender, request.ownerId)
+      if (ownerId) ownersBySender.get(event.sender.id)?.delete(ownerId)
+      return browserShellTerminalService.stopSession({ ...request, ownerId })
+    },
   )
   ipcMain.handle(
     TERMINAL_LIST_CHANNEL,

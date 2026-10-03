@@ -9,7 +9,6 @@ import { ChatSurfaceCore } from '@renderer/features/chat/components/chat-surface
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import {
   buildChatSurfaceAccentStyle,
-  buildChatSurfaceLayoutStyle,
   buildModelChangeEvents,
   type UserMessageEntry,
 } from '@renderer/features/chat/components/chat-surface.helpers'
@@ -729,7 +728,7 @@ export function ChatRenderBenchmarkPage() {
   }, [configRef, reset, setPreset, snapshot, updateConfig])
 
   const style = React.useMemo(
-    () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle('#4365f5'), { isDockedSideChat: false }),
+    () => buildChatSurfaceAccentStyle('#4365f5'),
     [],
   )
   const summary = metricsSnapshot.summary

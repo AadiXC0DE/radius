@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="back" x1="12" y1="3.5" x2="12" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#74CFF4"/><stop offset="1" stop-color="#238CC7"/></linearGradient>
+    <linearGradient id="front" x1="12" y1="8" x2="12" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#91DDF9"/><stop offset="0.45" stop-color="#64C8F1"/><stop offset="1" stop-color="#3AABE3"/></linearGradient>
+  </defs>
+  <path d="M2 8.5h20v10.25A2.25 2.25 0 0 1 19.75 21H4.25A2.25 2.25 0 0 1 2 18.75Z" fill="#125C90" opacity="0.18"/>
+  <!-- Opaque material is independent of SVG paint-server support in native hosts. -->
+  <path data-radius-folder-solid="back" d="M2 6a2 2 0 0 1 2-2h5.1c.53 0 1.04.21 1.41.59L12 6h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" fill="#4EB3E1"/>
+  <path d="M2 6a2 2 0 0 1 2-2h5.1c.53 0 1.04.21 1.41.59L12 6h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" fill="url(#back)" stroke="#238BBD" stroke-width="0.6"/>
+  <path d="M3 6a1 1 0 0 1 1-1h4.9c.27 0 .52.1.71.29L11.7 7H20" stroke="#D2F2FF" stroke-opacity="0.7" stroke-width="0.6" stroke-linecap="round"/>
+  <rect data-radius-folder-solid="front" x="2" y="8" width="20" height="12" rx="2" fill="#64C8F1"/>
+  <rect x="2" y="8" width="20" height="12" rx="2" fill="url(#front)" stroke="#2B99CE" stroke-width="0.6"/>
+  <path d="M3.25 9.1a1 1 0 0 1 .85-.5h15.8c.37 0 .69.2.85.5" stroke="#E0F7FF" stroke-opacity="0.8" stroke-width="0.6" stroke-linecap="round"/>
+  <path d="M4.1 19.25h15.8" stroke="#218BC4" stroke-opacity="0.35" stroke-width="0.5" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { tabHoverPreviewLayout } from '../../src/renderer/features/tabs/lib/tab-hover-preview-layout.ts'
+import { normalizeTabHoverPreviewPanes } from '../../src/shared/tab-hover-card/contracts.ts'
+import type { TabSlotNode } from '../../src/renderer/features/tabs/lib/tab-slots.ts'
+
+const leaf = (tabId: number): TabSlotNode => ({ kind: 'leaf', id: `leaf-${tabId}`, tabId })
+
+test('split preview projects nested positions, orientations and unequal native weights without mutation', () => {
+  const root: TabSlotNode = { kind: 'split', id: 'root', axis: 'horizontal', sizes: [1, 3], children: [
+    leaf(3), { kind: 'split', id: 'right', axis: 'vertical', sizes: [3, 1], children: [leaf(2), leaf(1)] },
+  ] }
+  const original = structuredClone(root)
+  assert.deepEqual(tabHoverPreviewLayout(root), [
+    { tabId: 3, rect: { x: 0, y: 0, width: 0.25, height: 1 } },
+    { tabId: 2, rect: { x: 0.25, y: 0, width: 0.75, height: 0.75 } },
+    { tabId: 1, rect: { x: 0.25, y: 0.75, width: 0.75, height: 0.25 } },
+  ])
+  assert.deepEqual(root, original)
+})
+
+test('split preview supports equal defaults, a single tab, and large finite weights', () => {
+  for (const sizes of [undefined, [Number.MAX_VALUE, Number.MAX_VALUE]]) {
+    assert.deepEqual(tabHoverPreviewLayout({ kind: 'split', id: 'root', axis: 'vertical', sizes,
+      children: [leaf(1), leaf(2)] }).map(pane => pane.rect), [
+      { x: 0, y: 0, width: 1, height: 0.5 }, { x: 0, y: 0.5, width: 1, height: 0.5 },
+    ])
+  }
+  assert.deepEqual(tabHoverPreviewLayout(leaf(1)), [{ tabId: 1, rect: { x: 0, y: 0, width: 1, height: 1 } }])
+})
+
+test('split preview IPC rejects invalid bounds and retains geometry for unavailable or unsafe rasters', () => {
+  const panes = tabHoverPreviewLayout({ kind: 'split', id: 'root', axis: 'horizontal', children: [leaf(1), leaf(2)] })
+    .map(pane => ({ ...pane, title: 'Page', previewDataUri: 'https://remote.test/image.png' }))
+  const valid = normalizeTabHoverPreviewPanes(panes)!
+  assert.deepEqual(valid.map(pane => pane.previewDataUri), [null, null])
+  assert.deepEqual(valid.map(pane => pane.rect), panes.map(pane => pane.rect))
+  for (const rect of [
+    { x: -0.1, y: 0, width: 0.5, height: 1 }, { x: 0.6, y: 0, width: 0.5, height: 1 },
+    { x: 0, y: 0, width: 0, height: 1 }, { x: 0, y: NaN, width: 1, height: 1 },
+  ]) assert.equal(normalizeTabHoverPreviewPanes([{ ...panes[0], rect }, panes[1]]), null)
+  assert.equal(normalizeTabHoverPreviewPanes([]), null)
+  assert.equal(normalizeTabHoverPreviewPanes([panes[0]]), null)
+  assert.equal(normalizeTabHoverPreviewPanes(Array(33).fill(panes[0])), null)
+})

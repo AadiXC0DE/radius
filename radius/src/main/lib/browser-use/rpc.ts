@@ -1,6 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 
+import { BROWSER_RUN_TIMEOUT_MS } from '../../features/browser-harness/operations/browser-harness-constants.ts'
 import { browserHarnessToolResult } from './redaction.ts'
 import type { ToolResult } from './types.ts'
 
@@ -40,12 +41,7 @@ const SLOW_RPC_METHOD_TIMEOUTS: Record<string, number> = {
   figma_copy_svg: 120_000,
 }
 
-// browser_run cells may legitimately run up to their own timeoutMs (max
-// BROWSER_RUN_TIMEOUT_MS = 30 s) plus the post-action settle window. The
-// transport must never fire first: that turns a structured cell timeout (with
-// partial results and staleCellEffects) into an opaque "RPC request timed
-// out". Mind2Web traces showed exactly that on long goto + waitForLoadState.
-const BROWSER_RUN_MAX_CELL_TIMEOUT_MS = 30_000
+// Allow the cell deadline and post-action settlement to report their own outcome.
 const BROWSER_RUN_RPC_SLACK_MS = 15_000
 
 export function browserRunRpcTimeoutMs(input: unknown): number {
@@ -53,8 +49,8 @@ export function browserRunRpcTimeoutMs(input: unknown): number {
     ? (input as { timeoutMs?: unknown }).timeoutMs
     : undefined
   const cellMs = typeof requested === 'number' && Number.isFinite(requested)
-    ? Math.min(Math.max(requested, 1_000), BROWSER_RUN_MAX_CELL_TIMEOUT_MS)
-    : BROWSER_RUN_MAX_CELL_TIMEOUT_MS
+    ? Math.min(Math.max(requested, 1_000), BROWSER_RUN_TIMEOUT_MS)
+    : BROWSER_RUN_TIMEOUT_MS
   return cellMs + BROWSER_RUN_RPC_SLACK_MS
 }
 

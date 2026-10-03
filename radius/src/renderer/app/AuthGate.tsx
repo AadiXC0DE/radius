@@ -3,21 +3,13 @@ import { GithubOriginalIcon, GoogleOriginalIcon } from '@devicon/react'
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react'
 
 import {
-  WORKOS_AUTH_LOGIN_COMPLETED_EVENT,
-  WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY,
   type BrowserShellWorkOSAuthPasswordResult,
   type BrowserShellWorkOSAuthSession,
   type BrowserShellWorkOSAuthPendingEmailVerification,
 } from '@shared/workos-auth/contracts'
+import { rendererAuthSessionStore } from '@renderer/features/auth/renderer-auth-session-store'
+import '@renderer/shared/styles/auth-gate-assets.css'
 
-const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
-  authenticated: false,
-  user: null,
-  expiresAt: null,
-  sessionId: null,
-  pendingEmailVerification: null,
-}
-const AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS = 8_000
 const NUX_AUTH_BACKDROP_GRID_SIZE = 32
 const NUX_AUTH_BACKDROP_GLOW_RADIUS = 128
 const NUX_AUTH_BACKDROP_COLORS = [
@@ -186,15 +178,6 @@ function NuxAuthBackdrop() {
       />
     </aside>
   )
-}
-
-function markLoginCompletedForNux(): void {
-  try {
-    window.sessionStorage.setItem(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY, '1')
-  } catch {
-    // Session storage can be unavailable in unusual renderer states.
-  }
-  window.dispatchEvent(new CustomEvent(WORKOS_AUTH_LOGIN_COMPLETED_EVENT))
 }
 
 function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
@@ -746,24 +729,16 @@ export function AuthForm({
 }
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  const [session, setSession] = React.useState<BrowserShellWorkOSAuthSession>(EMPTY_SESSION)
-  const [checking, setChecking] = React.useState(true)
-  const [error, setError] = React.useState<string | null>(null)
+  const { session, checking, error } = React.useSyncExternalStore(
+    rendererAuthSessionStore.subscribe,
+    rendererAuthSessionStore.getSnapshot,
+    rendererAuthSessionStore.getSnapshot,
+  )
   const renderCountRef = React.useRef(0)
-  const previousAuthenticatedRef = React.useRef(false)
   renderCountRef.current += 1
 
-  const commitSession = React.useCallback((
-    nextSession: BrowserShellWorkOSAuthSession,
-    options?: { initial?: boolean },
-  ) => {
-    const wasAuthenticated = previousAuthenticatedRef.current
-    const isAuthenticated = nextSession.authenticated
-    previousAuthenticatedRef.current = isAuthenticated
-    setSession(nextSession)
-    if (!options?.initial && !wasAuthenticated && isAuthenticated) {
-      markLoginCompletedForNux()
-    }
+  React.useEffect(() => {
+    rendererAuthSessionStore.start()
   }, [])
 
   React.useEffect(() => {
@@ -776,80 +751,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       hasError: Boolean(error),
     })
   })
-
-  React.useEffect(() => {
-    let mounted = true
-    let settled = false
-    let timedOut = false
-    const startedAt = performance.now()
-    const timeout = window.setTimeout(() => {
-      if (!mounted || settled) return
-      timedOut = true
-      startupDebug('auth-gate:get-session:timeout', {
-        elapsedMs: Math.round(performance.now() - startedAt),
-        timeoutMs: AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS,
-      })
-      commitSession(EMPTY_SESSION, { initial: true })
-      setError(null)
-      setChecking(false)
-    }, AUTH_SESSION_BOOTSTRAP_TIMEOUT_MS)
-
-    startupDebug('auth-gate:get-session:start')
-    void Promise.resolve()
-      .then(() => window.browserShell.auth.getSession())
-      .then((nextSession) => {
-        startupDebug('auth-gate:get-session:resolved', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          authenticated: nextSession.authenticated,
-          hasUser: Boolean(nextSession.user),
-          hasSessionId: Boolean(nextSession.sessionId),
-          expiresAt: nextSession.expiresAt,
-          mounted,
-          timedOut,
-        })
-        if (mounted) commitSession(nextSession, { initial: true })
-      })
-      .catch((caught) => {
-        startupDebug('auth-gate:get-session:rejected', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          error: caught instanceof Error
-            ? { name: caught.name, message: caught.message, stack: caught.stack }
-            : { message: String(caught) },
-          mounted,
-          timedOut,
-        })
-        if (mounted && !timedOut) setError(caught instanceof Error ? caught.message : String(caught))
-      })
-      .finally(() => {
-        settled = true
-        window.clearTimeout(timeout)
-        startupDebug('auth-gate:get-session:finally', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          mounted,
-          timedOut,
-        })
-        if (mounted) setChecking(false)
-      })
-
-    startupDebug('auth-gate:on-changed:subscribe')
-    const unsubscribe = window.browserShell.auth.onChanged((nextSession) => {
-      startupDebug('auth-gate:on-changed:event', {
-        authenticated: nextSession.authenticated,
-        hasUser: Boolean(nextSession.user),
-        hasSessionId: Boolean(nextSession.sessionId),
-        expiresAt: nextSession.expiresAt,
-      })
-      commitSession(nextSession)
-      if (nextSession.authenticated) setError(null)
-    })
-
-    return () => {
-      startupDebug('auth-gate:cleanup')
-      mounted = false
-      window.clearTimeout(timeout)
-      unsubscribe()
-    }
-  }, [commitSession])
 
   if (session.authenticated) return <>{children}</>
   // Keep startup visually quiet while main resolves the persisted session.
@@ -868,7 +769,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <AuthForm
             busy={checking}
             error={error}
-            onAuthenticated={commitSession}
+            onAuthenticated={rendererAuthSessionStore.acceptSession}
             pendingEmailVerification={session.pendingEmailVerification ?? null}
           />
         </div>

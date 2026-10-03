@@ -532,48 +532,6 @@ test('extension newtab project dropdown dismisses when focus moves outside it', 
   )
 })
 
-test('docked chat panel focuses the composer after opening', async () => {
-  const source = await readFile(chatSurfacePath, 'utf8')
-
-  assert.match(
-    source,
-    /const isDockedSideChatComposerVisible = mode === 'docked' &&[\s\S]*resolvedSurfaceId\.startsWith\('sidechat:'\) &&[\s\S]*!activePlanReply/,
-    'focus should only be requested when the docked sidechat composer is visible',
-  )
-  assert.match(
-    source,
-    /editor\?\.view\?\.focus\?\.\(\)/,
-    'docked focus should focus the editor synchronously',
-  )
-  assert.match(
-    source,
-    /const proseMirror = editor\?\.view\?\.dom \?\? inputShellRef\.current\?\.querySelector<HTMLElement>\('\.ProseMirror'\)[\s\S]*proseMirror\?\.focus\(\{ preventScroll: true \}\)/,
-    'docked focus should fall back to the ProseMirror node when the editor handle is not ready',
-  )
-  assert.match(
-    source,
-    /window\.browserShell\.focusBrowserShellHost\(\)[\s\S]*hostFocusPromise\.then\(\(focused\) =>/,
-    'docked focus should first return keyboard routing to the browser shell host',
-  )
-  assert.match(
-    source,
-    /pendingChatInputFocusAttemptRef\.current = focusInput/,
-    'docked focus should wait for editor readiness without timer retries',
-  )
-  assert.doesNotMatch(source, /DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS/)
-  assert.match(source, /!isCurrentBrowserFocusIntent\(intent\)/)
-  assert.match(
-    source,
-    /onEditorReady=\{handleComposerEditorReady\}[\s\S]*onEditorReady\?\.\(\)/,
-    'docked focus should run again when the TipTap editor becomes ready',
-  )
-  assert.match(
-    source,
-    /activeConversation\.browserTabId,[\s\S]*activeConversation\.conversation\.id,[\s\S]*focusChatInput,[\s\S]*isDockedSideChatComposerVisible,[\s\S]*resolvedSurfaceId,/,
-    'focus should rerun for docked panel opens and conversation switches without tracking typing state',
-  )
-})
-
 test('chat surface layout wires drag-over state into the drop-zone frame', async () => {
   const source = await readFile(layoutPath, 'utf8')
 

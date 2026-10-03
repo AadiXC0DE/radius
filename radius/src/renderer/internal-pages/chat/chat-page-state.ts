@@ -27,6 +27,7 @@ export interface PersistedChatPageState {
     queuedMessages: PersistedQueuedComposerMessage[]
     imageAttachments: ChatAttachment[]
     quoteAttachments: PersistedQuoteAttachment[]
+    dismissedPageContextId?: string
   }
   ui: {
     terminalOpen: boolean
@@ -153,6 +154,9 @@ export function normalizeChatPageState(chatId: string, value: unknown): Persiste
       queuedMessages: readQueuedMessages(composer.queuedMessages),
       imageAttachments: readAttachments(composer.imageAttachments),
       quoteAttachments: readQuoteAttachments(composer.quoteAttachments),
+      ...(readString(composer.dismissedPageContextId)
+        ? { dismissedPageContextId: readString(composer.dismissedPageContextId) }
+        : {}),
     },
     ui: {
       terminalOpen: ui.terminalOpen === true,
@@ -170,15 +174,31 @@ const chatPageStateStore = createInternalPageStateStore<PersistedChatPageState>(
   normalize: normalizeChatPageState,
 })
 
-export function loadChatPageState(chatId: string | null | undefined): PersistedChatPageState | null {
-  return chatPageStateStore.load(chatId)
+function storageKey(chatId: string, surfaceId?: string | null): string {
+  const normalizedSurfaceId = surfaceId?.trim() ?? ''
+  return normalizedSurfaceId ? `${normalizedSurfaceId}\u0000${chatId}` : chatId
 }
 
-export function saveChatPageState(chatId: string, patch: ChatPageStatePatch): PersistedChatPageState | null {
+export function loadChatPageState(
+  chatId: string | null | undefined,
+  surfaceId?: string | null,
+): PersistedChatPageState | null {
+  const normalizedChatId = chatId?.trim() ?? ''
+  if (!normalizedChatId) return null
+  const state = chatPageStateStore.load(storageKey(normalizedChatId, surfaceId))
+  return state ? { ...state, chatId: normalizedChatId } : null
+}
+
+export function saveChatPageState(
+  chatId: string,
+  patch: ChatPageStatePatch,
+  surfaceId?: string | null,
+): PersistedChatPageState | null {
   const normalizedChatId = chatId.trim()
   if (!normalizedChatId) return null
-  return chatPageStateStore.update(normalizedChatId, (current) => ({
+  return chatPageStateStore.update(storageKey(normalizedChatId, surfaceId), (current) => ({
     ...current,
+    chatId: normalizedChatId,
     updatedAt: Date.now(),
     composer: {
       ...current.composer,

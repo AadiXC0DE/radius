@@ -20,6 +20,8 @@ import {
   type SiteMenuShowResponse,
 } from '@shared/site-menu/contracts'
 import { createMacNativeSettingsBridge } from '@main/features/settings/native-settings-bridge'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 
 const CERT_FETCH_TIMEOUT_MS = 8000
 
@@ -119,31 +121,54 @@ function fetchCertificateChain(url: string): Promise<Buffer[]> {
 
 export function registerSiteMenuHandlers(): void {
   const bridge = createMacNativeSettingsBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
 
   ipcMain.handle(
     SITE_MENU_SHOW_CHANNEL,
-    (_event, request: SiteMenuShowRequest): SiteMenuShowResponse => {
+    (event, request: SiteMenuShowRequest): SiteMenuShowResponse => {
+      const normalizedRequest: SiteMenuShowRequest = {
+        sourceTabId: Number.isInteger(request?.sourceTabId) && Number(request.sourceTabId) > 0
+          ? Number(request.sourceTabId)
+          : undefined,
+        sourceCellId: request?.sourceCellId === null
+          ? null
+          : typeof request?.sourceCellId === 'string'
+            ? request.sourceCellId.slice(0, 256)
+            : undefined,
+        url: String(request?.url ?? ''),
+        host: String(request?.host ?? ''),
+        secure: Boolean(request?.secure),
+        adsBlocked: Boolean(request?.adsBlocked),
+        autoPip: Boolean(request?.autoPip),
+        threatProtection: request?.threatProtection
+          ? {
+              enabled: Boolean(request.threatProtection.enabled),
+              threatRuleCount: Number(request.threatProtection.threatRuleCount) || 0,
+              allowRuleCount: Number(request.threatProtection.allowRuleCount) || 0,
+              lookalikeTargetCount: Number(request.threatProtection.lookalikeTargetCount) || 0,
+              visitedLookalikeTargetCount:
+                Number(request.threatProtection.visitedLookalikeTargetCount) || 0,
+            }
+          : undefined,
+        screenX: Number(request?.screenX) || 0,
+        screenY: Number(request?.screenY) || 0,
+      }
+
+      const nativeShellId = getNativeBrowserShellIdForWebContents(event.sender)
+      if (
+        process.env.RADIUS_SWIFT_SITE_MENU !== '0' &&
+        nativeShellId &&
+        nativeShellBridge.isSiteMenuAvailable()
+      ) {
+        const response = nativeShellBridge.showSiteMenu(nativeShellId, normalizedRequest)
+        if (response) return response
+        if (normalizedRequest.sourceTabId !== undefined) return { action: null }
+      }
+
       if (!bridge.isAvailable()) return { action: null }
 
       try {
-        const result = bridge.showSiteMenu({
-          url: String(request?.url ?? ''),
-          host: String(request?.host ?? ''),
-          secure: Boolean(request?.secure),
-          adsBlocked: Boolean(request?.adsBlocked),
-          autoPip: Boolean(request?.autoPip),
-          threatProtection: request?.threatProtection
-            ? {
-                enabled: Boolean(request.threatProtection.enabled),
-                threatRuleCount: Number(request.threatProtection.threatRuleCount) || 0,
-                allowRuleCount: Number(request.threatProtection.allowRuleCount) || 0,
-                lookalikeTargetCount: Number(request.threatProtection.lookalikeTargetCount) || 0,
-                visitedLookalikeTargetCount: Number(request.threatProtection.visitedLookalikeTargetCount) || 0,
-              }
-            : undefined,
-          screenX: Number(request?.screenX) || 0,
-          screenY: Number(request?.screenY) || 0,
-        })
+        const result = bridge.showSiteMenu(normalizedRequest)
         return { action: result.action }
       } catch (error) {
         console.error('[browser-shell] site menu bridge error', error)

@@ -102,11 +102,11 @@ const radiusCoreHostApiDispatchSource = readFileSync(
   'utf8',
 )
 const chatInternalPageBridgeSource = readFileSync(
-  resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
+  resolve(repoRoot, 'src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime.ts'),
   'utf8',
 )
-// Command-dispatch logic (incl. the chat conversation-scope push) now lives in
-// the chat-command bridge module the hook installs.
+// Command-dispatch logic (incl. the chat conversation-scope push) lives in
+// the chat-command bridge module the window runtime installs.
 const chatCommandBridgeSource = readFileSync(
   resolve(repoRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
   'utf8',

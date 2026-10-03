@@ -17,6 +17,7 @@
       "@inspector/brand-icons": ["../packages/brand-icons/src/index.tsx"],
       "@inspector/brand/assets/*": ["../packages/brand/src/assets/*"],
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@inspector/ghostty-terminal": ["../packages/ghostty-terminal/src/index.ts"],
       "@sandbox-technologies/radius-cli/protocol": ["../packages/radius-cli/src/protocol.ts"],
       "@inspector/chat-agents": ["../packages/chat-agents/src/index.ts"],
       "@inspector/profile-extractor": ["../packages/profile-extractor/src/index.ts"],

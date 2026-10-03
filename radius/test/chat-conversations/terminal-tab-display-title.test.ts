@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { buildTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
+import { buildTerminalPopoutPageUrl, buildRadiusCoreTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
 import {
   CLAUDE_CODE_TAB_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
@@ -11,6 +11,7 @@ import {
   deriveTerminalTabDisplayMetadata,
   deriveTerminalTabDisplayMetadataForPayload,
   deriveTerminalTabDisplayMetadataForTab,
+  deriveTerminalAddressBarDisplayMetadata,
 } from '../../src/renderer/features/tabs/lib/terminal-tab-display-title.ts'
 
 test('non-terminal tabs do not receive terminal display metadata', () => {
@@ -18,6 +19,40 @@ test('non-terminal tabs do not receive terminal display metadata', () => {
     deriveTerminalTabDisplayMetadata('https://example.com'),
     null,
   )
+})
+
+test('terminal address breadcrumbs use the folder, not the OSC app title, for both terminal URL forms', () => {
+  for (const build of [buildTerminalPopoutPageUrl, buildRadiusCoreTerminalPopoutPageUrl]) {
+    const url = build({ scopeId: 'project:one', conversationId: 'chat:one', terminalInstanceId: 'one',
+      projectPath: '/tmp/untitled folder', projectLabel: 'untitled folder' })
+    assert.deepEqual(deriveTerminalAddressBarDisplayMetadata(url), {
+      displayTitle: 'Terminal', displaySubtitle: 'untitled folder',
+    })
+    assert.deepEqual(deriveTerminalAddressBarDisplayMetadata(url, {
+      title: 'Running a command', cliAppId: 'claude-code', cwd: '/tmp/untitled folder/日本語 docs/',
+      sessionProjectPath: '/tmp/untitled folder',
+    }), { displayTitle: 'Terminal', displaySubtitle: '日本語 docs' })
+    assert.deepEqual(deriveTerminalAddressBarDisplayMetadata(url, { title: null, cliAppId: null, cwd: '/' }),
+      { displayTitle: 'Terminal', displaySubtitle: '/' })
+  }
+})
+
+test('terminal address breadcrumbs handle home, missing context, and non-terminal pages', () => {
+  const url = buildTerminalPopoutPageUrl({ scopeId: 'home', conversationId: 'home',
+    terminalInstanceId: 'one', allowHomeDirectory: true })
+  assert.equal(deriveTerminalAddressBarDisplayMetadata(url)?.displaySubtitle, 'Home')
+  assert.equal(deriveTerminalAddressBarDisplayMetadata(url, {
+    title: null, cliAppId: null, cwd: '/Users/example', sessionProjectPath: '/Users/example/',
+  })?.displaySubtitle, 'Home')
+  assert.equal(deriveTerminalAddressBarDisplayMetadata(url, {
+    title: null, cliAppId: null, cwd: '/Users/example/Documents', sessionProjectPath: '/Users/example',
+  })?.displaySubtitle, 'Documents')
+  assert.deepEqual(deriveTerminalAddressBarDisplayMetadata('radius://terminal/'), {
+    displayTitle: 'Terminal', displaySubtitle: null,
+  })
+  for (const other of ['https://terminal/', 'radius://chat/', 'about:blank', 'not a url', null]) {
+    assert.equal(deriveTerminalAddressBarDisplayMetadata(other), null)
+  }
 })
 
 test('terminal tab title prefers the project label', () => {

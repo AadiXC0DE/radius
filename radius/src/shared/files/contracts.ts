@@ -91,6 +91,8 @@ export type BrowserShellWriteTextFileResponse =
 
 export interface BrowserShellListWorkspaceFilesRequest {
   rootPath: string
+  /** File-picker search ranks the complete bounded index before limiting results. */
+  query?: string
   selectedPath?: string | null
   maxFiles?: number
 }

@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+import process from 'node:process'
+import { setTimeout, clearTimeout } from 'node:timers'
+import { log } from 'node:console'
+
+test('production chat paints context before its app chunk and keeps it through hydration', {
+  skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.RADIUS_CHAT_BUILD,
+  timeout: 60_000,
+}, async () => {
+  const runDir = await mkdtemp(join(tmpdir(), 'radius-page-context-paint-'))
+  const env = { ...process.env, RADIUS_PAGE_CONTEXT_PAINT_RUN: runDir,
+    RADIUS_CHAT_BUILD: resolve(process.env.RADIUS_CHAT_BUILD),
+    ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: {
+      standard: true, secure: true, supportFetchAPI: true, corsEnabled: true,
+    } }]),
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  const child = spawn(resolve(env.RADIUS_ELECTRON_EXEC_PATH), [
+    join(import.meta.dirname, 'fixtures/page-context-first-paint-electron.cjs'), '--use-mock-keychain',
+  ], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let output = ''
+  child.stdout.on('data', chunk => { output += chunk })
+  child.stderr.on('data', chunk => { output += chunk })
+  const timer = setTimeout(() => child.kill('SIGKILL'), 50_000)
+  let code
+  try {
+    code = await new Promise((resolveExit, reject) => {
+      child.once('error', reject)
+      child.once('exit', resolveExit)
+    })
+  } finally { clearTimeout(timer) }
+  const reportText = await readFile(join(runDir, 'result.json'), 'utf8').catch(error => {
+    throw new Error(`First-paint fixture exited with code ${code} before writing its report: ${runDir}\n${output.slice(-6000)}`, { cause: error })
+  })
+  const report = JSON.parse(reportText)
+  assert.equal(code, 0, `${runDir}\n${JSON.stringify(report)}\n${output.slice(-3000)}`)
+  assert.equal(report.passed, true)
+  assert.equal(report.cases.length, 2)
+  log(`Production page-context first-paint evidence: ${runDir}`)
+})

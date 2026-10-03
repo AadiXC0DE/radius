@@ -64,8 +64,16 @@ const workOSContractsSource = readFileSync(
   'utf8',
 )
 const authGateSource = readFileSync(join(process.cwd(), 'src/renderer/app/AuthGate.tsx'), 'utf8')
+const authSessionStoreSource = readFileSync(
+  join(process.cwd(), 'src/renderer/features/auth/renderer-auth-session-store.ts'),
+  'utf8',
+)
 const contentViewRuntimeSource = readFileSync(
   join(process.cwd(), 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
+  'utf8',
+)
+const newtabCommandServiceSource = readFileSync(
+  join(process.cwd(), 'src/renderer/features/tabs/runtime/renderer-newtab-command-service.ts'),
   'utf8',
 )
 const newtabCommandsSource = readFileSync(
@@ -103,7 +111,10 @@ test('WorkOS auth state gates the Radius renderer with a branded sign-in screen'
   assert.match(authGateSource, /import \{ ArrowLeft, Eye, EyeOff \} from 'lucide-react'/)
   assert.match(appSource, /import \{ AuthGate \} from '.\/AuthGate'/)
   assert.match(appSource, /<AuthGate>\s*<AppShell \/>\s*<\/AuthGate>/)
-  assert.match(authGateSource, /window\.browserShell\.auth\.getSession\(\)/)
+  assert.match(authSessionStoreSource, /window\.browserShell\.auth\.getSession\(\)/)
+  assert.match(authSessionStoreSource, /window\.browserShell\.auth\.onChanged\(listener\)/)
+  assert.match(authGateSource, /rendererAuthSessionStore/)
+  assert.match(authGateSource, /React\.useSyncExternalStore\(/)
   assert.match(authGateSource, /if \(session\.authenticated\) return <>\{children\}<\/>/)
   assert.match(authGateSource, /React\.useState<AuthMode>\('signup'\)/)
   assert.match(authGateSource, /data-auth-mode=\{mode\}/)
@@ -232,13 +243,13 @@ test('WorkOS auth state gates the Radius renderer with a branded sign-in screen'
 test('WorkOS login completion advances the NUX once the newtab page is ready', () => {
   assert.match(workOSContractsSource, /WORKOS_AUTH_LOGIN_COMPLETED_EVENT/)
   assert.match(workOSContractsSource, /WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY/)
-  assert.match(authGateSource, /function markLoginCompletedForNux\(\)/)
-  assert.match(authGateSource, /window\.sessionStorage\.setItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY, '1'\)/)
-  assert.match(authGateSource, /window\.dispatchEvent\(new CustomEvent\(WORKOS_AUTH_LOGIN_COMPLETED_EVENT\)\)/)
-  assert.match(authGateSource, /const previousAuthenticatedRef = React\.useRef\(false\)/)
-  assert.match(authGateSource, /commitSession\(nextSession, \{ initial: true \}\)/)
-  assert.match(authGateSource, /!options\?\.initial && !wasAuthenticated && isAuthenticated/)
-  assert.match(authGateSource, /markLoginCompletedForNux\(\)/)
+  assert.match(authSessionStoreSource, /window\.sessionStorage\.setItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY, '1'\)/)
+  assert.match(authSessionStoreSource, /window\.dispatchEvent\(new CustomEvent\(WORKOS_AUTH_LOGIN_COMPLETED_EVENT\)\)/)
+  assert.match(authSessionStoreSource, /initialEventRevision === this\.eventRevision/)
+  assert.match(authSessionStoreSource, /!options\.initial && !wasAuthenticated && session\.authenticated/)
+  assert.match(authGateSource, /rendererAuthSessionStore\.acceptSession/)
+  assert.doesNotMatch(authGateSource, /window\.browserShell\.auth\.onChanged/)
+  assert.doesNotMatch(authGateSource, /window\.browserShell\.auth\.getSession/)
 
   assert.match(newtabCommandsSource, /NEWTAB_AUTH_COMPLETED_CHANNEL/)
   assert.match(newtabCommandsSource, /NEWTAB_AUTH_COMPLETED_DOM_EVENT/)
@@ -248,15 +259,16 @@ test('WorkOS login completion advances the NUX once the newtab page is ready', (
   assert.match(newtabPageSource, /\[NEWTAB_AUTH_COMPLETED_CHANNEL\]: \(payload\) =>/)
   assert.match(newtabPageSource, /new CustomEvent\(NEWTAB_AUTH_COMPLETED_DOM_EVENT/)
 
-  assert.match(contentViewRuntimeSource, /const readyNewtabIdsRef = React\.useRef<Set<number>>\(new Set\(\)\)/)
-  assert.match(contentViewRuntimeSource, /const consumePendingAuthCompletedForNux = React\.useCallback/)
-  assert.match(contentViewRuntimeSource, /window\.sessionStorage\.getItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY\) === '1'/)
-  assert.match(contentViewRuntimeSource, /manager\.list\(\)\.filter\(\(handle\) => readyNewtabIds\.has\(handle\.id\)\)/)
-  assert.match(contentViewRuntimeSource, /postAuthCompletedToNewtabPage\(handle(?: as NewtabHostWebContents)?\)/)
-  assert.match(contentViewRuntimeSource, /window\.sessionStorage\.removeItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY\)/)
-  assert.match(contentViewRuntimeSource, /window\.addEventListener\(WORKOS_AUTH_LOGIN_COMPLETED_EVENT, handleAuthCompleted\)/)
-  assert.match(contentViewRuntimeSource, /readyNewtabIdsRef\.current\.add\(request\.browserTabId\)/)
-  assert.match(contentViewRuntimeSource, /consumePendingAuthCompletedForNux\('newtab-ready'\)/)
+  assert.match(newtabCommandServiceSource, /private readonly readyTabIds = new Set<number>\(\)/)
+  assert.match(newtabCommandServiceSource, /private consumePendingAuthCompleted\(/)
+  assert.match(newtabCommandServiceSource, /storage\?\.getItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY\) === '1'/)
+  assert.match(newtabCommandServiceSource, /binding\.manager\.list\(\)\.filter\(\(handle\) => this\.readyTabIds\.has\(handle\.id\)\)/)
+  assert.match(newtabCommandServiceSource, /postAuthCompletedToNewtabPage\(handle as NewtabHostWebContents\)/)
+  assert.match(newtabCommandServiceSource, /storage\?\.removeItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY\)/)
+  assert.match(newtabCommandServiceSource, /eventTarget\.addEventListener\(WORKOS_AUTH_LOGIN_COMPLETED_EVENT, listener\)/)
+  assert.match(newtabCommandServiceSource, /this\.readyTabIds\.add\(browserTabId\)/)
+  assert.match(newtabCommandServiceSource, /this\.consumePendingAuthCompleted\(owner, generation, 'newtab-ready'\)/)
+  assert.doesNotMatch(contentViewRuntimeSource, /readyNewtabIdsRef|consumePendingAuthCompletedForNux/)
 })
 
 test('WorkOS auth state remains reported by native settings', () => {

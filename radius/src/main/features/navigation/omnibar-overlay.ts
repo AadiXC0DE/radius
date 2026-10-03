@@ -1,6 +1,10 @@
 import { BrowserWindow, ipcMain } from 'electron'
+import { MAX_ACTION_CATALOG_SIZE } from '@shared/actions/contracts'
+import { parseOmnibarSubactionRequest } from './omnibar-native-payload'
 import { getNativeOmnibarOverlayBridge } from '@main/features/navigation/native-omnibar-overlay-bridge'
 import { createOmnibarPresentationController } from '@main/features/navigation/omnibar-presentation-controller'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import {
   enterNativeBrowserSurface,
   leaveNativeBrowserSurface,
@@ -14,9 +18,12 @@ import {
   OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL,
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
+  OMNIBAR_OVERLAY_NATIVE_DIAGNOSTICS_FOR_TEST_CHANNEL,
+  OMNIBAR_OVERLAY_NATIVE_REPLACE_TEXT_FOR_TEST_CHANNEL,
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
   OMNIBAR_OVERLAY_UPDATE_CHANNEL,
   type OmnibarOverlayHideRequest,
+  type NativeOmnibarDiagnostics,
   type OmnibarOverlayScope,
   type OmnibarOverlaySelection,
   type OmnibarOverlaySuggestion,
@@ -26,6 +33,15 @@ import {
 } from '@shared/omnibar-overlay/contracts'
 
 const MAX_OMNIBAR_SUGGESTION_ROWS = 8
+
+type ActiveOmnibarPresenter =
+  | { kind: 'objective-c' }
+  | { kind: 'swift'; shellId: string }
+
+function swiftOmnibarEnabled(): boolean {
+  const value = process.env.RADIUS_SWIFT_OMNIBAR?.trim().toLowerCase()
+  return value !== '0' && value !== 'false'
+}
 
 function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
   if (!rawScope || typeof rawScope !== 'object') return null
@@ -85,6 +101,19 @@ function sanitizeDefaultIndex(rawDefaultIndex: unknown): number | null {
   return rawDefaultIndex
 }
 
+function hasUsableLegacyAnchorRect(request: OmnibarOverlayShowRequest): boolean {
+  const anchor = request?.anchorRect
+  return Boolean(
+    anchor &&
+    Number.isFinite(anchor.x) &&
+    Number.isFinite(anchor.y) &&
+    Number.isFinite(anchor.width) &&
+    anchor.width > 0 &&
+    Number.isFinite(anchor.height) &&
+    anchor.height > 0
+  )
+}
+
 function summarizeSuggestionForDebug(
   suggestion: OmnibarOverlaySuggestion,
   index: number,
@@ -112,11 +141,23 @@ function sanitizeRequest(
   appearance: NativeAppearance = getNativeAppearance(),
 ): OmnibarOverlayShowRequest {
   const anchor = request?.anchorRect
+  const targetTabId = Number(request?.targetTabId)
+  const sourceNativeLayoutRevision = Number(request?.sourceNativeLayoutRevision)
+  const targetCellId = request?.targetCellId === null
+    ? null
+    : typeof request?.targetCellId === 'string' && request.targetCellId.trim().length > 0
+      ? request.targetCellId.slice(0, 256)
+      : undefined
   const maxWidth = Number.isFinite(maxAnchorWidth)
     ? Math.max(320, Math.round(maxAnchorWidth))
     : 4096
   return {
     promptId: String(request?.promptId ?? ''),
+    ...(Number.isInteger(targetTabId) && targetTabId > 0 ? { targetTabId } : {}),
+    ...(targetCellId !== undefined ? { targetCellId } : {}),
+    ...(Number.isInteger(sourceNativeLayoutRevision) && sourceNativeLayoutRevision >= 0
+      ? { sourceNativeLayoutRevision }
+      : {}),
     initialValue: String(request?.initialValue ?? ''),
     selectInitialText: request?.selectInitialText === false ? false : true,
     initialSelectionStart:
@@ -137,6 +178,12 @@ function sanitizeRequest(
     suggestions: Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
       : [],
+    defaultActions: Array.isArray(request?.defaultActions)
+      ? request.defaultActions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
+      : undefined,
+    actions: Array.isArray(request?.actions) ? request.actions.slice(0, MAX_ACTION_CATALOG_SIZE) : undefined,
+    actionsTabEnabled: request?.actionsTabEnabled === true,
+    initialActionsMode: request?.initialActionsMode === true,
     anchorRect: {
       x: typeof anchor?.x === 'number' && Number.isFinite(anchor.x) ? anchor.x : 0,
       y: typeof anchor?.y === 'number' && Number.isFinite(anchor.y) ? anchor.y : 0,
@@ -154,7 +201,14 @@ function sanitizeRequest(
 
 export function registerOmnibarOverlayHandlers(): void {
   const bridge = getNativeOmnibarOverlayBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
+  const activePresenters = new Map<string, ActiveOmnibarPresenter>()
   const presentationController = createOmnibarPresentationController((request) => {
+    const presenter = activePresenters.get(request.promptId)
+    if (presenter?.kind === 'swift') {
+      return nativeShellBridge.updateOmnibox(presenter.shellId, request)
+    }
+    if (presenter?.kind !== 'objective-c') return false
     return bridge.updateOmnibarOverlay(request.promptId, {
       appearance: request.appearance,
       suggestions: request.suggestions,
@@ -167,7 +221,43 @@ export function registerOmnibarOverlayHandlers(): void {
       done: request.done,
     })
   })
-  ipcMain.handle(OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL, () => bridge.isAvailable())
+  ipcMain.handle(OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL, (event) => {
+    const shellId = getNativeBrowserShellIdForWebContents(event.sender)
+    return bridge.isAvailable() || Boolean(
+      swiftOmnibarEnabled() && shellId && nativeShellBridge.isOmniboxAvailable()
+    )
+  })
+  ipcMain.handle(
+    OMNIBAR_OVERLAY_NATIVE_DIAGNOSTICS_FOR_TEST_CHANNEL,
+    (event, rawPromptId: string): NativeOmnibarDiagnostics | null => {
+      if (process.env.BSHELL_TEST_BRIDGE !== '1') return null
+      const promptId = String(rawPromptId ?? '')
+      const shellId = getNativeBrowserShellIdForWebContents(event.sender)
+      if (!shellId) return null
+      const presenter = promptId
+        ? activePresenters.get(promptId)
+        : [...activePresenters.values()].find(
+            (candidate) => candidate.kind === 'swift' && candidate.shellId === shellId,
+          )
+      if (presenter?.kind !== 'swift' || presenter.shellId !== shellId) return null
+      return nativeShellBridge.getOmniboxDiagnosticsForTest(shellId)
+    },
+  )
+  ipcMain.handle(
+    OMNIBAR_OVERLAY_NATIVE_REPLACE_TEXT_FOR_TEST_CHANNEL,
+    (event, rawPromptId: string, rawValue: string): boolean => {
+      if (process.env.BSHELL_TEST_BRIDGE !== '1') return false
+      const promptId = String(rawPromptId ?? '')
+      const presenter = activePresenters.get(promptId)
+      const shellId = getNativeBrowserShellIdForWebContents(event.sender)
+      if (presenter?.kind !== 'swift' || !shellId || presenter.shellId !== shellId) return false
+      return nativeShellBridge.replaceOmniboxTextForTest(
+        shellId,
+        promptId,
+        String(rawValue ?? ''),
+      )
+    },
+  )
   ipcMain.handle(
     OMNIBAR_OVERLAY_SHOW_CHANNEL,
     async (event, rawRequest: OmnibarOverlayShowRequest): Promise<OmnibarOverlayShowResponse> => {
@@ -175,7 +265,17 @@ export function registerOmnibarOverlayHandlers(): void {
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return { action: 'fallback', value: null }
       }
-      if (!bridge.isAvailable()) {
+      const nativeShellId = swiftOmnibarEnabled()
+        ? getNativeBrowserShellIdForWebContents(event.sender)
+        : null
+      const useSwiftPresenter = Boolean(
+        nativeShellId && nativeShellBridge.isOmniboxAvailable()
+      )
+      const hasLegacyFallbackPresentation = hasUsableLegacyAnchorRect(rawRequest)
+      if (
+        !useSwiftPresenter &&
+        (!bridge.isAvailable() || !hasLegacyFallbackPresentation)
+      ) {
         return { action: 'fallback', value: null }
       }
       const request = sanitizeRequest(
@@ -195,46 +295,96 @@ export function registerOmnibarOverlayHandlers(): void {
       }))
       const sourceWindowId = sourceWindow.id
       const surfaceToken = `omnibar:${request.promptId}`
+      const inputHandler = (input: Parameters<Parameters<
+        typeof nativeShellBridge.showOmnibox
+      >[2]>[0]) => {
+        console.log('[browser-shell:omnibar] input', JSON.stringify({
+          promptId: request.promptId,
+          type: input.type ?? 'input',
+          value: input.value,
+          keywordHintActivated: input.keywordHintActivated === true,
+          preventInlineAutocomplete: input.preventInlineAutocomplete === true,
+          selectedSuggestion: input.selectedSuggestion ?? null,
+        }))
+        if (!sourceWindow.isDestroyed()) {
+          sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
+        }
+      }
       let restorePageFocus = true
       enterNativeBrowserSurface(sourceWindowId, {
         kind: 'omnibar',
         token: surfaceToken,
         close: () => {
           restorePageFocus = false
-          bridge.hideOmnibarOverlay(request.promptId)
+          const presenter = activePresenters.get(request.promptId)
+          if (presenter?.kind === 'swift') {
+            nativeShellBridge.hideOmnibox(presenter.shellId, request.promptId)
+          } else {
+            bridge.hideOmnibarOverlay(request.promptId)
+          }
         },
       })
       try {
-        const response = await bridge.showOmnibarOverlay(
+        activePresenters.set(
           request.promptId,
-          sourceWindow.getNativeWindowHandle(),
-          request,
-          (input) => {
-            console.log('[browser-shell:omnibar] input', JSON.stringify({
-              promptId: request.promptId,
-              type: input.type ?? 'input',
-              value: input.value,
-              keywordHintActivated: input.keywordHintActivated === true,
-              preventInlineAutocomplete: input.preventInlineAutocomplete === true,
-              selectedSuggestion: input.selectedSuggestion ?? null,
-            }))
-            if (!sourceWindow.isDestroyed()) {
-              sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
-            }
-          },
+          useSwiftPresenter && nativeShellId
+            ? { kind: 'swift', shellId: nativeShellId }
+            : { kind: 'objective-c' },
         )
+        let response = useSwiftPresenter && nativeShellId
+          ? await nativeShellBridge.showOmnibox(nativeShellId, request, inputHandler)
+          : await bridge.showOmnibarOverlay(
+              request.promptId,
+              sourceWindow.getNativeWindowHandle(),
+              request,
+              inputHandler,
+            )
+        if (
+          response.action === 'fallback' &&
+          useSwiftPresenter &&
+          bridge.isAvailable() &&
+          hasLegacyFallbackPresentation
+        ) {
+          activePresenters.set(request.promptId, { kind: 'objective-c' })
+          response = await bridge.showOmnibarOverlay(
+            request.promptId,
+            sourceWindow.getNativeWindowHandle(),
+            request,
+            inputHandler,
+          )
+        }
         return restorePageFocus ? response : { ...response, restorePageFocus: false }
       } finally {
         presentationController.cancel(request.promptId)
+        const presenter = activePresenters.get(request.promptId)
+        if (presenter?.kind === 'swift') {
+          nativeShellBridge.hideOmnibox(presenter.shellId, request.promptId)
+        }
+        activePresenters.delete(request.promptId)
         leaveNativeBrowserSurface(sourceWindowId, 'omnibar', surfaceToken, 'completed')
       }
     },
   )
 
   ipcMain.handle(OMNIBAR_OVERLAY_UPDATE_CHANNEL, async (event, request: OmnibarOverlayUpdateRequest): Promise<boolean> => {
-    if (!bridge.isAvailable()) return false
     const sourceWindow = BrowserWindow.fromWebContents(event.sender)
     const promptId = String(request?.promptId ?? '')
+    const presenter = activePresenters.get(promptId)
+    if (!presenter) return false
+    if (presenter.kind === 'swift' && getNativeBrowserShellIdForWebContents(event.sender) !== presenter.shellId) return false
+    if (presenter.kind === 'swift' && !nativeShellBridge.isOmniboxAvailable()) return false
+    if (request.subaction !== undefined) {
+      const subaction = parseOmnibarSubactionRequest(request.subaction)
+      if (!subaction || presenter.kind !== 'swift') return false
+      return nativeShellBridge.updateOmnibox(presenter.shellId, {
+        promptId, subaction, suggestions: Array.isArray(request.suggestions)
+          ? request.suggestions.slice(0, MAX_ACTION_CATALOG_SIZE) : [],
+      })
+    }
+    if (presenter.kind === 'swift' && Array.isArray(request.actions)) {
+      return nativeShellBridge.updateOmnibox(presenter.shellId, { promptId, suggestions: [], actions: request.actions.slice(0, MAX_ACTION_CATALOG_SIZE) })
+    }
+    if (presenter.kind === 'objective-c' && !bridge.isAvailable()) return false
     const suggestions = Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
       : []
@@ -277,13 +427,15 @@ export function registerOmnibarOverlayHandlers(): void {
   })
 
   ipcMain.handle(OMNIBAR_OVERLAY_HIDE_CHANNEL, (event, request: OmnibarOverlayHideRequest): boolean => {
-    if (!bridge.isAvailable()) {
-      return false
-    }
     const promptId = String(request?.promptId ?? '')
+    const presenter = activePresenters.get(promptId)
+    if (!presenter) return false
     presentationController.cancel(promptId)
     const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-    const hidden = bridge.hideOmnibarOverlay(promptId)
+    const hidden = presenter?.kind === 'swift'
+      ? nativeShellBridge.hideOmnibox(presenter.shellId, promptId)
+      : bridge.hideOmnibarOverlay(promptId)
+    activePresenters.delete(promptId)
     if (sourceWindow) {
       leaveNativeBrowserSurface(sourceWindow.id, 'omnibar', `omnibar:${promptId}`, 'explicit-hide')
     }

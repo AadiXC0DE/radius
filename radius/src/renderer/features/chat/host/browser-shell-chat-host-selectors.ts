@@ -9,7 +9,10 @@ import type {
   ConversationWorkspace,
   EnsureConversationRequest,
 } from '../context/chat-conversations-state'
-import type { BrowserShellChatHostState, BrowserShellHostBrowserTab } from './browser-shell-chat-host'
+import type {
+  BrowserShellChatHostState,
+  BrowserShellHostBrowserTab,
+} from './browser-shell-chat-host-state'
 
 type ConversationLookupState = Pick<
   BrowserShellChatHostState,

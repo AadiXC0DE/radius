@@ -1,5 +1,3 @@
-import * as React from 'react'
-
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
 
 import {
@@ -33,12 +31,19 @@ function defaultEntry(defaultWidthPx: number): ProjectGitDiffDockStoreEntry {
   return entry
 }
 
-export function useProjectGitDiffDockEntry(
+export const projectGitDiffDockStore = {
+  getSnapshot: store.getSnapshot,
+  subscribe: store.subscribe,
+  getEntry(storeKey: string): ProjectGitDiffDockStoreEntry | undefined {
+    return store.getSnapshot().get(storeKey)
+  },
+}
+
+export function getProjectGitDiffDockEntry(
   storeKey: string,
   defaultWidthPx: number,
 ): ProjectGitDiffDockStoreEntry {
-  const entries = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-  return entries.get(storeKey) ?? defaultEntry(defaultWidthPx)
+  return projectGitDiffDockStore.getEntry(storeKey) ?? defaultEntry(defaultWidthPx)
 }
 
 export function updateProjectGitDiffDockEntry(

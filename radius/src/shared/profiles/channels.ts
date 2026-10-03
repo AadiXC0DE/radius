@@ -8,6 +8,7 @@ export const PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL = 'browser-shell:profiles:i
 export const PROFILE_IMPORT_BROWSER_RUN_CHANNEL = 'browser-shell:profiles:import-browser:run'
 export const PROFILE_IMPORT_BROWSER_PROGRESS_EVENT = 'browser-shell:profiles:import-browser:progress'
 export const PROFILE_OPEN_WINDOW_CHANNEL = 'browser-shell:profiles:open-window'
+export const PROFILE_SWITCH_SPACE_CHANNEL = 'browser-shell:profiles:switch-space'
 export const PROFILE_PICK_DIRECTORY_CHANNEL = 'browser-shell:profiles:pick-directory'
 export const PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL = 'browser-shell:profiles:pick-browser-directory'
 export const PROFILE_CONSUME_IMPORTED_TABS_CHANNEL = 'browser-shell:profiles:consume-imported-tabs'

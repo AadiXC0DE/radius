@@ -133,12 +133,12 @@ test('existing chat pages defer settings-triggered snapshot refresh until host r
 
   assert.match(bridgeSource, /const scheduleActiveTabSnapshotRefresh = \(\) => \{[\s\S]*?setTimeout/)
   assert.match(bridgeSource, /scheduleActiveTabSnapshotRefresh\(\)/)
-  assert.match(bridgeSource, /runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/)
+  assert.match(bridgeSource, /runChatReadyForUrl\(getTab\(\)\?\.url\)/)
   assert.match(bridgeSource, /if \(activeTabSnapshotRefreshTimer\) clearTimeout\(activeTabSnapshotRefreshTimer\)/)
 })
 
 test('internal chat page uses select-runtime and host pushes runtime revision snapshots', async () => {
-  const [internalChatSource, bridgeSource, bridgeHookSource] = await Promise.all([
+  const [internalChatSource, bridgeSource, bridgeRuntimeSource, bridgeBootstrapSource] = await Promise.all([
     readFile(
       join(
         import.meta.dirname,
@@ -156,7 +156,14 @@ test('internal chat page uses select-runtime and host pushes runtime revision sn
     readFile(
       join(
         import.meta.dirname,
-        '../../src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts',
+        '../../src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime-service.ts',
+      ),
+      'utf8',
+    ),
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/tabs/runtime/renderer-chat-internal-page-runtime.ts',
       ),
       'utf8',
     ),
@@ -170,8 +177,8 @@ test('internal chat page uses select-runtime and host pushes runtime revision sn
   assert.match(bridgeSource, /selectedSession = \{ identity: session\.identity, context: optimisticContext \}/)
   assert.match(bridgeSource, /setBrowserShellChatContext\(\s*optimisticContext\.identity\.scopeId/)
   assert.match(bridgeSource, /chatSnapshotRefreshByWebContentsId/)
-  assert.match(bridgeHookSource, /host\.runtimeSelectionRevision/)
-  assert.match(bridgeHookSource, /refreshInstalledChatBridgeSnapshot\(webContentsId\)/)
+  assert.match(bridgeRuntimeSource, /runtimeSelectionRevision: chatState\.runtimeSelectionRevision/)
+  assert.match(bridgeBootstrapSource, /refresh: refreshInstalledChatBridgeSnapshot/)
 })
 
 test('chat page send commands carry the selected runtime and bridge applies it before routing', async () => {

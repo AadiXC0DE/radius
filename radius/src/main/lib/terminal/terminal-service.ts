@@ -7,6 +7,7 @@ import type {
   BrowserShellTerminalStopSessionRequest,
   BrowserShellTerminalWriteRequest,
   BrowserShellTerminalResizeRequest,
+  BrowserShellTerminalOutputPausedRequest,
   BrowserShellTerminalRunProjectScriptRequest,
 } from '@shared/terminal/contracts'
 import { getProjectSettingsSnapshot } from '@main/features/project-settings/project-settings-service'
@@ -23,10 +24,13 @@ import {
   BrowserShellTerminalSession,
   DEFAULT_TERMINAL_INSTANCE_ID,
 } from './terminal-session.ts'
+import { TerminalViewOwners } from './terminal-view-owners.ts'
 
 export class BrowserShellTerminalService {
   private readonly sessionsById = new Map<string, BrowserShellTerminalSession>()
   private readonly sessionIdByKey = new Map<string, string>()
+  private readonly viewOwners = new TerminalViewOwners()
+  private readonly pausedViews = new Map<string, Set<string>>()
 
   start(request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse {
     try {
@@ -44,6 +48,7 @@ export class BrowserShellTerminalService {
       if (existing) {
         const snapshot = existing.getSnapshot()
         if (snapshot.state === 'running' || snapshot.state === 'starting') {
+          this.viewOwners.attach(snapshot.id, request.ownerId)
           const replayData = existing.getReplayData()
           return {
             success: true,
@@ -52,11 +57,14 @@ export class BrowserShellTerminalService {
             replayCursor: existing.getReplayCursor(),
           }
         }
+        this.pausedViews.delete(snapshot.id)
+        this.viewOwners.clear(snapshot.id)
       }
 
       const session = new BrowserShellTerminalSession({ ...request, terminalInstanceId }, projectPath)
       const snapshot = session.start()
       this.sessionsById.set(snapshot.id, session)
+      this.viewOwners.attach(snapshot.id, request.ownerId)
       this.sessionIdByKey.set(key, snapshot.id)
       const replayData = session.getReplayData()
       return {
@@ -76,6 +84,9 @@ export class BrowserShellTerminalService {
   write(request: BrowserShellTerminalWriteRequest): BrowserShellTerminalActionResponse {
     try {
       const session = this.requireSession(request.terminalId)
+      if (request.response && !this.viewOwners.canRespond(request.terminalId, request.ownerId)) {
+        return { success: true, snapshot: session.getSnapshot() }
+      }
       assertWorkspaceActivityAllowed(session.getSnapshot().projectPath)
       return { success: true, snapshot: session.write(request) }
     } catch (error) {
@@ -89,12 +100,36 @@ export class BrowserShellTerminalService {
   resize(request: BrowserShellTerminalResizeRequest): BrowserShellTerminalActionResponse {
     try {
       const session = this.requireSession(request.terminalId)
+      if (request.ownerId) {
+        if (!this.viewOwners.has(request.terminalId, request.ownerId)) throw new Error('An active terminal view lease is required.')
+        if (request.claimControl) this.viewOwners.control(request.terminalId, request.ownerId)
+        if (!this.viewOwners.canRespond(request.terminalId, request.ownerId)) {
+          return { success: true, snapshot: session.getSnapshot() }
+        }
+      }
       return { success: true, snapshot: session.resize(request) }
     } catch (error) {
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
       }
+    }
+  }
+
+  setOutputPaused(request: BrowserShellTerminalOutputPausedRequest): BrowserShellTerminalActionResponse {
+    try {
+    if (typeof request.paused !== 'boolean' || !this.viewOwners.has(request.terminalId,request.ownerId)) {
+      return {success:false,error:'An active terminal view lease is required for output flow control.'}
+    }
+    const owners = this.pausedViews.get(request.terminalId) ?? new Set<string>()
+    if (request.paused) owners.add(request.ownerId)
+    else owners.delete(request.ownerId)
+    if (owners.size) this.pausedViews.set(request.terminalId,owners)
+    else this.pausedViews.delete(request.terminalId)
+    this.requireSession(request.terminalId).setOutputPaused(owners.size > 0)
+    return {success:true}
+    } catch (error) {
+      return {success:false,error:error instanceof Error ? error.message : String(error)}
     }
   }
 
@@ -122,9 +157,18 @@ export class BrowserShellTerminalService {
     }
   }
 
-  stop(terminalId: string): BrowserShellTerminalActionResponse {
+  stop(terminalId: string, ownerId?: string): BrowserShellTerminalActionResponse {
     try {
       const session = this.requireSession(terminalId)
+      if (ownerId) {
+        const paused = this.pausedViews.get(terminalId)
+        paused?.delete(ownerId)
+        if (!paused?.size) {this.pausedViews.delete(terminalId);session.setOutputPaused(false)}
+      } else this.pausedViews.delete(terminalId)
+      if (ownerId && !this.viewOwners.release(terminalId, ownerId)) {
+        return { success: true, snapshot: session.getSnapshot() }
+      }
+      this.viewOwners.clear(terminalId)
       return { success: true, snapshot: session.stop() }
     } catch (error) {
       return {
@@ -146,7 +190,7 @@ export class BrowserShellTerminalService {
       })
       const terminalId = this.sessionIdByKey.get(key)
       if (!terminalId) return { success: true }
-      return this.stop(terminalId)
+      return this.stop(terminalId, request.ownerId)
     } catch (error) {
       return {
         success: false,
@@ -178,7 +222,9 @@ export class BrowserShellTerminalService {
   }
 
   stopAll(): void {
+    this.pausedViews.clear()
     for (const session of this.sessionsById.values()) {
+      this.viewOwners.clear(session.getSnapshot().id)
       session.stop()
     }
   }
@@ -197,7 +243,7 @@ export class BrowserShellTerminalService {
     const matchingSessions = Array.from(this.sessionsById.values()).filter(
       (session) => isPathWithinWorkspace(session.getSnapshot().projectPath, normalizedProjectPath),
     )
-    for (const session of matchingSessions) session.stop()
+    for (const session of matchingSessions) this.stop(session.getSnapshot().id)
     const deadline = Date.now() + 1_500
     while (
       Date.now() < deadline &&

@@ -7,11 +7,12 @@ export type PageZoomIndicatorEventDetail = {
   tabId: number
   command: PageZoomCommand
   zoomPercent: number
+  occurredAtMs: number
 }
 
 export type PageZoomIndicatorState = Pick<
   PageZoomIndicatorEventDetail,
-  'sequence' | 'command' | 'zoomPercent'
+  'sequence' | 'command' | 'zoomPercent' | 'occurredAtMs'
 >
 
 export type PageZoomTarget = {

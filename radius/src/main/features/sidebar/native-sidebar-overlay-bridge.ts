@@ -13,6 +13,7 @@ type NativeSidebarOverlayModule = {
     onIntent: (resultJson: string) => void,
   ) => boolean
   hideSidebarOverlay: (promptId: string) => boolean
+  setSidebarOverlaySuppressedForNativeTarget: (suppressed: boolean) => boolean
 }
 
 export type SidebarOverlayIntent = {
@@ -56,6 +57,7 @@ export type NativeSidebarOverlayBridge = {
     onIntent: (intent: SidebarOverlayIntent) => void,
   ) => boolean
   hideSidebarOverlay: (promptId: string) => boolean
+  setSuppressedForNativeTarget: (suppressed: boolean) => boolean
 }
 
 let cachedBridgeModule: NativeSidebarOverlayModule | null | undefined
@@ -249,6 +251,15 @@ export function getNativeSidebarOverlayBridge(): NativeSidebarOverlayBridge {
         return moduleRef.hideSidebarOverlay(promptId)
       } catch (error) {
         console.error('[browser-shell] sidebar overlay hide failed', error)
+        return false
+      }
+    },
+    setSuppressedForNativeTarget: (suppressed) => {
+      if (!moduleRef) return false
+      try {
+        return moduleRef.setSidebarOverlaySuppressedForNativeTarget(suppressed)
+      } catch (error) {
+        console.error('[browser-shell] sidebar overlay target suppression failed', error)
         return false
       }
     },

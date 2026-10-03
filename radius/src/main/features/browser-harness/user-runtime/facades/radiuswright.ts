@@ -65,7 +65,6 @@ export function withLocatorVerbsLazy<T>(pending: Promise<T[]>): LazyLocatorVerbL
     nth: async (index: number) => (await resolved)[index],
   })
 }
-
 export function withLocatorVerbs<T>(items: T[]): LocatorVerbList<T> {
   return Object.assign(items, {
     count: async () => items.length,

@@ -22,6 +22,51 @@ registerHooks({
 
 const { TabManager } = await import('../../src/renderer/features/tabs/lib/tab-manager.ts')
 
+for (const scenario of [
+  'explicit-target', 'missing-target', 'target-destroyed-in-queue',
+  'native-active', 'no-native-active', 'invalid-native-active',
+] as const) {
+  test(`close-active never substitutes a highlighted neighbor: ${scenario}`, async () => {
+    const { createNativeTab, restoreWindow } = installWebContentsCreate()
+    try {
+      const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+      const neighbor = createNativeTab('https://fixture.invalid/neighbor')
+      const selected = createNativeTab('radius://terminal')
+      Object.defineProperty(neighbor, 'highlighted', { value: true })
+      Object.defineProperty(selected, 'highlighted', { value: true })
+      manager.adopt(neighbor)
+      manager.adopt(selected)
+      const getSnapshot = window.webContents.getCurrentWindowSnapshot
+      window.webContents.getCurrentWindowSnapshot = () => ({
+        ...getSnapshot(),
+        activeTabId: scenario === 'no-native-active' ? null
+          : scenario === 'invalid-native-active' ? 999 : selected.id,
+      })
+      const requested: number[] = []
+      const prepared: number[] = []
+      window.browserShell.closeNativeActiveTabFast = async (request) => {
+        requested.push(request.tabId)
+        return { closed: false, reason: 'fixture-blocked', activeTabId: selected.id,
+          revision: 2, layoutRevision: 2 }
+      }
+      const explicit = scenario === 'missing-target' ? 999
+        : scenario === 'explicit-target' || scenario === 'target-destroyed-in-queue'
+          ? selected.id : undefined
+      const pending = manager.requestCloseActiveTab({
+        ...(explicit === undefined ? {} : { activeTabId: explicit }),
+        beforeClose: (handle) => { prepared.push(handle.id); return undefined },
+      })
+      if (scenario === 'target-destroyed-in-queue') selected.destroy()
+      await pending
+      const expected = scenario === 'explicit-target' || scenario === 'native-active'
+        ? [selected.id] : []
+      assert.deepEqual(requested, expected)
+      assert.deepEqual(prepared, expected, 'no restore metadata for an unintended tab')
+      assert.equal(neighbor.isDestroyed, false)
+    } finally { restoreWindow() }
+  })
+}
+
 class FakeWebContents extends EventTarget {
   readonly id: number
   url: string
@@ -1099,7 +1144,7 @@ test('TabManager authoritative order cancels the destroyed-handle fallback rende
   }
 })
 
-test('TabManager demotes persistent project metadata before an accepted close', async () => {
+test('TabManager leaves persistent project removal to the accepted native close', async () => {
   const {
     closeMetadataSnapshots,
     createNativeTab,
@@ -1133,18 +1178,18 @@ test('TabManager demotes persistent project metadata before an accepted close', 
 
     assert.equal(
       (closeMetadataSnapshots[0]?.[0] as typeof persistentMetadata).electronPersistentTab.kind,
-      'none',
+      'project',
     )
     assert.equal(
       (tab.metadata as typeof persistentMetadata).electronPersistentTab.kind,
-      'none',
+      'project',
     )
   } finally {
     restoreWindow()
   }
 })
 
-test('TabManager restores persistent project metadata when close is blocked', async () => {
+test('TabManager never changes persistent project metadata when close is blocked', async () => {
   const { closeMetadataSnapshots, createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'radius://newtab' })
@@ -1164,12 +1209,110 @@ test('TabManager restores persistent project metadata when close is blocked', as
     assert.deepEqual(result.blockedTabIds, [tab.id])
     assert.equal(
       (closeMetadataSnapshots[0]?.[0] as typeof persistentMetadata).electronPersistentTab.kind,
-      'none',
+      'project',
     )
     assert.deepEqual(tab.metadata, persistentMetadata)
   } finally {
     restoreWindow()
   }
+})
+
+for (const kind of ['project', 'group', 'pinned'] as const) {
+  for (const mode of ['batch', 'active'] as const) {
+    test(`revision-fenced ${mode} close of a ${kind} tab does not invalidate its own revision`, async () => {
+      const { createNativeTab, restoreWindow } = installWebContentsCreate()
+      try {
+        const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+        const closing = createNativeTab('radius://chat/')
+        const retained = createNativeTab('radius://chat/')
+        const metadata = { electronPersistentTab: { id: `fixture-${kind}`, kind }, projectPath: '/tmp/owned-close-fixture' }
+        closing.setMetadata(metadata)
+        manager.adopt(closing)
+        manager.adopt(retained)
+        let nativeRevision = 41
+        let metadataWrites = 0
+        closing.setMetadata = (next) => {
+          metadataWrites += 1
+          nativeRevision += 1
+          closing.metadata = next
+          return true
+        }
+        const close = async (_tabs: unknown, options: { expectedRevision?: number }) => {
+          if (options.expectedRevision !== nativeRevision) {
+            throw new Error('Tab strip close expected revision is stale')
+          }
+          assert.deepEqual(closing.metadata, metadata, 'native close owns persistence retirement')
+          return {
+            closedTabIds: [closing.id], blockedTabIds: [],
+            results: { [closing.id]: { closed: true } },
+            ids: [retained.id], activeTabId: retained.id,
+            acceptedRevision: ++nativeRevision, acceptedLayoutRevision: 7,
+          }
+        }
+        window.webContents.closeTabs = close as typeof window.webContents.closeTabs
+        window.webContents.closeActiveTab = ((options) => close([], options)) as typeof window.webContents.closeActiveTab
+        const result = mode === 'batch'
+          ? await manager.requestCloseTabs([closing], { expectedRevision: 41 })
+          : (await manager.requestCloseActiveTab({ activeTabId: closing.id, expectedRevision: 41 })).closeResult
+        assert.deepEqual(result.closedTabIds, [closing.id])
+        assert.equal(metadataWrites, 0, 'no metadata-demote or restore side transactions')
+        assert.deepEqual(manager.list().map(tab => tab.id), [retained.id])
+      } finally { restoreWindow() }
+    })
+  }
+}
+
+test('stale project close still rejects without altering persistence or retrying', async () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+    const tab = createNativeTab('radius://chat/')
+    const metadata = { electronPersistentTab: { id: 'stale-project', kind: 'project' } }
+    tab.setMetadata(metadata)
+    manager.adopt(tab)
+    let requests = 0
+    let metadataWrites = 0
+    tab.setMetadata = () => { metadataWrites += 1; return true }
+    window.webContents.closeTabs = async (_tabs, options) => {
+      requests += 1
+      assert.equal(options?.expectedRevision, 40, 'do not remove or refresh the caller fence')
+      throw new Error('Tab strip close expected revision is stale')
+    }
+    await assert.rejects(manager.requestCloseTabs([tab], { expectedRevision: 40 }), /expected revision is stale/)
+    assert.equal(requests, 1)
+    assert.equal(metadataWrites, 0)
+    assert.deepEqual(tab.metadata, metadata)
+    assert.deepEqual(manager.list().map(tab => tab.id), [tab.id])
+  } finally { restoreWindow() }
+})
+
+test('cancelled or partially accepted group close never overwrites metadata changed during the prompt', async () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+    const first = createNativeTab('https://fixture.invalid/first')
+    const blocked = createNativeTab('https://fixture.invalid/blocked')
+    first.setMetadata({ electronPersistentTab: { id: 'first', kind: 'project' } })
+    blocked.setMetadata({ electronPersistentTab: { id: 'blocked', kind: 'project' } })
+    manager.adopt(first)
+    manager.adopt(blocked)
+    let metadataWrites = 0
+    const concurrent = { electronPersistentTab: { id: 'blocked', kind: 'project' }, titleOverride: 'edited during prompt' }
+    const originalSetMetadata = blocked.setMetadata.bind(blocked)
+    blocked.setMetadata = (value) => { metadataWrites += 1; return originalSetMetadata(value) }
+    window.webContents.closeTabs = async () => {
+      blocked.metadata = concurrent
+      return {
+        closedTabIds: [first.id], blockedTabIds: [blocked.id],
+        results: { [first.id]: { closed: true }, [blocked.id]: { closed: false, reason: 'beforeunload-cancelled' } },
+        ids: [blocked.id], acceptedRevision: 42, acceptedLayoutRevision: 7,
+      }
+    }
+    const result = await manager.requestCloseTabs([first, blocked], { expectedRevision: 41 })
+    assert.deepEqual(result.closedTabIds, [first.id])
+    assert.deepEqual(blocked.metadata, concurrent)
+    assert.equal(metadataWrites, 0)
+  } finally { restoreWindow() }
 })
 
 test('TabManager atomically replaces a destroyed non-owning wrapper for a live native tab', async () => {

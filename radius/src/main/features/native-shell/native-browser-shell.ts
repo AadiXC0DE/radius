@@ -1,0 +1,613 @@
+import {
+  BrowserWindow,
+  ipcMain,
+  webContents as electronWebContents,
+  type WebContents,
+} from 'electron'
+
+import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
+import { NativeShellReadiness } from './native-shell-readiness'
+import { NativeSpaceCommandRouter } from './native-space-command-router'
+import { NativeBrowserShellPaneResizeController } from './native-browser-shell-pane-resize'
+import {
+  emitBrowserHarnessPaneResized,
+  hasBrowserHarnessPaneResizeListeners,
+} from '../browser-harness/session/pane-resize-events'
+import {
+  NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
+  NATIVE_BROWSER_SHELL_HIDE_CHANNEL,
+  NATIVE_BROWSER_SHELL_INTENT_EVENT,
+  NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
+  NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,
+  NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
+  NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT,
+  type NativeBrowserShellCommandResult,
+  type NativeBrowserShellGeometry,
+  type NativeBrowserShellRect,
+  type NativeBrowserShellState,
+  type NativeBrowserShellViewportDiagnostics,
+  type NativeBrowserShellViewportsReady,
+} from '@shared/native-shell/contracts'
+import {
+  sanitizeNativeBrowserShellCommandResult,
+  sanitizeNativeBrowserShellState,
+} from '@shared/native-shell/sanitize'
+import {
+  NativeBrowserShellMainRendererGeometryController,
+  NativeBrowserShellViewportGeometryController,
+  type NativeBrowserShellMainRendererTarget,
+  type NativeBrowserShellViewportHostTarget,
+} from '@shared/native-shell/viewport-geometry-controller'
+import type {
+  NativeTearOutTargetPresentationEvent,
+  TearOutTargetBarLayoutRequest,
+} from '@shared/tabs/tab-tearout'
+import { resolveNativeBrowserShellViewportRect } from './native-browser-shell-viewport-geometry'
+import { resolvePageWindowDragRect } from '../window/page-window-drag-policy'
+import {
+  NativeBrowserShellViewportFocusController,
+  type NativeViewportFocusTarget,
+} from './native-browser-shell-viewport-focus'
+
+type NativeShellBrowserWindow = BrowserWindow
+  & Partial<NativeBrowserShellMainRendererTarget>
+  & Partial<NativeBrowserShellViewportHostTarget>
+  & Partial<NativeViewportFocusTarget>
+  & {
+  getMainWebContentsViewBounds?: () => NativeBrowserShellRect | null
+  attachDetachedBrowserSurface?: (webContentsHandleId: number) => boolean
+}
+type ContentViewWebContentsRegistry = typeof electronWebContents & {
+  _getContentViewHandleDevToolsTopologyForTest?: (id: number) => unknown
+}
+
+type NativeBrowserShellOwner = {
+  sender: WebContents
+  sourceWindow: NativeShellBrowserWindow
+  onDestroyed: () => void
+  state: NativeBrowserShellState
+  mainRendererGeometry: NativeBrowserShellMainRendererGeometryController
+  viewportGeometry: NativeBrowserShellViewportGeometryController
+  viewportFocus: NativeBrowserShellViewportFocusController
+  geometryRetryTimer: ReturnType<typeof setTimeout> | null
+  geometryRetryAttempts: number
+  latestGeometry: NativeBrowserShellGeometry | null
+}
+
+const owners = new Map<string, NativeBrowserShellOwner>()
+const presentationListeners = new Map<number, Set<() => void>>()
+
+export function subscribeNativeBrowserShellPresentation(sender: WebContents, listener: () => void): () => void {
+  const listeners = presentationListeners.get(sender.id) ?? new Set<() => void>()
+  presentationListeners.set(sender.id, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) presentationListeners.delete(sender.id)
+  }
+}
+
+function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  for (const listener of presentationListeners.get(owner.sender.id) ?? []) {
+    try { listener() } catch (error) { console.warn('[native-shell] presentation listener failed', error) }
+  }
+}
+const shellReadiness = new NativeShellReadiness()
+const GEOMETRY_RETRY_DELAY_MILLISECONDS = 25
+const GEOMETRY_RETRY_LIMIT = 80
+
+function ownerForWindowId(windowId: number): NativeBrowserShellOwner | null {
+  for (const owner of owners.values()) {
+    if (owner.sourceWindow.id === windowId) return owner
+  }
+  return null
+}
+
+function ownerForSender(sender: WebContents): NativeBrowserShellOwner | null {
+  for (const owner of owners.values()) {
+    if (owner.sender === sender) return owner
+  }
+  return null
+}
+
+/**
+ * Undefined means this renderer has no native shell and may use DOM geometry.
+ * Null means AppKit owns geometry but has no visible matching viewport, so a
+ * stale renderer rectangle must not be used as a fallback.
+ */
+export function getNativeBrowserShellViewportRect(
+  sender: WebContents,
+  targetWebContentsId: number | null | undefined,
+): NativeBrowserShellRect | null | undefined {
+  const owner = ownerForSender(sender)
+  if (!owner) return undefined
+  if (
+    typeof targetWebContentsId !== 'number'
+    || !Number.isSafeInteger(targetWebContentsId)
+    || targetWebContentsId <= 0
+  ) return null
+  return resolveNativeBrowserShellViewportRect(
+    owner.state,
+    owner.latestGeometry,
+    targetWebContentsId,
+  )
+}
+
+/** Page dialogs remain visible in unfocused split panes, but must not take keyboard focus. */
+export function getNativeBrowserShellDialogPresentation(sender: WebContents, targetWebContentsId: number) {
+  const owner = ownerForSender(sender)
+  if (!owner) return undefined
+  const pageViewportBounds = resolveNativeBrowserShellViewportRect(
+    owner.state, owner.latestGeometry, targetWebContentsId, { includeUnfocused: true },
+  ) ?? undefined
+  return { pageViewportBounds, visible: Boolean(pageViewportBounds),
+    keyboardActive: Boolean(pageViewportBounds) && owner.state.activeTabId === targetWebContentsId }
+}
+
+function screenRect(
+  rect: NativeBrowserShellRect,
+  contentBounds: Electron.Rectangle,
+): NativeBrowserShellRect {
+  return {
+    x: contentBounds.x + rect.x,
+    y: contentBounds.y + rect.y,
+    width: rect.width,
+    height: rect.height,
+  }
+}
+
+export function getNativeBrowserShellPageWindowDragRect(sender: WebContents, targetId: number): NativeBrowserShellRect | null {
+  const owner = ownerForSender(sender)
+  if (!owner || owner.sourceWindow.isDestroyed() || owner.sourceWindow.isFullScreen()
+    || owner.sourceWindow.isSimpleFullScreen()) return null
+  const tab = owner.sourceWindow.getBrowserTabs().find(tab =>
+    (tab as typeof tab & { webContentsHandleId?: number }).webContentsHandleId === targetId,
+  )
+  if (!tab?.active || !tab.webContents || tab.webContents.isDestroyed()) return null
+  const rect = resolvePageWindowDragRect(owner.state, owner.latestGeometry, targetId, tab.webContents.getZoomFactor())
+  return rect ? screenRect(rect, owner.sourceWindow.getContentBounds()) : null
+}
+
+/**
+ * Returns undefined when the window has no AppKit shell, null when AppKit is
+ * attached but not currently a tear-out target, and screen-space geometry
+ * otherwise. This distinction prevents the native path from falling back to
+ * stale hidden DOM measurements.
+ */
+export function getNativeBrowserShellTearOutTargetLayout(
+  windowId: number,
+): TearOutTargetBarLayoutRequest | null | undefined {
+  const owner = ownerForWindowId(windowId)
+  if (!owner) return undefined
+  const layout = owner.latestGeometry?.tearOutTargetLayout ?? null
+  if (!layout) return null
+  const contentBounds = owner.sourceWindow.getContentBounds()
+  return {
+    orientation: 'vertical',
+    tabBarRect: screenRect(layout.tabBarRect, contentBounds),
+    slots: layout.slots.map((slot) => ({
+      tabId: slot.tabId,
+      tabIds: [...slot.tabIds],
+      rect: screenRect(slot.rect, contentBounds),
+    })),
+  }
+}
+
+export function updateNativeBrowserShellTearOutTarget(
+  windowId: number,
+  event: NativeTearOutTargetPresentationEvent,
+): boolean {
+  const owner = ownerForWindowId(windowId)
+  if (!owner) return false
+  return getNativeBrowserShellBridge().updateTearOutTarget(owner.state.shellId, event)
+}
+
+export function nativeBrowserShellTearOutSource(
+  windowId: number, operationId: string, tabId: number,
+  action: 'capture' | 'claim' | 'release' | 'position',
+) {
+  const owner = ownerForWindowId(windowId)
+  if (!owner || owner.sourceWindow.isDestroyed()) return null
+  return getNativeBrowserShellBridge().tearOutSource(owner.state.shellId, operationId, tabId, action)
+}
+
+function windowContentBounds(window: BrowserWindow): NativeBrowserShellRect {
+  const bounds = window.getContentBounds()
+  return { x: 0, y: 0, width: bounds.width, height: bounds.height }
+}
+
+function createMainRendererGeometryController(
+  window: NativeShellBrowserWindow,
+): NativeBrowserShellMainRendererGeometryController | null {
+  if (typeof window.setMainWebContentsViewBoundsOverride !== 'function') return null
+  const primaryWebContents = window.webContents
+  return new NativeBrowserShellMainRendererGeometryController({
+    setMainWebContentsViewBoundsOverride: (rect) => {
+      // WebContents emits destroyed before BrowserWindow always reports it.
+      // Its primary view is already gone; clearing that view must be a no-op
+      // so teardown can still release viewport subscriptions and shell owners.
+      if (window.isDestroyed() || primaryWebContents.isDestroyed()) return rect === null
+      return window.setMainWebContentsViewBoundsOverride?.(rect) === true
+    },
+  })
+}
+
+function createViewportGeometryController(
+  window: NativeShellBrowserWindow,
+  viewportFocus: NativeBrowserShellViewportFocusController,
+  onViewportsReady: (receipt: NativeBrowserShellViewportsReady) => void,
+): NativeBrowserShellViewportGeometryController | null {
+  if (typeof window.setBrowserTabViewports !== 'function') return null
+  const paneResize = new NativeBrowserShellPaneResizeController({
+    getBrowserTabs: () => window.getBrowserTabs?.() ?? [],
+  }, {
+    hasListeners: hasBrowserHarnessPaneResizeListeners,
+    emit: emitBrowserHarnessPaneResized,
+  })
+  return new NativeBrowserShellViewportGeometryController({
+    setBrowserTabViewports: (viewports) => {
+      const applied = viewportFocus.setViewports(viewports)
+      if (applied) paneResize.publish(viewports)
+      return applied
+    },
+    focusBrowserTabViewport: (webContentsId) => (
+      window.focusBrowserTabViewport?.(webContentsId) === true
+    ),
+  }, onViewportsReady)
+}
+
+function readRect(value: unknown): NativeBrowserShellRect | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const rect = value as Partial<NativeBrowserShellRect>
+  if (
+    typeof rect.x !== 'number'
+    || typeof rect.y !== 'number'
+    || typeof rect.width !== 'number'
+    || typeof rect.height !== 'number'
+  ) return null
+  return {
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+  }
+}
+
+function readViewportDiagnostics(
+  owner: NativeBrowserShellOwner,
+  webContentsId: number,
+): NativeBrowserShellViewportDiagnostics | null {
+  const geometryOwnsTarget =
+    owner.state.singlePaneLayout.targetWebContentsId === webContentsId
+    || owner.latestGeometry?.managedViewportTargetWebContentsIds.includes(webContentsId) === true
+    || owner.latestGeometry?.splitViewports.some(
+      (viewport) => viewport.targetWebContentsId === webContentsId,
+    ) === true
+  if (!geometryOwnsTarget) return null
+  const registry = electronWebContents as ContentViewWebContentsRegistry
+  const raw = registry._getContentViewHandleDevToolsTopologyForTest?.(webContentsId)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const topology = raw as Record<string, unknown>
+  return {
+    geometry: owner.latestGeometry,
+    mainRendererBounds: readRect(owner.sourceWindow.getMainWebContentsViewBounds?.()),
+    viewportOwner: topology.viewportOwner === 'browser-window'
+      || topology.viewportOwner === 'renderer-element'
+      || topology.viewportOwner === 'none'
+      ? topology.viewportOwner
+      : null,
+    hostViewportRectOverrideActive: topology.hostViewportRectOverrideActive === true,
+    hostViewportRectOverride: readRect(topology.hostViewportRectOverride),
+    hostViewportVisibilityOverrideActive:
+      topology.hostViewportVisibilityOverrideActive === true,
+    hostViewportVisibilityOverride:
+      typeof topology.hostViewportVisibilityOverride === 'boolean'
+        ? topology.hostViewportVisibilityOverride
+        : null,
+    rendererViewportRect: readRect(topology.rendererViewportRect),
+    viewportVisible: typeof topology.viewportVisible === 'boolean'
+      ? topology.viewportVisible
+      : null,
+    viewportRect: readRect(topology.viewportRect),
+    guestNativeBoundsInWindow: readRect(topology.guestNativeBoundsInWindow),
+  }
+}
+
+function clearGeometryRetry(owner: NativeBrowserShellOwner): void {
+  if (owner.geometryRetryTimer === null) return
+  clearTimeout(owner.geometryRetryTimer)
+  owner.geometryRetryTimer = null
+}
+
+function scheduleGeometryRetry(owner: NativeBrowserShellOwner): void {
+  if (
+    owner.geometryRetryTimer !== null
+    || owner.geometryRetryAttempts >= GEOMETRY_RETRY_LIMIT
+  ) return
+  owner.geometryRetryAttempts += 1
+  owner.geometryRetryTimer = setTimeout(() => {
+    owner.geometryRetryTimer = null
+    if (owners.get(owner.state.shellId) !== owner) return
+    const mainRendererResult = applyMainRendererGeometry(owner)
+    const viewportResult = owner.viewportGeometry.reconcile(owner.state)
+    notifyPresentation(owner)
+    if (mainRendererResult === 'pending' || viewportResult === 'pending') {
+      scheduleGeometryRetry(owner)
+    } else owner.geometryRetryAttempts = 0
+  }, GEOMETRY_RETRY_DELAY_MILLISECONDS)
+}
+
+function applyMainRendererGeometry(
+  owner: NativeBrowserShellOwner,
+): ReturnType<NativeBrowserShellMainRendererGeometryController['reapplyLatest']> {
+
+  return owner.mainRendererGeometry.reapplyLatest(owner.state)
+}
+
+function reconcileGeometry(owner: NativeBrowserShellOwner): void {
+  const mainRendererResult = applyMainRendererGeometry(owner)
+  const viewportResult = owner.viewportGeometry.reconcile(owner.state)
+  notifyPresentation(owner)
+  if (mainRendererResult === 'pending' || viewportResult === 'pending') {
+    scheduleGeometryRetry(owner)
+  } else {
+    clearGeometryRetry(owner)
+    owner.geometryRetryAttempts = 0
+  }
+}
+
+export function getNativeBrowserShellIdForWebContents(
+  sender: WebContents,
+): string | null {
+  for (const [shellId, owner] of owners) {
+    if (owner.sender === sender) return shellId
+  }
+  return null
+}
+
+export function waitForNativeBrowserShell(sender: WebContents): Promise<void> {
+  return getNativeBrowserShellBridge().isAvailable() ? shellReadiness.wait(sender) : Promise.resolve()
+}
+
+export function transitionNativeBrowserShellSpace(source: WebContents, target: WebContents, direction: -1 | 1): boolean {
+  const sourceId = getNativeBrowserShellIdForWebContents(source)
+  const targetId = getNativeBrowserShellIdForWebContents(target)
+  return Boolean(sourceId && targetId && getNativeBrowserShellBridge().transitionSpace(sourceId, targetId, direction))
+}
+
+export function openNativeBrowserShellTabSearch(
+  sender: WebContents,
+  allowCollapsedSidebarReveal: boolean,
+): boolean {
+  const shellId = getNativeBrowserShellIdForWebContents(sender)
+  if (!shellId) return false
+  return getNativeBrowserShellBridge().openTabSearch(
+    shellId,
+    allowCollapsedSidebarReveal,
+  )
+}
+
+export function requestNativeBrowserShellSidebarToggle(sender: WebContents): boolean {
+  const shellId = getNativeBrowserShellIdForWebContents(sender)
+  if (!shellId) return false
+  return getNativeBrowserShellBridge().requestSidebarToggle(shellId)
+}
+
+export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean {
+  const shellId = getNativeBrowserShellIdForWebContents(sender)
+  if (!shellId) return false
+  return getNativeBrowserShellBridge().requestSplitMenu(shellId)
+}
+
+export function registerNativeBrowserShellHandlers(options: {
+  spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
+  selectSpace?: (source: BrowserWindow, profileId: string) => Promise<void>
+} = {}): () => void {
+  const bridge = getNativeBrowserShellBridge()
+  const projectSpaces = (state: NativeBrowserShellState, sender: WebContents) => {
+    if (options.spacesForSender) state.spaces = options.spacesForSender(sender)
+    return state
+  }
+
+  const releaseOwner = (shellId: string, hide: boolean): boolean => {
+    const owner = owners.get(shellId)
+    if (owner) {
+      shellReadiness.markDetached(owner.sender)
+      clearGeometryRetry(owner)
+      owner.viewportFocus.release()
+      owner.mainRendererGeometry.release()
+      owner.viewportGeometry.release()
+      owner.sender.removeListener('destroyed', owner.onDestroyed)
+      owners.delete(shellId)
+      notifyPresentation(owner)
+    }
+    return hide ? bridge.hide(shellId) : owner !== undefined
+  }
+
+  ipcMain.handle(
+    NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
+    (event, rawState: NativeBrowserShellState): boolean => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) return false
+      const state = projectSpaces(sanitizeNativeBrowserShellState(rawState), event.sender)
+      if (!state.shellId) return false
+      const nativeSourceWindow = sourceWindow as NativeShellBrowserWindow
+      if (typeof nativeSourceWindow.getBrowserTabs !== 'function'
+        || typeof nativeSourceWindow.setBrowserTabHighlighted !== 'function'
+        || typeof nativeSourceWindow.setBrowserTabViewports !== 'function') {
+        console.error('[native-shell] Required native viewport focus APIs are unavailable.')
+        return false
+      }
+      const viewportFocus = new NativeBrowserShellViewportFocusController(
+        nativeSourceWindow as NativeViewportFocusTarget,
+        (error) => console.error('[native-shell] Failed to activate focused split pane', error),
+      )
+      const mainRendererGeometry = createMainRendererGeometryController(nativeSourceWindow)
+      const viewportGeometry = createViewportGeometryController(nativeSourceWindow, viewportFocus, (receipt) => {
+        const currentOwner = owners.get(state.shellId)
+        if (
+          currentOwner?.viewportGeometry !== viewportGeometry
+          || currentOwner.sender !== event.sender
+          || event.sender.isDestroyed()
+        ) return
+        event.sender.send(NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT, receipt)
+      })
+      if (!mainRendererGeometry || !viewportGeometry) return false
+      const sender = event.sender
+      const existingOwner = owners.get(state.shellId)
+      if (existingOwner && existingOwner.sender.id !== sender.id) return false
+      if (existingOwner) releaseOwner(state.shellId, true)
+      if (
+        mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow)) !== 'applied'
+      ) return false
+      const onDestroyed = () => {
+        if (owners.get(state.shellId)?.sender !== sender) return
+        releaseOwner(state.shellId, true)
+      }
+      const owner: NativeBrowserShellOwner = {
+        sender,
+        sourceWindow: nativeSourceWindow,
+        onDestroyed,
+        state,
+        mainRendererGeometry,
+        viewportGeometry,
+        viewportFocus,
+        geometryRetryTimer: null,
+        geometryRetryAttempts: 0,
+        latestGeometry: null,
+      }
+      owners.set(state.shellId, owner)
+      sender.once('destroyed', onDestroyed)
+      const selectSpace = options.selectSpace
+      const spaceCommands = selectSpace ? new NativeSpaceCommandRouter({
+        current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
+          !sourceWindow.isDestroyed() && sourceWindow.webContents === sender ? owner.state : null,
+        select: profileId => selectSpace(sourceWindow, profileId),
+        acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
+      }) : null
+      const shown = bridge.show(
+        state.shellId,
+        sourceWindow.getNativeWindowHandle(),
+        state,
+        (intent) => {
+          if (owners.get(state.shellId) === owner && !sender.isDestroyed()) {
+            if (intent.action === 'select-space' && spaceCommands) {
+              void spaceCommands.dispatch(intent)
+              return
+            }
+            sender.send(NATIVE_BROWSER_SHELL_INTENT_EVENT, intent)
+          }
+        },
+        (geometry) => {
+          if (owners.get(state.shellId) === owner && !sender.isDestroyed()) {
+            owner.latestGeometry = geometry
+            owner.mainRendererGeometry.receive(geometry, owner.state)
+            const mainRendererResult = applyMainRendererGeometry(owner)
+            clearGeometryRetry(owner)
+            owner.geometryRetryAttempts = 0
+            const viewportResult = owner.viewportGeometry.receive(geometry, owner.state)
+            notifyPresentation(owner)
+            if (mainRendererResult === 'pending' || viewportResult === 'pending') {
+              scheduleGeometryRetry(owner)
+            }
+          }
+        },
+      )
+      if (!shown) {
+        releaseOwner(state.shellId, false)
+        return false
+      }
+      reconcileGeometry(owner)
+      shellReadiness.markAttached(sender)
+      return true
+    },
+  )
+
+  ipcMain.handle(
+    NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,
+    (event, rawState: NativeBrowserShellState): boolean => {
+      const state = projectSpaces(sanitizeNativeBrowserShellState(rawState), event.sender)
+      if (!state.shellId) return false
+      const owner = owners.get(state.shellId)
+      if (
+        !owner
+        || owner.sender !== event.sender
+        || state.revision < owner.state.revision
+      ) return false
+      const previousState = owner.state
+      owner.state = state
+      const mainRendererResult = owner.mainRendererGeometry.applyState(
+            state,
+            windowContentBounds(owner.sourceWindow),
+          )
+      if (mainRendererResult !== 'applied') {
+        owner.state = previousState
+        {
+          owner.mainRendererGeometry.applyState(
+            previousState,
+            windowContentBounds(owner.sourceWindow),
+          )
+        }
+        return false
+      }
+      const updated = bridge.update(state.shellId, state)
+      if (!updated) {
+        owner.state = previousState
+        {
+          owner.mainRendererGeometry.applyState(
+            previousState,
+            windowContentBounds(owner.sourceWindow),
+          )
+        }
+        return false
+      }
+      reconcileGeometry(owner)
+      return updated
+    },
+  )
+
+  ipcMain.handle(
+    NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
+    (event, rawResult: NativeBrowserShellCommandResult): boolean => {
+      const result = sanitizeNativeBrowserShellCommandResult(rawResult)
+      if (!result) return false
+      const owner = owners.get(result.shellId)
+      if (
+        !owner ||
+        owner.sender !== event.sender ||
+        result.sourceRevision > owner.state.revision
+      ) return false
+      return bridge.acknowledgeCommand(result.shellId, result)
+    },
+  )
+
+  ipcMain.handle(NATIVE_BROWSER_SHELL_HIDE_CHANNEL, (event, rawShellId: string): boolean => {
+    const shellId = String(rawShellId ?? '').slice(0, 256)
+    if (!shellId || owners.get(shellId)?.sender !== event.sender) return false
+    return releaseOwner(shellId, true)
+  })
+
+  ipcMain.handle(
+    NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
+    (event, rawWebContentsId: number): NativeBrowserShellViewportDiagnostics | null => {
+      const shellId = getNativeBrowserShellIdForWebContents(event.sender)
+      const owner = shellId ? owners.get(shellId) : null
+      const webContentsId = Number(rawWebContentsId)
+      if (!owner || !Number.isInteger(webContentsId) || webContentsId <= 0) return null
+      return readViewportDiagnostics(owner, webContentsId)
+    },
+  )
+  // Registry mutations update retained/hidden windows synchronously, before a
+  // later renderer IPC can publish a stale singleton bootstrap projection.
+  return () => {
+    if (!options.spacesForSender) return
+    for (const owner of owners.values()) {
+      if (owner.sender.isDestroyed()) continue
+      const next = projectSpaces({ ...owner.state }, owner.sender)
+      if (JSON.stringify(next.spaces) === JSON.stringify(owner.state.spaces)) continue
+      const previous = owner.state
+      owner.state = next
+      if (!bridge.update(next.shellId, next)) owner.state = previous
+    }
+  }
+}

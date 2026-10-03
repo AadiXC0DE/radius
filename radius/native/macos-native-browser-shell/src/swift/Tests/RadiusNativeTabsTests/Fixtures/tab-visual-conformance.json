@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "row": {
+    "height": 34,
+    "spacing": 4,
+    "cornerRadius": 12,
+    "horizontalPadding": 8,
+    "iconSize": 18,
+    "groupedIconSize": 16,
+    "iconTitleGap": 8,
+    "closeControlSize": 22,
+    "trailingControlRightInset": 6,
+    "titleFontSize": 13,
+    "titleFontWeight": 400
+  },
+  "motion": {
+    "rowDurationMilliseconds": 200,
+    "fastDurationMilliseconds": 80,
+    "collapseDurationMilliseconds": 220,
+    "springResponse": 0.3,
+    "springDampingRatio": 0.82
+  },
+  "light": {
+    "activeText": [0, 0, 0, 1],
+    "inactiveText": [0, 0, 0, 1],
+    "secondaryText": [64, 64, 64, 0.76],
+    "mutedText": [115, 115, 115, 1],
+    "hoverSurface": [255, 255, 255, 0.5],
+    "activeSurface": [255, 255, 255, 1],
+    "activeShadows": [
+      { "offsetX": 0, "offsetY": 1, "blur": 1, "color": [15, 23, 42, 0.06] },
+      { "offsetX": 0, "offsetY": 2, "blur": 5, "color": [15, 23, 42, 0.05] }
+    ]
+  },
+  "dark": {
+    "activeText": [255, 255, 255, 1],
+    "inactiveText": [255, 255, 255, 0.7],
+    "secondaryText": [212, 212, 212, 0.76],
+    "mutedText": [163, 163, 163, 1],
+    "hoverSurface": [255, 255, 255, 0.105],
+    "activeSurface": [53, 52, 63, 1],
+    "activeShadows": [
+      { "offsetX": 0, "offsetY": 1, "blur": 3, "color": [255, 255, 255, 0.18] },
+      { "offsetX": 0, "offsetY": 8, "blur": 18, "color": [255, 255, 255, 0.1] }
+    ]
+  },
+  "interaction": {
+    "activeCloseVisibleAtRest": false,
+    "closeVisibleOnHover": true,
+    "closeVisibleWhileLoading": true
+  }
+}

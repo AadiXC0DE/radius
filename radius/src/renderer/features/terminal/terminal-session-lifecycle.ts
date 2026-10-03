@@ -1,85 +1,56 @@
 import type { BrowserShellTerminalStopSessionRequest } from '@shared/terminal/contracts'
+import { registerTabDestroyedCleanup, unregisterTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
+import { disposeRetainedTerminalView } from './terminal-view-retention'
 
-import {
-  registerTabDestroyedCleanup,
-  unregisterTabDestroyedCleanup,
-} from '@renderer/features/tabs/state/tab-destroyed-cleanup'
-
-import { disposeRetainedTerminalViewsForSession } from './terminal-view-retention'
-
-/**
- * Ownership ledger for pty sessions: which browser tabs reference each
- * session key. The main-process terminal service keeps ptys alive
- * across renderer unmounts (that's what makes tab switches non-lossy),
- * so something must say when a pty is no longer reachable from any UI.
- * The rule: a session dies when the last browser tab that started or
- * attached it is destroyed. A session shared between a chat tab's dock
- * and a popout tab survives until both close.
- */
-interface TerminalSessionRecord {
+interface TerminalViewOwnership {
+  sessionKey: string
+  retainKey: string
   terminalId: string | null
-  stopSessionRequest: BrowserShellTerminalStopSessionRequest
-  owners: Set<number>
+  request: BrowserShellTerminalStopSessionRequest & { ownerId: string }
+  browserTabs: Set<number>
 }
 
-const sessionsByKey = new Map<string, TerminalSessionRecord>()
-
-function terminalSessionCleanupKey(sessionKey: string): string {
-  return `terminal-session:${sessionKey}`
-}
+// Local entries retain UI and subscribe to tab destruction. Main owns the
+// cross-renderer lease count, so closing a popout cannot kill another view's PTY.
+const viewsByOwner = new Map<string, TerminalViewOwnership>()
+const cleanupKey = (ownerId: string) => 'terminal-view:' + ownerId
 
 export function registerTerminalSessionOwner(
   sessionKey: string,
-  browserTabId: number,
-  stopSessionRequest: BrowserShellTerminalStopSessionRequest,
+  browserTabId: number | undefined,
+  request: BrowserShellTerminalStopSessionRequest & { ownerId: string },
+  retainKey: string,
 ): void {
-  let record = sessionsByKey.get(sessionKey)
+  let record = viewsByOwner.get(request.ownerId)
   if (!record) {
-    record = { terminalId: null, stopSessionRequest, owners: new Set() }
-    sessionsByKey.set(sessionKey, record)
-  } else {
-    record.stopSessionRequest = stopSessionRequest
+    record = { sessionKey, retainKey, terminalId: null, request, browserTabs: new Set() }
+    viewsByOwner.set(request.ownerId, record)
   }
-  if (record.owners.has(browserTabId)) return
-  record.owners.add(browserTabId)
-  registerTabDestroyedCleanup(
-    browserTabId,
-    terminalSessionCleanupKey(sessionKey),
-    () => releaseTerminalSessionOwner(sessionKey, browserTabId),
-  )
+  if (browserTabId === undefined || record.browserTabs.has(browserTabId)) return
+  record.browserTabs.add(browserTabId)
+  registerTabDestroyedCleanup(browserTabId, cleanupKey(request.ownerId), () => {
+    record.browserTabs.delete(browserTabId)
+    if (record.browserTabs.size === 0) killTerminalSession(sessionKey, request.ownerId)
+  })
 }
 
-export function setTerminalSessionTerminalId(
-  sessionKey: string,
-  terminalId: string,
-): boolean {
-  const record = sessionsByKey.get(sessionKey)
-  if (!record) return false
+export function setTerminalSessionTerminalId(sessionKey: string, terminalId: string, ownerId: string): boolean {
+  const record = viewsByOwner.get(ownerId)
+  if (!record || record.sessionKey !== sessionKey) return false
   record.terminalId = terminalId
   return true
 }
 
-function releaseTerminalSessionOwner(sessionKey: string, browserTabId: number): void {
-  const record = sessionsByKey.get(sessionKey)
-  if (!record) return
-  record.owners.delete(browserTabId)
-  if (record.owners.size === 0) killTerminalSession(sessionKey)
-}
-
-/** Stop the pty and drop every retained xterm view for the session. */
-export function killTerminalSession(sessionKey: string): void {
-  const record = sessionsByKey.get(sessionKey)
-  sessionsByKey.delete(sessionKey)
-  if (record) {
-    for (const owner of record.owners) {
-      unregisterTabDestroyedCleanup(owner, terminalSessionCleanupKey(sessionKey))
-    }
+/** Release one view. Main terminates the process only after the final lease. */
+export function killTerminalSession(sessionKey: string, ownerId: string): void {
+  const record = viewsByOwner.get(ownerId)
+  if (!record || record.sessionKey !== sessionKey) return
+  viewsByOwner.delete(ownerId)
+  for (const tab of record.browserTabs) unregisterTabDestroyedCleanup(tab, cleanupKey(ownerId))
+  if (record.terminalId) {
+    void window.browserShell.terminal.stop({ terminalId: record.terminalId, ownerId })
+  } else {
+    void window.browserShell.terminal.stopSession(record.request)
   }
-  const terminalId = record?.terminalId
-  if (terminalId) {
-    void window.browserShell.terminal.stop({ terminalId })
-  } else if (record?.stopSessionRequest) {
-    void window.browserShell.terminal.stopSession(record.stopSessionRequest)
-  }
-  disposeRetainedTerminalViewsForSession(sessionKey)
+  disposeRetainedTerminalView(record.retainKey)
 }

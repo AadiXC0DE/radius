@@ -14,7 +14,6 @@ import {
 import { getCachedTabThumbnail } from '@renderer/features/tabs/lib/tab-thumbnails'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
 import { isRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
-import { requestContentViewHtmlFullscreenSync } from '@renderer/features/contentview/lib/html-fullscreen-events'
 
 const DEFAULT_USER_AGENT = ''
 const USE_RENDERER_INSTANT_TAB_PREVIEW =
@@ -90,10 +89,12 @@ function getCachedPreviewForWebContents(webContentsId: number, rawUrl: string | 
 }
 
 /**
- * Renders the body of a split cell: the live `<contentview>` when a
- * webContents is bound, otherwise an empty pane-background surface.
+ * Renders the body of a split cell. Native sidebar windows expose only the
+ * pane identity marker because BrowserWindow owns the live Chromium viewport;
+ * explicit fallback/page-popup layouts mount the legacy `<contentview>`.
  *
- * Sole owner of the bound `<contentview>` element handoff. `onBound`
+ * In fallback mode this is the sole owner of the bound `<contentview>` element
+ * handoff. `onBound`
  * publishes the element as soon as the native bind has selected its new
  * webContents identity; focus routing gates on that bound identity.
  * `onBoundReady` is only a diagnostic acknowledgement and may be cancelled
@@ -136,6 +137,7 @@ export function BrowserCellContent() {
       {webContents ? (
         <BrowserFrameBenchmarkProfiler id="ContentViewportPane">
           <ContentViewportPane
+            hostId={`browser-cell:${cell.leaf.id}`}
             webContents={webContents}
             cellUrl={cellUrl}
             isFocused={isFocused}
@@ -155,6 +157,7 @@ export function BrowserCellContent() {
 }
 
 interface ContentViewportPaneProps {
+  hostId: string
   webContents: WebContentsHandle
   cellUrl: string | undefined
   isFocused: boolean
@@ -164,11 +167,13 @@ interface ContentViewportPaneProps {
 }
 
 /**
- * Mounts a `<ContentViewport>` and forwards the bound element to the
- * active-contentview registry. Rebinds the current element when cell
- * ownership changes, and clears that cell's binding on unmount.
+ * Mounts the temporary `<contentview>` DOM anchor. The renderer-window host
+ * service owns native bind/rebind/unbind and focus lifetime; this adapter
+ * publishes the accepted element into the active-contentview registry and
+ * retains preview/event compatibility until AppKit mounts the host directly.
  */
 function ContentViewportPane({
+  hostId,
   webContents,
   cellUrl,
   isFocused,
@@ -324,6 +329,7 @@ function ContentViewportPane({
   return (
     <>
       <ContentViewport
+        hostId={hostId}
         webContents={webContents}
         onBound={(element) => {
           cursorTargetCleanupRef.current?.()
@@ -353,22 +359,6 @@ function ContentViewportPane({
           focusBoundTerminalContentView(element)
         }}
         onNativeRetainedPreviewHidden={handleNativeRetainedPreviewHidden}
-        onHtmlFullscreenChange={(fullscreen) => {
-          logBrowserCellDebug('[H18][H19] content-viewport html fullscreen callback', {
-            webContentsId: webContents.id,
-            fullscreen,
-            webContentsUrl: webContents.url,
-            cellUrl: cellUrl ?? null,
-          })
-          void requestContentViewHtmlFullscreenSync({
-            webContentsId: webContents.id,
-            fullscreen,
-            source: 'contentview-element',
-            url: webContents.url || cellUrl,
-          }).catch((error) => {
-            console.warn('[browser-shell] contentview HTML fullscreen sync failed', error)
-          })
-        }}
         onGuestFocus={onGuestFocus}
         onBindError={(error) => {
           console.error('[browser-shell] content viewport bind failed', error)
