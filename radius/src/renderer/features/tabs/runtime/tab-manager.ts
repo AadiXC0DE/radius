@@ -2962,14 +2962,16 @@ export class TabManager {
       try {
         listener()
       } catch (error) {
-        console.error('[tab-manager] subscribe listener threw', error)
+        // Electron's console-message transport stringifies Error objects and
+        // otherwise drops the frames needed to diagnose subscriber recursion.
+        console.error('[tab-manager] subscribe listener threw', error instanceof Error ? error.stack ?? error.message : String(error))
       }
     }
     if (this.onChangeOpt) {
       try {
         this.onChangeOpt(this.tabs)
       } catch (error) {
-        console.error('[tab-manager] onChange threw', error)
+        console.error('[tab-manager] onChange threw', error instanceof Error ? error.stack ?? error.message : String(error))
       }
     }
   }
