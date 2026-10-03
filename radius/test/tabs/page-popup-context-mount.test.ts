@@ -113,6 +113,7 @@ for (const closeWindowOnLastTab of [true, false]) {
       '@renderer/features/navigation/services/renderer-page-zoom-command-service': {},
       '@renderer/features/terminal/terminal-shortcut-scope': { runFocusedTerminalShortcut: () => false },
       '@renderer/features/terminal/open-terminal-split-down': {},
+      '@renderer/features/chat/open-page-chat-split': {},
       '@renderer/features/tabs/internal-pages/newtab-events': {},
       '@renderer/features/tabs/lib/pinned-tab-close-shortcut': { resolvePinnedTabCloseShortcutTarget: () => undefined },
       '@renderer/features/tabs/lib/benchmark-diagnostics': {

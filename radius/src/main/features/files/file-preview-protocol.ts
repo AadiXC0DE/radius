@@ -6,15 +6,23 @@ import {
 } from '@main/lib/files/file-preview-stream'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 
-const registeredSessions = new WeakSet<Session>()
+const sessionRegistrations = new WeakMap<Session, Promise<void>>()
 
-export async function registerFilePreviewProtocolForSession(browserSession: Session): Promise<void> {
-  if (registeredSessions.has(browserSession)) return
-  await browserSession.protocol.handle(
+export function registerFilePreviewProtocolForSession(browserSession: Session): Promise<void> {
+  const existing = sessionRegistrations.get(browserSession)
+  if (existing) return existing
+  // Profile creation starts built-in preparation eagerly, then its IPC route
+  // awaits the same preparation. Publish the pending operation before calling
+  // Electron so those callers cannot both register one session's protocol.
+  const registration = Promise.resolve().then(() => browserSession.protocol.handle(
     BROWSER_SHELL_FILE_PREVIEW_SCHEME,
     handleBrowserShellFilePreviewRequest,
-  )
-  registeredSessions.add(browserSession)
+  )).then(() => {}, (error: unknown) => {
+    sessionRegistrations.delete(browserSession)
+    throw error
+  })
+  sessionRegistrations.set(browserSession, registration)
+  return registration
 }
 
 export function registerFilePreviewProtocolForProfile(
