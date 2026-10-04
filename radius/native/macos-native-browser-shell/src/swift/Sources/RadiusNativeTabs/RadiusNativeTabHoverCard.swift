@@ -1065,6 +1065,9 @@ final class RadiusNativeTabHoverCardSession {
     panel.hasShadow = true
     panel.isMovable = false
     panel.isMovableByWindowBackground = false
+    // A nonactivating panel still needs to own mouse movement. Otherwise the
+    // key browser window can keep updating the live page beneath this preview.
+    panel.acceptsMouseMovedEvents = true
     panel.becomesKeyOnlyIfNeeded = true
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false

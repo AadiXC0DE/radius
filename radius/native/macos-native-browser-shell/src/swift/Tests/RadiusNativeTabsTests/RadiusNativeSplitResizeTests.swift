@@ -5,6 +5,29 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSplitResizeTests: XCTestCase {
+  func testNativeResizeHitCheckHandlesNoncentralVerticalDividers() throws {
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1_200, height: 900),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let source = NSView(frame: window.contentView!.bounds)
+    window.contentView!.addSubview(source)
+    let state = RadiusNativeBrowserShellState(revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
+      shellId: "vertical-resize-hit", activeTabId: 2,
+      tabs: [1, 2, 3].map { .init(tabId: $0, title: "Pane \($0)") },
+      splitLayout: .init(slots: [.init(id: "slot", root: .split(id: "vertical", axis: .vertical,
+        children: [1, 2, 3].map { .leaf(id: "cell-\($0)", tabId: $0) }, sizes: [1, 1, 1]))],
+        activeSlotId: "slot", focusedCellId: "cell-2"))
+    var intents: [[String: Any]] = []
+    let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
+      intentHandler: { intents.append($0) })
+    XCTAssertTrue(controller.attach())
+    defer { controller.detach() }
+    window.contentView!.layoutSubtreeIfNeeded()
+    XCTAssertTrue(controller.debugPerformSplitResize(splitId: "vertical", beforeIndex: 0, delta: 40))
+    XCTAssertEqual(intents.filter { $0["phase"] as? String == "commit" }.count, 1)
+  }
+
   func testResolverMovesOnlyTheAdjacentPairAndClampsToMinimumPaneFraction() throws {
     let regular = try XCTUnwrap(RadiusNativeSplitResizeResolver.resolve(
       startSizes: [0.25, 0.5, 0.25],

@@ -1,10 +1,12 @@
 import CoreGraphics
+import AppKit
+import ImageIO
 import Foundation
 import XCTest
 @testable import RadiusNativeTabs
 
-/// Pure geometry/path/theme/receipt-gate and owned-memory mask checks. No views,
-/// windows, browser profiles, image decoders or GUI/display services are created.
+/// Geometry/path/theme/receipt-gate and owned-memory paint checks. The native
+/// layer test uses a detached view; no window or browser profile is created.
 final class RadiusNativeBrowserCardChromeTests: XCTestCase {
   private let accent = RadiusNativeRGBA.rgb255(67, 101, 245)
   private func geometry(_ single: RadiusNativeSinglePaneLayout, width: CGFloat = 900,
@@ -156,6 +158,109 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     XCTAssertNil(split(input, active: 11))
   }
 
+  func testRoundedViewportCutoutDoesNotClipTheFocusRingCorners() throws {
+    for axis in [RadiusNativeSplitAxis.horizontal, .vertical] {
+      let plan = try XCTUnwrap(split(splitInput(axis: axis)))
+      let ring = try XCTUnwrap(plan.focusRing)
+      let paintPath = plan.paintPath
+      var clippedPoints = 0
+      for x in stride(from: ring.frame.minX - 3, through: ring.frame.maxX + 3, by: 0.5) {
+        for y in stride(from: ring.frame.maxY - 14, through: ring.frame.maxY + 3, by: 0.5) {
+          let point = CGPoint(x: x, y: y)
+          if ring.path.contains(point, using: .evenOdd) && !paintPath.contains(point) {
+            clippedPoints += 1
+          }
+        }
+      }
+      XCTAssertEqual(clippedPoints, 0, "The native page's transparent rounded corners must not cut away focus-ring ink")
+    }
+  }
+
+  func testRoundedPaintMaskStillExcludesEveryHostedGuestShape() throws {
+    let plans = try [XCTUnwrap(single()), XCTUnwrap(single(bookmarks: true)),
+      XCTUnwrap(split(splitInput())), XCTUnwrap(split(splitInput(axis: .vertical)))]
+    for plan in plans {
+      let paintPath = plan.paintPath
+      for clip in plan.contentClips {
+        let guestPath = clip.path(in: clip.hostedFrame)
+        var overlappingPoints = 0
+        for x in stride(from: clip.hostedFrame.minX + 0.125, through: clip.hostedFrame.maxX, by: 0.5) {
+          for y in stride(from: clip.hostedFrame.minY + 0.125, through: clip.hostedFrame.maxY, by: 0.5) {
+            let point = CGPoint(x: x, y: y)
+            if guestPath.contains(point) && paintPath.contains(point) { overlappingPoints += 1 }
+          }
+        }
+        XCTAssertEqual(overlappingPoints, 0, "Exact guest and paint paths must remain disjoint")
+        // Quartz can share boundary-pixel coverage between a shape and its
+        // inverse. No chrome may reach a fully interior guest pixel at 1x/2x.
+        for scale in [1, 2] {
+          let width = Int(plan.bounds.width) * scale, height = Int(plan.bounds.height) * scale
+          var pixels = [UInt8](repeating: 0, count: width * height)
+          try pixels.withUnsafeMutableBytes { data in
+            let context = try XCTUnwrap(CGContext(data: data.baseAddress, width: width, height: height,
+              bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            context.setAllowsAntialiasing(false)
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.addPath(clip.path(in: clip.hostedFrame.insetBy(dx: 1 / CGFloat(scale), dy: 1 / CGFloat(scale))))
+            context.clip()
+            context.addPath(paintPath); context.fillPath()
+          }
+          XCTAssertEqual(pixels.max(), 0, "\(scale)x chrome must not paint opaque native guest pixels")
+        }
+      }
+      XCTAssertFalse(paintPath.contains(CGPoint(x: plan.frame.minX - 7, y: plan.frame.midY)),
+        "Card ink must remain outside the sidebar")
+    }
+  }
+
+  func testViewportClipPreservesSquareToolbarSeamAndRoundedBottomCorners() {
+    let clip = RadiusNativeBrowserCardContentClip(frame: CGRect(x: 10.6, y: 8.4, width: 99.8, height: 48.2),
+      corners: RadiusNativePageCorners.viewport(fullscreen: false, split: true, hasToolbar: true))
+    XCTAssertEqual(clip.hostedFrame, CGRect(x: 11, y: 8, width: 99, height: 49))
+    for rect in [clip.frame, clip.hostedFrame] {
+      let path = clip.path(in: rect)
+      XCTAssertTrue(path.contains(CGPoint(x: rect.minX + 0.25, y: rect.minY + 0.25)))
+      XCTAssertFalse(path.contains(CGPoint(x: rect.minX + 0.25, y: rect.maxY - 0.25)))
+      XCTAssertFalse(path.contains(CGPoint(x: rect.maxX - 0.25, y: rect.maxY - 0.25)))
+      XCTAssertTrue(path.contains(CGPoint(x: rect.midX, y: rect.maxY - 0.25)))
+    }
+  }
+
+  @MainActor
+  func testNativeChromeLayerUsesRoundedViewportMask() throws {
+    let plan = try XCTUnwrap(split(splitInput(), dark: false))
+    let view = RadiusNativeBrowserCardChromeView(frame: plan.bounds)
+    view.update(plan)
+    let layer = try XCTUnwrap(view.layer)
+    let mask = try XCTUnwrap(layer.mask as? CAShapeLayer)
+    let path = try XCTUnwrap(mask.path)
+    XCTAssertEqual(path, plan.paintPath)
+    guard let directory = ProcessInfo.processInfo.environment["RADIUS_PREVIEW_EVIDENCE_DIR"] else { return }
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    for before in [true, false] {
+      if before {
+        let rectangular = CGMutablePath(); rectangular.addRects(plan.paintRegions)
+        mask.path = rectangular
+      } else { view.update(plan, force: true) }
+      let context = try XCTUnwrap(CGContext(data: nil, width: Int(plan.bounds.width) * 2,
+        height: Int(plan.bounds.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.scaleBy(x: 2, y: 2)
+      context.translateBy(x: 0, y: plan.bounds.height); context.scaleBy(x: 1, y: -1)
+      context.setFillColor(CGColor(gray: 0.9, alpha: 1)); context.fill(plan.bounds)
+      context.setFillColor(CGColor(gray: 1, alpha: 1))
+      for clip in plan.contentClips { context.addPath(clip.path(in: clip.hostedFrame)); context.fillPath() }
+      layer.render(in: context)
+      let image = try XCTUnwrap(context.makeImage())
+      let url = URL(fileURLWithPath: directory).appendingPathComponent(before ? "corners-before.png" : "corners-after.png")
+      let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+      CGImageDestinationAddImage(destination, image, nil)
+      XCTAssertTrue(CGImageDestinationFinalize(destination))
+    }
+  }
+
   func testPartialAndDuplicateSplitContextsFailClosed() {
     let input = splitInput()
     XCTAssertNil(split((input.0, input.1, Array(input.2.prefix(1)), input.3)))
@@ -168,6 +273,16 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
       targetWebContentsId: 999, viewportRect: input.3[0].viewportRect.cgRect)
     XCTAssertNil(split((input.0, input.1, input.2, [wrong,input.3[1]])))
     XCTAssertNil(split((input.0, input.1, input.2, [input.3[0],input.3[0]])))
+  }
+
+  func testOverlappingOrOutOfBoundsGuestShapesCannotAuthorizePaint() {
+    let input = splitInput()
+    let overlap = RadiusNativeBrowserSplitViewportGeometry(cellId: "right", tabId: 12,
+      targetWebContentsId: 12, viewportRect: input.3[0].viewportRect.cgRect)
+    XCTAssertNil(split((input.0, input.1, input.2, [input.3[0], overlap])))
+    let outside = RadiusNativeBrowserSplitViewportGeometry(cellId: "right", tabId: 12,
+      targetWebContentsId: 12, viewportRect: CGRect(x: -100, y: -100, width: 100, height: 100))
+    XCTAssertNil(split((input.0, input.1, input.2, [input.3[0], outside])))
   }
 
   func testProtectedRectContainsFractionalAndIntegerDIPHostedEdges() {
