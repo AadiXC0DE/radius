@@ -69,6 +69,21 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
   let focusRing: RadiusNativeBrowserCardFocusRing?
   let protectedContent: [CGRect]
   let paintRegions: [CGRect]
+  let contentClips: [RadiusNativeBrowserCardContentClip]
+
+  var paintPath: CGPath {
+    let paintBounds = frame.insetBy(dx: -RadiusNativeBrowserGeometryEngine.outerInset,
+      dy: -RadiusNativeBrowserGeometryEngine.outerInset).intersection(bounds)
+    let path = CGMutablePath()
+    path.addRect(paintBounds)
+    // Exact counter-wound holes avoid boolean-path curve approximation. Native
+    // receipts authorize the hosted integer-DIP shape, not its logical bounds.
+    // make() rejects overlapping hosted rectangles before constructing holes.
+    for clip in contentClips {
+      path.addPath(clip.path(in: clip.hostedFrame))
+    }
+    return path
+  }
 
   static func make(geometry: RadiusNativeBrowserGeometryLayout,
     single: RadiusNativeSinglePaneLayout, activeTabID: Int?,
@@ -78,6 +93,7 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
     guard !hidden, let frame = geometry.browserCardFrame, valid(frame), !frame.isEmpty,
       valid(geometry.windowContentBounds), !geometry.windowContentBounds.isEmpty else { return nil }
     var cards: [RadiusNativeBrowserCardPaint] = [], protected: [CGRect] = []
+    var contentClips: [RadiusNativeBrowserCardContentClip] = []
     var focus: RadiusNativeBrowserCardFocusRing?
     if geometry.enabled {
       guard single.enabled, geometry.targetWebContentsId == activeTabID,
@@ -86,6 +102,8 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
         geometry.toolbarFrame.map(valid) ?? (geometry.addressBarFrame != nil) else { return nil }
       let theme = RadiusNativeBrowserCardTheme(dark: dark, privateBrowsing: single.siteActionPrivateBrowsing)
       protected.append(protectedRect(viewport))
+      contentClips.append(.init(frame: viewport, corners: RadiusNativePageCorners.viewport(
+        fullscreen: false, split: false, hasToolbar: geometry.toolbarFrame != nil)))
       cards.append(card(key: "single", frame: frame, radius: RadiusNativePageCorners.radius, theme: theme,
         header: geometry.toolbarFrame, hasSeparator: false,
         borderWidth: 0, shadows: theme.outerShadows,
@@ -115,6 +133,8 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
         let header = CGRect(x: contentFrame.minX, y: contentFrame.minY, width: max(0, contentFrame.width),
           height: min(max(0, contentFrame.height), toolbarHeight))
         protected.append(protectedRect(viewport.viewportRect.cgRect))
+        contentClips.append(.init(frame: viewport.viewportRect.cgRect,
+          corners: RadiusNativePageCorners.viewport(fullscreen: false, split: true, hasToolbar: true)))
         cards.append(card(key: RadiusNativeURLBarTarget(tabID: pane.tabId, cellID: pane.cellId).identity,
           frame: pane.frame, radius: RadiusNativePageCorners.radius, theme: theme,
           header: header, hasSeparator: false,
@@ -126,13 +146,20 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
         }
       }
     }
+    for (index, clip) in contentClips.enumerated() {
+      guard !contentClips.dropFirst(index + 1).contains(where: {
+        !clip.hostedFrame.intersection($0.hostedFrame).isEmpty
+      }) else { return nil }
+    }
     // The production window-content container clips shadows at the sidebar /
     // browser boundary. Do not cast native card ink over the sidebar or chat.
     let paintBounds = frame.insetBy(dx: -RadiusNativeBrowserGeometryEngine.outerInset,
       dy: -RadiusNativeBrowserGeometryEngine.outerInset).intersection(geometry.windowContentBounds)
+    guard contentClips.allSatisfy({ $0.hostedFrame.isEmpty || paintBounds.contains($0.hostedFrame) })
+    else { return nil }
     return .init(bounds: geometry.windowContentBounds, frame: frame, cards: cards,
       focusRing: focus, protectedContent: protected,
-      paintRegions: regions(in: paintBounds, excluding: protected))
+      paintRegions: regions(in: paintBounds, excluding: protected), contentClips: contentClips)
   }
 
   private static func card(key: String, frame: CGRect, radius: CGFloat, theme: RadiusNativeBrowserCardTheme,

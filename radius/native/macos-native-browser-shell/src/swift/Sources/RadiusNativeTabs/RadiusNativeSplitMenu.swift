@@ -401,95 +401,6 @@ private final class RadiusNativeSplitMenuHeaderView: NSView {
 }
 
 @MainActor
-private final class RadiusNativeSplitMenuRowView: NSView {
-  var onHover: (() -> Void)?
-  var onActivate: (() -> Void)?
-
-  private let highlightLayer = CALayer()
-  private let iconView = NSImageView(frame: .zero)
-  private let titleLabel = RadiusNativeTextField(labelWithString: "")
-  private var trackingAreaRef: NSTrackingArea?
-  private var highlighted = false
-
-  init(title: String, image: NSImage?, width: CGFloat, accessibilityIdentifier: String) {
-    super.init(frame: CGRect(x: 0, y: 0, width: width, height: 24))
-    autoresizingMask = [.width]
-    wantsLayer = true
-    highlightLayer.cornerRadius = 5
-    if #available(macOS 10.15, *) { highlightLayer.cornerCurve = .continuous }
-    highlightLayer.actions = ["backgroundColor": NSNull()]
-    layer?.addSublayer(highlightLayer)
-
-    iconView.image = image
-    iconView.imageScaling = .scaleProportionallyUpOrDown
-    if image?.isTemplate == true { iconView.contentTintColor = .tertiaryLabelColor }
-    addSubview(iconView)
-
-    titleLabel.stringValue = title
-    titleLabel.font = .menuFont(ofSize: 0)
-    titleLabel.textColor = .labelColor
-    titleLabel.lineBreakMode = .byTruncatingTail
-    titleLabel.cell?.usesSingleLineMode = true
-    addSubview(titleLabel)
-
-    setAccessibilityElement(true)
-    setAccessibilityRole(.menuItem)
-    setAccessibilityLabel(title)
-    setAccessibilityIdentifier(accessibilityIdentifier)
-    setAccessibilityEnabled(true)
-  }
-
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  override var isFlipped: Bool { true }
-
-  override func layout() {
-    super.layout()
-    highlightLayer.frame = bounds.insetBy(dx: 5, dy: 1.5)
-    iconView.frame = CGRect(x: 12, y: 4, width: 16, height: 16)
-    titleLabel.frame = CGRect(x: 34, y: 3, width: max(0, bounds.width - 46), height: 18)
-  }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
-    let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-      owner: self,
-      userInfo: nil
-    )
-    addTrackingArea(area)
-    trackingAreaRef = area
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    onHover?()
-  }
-
-  override func mouseUp(with event: NSEvent) {
-    let point = convert(event.locationInWindow, from: nil)
-    if bounds.contains(point) { onActivate?() }
-  }
-
-  override func accessibilityPerformPress() -> Bool {
-    onActivate?()
-    return true
-  }
-
-  func setHighlighted(_ value: Bool) {
-    guard highlighted != value else { return }
-    highlighted = value
-    setAccessibilitySelected(value)
-    highlightLayer.backgroundColor =
-      value ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
-    titleLabel.textColor = value ? .alternateSelectedControlTextColor : .labelColor
-  }
-}
-
-@MainActor
 final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
   let promptId: String
   var sourceTabIdForTest: Int? { request.sourceTabId }
@@ -500,7 +411,6 @@ final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
   private let onPreview: (RadiusNativeSplitMenuPreview) -> Void
   private let onResolve: (RadiusNativeSplitMenuResponse) -> Void
   private var menu: NSMenu?
-  private var rowViews: [ObjectIdentifier: RadiusNativeSplitMenuRowView] = [:]
   private var selectedResponse: RadiusNativeSplitMenuResponse?
   private var presenting = false
   private var resolved = false
@@ -564,7 +474,7 @@ final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
     activate(sender)
   }
 
-  private func buildMenu() -> NSMenu {
+  func buildMenu() -> NSMenu {
     let menu = NSMenu(title: "Split with tab")
     menu.autoenablesItems = false
     menu.minimumWidth = RadiusNativeSplitMenuPresentation.menuWidth
@@ -606,6 +516,7 @@ final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
       submenu.autoenablesItems = false
       submenu.minimumWidth = RadiusNativeSplitMenuPresentation.menuWidth
       submenu.delegate = self
+      submenu.appearance = menu.appearance
       for entry in overflow { submenu.addItem(makeTabItem(entry)) }
       item.submenu = submenu
       menu.addItem(item)
@@ -617,12 +528,8 @@ final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
         title: "New Tab", action: #selector(activateItem(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = RadiusNativeSplitMenuItemPayload(action: .newTab)
-      item.view = makeRowView(
-        title: "New Tab",
-        image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil),
-        identifier: "radius.split-menu.new-tab",
-        item: item
-      )
+      item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+      item.identifier = NSUserInterfaceItemIdentifier("radius.split-menu.new-tab")
       menu.addItem(item)
     }
     return menu
@@ -633,43 +540,15 @@ final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
       title: entry.displayTitle, action: #selector(activateItem(_:)), keyEquivalent: "")
     item.target = self
     item.representedObject = RadiusNativeSplitMenuItemPayload(action: .select, tabId: entry.tabId)
-    item.view = makeRowView(
-      title: entry.displayTitle,
-      image: splitMenuImage(from: entry.faviconDataUri),
-      identifier: "radius.split-menu.tab.\(entry.tabId)",
-      item: item
-    )
+    // Native items own pointer/keyboard highlighting in NSMenu's tracking loop.
+    // Custom item views bypass that painting; the delegate remains the single
+    // source of preview changes for direct rows and the overflow submenu.
+    item.image = splitMenuImage(from: entry.faviconDataUri) ?? splitMenuFallbackImage()
+    item.identifier = NSUserInterfaceItemIdentifier("radius.split-menu.tab.\(entry.tabId)")
     return item
   }
 
-  private func makeRowView(
-    title: String,
-    image: NSImage?,
-    identifier: String,
-    item: NSMenuItem
-  ) -> RadiusNativeSplitMenuRowView {
-    let row = RadiusNativeSplitMenuRowView(
-      title: title,
-      image: image ?? splitMenuFallbackImage(),
-      width: RadiusNativeSplitMenuPresentation.menuWidth,
-      accessibilityIdentifier: identifier
-    )
-    row.onHover = { [weak self, weak item] in
-      guard let item else { return }
-      self?.highlight(item)
-    }
-    row.onActivate = { [weak self, weak item] in
-      guard let item else { return }
-      self?.activate(item)
-    }
-    rowViews[ObjectIdentifier(item)] = row
-    return row
-  }
-
   private func highlight(_ item: NSMenuItem?) {
-    for (identifier, row) in rowViews {
-      row.setHighlighted(item.map(ObjectIdentifier.init) == identifier)
-    }
     let payload = item?.representedObject as? RadiusNativeSplitMenuItemPayload
     publishPreview(payload?.action == .select ? payload?.tabId : nil)
   }
@@ -701,7 +580,6 @@ final class RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate {
     publishPreview(nil)
     onResolve(response)
     menu = nil
-    rowViews.removeAll()
   }
 
   private func publishPreview(_ tabId: Int?) {

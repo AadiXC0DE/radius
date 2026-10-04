@@ -36,8 +36,7 @@ final class RadiusNativeBrowserCardChromeView: NSView {
     }
     let scale = window?.backingScaleFactor ?? 2
     isHidden = false
-    let mask = CGMutablePath(); mask.addRects(plan.paintRegions)
-    contentExclusionMask.frame = bounds; contentExclusionMask.path = mask
+    contentExclusionMask.frame = bounds; contentExclusionMask.path = plan.paintPath
     contentExclusionMask.contentsScale = scale
     let keys = Set(plan.cards.map(\.key))
     for key in cards.keys.filter({ !keys.contains($0) }) { cards.removeValue(forKey: key)?.layer.removeFromSuperlayer() }

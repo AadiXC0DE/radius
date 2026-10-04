@@ -2511,7 +2511,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       CGPoint(x: handle.bounds.midX, y: handle.bounds.midY),
       to: rootView
     )
-    guard rootView.hitTest(startInRoot) === handle else { return false }
+    // NSView.hitTest takes parent coordinates. A flipped root's center happens
+    // to agree in both spaces, masking this error for a two-pane split.
+    let hitPoint = rootView.convert(startInRoot, to: rootView.superview)
+    guard rootView.hitTest(hitPoint) === handle else { return false }
     let start = rootView.convert(startInRoot, to: nil)
     let end = geometry.axis == .horizontal
       ? CGPoint(x: start.x + delta, y: start.y)
