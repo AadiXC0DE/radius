@@ -135,6 +135,7 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
   private let titleLabel = RadiusNativeTextField(labelWithString: "")
   private let splitHintLabel = RadiusNativeOmniboxShortcutLabel(labelWithString: "")
   private var isDefaultAction = false
+  private var hintRequiresSelection = false
   private var iconOptics = RadiusNativeActionIconOptics()
   private var splitHintContentWidth: CGFloat = 0
   private var splitHintPreferredWidth: CGFloat = 0
@@ -280,8 +281,9 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
           max(0, trailingX - titleX - 90 - 12))
       let chipX = trailingX - chipWidth
       let hasHint = chipWidth > padding * 2
-      shortcutBackground.isHidden = !hasHint
-      splitHintLabel.isHidden = !hasHint
+      let showsHint = hasHint && (!hintRequiresSelection || selected)
+      shortcutBackground.isHidden = !showsHint
+      splitHintLabel.isHidden = !showsHint
       // Reserve title space, but fit both the chip and centered glyphs to the
       // current hint. No native cell padding is included in the measurement.
       let backgroundWidth = min(chipWidth,
@@ -375,6 +377,9 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
     self.tabSwitchActionConfirmed = tabSwitchActionConfirmed
     self.accessibilityAppearance = accessibilityAppearance
     isDefaultAction = commandPalette && suggestion.isPaletteAction
+    // Split guidance follows the one active row (pointer or keyboard). Actual
+    // command shortcuts remain visible on every row for discoverability.
+    hintRequiresSelection = isDefaultAction && !suggestion.isCommandAction
     iconBackground.isHidden = !isDefaultAction
     layer?.actions = ["backgroundColor": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull()]
     let presentation = RadiusNativeOmniboxRowPresentation(suggestion: suggestion, commandHeld: commandHeld)
@@ -509,9 +514,11 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
           attributes: [.foregroundColor: secondaryText, .font: font]
         ))
     }
-    splitHintLabel.isHidden = !isDefaultAction || presentation.affordance.isEmpty
+    let hasHint = isDefaultAction && !presentation.affordance.isEmpty
+    splitHintLabel.isHidden = !hasHint || (hintRequiresSelection && !selected)
     shortcutBackground.isHidden = splitHintLabel.isHidden
-    splitHintLabel.update(text: splitHintLabel.isHidden ? "" : presentation.affordance, color: secondaryText)
+    // Keep measuring hidden hints so hover/selection never shifts the title.
+    splitHintLabel.update(text: hasHint ? presentation.affordance : "", color: secondaryText)
     splitHintContentWidth = isDefaultAction ? splitHintLabel.contentWidth : 0
     splitHintPreferredWidth = isDefaultAction
       ? max(splitHintContentWidth,
