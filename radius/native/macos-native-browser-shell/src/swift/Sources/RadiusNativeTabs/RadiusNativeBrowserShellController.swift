@@ -1850,6 +1850,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let spacesView = RadiusNativeSpacesView(frame: .zero)
   private let spaceTransition = RadiusNativeSpaceTransition()
   private let downloadsControlView = RadiusNativeDownloadsControlView(frame: .zero)
+  private let appUpdateControl = RadiusNativeAppUpdateControl(frame: .zero)
+  private var appUpdatePresentation = RadiusNativeAppUpdatePresentation()
   private let tabSearchButton = RadiusNativeHeaderButton(kind: .tabSearch)
   private let projectsHeaderView = RadiusNativeProjectsHeaderView(frame: .zero)
   private let tabScrollView = RadiusNativeShellScrollView(frame: .zero)
@@ -2813,6 +2815,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     for action: RadiusNativeIntentAction,
     animated: Bool
   ) {
+    if action == .runAppUpdate { layoutSidebarFooter() }
     if action == .addProject {
       projectsHeaderView.addingProject = isCommandPending(.addProject)
       chromeViews["projects-empty"]?.addingProject = isCommandPending(.addProject)
@@ -3018,6 +3021,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     downloadsControlView.onOpen = { [weak self] in self?.openDownloads() }
     downloadsControlView.autoresizingMask = [.minYMargin]
     sidebarView.addSubview(downloadsControlView)
+
+    appUpdateControl.onUpdate = { [weak self] action in self?.emit(.runAppUpdate(updateAction: action)) }
+    appUpdateControl.autoresizingMask = [.minYMargin]
+    sidebarView.addSubview(appUpdateControl)
 
     tabSearchButton.toolTip = "Search tabs"
     tabSearchButton.setAccessibilityLabel("Search tabs")
@@ -4486,12 +4493,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     commandStatusView.isHidden = sidebarCollapsed || commandFailureMessage == nil
     // Equal utility lanes keep the dot cluster centered on the entire sidebar,
     // even when Downloads has nothing to show. All controls share one baseline.
-    let footer = RadiusNativeSpacesLayout.footer(width: sidebarWidth, height: sidebarView.bounds.height)
-    spacesView.frame = footer.spaces
-    spacesView.update(spaces: state.spaces, dark: state.dark)
-    tabSearchButton.frame = footer.search
-    tabSearchButton.update(dark: state.dark)
-    downloadsControlView.frame = footer.downloads
+    layoutSidebarFooter()
     projectsHeaderView.frame = CGRect(
       x: 0,
       y: scene.projectsHeaderTop,
@@ -8646,6 +8648,24 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   @objc private func openTabSearch() {
     emit(.openTabSearch(anchorRect: tabSearchButton.convert(tabSearchButton.bounds, to: rootView)))
+  }
+
+  func updateAppUpdate(_ presentation: RadiusNativeAppUpdatePresentation) {
+    guard appUpdatePresentation != presentation else { return }
+    appUpdatePresentation = presentation
+    layoutSidebarFooter()
+  }
+
+  private func layoutSidebarFooter() {
+    let footer = RadiusNativeSpacesLayout.footer(width: sidebarView.bounds.width, height: sidebarView.bounds.height,
+      updateVisible: appUpdatePresentation.visible, downloadsVisible: state.downloadsPresentation.visible)
+    appUpdateControl.frame = footer.update
+    appUpdateControl.update(appUpdatePresentation, dark: state.dark, pending: isCommandPending(.runAppUpdate))
+    spacesView.frame = footer.spaces
+    spacesView.update(spaces: state.spaces, dark: state.dark)
+    tabSearchButton.frame = footer.search
+    tabSearchButton.update(dark: state.dark)
+    downloadsControlView.frame = footer.downloads
   }
 
   @objc private func openDownloads() {

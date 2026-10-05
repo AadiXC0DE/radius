@@ -2,7 +2,7 @@
 import Foundation
 
 public enum RadiusNativeShellProtocol {
-  public static let version = 48
+  public static let version = 49
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130
@@ -388,6 +388,9 @@ public enum RadiusNativeShellProtocol {
     "open-tab-search": [
       "anchorRect",
     ],
+    "run-app-update": [
+      "updateAction",
+    ],
     "open-downloads": [
       "anchorRect",
     ],
@@ -477,6 +480,7 @@ public enum RadiusNativeIntentAction: String, Codable, CaseIterable, Sendable {
   case selectSpace = "select-space"
   case openProfileMenu = "open-profile-menu"
   case openTabSearch = "open-tab-search"
+  case runAppUpdate = "run-app-update"
   case openDownloads = "open-downloads"
   case newWorktreeInSection = "new-worktree-in-section"
   case resizeSidebar = "resize-sidebar"

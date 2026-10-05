@@ -6480,6 +6480,11 @@ app.whenReady().then(async () => {
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
   refreshNativeProfileSpaces = registerNativeBrowserShellHandlers({
+    updates: {
+      getState: getBrowserShellUpdateState,
+      subscribe: onBrowserShellUpdateStateChanged,
+      run: expectedAction => runBrowserShellNativeUpdateAction({ expectedAction }),
+    },
     selectSpace: async (source, profileId) => {
       if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
       await profileSpaces.switchTo(source, profileId)

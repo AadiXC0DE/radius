@@ -26,20 +26,30 @@ enum RadiusNativeSpacesLayout {
   static let edgeInset: CGFloat = 4
   static let utilityWidth: CGFloat = 42
   static let bottomInset: CGFloat = 8
+  static let updateTitleWidth: CGFloat = 86
+  static let updateIconWidth: CGFloat = 32
+  static let utilityGap: CGFloat = 4
 
   struct Footer {
+    let update: CGRect
     let downloads: CGRect
     let spaces: CGRect
     let search: CGRect
   }
 
-  static func footer(width: CGFloat, height footerHeight: CGFloat) -> Footer {
+  static func footer(width: CGFloat, height footerHeight: CGFloat,
+    updateVisible: Bool = false, downloadsVisible: Bool = false) -> Footer {
     let y = max(88, footerHeight - height - bottomInset)
-    let reserved = edgeInset + utilityWidth
+    let downloadsWidth = downloadsVisible ? utilityWidth + utilityGap : 0
+    let titleFits = width >= 2 * (edgeInset + updateTitleWidth + downloadsWidth) + 2 * targetWidth
+    let updateWidth = updateVisible ? (titleFits ? updateTitleWidth : updateIconWidth) : 0
+    let leadingWidth = updateVisible ? updateWidth + downloadsWidth : utilityWidth
+    let reserved = edgeInset + max(utilityWidth, leadingWidth)
     return Footer(
-      downloads: CGRect(x: edgeInset, y: y, width: utilityWidth, height: height),
+      update: CGRect(x: edgeInset, y: y, width: updateWidth, height: height),
+      downloads: CGRect(x: edgeInset + (updateVisible ? updateWidth + utilityGap : 0), y: y, width: utilityWidth, height: height),
       spaces: CGRect(x: reserved, y: y, width: max(0, width - 2 * reserved), height: height),
-      search: CGRect(x: width - reserved, y: y, width: utilityWidth, height: height))
+      search: CGRect(x: width - edgeInset - utilityWidth, y: y, width: utilityWidth, height: height))
   }
 
   /// One fixed target per Space. Overflow scrolls only on user input, never

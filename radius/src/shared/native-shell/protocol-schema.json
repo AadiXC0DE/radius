@@ -1,6 +1,6 @@
 {
   "name": "RadiusNativeBrowserShell",
-  "protocolVersion": 48,
+  "protocolVersion": 49,
   "channels": {
     "show": "native-browser-shell:show",
     "update": "native-browser-shell:update",
@@ -307,7 +307,7 @@
     ]
   },
   "stateFixture": {
-    "protocolVersion": 48,
+    "protocolVersion": 49,
     "revision": 17,
     "nativeRevision": 13,
     "nativeLayoutRevision": 5,
@@ -1159,6 +1159,11 @@
           "height": 28
         }
       }
+    },
+    {
+      "action": "run-app-update",
+      "fields": ["updateAction"],
+      "example": { "updateAction": "download-update" }
     },
     {
       "action": "open-downloads",

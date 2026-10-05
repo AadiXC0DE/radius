@@ -29,6 +29,32 @@ const initialState = {
 }
 const state = (patch = {}) => ({ ...initialState, ...patch })
 
+test('sidebar Update and Restart controls show only actionable updates, progress, or explicit dev previews', () => {
+  const { getNativeSidebarUpdatePresentation: sidebar } = presentationModule
+  for (const status of ['idle', 'checking', 'no-update', 'error']) {
+    assert.equal(sidebar(state({ status })).visible, false, status)
+  }
+  const available = sidebar(state({ status: 'update-available', canDownload: true, version: 'nightly.5' }))
+  assert.equal(available.visible, true)
+  assert.equal(available.enabled, true)
+  assert.equal(available.action, 'download-update')
+  assert.equal(available.label, 'Update')
+  assert.match(available.tooltip, /nightly.5/)
+  assert.equal(sidebar(state({ status: 'error', canDownload: true })).label, 'Retry')
+  const ready = sidebar(state({ status: 'ready-to-install', canInstall: true }))
+  assert.equal(ready.label, 'Restart')
+  assert.equal(ready.action, 'install-update')
+  for (const status of ['downloading', 'installing']) {
+    const busy = sidebar(state({ status, progress: 43 }))
+    assert.equal(busy.visible, true)
+    assert.equal(busy.enabled, false)
+  }
+  assert.equal(sidebar(state({ status: 'update-available', canDownload: true, channel: 'stable' })).visible, false)
+  const preview = sidebar(state({ dev: { forceUpdateButtonVisible: true } }))
+  assert.equal(preview.visible, true)
+  assert.equal(preview.enabled, false, 'dev previews never install anything')
+})
+
 test('native updater presents every lifecycle state using updater capabilities', () => {
   const cases = [
     [{}, 'check-for-updates', 'Check for Updates…', true, 'none'],

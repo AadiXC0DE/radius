@@ -483,6 +483,7 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
   | { action: 'new-tab' | 'add-project' | 'clear-tabs' }
   | { action: 'set-sidebar-collapsed'; collapsed: boolean }
   | { action: 'select-space'; profileId: string }
+  | { action: 'run-app-update'; updateAction: 'download-update' | 'install-update' }
   | {
       action: 'open-profile-menu'
       anchorRect: NativeBrowserShellAnchorRect

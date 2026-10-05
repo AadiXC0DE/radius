@@ -11,6 +11,29 @@ export type NativeUpdatePresentation = {
   statusAccessory: 'none' | 'loading' | 'success'
 }
 
+export type NativeSidebarUpdatePresentation = {
+  visible: boolean
+  enabled: boolean
+  label: string
+  tooltip: string
+  action: 'download-update' | 'install-update'
+}
+
+export function getNativeSidebarUpdatePresentation(state: BrowserShellUpdateState): NativeSidebarUpdatePresentation {
+  const view = getNativeUpdatePresentation(state)
+  const actionable = view.enabled && view.action !== 'check-for-updates'
+  const busy = state.updateChecksEnabled && state.channel === state.requestedChannel
+    && (state.status === 'downloading' || state.status === 'installing')
+  const preview = state.dev?.forceUpdateButtonVisible === true && !actionable && !busy
+  return {
+    visible: actionable || busy || preview,
+    enabled: actionable,
+    label: busy ? 'Updating…' : view.action === 'install-update' ? 'Restart' : state.status === 'error' ? 'Retry' : 'Update',
+    tooltip: preview ? 'Update button preview' : view.detail || view.buttonLabel,
+    action: view.action === 'install-update' ? 'install-update' : 'download-update',
+  }
+}
+
 // Native Settings and the application menu must work without renderer chrome.
 // Capabilities and channel ownership still come from the existing updater.
 export function getNativeUpdatePresentation(state: BrowserShellUpdateState): NativeUpdatePresentation {

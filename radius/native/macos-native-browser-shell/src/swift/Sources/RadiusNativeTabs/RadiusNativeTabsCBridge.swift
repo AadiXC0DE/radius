@@ -257,6 +257,21 @@ public func radiusNativeTabsUpdate(
   }
 }
 
+@_cdecl("RadiusNativeTabsUpdateAppUpdate")
+public func radiusNativeTabsUpdateAppUpdate(
+  _ controllerPointer: UnsafeMutableRawPointer?, _ presentationJSON: UnsafePointer<CChar>?
+) -> Bool {
+  guard let controllerPointer, let presentationJSON,
+    let data = String(cString: presentationJSON).data(using: .utf8),
+    let presentation = try? JSONDecoder().decode(RadiusNativeAppUpdatePresentation.self, from: data)
+  else { return false }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(controllerPointer).takeUnretainedValue()
+    controller.updateAppUpdate(presentation)
+    return true
+  }
+}
+
 @_cdecl("RadiusNativeTabsUpdateTearOutTarget")
 public func radiusNativeTabsUpdateTearOutTarget(
   _ controllerPointer: UnsafeMutableRawPointer?,

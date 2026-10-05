@@ -13,24 +13,38 @@ import * as viewportFocus from '../../src/main/features/native-shell/native-brow
 import * as pageWindowDrag from '../../src/main/features/window/page-window-drag-policy'
 import * as shellReadiness from '../../src/main/features/native-shell/native-shell-readiness'
 import * as spaceCommandRouter from '../../src/main/features/native-shell/native-space-command-router'
+import * as updateCommandRouter from '../../src/main/features/native-shell/native-update-command-router'
+import * as updatePresentation from '../../src/shared/updates/native-update-presentation'
 import * as paneResize from '../../src/main/features/native-shell/native-browser-shell-pane-resize'
+import type { BrowserShellUpdateState } from '../../src/shared/updates/contracts'
 
 const source = readFileSync(new URL('../../src/main/features/native-shell/native-browser-shell.ts', import.meta.url), 'utf8')
 const executable = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[]) {
+function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false) {
   let destroyed = false
+  const forwarded: unknown[] = []
   const sender = Object.assign(new EventEmitter(), {
     id: 1,
     isDestroyed: () => destroyed,
+    send: (...args: unknown[]) => forwarded.push(args),
   })
   const bounds: Array<contracts.NativeBrowserShellRect | null> = []
   const viewports: Array<readonly geometry.NativeBrowserShellBrowserTabViewport[]> = []
   const hidden: string[] = []
   const timers = new Set<() => void>()
   const published: contracts.NativeBrowserShellState[] = []
+  const updatePresentations: updatePresentation.NativeSidebarUpdatePresentation[] = []
+  const updateActions: string[] = []
+  const acknowledged: contracts.NativeBrowserShellCommandResult[] = []
+  let updateListener: ((state: BrowserShellUpdateState) => void) | undefined
+  let intentListener: ((intent: contracts.NativeBrowserShellIntent) => void) | undefined
+  let updateState: BrowserShellUpdateState = {
+    status: 'idle', currentVersion: '0.1.90-nightly.4', buildMetadata: {} as BrowserShellUpdateState['buildMetadata'],
+    updateChecksEnabled: true, channel: 'nightly', requestedChannel: 'nightly',
+  }
   type Handler = (event: { sender: typeof sender }, payload: unknown) => boolean
   const handlers = new Map<string, Handler>()
   const window = {
@@ -52,8 +66,12 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   }
   const bridge = {
     isAvailable: () => true,
-    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState) => { published.push(state); return showSucceeds },
+    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener) => {
+      published.push(state); intentListener = onIntent; return showSucceeds
+    },
     update: (_id: string, state: contracts.NativeBrowserShellState) => { published.push(state); return true },
+    updateAppUpdate: (_id: string, presentation: updatePresentation.NativeSidebarUpdatePresentation) => { updatePresentations.push(presentation); return true },
+    acknowledgeCommand: (_id: string, result: contracts.NativeBrowserShellCommandResult) => { acknowledged.push(result); return true },
     hide: (shellId: string) => { hidden.push(shellId); return true },
   }
   // Run the production IPC handlers and all three production controllers.
@@ -66,6 +84,8 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
     './native-shell-readiness': shellReadiness,
     './native-space-command-router': spaceCommandRouter,
+    './native-update-command-router': updateCommandRouter,
+    '@shared/updates/native-update-presentation': updatePresentation,
     './native-browser-shell-pane-resize': paneResize,
     '../browser-harness/session/pane-resize-events': {
       hasBrowserHarnessPaneResizeListeners: () => false,
@@ -88,9 +108,18 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     setTimeout: (callback: () => void) => { timers.add(callback); return callback },
     clearTimeout: (callback: () => void) => { timers.delete(callback) },
   })
-  const refreshSpaces = exports.registerNativeBrowserShellHandlers({ spacesForSender })
+  const refreshSpaces = exports.registerNativeBrowserShellHandlers({ spacesForSender, updates: withUpdates ? {
+    getState: () => updateState,
+    subscribe: listener => { updateListener = listener; return () => { updateListener = undefined } },
+    run: async action => { updateActions.push(action); return { ok: true, state: updateState } },
+  } : undefined })
   return {
     sender, bounds, viewports, hidden, timers, published, refreshSpaces,
+    updatePresentations, updateActions, acknowledged, forwarded,
+    emitUpdate: (patch: Partial<BrowserShellUpdateState>) => { updateState = { ...updateState, ...patch }; updateListener?.(updateState) },
+    clickUpdate: () => intentListener?.({ protocolVersion: contracts.NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+      commandId: 'footer-update', shellId: 'lifecycle-test', sourceRevision: 0, sourceNativeRevision: 0,
+      sourceNativeLayoutRevision: 0, action: 'run-app-update', updateAction: 'download-update' }),
     update: (spaces: contracts.NativeBrowserShellSpace[]) => handlers.get(contracts.NATIVE_BROWSER_SHELL_UPDATE_CHANNEL)!({ sender }, { shellId: 'lifecycle-test', spaces }),
     show: () => handlers.get(contracts.NATIVE_BROWSER_SHELL_SHOW_CHANNEL)!({ sender }, { shellId: 'lifecycle-test' }),
     hide: () => handlers.get(contracts.NATIVE_BROWSER_SHELL_HIDE_CHANNEL)!({ sender }, 'lifecycle-test'),
@@ -99,6 +128,26 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     destroy: () => { destroyed = true; sender.emit('destroyed') },
   }
 }
+
+test('native sidebar receives updater state and runs updates without a renderer round trip', async () => {
+  const runtime = setup(true, undefined, true)
+  assert.equal(runtime.show(), true)
+  assert.equal(runtime.updatePresentations.at(-1)?.visible, false)
+  const snapshots = runtime.published.length
+  runtime.emitUpdate({ status: 'update-available', canDownload: true })
+  assert.equal(runtime.updatePresentations.at(-1)?.label, 'Update')
+  assert.equal(runtime.updatePresentations.at(-1)?.visible, true)
+  assert.equal(runtime.published.length, snapshots, 'progress must not republish tab snapshots')
+  runtime.clickUpdate()
+  await new Promise(setImmediate)
+  assert.deepEqual(runtime.updateActions, ['download-update'])
+  assert.equal(runtime.acknowledged.at(-1)?.status, 'accepted')
+  assert.equal(runtime.forwarded.length, 0)
+  runtime.destroy()
+  const updates = runtime.updatePresentations.length
+  runtime.emitUpdate({ status: 'ready-to-install', canInstall: true })
+  assert.equal(runtime.updatePresentations.length, updates, 'destroyed shells cannot receive update state')
+})
 
 function assertReleased(runtime: ReturnType<typeof setup>) {
   assert.equal(runtime.owner(), null)

@@ -482,15 +482,7 @@ export function getBrowserShellDevUpdateButtonOverride(): boolean {
 
 export function setBrowserShellDevUpdateButtonOverride(enabled: boolean): BrowserShellUpdateState {
   devForceUpdateButtonVisible = enabled
-  state = {
-    ...state,
-    dev: {
-      ...state.dev,
-      forceUpdateButtonVisible: enabled,
-    },
-  }
-  broadcastState(state)
-  return state
+  return syncControllerState(releaseKitUpdates.getState())
 }
 
 export function showBrowserShellDevUpdateProgressWindowPreview(): void {
