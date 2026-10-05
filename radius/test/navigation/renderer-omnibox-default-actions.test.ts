@@ -5,6 +5,7 @@ import {
 } from '../../src/renderer/features/navigation/services/renderer-omnibox-default-actions'
 import { NEWTAB_URL, parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls'
 import type { BrowserShellTabExtras } from '../../src/renderer/features/tabs/state/tab-extras-store'
+import { createProjectRecord } from '../../src/renderer/features/chat/lib/chat-project-domain'
 
 const groupActions = ['new-chat-in-group', 'new-terminal-in-group'] as const
 const normalActions = ['new-terminal', 'new-chat', 'contact-team'] as const
@@ -64,6 +65,26 @@ function fixture() {
     },
   } as unknown as Parameters<typeof performOmnibarDefaultAction>[3]
   return { tabs, calls }
+}
+
+function projectFolderFixture(anchorExtras?: BrowserShellTabExtras) {
+  const h = projectFixture()
+  let project: ReturnType<typeof createProjectRecord> | undefined = createProjectRecord(
+    '/repos/radius/worktrees/feature', 'Feature', 1, undefined,
+    { kind: 'worktree', workspaceId: 'worktree-1', sourceProjectPath: '/repos/radius' },
+  )
+  h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], kind: 'project-chat', projectId: project.id, workspaceKind: 'worktree' }]
+  h.tabs.tabs = [{ ...h.tabs.tabs[0], url: 'https://example.test/' }, h.tabs.tabs[1]]
+  h.setExtras(anchorExtras)
+  const services = {
+    ...h.services,
+    readProject: (projectId: string) => project?.id === projectId ? project : undefined,
+  }
+  const context = omnibarDefaultActionContext(h.tabs, 7, services.readTabExtras, services.readProject)
+  const perform = (commandHeld = false) => performOmnibarDefaultAction(
+    'new-terminal-in-group', context, commandHeld, h.tabs, () => 'group-terminal', undefined, services,
+  )
+  return { ...h, services, context, perform, setProject: (next: typeof project) => { project = next } }
 }
 
 test('all group actions precede normal actions and only appear on a group member', () => {
@@ -258,6 +279,87 @@ test('grouped actions create natively with workspace metadata and a fresh termin
   assert.notEqual(terminal?.conversationId, 'old-chat')
   assert.equal(terminal?.allowHomeDirectory, false)
   assert.deepEqual(h.calls, [], 'unmodified group commands must not create outside the group')
+})
+
+test('project-folder terminals use the group workspace even when the opening web tab has no project', async () => {
+  for (const commandHeld of [false, true]) {
+    const h = projectFolderFixture()
+    assert.equal(await h.perform(commandHeld), 9)
+    const creation = commandHeld ? h.splits[0] : h.grouped[0]
+    const terminal = parseTerminalPopoutPageUrl(creation.url!)
+    assert.equal(terminal?.projectPath, '/repos/radius/worktrees/feature')
+    assert.equal(terminal?.projectLabel, 'Feature')
+    assert.equal(terminal?.allowHomeDirectory, false)
+    assert.equal(creation.extras?.workspaceKind, 'worktree')
+    assert.equal(creation.extras?.workspaceId, 'worktree-1')
+    assert.equal(creation.extras?.sourceProjectPath, '/repos/radius')
+    assert.equal(creation.extras?.persistenceRootPath, terminal?.projectPath)
+    assert.deepEqual(h.attached, [{ tabId: 9, project: h.context.groupProject }])
+    assert.deepEqual(h.calls, [])
+  }
+})
+
+test('project-folder context overrides a moved tab\'s old project without copying its conversation', async () => {
+  const h = projectFolderFixture({
+    projectPath: '/another/project', persistenceRootPath: '/another/project',
+    workspaceKind: 'project', workspaceId: 'another-workspace', sourceProjectPath: '/another/source',
+    projectLabel: 'Another project', profileId: 'profile', activeConversationId: 'old-chat',
+  })
+  await h.perform()
+  const creation = h.grouped[0]
+  assert.equal(parseTerminalPopoutPageUrl(creation.url!)?.projectPath, '/repos/radius/worktrees/feature')
+  assert.equal(creation.extras?.workspaceId, 'worktree-1')
+  assert.equal(creation.extras?.profileId, 'profile')
+  assert.equal(creation.extras?.activeConversationId, undefined)
+})
+
+test('project-folder actions reject unresolved or changed folders instead of falling back to Home', async () => {
+  for (const change of ['missing-before-open', 'removed', 'replaced', 'group-rebound'] as const) {
+    const h = projectFolderFixture()
+    if (change === 'replaced') {
+      const project = h.services.readProject(h.tabs.tabGroups[0].projectId!)!
+      h.setProject({ ...project, rootPath: '/another/project' })
+    } else if (change === 'group-rebound') {
+      h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], projectId: 'different-project' }]
+    } else h.setProject(undefined)
+    const context = change === 'missing-before-open'
+      ? omnibarDefaultActionContext(h.tabs, 7, h.services.readTabExtras, h.services.readProject)
+      : h.context
+    await assert.rejects(performOmnibarDefaultAction(
+      'new-terminal-in-group', context, false, h.tabs, () => 'fresh', undefined, h.services,
+    ), /original group project/)
+    assert.deepEqual([h.grouped, h.splits, h.attached, h.calls], [[], [], [], []])
+  }
+})
+
+test('ordinary New Terminal still opens in Home from a project folder', async () => {
+  const h = projectFolderFixture()
+  await performOmnibarDefaultAction('new-terminal', h.context, false, h.tabs, () => 'fresh', undefined, h.services)
+  const terminal = parseTerminalPopoutPageUrl(h.calls[0].url!)
+  assert.equal(terminal?.allowHomeDirectory, true)
+  assert.equal(terminal?.projectPath, null)
+  assert.deepEqual(h.attached, [])
+})
+
+test('restored folder metadata is usable only when it matches the group project identity', async () => {
+  for (const matches of [false, true]) {
+    const h = projectFolderFixture({
+      projectPath: matches ? '/repos/radius/worktrees/feature' : '/another/project',
+      workspaceKind: 'worktree', workspaceId: 'worktree-1', sourceProjectPath: '/repos/radius',
+    })
+    h.setProject(undefined)
+    const context = omnibarDefaultActionContext(h.tabs, 7, h.services.readTabExtras, h.services.readProject)
+    const action = performOmnibarDefaultAction(
+      'new-terminal-in-group', context, false, h.tabs, () => 'fresh', undefined, h.services,
+    )
+    if (matches) {
+      await action
+      assert.equal(parseTerminalPopoutPageUrl(h.grouped[0].url!)?.projectPath, '/repos/radius/worktrees/feature')
+    } else {
+      await assert.rejects(action, /original group project/)
+      assert.deepEqual(h.grouped, [])
+    }
+  }
 })
 
 test('project actions reject a detached or replaced workspace without changing another project', async () => {
