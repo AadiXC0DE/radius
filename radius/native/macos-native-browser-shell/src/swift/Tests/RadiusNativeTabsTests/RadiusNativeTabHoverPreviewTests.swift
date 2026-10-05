@@ -45,6 +45,48 @@ final class RadiusNativeTabHoverPreviewTests: XCTestCase {
     card.subviews.first { $0.accessibilityIdentifier() == "radius.tab-hover-card.preview-image" }
   }
 
+  func testRetinaPreviewPreservesHighDetailPixelsWithoutEnlargingTheCard() throws {
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 528, pixelsHigh: 336,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 528 * 4, bitsPerPixel: 32))
+    let pixels = try XCTUnwrap(bitmap.bitmapData)
+    var random: UInt32 = 0x12345678
+    for y in 0..<336 { for x in 0..<528 {
+      let offset = y * bitmap.bytesPerRow + x * 4
+      for channel in 0..<3 {
+        random ^= random << 13; random ^= random >> 17; random ^= random << 5
+        pixels[offset + channel] = UInt8(truncatingIfNeeded: random)
+      }
+      pixels[offset + 3] = 255
+    } }
+    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    let dataURI = "data:image/png;base64," + png.base64EncodedString()
+    XCTAssertGreaterThan(dataURI.utf8.count, 524_288, "Exercise a real PNG beyond the old 1x budget")
+    XCTAssertLessThan(dataURI.utf8.count, RadiusNativeTabHoverPreview.maximumDataURILength)
+    let decoded = try XCTUnwrap(RadiusNativeTabHoverPreview.image(dataURI))
+    XCTAssertEqual(decoded.width, 528)
+    XCTAssertEqual(decoded.height, 336)
+    // Compare decoded PNGs so the encoder's color profile is the same on both sides.
+    let sourceBitmap = try XCTUnwrap(NSBitmapImageRep(data: png))
+    let decodedBitmap = NSBitmapImageRep(cgImage: decoded)
+    for (x, y) in [(0, 0), (17, 31), (263, 167), (527, 335)] {
+      let expected = try XCTUnwrap(sourceBitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+      let actual = try XCTUnwrap(decodedBitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+      XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.01)
+      XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.01)
+      XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.01)
+    }
+    let card = RadiusNativeTabHoverCardContentView(request: try request(image: dataURI))
+    let view = try XCTUnwrap(imageView(card))
+    let contents = try XCTUnwrap(view.layer?.contents)
+    XCTAssertEqual(CFGetTypeID(contents as CFTypeRef), CGImage.typeID)
+    let displayed = contents as! CGImage
+    XCTAssertEqual(displayed.width, 528)
+    XCTAssertEqual(displayed.height, 336)
+    XCTAssertEqual(card.frame.width, 264)
+    XCTAssertEqual(view.frame.width, 252)
+  }
+
   func testPreviewSitsAboveMetadataAndPreservesEveryActionAndGlassInBothAppearances() throws {
     let dataURI = try preview()
     for dark in [false, true] {

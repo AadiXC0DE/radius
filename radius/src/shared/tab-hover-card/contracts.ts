@@ -13,7 +13,8 @@ export const TAB_HOVER_CARD_UPDATE_CHANNEL = 'browser-shell:tab-hover-card:updat
 export const TAB_HOVER_CARD_BUTTON_EVENT = 'browser-shell:tab-hover-card:button'
 export const TAB_HOVER_CARD_HOVER_EVENT = 'browser-shell:tab-hover-card:hover'
 
-export const MAX_TAB_HOVER_PREVIEW_DATA_URI_LENGTH = 524_288
+// Fits even a poorly compressible 528x336 RGBA PNG at Retina density.
+export const MAX_TAB_HOVER_PREVIEW_DATA_URI_LENGTH = 1_048_576
 
 /** Only small, embedded raster snapshots may cross the native image boundary. */
 export function normalizeTabHoverPreviewDataUri(value: unknown): string | null {

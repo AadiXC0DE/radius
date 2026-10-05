@@ -3,7 +3,8 @@ import Foundation
 import ImageIO
 
 enum RadiusNativeTabHoverPreview {
-  static let maximumDataURILength = 524_288
+  // Match the renderer transport budget for a 528x336 Retina PNG.
+  static let maximumDataURILength = 1_048_576
 
   static func validatedDataURI(_ value: String?) -> String? {
     guard let value, value.utf8.count <= maximumDataURILength,
