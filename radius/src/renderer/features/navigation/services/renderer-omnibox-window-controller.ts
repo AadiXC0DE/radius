@@ -45,6 +45,7 @@ import type { OmnibarDefaultAction } from '@shared/omnibar-overlay/contracts'
 import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
 import { getBrowserFocusIntent, isCurrentBrowserFocusIntent } from '../lib/browser-focus-intent'
 import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
+import { rendererChatShellService } from '@renderer/features/chat/host/renderer-chat-shell-service'
 import { rendererChatTabRoutingService } from '@renderer/features/tabs/runtime/renderer-chat-tab-routing-service'
 import { rendererProjectTabBindingService } from '@renderer/features/tabs/runtime/project-tab-binding-service'
 import { createFilePickerSubactions } from './renderer-omnibox-subactions'
@@ -593,6 +594,7 @@ export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindo
         rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
           ?? { tabs: [], tabGroups: [] }, tabId,
         rendererChatConversationService.getBrowserTabExtras,
+        (projectId) => rendererChatShellService.getSnapshot().projectsById[projectId],
       ),
       performDefaultAction: async (action, context, commandHeld, createTabInGroup) => {
         const tabs = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
@@ -602,6 +604,7 @@ export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindo
           addTabToGroupRight: createTabInGroup ?? tabs.addTabToGroupRight,
         }, undefined, (tabId, url) => rendererTabContentRuntimeService.navigateFromOmnibox(tabId, url), {
           readTabExtras: rendererChatConversationService.getBrowserTabExtras,
+          readProject: (projectId) => rendererChatShellService.getSnapshot().projectsById[projectId],
           startChatInCurrentTab: rendererChatTabRoutingService.startChatInCurrentTab,
           attachProject: (tabId, project) => rendererProjectTabBindingService.attach(tabId, {
             rootPath: project.projectPath,

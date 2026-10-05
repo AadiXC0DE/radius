@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Buffer } from 'node:buffer'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 
 const require = createRequire(import.meta.url)
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
@@ -58,4 +60,82 @@ test('main enforces shared resize ownership and releases backpressure on view cl
   service.stop(terminalId,'dock')
   assert.equal(service.getSnapshot(terminalId).state,'exited')
   assert.equal(service.setOutputPaused({terminalId,ownerId:'dock',paused:true}).success,false)
+})
+
+test('project-group terminal commands carry the folder through the page URL to PTY spawn cwd', async () => {
+  // Execute the real action, URL codec, main service and terminal session.
+  // Replace only the PTY boundary and unrelated project-settings side effects.
+  const stubs = {
+    'node-pty': `export const spawns=[]; export function spawn(command,args,options) {
+      spawns.push({cwd:options.cwd,pwd:options.env.PWD,workspace:options.env.RADIUS_WORKSPACE_PATH});
+      return {pid:1,onData:()=>({dispose(){}}),onExit:()=>({dispose(){}}),write(){},kill(){}};
+    }`,
+    'project-settings-service': `export const getProjectSettingsSnapshot=()=>({effective:{git:{baseRef:'main'}}});
+      export const getProjectSettingsEnvironment=()=>({});`,
+    'worktree-service': 'export const resolveSourceProjectPathForWorkspace=path=>path;',
+    'workspace-activity-guard': 'export const assertWorkspaceActivityAllowed=()=>{}; export const isPathWithinWorkspace=(a,b)=>a===b;',
+  }
+  const bundled = await build({
+    absWorkingDir: root, bundle: true, write: false, platform: 'node', format: 'esm', tsconfig: 'tsconfig.test.json',
+    stdin: { resolveDir: root, contents: `
+      export {omnibarDefaultActionContext,performOmnibarDefaultAction} from './src/renderer/features/navigation/services/renderer-omnibox-default-actions.ts';
+      export {createProjectRecord} from './src/renderer/features/chat/lib/chat-project-domain.ts';
+      export {parseTerminalPopoutPageUrl} from './src/shared/internal-pages/urls.ts';
+      export {BrowserShellTerminalService} from './src/main/lib/terminal/terminal-service.ts';
+      export {spawns} from 'node-pty';
+    ` },
+    plugins: [{ name: 'isolated-terminal-cwd', setup(build) {
+      build.onResolve({ filter: /^(node-pty)$|\/(project-settings-service|worktree-service|workspace-activity-guard)$/ },
+        args => ({ path: args.path.split('/').at(-1), namespace: 'fixture' }))
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: stubs[args.path], loader: 'js' }))
+    } }],
+  })
+  const { omnibarDefaultActionContext, performOmnibarDefaultAction, createProjectRecord,
+    parseTerminalPopoutPageUrl, BrowserShellTerminalService, spawns } = await import(
+    `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`,
+  )
+  const dir = mkdtempSync(join(tmpdir(), 'radius-group-terminal-'))
+  try {
+    for (const kind of ['project', 'worktree']) for (const commandHeld of [false, true]) {
+      const folder = join(dir, `${kind} folder`)
+      mkdirSync(folder, { recursive: true })
+      const project = createProjectRecord(folder, 'Group folder', 1, undefined, {
+        kind, workspaceId: kind, ...(kind === 'worktree' ? { sourceProjectPath: dir } : {}),
+      })
+      const projectActions = {
+        readProject: id => id === project.id ? project : undefined,
+        readTabExtras: () => undefined,
+        attachProject: () => {},
+        startChatInCurrentTab: () => assert.fail('must create a terminal'),
+      }
+      const service = new BrowserShellTerminalService()
+      const createTerminal = async url => {
+        const payload = parseTerminalPopoutPageUrl(url)
+        assert.equal(payload.allowHomeDirectory, false)
+        const started = service.start(payload)
+        assert.equal(started.success, true, started.error)
+        assert.equal(started.snapshot.cwd, realpathSync(folder))
+        assert.deepEqual(spawns.at(-1), {
+          cwd: realpathSync(folder), pwd: realpathSync(folder), workspace: realpathSync(folder),
+        })
+        service.stop(started.snapshot.id)
+        return 9
+      }
+      const tabs = {
+        tabs: [{ tabId: 7, url: 'https://example.test/' }],
+        tabGroups: [{ id: 'group', kind: 'project-chat', projectId: project.id, tabIds: [7] }],
+        addTab: () => assert.fail('must stay in the group'),
+        addTabToGroupRight: (groupId, url) => { assert.equal(groupId, 'group'); return createTerminal(url) },
+        splitTabWithUrl: (url, direction, options) => {
+          assert.equal(direction, 'right')
+          assert.equal(options.anchorTabId, 7)
+          return createTerminal(url)
+        },
+      }
+      const context = omnibarDefaultActionContext(tabs, 7, projectActions.readTabExtras, projectActions.readProject)
+      await performOmnibarDefaultAction('new-terminal-in-group', context, commandHeld, tabs,
+        () => `${kind}-${commandHeld}`, undefined, projectActions)
+    }
+    assert.equal(spawns.length, 4)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

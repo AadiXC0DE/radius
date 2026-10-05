@@ -3,6 +3,9 @@ import { buildRadiusCoreTerminalPopoutPageUrl, NEWTAB_URL } from '@shared/intern
 import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 import { isChatComposerSurfaceUrl } from '@renderer/features/tabs/lib/active-guest-focus'
 import { browserShellTabExtrasFromMetadata, type BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
+import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { projectIdForRootPath } from '@renderer/features/chat/lib/chat-project-domain'
+import { isProjectFolderTabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
 type OmnibarProject = Pick<BrowserShellTabExtras,
   'profileId' | 'projectLabel' | 'persistenceRootPath' | 'workspaceKind' | 'workspaceId' | 'sourceProjectPath'> & {
@@ -11,6 +14,7 @@ type OmnibarProject = Pick<BrowserShellTabExtras,
 
 export interface OmnibarProjectActions {
   readTabExtras: (tabId: number) => BrowserShellTabExtras | undefined
+  readProject?: (projectId: string) => ProjectRecord | undefined
   startChatInCurrentTab: (options: { browserTabId: number }) => Promise<number | null>
   attachProject: (tabId: number, project: OmnibarProject) => void
 }
@@ -27,21 +31,23 @@ export interface OmnibarDefaultActionContext {
   projectChat?: OmnibarProject
   /** Group creation keeps attached workspace context on webpages and terminals too. */
   groupProject?: OmnibarProject
+  /** Capture folder identity even when its workspace has not resolved yet. */
+  groupProjectId?: string
 }
 
 export function omnibarDefaultActionContext(
   tabs: Pick<NativeBrowserShellTabsSourceSnapshot, 'tabs' | 'tabGroups'>,
   anchorTabId: number | null,
   readTabExtras?: OmnibarProjectActions['readTabExtras'],
+  readProject?: OmnibarProjectActions['readProject'],
 ): OmnibarDefaultActionContext {
   const anchor = tabs.tabs.find(tab => tab.tabId === anchorTabId)
   const extras = anchor && (readTabExtras
     ? readTabExtras(anchor.tabId)
     : browserShellTabExtrasFromMetadata(anchor.metadata))
   const projectPath = extras?.projectPath?.trim()
-  const groupId = anchor
-    ? tabs.tabGroups.find(group => group.tabIds.includes(anchor.tabId))?.id ?? null
-    : null
+  const group = anchor ? tabs.tabGroups.find(group => group.tabIds.includes(anchor.tabId)) : undefined
+  const groupId = group?.id ?? null
   const project = projectPath ? {
     projectPath,
     projectLabel: extras?.projectLabel,
@@ -51,11 +57,28 @@ export function omnibarDefaultActionContext(
     workspaceId: extras?.workspaceId,
     sourceProjectPath: extras?.sourceProjectPath,
   } : undefined
+  const groupProjectId = group && isProjectFolderTabGroup(group) ? group.projectId : undefined
+  const folder = groupProjectId ? readProject?.(groupProjectId) : undefined
+  const folderPath = folder?.rootPath.trim()
+  // Group membership does not guarantee per-tab project metadata (web tabs
+  // can be moved in). The folder owns cwd; never inherit a different project.
+  const matchingProject = project && projectIdForRootPath(project.projectPath) === groupProjectId
+    ? project : undefined
+  const groupProject = groupProjectId ? (folder && folderPath ? {
+    projectPath: folderPath,
+    projectLabel: folder.label,
+    profileId: extras?.profileId,
+    persistenceRootPath: folderPath,
+    workspaceKind: folder.kind ?? group?.workspaceKind ?? matchingProject?.workspaceKind,
+    workspaceId: folder.workspaceId ?? matchingProject?.workspaceId,
+    sourceProjectPath: folder.sourceProjectPath ?? matchingProject?.sourceProjectPath,
+  } : matchingProject) : project
   return {
     anchorTabId: anchor?.tabId ?? null,
     groupId,
     ...(anchor && isChatComposerSurfaceUrl(anchor.url) && project ? { projectChat: project } : {}),
-    ...(groupId && project ? { groupProject: project } : {}),
+    ...(groupId && groupProject ? { groupProject } : {}),
+    ...(groupProjectId ? { groupProjectId } : {}),
   }
 }
 
@@ -98,7 +121,9 @@ export async function performOmnibarDefaultAction(
   navigate?: (tabId: number, url: string) => void | Promise<void>,
   projectActions?: OmnibarProjectActions,
 ): Promise<number | null> {
-  const current = omnibarDefaultActionContext(tabs, context.anchorTabId, projectActions?.readTabExtras)
+  const current = omnibarDefaultActionContext(
+    tabs, context.anchorTabId, projectActions?.readTabExtras, projectActions?.readProject,
+  )
   if (context.anchorTabId !== null && current.anchorTabId !== context.anchorTabId) {
     throw new Error('The tab that opened this menu is no longer available.')
   }
@@ -117,7 +142,8 @@ export async function performOmnibarDefaultAction(
       throw new Error('The original tab group is no longer available.')
     }
     const live = current.groupProject
-    if (!sameProject(context.groupProject, live) || (live && !projectActions)) {
+    if (context.groupProjectId !== current.groupProjectId || (current.groupProjectId && !live) ||
+        !sameProject(context.groupProject, live) || (live && !projectActions)) {
       throw new Error('The original group project is no longer available.')
     }
     const terminalId = action === 'new-terminal-in-group' ? uniqueId() : null
