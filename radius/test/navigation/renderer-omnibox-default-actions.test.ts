@@ -341,6 +341,81 @@ test('ordinary New Terminal still opens in Home from a project folder', async ()
   assert.deepEqual(h.attached, [])
 })
 
+test('Command-New Terminal inherits the native split anchor\'s project folder from either menu', async () => {
+  for (const opensNewTab of [false, true]) {
+    const h = projectFolderFixture({ profileId: 'profile', projectPath: '/another/project', activeConversationId: 'old-chat' })
+    assert.equal(await performOmnibarDefaultAction('new-terminal', { ...h.context, opensNewTab },
+      true, h.tabs, () => 'split-terminal', undefined, h.services), 9)
+    assert.equal(h.splits.length, 1)
+    assert.equal(h.splits[0].anchorTabId, 7)
+    assert.deepEqual(h.splits[0].extras, h.context.groupProject)
+    const terminal = parseTerminalPopoutPageUrl(h.splits[0].url)
+    assert.equal(terminal?.projectPath, '/repos/radius/worktrees/feature')
+    assert.equal(terminal?.projectLabel, 'Feature')
+    assert.equal(terminal?.allowHomeDirectory, false)
+    assert.equal(terminal?.terminalInstanceId, 'split-terminal')
+    assert.equal(h.splits[0].extras?.profileId, 'profile')
+    assert.equal(h.splits[0].extras?.activeConversationId, undefined)
+    assert.deepEqual(h.attached, [{ tabId: 9, project: h.context.groupProject }])
+    assert.deepEqual([h.calls, h.grouped], [[], []])
+  }
+})
+
+test('blank split terminal picks the group folder and binds the existing pane before navigation', async () => {
+  for (const commandHeld of [false, true]) {
+    const h = projectFolderFixture({ profileId: 'profile' })
+    h.tabs.tabs = [{ ...h.tabs.tabs[0], url: 'about:blank' }]
+    const context = { ...h.context, replaceBlankTab: true }
+    const navigations: number[] = []
+    assert.equal(await performOmnibarDefaultAction('new-terminal', context, commandHeld, h.tabs,
+      () => 'blank-terminal', (tabId, url) => {
+        assert.deepEqual(h.attached, [{ tabId: 7, project: context.groupProject }])
+        const terminal = parseTerminalPopoutPageUrl(url)
+        assert.equal(terminal?.projectPath, '/repos/radius/worktrees/feature')
+        assert.equal(terminal?.projectLabel, 'Feature')
+        assert.equal(terminal?.allowHomeDirectory, false)
+        assert.equal(terminal?.ownerBrowserTabId, 7)
+        assert.equal(context.groupProject?.profileId, 'profile')
+        assert.equal(context.groupProject?.workspaceId, 'worktree-1')
+        navigations.push(tabId)
+      }, h.services), 7)
+    assert.deepEqual(navigations, [7])
+    assert.deepEqual([h.calls, h.grouped, h.splits], [[], [], []], 'must not create a third pane')
+  }
+})
+
+test('split terminals reject stale group/project context before creating, binding or navigating', async () => {
+  for (const replaceBlankTab of [false, true]) {
+    for (const change of ['unresolved', 'removed', 'replaced', 'group-rebound', 'ungrouped', 'moved', 'closed', 'navigated'] as const) {
+      if (change === 'navigated' && !replaceBlankTab) continue
+      const h = projectFolderFixture()
+      h.tabs.tabs = [{ ...h.tabs.tabs[0], url: replaceBlankTab ? 'about:blank' : 'https://example.test/' }]
+      if (change === 'unresolved') h.setProject(undefined)
+      const context = { ...omnibarDefaultActionContext(h.tabs, 7, h.services.readTabExtras, h.services.readProject), replaceBlankTab }
+      if (change === 'removed') h.setProject(undefined)
+      if (change === 'replaced') h.setProject({
+        ...h.services.readProject(context.groupProjectId!)!, rootPath: '/different/project',
+      })
+      if (change === 'group-rebound') h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], projectId: 'different-project' }]
+      if (change === 'ungrouped') h.tabs.tabGroups = []
+      if (change === 'moved') h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], id: 'another-group' }]
+      if (change === 'closed') h.tabs.tabs = []
+      if (change === 'navigated') h.tabs.tabs = [{ ...h.tabs.tabs[0], url: 'https://example.test/' }]
+      await assert.rejects(performOmnibarDefaultAction('new-terminal', context, !replaceBlankTab, h.tabs,
+        () => 'fresh', () => assert.fail('must not navigate'), h.services), /no longer available/, change)
+      assert.deepEqual([h.calls, h.grouped, h.splits, h.attached], [[], [], [], []])
+    }
+  }
+})
+
+test('split terminals in ordinary groups preserve an attached workspace without copying conversation identity', async () => {
+  const h = projectFixture()
+  await h.perform('new-terminal', true)
+  assert.deepEqual(h.splits[0].extras, h.context.groupProject)
+  assert.equal(parseTerminalPopoutPageUrl(h.splits[0].url)?.projectPath, '/repos/radius/worktrees/feature')
+  assert.equal(h.splits[0].extras?.activeConversationId, undefined)
+})
+
 test('restored folder metadata is usable only when it matches the group project identity', async () => {
   for (const matches of [false, true]) {
     const h = projectFolderFixture({

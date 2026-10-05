@@ -684,8 +684,9 @@ test('terminal shortcut reaches one native split create below the active pane an
   }))
   assert.equal(await openTerminalSplitDown({ activeTabId: 2,
     tabs: [{ tabId: 1 }, { tabId: 2 }],
+    tabGroups: [],
     splitTabWithUrl: service.splitTabWithUrl,
-  }, () => 'shortcut-terminal'), 3)
+  }, {}, () => 'shortcut-terminal'), 3)
   assert.equal(calls.length, 1)
   assert.equal(calls[0]?.[0], 2)
   const terminal = parseTerminalPopoutPageUrl(String(calls[0]?.[1]))

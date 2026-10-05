@@ -10,6 +10,7 @@ import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls
 import { getShortcut, type BrowserShortcutSnapshotEntry, type BrowserShortcutTriggerEvent } from '../../src/shared/shortcuts/contracts.ts'
 import { RendererBrowserShortcutTransport } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-transport.ts'
 import type { WebsiteKeybindingEventDetail } from '../../src/renderer/lib/shortcuts/keybindings-state.ts'
+import { createProjectRecord } from '../../src/renderer/features/chat/lib/chat-project-domain.ts'
 
 function snapshot(
   overrides: Partial<NativeBrowserShellTabsSourceSnapshot> = {},
@@ -152,17 +153,18 @@ test('native product shortcut registrations retarget and report rejected promise
   assert.deepEqual(failures, ['worktrees.new'])
 })
 
-function terminalSplitFixture() {
+function terminalSplitFixture(projectsById: Record<string, ReturnType<typeof createProjectRecord>> = {}) {
   const registry = new RendererBrowserShortcutRegistry()
   const calls: unknown[][] = []
   const failures: unknown[][] = []
   let current = snapshot({
+    tabGroups: [],
     splitTabWithUrl: async (...args) => { calls.push(args); return 42 },
   })
   const service = new RendererNativeProductShortcutService(registry,
     { focusActiveTabSurfaceFromShortcut: () => { throw new Error('Do not focus the old composer') } },
     { createWorktreeFromProjectSection: async () => { throw new Error('Do not create a worktree') } },
-    { dispatchAttachProject: () => {}, getProjectsById: () => ({}),
+    { dispatchAttachProject: () => {}, getProjectsById: () => projectsById,
       reportFailure: (...args) => { failures.push(args) } })
   service.update({ getSnapshot: () => current })
   return { registry, service, calls, failures, setSnapshot: (value: typeof current) => { current = value } }
@@ -232,6 +234,7 @@ test('command-j creates a fresh downward terminal split from browser, chat and t
   for (const [index, url] of ['https://example.test', 'radius://chat/', 'radius://terminal/', 'about:blank'].entries()) {
     const tabId = index + 1
     fixture.setSnapshot(snapshot({ activeTabId: tabId, tabs: [{ tabId, url }],
+      tabGroups: [],
       splitTabWithUrl: async (...args) => { fixture.calls.push(args); return 42 } }))
     const run = fixture.registry.get('terminal.split-down')
     assert.equal(typeof run, 'function')
@@ -254,6 +257,36 @@ test('command-j creates a fresh downward terminal split from browser, chat and t
   assert.equal(fixture.registry.get('terminal.split-down'), undefined)
 })
 
+test('native terminal shortcut resolves project folders through its host without source-tab project metadata', async () => {
+  const project = createProjectRecord('/repos/radius/worktrees/feature', 'Feature', 1, undefined,
+    { kind: 'worktree', workspaceId: 'worktree', sourceProjectPath: '/repos/radius' })
+  const h = terminalSplitFixture({ [project.id]: project })
+  h.setSnapshot(snapshot({
+    tabGroups: [{ id: 'group', kind: 'project-chat', projectId: project.id, tabIds: [7] }],
+    splitTabWithUrl: async (...args) => { h.calls.push(args); return 42 },
+  }))
+  h.registry.get('terminal.split-down')!()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.failures, [])
+  assert.equal(h.calls.length, 1)
+  const [url, direction, options] = h.calls[0] as Parameters<NativeBrowserShellTabsSourceSnapshot['splitTabWithUrl']>
+  assert.equal(parseTerminalPopoutPageUrl(url)?.projectPath, project.rootPath)
+  assert.equal(direction, 'down')
+  assert.equal(options?.tabExtras?.workspaceId, 'worktree')
+  h.service.stop()
+})
+
+test('native terminal shortcut reports an unresolved project folder instead of opening Home', async () => {
+  const h = terminalSplitFixture()
+  h.setSnapshot(snapshot({ splitTabWithUrl: async (...args) => { h.calls.push(args); return 42 } }))
+  h.registry.get('terminal.split-down')!()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.failures.length, 1)
+  assert.match(String(h.failures[0]?.[1]), /original group project/)
+  assert.deepEqual(h.calls, [])
+  h.service.stop()
+})
+
 test('terminal split shortcut refuses missing anchors and reports native rejections without a new-tab fallback', async () => {
   const fixture = terminalSplitFixture()
   const run = fixture.registry.get('terminal.split-down')
@@ -265,12 +298,12 @@ test('terminal split shortcut refuses missing anchors and reports native rejecti
   }
   assert.deepEqual(fixture.calls, [])
   assert.deepEqual(fixture.failures, [])
-  fixture.setSnapshot(snapshot({ splitTabWithUrl: async () => null }))
+  fixture.setSnapshot(snapshot({ tabGroups: [], splitTabWithUrl: async () => null }))
   run!()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(fixture.failures.length, 1)
   assert.equal(fixture.failures[0]?.[0], 'terminal.split-down')
-  fixture.setSnapshot(snapshot({ splitTabWithUrl: async () => { throw new Error('native rejected') } }))
+  fixture.setSnapshot(snapshot({ tabGroups: [], splitTabWithUrl: async () => { throw new Error('native rejected') } }))
   run!()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(fixture.failures.length, 2)
