@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { getNativeUpdatePresentation } from '../../src/shared/updates/native-update-presentation'
 
 test('all application submenus use one coherent shortcut snapshot per rebuild', () => {
   const source = readFileSync(new URL('../../src/main/lib/application-menu.ts', import.meta.url), 'utf8')
@@ -21,9 +22,13 @@ test('all application submenus use one coherent shortcut snapshot per rebuild', 
         id: menuId, label: `${menuId}-${reads}`, accelerator: null, menu: { menuId, order: 1 },
       }))
     } }
+    if (name.endsWith('/native-update-presentation')) return { getNativeUpdatePresentation }
     return {}
   } })
-  const deps = { getFocusedProfileId: () => 'work', isDefaultBrowser: () => true, listProfiles: () => [] }
+  const deps = {
+    getFocusedProfileId: () => 'work', isDefaultBrowser: () => true, listProfiles: () => [],
+    getUpdateState: () => ({ status: 'idle', updateChecksEnabled: true, channel: 'nightly', requestedChannel: 'nightly' }),
+  }
   exports.installApplicationMenu(deps)
   assert.equal(reads, 1)
   for (const name of ['app', 'file', 'view', 'history', 'developer']) assert(JSON.stringify(menus[0]).includes(`${name}-1`))

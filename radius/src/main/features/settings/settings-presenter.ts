@@ -8,10 +8,14 @@ import type {
 
 import type { MacNativeSettingsBridge } from './native-settings-bridge'
 import { buildNativeSettingsSnapshot } from './settings-snapshot-builder'
+import { getBrowserShellUpdateState } from '@main/lib/updates/update-controller'
+import type { BrowserShellUpdateState } from '@shared/updates/contracts'
+import { withNativeSettingsUpdateState } from '@shared/updates/native-update-presentation'
 
 export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   private latestOptions: SettingsWindowShowOptions | undefined
   private snapshotGeneration = 0
+  private latestSnapshot: NativeSettingsSnapshot | undefined
 
   constructor(
     private readonly deps: {
@@ -37,6 +41,13 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
 
   close(): void {
     this.deps.bridge.closeWindow()
+    this.latestSnapshot = undefined
+  }
+
+  refreshUpdateState(state: BrowserShellUpdateState): void {
+    if (!this.latestSnapshot) return
+    this.latestSnapshot = withNativeSettingsUpdateState(this.latestSnapshot, state)
+    this.deps.bridge.updateWindow(this.latestSnapshot)
   }
 
   refresh(options?: SettingsWindowShowOptions, behavior?: SettingsWindowRefreshBehavior): null {
@@ -54,6 +65,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
       onAction: this.deps.onAction,
       onClose: this.deps.onClose,
     })
+    this.latestSnapshot = snapshot
     if (!opened) {
       this.deps.onBridgeUnavailable?.()
       throw new Error('Native settings bridge was unable to open the macOS settings window')
@@ -72,6 +84,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
       behavior?.harnessAuthMode ? { harnessAuthMode: behavior.harnessAuthMode } : undefined,
     )
     if (generation !== this.snapshotGeneration) return
+    this.latestSnapshot = snapshot
     const didUpdateWindow = this.deps.bridge.updateWindow(snapshot)
     if (!didUpdateWindow) {
       this.deps.onBridgeUnavailable?.()
@@ -90,7 +103,10 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     options?: SettingsWindowShowOptions,
     buildOptions?: { harnessAuthMode?: 'cached' | 'refresh' },
   ): Promise<NativeSettingsSnapshot> {
-    return await buildNativeSettingsSnapshot(options, buildOptions)
+    const snapshot = await buildNativeSettingsSnapshot(options, buildOptions)
+    // Auth probes may finish after an update check/download. Never publish
+    // the stale updater state captured when that full snapshot started.
+    return withNativeSettingsUpdateState(snapshot, getBrowserShellUpdateState())
   }
 
   private async refreshHarnessAuthAfterUpdate(
@@ -100,6 +116,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     try {
       const snapshot = await this.buildSnapshot(options, { harnessAuthMode: 'refresh' })
       if (generation !== this.snapshotGeneration) return
+      this.latestSnapshot = snapshot
       // The window is already visible. If it was closed while auth probes were
       // running, updateWindow simply returns false and no fallback is needed.
       this.deps.bridge.updateWindow(snapshot)

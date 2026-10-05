@@ -378,7 +378,7 @@ test('info settings expose app version and update channel dropdown', () => {
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const effectiveUpdateChannel = getBrowserShellUpdateState\(\)\.requestedChannel/,
+    /const effectiveUpdateChannel = updateState\.requestedChannel/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -409,7 +409,7 @@ test('info settings expose app version and update channel dropdown', () => {
 test('info settings suppress update failure alerts', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /checkForBrowserShellUpdatesManually\(\{ showNativePrompt: false \}\)/,
+    /runBrowserShellNativeUpdateAction\(\{ expectedAction: action.type, showNativePrompt: false \}\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -456,26 +456,26 @@ test('renderer settings route update channel changes through the updater control
   )
 })
 
-test('info settings show stable update check feedback without layout shift', () => {
+test('info settings show real update actions and feedback without synthetic success timers', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /buttonLabel: 'Check for Updates'/,
+    /buttonLabel: updatePresentation.buttonLabel/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /statusAccessory: updateStatusAccessory/,
+    /statusAccessory: updatePresentation.statusAccessory/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /reserveStatusAccessory: true/,
   )
-  assert.match(
+  assert.doesNotMatch(
     SETTINGS_ROUTER_SOURCE,
-    /SETTINGS_UPDATE_MIN_LOADING_MS = \d+/,
+    /SETTINGS_UPDATE_MIN_LOADING_MS/,
   )
-  assert.match(
+  assert.doesNotMatch(
     SETTINGS_ROUTER_SOURCE,
-    /SETTINGS_UPDATE_CHECKMARK_MS = \d+/,
+    /SETTINGS_UPDATE_CHECKMARK_MS/,
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
@@ -518,7 +518,7 @@ test('native settings refreshes preserve focus for in-panel actions', () => {
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'check-for-updates':[\s\S]*runQuietSettingsUpdate\(\(\) => checkForBrowserShellUpdatesManually\(\{ showNativePrompt: false \}\)\)/,
+    /case 'check-for-updates':[\s\S]*case 'download-update':[\s\S]*case 'install-update':[\s\S]*runBrowserShellNativeUpdateAction\(\{ expectedAction: action.type, showNativePrompt: false \}\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
