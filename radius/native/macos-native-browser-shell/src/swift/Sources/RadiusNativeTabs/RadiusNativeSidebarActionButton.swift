@@ -263,6 +263,35 @@ final class RadiusNativeAddProjectButton: RadiusNativeSidebarActionButton {
   }
 }
 
+/// Center icon-only section actions in their custom hover surface, without
+/// the default button cell's rounded-bezel placement and pixel rounding.
+final class RadiusNativeCenteredSidebarActionButton: RadiusNativeSidebarActionButton {
+  override class var cellClass: AnyClass? {
+    get { RadiusNativeCenteredSidebarImageCell.self }
+    set { }
+  }
+}
+
+final class RadiusNativeCenteredSidebarImageCell: NSButtonCell {
+  override func imageRect(forBounds bounds: NSRect) -> NSRect {
+    let size = image?.size ?? .zero
+    return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+      width: size.width, height: size.height)
+  }
+
+  override func drawImage(_ image: NSImage, withFrame frame: NSRect, in controlView: NSView) {
+    guard let button = controlView as? NSButton else {
+      super.drawImage(image, withFrame: frame, in: controlView); return
+    }
+    let tint = button.isEnabled ? (button.contentTintColor ?? .controlTextColor) : .disabledControlTextColor
+    let symbol = image.withSymbolConfiguration(.init(paletteColors: [tint])) ?? image
+    // Draw the complete symbol canvas; NSButtonCell otherwise reapplies its
+    // baseline/alignment-rect offsets after calculating the image rectangle.
+    symbol.draw(in: imageRect(forBounds: controlView.bounds), from: .zero,
+      operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+  }
+}
+
 /// Opt-in drawing for the Clear control only. Overriding NSButton drawing on
 /// the shared class changes AppKit's layer orientation, including tile shadows.
 final class RadiusNativePaddedSidebarActionButton: RadiusNativeSidebarActionButton {
