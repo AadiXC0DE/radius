@@ -135,6 +135,82 @@ test('native preview image is exposed as a full-pane tab preview', async () => {
   assert.equal(getCachedTabPreviewPaneSource(44), NATIVE_PREVIEW_DATA_URI)
 })
 
+test('Retina hover captures upgrade undersized native last frames but background warming does not', async () => {
+  for (const upgradeCachedPreview of [false, true]) for (const cachedSize of [
+    { width: 264, height: 168 }, { width: 528, height: 336 }, { width: 528, height: 297 },
+  ]) {
+    const reads: unknown[] = []
+    const webContents = {
+      id: 48,
+      getPreview: async (options: unknown) => {
+        reads.push(options)
+        return {
+          title: 'Retina', url: 'https://retina.test', thumbnailPngData: null,
+          previewPngData: reads.length === 1 ? NATIVE_THUMBNAIL_BYTES : NATIVE_PREVIEW_BYTES,
+          thumbnailError: '', previewError: '', previewSource: reads.length === 1 ? 'last-frame' : 'live-capture',
+          previewWidth: reads.length === 1 ? cachedSize.width : 528,
+          previewHeight: reads.length === 1 ? cachedSize.height : 336,
+        }
+      },
+    } as unknown as PreviewCapableWebContents
+    const preview = await ensureTabPreviewSource(webContents, {
+      tabId: 48, title: 'Retina', url: 'https://retina.test', favicons: [],
+    }, { upgradeCachedPreview })
+    const needsUpgrade = upgradeCachedPreview && (cachedSize.width < 528 || cachedSize.height < 336)
+    assert.deepEqual(reads, [
+      { includeThumbnail: true, includePreview: true, preferLastFrame: true, previewSize: { width: 528, height: 336 } },
+      ...(needsUpgrade ? [{ includeThumbnail: true, includePreview: true, preferLastFrame: false,
+        previewSize: { width: 528, height: 336 } }] : []),
+    ])
+    assert.equal(preview?.previewDataUri, needsUpgrade ? NATIVE_PREVIEW_DATA_URI : NATIVE_THUMBNAIL_DATA_URI)
+  }
+})
+
+test('failed quality upgrades retain the available frame and stale tabs never trigger recapture', async () => {
+  for (const failure of ['empty', 'throws', 'navigation', 'navigation-during-upgrade'] as const) {
+    let reads = 0
+    let current = true
+    const webContents = {
+      id: 49,
+      getPreview: async () => {
+        reads++
+        if (reads === 2) {
+          if (failure === 'navigation-during-upgrade') current = false
+          if (failure === 'throws') throw new Error('Surface unavailable')
+          return null
+        }
+        if (failure === 'navigation') current = false
+        return {
+          title: 'Retina', url: 'https://quality.test', thumbnailPngData: null,
+          previewPngData: NATIVE_PREVIEW_BYTES, thumbnailError: '', previewError: '',
+          previewSource: 'last-frame', previewWidth: 264, previewHeight: 168,
+        }
+      },
+    } as unknown as PreviewCapableWebContents
+    const preview = await ensureTabPreviewSource(webContents, {
+      tabId: 49, title: 'Retina', url: 'https://quality.test', favicons: [],
+    }, { upgradeCachedPreview: true, isCurrentIdentity: () => current })
+    assert.equal(reads, failure === 'navigation' ? 1 : 2)
+    assert.equal(preview?.previewDataUri ?? null, current ? NATIVE_PREVIEW_DATA_URI : null)
+  }
+})
+
+test('an in-flight split capture cannot supply a lower-resolution image to a full-card request', async () => {
+  const sizes: Array<{ width: number; height: number }> = []
+  const finish: Array<() => void> = []
+  const webContents = { id: 50, getPreview: (options: { previewSize: { width: number; height: number } }) => {
+    sizes.push(options.previewSize)
+    return new Promise<null>(resolve => { finish.push(() => resolve(null)) })
+  } } as unknown as PreviewCapableWebContents
+  const tab = { tabId: 50, title: 'Resize', url: 'https://resize.test', favicons: [] }
+  const small = ensureTabPreviewSource(webContents, tab, { previewSize: { width: 132, height: 168 } })
+  const full = ensureTabPreviewSource(webContents, tab)
+  const sharedFull = ensureTabPreviewSource(webContents, tab)
+  assert.deepEqual(sizes, [{ width: 264, height: 336 }, { width: 528, height: 336 }])
+  finish.forEach(resolve => resolve())
+  await Promise.all([small, full, sharedFull])
+})
+
 test('preview cache is scoped to tab webContents and url identity', async () => {
   const webContents = {
     id: 45,

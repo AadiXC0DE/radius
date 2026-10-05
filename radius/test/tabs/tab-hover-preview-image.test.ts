@@ -12,3 +12,10 @@ test('hover images accept bounded embedded PNG/JPEG only, before native decoding
     assert.equal(normalizeTabHoverPreviewDataUri(image), null)
   }
 })
+
+test('Retina PNGs fit the bounded native transport budget', () => {
+  // A high-detail 528x336 PNG can exceed the previous 512 KiB data-URI limit.
+  const retina = `data:image/png;base64,${'A'.repeat(800_000)}`
+  assert.equal(normalizeTabHoverPreviewDataUri(retina), retina)
+  assert.equal(MAX_TAB_HOVER_PREVIEW_DATA_URI_LENGTH, 1_048_576)
+})

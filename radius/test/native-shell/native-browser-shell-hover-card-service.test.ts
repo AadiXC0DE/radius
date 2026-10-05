@@ -275,7 +275,7 @@ test('single preview reads the native last frame without activation and fences n
   const pending = h.presentations[0].payload.resolvePreviewImage!()
   assert.deepEqual(reads, [{ tabId: 3, options: {
     includeThumbnail: true, includePreview: true, preferLastFrame: true,
-    previewSize: { width: 264, height: 168 },
+    previewSize: { width: 528, height: 336 },
   } }])
   assert.deepEqual(h.calls.active, [])
   h.actions.tabs[2] = tab(3, { url: 'https://navigated.test' })
@@ -330,7 +330,7 @@ test('split capture reads every native member after dwell and rejects changes to
     const pending = h.presentations[0].payload.resolvePreviewPanes!()
     assert.deepEqual(reads, [1, 2].map(id => ({ id, options: {
       includeThumbnail: true, includePreview: true, preferLastFrame: true,
-      previewSize: { width: 132, height: 168 },
+      previewSize: { width: 264, height: 336 },
     } })))
     assert.deepEqual(h.calls.active, [])
     const root = h.actions.tabSlots[0].root

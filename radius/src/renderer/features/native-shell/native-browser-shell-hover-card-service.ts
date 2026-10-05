@@ -149,6 +149,7 @@ export class NativeBrowserShellHoverCardService {
             const pane = layout.find(entry => entry.tabId === candidate.tabId)
             if (!pane) return null
             return ensureTabPreviewSource(this.getActions().getWebContentsById(candidate.tabId), candidate, {
+              upgradeCachedPreview: true,
               isCurrentIdentity: identity => isCurrentSplit() && isTabPreviewIdentityForTab(candidate, identity),
               previewSize: { width: Math.max(2, Math.round(TAB_PREVIEW_SIZE.width * pane.rect.width)),
                 height: Math.max(2, Math.round(TAB_PREVIEW_SIZE.height * pane.rect.height)) },
@@ -163,7 +164,7 @@ export class NativeBrowserShellHoverCardService {
         if (!current || current.url !== previewTab.url) return null
         const preview = await ensureTabPreviewSource(
           this.getActions().getWebContentsById(previewTab.tabId), previewTab,
-          { isCurrentIdentity: identity => {
+          { upgradeCachedPreview: true, isCurrentIdentity: identity => {
             const latest = currentTab()
             return Boolean(latest && isTabPreviewIdentityForTab(latest, identity))
           } },
