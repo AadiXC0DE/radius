@@ -334,8 +334,11 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
 
   init(item: RadiusSidebarChromeItem) {
     self.item = item
-    actionButton = item.kind == .tabsHeader
-      ? RadiusNativePaddedSidebarActionButton() : RadiusNativeSidebarActionButton()
+    switch item.kind {
+    case .tabsHeader: actionButton = RadiusNativePaddedSidebarActionButton()
+    case .sectionHeader: actionButton = RadiusNativeCenteredSidebarActionButton()
+    default: actionButton = RadiusNativeSidebarActionButton()
+    }
     super.init(frame: item.frame)
     wantsLayer = true
     backgroundView.wantsLayer = true

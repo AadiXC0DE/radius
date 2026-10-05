@@ -141,6 +141,56 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
     }
   }
 
+  func testProjectPlusInkIsCenteredWithinItsButton() throws {
+    for dark in [false, true] {
+      try withHeader(dark: dark) { header, _, _, _, window in
+        let button = try XCTUnwrap(header.subviews.compactMap { $0 as? NSButton }.first {
+          $0.accessibilityIdentifier().hasSuffix(".new-worktree")
+        })
+        let originalFrame = button.frame
+        let cell = try XCTUnwrap(button.cell as? RadiusNativeCenteredSidebarImageCell)
+        for bounds in [button.bounds, CGRect(x: 1.5, y: 2.5, width: 24, height: 22)] {
+          let glyph = cell.imageRect(forBounds: bounds)
+          XCTAssertEqual(glyph.midX, bounds.midX)
+          XCTAssertEqual(glyph.midY, bounds.midY)
+        }
+        for hovered in [false, true] {
+          if hovered { button.mouseEntered(with: NSEvent()) }
+          else { button.mouseExited(with: NSEvent()) }
+          // Isolate the glyph from the translucent hover wash for pixel bounds.
+          button.contentTintColor = dark ? .white : .black
+          for scale in [1, 2] {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+              pixelsWide: Int(button.bounds.width) * scale, pixelsHigh: Int(button.bounds.height) * scale,
+              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = button.bounds.size
+            let canvas = try XCTUnwrap(window.contentView)
+            canvas.cacheDisplay(in: button.convert(button.bounds, to: canvas), to: bitmap)
+            var ink = CGRect.null
+            for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
+              let color = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+              if color.alphaComponent > 0.5 && (dark ? color.redComponent > 0.6 : color.redComponent < 0.4) {
+                ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+              }
+            } }
+            XCTAssertFalse(ink.isNull)
+            XCTAssertEqual(ink.midX, CGFloat(bitmap.pixelsWide) / 2, accuracy: 0.5,
+              "Horizontal ink center: dark=\(dark), hovered=\(hovered), scale=\(scale)")
+            XCTAssertEqual(ink.midY, CGFloat(bitmap.pixelsHigh) / 2, accuracy: 0.5,
+              "Vertical ink center: dark=\(dark), hovered=\(hovered), scale=\(scale)")
+            if let directory = ProcessInfo.processInfo.environment["RADIUS_PROJECT_PLUS_IMAGES"] {
+              let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+              try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(
+                "\(dark ? "dark" : "light")-\(hovered ? "hover" : "rest")-\(scale)x.png"))
+            }
+          }
+          XCTAssertEqual(button.frame, originalFrame)
+        }
+      }
+    }
+  }
+
   func testRelayoutDoesNotRestartHoverAndResizeSettlesToCurrentGeometry() throws {
     try withHeader { header, title, icon, _, _ in
       header.mouseEntered(with: NSEvent()); header.layoutSubtreeIfNeeded()
