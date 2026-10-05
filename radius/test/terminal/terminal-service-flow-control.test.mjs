@@ -96,7 +96,7 @@ test('project-group terminal commands carry the folder through the page URL to P
   )
   const dir = mkdtempSync(join(tmpdir(), 'radius-group-terminal-'))
   try {
-    for (const kind of ['project', 'worktree']) for (const commandHeld of [false, true]) {
+    for (const kind of ['project', 'worktree']) for (const mode of ['group', 'group-split', 'split-terminal', 'blank-split']) {
       const folder = join(dir, `${kind} folder`)
       mkdirSync(folder, { recursive: true })
       const project = createProjectRecord(folder, 'Group folder', 1, undefined, {
@@ -112,6 +112,7 @@ test('project-group terminal commands carry the folder through the page URL to P
       const createTerminal = async url => {
         const payload = parseTerminalPopoutPageUrl(url)
         assert.equal(payload.allowHomeDirectory, false)
+        if (mode === 'blank-split') assert.equal(payload.ownerBrowserTabId, 7)
         const started = service.start(payload)
         assert.equal(started.success, true, started.error)
         assert.equal(started.snapshot.cwd, realpathSync(folder))
@@ -122,7 +123,7 @@ test('project-group terminal commands carry the folder through the page URL to P
         return 9
       }
       const tabs = {
-        tabs: [{ tabId: 7, url: 'https://example.test/' }],
+        tabs: [{ tabId: 7, url: mode === 'blank-split' ? 'about:blank' : 'https://example.test/' }],
         tabGroups: [{ id: 'group', kind: 'project-chat', projectId: project.id, tabIds: [7] }],
         addTab: () => assert.fail('must stay in the group'),
         addTabToGroupRight: (groupId, url) => { assert.equal(groupId, 'group'); return createTerminal(url) },
@@ -133,9 +134,15 @@ test('project-group terminal commands carry the folder through the page URL to P
         },
       }
       const context = omnibarDefaultActionContext(tabs, 7, projectActions.readTabExtras, projectActions.readProject)
-      await performOmnibarDefaultAction('new-terminal-in-group', context, commandHeld, tabs,
-        () => `${kind}-${commandHeld}`, undefined, projectActions)
+      const result = await performOmnibarDefaultAction(mode.startsWith('group') ? 'new-terminal-in-group' : 'new-terminal',
+        { ...context, replaceBlankTab: mode === 'blank-split' }, mode === 'group-split' || mode === 'split-terminal', tabs,
+        () => `${kind}-${mode}`, async (tabId, url) => {
+          assert.equal(mode, 'blank-split')
+          assert.equal(tabId, 7)
+          await createTerminal(url)
+        }, projectActions)
+      assert.equal(result, mode === 'blank-split' ? 7 : 9)
     }
-    assert.equal(spawns.length, 4)
+    assert.equal(spawns.length, 8)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

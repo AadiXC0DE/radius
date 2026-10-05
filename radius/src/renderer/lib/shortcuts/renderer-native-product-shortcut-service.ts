@@ -91,7 +91,9 @@ export class RendererNativeProductShortcutService {
         this.runAsync(id, this.openPageChat(snapshot))
         return
       case 'terminal.split-down':
-        this.runAsync(id, openTerminalSplitDown(snapshot))
+        this.runAsync(id, openTerminalSplitDown(snapshot, {
+          readProject: projectId => this.host.getProjectsById()[projectId],
+        }))
         return
       case 'worktrees.new': {
         if (!activeTab) return

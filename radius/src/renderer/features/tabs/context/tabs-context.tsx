@@ -898,6 +898,7 @@ export function TabsContextProvider({
     void openTerminalSplitDown({
       activeTabId: activeTab?.tabId ?? null,
       tabs: runtime.browser.tabs,
+      tabGroups: runtime.tabGroups,
       splitTabWithUrl: runtime.splitTabWithUrl,
     }).catch(error => console.error('[browser-shortcuts] terminal.split-down failed', error))
   })
