@@ -19,6 +19,7 @@ void* RadiusNativeTabsCreate(void* source_view,
   RadiusNativeTabsGeometryCallback geometry_callback,
   void* geometry_callback_context);
 bool RadiusNativeTabsUpdate(void* controller, const char* state_json);
+bool RadiusNativeTabsUpdateAppUpdate(void* controller, const char* presentation_json);
 bool RadiusNativeTabsUpdateTearOutTarget(
   void* controller, const char* event_json);
 char* RadiusNativeTabsCopyTearOutSource(
@@ -635,6 +636,21 @@ napi_value UpdateNativeBrowserShell(napi_env env, napi_callback_info info) {
   return BooleanValue(env, RadiusNativeTabsUpdate(
                              found->second->swift_controller,
                              payload_json.c_str()));
+}
+
+napi_value UpdateNativeBrowserShellAppUpdate(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 2) return BooleanValue(env, false);
+  const std::string shell_id = StringArgument(env, args[0]);
+  const std::string payload_json = StringArgument(env, args[1]);
+  auto found = Shells().find(shell_id);
+  if (found == Shells().end() || !found->second->swift_controller) {
+    return BooleanValue(env, false);
+  }
+  return BooleanValue(env, RadiusNativeTabsUpdateAppUpdate(
+    found->second->swift_controller, payload_json.c_str()));
 }
 
 napi_value CopyNativeBrowserShellTearOutSource(napi_env env, napi_callback_info info) {
@@ -1750,6 +1766,8 @@ napi_value Init(napi_env env, napi_value exports) {
     {"showNativeBrowserShell", nullptr, ShowNativeBrowserShell, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"updateNativeBrowserShell", nullptr, UpdateNativeBrowserShell, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"updateNativeBrowserShellAppUpdate", nullptr, UpdateNativeBrowserShellAppUpdate, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"copyNativeBrowserShellTearOutSource", nullptr,
       CopyNativeBrowserShellTearOutSource, nullptr, nullptr, nullptr,

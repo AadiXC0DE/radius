@@ -9,6 +9,7 @@ import type { BrowserShellProfileRecord } from '../../src/shared/profiles/contra
 import type { BrowserShortcutDispatchOptions } from '../../src/main/lib/browser-shortcuts'
 import { createProfileSpaceShortcutHandlers } from '../../src/main/features/profiles/window-manager/profile-space-shortcuts'
 import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
+import { getNativeUpdatePresentation } from '../../src/shared/updates/native-update-presentation'
 
 const ids = ['spaces.previous', 'spaces.next'] as const
 const executable = (path: string) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
@@ -226,10 +227,14 @@ test('application Window menu exposes both Space commands through the same dispa
         ...contracts.getShortcut(id), accelerator: contracts.getDefaultShortcutAccelerator(id, 'darwin'),
       })) }
       if (name.endsWith('/browser-shortcuts')) return { runBrowserShortcut: (id: string) => invoked.push(id) }
+      if (name.endsWith('/native-update-presentation')) return { getNativeUpdatePresentation }
       return {}
     },
   })
-  menu.installApplicationMenu({ getFocusedProfileId: () => 'a', isDefaultBrowser: () => true, listProfiles: () => [] })
+  menu.installApplicationMenu({
+    getFocusedProfileId: () => 'a', isDefaultBrowser: () => true, listProfiles: () => [],
+    getUpdateState: () => ({ status: 'idle', updateChecksEnabled: true, channel: 'nightly', requestedChannel: 'nightly' }),
+  })
   const items = template.find(item => item.label === 'Window')?.submenu ?? []
   for (const id of ids) {
     const entry = contracts.getShortcut(id)!, item = items.find(item => item.label === entry.label)

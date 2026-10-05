@@ -730,7 +730,7 @@ import {
   getRandomBundledStampOwnerTag,
   getRandomStamp,
 } from '@main/features/nux/nux-stamps'
-import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
+import { installApplicationMenu, syncApplicationUpdateMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
   ensureRadiusCommandForCurrentApp,
   showRadiusTerminalCommandRepair,
@@ -1179,6 +1179,9 @@ import { getProfileRegistry } from '@main/features/profiles/registry/profile-reg
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import {
   getBrowserShellDevUpdateButtonOverride,
+  getBrowserShellUpdateState,
+  onBrowserShellUpdateStateChanged,
+  runBrowserShellNativeUpdateAction,
   setBrowserShellUpdateChannel,
   setBrowserShellDevUpdateButtonOverride,
   showBrowserShellDevUpdateProgressWindowPreview,
@@ -3783,6 +3786,12 @@ function refreshApplicationMenu(): void {
     openSettings: (options) => {
       openSettingsWindow(options)
     },
+    getUpdateState: getBrowserShellUpdateState,
+    runUpdateAction: () => {
+      void runBrowserShellNativeUpdateAction().catch((error) => {
+        console.warn('[updates] Application menu update action failed:', error)
+      })
+    },
     openProfileWindow: (profileId) => {
       openProfileWindow(profileId)
     },
@@ -6294,6 +6303,7 @@ app.whenReady().then(async () => {
   })
   emitAgentAuthChanged()
   scheduleHarnessModelCatalogRefresh()
+  onBrowserShellUpdateStateChanged(syncApplicationUpdateMenu)
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
@@ -6470,6 +6480,11 @@ app.whenReady().then(async () => {
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
   refreshNativeProfileSpaces = registerNativeBrowserShellHandlers({
+    updates: {
+      getState: getBrowserShellUpdateState,
+      subscribe: onBrowserShellUpdateStateChanged,
+      run: expectedAction => runBrowserShellNativeUpdateAction({ expectedAction }),
+    },
     selectSpace: async (source, profileId) => {
       if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
       await profileSpaces.switchTo(source, profileId)

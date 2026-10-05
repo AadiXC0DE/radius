@@ -42,7 +42,7 @@ import {
 import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
 import { getAppearanceSnapshot } from '@main/features/appearance/appearance-controller'
 import { readRadiusDeclaredChatDefaults } from './radius-settings-toml'
-import { getNativeSettingsUpdatePhase } from './settings-ui-state'
+import { getNativeUpdatePresentation } from '@shared/updates/native-update-presentation'
 import {
   getNativeChatAgentConnectState,
   getNativeHarnessSetupLaneConnectState,
@@ -1246,11 +1246,10 @@ export async function buildNativeSettingsSnapshot(
     declaredChatDefaults?.model,
     declaredChatDefaults?.intelligenceLevel,
   )
-  const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
+  const updateState = getBrowserShellUpdateState()
+  const effectiveUpdateChannel = updateState.requestedChannel
+  const updatePresentation = getNativeUpdatePresentation(updateState)
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
-  const updatePhase = getNativeSettingsUpdatePhase()
-  const updateStatusAccessory: NativeSettingsInfoRowSnapshot['statusAccessory'] =
-    updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
 
   // Harness auth is collected separately per setup lane below. Avoid running
   // every harness's default auth probe here as well, which used to launch the
@@ -1675,14 +1674,16 @@ export async function buildNativeSettingsSnapshot(
             sectionHeader('updates-header', 'Updates'),
             infoRow('update-channel', 'Channel', {
               value: getUpdateChannelLabel(effectiveUpdateChannel),
+              buttonEnabled: updatePresentation.enabled,
               menuOptions: buildUpdateChannelMenuOptions(effectiveUpdateChannel),
             }),
             infoRow('check-for-updates', 'Update App', {
-              buttonLabel: 'Check for Updates',
-              buttonEnabled: updatePhase !== 'checking',
-              statusAccessory: updateStatusAccessory,
+              buttonLabel: updatePresentation.buttonLabel,
+              buttonEnabled: updatePresentation.enabled,
+              description: updatePresentation.detail,
+              statusAccessory: updatePresentation.statusAccessory,
               reserveStatusAccessory: true,
-              actionPayload: { type: 'check-for-updates' },
+              actionPayload: { type: updatePresentation.action },
             }),
 
             sectionHeader('system-header', 'System'),

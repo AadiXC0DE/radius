@@ -150,7 +150,8 @@ test('packaged update wiring targets the live ReleaseKit policy service', () => 
   assert.doesNotMatch(buildMetadataSource, /from ['"]@inspector\/desktop-updates['"]/)
   assert.doesNotMatch(buildMetadataSource, /packages\/desktop-updates\/src\/index\.ts/)
   assert.match(viteConfigSource, /const bundledMainDeps = \[[\s\S]*?'@sandbox-technologies\/release-kit'/)
-  assert.match(viteConfigSource, /const bundledPreloadDeps = \[[\s\S]*?'@sandbox-technologies\/release-kit'/)
+  // Sandboxed preload entries now inline all dependencies, including ReleaseKit.
+  assert.match(viteConfigSource, /preload: \{[\s\S]*?isolatedEntries: true,[\s\S]*?externalizeDeps: false/)
   assert.doesNotMatch(buildMetadataSource, /releases\.radiusbrowser\.com/)
   assert.match(updateControllerSource, /createReleaseKitElectronProductUpdates/)
   assert.doesNotMatch(updateControllerSource, /createReleaseKitDesktopUpdateClient/)

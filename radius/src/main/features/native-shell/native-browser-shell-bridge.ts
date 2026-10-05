@@ -1,4 +1,5 @@
 import { loadNativeModule } from '@main/lib/native/load-native-module'
+import type { NativeSidebarUpdatePresentation } from '@shared/updates/native-update-presentation'
 import { parseContextMenuResponse } from './native-context-menu-response'
 import {
   parseNativeOmnibarInputEvent,
@@ -118,6 +119,7 @@ interface NativeBrowserShellModule {
     onGeometry: (geometryJson: string) => void,
   ) => boolean
   updateNativeBrowserShell: (shellId: string, payloadJson: string) => boolean
+  updateNativeBrowserShellAppUpdate?: (shellId: string, payloadJson: string) => boolean
   updateNativeBrowserShellTearOutTarget?: (
     shellId: string,
     payloadJson: string,
@@ -270,6 +272,7 @@ export interface NativeBrowserShellBridge {
     onGeometry: (geometry: NativeBrowserShellGeometry) => void,
   ) => boolean
   update: (shellId: string, state: NativeBrowserShellState) => boolean
+  updateAppUpdate: (shellId: string, presentation: NativeSidebarUpdatePresentation) => boolean
   updateTearOutTarget: (
     shellId: string,
     event: NativeTearOutTargetPresentationEvent,
@@ -641,6 +644,9 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
     },
     update: (shellId, state) => {
       return moduleRef?.updateNativeBrowserShell(shellId, JSON.stringify(state)) ?? false
+    },
+    updateAppUpdate: (shellId, presentation) => {
+      return moduleRef?.updateNativeBrowserShellAppUpdate?.(shellId, JSON.stringify(presentation)) ?? false
     },
     updateTearOutTarget: (shellId, event) => {
       try {

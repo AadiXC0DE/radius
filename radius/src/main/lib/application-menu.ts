@@ -12,6 +12,8 @@ import { runBrowserShortcut } from '@main/lib/browser-shortcuts'
 import { getEffectiveShortcutEntries } from '@main/lib/keybindings/keybindings-store'
 import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
 import { groupChatHistoryEntriesByCreatedDate } from '@main/lib/chat/chat-history-menu-groups'
+import type { BrowserShellUpdateState } from '@shared/updates/contracts'
+import { getNativeUpdatePresentation } from '@shared/updates/native-update-presentation'
 
 export type DevNuxReplaySection =
   | 'splash'
@@ -29,6 +31,8 @@ type ApplicationMenuDeps = {
   createWindow: (profileId?: string) => BrowserWindow
   createPrivateWindow: () => void
   openSettings: (options?: SettingsWindowShowOptions) => void
+  getUpdateState: () => BrowserShellUpdateState
+  runUpdateAction: () => void
   openProfileWindow: (profileId: string) => void
   importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
@@ -58,6 +62,15 @@ type ApplicationMenuDeps = {
 
 const RECENT_CHAT_MENU_LIMIT = 5
 const HISTORY_MENU_LABEL_LENGTH = 70
+const UPDATE_MENU_ITEM_ID = 'radius-update'
+
+export function syncApplicationUpdateMenu(state: BrowserShellUpdateState): void {
+  const item = Menu.getApplicationMenu()?.getMenuItemById(UPDATE_MENU_ITEM_ID)
+  if (!item) return
+  const presentation = getNativeUpdatePresentation(state)
+  item.label = presentation.buttonLabel
+  item.enabled = presentation.enabled
+}
 
 function truncateMenuLabel(label: string): string {
   const normalized = label.trim() || 'New Chat'
@@ -210,6 +223,13 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   // projection (and filesystem validation) per submenu.
   const shortcutSnapshot = getEffectiveShortcutEntries()
   const isMac = process.platform === 'darwin'
+  const updatePresentation = getNativeUpdatePresentation(deps.getUpdateState())
+  const updateMenuItem: MenuItemConstructorOptions = {
+    id: UPDATE_MENU_ITEM_ID,
+    label: updatePresentation.buttonLabel,
+    enabled: updatePresentation.enabled,
+    click: () => deps.runUpdateAction(),
+  }
   const focusedProfileId = deps.getFocusedProfileId()
   const isDefaultBrowser = deps.isDefaultBrowser()
   const showDevMenu = deps.dev?.showDevMenu === true
@@ -240,6 +260,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
       label: app.getName() || app.name,
       submenu: [
         { role: 'about' },
+        updateMenuItem,
         { type: 'separator' },
         // `app.open-settings` is in the registry (`menuId: 'app'`); the
         // entry here lets us interleave the standard "Import from
@@ -301,6 +322,7 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             // App submenu only renders on macOS, so we re-emit it here
             // for Linux/Windows).
             ...shortcutMenuItems('app', shortcutSnapshot),
+            updateMenuItem,
             { type: 'separator' as const },
             { role: 'quit' as const },
           ]),

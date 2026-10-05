@@ -191,6 +191,7 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
       .selectSpace(profileId: "work"),
       .openTabSearch(anchorRect: rect),
       .openDownloads(anchorRect: rect),
+      .runAppUpdate(updateAction: .downloadUpdate),
       .openSplitMenu(tabId: 11, cellId: "cell-primary", anchorRect: rect),
       .splitMenuCommand(
         tabId: 11,

@@ -337,6 +337,11 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
       const sectionId = typeof value.sectionId === 'string' ? value.sectionId.slice(0, 1_000) : ''
       return sectionId ? { ...envelope, action: value.action, sectionId } : null
     }
+    if (value.action === 'run-app-update') {
+      return value.updateAction === 'download-update' || value.updateAction === 'install-update'
+        ? { ...envelope, action: value.action, updateAction: value.updateAction }
+        : null
+    }
     if (value.action === 'resize-sidebar') {
       const width = Number(value.width)
       return Number.isFinite(width) && width >= 160 && width <= 600

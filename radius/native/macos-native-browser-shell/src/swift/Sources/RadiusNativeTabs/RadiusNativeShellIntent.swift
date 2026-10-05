@@ -107,6 +107,7 @@ public enum RadiusNativeShellIntent: Sendable {
   case selectSpace(profileId: String)
   case openTabSearch(anchorRect: CGRect)
   case openDownloads(anchorRect: CGRect)
+  case runAppUpdate(updateAction: RadiusNativeAppUpdateAction)
   case newWorktreeInSection(sectionId: String)
   case resizeSidebar(width: Double)
   case resizeSplit(
@@ -181,6 +182,7 @@ public enum RadiusNativeShellIntent: Sendable {
     case .selectSpace: .selectSpace
     case .openTabSearch: .openTabSearch
     case .openDownloads: .openDownloads
+    case .runAppUpdate: .runAppUpdate
     case .newWorktreeInSection: .newWorktreeInSection
     case .resizeSidebar: .resizeSidebar
     case .resizeSplit: .resizeSplit
@@ -234,6 +236,7 @@ public enum RadiusNativeShellIntent: Sendable {
       .selectSpace,
       .openTabSearch,
       .openDownloads,
+      .runAppUpdate,
       .newWorktreeInSection,
       .resizeSidebar,
       .resizeSplit,
@@ -356,6 +359,8 @@ public enum RadiusNativeShellIntent: Sendable {
       payload["anchorRect"] = Self.jsonObject(anchorRect)
     case .selectSpace(let profileId):
       payload["profileId"] = profileId
+    case .runAppUpdate(let updateAction):
+      payload["updateAction"] = updateAction.rawValue
     case .newWorktreeInSection(let sectionId):
       payload["sectionId"] = sectionId
     case .resizeSidebar(let width):

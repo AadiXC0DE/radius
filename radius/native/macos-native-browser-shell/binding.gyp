@@ -37,6 +37,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeChooserDialog.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeContextMenu.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsControl.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeAppUpdateControl.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsPopover.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeFindInPage.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupHeaderChrome.swift",

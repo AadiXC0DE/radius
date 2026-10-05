@@ -8,6 +8,9 @@ import {
 import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
 import { NativeShellReadiness } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
+import { NativeUpdateCommandRouter } from './native-update-command-router'
+import { getNativeSidebarUpdatePresentation, type NativeSidebarUpdatePresentation } from '@shared/updates/native-update-presentation'
+import type { BrowserShellUpdateActionResult, BrowserShellUpdateState } from '@shared/updates/contracts'
 import { NativeBrowserShellPaneResizeController } from './native-browser-shell-pane-resize'
 import {
   emitBrowserHarnessPaneResized,
@@ -402,8 +405,21 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
   selectSpace?: (source: BrowserWindow, profileId: string) => Promise<void>
+  updates?: {
+    getState: () => BrowserShellUpdateState
+    subscribe: (listener: (state: BrowserShellUpdateState) => void) => () => void
+    run: (action: NativeSidebarUpdatePresentation['action']) => Promise<BrowserShellUpdateActionResult>
+  }
 } = {}): () => void {
   const bridge = getNativeBrowserShellBridge()
+  options.updates?.subscribe((state) => {
+    const presentation = getNativeSidebarUpdatePresentation(state)
+    for (const [shellId, owner] of owners) {
+      if (!owner.sender.isDestroyed() && !owner.sourceWindow.isDestroyed()) {
+        bridge.updateAppUpdate(shellId, presentation)
+      }
+    }
+  })
   const projectSpaces = (state: NativeBrowserShellState, sender: WebContents) => {
     if (options.spacesForSender) state.spaces = options.spacesForSender(sender)
     return state
@@ -485,12 +501,22 @@ export function registerNativeBrowserShellHandlers(options: {
         select: profileId => selectSpace(sourceWindow, profileId),
         acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
       }) : null
+      const updateCommands = options.updates ? new NativeUpdateCommandRouter({
+        current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
+          !sourceWindow.isDestroyed() ? owner.state : null,
+        run: options.updates.run,
+        acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
+      }) : null
       const shown = bridge.show(
         state.shellId,
         sourceWindow.getNativeWindowHandle(),
         state,
         (intent) => {
           if (owners.get(state.shellId) === owner && !sender.isDestroyed()) {
+            if (intent.action === 'run-app-update') {
+              void updateCommands?.dispatch(intent)
+              return
+            }
             if (intent.action === 'select-space' && spaceCommands) {
               void spaceCommands.dispatch(intent)
               return
@@ -516,6 +542,9 @@ export function registerNativeBrowserShellHandlers(options: {
       if (!shown) {
         releaseOwner(state.shellId, false)
         return false
+      }
+      if (options.updates) {
+        bridge.updateAppUpdate(state.shellId, getNativeSidebarUpdatePresentation(options.updates.getState()))
       }
       reconcileGeometry(owner)
       shellReadiness.markAttached(sender)
