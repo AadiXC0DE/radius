@@ -102,3 +102,10 @@ test('project settings state is project-scoped and rejects malformed rows', () =
     },
   })
 })
+
+test('environment form imports one batch through the existing local-settings save path', () => {
+  assert.match(pageSource, /<EnvironmentVariableForm onAdd=\{addVariables\}/)
+  assert.match(pageSource, /environmentVariables: mergeEnvironmentEntries\(previous\.environmentVariables, entries, secret/)
+  assert.match(pageSource, /setRevealedIds\(new Set\(\)\)/)
+  assert.match(pageSource, /window\.browserShell\.projectSettings\.updateLocal\(/)
+})
