@@ -20,6 +20,7 @@
   --settings-selected: #e9e9eb;
   --settings-primary: #252527;
   --settings-primary-text: #ffffff;
+  --settings-primary-hover: color-mix(in srgb, var(--settings-primary) 88%, var(--settings-primary-text));
   --settings-blue: #2f91f3;
   --settings-danger: #c94b4b;
   --settings-shadow: 0 1px 2px rgb(0 0 0 / 3%);
@@ -252,11 +253,19 @@ textarea::placeholder {
   color: var(--settings-primary-text);
   background: var(--settings-primary);
   border-color: var(--settings-primary);
+  transition: background-color var(--sidebar-interaction-duration) ease,
+    border-color var(--sidebar-interaction-duration) ease;
 }
 
 .project-settings__button--primary:hover:not(:disabled) {
-  background: var(--settings-primary);
-  filter: brightness(0.94);
+  background: var(--settings-primary-hover);
+  border-color: var(--settings-primary-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-settings__button--primary {
+    transition: none;
+  }
 }
 
 .project-settings__editor-icon {
