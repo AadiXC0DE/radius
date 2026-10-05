@@ -22,6 +22,7 @@ import {
   type BackgroundTaskStripEntry,
 } from '@inspector/chat-ui/agent-items'
 import React from 'react'
+import { useChatPageRouteChange } from './use-chat-page-route-change'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, LoaderCircle, Plus, X } from 'lucide-react'
 
@@ -1353,10 +1354,7 @@ function ChatInternalPage({
   }
   React.useEffect(() => clearWarmAdoptReadyRetries, [clearWarmAdoptReadyRetries])
 
-  const previousChatIdRef = React.useRef<string | null>(null)
-  React.useEffect(() => {
-    const previousChatId = previousChatIdRef.current
-    previousChatIdRef.current = chatId
+  useChatPageRouteChange(chatId, (previousChatId) => {
     if (chatId) {
       startSubmitPendingRef.current = false
       setIsStartSubmitPending(false)
@@ -1368,13 +1366,11 @@ function ChatInternalPage({
       restoreStoredPageState(chatId)
       return
     }
-    if (previousChatId === chatId) return
-
     setSnapshot(null)
     setShowMissingChat(false)
     setPendingUserMessages([])
     restoreStoredPageState(chatId)
-  }, [chatId, restoreStoredPageState])
+  })
 
   React.useEffect(() => {
     chatBootstrapSnapshot.connect(window.contentViewPage, chatId, BOOTSTRAP_PRESENTATION_SEED?.generation ?? null)

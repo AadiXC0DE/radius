@@ -80,6 +80,7 @@ function createHarness(onCleanup: (probe: InstalledProbe) => void = () => {}) {
     readyListener: () => readyListener,
     readyReleases: () => readyReleases,
     refreshed,
+    runtime,
     service: new RendererChatInternalPageBridgeService(runtime),
   }
 }
@@ -199,4 +200,79 @@ test('chat bridge cleanup reads the latest dependencies from its own lifetime', 
   harness.service.update({}, bridgeInput({ conversationId: 'replacement' }))
   assert.deepEqual(inputs, [updated.deps, updated.deps])
   assert.equal(harness.installed[0]?.getDeps(), updated.deps)
+})
+
+test('synchronous ready notifications cannot reinstall a bridge still being installed', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/?id=restored')] })
+  const install = harness.runtime.install
+  let attempts = 0
+  harness.runtime.install = (...args) => {
+    const cleanup = install(...args)
+    // observeState immediately delivers ready; selecting that conversation
+    // synchronously publishes chat state back to this service.
+    if (++attempts < 8) harness.service.update(owner, { ...input })
+    return cleanup
+  }
+  harness.service.update(owner, input)
+  assert.equal(attempts, 1)
+  assert.deepEqual(harness.refreshed, [1])
+  harness.service.release(owner)
+  assert.equal(harness.installed.every((entry) => entry.cleaned), true)
+})
+
+test('release during installation cleans up the returned bridge without resurrecting it', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
+  const install = harness.runtime.install
+  harness.runtime.install = (...args) => {
+    const cleanup = install(...args)
+    harness.service.release(owner)
+    return cleanup
+  }
+  harness.service.update(owner, input)
+  assert.equal(harness.installed[0]?.cleaned, true)
+  assert.deepEqual(harness.refreshed, [])
+})
+
+test('replacement during installation cannot overwrite the replacement bridge', () => {
+  const harness = createHarness()
+  const firstOwner = {}, nextOwner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
+  const next = { ...input, deps: { marker: 'replacement' } as unknown as ChatCommandBridgeDeps }
+  const install = harness.runtime.install
+  let first = true
+  harness.runtime.install = (...args) => {
+    const cleanup = install(...args)
+    if (first) {
+      first = false
+      harness.service.update(nextOwner, next)
+    }
+    return cleanup
+  }
+  harness.service.update(firstOwner, input)
+  assert.equal(harness.installed.length, 2)
+  assert.equal(harness.installed[0]?.cleaned, true)
+  assert.equal(harness.installed[1]?.cleaned, false)
+  harness.service.update(nextOwner, next)
+  assert.equal(harness.installed.length, 2)
+  assert.equal(harness.installed[1]?.getDeps(), next.deps)
+  harness.service.release(nextOwner)
+  assert.equal(harness.installed.every((entry) => entry.cleaned), true)
+})
+
+test('an installation failure leaves no reservation and can be retried', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
+  const install = harness.runtime.install
+  harness.runtime.install = () => { throw new Error('install failed') }
+  assert.throws(() => harness.service.update(owner, input), /install failed/)
+  harness.runtime.install = install
+  harness.service.update(owner, input)
+  assert.equal(harness.installed.length, 1)
+  harness.service.release(owner)
+  assert.equal(harness.installed[0]?.cleaned, true)
 })

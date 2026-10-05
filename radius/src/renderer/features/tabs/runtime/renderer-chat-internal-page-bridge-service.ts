@@ -91,6 +91,9 @@ export class RendererChatInternalPageBridgeService {
     )
 
     this.reconcile(desired)
+    // A ready callback may synchronously publish chat state, replace this
+    // owner, or release the window while a bridge is being installed.
+    if (this.owner !== owner || this.input !== input) return
     this.desiredSignature = nextDesiredSignature
     this.runtimeSelectionRevision = input.runtimeSelectionRevision
 
@@ -141,13 +144,17 @@ export class RendererChatInternalPageBridgeService {
   }
 
   private reconcile(desired: readonly DesiredBridge[]): void {
+    const owner = this.owner
+    const input = this.currentInput()
     const desiredIds = new Set(desired.map((entry) => entry.webContents.id))
     for (const [webContentsId, entry] of [...this.installed]) {
+      if (this.owner !== owner || this.input !== input) return
       if (desiredIds.has(webContentsId)) continue
       this.installed.delete(webContentsId)
       entry.cleanup()
     }
     for (const desiredEntry of desired) {
+      if (this.owner !== owner || this.input !== input) return
       const existing = this.installed.get(desiredEntry.webContents.id)
       if (existing) {
         existing.input = this.currentInput()
@@ -161,15 +168,24 @@ export class RendererChatInternalPageBridgeService {
         surfaceBinding: desiredEntry.surfaceBinding,
         cleanup: () => {},
       }
-      entry.cleanup = this.runtime.install(
-        desiredEntry.webContents,
-        () => this.tabForEntry(entry),
-        // Cleanup and in-flight callbacks belong to this installation, not
-        // whichever owner happens to be bound when the callback runs.
-        () => entry.input.deps,
-        { getSurfaceBinding: () => entry.surfaceBinding },
-      )
-      this.installed.set(desiredEntry.webContents.id, entry)
+      const webContentsId = desiredEntry.webContents.id
+      // observeState delivers the current ready state synchronously. Reserve
+      // ownership first: selecting its conversation can re-enter update().
+      this.installed.set(webContentsId, entry)
+      try {
+        const cleanup = this.runtime.install(
+          desiredEntry.webContents,
+          () => this.tabForEntry(entry),
+          // Retired callbacks retain only their own lifetime's dependencies.
+          () => entry.input.deps,
+          { getSurfaceBinding: () => entry.surfaceBinding },
+        )
+        if (this.installed.get(webContentsId) === entry) entry.cleanup = cleanup
+        else cleanup() // Released/replaced before install returned.
+      } catch (error) {
+        if (this.installed.get(webContentsId) === entry) this.installed.delete(webContentsId)
+        throw error
+      }
     }
   }
 
