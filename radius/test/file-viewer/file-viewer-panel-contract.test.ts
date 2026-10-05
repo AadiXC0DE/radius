@@ -49,10 +49,18 @@ test('file viewer opens and scrolls the file tree for workspace file links', () 
   assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedFileKey=\{selectedFileKey\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /commitFileViewerNavigation\(\{/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /setPayload: setActivePayload/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /data-file-viewer-navigation-warning=""/)
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /history\.pushState\(null, '', buildRadiusCoreFileViewerPageUrl/)
   assert.match(FILE_TREE_SOURCE, /data-project-git-diff-file-tree-row=""/)
   assert.match(FILE_TREE_SOURCE, /onClick=\{\(\) => onSelectFile\(node\.fileKey\)\}/)
+})
+
+test('file viewer history failures stay in diagnostics and never display a notification', () => {
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /navigationWarning|setNavigationWarning|data-file-viewer-navigation-warning/)
+  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /The file opened, but Radius|Back\/Forward history/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /console\.warn\('\[file-viewer\] failed to initialize browser history'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /console\.warn\('\[file-viewer\] failed to reconcile browser history'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /console\.warn\('\[file-viewer\] selected file but failed to update browser history'/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /<FileViewerStatusMessage title="Unable to open file" subtitle=\{error\}/)
 })
 
 test('file viewer header renders a breadcrumb path without size or file count detail', () => {

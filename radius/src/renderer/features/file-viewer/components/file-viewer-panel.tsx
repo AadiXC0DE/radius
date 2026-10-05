@@ -725,7 +725,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [fileListResponse, setFileListResponse] = React.useState<BrowserShellListWorkspaceFilesResponse | null>(null)
   const [, setFileListLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [navigationWarning, setNavigationWarning] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
   const loadedFilePathRef = React.useRef<string | null>(null)
   const scrolledPayloadKeyRef = React.useRef<string | null>(null)
@@ -917,7 +916,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
         return index !== undefined && index >= 0 ? index : undefined
       })
     } catch (error) {
-      setNavigationWarning(error instanceof Error ? error.message : String(error))
+      console.warn('[file-viewer] failed to initialize browser history', error)
     }
     return () => { navigationHistoryRef.current = null }
   }, [])
@@ -929,7 +928,12 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       const history = navigationHistoryRef.current
       if (!history) return
       const navigation = history.traverse(() => nextPayload.filePath === filePath || allowFileNavigation())
-      setNavigationWarning(navigation.error)
+      if (navigation.error) {
+        console.warn('[file-viewer] failed to reconcile browser history', {
+          error: navigation.error,
+          filePath: nextPayload.filePath,
+        })
+      }
       if (!navigation.accepted) return
       setActivePayload(nextPayload)
       const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
@@ -1021,7 +1025,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       payload: nextPayload,
       setPayload: setActivePayload,
     })
-    setNavigationWarning(navigation.error)
     if (navigation.error) {
       console.warn('[file-viewer] selected file but failed to update browser history', {
         error: navigation.error,
@@ -1214,15 +1217,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       </header>
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
-        {navigationWarning ? (
-          <div
-            data-file-viewer-navigation-warning=""
-            className="absolute left-3 right-3 top-3 z-40 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-sm dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
-            role="status"
-          >
-            The file opened, but Radius could not add it to this tab&apos;s Back/Forward history.
-          </div>
-        ) : null}
         <div
           ref={contentGridRef}
           className={[
