@@ -21,11 +21,12 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(chip.bounds.maxX - ink.maxX, 8 - 0.5 / scale, file: file, line: line)
   }
 
-  private func makeEditor(dark: Bool = false, width: CGFloat = 720, grouped: Bool = false) -> (NSWindow, RadiusNativeOmniboxEditorView) {
+  private func makeEditor(dark: Bool = false, width: CGFloat = 720, grouped: Bool = false,
+    selectionClock: RadiusRowAnimationClock? = nil) -> (NSWindow, RadiusNativeOmniboxEditorView) {
     let window = NSWindow(
       contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700),
       styleMask: [.titled], backing: .buffered, defer: false)
-    let editor = RadiusNativeOmniboxEditorView(frame: .zero)
+    let editor = RadiusNativeOmniboxEditorView(frame: .zero, selectionClock: selectionClock)
     editor.commandPalette = true
     window.contentView?.addSubview(editor)
     XCTAssertTrue(editor.show(
@@ -207,6 +208,53 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     }
   }
 
+  func testOnlyTheHoveredOrKeyboardSelectedRowShowsItsSplitHint() throws {
+    for dark in [false, true] {
+      for width: CGFloat in [360, 720] {
+        let (window, editor) = makeEditor(dark: dark, width: width)
+        defer { editor.dismissActiveSession() }
+        let rows = actionRows(editor)
+        let frames = rows.map { $0.subviews.map(\.frame) }
+        @MainActor func assertVisibleHint(at index: Int, held: Bool) throws {
+          XCTAssertEqual(editor.debugSelectedIndex, index)
+          for (rowIndex, row) in rows.enumerated() {
+            let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeOmniboxShortcutLabel }.first)
+            let chip = try XCTUnwrap(row.subviews.first {
+              $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+            })
+            XCTAssertEqual(hint.isHidden, rowIndex != index)
+            XCTAssertEqual(chip.isHidden, rowIndex != index)
+            XCTAssertEqual(hint.stringValue, held ? "Split right" : "Hold ⌘ to split")
+            XCTAssertTrue(row.accessibilityCustomActions()?.contains { $0.name == "Open in Split" } == true,
+              "Hiding the visual hint must not remove the accessible action")
+          }
+        }
+        try assertVisibleHint(at: 0, held: false)
+        let hover = try XCTUnwrap(NSEvent.enterExitEvent(
+          with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 1,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+          trackingNumber: 1, userData: nil))
+        rows[1].mouseEntered(with: hover)
+        try assertVisibleHint(at: 1, held: false)
+        XCTAssertEqual(rows.map { $0.subviews.map(\.frame) }, frames)
+        editor.debugSetCommandHeld(true)
+        try assertVisibleHint(at: 1, held: true)
+        let heldFrames = rows.map { $0.subviews.map(\.frame) }
+        editor.debugMoveSelection(by: -1)
+        editor.debugSetCommandHeld(true)
+        try assertVisibleHint(at: 0, held: true)
+        XCTAssertEqual(rows.map { $0.subviews.map(\.frame) }, heldFrames)
+        rows[1].mouseEntered(with: hover)
+        try assertVisibleHint(at: 0, held: true) // A stationary pointer cannot override arrow keys.
+        editor.debugSetCommandHeld(false)
+        try assertVisibleHint(at: 0, held: false)
+        XCTAssertEqual(rows.map { $0.subviews.map(\.frame) }, frames)
+        XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+        XCTAssertFalse(window.isVisible)
+      }
+    }
+  }
+
   func testConsolidatedGroupMenuOffersSplitOnEveryCreationRow() throws {
     let commands = [
       ("new-chat-in-group", "New Chat in Group"), ("new-terminal-in-group", "New Terminal in Group"),
@@ -214,7 +262,9 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     ]
     for dark in [false, true] {
       for width: CGFloat in [360, 720] {
-        let (window, editor) = makeEditor(dark: dark, width: width)
+        var time = 0.0
+        let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
+        let (window, editor) = makeEditor(dark: dark, width: width, selectionClock: clock)
         editor.dismissActiveSession()
         var responses: [RadiusNativeOmniboxResponse] = []
         XCTAssertTrue(editor.show(request: .init(
@@ -231,6 +281,19 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
         for held in [false, true, false] {
           editor.debugSetCommandHeld(held)
           for (index, row) in rows.prefix(4).enumerated() {
+            let hover = try XCTUnwrap(NSEvent.enterExitEvent(
+              with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 1,
+              windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+              trackingNumber: 1, userData: nil))
+            row.mouseEntered(with: hover)
+            editor.debugSetCommandHeld(held)
+            XCTAssertEqual(editor.debugSelectedIndex, index)
+            for (candidateIndex, candidate) in rows.enumerated() {
+              let candidateChip = try XCTUnwrap(candidate.subviews.first {
+                $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+              })
+              XCTAssertEqual(candidateChip.isHidden, candidateIndex != index)
+            }
             let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
               $0.stringValue == (held ? "Split right" : "Hold ⌘ to split")
             })
@@ -249,8 +312,18 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
           XCTAssertFalse(rows[4].subviews.contains {
             !$0.isHidden && $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
           })
+          time = (time + RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000).nextUp
+          clock.advance()
+          let highlight = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxSelectionHighlight }.first)
+          XCTAssertEqual(highlight.frame, rows[3].frame)
+          XCTAssertEqual(clock.activeCount, 0)
           try render(editor, name: "consolidated-\(dark)-\(Int(width))-\(held)")
         }
+        editor.debugMoveSelection(by: 1)
+        XCTAssertEqual(editor.debugSelectedIndex, 4)
+        XCTAssertFalse(rows.contains { row in row.subviews.contains {
+          !$0.isHidden && $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
+        } }, "Contact the team has no split hint, including on previously selected rows")
         XCTAssertTrue(responses.isEmpty)
         XCTAssertFalse(window.isVisible)
       }
