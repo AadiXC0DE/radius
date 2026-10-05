@@ -36,6 +36,8 @@ import {
 } from './project-settings-state'
 import type { ProjectSettingsSnapshot } from '@shared/project-settings/contracts'
 import { OpenSharedSettingsButton } from './open-shared-settings-button'
+import { EnvironmentVariableForm } from './environment-variable-form'
+import { mergeEnvironmentEntries, type EnvironmentEntry } from './environment-paste'
 
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
@@ -298,25 +300,15 @@ function EnvironmentSection({
 }) {
   const [addingVariable, setAddingVariable] = React.useState(false)
   const [addingEnvFile, setAddingEnvFile] = React.useState(false)
-  const [name, setName] = React.useState('')
-  const [value, setValue] = React.useState('')
-  const [secret, setSecret] = React.useState(true)
   const [envFilePath, setEnvFilePath] = React.useState('')
   const [revealedIds, setRevealedIds] = React.useState<ReadonlySet<string>>(new Set())
 
-  const addVariable = () => {
-    const normalizedName = name.trim()
-    if (!normalizedName) return
+  const addVariables = (entries: EnvironmentEntry[], secret: boolean) => {
     updateSettings((previous) => ({
       ...previous,
-      environmentVariables: [
-        ...previous.environmentVariables,
-        { id: createId('env'), name: normalizedName, secret, value },
-      ],
+      environmentVariables: mergeEnvironmentEntries(previous.environmentVariables, entries, secret, () => createId('env')),
     }))
-    setName('')
-    setValue('')
-    setSecret(true)
+    setRevealedIds(new Set())
     setAddingVariable(false)
   }
 
@@ -344,24 +336,7 @@ function EnvironmentSection({
       />
 
       {addingVariable && (
-        <div className="project-settings__card project-settings__editor-card">
-          <label>
-            <span>Name</span>
-            <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="API_KEY" />
-          </label>
-          <label>
-            <span>Value</span>
-            <input value={value} onChange={(event) => setValue(event.target.value)} type={secret ? 'password' : 'text'} placeholder="Value" />
-          </label>
-          <label className="project-settings__checkbox">
-            <input checked={secret} onChange={(event) => setSecret(event.target.checked)} type="checkbox" />
-            Hide value by default
-          </label>
-          <div className="project-settings__form-actions">
-            <button className="project-settings__button" type="button" onClick={() => setAddingVariable(false)}>Cancel</button>
-            <button className="project-settings__button project-settings__button--primary" disabled={!name.trim()} type="button" onClick={addVariable}>Add variable</button>
-          </div>
-        </div>
+        <EnvironmentVariableForm onAdd={addVariables} onCancel={() => setAddingVariable(false)} />
       )}
 
       {settings.environmentVariables.length === 0 ? (
