@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -43,6 +43,7 @@ async function writeFakeHarnessScript(
   options: {
     blockSettingsExecuteUntilCanceled?: boolean
     idOnlySettingsExecuteResponse?: boolean
+    stderrChunks?: number[][]
   } = {},
 ): Promise<string> {
   await mkdir(root, { recursive: true })
@@ -80,7 +81,16 @@ function errorResponse(id, message) {
 const pendingSettingsExecute = new Map()
 function handle(message) {
   if (message.method === 'initialize') response(message.id, { ok: true, extensionId: 'fake-process', provider: 'fake-process', protocolVersion: 1 })
-  else if (message.method === 'models/list') response(message.id, catalog)
+  else if (message.method === 'models/list') {
+    const chunks = ${JSON.stringify(options.stderrChunks ?? [])}
+    if (chunks.length === 0) response(message.id, catalog)
+    else void (async () => {
+      for (const chunk of chunks) {
+        await new Promise((resolve) => process.stderr.write(Buffer.from(chunk), () => setTimeout(resolve, 20)))
+      }
+      process.stderr.end(() => response(message.id, catalog))
+    })()
+  }
   else if (message.method === 'settings/status') response(message.id, {
     connected: false,
     credentialSource: 'none',
@@ -262,6 +272,42 @@ test('external harness settings action resolves id-only responses', async () => 
 
   await manager.executeSettingsAction({ setupLaneId: 'fake-cli', actionId: 'fake.login' })
   await manager.shutdown()
+})
+
+test('external harness preserves split UTF-8 diagnostics, batched lines, and the final unterminated line', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-harness-stderr-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const captured: { args: unknown[] }[] = []
+  t.mock.method(console, 'info', (...args: unknown[]) => captured.push({ args }))
+  t.mock.method(console, 'warn', (...args: unknown[]) => captured.push({ args }))
+  const diagnostic = (message: string) => '[radius-diagnostic] ' + JSON.stringify({
+    source: 'codex-app-server', category: 'log.error', level: 'error',
+    requestId: 'request-1', message,
+  })
+  const first = Buffer.from(diagnostic('request timed out café Authorization: Bearer split-sensitive-value') + '\n')
+  const unicodeAt = first.indexOf(Buffer.from('é')) + 1
+  const valueAt = first.indexOf(Buffer.from('split-sensitive-value')) + 6
+  const chunks = [
+    first.subarray(0, 8), first.subarray(8, unicodeAt), first.subarray(unicodeAt, valueAt), first.subarray(valueAt),
+    Buffer.from(diagnostic('second diagnostic') + '\r\nplain stderr line\n' + diagnostic('final diagnostic')),
+  ]
+  const scriptPath = await writeFakeHarnessScript(root, false, { stderrChunks: chunks.map((chunk) => [...chunk]) })
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+  t.after(() => manager.shutdown())
+  await manager.listModels()
+  // stderr's EOF and the RPC reply travel on different pipes.
+  const deadline = Date.now() + 1_000
+  const diagnostics = () => captured.filter(({ args }) => String(args[0]).endsWith(' diagnostic'))
+  while (diagnostics().length < 3 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.deepEqual(diagnostics().map(({ args }) => args[2]), [
+    'request timed out café Authorization: Bearer [redacted]',
+    'second diagnostic',
+    'final diagnostic',
+  ])
+  assert.doesNotMatch(JSON.stringify(captured), /split-sensitive-value|sensitive-value|�/)
+  assert.ok(captured.some(({ args }) => args[1] === 'plain stderr line'))
 })
 
 test('external harness settings action sends transport-safe cancellation', async () => {

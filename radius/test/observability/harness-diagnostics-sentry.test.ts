@@ -19,10 +19,11 @@ import {
 // annotations identified the loss in ISSUE-0. This is not a full Relay SDK.
 // Source: getsentry/relay, relay-pii/src/regexes.rs (verified 2026-10-07).
 // TOKEN_KEY_REGEX applies to keys; PASSWORD_KEY_REGEX applies to keys AND values.
+// The real Relay check also confirms filtered numeric fields become null.
 const TOKEN_KEY = /token/i
 const PASSWORD_KEY = /password|secret|passwd|api[-_]key|apikey|auth|credentials|mysql_pwd|privatekey|private[-_]key|token[^\s]*[:=]|^otp$|^two[-_]factor$/i
 function passwordFilter(value: unknown, key = ''): unknown {
-  if (TOKEN_KEY.test(key) || PASSWORD_KEY.test(key)) return '[Filtered]'
+  if (TOKEN_KEY.test(key) || PASSWORD_KEY.test(key)) return typeof value === 'string' ? '[Filtered]' : null
   if (typeof value === 'string') {
     if (PASSWORD_KEY.test(value)) return '[Filtered]'
     return value.replace(/\b(Bearer\s+)([^\s]+)/gi, '$1[Filtered]')
@@ -113,7 +114,7 @@ test('worker extras cannot leak credentials or override diagnostic correlation',
 })
 
 test('usage and timing survive all stall lifecycle payloads without changing canonical counts', () => {
-  assert.deepEqual(passwordFilter({ usedTokens: 30_903 }), { usedTokens: '[Filtered]' })
+  assert.deepEqual(passwordFilter({ usedTokens: 30_903 }), { usedTokens: null })
   assert.equal(passwordFilter(JSON.stringify({ usedTokens: 30_903 })), '[Filtered]')
   const state = createTurnStallState(0)
   const reports: ReturnType<typeof buildTurnStallData>[] = []

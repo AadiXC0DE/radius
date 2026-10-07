@@ -4,6 +4,7 @@ import { buildHarnessDiagnosticBreadcrumb } from '@main/lib/agent-runtime/harnes
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { createInterface } from 'node:readline'
 import { resolveAgentRuntimeRoot } from '@main/lib/agent-runtime/binary-installer.ts'
 
 import type {
@@ -426,30 +427,30 @@ export class ExternalAgentHarnessProcessManager {
     child.stdout.on('data', (chunk) => {
       this.handleStdout(chunk.toString('utf8'))
     })
-    child.stderr.on('data', (chunk) => {
-      const text = chunk.toString('utf8').trim()
-      if (!text) return
+    // A pipe chunk is not a log line. Buffer through newline/EOF, including
+    // partial UTF-8 characters, before parsing or redacting diagnostic text.
+    createInterface({ input: child.stderr, crlfDelay: Infinity }).on('line', (line) => {
+      if (!line.trim()) return
       // Structured diagnostics (provider stream health, bridge phases) become
       // Sentry breadcrumbs so a stalled-turn event carries them; everything
       // else is logged as before.
-      const plain: string[] = []
-      for (const line of text.split('\n')) {
-        const diagnostic = parseHarnessDiagnosticLine(line)
-        if (!diagnostic) { plain.push(line); continue }
-        // Debug-level diagnostics (one per SSE event) are breadcrumbs only.
-        if (diagnostic.level !== 'debug') console.info(`[agent-harness:${this.descriptor.manifest.id}] diagnostic`, diagnostic.category, redactHarnessLogText(diagnostic.message))
-        // Dynamic import: the Sentry runtime pulls in electron, which the
-        // node-side tests of this manager do not provide (same pattern as the
-        // process-health adapter below).
-        void import('@main/lib/observability/sentry-runtime')
-          .then(({ withSentryMain }) => {
-            withSentryMain((Sentry) => {
-              Sentry.addBreadcrumb(buildHarnessDiagnosticBreadcrumb(diagnostic, this.descriptor.manifest.id))
-            })
-          })
-          .catch(() => {})
+      const diagnostic = parseHarnessDiagnosticLine(line)
+      if (!diagnostic) {
+        console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(line))
+        return
       }
-      if (plain.length > 0) console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, redactHarnessLogText(plain.join('\n')))
+      // Debug-level diagnostics (one per SSE event) are breadcrumbs only.
+      if (diagnostic.level !== 'debug') console.info(`[agent-harness:${this.descriptor.manifest.id}] diagnostic`, diagnostic.category, redactHarnessLogText(diagnostic.message))
+      // Dynamic import: the Sentry runtime pulls in electron, which the
+      // node-side tests of this manager do not provide (same pattern as the
+      // process-health adapter below).
+      void import('@main/lib/observability/sentry-runtime')
+        .then(({ withSentryMain }) => {
+          withSentryMain((Sentry) => {
+            Sentry.addBreadcrumb(buildHarnessDiagnosticBreadcrumb(diagnostic, this.descriptor.manifest.id))
+          })
+        })
+        .catch(() => {})
     })
     child.once('error', (error) => {
       this.handleTerminated(error instanceof Error ? error : new Error(String(error)))
