@@ -8,6 +8,8 @@ import {
 } from '../../src/main/lib/agent-runtime/harness-diagnostics.ts'
 import { buildHarnessDiagnosticBreadcrumb } from '../../src/main/lib/agent-runtime/harness-diagnostics-sentry.ts'
 import { buildTurnStallData } from '../../src/main/lib/observability/agent-turn-stall-data.ts'
+import { buildHarnessFailureReport } from '../../src/main/lib/observability/agent-harness-failure-data.ts'
+import { selectHarnessFailureDetails } from '../../src/shared/chat/harness-failure.ts'
 import {
   checkTurnStall,
   createTurnStallState,
@@ -37,6 +39,35 @@ function passwordFilter(value: unknown, key = ''): unknown {
 
 const context = { requestId: 'req-1', turnId: 'turn-1', runId: 'run-1', conversationId: 'conv-1', provider: 'codex-bridge', model: 'gpt-5.6-sol' }
 const at = '2026-10-07T15:00:00.000Z'
+
+test('SQLite startup failures retain classification without exposing native paths', () => {
+  const breadcrumb = breadcrumbFor('Error: failed to initialize sqlite state runtime under /Users/private-name/.codex: failed to initialize state runtime at /Users/private-name/.codex')
+  assert.equal(breadcrumb.level, 'error')
+  assert.equal(breadcrumb.data.diagnosticCategory, 'state.sqlite-init-failed')
+  assert.doesNotMatch(JSON.stringify(breadcrumb), /private-name/)
+  assert.deepEqual(passwordFilter(breadcrumb), breadcrumb)
+  assert.equal(classifyCodexAppServerLogLine('model output: Error: failed to initialize sqlite state runtime under /tmp'), null)
+})
+
+test('terminal failure reports survive scrubbing and ignore worker content and correlation', () => {
+  const failure = selectHarnessFailureDetails({
+    failureCode: 'sqlite_state_init_failed', phase: 'startup', exitCode: 1, signal: null, processAgeMs: 5304,
+    sqliteCause: 'locked', runId: 'wrong-run', requestId: 'wrong-request', path: '/Users/private-name/.codex', password: 'fake-secret',
+  })
+  const report = buildHarnessFailureReport({ ok: false, reason: 'error', message: 'unsafe arbitrary message', harnessFailure: failure }, context)
+  assert.ok(report)
+  assert.equal(report.options.extra.runId, context.runId)
+  assert.equal(report.options.extra.sqliteCause, 'unknown')
+  assert.deepEqual(passwordFilter(report), report)
+  assert.doesNotMatch(JSON.stringify(report), /private-name|fake-secret|wrong-|unsafe|locked/)
+  assert.equal(buildHarnessFailureReport({ ok: true, harnessFailure: failure }, context), null)
+  assert.equal(buildHarnessFailureReport({ ok: false, reason: 'aborted', harnessFailure: failure }, context), null)
+  assert.equal(buildHarnessFailureReport({ ok: false, reason: 'error' }, context), null)
+  for (const invalid of [
+    { signal: 'SIGSECRET' }, { exitCode: NaN }, { exitCode: '1' }, { processAgeMs: Infinity },
+    { processAgeMs: -1 }, { phase: 'unknown' }, { failureCode: 'password=value' },
+  ]) assert.equal(selectHarnessFailureDetails({ ...failure, ...invalid }), undefined)
+})
 
 function breadcrumbFor(line: string) {
   const classified = classifyCodexAppServerLogLine(line)

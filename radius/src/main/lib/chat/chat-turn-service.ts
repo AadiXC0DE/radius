@@ -140,6 +140,8 @@ import {
   stampTurnOnLatestUserMessage,
   stampedActiveTurnIndex,
 } from './chat-turn-index-assignment.ts'
+import { reportHarnessFailureToSentry } from '@main/lib/observability/agent-harness-failure-sentry'
+import { selectHarnessFailureDetails } from '@shared/chat/harness-failure'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -2191,6 +2193,15 @@ export class ChatTurnService {
       return
     }
     active.phase = 'ended'
+    // Report before asynchronous snapshot/history work, even with no renderer attached.
+    reportHarnessFailureToSentry(payload, {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      conversationId: active.conversationId,
+      provider: active.request.context.runtime.provider,
+      model: active.request.context.runtime.model,
+    })
     void this.finalizeTurn(active, payload)
   }
 
@@ -2323,8 +2334,10 @@ export class ChatTurnService {
       )
     }
     if (status === 'failed') {
+      const harnessFailure = selectHarnessFailureDetails(endPayload.harnessFailure)
       this.appendServiceEvent(active, 'turn.error', {
         message: endPayload.message ?? 'Inference provider turn failed.',
+        ...(harnessFailure ? { harnessFailure } : {}),
       }, 'failed')
     }
     this.appendServiceEvent(active, 'turn.completed', {

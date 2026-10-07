@@ -1,7 +1,9 @@
 import { logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import readline from 'node:readline'
+import type { HarnessFailureDetails } from '@shared/chat/harness-failure'
+import { readHarnessStderrLines } from '@main/lib/agent-runtime/extensions/harness-stderr-lines.ts'
+import { isCodexSqliteInitializationFailure } from './app-server-failure.ts'
 
 import {
   ensureCodexAppServerCommand,
@@ -37,7 +39,7 @@ export interface CodexAppServerRequestOptions {
 export interface CodexAppServerClientEvents {
   notification: [message: CodexJsonRpcMessage]
   stderr: [line: string]
-  exit: [code: number | null, signal: NodeJS.Signals | null]
+  exit: [code: number | null, signal: NodeJS.Signals | null, failure: HarnessFailureDetails]
   error: [error: Error]
 }
 
@@ -80,6 +82,8 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   private readonly pending = new Map<JsonRpcId, PendingRequest>()
   private readonly serverRequestHandlers = new Map<string, ServerRequestHandler>()
   private closed = false
+  private initialized = false
+  private pendingExit: Promise<void> | null = null
 
   constructor(options: CodexAppServerClientOptions = {}) {
     super()
@@ -118,18 +122,47 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     this.child = child
     this.closed = false
     let stdoutCloseTimeout: NodeJS.Timeout | undefined
+    this.initialized = false
+    this.pendingExit = null
+    const spawnedAt = Date.now()
+    let resolveExitDrain!: () => void
+    const exitDrained = new Promise<void>((resolve) => { resolveExitDrain = resolve })
+    let sqliteInitializationFailed = false
+    let exitReported = false
+    let drainTimer: ReturnType<typeof setTimeout> | undefined
+    const reportExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exitReported) return
+      exitReported = true
+      clearTimeout(stdoutCloseTimeout)
+      if (drainTimer) clearTimeout(drainTimer)
+      this.closed = true
+      const failure: HarnessFailureDetails = {
+        failureCode: sqliteInitializationFailed ? 'sqlite_state_init_failed' : 'app_server_exited',
+        phase: this.initialized ? 'turn' : 'startup',
+        exitCode: code,
+        signal,
+        processAgeMs: Math.max(0, Date.now() - spawnedAt),
+        ...(sqliteInitializationFailed ? { sqliteCause: 'unknown' as const } : {}),
+      }
+      this.failAll(new Error(`Codex app-server exited${code === null ? '' : ` with code ${code}`}${signal ? ` (${signal})` : ''}.`))
+      this.emit('exit', code, signal, failure)
+      resolveExitDrain()
+    }
     logFirstTurnTiming('codex-app-server', 'spawned', { childPid: child.pid ?? null, rustLog: env.RUST_LOG ?? null })
 
     child.once('error', (error) => {
       this.failTransport(error)
     })
-    // 'close' follows stdout drainage, so a final reply is handled before exit.
-    child.once('close', (code, signal) => {
+    // Keep parsing final replies and stderr until close, with a bounded drain.
+    child.once('exit', (code, signal) => {
       clearTimeout(stdoutCloseTimeout)
-      this.closed = true
-      this.failAll(new Error(`Codex app-server exited${code === null ? '' : ` with code ${code}`}${signal ? ` (${signal})` : ''}.`))
-      this.emit('exit', code, signal)
+      this.pendingExit = exitDrained
+      // Exit can precede the final stderr line or turn/completed notification.
+      // A descendant may retain the pipes, so never wait indefinitely for close.
+      drainTimer = setTimeout(() => reportExit(code, signal), 1000)
+      drainTimer.unref()
     })
+    child.once('close', reportExit)
 
     // JSONL is framed by LF, not by Unicode text line boundaries. In particular,
     // U+2028/U+2029 are valid JSON string contents that readline can split apart.
@@ -152,7 +185,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
       if (this.closed) return
       if (buffered.length > 0) {
         this.failTransport(new Error('Codex app-server protocol error: stdout ended with an incomplete JSONL message.'))
-      } else {
+      } else if (!this.pendingExit) {
         stdoutCloseTimeout = setTimeout(() => {
           this.failTransport(new Error('Codex app-server stdout closed.'))
         }, STDOUT_CLOSE_GRACE_MS)
@@ -162,9 +195,10 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     })
     child.stdout.once('error', (error) => this.failTransport(error))
     child.stdin.once('error', (error) => this.failTransport(error))
-    readline.createInterface({ input: child.stderr }).on('line', (line) => {
+    readHarnessStderrLines(child.stderr, (line) => {
+      if (isCodexSqliteInitializationFailure(line)) sqliteInitializationFailed = true
       this.emit('stderr', line)
-    })
+    }, () => this.emit('stderr', 'Discarded oversized Codex app-server stderr line.'))
   }
 
   async initialize(version = '0.1.0'): Promise<unknown> {
@@ -179,6 +213,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
         experimentalApi: true,
       },
     })
+    this.initialized = true
     this.notify('initialized', {})
     return result
   }
@@ -187,9 +222,14 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     this.serverRequestHandlers.set(method, handler)
   }
 
+  /** Let an already-observed exit finish its bounded output drain before a catch settles the turn. */
+  async waitForPendingExit(): Promise<void> {
+    await this.pendingExit
+  }
+
   async request<T = unknown>(method: string, params?: unknown, options: CodexAppServerRequestOptions = {}): Promise<T> {
     await this.start()
-    if (this.closed) throw new Error('Codex app-server is closed.')
+    if (this.closed || this.pendingExit) throw new Error('Codex app-server is closed.')
     const child = this.child
     if (!child || !child.stdin.writable) throw new Error('Codex app-server stdin is not writable.')
     const id = this.nextId++
@@ -286,7 +326,10 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
       if (!pending) return
       this.pending.delete(message.id)
       if (message.error) pending.reject(errorFromRpc(`Codex request ${pending.method} failed`, message.error))
-      else pending.resolve(message.result)
+      else {
+        if (pending.method === 'initialize') this.initialized = true
+        pending.resolve(message.result)
+      }
       return
     }
 

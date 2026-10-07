@@ -7,6 +7,7 @@
  * the worker bundle.
  */
 import { summarizeCodexDiagnostic } from './harness-diagnostic-summary.ts'
+import { isCodexSqliteInitializationFailure } from '../codex/app-server-failure.ts'
 
 export const HARNESS_DIAGNOSTIC_PREFIX = '[radius-diagnostic] '
 
@@ -94,6 +95,13 @@ export function codexSseEventType(tail: string): string | null {
 
 /** `spanNoise` lets a caller that already ran isCodexTracingSpanNoise(line) skip the rescan. */
 export function classifyCodexAppServerLogLine(line: string, spanNoise?: boolean): Omit<HarnessDiagnostic, 'source'> | null {
+  if (isCodexSqliteInitializationFailure(line)) {
+    return {
+      category: 'state.sqlite-init-failed',
+      level: 'error',
+      message: 'Codex could not initialize its local SQLite state.',
+    }
+  }
   const { level, tail } = splitCodexLogLine(line)
   const sseType = codexSseEventType(tail)
   if (sseType) {
