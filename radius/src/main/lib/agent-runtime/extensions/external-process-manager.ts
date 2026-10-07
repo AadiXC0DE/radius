@@ -3,6 +3,7 @@ import { parseHarnessDiagnosticLine } from '@main/lib/agent-runtime/harness-diag
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { resolveAgentRuntimeRoot } from '@main/lib/agent-runtime/binary-installer.ts'
 
 import type {
   AgentHarnessProcessInitializeResult,
@@ -65,6 +66,24 @@ type NodeRuntimeCommand = {
 type RadiusHarnessHostEnv = {
   cliEnvironment?: NodeJS.ProcessEnv
   userDataPath?: string
+}
+
+export function createRadiusHarnessWorkerEnv(
+  runtimeEnv: NodeJS.ProcessEnv,
+  hostEnv: RadiusHarnessHostEnv = {},
+  overrides: NodeJS.ProcessEnv = {},
+  parentEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return {
+    ...parentEnv,
+    ...runtimeEnv,
+    ...overrides,
+    ...hostEnv.cliEnvironment,
+    ...(hostEnv.userDataPath ? { RADIUS_USER_DATA_PATH: hostEnv.userDataPath } : {}),
+    // Startup provisioning runs in the parent. The worker's profile directory
+    // may differ, so carry the parent's absolute runtime root independently.
+    RADIUS_AGENT_RUNTIME_ROOT: resolveAgentRuntimeRoot(parentEnv),
+  }
 }
 
 const READY_TIMEOUT_MS = 10_000
@@ -205,13 +224,7 @@ function resolveExternalProcessCommand(
         ...workerArgs,
       ],
       cwd,
-      env: {
-        ...process.env,
-        ...runtime.env,
-        ...baseEnv,
-        ...hostEnv.cliEnvironment,
-        ...(hostEnv.userDataPath ? { RADIUS_USER_DATA_PATH: hostEnv.userDataPath } : {}),
-      },
+      env: createRadiusHarnessWorkerEnv(runtime.env, hostEnv, baseEnv),
     }
   }
 
