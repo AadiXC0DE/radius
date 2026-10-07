@@ -310,6 +310,40 @@ test('external harness preserves split UTF-8 diagnostics, batched lines, and the
   assert.ok(captured.some(({ args }) => args[1] === 'plain stderr line'))
 })
 
+test('external harness drops oversized stderr lines and resumes diagnostics after their delimiter', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-harness-stderr-limit-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const captured: unknown[][] = []
+  t.mock.method(console, 'info', (...args: unknown[]) => captured.push(args))
+  t.mock.method(console, 'warn', (...args: unknown[]) => captured.push(args))
+  const diagnostic = (message: string) => '[radius-diagnostic] ' + JSON.stringify({
+    source: 'codex-app-server', category: 'log.error', level: 'error', message,
+  })
+  const chunks = [
+    Buffer.alloc(64 * 1024 - 5, 'x'),
+    Buffer.from('Authorization: Bearer oversized-sensitive-marker'),
+    Buffer.from(diagnostic('discarded tail') + '\r'),
+    Buffer.from('\n' + diagnostic('after oversized line') + '\n'),
+    Buffer.alloc(64 * 1024 + 1, 'z'),
+    Buffer.from('unterminated-sensitive-marker'),
+  ]
+  const scriptPath = await writeFakeHarnessScript(root, false, { stderrChunks: chunks.map((chunk) => [...chunk]) })
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+  t.after(() => manager.shutdown())
+  assert.equal((await manager.listModels())?.defaultModel, 'fake-model')
+  const logs = () => captured.filter((args) => String(args[0]).startsWith('[agent-harness:fake-process]'))
+  const deadline = Date.now() + 1_000
+  while (logs().length < 3 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.deepEqual(logs().filter((args) => String(args[0]).endsWith(' diagnostic')).map((args) => args[2]), ['after oversized line'])
+  assert.deepEqual(logs().filter((args) => String(args[0]).endsWith(' stderr:')).map((args) => args[1]), [
+    'Discarded stderr line exceeding 65536 bytes.',
+    'Discarded stderr line exceeding 65536 bytes.',
+  ])
+  assert.doesNotMatch(JSON.stringify(logs()), /sensitive-marker|discarded tail|x{100}|z{100}/)
+})
+
 test('external harness settings action sends transport-safe cancellation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'radius-harness-process-cancel-'))
   const scriptPath = await writeFakeHarnessScript(root, false, {

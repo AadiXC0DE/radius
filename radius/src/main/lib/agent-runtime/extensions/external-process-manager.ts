@@ -4,8 +4,8 @@ import { buildHarnessDiagnosticBreadcrumb } from '@main/lib/agent-runtime/harnes
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
 import { resolveAgentRuntimeRoot } from '@main/lib/agent-runtime/binary-installer.ts'
+import { MAX_HARNESS_STDERR_LINE_BYTES, readHarnessStderrLines } from './harness-stderr-lines.ts'
 
 import type {
   AgentHarnessProcessInitializeResult,
@@ -427,9 +427,9 @@ export class ExternalAgentHarnessProcessManager {
     child.stdout.on('data', (chunk) => {
       this.handleStdout(chunk.toString('utf8'))
     })
-    // A pipe chunk is not a log line. Buffer through newline/EOF, including
-    // partial UTF-8 characters, before parsing or redacting diagnostic text.
-    createInterface({ input: child.stderr, crlfDelay: Infinity }).on('line', (line) => {
+    // Buffer complete UTF-8 lines before redaction, dropping oversized lines
+    // without ever logging their potentially sensitive prefixes or suffixes.
+    readHarnessStderrLines(child.stderr, (line) => {
       if (!line.trim()) return
       // Structured diagnostics (provider stream health, bridge phases) become
       // Sentry breadcrumbs so a stalled-turn event carries them; everything
@@ -451,6 +451,8 @@ export class ExternalAgentHarnessProcessManager {
           })
         })
         .catch(() => {})
+    }, () => {
+      console.warn(`[agent-harness:${this.descriptor.manifest.id}] stderr:`, `Discarded stderr line exceeding ${MAX_HARNESS_STDERR_LINE_BYTES} bytes.`)
     })
     child.once('error', (error) => {
       this.handleTerminated(error instanceof Error ? error : new Error(String(error)))
