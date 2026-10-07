@@ -1,5 +1,6 @@
 import { normalizeBrowserTelemetryTool } from '@inspector/contracts'
 import { stallPhase, type TurnStallReport } from './agent-turn-stall-monitor'
+import { buildTurnStallData } from './agent-turn-stall-data.ts'
 import { withSentryMain } from './sentry-runtime'
 
 // One Sentry issue per (provider, phase): "codex-bridge model stall" groups all
@@ -9,25 +10,7 @@ export function reportTurnStallToSentry(report: TurnStallReport): void {
   const phase = stallPhase(state)
   const tool = normalizeBrowserTelemetryTool(state.pendingToolName?.replace(/^.*[./]/, ''))
   const seconds = Math.round(report.silentMs / 1000)
-  const common = {
-    requestId: context.requestId,
-    turnId: context.turnId,
-    runId: context.runId,
-    conversationId: context.conversationId,
-    provider: context.provider,
-    model: context.model,
-    phase,
-    silentMs: report.silentMs,
-    lastActivityKind: state.lastActivityKind,
-    lastActivitySeq: state.lastActivitySeq,
-    eventCount: state.eventCount,
-    pendingToolName: state.pendingToolName,
-    pendingToolMs: state.pendingToolStartedAt ? Date.now() - state.pendingToolStartedAt : null,
-    usedTokens: state.usedTokens,
-    turnAgeMs: Date.now() - state.turnStartedAt,
-    stallCount: state.stallCount,
-    harness: process.env.INSPECTOR_AGENT_HARNESS === '1',
-  }
+  const common = buildTurnStallData(report, Date.now(), process.env.INSPECTOR_AGENT_HARNESS === '1')
   console.warn('[agent-turn-stall]', report.kind, JSON.stringify(common))
   withSentryMain((Sentry) => {
     if (report.kind === 'stalled') {

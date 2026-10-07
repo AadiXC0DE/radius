@@ -1,5 +1,6 @@
 import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { parseHarnessDiagnosticLine } from '@main/lib/agent-runtime/harness-diagnostics.ts'
+import { buildHarnessDiagnosticBreadcrumb } from '@main/lib/agent-runtime/harness-diagnostics-sentry.ts'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -443,12 +444,7 @@ export class ExternalAgentHarnessProcessManager {
         void import('@main/lib/observability/sentry-runtime')
           .then(({ withSentryMain }) => {
             withSentryMain((Sentry) => {
-              Sentry.addBreadcrumb({
-                category: `agent-harness.${diagnostic.source}`,
-                level: diagnostic.level,
-                message: `${diagnostic.category}: ${redactHarnessLogText(diagnostic.message).slice(0, 300)}`,
-                data: { extensionId: this.descriptor.manifest.id, requestId: diagnostic.requestId, at: diagnostic.at, ...diagnostic.data },
-              })
+              Sentry.addBreadcrumb(buildHarnessDiagnosticBreadcrumb(diagnostic, this.descriptor.manifest.id))
             })
           })
           .catch(() => {})
