@@ -6,6 +6,7 @@ import { rendererProjectTabBindingService } from '@renderer/features/tabs/runtim
 import { tabGroupProjectContext, type TabProject } from '@renderer/features/tabs/lib/tab-project-context'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { createTerminalRuntimeId } from './terminal-runtime-id'
 
 type TerminalSplitTarget = Pick<NativeBrowserShellTabsSourceSnapshot,
   'activeTabId' | 'tabGroups' | 'splitTabWithUrl'> & { tabs: readonly { tabId: number }[] }
@@ -33,7 +34,7 @@ const defaultProjects: TerminalSplitProjects = {
 export async function openTerminalSplitDown(
   target: TerminalSplitTarget,
   projects: Partial<TerminalSplitProjects> = {},
-  uniqueId: () => string = () => crypto.randomUUID(),
+  uniqueId: () => string = createTerminalRuntimeId,
 ): Promise<number | null> {
   const anchorTabId = target.activeTabId
   if (anchorTabId === null || !target.tabs.some(tab => tab.tabId === anchorTabId)) return null

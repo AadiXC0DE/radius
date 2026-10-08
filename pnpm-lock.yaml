@@ -160,7 +160,11 @@ importers:
 
   packages/contracts: {}
 
-  packages/ghostty-terminal: {}
+  packages/ghostty-terminal:
+    dependencies:
+      fast-sha256:
+        specifier: 1.3.0
+        version: 1.3.0
 
   packages/logger:
     dependencies:
