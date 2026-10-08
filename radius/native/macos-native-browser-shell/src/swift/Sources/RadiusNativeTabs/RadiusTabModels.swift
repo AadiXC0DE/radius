@@ -472,6 +472,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let shellId: String
   public let profileName: String
   public let spaces: [RadiusNativeSpace]
+  public let spaceCreation: RadiusNativeSpaceCreationOptions
   public let accentColor: String
   public let dark: Bool
   public let sidebarCollapsed: Bool
@@ -492,6 +493,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let nativeSplitControlEnabled: Bool
   public let projectsCollapsed: Bool
   public let downloadsPresentation: RadiusNativeDownloadsPresentation
+  public let updatePresentation: RadiusNativeUpdatePresentation
   public let bookmarkBar: RadiusNativeBookmarkBarPresentation
   public let tabs: [RadiusNativeTab]
   public let tabGroups: [RadiusNativeTabGroup]
@@ -506,6 +508,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case shellId
     case profileName
     case spaces
+    case spaceCreation
     case accentColor
     case dark
     case sidebarCollapsed
@@ -521,6 +524,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case nativeSplitControlEnabled
     case projectsCollapsed
     case downloadsPresentation
+    case updatePresentation
     case bookmarkBar
     case tabs
     case tabGroups
@@ -536,6 +540,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     shellId: String,
     profileName: String = "Profile",
     spaces: [RadiusNativeSpace] = [],
+    spaceCreation: RadiusNativeSpaceCreationOptions = .init(),
     accentColor: String = "#7c5cff",
     dark: Bool = false,
     sidebarCollapsed: Bool = false,
@@ -552,6 +557,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     nativeSplitControlEnabled: Bool = false,
     projectsCollapsed: Bool = false,
     downloadsPresentation: RadiusNativeDownloadsPresentation = .init(),
+    updatePresentation: RadiusNativeUpdatePresentation = .init(),
     bookmarkBar: RadiusNativeBookmarkBarPresentation = .init(),
     tabs: [RadiusNativeTab] = [],
     tabGroups: [RadiusNativeTabGroup] = [],
@@ -565,6 +571,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.shellId = shellId
     self.profileName = profileName
     self.spaces = spaces
+    self.spaceCreation = spaceCreation
     self.accentColor = accentColor
     self.dark = dark
     self.sidebarCollapsed = sidebarCollapsed
@@ -582,6 +589,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.nativeSplitControlEnabled = nativeSplitControlEnabled
     self.projectsCollapsed = projectsCollapsed
     self.downloadsPresentation = downloadsPresentation
+    self.updatePresentation = updatePresentation
     self.bookmarkBar = bookmarkBar
     self.tabs = tabs
     self.tabGroups = tabGroups
@@ -609,6 +617,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     shellId = try values.decodeIfPresent(String.self, forKey: .shellId) ?? ""
     profileName = try values.decodeIfPresent(String.self, forKey: .profileName) ?? "Profile"
     spaces = RadiusNativeSpace.normalized(try values.decodeIfPresent([RadiusNativeSpace].self, forKey: .spaces) ?? [])
+    spaceCreation = try values.decodeIfPresent(RadiusNativeSpaceCreationOptions.self, forKey: .spaceCreation) ?? .init()
     accentColor = try values.decodeIfPresent(String.self, forKey: .accentColor) ?? "#7c5cff"
     dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
     sidebarCollapsed = try values.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false
@@ -656,6 +665,9 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
       RadiusNativeDownloadsPresentation.self,
       forKey: .downloadsPresentation
     ) ?? .init()
+    updatePresentation = try values.decodeIfPresent(
+      RadiusNativeUpdatePresentation.self, forKey: .updatePresentation
+    ) ?? .init()
     bookmarkBar = try values.decodeIfPresent(
       RadiusNativeBookmarkBarPresentation.self,
       forKey: .bookmarkBar
@@ -677,6 +689,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(shellId, forKey: .shellId)
     try values.encode(profileName, forKey: .profileName)
     try values.encode(spaces, forKey: .spaces)
+    try values.encode(spaceCreation, forKey: .spaceCreation)
     try values.encode(accentColor, forKey: .accentColor)
     try values.encode(dark, forKey: .dark)
     try values.encode(sidebarCollapsed, forKey: .sidebarCollapsed)
@@ -703,6 +716,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(nativeSplitControlEnabled, forKey: .nativeSplitControlEnabled)
     try values.encode(projectsCollapsed, forKey: .projectsCollapsed)
     try values.encode(downloadsPresentation, forKey: .downloadsPresentation)
+    try values.encode(updatePresentation, forKey: .updatePresentation)
     try values.encode(bookmarkBar, forKey: .bookmarkBar)
     try values.encode(tabs, forKey: .tabs)
     try values.encode(tabGroups, forKey: .tabGroups)

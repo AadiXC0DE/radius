@@ -366,7 +366,23 @@ export class RendererTabSessionRestoreService {
         [...nativeSnapshot.handles, ...handles],
       )
     })
-    if (snapshot) binding.warmFavicons(snapshot.tabs, handles)
+    // Profile-persistent tabs can be restored entirely by Electron, without
+    // a Radius session payload. Their native metadata still needs decoding
+    // from Chromium's favicon database before AppKit can draw the icons.
+    // Match by native ID: snapshot state order need not equal handle order.
+    binding.warmFavicons(
+      snapshot?.tabs ?? handles.map((handle) => {
+        const state = finalNativeStateById.get(handle.id)
+        return {
+          id: String(handle.id),
+          url: state?.url ?? '',
+          favicons: (state?.favicons ?? []).filter(
+            (icon): icon is string => typeof icon === 'string' && icon.length > 0,
+          ),
+        }
+      }),
+      handles,
+    )
 
     const before = binding.workspaceModel.getLatest()
     const nativeGroups = nativeSnapshot.groups.length > 0

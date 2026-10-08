@@ -60,7 +60,6 @@ import {
   sendNewtabRestoreArchivedProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
-  sendNewtabSetDefaultChatEffort,
   sendNewtabSetDefaultChatPermissions,
   sendNewtabStartChat,
   type NewtabArchivedProject,
@@ -556,14 +555,6 @@ export default function NewTab() {
     if (!permissionPickMatchesSetting(permissionPick, global.permissions)) return
     setPermissionPick(null)
   }, [global.permissions, permissionPick])
-  React.useEffect(() => {
-    if (intelligenceLevel === null) return
-    const declaredEffort = clampIntelligenceForModelId(
-      runtimeModelId,
-      defaultRuntimeSelection.intelligenceLevel,
-    )
-    if (intelligenceLevel === declaredEffort) setIntelligenceLevel(null)
-  }, [defaultRuntimeSelection.intelligenceLevel, intelligenceLevel, runtimeModelId])
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -1100,10 +1091,11 @@ export default function NewTab() {
   }, [closeMenu])
   const selectIntelligence = React.useCallback((next: string) => {
     const effort = clampIntelligenceForModelId(runtimeModelId, next)
+    // Keep the draft pick local, including when it equals the profile default.
+    // Other open pages must not inherit a change made in this composer.
     setIntelligenceLevel(effort)
     closeMenu()
-    sendNewtabSetDefaultChatEffort(post, effort)
-  }, [closeMenu, post, runtimeModelId])
+  }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
     withMenuClose(setSpeed, closeMenu)(clampSpeedForModelId(runtimeModelId, next))
   }, [closeMenu, runtimeModelId])

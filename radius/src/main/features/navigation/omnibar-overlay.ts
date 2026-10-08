@@ -184,6 +184,13 @@ function sanitizeRequest(
     actions: Array.isArray(request?.actions) ? request.actions.slice(0, MAX_ACTION_CATALOG_SIZE) : undefined,
     actionsTabEnabled: request?.actionsTabEnabled === true,
     initialActionsMode: request?.initialActionsMode === true,
+    initialSubaction: request?.initialSubaction && typeof request.initialSubaction.id === 'string'
+      && typeof request.initialSubaction.label === 'string' ? {
+        id: request.initialSubaction.id.slice(0, 256),
+        label: request.initialSubaction.label.slice(0, 100),
+        placeholder: typeof request.initialSubaction.placeholder === 'string'
+          ? request.initialSubaction.placeholder.slice(0, 256) : undefined,
+      } : undefined,
     anchorRect: {
       x: typeof anchor?.x === 'number' && Number.isFinite(anchor.x) ? anchor.x : 0,
       y: typeof anchor?.y === 'number' && Number.isFinite(anchor.y) ? anchor.y : 0,

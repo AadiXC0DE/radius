@@ -1,4 +1,5 @@
 import type { ActionsConfiguration } from '@shared/actions/contracts'
+import { TAB_SEARCH_SUBACTION } from '@shared/actions/contracts'
 import type { BrowserKeybindingsSnapshot, BrowserShortcutId } from '@shared/shortcuts/contracts'
 import { buildActionCatalog } from '@shared/actions/catalog'
 import { rendererNativeBrowserShellTabsBridgeStore } from '@renderer/features/native-shell/native-browser-shell-tabs-bridge'
@@ -9,8 +10,9 @@ import { rendererTabContentRuntimeService } from '@renderer/features/tabs/runtim
 import { omnibarDefaultActionContext, performOmnibarDefaultAction } from './renderer-omnibox-default-actions'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import { rendererActionContext } from './renderer-action-context'
-import type { OmnibarOverlaySuggestion } from '@shared/omnibar-overlay/contracts'
+import type { OmnibarOverlayShowRequest, OmnibarOverlaySuggestion } from '@shared/omnibar-overlay/contracts'
 import { filePickerAction, openFilePickerWorkspaces } from './renderer-omnibox-subactions'
+import { tabSearchAction } from './renderer-omnibox-tab-search'
 import { rendererChatShellService } from '@renderer/features/chat/host/renderer-chat-shell-service'
 import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
@@ -32,7 +34,7 @@ export function readRendererActionCatalog(promptId: string, includeHidden = fals
   const state = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
   const bindings = settingsPreferencesStore.getSnapshot().preferences.actionKeybindings as BrowserKeybindingsSnapshot | undefined
   const picker = filePickerAction(promptId, readOpenFilePickerWorkspaces())
-  if (!bindings) return [picker]
+  if (!bindings) return [picker, tabSearchAction(promptId)]
   const configuration = readActionsConfiguration()
   const resolved = includeHidden ? { ...configuration, overrides: Object.fromEntries(
     Object.entries(configuration.overrides ?? {}).map(([id, override]) => [id, { ...override, visible: true }]),
@@ -139,7 +141,9 @@ export async function performRendererAction(id: BrowserShortcutId, targetTabId: 
 }
 
 /** Registers commands once per host window, independently of React mounts. */
-export function startRendererActions(openActions: () => Promise<boolean>): void {
+export function startRendererActions(
+  openActions: (initialSubaction?: OmnibarOverlayShowRequest['initialSubaction']) => Promise<boolean>,
+): () => void {
   const owner = {}
   const releases: Array<() => void> = []
   const reconcile = () => {
@@ -151,9 +155,20 @@ export function startRendererActions(openActions: () => Promise<boolean>): void 
       void performRendererAction(id, target).catch(error => console.error('[actions]', error))
     }))
   }
-  rendererBrowserShortcutRegistry.register('actions.open', owner, () => {
+  const releaseActions = rendererBrowserShortcutRegistry.register('actions.open', owner, () => {
     void openActions().catch(error => console.error('[actions]', error))
   })
-  settingsPreferencesStore.subscribe(reconcile)
+  // Like Files, Search Tabs is a child of the window's Actions picker. Register
+  // it here so keyboard/menu dispatch never depends on a mounted sidebar.
+  const releaseTabSearch = rendererBrowserShortcutRegistry.register('tabs.search', owner, () => {
+    void openActions(TAB_SEARCH_SUBACTION).catch(error => console.error('[actions]', error))
+  })
+  const unsubscribe = settingsPreferencesStore.subscribe(reconcile)
   reconcile()
+  return () => {
+    unsubscribe()
+    releaseActions()
+    releaseTabSearch()
+    for (const release of releases.splice(0)) release()
+  }
 }

@@ -20,7 +20,6 @@ import type {
   WebContentsObservedState,
 } from '@renderer/features/tabs/runtime/tab-manager'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
-import { navigationHistorySnapshotForWebContents } from '@renderer/features/tabs/runtime/tab-navigation-history'
 import type {
   TabWorkspaceModel,
   WorkspaceSnapshot,
@@ -397,9 +396,11 @@ function tabFromAuthority(
   const diffStats = hasDisplayMetadataAuthority
     ? displayMetadata?.diffStats
     : current?.diffStats
-  const navigationHistory = handle
-    ? navigationHistorySnapshotForWebContents(handle) ?? current?.navigationHistory
-    : current?.navigationHistory
+  // The shell projects observed back/forward availability, not the full
+  // navigation stack. History menus read it on demand; session persistence
+  // takes its own fresh native snapshot. Re-reading every tab here turns each
+  // title, focus or toolbar publication into O(tabs) synchronous IPC.
+  const navigationHistory = current?.navigationHistory
   return {
     tabId,
     openerTabId,

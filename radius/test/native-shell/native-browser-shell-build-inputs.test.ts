@@ -14,7 +14,8 @@ test('native shell addon inputs exist after removing the Favorites hint', () => 
   for (const name of ['RadiusNativePageCorners', 'RadiusNativeSidebarPageActions',
     'RadiusNativeSidebarActionButton', 'RadiusNativeBrowserViewportProjection',
     'RadiusNativeGlassEffectView', 'RadiusNativeFloatingSidebarBackdrop',
-    'RadiusNativeOmniboxPanelPaintView', 'RadiusNativeTabHoverSelection', 'RadiusNativeBrowserCardContentClip']) {
+    'RadiusNativeOmniboxPanelPaintView', 'RadiusNativeTabHoverSelection', 'RadiusNativeBrowserCardContentClip',
+    'RadiusNativeUpdateControl', 'RadiusNativeSpaceCreation', 'RadiusNativeSpaceSwipe']) {
     assert.ok(inputs.some(input => input.endsWith(`${name}.swift`)), `${name} must invalidate the native addon`)
   }
 })

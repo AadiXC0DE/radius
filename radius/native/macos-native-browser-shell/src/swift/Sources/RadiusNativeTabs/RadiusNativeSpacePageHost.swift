@@ -7,7 +7,21 @@ import QuartzCore
 @MainActor
 final class RadiusNativeSpacePageHost {
   final class Surface: NSView {
-    private final class Track: NSView { override var isFlipped: Bool { true } }
+    private final class Track: NSView {
+      override var isFlipped: Bool { true }
+      override func hitTest(_ point: NSPoint) -> NSView? {
+        // Pages occupy signed slots outside this translating view's original
+        // bounds. Disabling visual clipping does not extend NSView hit testing.
+        // The stationary viewport owns the input clip; pages own their controls.
+        guard !isHidden, alphaValue > 0, let viewport = superview,
+          viewport.bounds.contains(point) else { return nil }
+        let local = convert(point, from: viewport)
+        for page in subviews.reversed() where !page.isHidden {
+          if let hit = page.hitTest(local) { return hit }
+        }
+        return nil
+      }
+    }
     let track: NSView = Track()
     var acceptsPageInput = true
     override var isFlipped: Bool { true }
@@ -15,7 +29,7 @@ final class RadiusNativeSpacePageHost {
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Space tabs" }
     override func accessibilityChildren() -> [Any]? {
-      track.subviews.filter { !$0.isHidden && !$0.isAccessibilityHidden() }
+      track.subviews.flatMap(\.subviews).filter { !$0.isHidden && !$0.isAccessibilityHidden() }
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
       guard acceptsPageInput else { return nil }
@@ -37,6 +51,7 @@ final class RadiusNativeSpacePageHost {
 
   @MainActor private final class Entry {
     let page: RadiusNativeSpacePageView
+    let container = RadiusNativeSpaceLayerContainer(frame: .zero)
     weak var home: NSView?
     let autoresizingMask: NSView.AutoresizingMask
     var slot: CGFloat = 0
@@ -85,7 +100,9 @@ final class RadiusNativeSpacePageHost {
     let entry = Entry(page: page, home: home)
     entries[id] = entry
     page.autoresizingMask = []
-    surface.track.addSubview(page)
+    surface.track.addSubview(entry.container)
+    entry.container.frame = surface.bounds
+    entry.container.addSubview(page)
     page.frame = CGRect(origin: .init(x: 0, y: -RadiusNativeSpaceTransition.region(in: home.bounds).minY), size: home.bounds.size)
     if presented { selected = id; visible = [id] }
     applyVisibility()
@@ -109,9 +126,10 @@ final class RadiusNativeSpacePageHost {
       surface.frame = frame
       surface.track.frame = surface.bounds
       for item in entries.values {
-        item.page.setFrameOrigin(.init(x: item.slot * frame.width, y: -region.minY))
+        item.container.frame = CGRect(x: item.slot * frame.width, y: 0, width: frame.width, height: frame.height)
+        item.page.setFrameOrigin(.init(x: 0, y: -region.minY))
       }
-      setPosition(position)
+      commitPosition()
     }
     if surface.alphaValue != home.alphaValue { surface.alphaValue = home.alphaValue }
     surface.isHidden = !eligible || region.isEmpty || home.alphaValue == 0
@@ -140,9 +158,15 @@ final class RadiusNativeSpacePageHost {
     visible = Set(visible.filter { abs((entries[$0]?.slot ?? 0) - position) < 1 })
     visible.insert(id)
     update(page, eligible: incoming.eligible)
+    // Paint both page backing stores at a visible model origin. Positioning an
+    // incoming NSTextField tree offscreen and transforming only its ancestor
+    // leaves AppKit's visibleRect empty and can drop text during the slide.
+    surface.track.frame = surface.bounds
     for item in entries.values where visible.contains(ObjectIdentifier(item.page)) {
-      item.page.setFrameOrigin(.init(x: item.slot * surface.bounds.width,
+      item.container.frame = surface.bounds
+      item.page.setFrameOrigin(.init(x: 0,
         y: -RadiusNativeSpaceTransition.region(in: item.page.bounds).minY))
+      item.container.translateChildren(x: item.slot * surface.bounds.width)
     }
     setPosition(position)
     progress = onProgress; finish = onFinish
@@ -169,7 +193,7 @@ final class RadiusNativeSpacePageHost {
     defer { CATransaction.commit() }
     clock.stop(self)
     position = target
-    setPosition(position)
+    commitPosition()
     visible = selected.map { [$0] } ?? []
     surface.identifier = .init("radius.space.page-host")
     applyVisibility()
@@ -182,6 +206,7 @@ final class RadiusNativeSpacePageHost {
     for (id, entry) in entries {
       let hidden = !visible.contains(id)
       if entry.page.isHidden != hidden { entry.page.isHidden = hidden }
+      if entry.container.isHidden != hidden { entry.container.isHidden = hidden }
       let accessibilityHidden = id != selected || isAnimating
       if entry.page.isAccessibilityHidden() != accessibilityHidden { entry.page.setAccessibilityHidden(accessibilityHidden) }
     }
@@ -189,7 +214,25 @@ final class RadiusNativeSpacePageHost {
 
   private func setPosition(_ value: CGFloat) {
     position = value
-    surface.track.setFrameOrigin(.init(x: -value * surface.bounds.width, y: 0))
+    // Moving NSView geometry walks every descendant's AppKit tracking areas
+    // on each display tick. Keep that tree stationary during the flight; only
+    // the compositor translation changes. Input/AX remain gated until settle.
+    surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(
+      -value * surface.bounds.width - surface.track.frame.minX, 0, 0)
+  }
+
+  private func commitPosition() {
+    // One atomic model-geometry commit restores normal AppKit hit testing and
+    // accessibility coordinates, including resize, reversal and Reduced Motion.
+    surface.track.layer?.sublayerTransform = CATransform3DIdentity
+    for item in entries.values {
+      item.container.translateChildren(x: 0)
+      let frame = CGRect(x: item.slot * surface.bounds.width, y: 0,
+        width: surface.bounds.width, height: surface.bounds.height)
+      if item.container.frame != frame { item.container.frame = frame }
+    }
+    let origin = CGPoint(x: -position * surface.bounds.width, y: 0)
+    if surface.track.frame.origin != origin { surface.track.setFrameOrigin(origin) }
   }
 
   private func advance(by delta: Double) {
@@ -211,6 +254,7 @@ final class RadiusNativeSpacePageHost {
     page.autoresizingMask = entry.autoresizingMask
     if let home = entry.home { home.addSubview(page); page.frame = home.bounds }
     else { page.removeFromSuperview() }
+    entry.container.removeFromSuperview()
     if entries.isEmpty {
       if let window = surface.window {
         window.setAccessibilityChildren(window.accessibilityChildren()?.filter { ($0 as AnyObject) !== surface })

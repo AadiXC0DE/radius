@@ -102,6 +102,50 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       @"radius.native-sidebar.presentation.collapsed-section-ids": @[],
     } forName:NSArgumentDomain];
     napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "verify-hover")) {
+    if (![control isKindOfClass:NSButton.class] || control.isHiddenOrHasHiddenAncestor) {
+      napi_throw_error(env, nullptr, "Expected a visible owned hover button"); return nullptr;
+    }
+    [control scrollRectToVisible:control.bounds];
+    [window.contentView layoutSubtreeIfNeeded];
+    [control updateTrackingAreas];
+    NSPoint center = NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds));
+    NSPoint location = [control convertPoint:center toView:nil];
+    NSView* hit = [window.contentView hitTest:[window.contentView convertPoint:location fromView:nil]];
+    BOOL tracked = NO;
+    for (NSTrackingArea* area in control.trackingAreas) {
+      if (area.owner == control && (area.options & NSTrackingMouseEnteredAndExited)) {
+        if ((area.options & NSTrackingInVisibleRect) || !NSContainsRect(control.bounds, area.rect)) {
+          napi_throw_error(env, nullptr, "Hover tracking escaped the control bounds"); return nullptr;
+        }
+        tracked |= NSPointInRect(center, area.rect);
+      }
+    }
+    if (!tracked || hit != control) {
+      napi_throw_error(env, nullptr, "Hover must have both a visible tracking area and a window-level hit"); return nullptr;
+    }
+    auto paint = ^NSDictionary* {
+      NSColor* background = control.layer.backgroundColor ? [NSColor colorWithCGColor:control.layer.backgroundColor] : nil;
+      return @{ @"background": background.description ?: @"none",
+        @"title": [(NSButton*)control attributedTitle].description ?: @"" };
+    };
+    // Process-local delivery deliberately avoids moving the user's pointer.
+    // The checks above independently verify AppKit's real tracking geometry.
+    auto event = ^NSEvent*(NSEventType type) {
+      return [NSEvent enterExitEventWithType:type location:location modifierFlags:0 timestamp:0
+        windowNumber:window.windowNumber context:nil eventNumber:0 trackingNumber:0 userData:nil];
+    };
+    [control mouseExited:event(NSEventTypeMouseExited)];
+    NSDictionary* rest = paint();
+    [control mouseEntered:event(NSEventTypeMouseEntered)];
+    NSDictionary* hovered = paint();
+    [control mouseExited:event(NSEventTypeMouseExited)];
+    NSDictionary* detail = @{ @"tracked": @(tracked), @"hit": @(hit == control),
+      @"enabled": @([(NSButton*)control isEnabled]), @"changed": @(![rest isEqual:hovered]),
+      @"restored": @([rest isEqual:paint()]) };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:detail options:0 error:nil]
+      encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
   } else if (!strcmp(command, "hover") || !strcmp(command, "leave")) {
     if (!control) { napi_throw_error(env, nullptr, "Missing owned hover control"); return nullptr; }
     NSPoint location = [control convertPoint:NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds)) toView:nil];
@@ -110,6 +154,110 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       eventNumber:0 trackingNumber:0 userData:nil];
     if (!strcmp(command, "hover")) [control mouseEntered:event]; else [control mouseExited:event];
     napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "space-name")) {
+    NSTextField* field = (NSTextField*)Find(window.contentView, @"radius.native-shell.space-name");
+    if (![field isKindOfClass:NSTextField.class]) {
+      napi_throw_error(env, nullptr, "No owned Space name field"); return nullptr;
+    }
+    field.stringValue = [NSString stringWithUTF8String:value];
+    [field.delegate controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+    napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "info-status")) {
+    NSView* help = nil;
+    for (NSWindow* candidate in NSApp.windows) {
+      if (candidate.isVisible) {
+        help = Find(candidate.contentView, @"radius.native-shell.space-profile-info-popover");
+        if (help) break;
+      }
+    }
+    NSMutableArray* text = [NSMutableArray array];
+    for (NSView* child in help.subviews) {
+      if ([child isKindOfClass:NSTextField.class]) [text addObject:[(NSTextField*)child stringValue]];
+    }
+    NSDictionary* detail = @{ @"open": @(help != nil), @"text": text };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:detail options:0 error:nil]
+      encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
+  } else if (!strcmp(command, "info-escape")) {
+    [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+      characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53]];
+    napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "info-outside")) {
+    NSView* canvas = Find(window.contentView, @"radius.native-shell.space-creation-canvas");
+    if (!canvas) { napi_throw_error(env, nullptr, "Missing owned draft canvas"); return nullptr; }
+    NSPoint location = [canvas convertPoint:NSMakePoint(NSMidX(canvas.bounds), NSMidY(canvas.bounds)) toView:nil];
+    for (NSNumber* type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+      [NSApp sendEvent:[NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue location:location
+        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+        context:nil eventNumber:1 clickCount:1 pressure:0]];
+    }
+    napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "press")) {
+    if (![control isKindOfClass:NSButton.class] || ![(NSButton*)control isEnabled] || control.isHiddenOrHasHiddenAncestor) {
+      napi_throw_error(env, nullptr, "Expected an enabled owned button"); return nullptr;
+    }
+    [control scrollRectToVisible:control.bounds];
+    [window.contentView layoutSubtreeIfNeeded];
+    NSPoint location = [control convertPoint:NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds)) toView:nil];
+    NSView* hit = [window.contentView hitTest:[window.contentView convertPoint:location fromView:nil]];
+    if (hit != control) { napi_throw_error(env, nullptr, "Button was not reached by window hit testing"); return nullptr; }
+    NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+      eventNumber:1 clickCount:1 pressure:0];
+    [NSApp postEvent:up atStart:YES];
+    [hit mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+      eventNumber:1 clickCount:1 pressure:1]];
+    napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "pick-menu")) {
+    NSDictionary* request = [NSJSONSerialization JSONObjectWithData:
+      [[NSString stringWithUTF8String:value] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    NSPopUpButton* picker = (NSPopUpButton*)Find(window.contentView, request[@"identifier"]);
+    NSInteger index = [request[@"index"] integerValue];
+    if (![picker isKindOfClass:NSPopUpButton.class] || !picker.enabled || picker.isHiddenOrHasHiddenAncestor
+      || index < 0 || index >= picker.numberOfItems) {
+      napi_throw_error(env, nullptr, "Expected an enabled owned picker and valid menu index"); return nullptr;
+    }
+    [picker scrollRectToVisible:picker.bounds];
+    [window.contentView layoutSubtreeIfNeeded];
+    NSPoint location = [picker convertPoint:NSMakePoint(NSMidX(picker.bounds), NSMidY(picker.bounds)) toView:nil];
+    NSView* receiver = [window.contentView hitTest:[window.contentView convertPoint:location fromView:nil]];
+    if (receiver != picker) {
+      napi_throw_error(env, nullptr, "Window hit testing did not reach the Space picker"); return nullptr;
+    }
+    NSMenu* menu = picker.menu;
+    __block NSArray* openedItems = nil;
+    __block NSTimer* selection = nil;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
+      object:menu queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* notification) {
+        openedItems = [menu.itemArray valueForKey:@"title"];
+        selection = [NSTimer timerWithTimeInterval:0.03 repeats:NO block:^(NSTimer* timer) {
+          [menu performActionForItemAtIndex:index];
+          [menu cancelTrackingWithoutAnimation];
+        }];
+        [NSRunLoop.mainRunLoop addTimer:selection forMode:NSEventTrackingRunLoopMode];
+        [NSRunLoop.mainRunLoop addTimer:selection forMode:NSDefaultRunLoopMode];
+      }];
+    NSTimer* watchdog = [NSTimer timerWithTimeInterval:1 repeats:NO block:^(NSTimer* timer) {
+      [menu cancelTrackingWithoutAnimation];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:watchdog forMode:NSEventTrackingRunLoopMode];
+    [NSRunLoop.mainRunLoop addTimer:watchdog forMode:NSDefaultRunLoopMode];
+    // Real mouse tracking after a window-level hit test. No selectItem or
+    // closed-picker sendAction, global event posting, or physical pointer.
+    NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+      eventNumber:1 clickCount:1 pressure:1];
+    [receiver mouseDown:down];
+    [selection invalidate]; [watchdog invalidate];
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    NSDictionary* detail = @{ @"opened": @(openedItems != nil), @"items": openedItems ?: @[],
+      @"selectedIndex": @(picker.indexOfSelectedItem), @"title": picker.title,
+      @"selectedId": picker.selectedItem.representedObject ?: NSNull.null };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:detail options:0 error:nil]
+      encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
   } else if (!strcmp(command, "click")) {
     if (![control isKindOfClass:NSButton.class]) {
       napi_throw_error(env, nullptr, "No native Space button with that identifier");
@@ -137,6 +285,11 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
         @"x": @(rect.origin.x), @"y": @(rect.origin.y),
         @"interactive": @([control hitTest:NSMakePoint(1, 1)] != nil),
         @"width": @(rect.size.width), @"height": @(rect.size.height) } mutableCopy];
+      if ([control isKindOfClass:NSButton.class]) {
+        details[@"title"] = [(NSButton*)control title];
+        details[@"enabled"] = @([(NSButton*)control isEnabled]);
+      }
+      if ([control isKindOfClass:NSTextField.class]) details[@"text"] = [(NSTextField*)control stringValue];
       if ([control.identifier isEqualToString:@"radius.space.transition"]) {
         NSMutableArray* layers = [NSMutableArray array];
         for (CALayer* child in control.layer.sublayers) {
@@ -148,10 +301,11 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
         NSView* track = control.subviews.firstObject;
         NSMutableArray* pages = [NSMutableArray array];
         for (NSView* page in track.subviews) {
-          [pages addObject:@{ @"x": @(page.frame.origin.x), @"width": @(page.frame.size.width),
+          [pages addObject:@{ @"x": @(page.frame.origin.x), @"visualX": @(page.frame.origin.x + page.layer.sublayerTransform.m41), @"width": @(page.frame.size.width),
             @"alpha": @(page.alphaValue), @"subviews": @(page.subviews.count) }];
         }
         details[@"trackX"] = @(track.frame.origin.x);
+        details[@"trackVisualX"] = @(track.frame.origin.x + track.layer.sublayerTransform.m41);
         details[@"pages"] = pages;
         details[@"windowVisible"] = @(window.isVisible);
         details[@"occluded"] = @(!(window.occlusionState & NSWindowOcclusionStateVisible));

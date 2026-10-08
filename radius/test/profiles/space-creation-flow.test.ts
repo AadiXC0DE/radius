@@ -4,14 +4,16 @@ import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 import * as channels from '../../src/shared/profiles/channels'
+import * as spaceChannels from '../../src/shared/profiles/spaces'
 import { dispatchNativeProfileMenuResponse } from '../../src/main/features/profiles/profile-menu-command'
 
-test('Add Space opens the existing Profile sheet without creating or switching anything', async () => {
+test('the Space control begins an in-sidebar draft without creating a Profile or Space', async () => {
   const source = readFileSync(new URL('../../src/main/features/profiles/ipc/register-profile-ipc.ts', import.meta.url), 'utf8')
   const executable = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
   const handlers = new Map<string, Function>()
   const shown: unknown[] = []
-  const window = { id: 17 }
+  const sender = {}
+  const window = { id: 17, webContents: sender }
   const exports = {} as { registerProfileIpc: Function }
   const forbidden = () => { throw new Error('Creation must wait for confirmation') }
   vm.runInNewContext(executable, { exports, console, process: { platform: 'darwin', env: {} }, require: (name: string) => {
@@ -19,6 +21,7 @@ test('Add Space opens the existing Profile sheet without creating or switching a
       handle: (channel: string, handler: Function) => handlers.set(channel, handler), on() {},
     } }
     if (name.endsWith('/channels')) return channels
+    if (name.endsWith('/spaces')) return spaceChannels
     if (name.endsWith('/profile-menu-command')) return { dispatchNativeProfileMenuResponse }
     if (name.endsWith('/register-profile-space-ipc')) return { registerProfileSpaceIpc() {} }
     if (name.endsWith('/profile-registry')) return { getProfileRegistry: () => ({ listProfiles: () => [] }) }
@@ -30,10 +33,12 @@ test('Add Space opens the existing Profile sheet without creating or switching a
     if (name.endsWith('/create-or-import-profile')) return { createProfile: forbidden, prepareProfileBuiltIns: forbidden }
     return {}
   } })
-  exports.registerProfileIpc({ openProfileWindow: forbidden, switchSpace: forbidden,
-    openSettings: (options: unknown) => shown.push(JSON.parse(JSON.stringify(options))) })
-  await handlers.get(channels.PROFILE_SHOW_SWITCHER_MENU_CHANNEL)!({ sender: {} }, { presentationTarget: 'native-shell-profile-control' })
-  assert.deepEqual(shown, [{ section: 'profiles', profileId: 'work', sourceWindowId: 17, createProfile: true }])
+  exports.registerProfileIpc({ openProfileWindow: forbidden, switchSpace: forbidden, createSpace: forbidden,
+    openSettings: forbidden, beginSpaceCreation: (source: unknown) => shown.push(source) })
+  await handlers.get(channels.PROFILE_SHOW_SWITCHER_MENU_CHANNEL)!({ sender }, { presentationTarget: 'native-shell-profile-control' })
+  assert.deepEqual(shown, [window])
+  await assert.rejects(handlers.get(channels.PROFILE_SHOW_SWITCHER_MENU_CHANNEL)!({ sender: {} },
+    { presentationTarget: 'native-shell-profile-control' }), /Only the browser shell/)
 })
 
 test('confirmed creation publishes the registry, prepares the Profile, then selects its originating surface', async () => {

@@ -18,14 +18,15 @@ const dir = resolve(radius, '../tmp/ghostty-startup', label)
 await mkdir(dir, { recursive: true })
 if (process.env.GHOSTTY_BENCH_REUSE !== '1') {
   const wasm = await readFile(resolve(radius, '../packages/ghostty-terminal/assets/ghostty-vt.wasm'))
-  await writeFile(join(dir, 'ghostty.wasm'), wasm)
   await build({ absWorkingDir: radius, bundle: true, platform: 'browser', format: 'iife', minify: true,
     tsconfig: 'tsconfig.web.json', outfile: join(dir, 'page.js'),
     define: { 'process.env.NODE_ENV': '"production"' },
     entryPoints: [join(import.meta.dirname, 'fixtures/ghostty-startup-page.tsx')],
     plugins: [{ name: 'startup-asset', setup(builder) {
-      builder.onResolve({ filter: /ghostty-vt\.wasm\?url$/ }, () => ({ path: 'asset', namespace: 'asset' }))
-      builder.onLoad({ filter: /.*/, namespace: 'asset' }, () => ({ contents: 'export default "./ghostty.wasm"', loader: 'js' }))
+      builder.onResolve({ filter: /ghostty-vt\.wasm\?url&inline$/ }, () => ({ path: 'asset', namespace: 'asset' }))
+      builder.onLoad({ filter: /.*/, namespace: 'asset' }, () => ({
+        contents: `export default ${JSON.stringify(`data:application/wasm;base64,${wasm.toString('base64')}`)}`, loader: 'js',
+      }))
     } }],
   })
   await build({ absWorkingDir: radius, bundle: true, platform: 'node', format: 'cjs', tsconfig: 'tsconfig.test.json',

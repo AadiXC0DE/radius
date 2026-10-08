@@ -46,7 +46,9 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       .init(tabId: 2, title: "Documentation", url: "https://docs.example.test")
     ]
     let state = RadiusNativeBrowserShellState(revision: 1, nativeLayoutRevision: 3,
-      shellId: "floating-sidebar", dark: dark, activeTabId: 1, sidebarWidth: sidebarWidth,
+      shellId: "floating-sidebar",
+      spaceCreation: .init(profileId: "work", profiles: [.init(id: "work", name: "Work")]),
+      dark: dark, activeTabId: 1, sidebarWidth: sidebarWidth,
       singlePaneLayout: .init(enabled: !split, targetWebContentsId: split ? nil : 1,
         siteMenuVisible: true, siteActionEnabled: true),
       splitPaneToolbars: split ? tabs.map { tab in
@@ -118,7 +120,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           })
           XCTAssertEqual(sidebar.layer?.cornerRadius, 12)
           XCTAssertNil(sidebar.hitTest(sidebar.convert(.init(x: 0.5, y: 0.5), to: sidebar.superview)))
-          for identifier in ["radius.toolbar.toggle-sidebar", "radius.toolbar.site-settings", "radius.native-shell.tab-search"] {
+          for identifier in ["radius.toolbar.toggle-sidebar", "radius.toolbar.site-settings", "radius.native-shell.add-space"] {
             let button = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == identifier })
             XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, identifier)
             let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: canvas)
@@ -171,7 +173,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
       XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
       let button = try XCTUnwrap(descendants(canvas).first {
-        $0.accessibilityIdentifier() == "radius.native-shell.tab-search"
+        $0.accessibilityIdentifier() == "radius.native-shell.add-space"
       })
       let point = button.convert(CGPoint(x: 14, y: 14), to: canvas)
       let guest = NSView(frame: canvas.bounds); guest.wantsLayer = true
@@ -276,7 +278,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           XCTAssertEqual(size.height - backdrop.frame.maxY, 6)
           XCTAssertEqual(backdrop.frame.width, 296)
           let footer = try XCTUnwrap(descendants(canvas).first {
-            $0.accessibilityIdentifier() == "radius.native-shell.tab-search"
+            $0.accessibilityIdentifier() == "radius.native-shell.add-space"
           })
           XCTAssertTrue(backdrop.frame.contains(footer.convert(footer.bounds, to: canvas)))
           let sidebar = try XCTUnwrap(footer.superview)
@@ -526,8 +528,38 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
+  func testFooterContentAlignmentSurvivesFloatingRevealAndUtilityRelayouts() throws {
+    for width: Double in [180, 181, 299, 320, 600] {
+      try withShell(sidebarWidth: width) { controller, _, canvas, _, _ in
+        let sidebar = try XCTUnwrap(descendants(canvas).first {
+          $0.accessibilityIdentifier() == "radius.native-shell.sidebar"
+        })
+        let footer = try footerViews(in: sidebar)
+        let spaces = footer[0]
+        let plus = footer[1]
+        // The native width limits may clamp a requested resize (e.g. 600pt).
+        let contentWidth = sidebar.bounds.width
+        for floating in [false, true, false] {
+          if controller.debugSidebarCollapsed != floating {
+            XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+          }
+          if floating { XCTAssertTrue(controller.revealCollapsedSidebarOverlay()) }
+          for update in [false, true, false] {
+            controller.updateAppUpdate(.init(visible: update, enabled: update))
+            XCTAssertEqual(plus.frame.midX, contentWidth - 24)
+            XCTAssertEqual(spaces.frame.midX, contentWidth / 2)
+            XCTAssertEqual(plus.frame.midY, spaces.frame.midY)
+            XCTAssertEqual(sidebar.bounds.maxY - plus.frame.midY, 24)
+            let presentationGutter = floating ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : 0
+            XCTAssertEqual(sidebar.bounds.maxX - plus.frame.maxX, 8 + presentationGutter)
+          }
+        }
+      }
+    }
+  }
+
   private func footerViews(in sidebar: NSView) throws -> [NSView] {
-    try ["radius.native-shell.spaces", "radius.native-shell.tab-search"].map { identifier in
+    try ["radius.native-shell.spaces", "radius.native-shell.add-space"].map { identifier in
       try XCTUnwrap(sidebar.subviews.first { $0.accessibilityIdentifier() == identifier })
     } + [XCTUnwrap(sidebar.subviews.first { $0 is RadiusNativeDownloadsControlView })]
   }

@@ -6,8 +6,9 @@ import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/na
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 
 export interface RendererOmniboxSubactions {
-  read(request: OmnibarSubactionRequest): Promise<OmnibarOverlaySuggestion[]>
+  read(request: OmnibarSubactionRequest, onUpdate?: (rows: OmnibarOverlaySuggestion[]) => void): Promise<OmnibarOverlaySuggestion[]>
   perform(row: OmnibarOverlaySuggestion): Promise<void>
+  dispose?(): void
 }
 
 export interface FilePickerWorkspace {

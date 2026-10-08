@@ -155,14 +155,15 @@ test('native tabs source identity follows workspace authority instead of React l
 
 test('native tabs source follows workspace and manager authority without a React publish', () => {
   const handleOne = { id: 1 }
+  let historyReads = 0
   const handleTwo = {
     id: 2,
     navigationHistory: {
-      getActiveIndex: () => 1,
-      getAllEntries: () => [
+      getActiveIndex: () => { historyReads++; return 1 },
+      getAllEntries: () => { historyReads++; return [
         { url: 'https://two.test/first', title: 'First' },
         { url: 'https://two.test/current', title: 'Current' },
-      ],
+      ] },
     },
   }
   let workspaceSnapshot = {
@@ -233,12 +234,10 @@ test('native tabs source follows workspace and manager authority without a React
   assert.equal(source.getSnapshot().tabs[0]?.pinned, true)
   assert.equal(source.getSnapshot().tabs[0]?.canGoBack, true)
   assert.deepEqual(source.getSnapshot().tabs[0]?.navigationHistory, {
-    activeIndex: 1,
-    entries: [
-      { url: 'https://two.test/first', title: 'First' },
-      { url: 'https://two.test/current', title: 'Current' },
-    ],
+    activeIndex: 0,
+    entries: [{ url: 'https://stale.test' }],
   })
+  assert.equal(historyReads, 0, 'shell projection must not synchronously fetch navigation history')
 
   workspaceSnapshot = {
     ...workspaceSnapshot,
@@ -262,6 +261,7 @@ test('native tabs source follows workspace and manager authority without a React
   for (const listener of managerListeners) listener()
   assert.equal(source.getSnapshot().tabs[0]?.title, 'One updated')
   assert.equal(source.getSnapshot().tabs[0]?.loading, true)
+  assert.equal(historyReads, 0, 'selection and observed-state updates must remain native-read-free')
 })
 
 test('native tabs source follows semantic display metadata without a React projection', () => {

@@ -82,6 +82,7 @@ export interface NativeBrowserShellIntentEffects {
   openProfileMenu: (intent: IntentFor<'open-profile-menu'>) => void
   selectSpace?: (profileId: string) => Promise<void>
   openDownloads: (intent: IntentFor<'open-downloads'>) => Promise<boolean>
+  runUpdate?: () => Promise<boolean>
   openSplitMenu: (intent: IntentFor<'open-split-menu'>) => Promise<void> | void
   applySplitMenuCommand: (intent: IntentFor<'split-menu-command'>) => Promise<boolean>
   openTabContextMenu: (intent: IntentFor<'open-tab-context-menu'>) => void
@@ -686,15 +687,24 @@ export async function dispatchNativeBrowserShellIntent({
       effects.openProfileMenu(intent)
       return accepted()
     case 'select-space':
-      if (!state.spaces?.some(space => space.id === intent.profileId) || !effects.selectSpace) {
+      if (!state.spaces?.some(space => space.id === intent.spaceId) || !effects.selectSpace) {
         return rejected('The requested Space is no longer available.')
       }
-      await effects.selectSpace(intent.profileId)
+      await effects.selectSpace(intent.spaceId)
       return accepted()
+    case 'create-space':
+      return rejected('Space creation must be handled by the owning browser window.')
     case 'open-downloads':
       return await effects.openDownloads(intent)
         ? accepted()
         : rejected('Downloads could not be opened.')
+    case 'run-update':
+      if (!state.updatePresentation?.visible || state.updatePresentation.busy) {
+        return rejected('The update button is not available.')
+      }
+      return await effects.runUpdate?.() === true
+        ? accepted()
+        : rejected('The update action is no longer available.')
     case 'open-tab-search':
       effects.openTabSearch(intent)
       return accepted()

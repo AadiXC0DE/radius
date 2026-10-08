@@ -40,6 +40,8 @@ export type OmnibarDefaultAction =
   | 'new-chat-in-project' | 'new-chat-in-group' | 'new-terminal-in-group'
 
 export interface OmnibarOverlaySuggestion {
+  /** A compact group heading before this row (not a selectable result). */
+  sectionTitle?: string
   /** Enter another action list without closing the native palette. */
   subaction?: { id: string; label: string; placeholder?: string }
   actionId?: string
@@ -103,6 +105,8 @@ export interface OmnibarOverlayShowRequest {
   actions?: OmnibarOverlaySuggestion[]
   actionsTabEnabled?: boolean
   initialActionsMode?: boolean
+  /** Open a child action immediately, before the native editor's first paint. */
+  initialSubaction?: NonNullable<OmnibarOverlaySuggestion['subaction']>
   promptId: string
   /** Exact native toolbar target captured when this prompt was opened. */
   targetTabId?: number

@@ -1,4 +1,5 @@
 import type { NativeBrowserShellCommandResult, NativeBrowserShellIntent, NativeBrowserShellState } from '@shared/native-shell/contracts'
+import { parseCreateSpaceInput, type CreateSpaceInput } from '@shared/profiles/spaces'
 
 /** Window-owned Space commands do not need a round trip through its renderer. */
 export class NativeSpaceCommandRouter {
@@ -6,11 +7,12 @@ export class NativeSpaceCommandRouter {
 
   constructor(private readonly host: {
     current: () => NativeBrowserShellState | null
-    select: (profileId: string) => Promise<void>
+    select: (spaceId: string) => Promise<void>
+    create?: (input: CreateSpaceInput, draftId: string) => Promise<void>
     acknowledge: (result: NativeBrowserShellCommandResult) => void
   }) {}
 
-  async dispatch(intent: Extract<NativeBrowserShellIntent, { action: 'select-space' }>): Promise<void> {
+  async dispatch(intent: Extract<NativeBrowserShellIntent, { action: 'select-space' | 'create-space' }>): Promise<void> {
     const state = this.host.current()
     if (!state || state.shellId !== intent.shellId || this.seen.has(intent.commandId)) return
     this.seen.add(intent.commandId)
@@ -19,14 +21,20 @@ export class NativeSpaceCommandRouter {
     }
     let status: NativeBrowserShellCommandResult['status'] = 'accepted'
     let message: string | null = null
+    const createInput = intent.action === 'create-space' ? parseCreateSpaceInput(intent) : null
     if (intent.protocolVersion !== state.protocolVersion ||
       intent.sourceRevision > state.revision || intent.sourceNativeRevision > state.nativeRevision ||
       intent.sourceNativeLayoutRevision > state.nativeLayoutRevision ||
-      !state.spaces?.some(space => space.id === intent.profileId)) {
+      (intent.action === 'select-space' ? !state.spaces?.some(space => space.id === intent.spaceId)
+        : !this.host.create || !createInput || !intent.draftId || intent.draftId.length > 128
+          || !state.spaceCreation?.profiles.some(profile => profile.id === intent.profileId))) {
       status = 'rejected'
       message = 'This Space is no longer available in this browser window.'
     } else {
-      try { await this.host.select(intent.profileId) }
+      try {
+        if (intent.action === 'select-space') await this.host.select(intent.spaceId)
+        else if (this.host.create && createInput) await this.host.create(createInput, intent.draftId)
+      }
       catch (error) {
         status = 'failed'
         message = error instanceof Error ? error.message : String(error)

@@ -428,6 +428,17 @@ final class RadiusTabMotionCoordinator {
     )
   }
 
+  /// The view survived a native layout-ID change. Move its existing drivers
+  /// without stopping their clocks, so an in-flight reflow is not restarted.
+  func renameKey(from: String, to: String) {
+    guard from != to else { return }
+    remove(key: to)
+    frameSprings[to] = frameSprings.removeValue(forKey: from)
+    frameEasings[to] = frameEasings.removeValue(forKey: from)
+    opacitySprings[to] = opacitySprings.removeValue(forKey: from)
+    rowOpacityEasings[to] = rowOpacityEasings.removeValue(forKey: from)
+  }
+
   func remove(key: String) {
     rowOpacityEasings.removeValue(forKey: key)?.stop()
     frameSprings.removeValue(forKey: key)?.stop()

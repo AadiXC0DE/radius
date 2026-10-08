@@ -4,9 +4,28 @@ import Testing
 
 @Suite("Profile Spaces")
 struct RadiusNativeSpacesTests {
-  @Test func oneStableDotPerSpaceExceptSingleton() {
+  @Test @MainActor func pendingSpaceGivesImmediateFeedbackWithoutLyingAboutSelection() {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
+    let spaces = [RadiusNativeSpace(id: "a", name: "Current", color: "#7788aa", active: true),
+      RadiusNativeSpace(id: "b", name: "Next", color: "#7788aa", active: false)]
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+    view.pendingSpaceID = "b"; view.layoutSubtreeIfNeeded()
+    #expect(buttons[0].isAccessibilitySelected())
+    #expect(!buttons[1].isAccessibilitySelected())
+    #expect(buttons[1].dot.borderWidth == 1.5)
+    #expect(buttons[1].toolTip == "Opening Next…")
+    let frames = buttons.map(\.frame)
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    #expect(buttons.map(\.frame) == frames)
+    #expect(buttons[1].dot.borderWidth == 1.5, "An unchanged state echo preserves pending feedback")
+    view.pendingSpaceID = nil; view.layoutSubtreeIfNeeded()
+    #expect(buttons[1].dot.borderWidth == 0)
+    #expect(buttons[1].toolTip == "Switch to Next")
+  }
+  @Test func oneStableDotPerSavedSpaceWithoutACreationDot() {
     for count in [0, 1, 2, 3, 4, 20, 100] {
-      #expect(RadiusNativeSpacesLayout.dotCount(count) == (count < 2 ? 0 : count))
+      #expect(RadiusNativeSpacesLayout.dotCount(count) == count)
     }
   }
 
@@ -17,7 +36,7 @@ struct RadiusNativeSpacesTests {
     #expect(decoded.spaces == spaces)
     let normalized = RadiusNativeSpace.normalized(spaces + spaces + [.init(id: "", name: "", color: "", active: false)])
     #expect(normalized == spaces)
-    #expect(RadiusNativeShellIntent.selectSpace(profileId: "work").targetTabId == nil)
+    #expect(RadiusNativeShellIntent.selectSpace(spaceId: "work").targetTabId == nil)
   }
 
   @Test @MainActor func nativeDotsDispatchAndStayInsideTheirLane() {
@@ -40,24 +59,26 @@ struct RadiusNativeSpacesTests {
     #expect(selected == "s3")
     let active = buttons.first(where: { $0.space?.active == true })!
     active.performClick(nil)
-    #expect(managed == 1)
+    #expect(selected == "s2")
+    #expect(managed == 0)
     #expect(view.menuAnchorView === active)
     #expect(active.accessibilityPerformShowMenu())
-    #expect(managed == 2)
+    #expect(managed == 1)
     view.update(spaces: Array(spaces.prefix(1)), dark: false)
     view.layoutSubtreeIfNeeded()
-    #expect(view.isHidden)
-    #expect((view.accessibilityChildren() ?? []).isEmpty)
+    #expect(!view.isHidden)
+    #expect((view.accessibilityChildren() ?? []).count == 1)
   }
 
   @Test @MainActor func symmetricFooterAndUniformDotSpacing() {
     for width: CGFloat in [180, 220, 260, 320, 600] {
-      let footer = RadiusNativeSpacesLayout.footer(width: width, height: 700)
+      let footer = RadiusNativeSpacesLayout.footer(width: width, height: 700, addSpaceVisible: true)
       #expect(footer.spaces.midX == width / 2)
-      #expect(footer.downloads.minX == width - footer.search.maxX)
-      #expect(footer.downloads.maxX == footer.spaces.minX)
-      #expect(footer.spaces.maxX == footer.search.minX)
-      #expect(footer.downloads.midY == footer.spaces.midY && footer.spaces.midY == footer.search.midY)
+      #expect(footer.addSpace.width == footer.addSpace.height)
+      #expect(width - footer.addSpace.maxX == 700 - footer.addSpace.maxY)
+      #expect(width - footer.addSpace.maxX == RadiusNativeSpacesLayout.edgeInset)
+      #expect(footer.spaces.maxX == footer.addSpace.minX)
+      #expect(footer.addSpace.midY == footer.spaces.midY)
       #expect(700 - footer.spaces.maxY == 8)
       for count in [1, 2, 3, 7] {
         let view = RadiusNativeSpacesView(frame: footer.spaces)
@@ -67,11 +88,33 @@ struct RadiusNativeSpacesTests {
         view.layoutSubtreeIfNeeded()
         let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.sorted { $0.frame.minX < $1.frame.minX }
         #expect(buttons.count == RadiusNativeSpacesLayout.dotCount(count))
-        if count == 1 { #expect(view.isHidden); continue }
+        #expect(!view.isHidden)
         #expect((buttons.first!.frame.midX + buttons.last!.frame.midX) / 2 == max(view.bounds.width, CGFloat(count) * 24) / 2)
         for pair in zip(buttons, buttons.dropFirst()) {
           #expect(pair.1.frame.midX - pair.0.frame.midX == 24)
           #expect(!pair.0.frame.intersects(pair.1.frame))
+        }
+      }
+    }
+  }
+
+  @Test func plusKeepsTrailingSlotWithUpdatesDownloadsAndOverflow() {
+    for width: CGFloat in [180, 220, 260, 320, 600] {
+      for update in [false, true] {
+        for downloads in [false, true] {
+          let footer = RadiusNativeSpacesLayout.footer(width: width, height: 700,
+            addSpaceVisible: true, updateVisible: update, downloadsVisible: downloads)
+          #expect(footer.addSpace == CGRect(x: width - 40, y: 660, width: 32, height: 32))
+          #expect(footer.spaces.midX == width / 2)
+          #expect(footer.spaces.width >= RadiusNativeSpacesLayout.targetWidth)
+          let controls = [footer.addSpace, footer.spaces]
+            + (update ? [footer.update] : []) + (downloads ? [footer.downloads] : [])
+          for (index, frame) in controls.enumerated() {
+            #expect(CGRect(x: 0, y: 0, width: width, height: 700).contains(frame))
+            for other in controls.dropFirst(index + 1) { #expect(!frame.intersects(other)) }
+          }
+          if update { #expect(footer.update.minX == 8) }
+          if downloads { #expect(footer.downloads.maxX + 4 == footer.addSpace.minX) }
         }
       }
     }

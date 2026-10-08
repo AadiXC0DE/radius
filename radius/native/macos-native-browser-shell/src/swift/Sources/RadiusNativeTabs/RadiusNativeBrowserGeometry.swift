@@ -359,6 +359,7 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
   public let viewportRect: RadiusNativeBrowserGeometryRect?
   public let splitViewports: [RadiusNativeBrowserSplitViewportGeometry]
   public let viewportVisibilityAuthoritative: Bool
+  public let spaceCreationActive: Bool
   public let managedViewportTargetWebContentsIds: [Int]
   public let visibleViewportTargetWebContentsIds: [Int]
 
@@ -383,6 +384,7 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     case viewportRect
     case splitViewports
     case viewportVisibilityAuthoritative
+    case spaceCreationActive
     case managedViewportTargetWebContentsIds
     case visibleViewportTargetWebContentsIds
   }
@@ -396,6 +398,7 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     tearOutTargetLayout: RadiusNativeTearOutTargetLayout? = nil,
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry] = [],
     viewportVisibilityAuthoritative: Bool = false,
+    spaceCreationActive: Bool = false,
     managedViewportTargetWebContentsIds: [Int] = [],
     visibleViewportTargetWebContentsIds: [Int] = []
   ) {
@@ -421,6 +424,7 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     viewportRect = layout.viewportRect.map(RadiusNativeBrowserGeometryRect.init)
     self.splitViewports = splitViewports
     self.viewportVisibilityAuthoritative = viewportVisibilityAuthoritative
+    self.spaceCreationActive = spaceCreationActive
     self.managedViewportTargetWebContentsIds = managedViewportTargetWebContentsIds
     self.visibleViewportTargetWebContentsIds = visibleViewportTargetWebContentsIds
   }
@@ -458,6 +462,7 @@ public struct RadiusNativeBrowserGeometry: Codable, Equatable, Sendable {
     try encodeNullable(bookmarksFrame, forKey: .bookmarksFrame, into: &values)
     try encodeNullable(viewportRect, forKey: .viewportRect, into: &values)
     try values.encode(splitViewports, forKey: .splitViewports)
+    try values.encode(spaceCreationActive, forKey: .spaceCreationActive)
     try values.encode(
       viewportVisibilityAuthoritative,
       forKey: .viewportVisibilityAuthoritative

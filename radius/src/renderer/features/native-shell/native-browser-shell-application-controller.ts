@@ -65,6 +65,10 @@ import {
   type RendererDownloadsPresentationService,
 } from '@renderer/features/downloads/renderer-downloads-presentation-service'
 import {
+  rendererUpdatesPresentationService,
+  type RendererUpdatesPresentationService,
+} from '@renderer/features/updates/renderer-updates-presentation-service'
+import {
   rendererPasswordSavePromptService,
   type RendererPasswordSavePromptService,
 } from '@renderer/features/passwords/renderer-password-save-prompt-service'
@@ -141,10 +145,7 @@ import {
   nativeBrowserShellClearableTabIds,
   selectNativeBrowserShellState,
 } from './native-browser-shell-state'
-import {
-  createWindowNativeBrowserShellTabSearchHost,
-  NativeBrowserShellTabSearchService,
-} from './native-browser-shell-tab-search-service'
+import { NativeBrowserShellTabSearchService } from './native-browser-shell-tab-search-service'
 import { NativeBrowserShellTabTearOutService } from './native-browser-shell-tab-tear-out-service'
 import {
   getRendererNativeBrowserShellId,
@@ -339,6 +340,7 @@ export interface NativeBrowserShellApplicationEnvironment {
     onViewAll?: (listener: () => void) => () => void
     open: (intent: Extract<NativeBrowserShellIntent, { action: 'open-downloads' }>) => Promise<boolean>
   }
+  updates?: Pick<RendererUpdatesPresentationService, 'getSnapshot' | 'subscribe' | 'retain' | 'release' | 'runUpdate'>
   omnibox: Pick<RendererOmniboxWindowController, 'release' | 'update' | 'activateForNewTab' | 'activateForSplit'>
   profiles: {
     getSnapshot: () => { currentProfile: BrowserShellProfileRecord | null; profiles?: readonly BrowserShellProfileRecord[] }
@@ -375,6 +377,7 @@ function createWindowNativeBrowserShellApplicationEnvironment(): NativeBrowserSh
     nativeWebContentsKeybindings: rendererNativeWebContentsKeybindingService,
     chatShell: rendererChatShellService,
     contentFullscreen: getWindowRendererContentFullscreenController(),
+    updates: rendererUpdatesPresentationService,
     downloads: {
       getSnapshot: rendererDownloadsPresentationService.getSnapshot,
       onViewAll: (listener) => window.browserShell.downloads.onNativeViewAll(listener),
@@ -452,11 +455,10 @@ function createWindowNativeBrowserShellApplicationServices(
     new TabHoverCardPresenter(createWindowTabHoverCardPresentationHost()),
     splitMenu,
   )
-  const tabSearch = new NativeBrowserShellTabSearchService(
-    () => getBinding().tabsSource.getSnapshot(),
-    createWindowNativeBrowserShellTabSearchHost(),
-    rendererTabPreviewStore,
-  )
+  const tabSearch = new NativeBrowserShellTabSearchService({
+    openActions: (subaction) => getWindowRendererOmniboxWindowController().activateActions(subaction),
+    reportError: (error) => console.error('[browser-shell] tab search failed', error),
+  })
   const profileMenu = new NativeBrowserShellProfileMenuService(
     createWindowNativeBrowserShellProfileMenuHost(),
   )
@@ -494,6 +496,7 @@ export class NativeBrowserShellApplicationController {
   private readonly services: NativeBrowserShellApplicationServices
   private readonly omniboxSurfaceOwner = {}
   private readonly downloadsPresentationOwner = {}
+  private readonly updatesPresentationOwner = {}
   private readonly sidebarMinimumWidth: number
   private sidebarWidth: number
   private readonly legacyCollapsedSectionIds: ReadonlySet<SidebarSectionId>
@@ -539,6 +542,7 @@ export class NativeBrowserShellApplicationController {
     this.unsubscribeTabs?.()
     this.unsubscribeTabs = null
     for (const unsubscribe of this.unsubscribeShared.splice(0)) unsubscribe()
+    this.environment.updates?.release(this.updatesPresentationOwner)
     this.environment.bookmarks.release()
     this.environment.bookmarkBar.release()
     this.environment.nativeWebContentsKeybindings?.release()
@@ -649,9 +653,10 @@ export class NativeBrowserShellApplicationController {
           this.environment.pwaToolbar?.install(pwaIntent.tabId) ?? Promise.resolve(false)
         ),
         openProfileMenu: (profileIntent) => this.services.profileMenu.open(profileIntent),
-        selectSpace: async profileId => { await window.browserShell.profiles.switchProfile(profileId) },
+        selectSpace: async spaceId => { await window.browserShell.profiles.switchSpace(spaceId) },
         openDownloads: async (downloadsIntent) =>
           await this.environment.downloads?.open(downloadsIntent) === true,
+        runUpdate: async () => await this.environment.updates?.runUpdate() === true,
         openSplitMenu: (menuIntent) => this.services.splitMenu.open(menuIntent),
         applySplitMenuCommand: async (menuIntent) => {
           if (['new-tab', 'add-left-split', 'add-right-split', 'add-down-split'].includes(menuIntent.command)) {
@@ -793,6 +798,7 @@ export class NativeBrowserShellApplicationController {
     this.environment.chooserDialogs.start()
     this.environment.permissionPromptSessions.start()
     this.environment.downloads?.retain(this.downloadsPresentationOwner)
+    this.environment.updates?.retain(this.updatesPresentationOwner)
     this.services.hoverCard.start()
     this.unsubscribeShared.push(
       this.environment.profiles.subscribe(this.refreshTabsAndPublish),
@@ -816,6 +822,7 @@ export class NativeBrowserShellApplicationController {
       this.environment.paneSurfaces.subscribe(this.refreshTabsAndPublish),
       this.environment.chatShell.subscribe(this.refreshTabsAndPublish),
       this.environment.contentFullscreen.subscribe(this.publish),
+      ...(this.environment.updates ? [this.environment.updates.subscribe(this.publish)] : []),
       ...(this.environment.downloads
         ? [
             this.environment.downloads.subscribe(this.publish),
@@ -953,7 +960,29 @@ export class NativeBrowserShellApplicationController {
       : []
   }
 
+  private refreshingTabTargets = false
+  private tabTargetsRefreshRequested = false
+
   private readonly refreshTabsAndPublish = (): void => {
+    this.tabTargetsRefreshRequested = true
+    if (this.refreshingTabTargets) return
+    this.refreshingTabTargets = true
+    try {
+      // Target changes synchronously notify bookmark/permission/extension
+      // subscribers. Re-entering here observes half-updated registries and
+      // multiplies native reads. Finish the pass, then converge on the latest
+      // state before publishing once. No timer or input delay is involved.
+      do {
+        this.tabTargetsRefreshRequested = false
+        this.refreshTabTargets()
+      } while (this.tabTargetsRefreshRequested && this.binding)
+    } finally {
+      this.refreshingTabTargets = false
+    }
+    this.publish()
+  }
+
+  private refreshTabTargets(): void {
     const binding = this.binding
     if (!binding) return
     const tabs = binding.tabsSource.getSnapshot()
@@ -1235,15 +1264,17 @@ export class NativeBrowserShellApplicationController {
       tabSlots: tabs.tabSlots,
       trailingOccupancies,
     })
-    const layoutChanged = this.environment.singlePaneLayout.update({
+    this.environment.singlePaneLayout.update({
       activeTabId: tabs.activeTabId,
       presentation: panePresentation,
       tabSlots: tabs.tabSlots,
     })
-    if (!layoutChanged) this.publish()
   }
 
   private readonly publish = (): void => {
+    // Layout/toolbar observers may publish inside target reconciliation. The
+    // outer pass publishes their settled state, never an intermediate frame.
+    if (this.refreshingTabTargets) return
     const binding = this.binding
     if (!binding) return
     const tabs = binding.tabsSource.getSnapshot()
@@ -1300,6 +1331,7 @@ export class NativeBrowserShellApplicationController {
           shimmering: downloads?.isDownloadIconShimmering ?? false,
         }
       })(),
+      updatePresentation: this.environment.updates?.getSnapshot(),
       bookmarkBar: this.environment.bookmarkBar.getSnapshot(),
       tabs: tabs.tabs,
       tabGroupSections: tabs.tabGroupSections,

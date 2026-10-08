@@ -10,6 +10,7 @@ import type {
   OpenProfileWindowResult,
   SetProfileColorInput,
 } from './types'
+import type { BrowserShellSpace, CreateSpaceInput } from './spaces'
 
 export type ProfileSwitcherMenuResult =
   | { action: 'select-profile'; profileId: string }
@@ -29,6 +30,9 @@ export type ProfileSwitcherMenuShowRequest = {
 }
 
 export type BrowserShellProfilesApi = {
+  listSpaces: () => Promise<BrowserShellSpace[]>
+  createSpace: (input: CreateSpaceInput, draftId: string) => Promise<BrowserShellSpace>
+  switchSpace: (spaceId: string) => Promise<OpenProfileWindowResult>
   listProfiles: () => Promise<BrowserShellProfileRecord[]>
   getCurrentProfile: () => Promise<CurrentProfileContext>
   getCurrentProfileSync: () => CurrentProfileContext | null

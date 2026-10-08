@@ -11,7 +11,12 @@ const addon = require(join(output, 'native_browser_shell_bridge.node'))
 const { probe } = require(join(output, 'controls.node'))
 const fixture = JSON.parse(readFileSync(process.env.RADIUS_PINNED_FIXTURE, 'utf8'))
 const settle = () => new Promise(resolve => setTimeout(resolve, 160))
-const report = { samples: [], personalDataAccessed: false, globalInputUsed: false }
+const report = { samples: [], surfaces: [], personalDataAccessed: false, globalInputUsed: false }
+function lightness(rgb) {
+  const linear = rgb.map(value => { const c = value / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+  const y = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+  return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : 24389 / 27 * y
+}
 
 app.whenReady().then(async () => {
   app.setActivationPolicy('accessory')
@@ -31,6 +36,7 @@ app.whenReady().then(async () => {
     splitLayout: { slots: [], activeSlotId: null, focusedCellId: null } }
   assert(addon.showNativeBrowserShell(state.shellId, win.getNativeWindowHandle(), JSON.stringify(state), () => {}, () => {}))
   win.showInactive()
+  assert.equal(win.isFocused(), false, 'The pixel fixture must not activate over the user')
   const publish = () => {
     state.revision++; state.nativeLayoutRevision++
     assert(addon.updateNativeBrowserShell(state.shellId, JSON.stringify(state)))
@@ -63,6 +69,15 @@ app.whenReady().then(async () => {
         assert(row && !row.hidden)
         const x = Math.round(row.x * scale), y = Math.round((bounds.height - row.y - row.height) * scale)
         const w = Math.round(row.width * scale), h = Math.round(row.height * scale)
+        const fill = pixel(x + w / 4, y + h / 2)
+        const backdrop = pixel(x - 3 * scale, y + h / 2)
+        const lightnessDifference = lightness(fill) - lightness(backdrop)
+        // This is deliberately a non-key window. Synthetic enter events must
+        // not claim the real pointer; actual hover paint is exercised by the
+        // native row tests through its pointer reconciliation entry point.
+        report.surfaces.push({ count, dark, hoverRequested: hovered, index, fill, backdrop, lightnessDifference })
+        assert(dark ? lightnessDifference > 2 : lightnessDifference < -2,
+          `Neutral pinned fill must separate from the sidebar: ${JSON.stringify(report.surfaces.at(-1))}`)
         for (const [dx, dy, outsideX, outsideY] of [[0, 0, -2, -2], [w - 1, 0, w + 1, -2],
           [0, h - 1, -2, h + 1], [w - 1, h - 1, w + 1, h + 1]]) {
           const corner = pixel(x + dx, y + dy), background = pixel(x + outsideX, y + outsideY)

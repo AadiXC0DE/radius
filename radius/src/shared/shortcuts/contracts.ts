@@ -398,9 +398,9 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     id: 'tabs.search',
     accelerator: 'CommandOrControl+Shift+A',
     label: 'Search Tabs',
-    description: 'Search and switch between open tabs.',
+    description: 'Search open and recently closed tabs in the address bar.',
     category: 'tabs',
-    target: 'main',
+    target: 'renderer',
     menu: { menuId: 'view', order: 30 },
   },
   {

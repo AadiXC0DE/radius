@@ -128,7 +128,7 @@ test('new tab permission choices persist through the shared Settings default', a
   )
 })
 
-test('new tab effort choices persist through the shared Settings default and warm seed', async () => {
+test('thinking picks stay local while explicit Settings defaults retain their persistence and warm-seed bridge', async () => {
   const [
     newtabSource,
     internalPageSource,
@@ -151,19 +151,12 @@ test('new tab effort choices persist through the shared Settings default and war
     readSource('src/main/features/settings/settings-router.ts'),
   ])
 
-  assert.match(newtabSource, /sendNewtabSetDefaultChatEffort\(post, effort\)/)
-  assert.match(
-    internalPageSource,
-    /shouldPersistChatRuntimeDefault\(\s*resolvedChatId,\s*isStartSurface,\s*\)/,
-  )
-  assert.match(
-    internalPageSource,
-    /if \(shouldUpdateSharedRuntimeDefaults\) \{[\s\S]*type: 'set-default-chat-effort'[\s\S]*effort: runtimePatch\.intelligenceLevel[\s\S]*if \(!resolvedChatId\) return[\s\S]*type: 'select-runtime'/,
-  )
-  assert.match(
-    internalPageSource,
-    /stageNextTabRuntimeDefaults\(runtimePatch\)[\s\S]*type: 'set-default-chat-effort'/,
-  )
+  assert.doesNotMatch(newtabSource, /sendNewtabSetDefaultChatEffort/)
+  assert.doesNotMatch(newtabSource, /setIntelligenceLevel\(null\)/,
+    'an explicit draft pick must not reset when it matches the default')
+  assert.doesNotMatch(internalPageSource, /type: 'set-default-chat-effort'/)
+  assert.match(internalPageSource,
+    /applyOptimisticRuntimePatch\(runtimePatch, 'intelligence'\)[\s\S]*if \(!resolvedChatId\) return[\s\S]*type: 'select-runtime'/)
   assert.match(commandSource, /post\('newtab:set-default-chat-effort', \{ effort \}\)/)
   assert.match(capabilitiesSource, /"newtab:set-default-chat-effort"/)
   assert.match(

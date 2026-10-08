@@ -47,7 +47,9 @@ final class RadiusNativeDownloadsControlView: NSView {
   override func layout() {
     super.layout()
     button.frame = bounds
-    let trackFrame = CGRect(x: 9, y: max(0, bounds.height - 7), width: 24, height: 5)
+    let trackWidth = min(24, max(0, bounds.width - 12))
+    let trackFrame = CGRect(x: (bounds.width - trackWidth) / 2,
+      y: max(0, bounds.height - 7), width: trackWidth, height: 5)
     progressTrackLayer.frame = trackFrame
     if presentation.progressCompletionMs <= 0 || progressFillLayer.animation(forKey: "completion") == nil {
       progressFillLayer.frame = CGRect(

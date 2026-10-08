@@ -87,7 +87,7 @@ test('all contextual filters win over pins, recents and explicit visibility', ()
     ['history.open', { canOpenHistory: false }], ['theme.toggle', { isPrivate: true }],
     ['tabs.reopen-closed', { hasRecentlyClosed: false }], ['tabs.reopen-closed', { isPrivate: true }],
     ...['tabs.close', 'tabs.reload', 'tabs.reload-bypass-cache', 'tabs.split', 'tabs.split-left',
-      'tabs.split-right', 'tabs.search', 'chat.split-with-page', 'chat.attach-project', 'chat.focus-composer', 'terminal.split-down',
+      'tabs.split-right', 'chat.split-with-page', 'chat.attach-project', 'chat.focus-composer', 'terminal.split-down',
       'page.find', 'page.find-next', 'page.find-prev', 'page.zoom-in', 'page.zoom-out',
       'page.zoom-reset', 'dev-tools.toggle', 'address-bar.focus'].map(id => [id, { hasTab: false }] as [string, Partial<ActionContext>]),
   ]
@@ -101,6 +101,15 @@ test('all contextual filters win over pins, recents and explicit visibility', ()
       assert.ok(available.some(row => row.actionId === id), `${id} returns when available`)
     }
   }
+})
+
+test('Search Tabs is a nested action available even in an empty window, retaining configured labels and shortcuts', () => {
+  const rows = buildActionCatalog('prompt', { overrides: { 'tabs.search': { label: 'Find a Tab' } } }, bindings,
+    { ...context, hasTab: false, tabCount: 0 })
+  const search = rows.find(row => row.actionId === 'tabs.search')
+  assert.equal(search?.title, 'Find a Tab')
+  assert.equal(search?.subaction?.id, 'tabs')
+  assert.equal(search?.allowedToBeDefaultMatch, true)
 })
 
 test('numbered profiles and native tab slots have real targets; Cmd+9 selects the last even with fewer than nine', () => {

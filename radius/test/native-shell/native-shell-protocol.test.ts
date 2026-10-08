@@ -75,6 +75,18 @@ test('generated native shell vocabulary is synchronized with the canonical schem
   )
 })
 
+test('native update presentation defaults hidden and sanitizes untrusted fields', () => {
+  assert.deepEqual(sanitizeNativeBrowserShellState({}).updatePresentation, {
+    visible: false, busy: false, label: 'Update', tooltip: 'Update available',
+  })
+  const state = sanitizeNativeBrowserShellState({ updatePresentation: {
+    visible: 'true', busy: 1, label: 'Install anything', tooltip: 'x'.repeat(400),
+  } })
+  assert.deepEqual(state.updatePresentation, {
+    visible: false, busy: false, label: 'Update', tooltip: 'x'.repeat(240),
+  })
+})
+
 test('native shell command results are versioned and revision-fenced', () => {
   const result = sanitizeNativeBrowserShellCommandResult({
     protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
@@ -130,6 +142,7 @@ test('native shell command results are versioned and revision-fenced', () => {
 test('sanitized native shell snapshots expose exactly the canonical wire fields', () => {
   const state = sanitizeNativeBrowserShellState(protocolSchema.stateFixture)
   assertModelFields('state', state)
+  assertModelFields('updatePresentation', state.updatePresentation)
   assertModelFields('singlePaneLayout', state.singlePaneLayout)
   assert.equal(state.splitPaneToolbars.length, 2)
   assertModelFields('splitPaneToolbar', state.splitPaneToolbars[0])

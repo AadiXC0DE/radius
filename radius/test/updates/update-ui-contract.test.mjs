@@ -8,6 +8,7 @@ const UPDATE_BUTTON_SOURCE = readFileSync(
   join(root, 'src/renderer/features/updates/components/BrowserUpdateButton.tsx'),
   'utf8',
 )
+const UPDATE_PRESENTATION_SOURCE = readFileSync(join(root, 'src/shared/updates/presentation.ts'), 'utf8')
 const SIDEBAR_CHROME_SOURCE = readFileSync(
   join(root, 'src/renderer/features/tabs/components/tabs-sidebar-chrome.tsx'),
   'utf8',
@@ -30,28 +31,29 @@ const UPDATE_PROGRESS_WINDOW_SOURCE = readFileSync(
 )
 
 test('browser update button only renders actionable available-update states', () => {
+  assert.match(UPDATE_BUTTON_SOURCE, /from '@shared\/updates\/presentation'/)
   assert.match(
-    UPDATE_BUTTON_SOURCE,
+    UPDATE_PRESENTATION_SOURCE,
     /'update-available'/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
+    UPDATE_PRESENTATION_SOURCE,
     /'forced-update-required'/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
+    UPDATE_PRESENTATION_SOURCE,
     /state\.channel === state\.requestedChannel/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
+    UPDATE_PRESENTATION_SOURCE,
     /state\.canDownload \|\|/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
-    /state\.canInstall \|\|/,
+    UPDATE_PRESENTATION_SOURCE,
+    /state\.canInstall/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
+    UPDATE_PRESENTATION_SOURCE,
     /forceUpdateButtonVisible/,
   )
   assert.match(

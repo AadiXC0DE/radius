@@ -90,8 +90,13 @@ function makeWindow(id) {
   loads.set(w.id, loaded)
   return w
 }
-const controller = new ProfileSpacesController({ profileId: w => w.profile,
-  hasProfile: id => profiles.some(p => p.id === id), create: makeWindow, ready: w => loads.get(w.id),
+const controller = new ProfileSpacesController({ spaceId: w => w.profile,
+  hasSpace: id => profiles.some(p => p.id === id), create: makeWindow, ready: w => loads.get(w.id),
+  ...(process.env.RADIUS_SPACES_PREWARM_TEST === '1' ? { prewarm: {
+    candidates: () => profiles.map(p => p.id), create: makeWindow,
+    schedule: work => { const timer = setTimeout(work, 0); return () => clearTimeout(timer) },
+    discard: w => { if (!w.isDestroyed()) w.destroy() },
+  } } : {}),
   present: (from, to) => {
     const start = performance.now(), direction = profiles.findIndex(p => p.id === to.profile) < profiles.findIndex(p => p.id === from.profile) ? -1 : 1
     switching = true
@@ -117,6 +122,16 @@ app.whenReady().then(async () => {
   host.setTitle('Owned Stable Space Host')
   host.showInactive()
   const handle = host.getNativeWindowHandle(), hostBounds = host.getBounds()
+  if (process.env.RADIUS_SPACES_PREWARM_TEST === '1') {
+    controller.schedulePrewarm(host)
+    await until(() => windows.length === 2, 'one bounded prewarm candidate')
+    await loads.get(windows[1].id)
+    await delay(150)
+    assert.equal(windows.length, 2)
+    assert.equal(windows.filter(w => w.isVisible()).length, 1)
+    assert.equal(active.profile, 'work')
+    report.prewarmedProfile = windows[1].profile
+  }
   for (const id of ['personal', 'research', 'work', 'personal', 'research', 'work']) {
     probe(handle, 'click', `radius.native-shell.space.${id}`)
     await until(() => active.profile === id, `native dot ${id}`)

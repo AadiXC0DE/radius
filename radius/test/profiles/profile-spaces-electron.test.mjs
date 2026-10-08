@@ -66,7 +66,7 @@ test('native Space dots switch isolated retained Profile runtimes through the pr
   }
   assert.equal(report.cases.filter(entry => entry.name === 'native-transition-prepared').length, process.env.RADIUS_SPACES_CAPTURE ? 10 : 8)
   assert(report.cases.some(entry => entry.name === 'rapid-reversal-completes-without-stale-overlay'))
-  assert(report.cases.some(entry => entry.name === 'stable-membership-and-singleton-hidden'))
+  assert(report.cases.some(entry => entry.name === 'stable-membership-and-singleton-creation-entry'))
   assert.equal(report.cases.length, (process.env.RADIUS_SPACES_SETTINGS_BRIDGE ? 25 : 24) + (process.env.RADIUS_SPACES_CAPTURE ? 2 : 0))
   if (process.env.RADIUS_SPACES_CAPTURE) {
     const { geometry, ready, manifest } = report.motionCapture

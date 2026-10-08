@@ -4,6 +4,81 @@ import XCTest
 
 @MainActor
 final class RadiusNativeAppUpdateTests: XCTestCase {
+  func testUpdateRemainsInItsFooterSlotWhileCreatingASpace() throws {
+    _ = NSApplication.shared
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    for width in [180.0, 320, 600] {
+      for dark in [false, true] {
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 780),
+          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = try XCTUnwrap(window.contentView)
+        let suite = "SpaceDraftUpdate.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let state = RadiusNativeBrowserShellState(shellId: suite,
+          spaces: [.init(id: "work", name: "Work", color: "#7DAFEF", active: true)],
+          spaceCreation: .init(profileId: "work", profiles: [.init(id: "work", name: "Default")]),
+          dark: dark, sidebarWidth: width, downloadsPresentation: .init(visible: true))
+        var intents: [[String: Any]] = []
+        let controller = RadiusNativeBrowserShellController(sourceView: content, state: state,
+          intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
+        controller.debugSetReducedMotion(true)
+        XCTAssertTrue(controller.attach())
+        defer { controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite) }
+        let views = descendants(content)
+        let update = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeAppUpdateControl }.first)
+        let plus = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeAddSpaceButton }.first)
+        let form = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeSpaceCreationView }.first)
+        let spaces = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeSpacesView }.first)
+        controller.updateAppUpdate(.init(visible: true, enabled: true))
+        let slot = update.frame, parent = update.superview, plusFrame = plus.frame
+        plus.sendAction(try XCTUnwrap(plus.action), to: plus.target)
+        XCTAssertFalse(form.isHidden)
+        form.nameField.stringValue = "Keep my draft"
+        let draftID = form.draftId
+        for presentation in [
+          RadiusNativeAppUpdatePresentation(visible: true, enabled: true),
+          .init(visible: true, enabled: false, label: "Updating…", tooltip: "Downloading 43%"),
+          .init(), // Updater/dev-preview visibility still takes precedence.
+          .init(visible: true, enabled: true, label: "Restart", tooltip: "Ready", action: .installUpdate),
+        ] {
+          controller.updateAppUpdate(presentation)
+          controller.update(state: state, animated: false)
+          content.layoutSubtreeIfNeeded()
+          XCTAssertEqual(update.isHidden, !presentation.visible)
+          XCTAssertEqual(update.button.isEnabled, presentation.visible && presentation.enabled)
+          XCTAssertTrue(update.superview === parent, "The updater belongs to fixed chrome, not the sliding form")
+          XCTAssertEqual(plus.frame, plusFrame)
+          if presentation.visible {
+            XCTAssertEqual(update.frame, slot)
+            XCTAssertEqual(update.button.frame.size, CGSize(width: 24, height: 24))
+            XCTAssertFalse(update.frame.intersects(plus.frame))
+            XCTAssertFalse(update.frame.intersects(spaces.frame))
+            let point = update.button.convert(.init(x: update.button.bounds.midX, y: update.button.bounds.midY), to: nil)
+            let hit = content.hitTest(content.superview!.convert(point, from: nil))
+            XCTAssertTrue(presentation.enabled ? hit === update.button : hit?.isDescendant(of: update) == true,
+              "Input must reach the update button (or its busy spinner), not the form")
+          }
+          XCTAssertFalse(form.isHidden)
+          XCTAssertEqual(form.draftId, draftID)
+          XCTAssertEqual(form.nameField.stringValue, "Keep my draft")
+        }
+        intents.removeAll()
+        update.button.sendAction(try XCTUnwrap(update.button.action), to: update.button.target)
+        XCTAssertEqual(intents.count, 1)
+        XCTAssertEqual(intents.first?["action"] as? String, "run-app-update")
+        XCTAssertEqual(intents.first?["updateAction"] as? String, "install-update")
+        XCTAssertFalse(update.isHidden, "Pending updates remain visible")
+        XCTAssertFalse(update.button.isEnabled, "Pending updates cannot be invoked twice")
+        form.cancelButton.sendAction(try XCTUnwrap(form.cancelButton.action), to: form.cancelButton.target)
+        XCTAssertTrue(form.isHidden)
+        XCTAssertFalse(update.isHidden)
+        XCTAssertEqual(update.frame, slot)
+        XCTAssertFalse(window.isVisible, "No real updater or user window is touched")
+      }
+    }
+  }
+
   private final class Canvas: NSView {
     var dark = false
     override var isFlipped: Bool { true }
@@ -23,13 +98,13 @@ final class RadiusNativeAppUpdateTests: XCTestCase {
       canvas.dark = dark
       canvas.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
       window.contentView = canvas
-      let footer = RadiusNativeSpacesLayout.footer(width: width, height: 160, updateVisible: true, downloadsVisible: true)
+      let footer = RadiusNativeSpacesLayout.footer(width: width, height: 160,
+        addSpaceVisible: true, updateVisible: true, downloadsVisible: true)
       let control = RadiusNativeAppUpdateControl(frame: footer.update)
       let spaces = RadiusNativeSpacesView(frame: footer.spaces)
       let downloads = RadiusNativeDownloadsControlView(frame: footer.downloads)
-      let search = RadiusNativeHeaderButton(kind: .tabSearch)
-      search.frame = footer.search
-      for view in [control, spaces, downloads, search] as [NSView] { canvas.addSubview(view) }
+      let plus = RadiusNativeAddSpaceButton(frame: footer.addSpace)
+      for view in [control, spaces, downloads, plus] as [NSView] { canvas.addSubview(view) }
       control.update(.init(visible: true, enabled: true, label: restart ? "Restart" : "Update", tooltip: "Update Radius",
         action: restart ? .installUpdate : .downloadUpdate), dark: dark)
       spaces.update(spaces: [
@@ -37,7 +112,7 @@ final class RadiusNativeAppUpdateTests: XCTestCase {
         .init(id: "b", name: "Work", color: "#999999", active: false),
       ], dark: dark)
       downloads.update(presentation: .init(visible: true), dark: dark)
-      search.update(dark: dark)
+      plus.update(dark: dark, creatingSpace: false, accent: .controlAccentColor, enabled: true)
       canvas.layoutSubtreeIfNeeded()
       XCTAssertFalse(window.isVisible, "Offscreen render must not appear on the desktop")
       if let directory = ProcessInfo.processInfo.environment["RADIUS_APP_UPDATE_IMAGES"] {
@@ -57,25 +132,25 @@ final class RadiusNativeAppUpdateTests: XCTestCase {
     for width: CGFloat in [180, 220, 260, 320, 360, 600] {
       for downloads in [false, true] {
         let footer = RadiusNativeSpacesLayout.footer(width: width, height: 700,
-          updateVisible: true, downloadsVisible: downloads)
+          addSpaceVisible: true, updateVisible: true, downloadsVisible: downloads)
         XCTAssertEqual(footer.update.minX, RadiusNativeSpacesLayout.edgeInset)
         XCTAssertEqual(700 - footer.update.maxY, RadiusNativeSpacesLayout.bottomInset)
         XCTAssertEqual(footer.spaces.midX, width / 2)
         XCTAssertEqual(footer.update.midY, footer.spaces.midY)
         XCTAssertFalse(footer.update.intersects(footer.spaces))
-        XCTAssertFalse(footer.update.intersects(footer.search))
+        XCTAssertFalse(footer.update.intersects(footer.addSpace))
         if downloads {
           XCTAssertFalse(footer.update.intersects(footer.downloads))
           XCTAssertFalse(footer.downloads.intersects(footer.spaces))
-          XCTAssertFalse(footer.downloads.intersects(footer.search))
+          XCTAssertFalse(footer.downloads.intersects(footer.addSpace))
         }
-        XCTAssertFalse(footer.spaces.intersects(footer.search))
+        XCTAssertFalse(footer.spaces.intersects(footer.addSpace))
       }
     }
     let narrow = RadiusNativeSpacesLayout.footer(width: 220, height: 700, updateVisible: true, downloadsVisible: true)
-    XCTAssertEqual(narrow.update.width, RadiusNativeSpacesLayout.updateIconWidth)
+    XCTAssertEqual(narrow.update.width, RadiusNativeSpacesLayout.utilityWidth)
     let wide = RadiusNativeSpacesLayout.footer(width: 340, height: 700, updateVisible: true, downloadsVisible: true)
-    XCTAssertEqual(wide.update.width, RadiusNativeSpacesLayout.updateTitleWidth)
+    XCTAssertEqual(wide.update.width, narrow.update.width)
   }
 
   func testNativeButtonDispatchesCorrectActionAndPreservesAccessibleNameWhenCompact() {
@@ -87,7 +162,9 @@ final class RadiusNativeAppUpdateTests: XCTestCase {
       control.update(.init(visible: true, enabled: true, label: "Update", tooltip: "Update to nightly.5", action: .downloadUpdate), dark: dark)
       control.layoutSubtreeIfNeeded()
       XCTAssertFalse(control.isHidden)
-      XCTAssertEqual(control.button.title, "Update")
+      XCTAssertEqual(control.button.title, "")
+      XCTAssertEqual(control.button.frame.size, CGSize(width: 24, height: 24))
+      XCTAssertEqual(control.button.layer?.cornerRadius, 12)
       XCTAssertEqual(control.button.toolTip, "Update to nightly.5")
       control.button.performClick(nil)
       XCTAssertEqual(actions.last, .downloadUpdate)

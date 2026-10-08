@@ -1615,8 +1615,10 @@ export class TabManager {
       const closedTabIds = new Set(nativeResult.closedTabIds)
       result = {
         ...nativeResult,
-        ids: this.tabs
-          .map((handle) => handle.id)
+        // Loaded handles are only a subset of the native strip after restore.
+        // Fold the accepted close delta into its cached native membership;
+        // do not materialize lazy tabs or serialize a full window on close.
+        ids: getWebContentsNamespace().tabStripStore.getSnapshot().ids
           .filter((tabId) => !closedTabIds.has(tabId)),
       }
     } else {
@@ -1691,9 +1693,10 @@ export class TabManager {
       }
     }
 
+    const nativeOrderedTabIds = namespace.tabStripStore.getSnapshot().ids
     const closePreparation = options.beforeClose?.(activeWebContents, {
-      orderedTabIds: orderedHandles.map((handle) => handle.id),
-      tabIndex: orderedHandles.findIndex((handle) => handle.id === activeWebContents.id),
+      orderedTabIds: nativeOrderedTabIds,
+      tabIndex: nativeOrderedTabIds.indexOf(activeWebContents.id),
       phase: 'initial',
     })
 
@@ -1723,15 +1726,18 @@ export class TabManager {
         const activeTabId = Number.isInteger(nativeResult.activeTabId) && nativeResult.activeTabId > 0
           ? nativeResult.activeTabId
           : null
-        const locallyProjectedIds = orderedHandles
-          .map((handle) => handle.id)
+        // The compact reply confirms a deletion, not a list of loaded tabs.
+        // The native store retains restored/lazy members even before its
+        // deferred snapshot arrives. Removing the acknowledged ID is also
+        // safe when the native close echo reached the store before this reply.
+        const acknowledgedIds = namespace.tabStripStore.getSnapshot().ids
           .filter((id) => !closed || id !== activeWebContents.id)
         closeResult = {
           acceptedRevision: Number(nativeResult.revision) || 0,
           acceptedLayoutRevision: Number(nativeResult.layoutRevision) || 0,
           snapshotDeferred: closed,
           activeTabId,
-          ...(closed ? { ids: locallyProjectedIds } : {}),
+          ...(closed ? { ids: acknowledgedIds } : {}),
           closedTabIds: closed ? [activeWebContents.id] : [],
           blockedTabIds: closed ? [] : [activeWebContents.id],
           results: {
@@ -1840,9 +1846,10 @@ export class TabManager {
       // detects beforeunload. Re-run the preparation immediately before the
       // dialog-bearing close so a confirmed close remains restorable while a
       // cancelled close still clears the token in the holder.
+      const retryOrderedTabIds = namespace.tabStripStore.getSnapshot().ids
       options.beforeClose?.(activeWebContents, {
-        orderedTabIds: orderedHandles.map((handle) => handle.id),
-        tabIndex: orderedHandles.findIndex((handle) => handle.id === activeWebContents.id),
+        orderedTabIds: retryOrderedTabIds,
+        tabIndex: retryOrderedTabIds.indexOf(activeWebContents.id),
         phase: 'beforeunload-retry',
       })
       closeResult = await this.requestCloseTabs([activeWebContents], {

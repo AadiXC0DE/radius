@@ -49,6 +49,8 @@ import { rendererChatShellService } from '@renderer/features/chat/host/renderer-
 import { rendererChatTabRoutingService } from '@renderer/features/tabs/runtime/renderer-chat-tab-routing-service'
 import { rendererProjectTabBindingService } from '@renderer/features/tabs/runtime/project-tab-binding-service'
 import { createFilePickerSubactions } from './renderer-omnibox-subactions'
+import { combineOmniboxSubactions, createTabSearchSubactions } from './renderer-omnibox-tab-search'
+import { loadTabSearchRecentlyClosedEntries, prefetchTabSearchFavicons } from '@renderer/features/tabs/lib/tab-search-menu'
 import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 
 export interface RendererOmniboxLegacyFallbackPresentation {
@@ -108,6 +110,7 @@ type SurfaceEntry = {
   pendingDestination?: (url: string) => void
   newTabSession?: boolean
   initialActionsMode?: boolean
+  initialSubaction?: OmnibarOverlayShowRequest['initialSubaction']
   activate: (lease: RendererOmniboxFocusedSessionActivationLease) => Promise<boolean>
   binding: RendererOmniboxSurfaceBinding
   focusedSession: RendererOmniboxFocusedSessionHost
@@ -196,11 +199,12 @@ export class RendererOmniboxWindowController {
     return this.entries.get(owner)?.focusedSession.activateCurrent() ?? Promise.resolve(false)
   }
 
-  async activateActions(): Promise<boolean> {
+  async activateActions(initialSubaction?: OmnibarOverlayShowRequest['initialSubaction']): Promise<boolean> {
     const entry = [...this.entries.values()].filter(entry => entry.binding.enabled && entry.binding.acceptsFocusRequests)
       .sort((a, b) => b.activationSequence - a.activationSequence)[0]
     if (!entry) return false
     entry.initialActionsMode = true
+    entry.initialSubaction = initialSubaction
     return this.activateForNewTab(entry.owner, target => {
       const tabs = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
       void tabs?.addTab(target)
@@ -306,6 +310,8 @@ export class RendererOmniboxWindowController {
       ? entry.splitPicker : undefined
     const destination = entry.pendingDestination
     const initialActionsMode = entry.initialActionsMode === true
+    const initialSubaction = entry.initialSubaction
+    entry.initialSubaction = undefined
     entry.initialActionsMode = false
     entry.pendingDestination = undefined
     if (!destination && entry.newTabSession) {
@@ -435,7 +441,7 @@ export class RendererOmniboxWindowController {
     })
     this.session.begin({
       readActions,
-      subactions: createFilePickerSubactions(promptId, {
+      subactions: combineOmniboxSubactions(createFilePickerSubactions(promptId, {
         profileKey: () => rendererProfilesStore.getSnapshot().currentProfile?.id ?? '',
         readWorkspaces: readOpenFilePickerWorkspaces,
         listFiles: request => window.browserShell.listWorkspaceFiles(request),
@@ -444,7 +450,17 @@ export class RendererOmniboxWindowController {
           if (!state) throw new Error('The browser window is no longer available.')
           return state
         },
-      }),
+      }), createTabSearchSubactions(promptId, {
+        profileKey: () => rendererProfilesStore.getSnapshot().currentProfile?.id ?? '',
+        loadRecentlyClosed: loadTabSearchRecentlyClosedEntries,
+        prepareFavicons: () => prefetchTabSearchFavicons(
+          rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot().tabs ?? []),
+        readTabs: () => {
+          const state = rendererNativeBrowserShellTabsBridgeStore.getSnapshot()?.source.getSnapshot()
+          if (!state) throw new Error('The browser window is no longer available.')
+          return state
+        },
+      })),
       performAction: id => performRendererAction(id, binding.activeTabId),
       initialActionsMode,
       activeTabId: binding.activeTabId,
@@ -503,6 +519,7 @@ export class RendererOmniboxWindowController {
         actions: readActions(),
         actionsTabEnabled,
         initialActionsMode,
+        ...(initialSubaction ? { initialSubaction } : {}),
         promptId,
         ...(binding.activeTabId !== null
           ? { targetTabId: binding.activeTabId }
@@ -695,6 +712,6 @@ export function getWindowRendererOmniboxWindowController(): RendererOmniboxWindo
     },
   )
   const controller = windowRendererOmniboxWindowController
-  startRendererActions(() => controller.activateActions())
+  startRendererActions((initialSubaction) => controller.activateActions(initialSubaction))
   return controller
 }

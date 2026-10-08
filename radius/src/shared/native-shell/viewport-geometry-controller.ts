@@ -243,7 +243,8 @@ export class NativeBrowserShellViewportGeometryController {
       : activeViewportLeaves(state).map((leaf) => leaf.tabId)
     const expectedVisibleIds = fullscreenWebContentsId !== null
       ? [fullscreenWebContentsId]
-      : state.browserContentHidden
+      : state.browserContentHidden || (geometry.spaceCreationActive === true
+        && !state.contentFullscreen && state.spaceCreation.profiles.length > 0)
         ? []
         : expectedManagedIds
     if (

@@ -1,4 +1,4 @@
-import { DEFAULT_PINNED_ACTIONS, type ActionsConfiguration } from './contracts'
+import { DEFAULT_PINNED_ACTIONS, TAB_SEARCH_SUBACTION, type ActionsConfiguration } from './contracts'
 import { BROWSER_SHORTCUTS, isShortcutEnabledOnPlatform, type BrowserKeybindingsSnapshot, type BrowserShortcutId } from '../shortcuts/contracts'
 import type { OmnibarOverlaySuggestion } from '../omnibar-overlay/contracts'
 
@@ -41,7 +41,7 @@ export function actionDisabledReason(id: string, context: ActionContext): string
   if (id === 'tabs.new-in-active-group' && (!context.hasTab || !context.hasGroup)) return 'Select a tab in a group.'
   if (id === 'chat.attach-project' && !context.isNewChat) return 'Open a new chat first.'
   if (['chat.copy-branch', 'chat.focus-composer'].includes(id) && !context.isChat) return 'Select a chat tab.'
-  if (!context.hasTab && /^(tabs\.(?!new$|reopen-closed$)|page\.|nav\.|bookmark\.|chat\.(?!new$)|terminal\.split|dev-tools\.|address-bar\.)/.test(id)) return 'Select a tab first.'
+  if (!context.hasTab && /^(tabs\.(?!new$|reopen-closed$|search$)|page\.|nav\.|bookmark\.|chat\.(?!new$)|terminal\.split|dev-tools\.|address-bar\.)/.test(id)) return 'Select a tab first.'
   if (id === 'nav.back' && !context.canGoBack) return 'There is no previous page.'
   if (id === 'nav.forward' && !context.canGoForward) return 'There is no next page.'
   if (id === 'nav.stop' && !context.isLoading) return 'The page is not loading.'
@@ -84,6 +84,7 @@ export function buildActionCatalog(
       return {
         id: `${promptId}:command:${command.id}`,
         actionId: command.id,
+        subaction: command.id === 'tabs.search' ? TAB_SEARCH_SUBACTION : undefined,
         type: 'radius-command',
         title: override?.label ?? command.label,
         actionKeywords: override?.keywords ?? custom?.keywords ?? [command.category],

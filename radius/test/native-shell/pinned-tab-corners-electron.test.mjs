@@ -44,5 +44,12 @@ test('pinned tab corners reveal the sidebar instead of a square rim', {
   console.log(`Pinned corner pixel evidence: ${output}`)
   assert.equal(code, 0, JSON.stringify(report))
   assert.equal(report.samples.length, 64)
+  assert.equal(report.surfaces.length, 16)
+  for (const rest of report.surfaces.filter(sample => !sample.hoverRequested)) {
+    const hover = report.surfaces.find(sample => sample.hoverRequested && sample.count === rest.count
+      && sample.dark === rest.dark && sample.index === rest.index)
+    assert(hover)
+    assert.deepEqual(hover.fill, rest.fill, 'A non-key test window must not claim the user’s pointer hover')
+  }
   assert.equal(report.passed, true, JSON.stringify(report))
 })

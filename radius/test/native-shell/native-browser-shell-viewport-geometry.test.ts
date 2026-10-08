@@ -199,6 +199,40 @@ test('visibility revocation and explicit release still apply while geometry is p
   assert.deepEqual(batches.at(-1), [], 'released presentation cannot be resurrected by a stale update')
 })
 
+test('native Space drafts hide all retained panes and cancel restores their exact viewports', () => {
+  for (const ids of [[2], [2, 3], [2, 3, 4, 5]]) {
+    const before = manyPanes(ids)
+    const state = { ...before.state, spaceCreation: { profileId: 'work', requestId: 0,
+      profiles: [{ id: 'work', name: 'Work' }] } }
+    const original = structuredClone(state)
+    const batches: Array<readonly { webContentsHandleId: number; visible: boolean }[]> = []
+    const controller = new NativeBrowserShellViewportGeometryController({
+      setBrowserTabViewports: viewports => { batches.push(viewports); return true },
+    })
+    assert.equal(controller.receive(before.geometry, state), 'applied')
+    const initial = batches.at(-1)
+    const draft = { ...before.geometry, sequence: 8, spaceCreationActive: true,
+      visibleViewportTargetWebContentsIds: [] }
+    assert.equal(controller.receive(draft, state), 'applied')
+    assert.deepEqual(batches.at(-1)?.map(v => [v.webContentsHandleId, v.visible]), ids.map(id => [id, false]))
+    assert.equal(resolveNativeBrowserShellViewportRect(state, draft, ids[0]!, { includeUnfocused: true }), null)
+    assert.equal(controller.receive({ ...before.geometry, sequence: 9 }, state), 'applied')
+    assert.deepEqual(batches.at(-1), initial)
+    assert.equal(controller.receive(draft, state), 'ignored', 'late draft geometry cannot rehide the page after cancel')
+    assert.deepEqual(state, original, 'presentation never mutates native tab, group, or focus identity')
+  }
+})
+
+test('draft visibility cannot bypass missing profiles or native viewport membership', () => {
+  const { state, geometry } = manyPanes([2, 3])
+  const controller = new NativeBrowserShellViewportGeometryController({ setBrowserTabViewports: () => true })
+  const draft = { ...geometry, spaceCreationActive: true, visibleViewportTargetWebContentsIds: [] }
+  assert.equal(controller.receive(draft, state), 'pending')
+  const available = { ...state, spaceCreation: { profileId: 'work', requestId: 0,
+    profiles: [{ id: 'work', name: 'Work' }] } }
+  assert.equal(controller.receive({ ...draft, sequence: 8, managedViewportTargetWebContentsIds: [99] }, available), 'pending')
+})
+
 test('rejected survivor pruning retries without acknowledging or forgetting the last accepted set', () => {
   const before = manyPanes([2, 3, 4])
   const next = manyPanes([2, 3], 8)

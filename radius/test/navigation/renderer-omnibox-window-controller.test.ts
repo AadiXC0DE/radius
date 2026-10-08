@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { filePickerAction } from '../../src/renderer/features/navigation/services/renderer-omnibox-subactions'
+import { tabSearchAction } from '../../src/renderer/features/navigation/services/renderer-omnibox-tab-search'
+import { TAB_SEARCH_SUBACTION } from '../../src/shared/actions/contracts'
+import { getShortcut } from '../../src/shared/shortcuts/contracts'
+import { startRendererActions } from '../../src/renderer/features/navigation/services/renderer-actions-service'
+import { rendererBrowserShortcutRegistry } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-registry'
 import test from 'node:test'
 
 import { RendererOmniboxActivationService } from '../../src/renderer/features/navigation/services/renderer-omnibox-activation-service.ts'
@@ -295,6 +300,44 @@ function createHarness(options: {
     webContents,
   }
 }
+
+test('Cmd+Shift+A dispatch opens the child without a sidebar mount, and Cmd+L resets to address editing', async () => {
+  const h = createHarness()
+  const owner = {}
+  h.controller.update(owner, h.binding())
+  let opening: Promise<boolean> | undefined
+  const stop = startRendererActions(subaction => {
+    opening = h.controller.activateActions(subaction)
+    return opening
+  })
+  const releaseLegacy = rendererBrowserShortcutRegistry.register('tabs.search', {}, () => {
+    assert.fail('A mounted sidebar must not override the window-owned subaction')
+  }, 'declarative')
+  try {
+    assert.equal(getShortcut('tabs.search')?.accelerator, 'CommandOrControl+Shift+A')
+    assert.equal(getShortcut('tabs.search')?.target, 'renderer', 'menu and keyboard bypass the native popover route')
+    rendererBrowserShortcutRegistry.get('tabs.search')!()
+    assert.ok(opening, 'the actual registered command reaches the window picker')
+    await opening
+    assert.equal(h.overlayRequests[0].initialActionsMode, true)
+    assert.deepEqual(h.overlayRequests[0].initialSubaction, TAB_SEARCH_SUBACTION)
+    assert.equal(h.overlayRequests[0].initialValue, '')
+    assert.equal(h.overlayRequests[0].selectInitialText, false)
+    assert.equal(h.surfaceCalls.some(call => call.startsWith('navigate:')), false)
+    rendererBrowserShortcutRegistry.get('actions.open')!()
+    await opening
+    assert.equal(h.overlayRequests.at(-1)?.initialActionsMode, true)
+    assert.equal(h.overlayRequests.at(-1)?.initialSubaction, undefined)
+    await h.controller.activateSurface(owner)
+    assert.equal(h.overlayRequests.at(-1)?.initialActionsMode, false)
+    assert.equal(h.overlayRequests.at(-1)?.initialSubaction, undefined)
+    assert.equal(h.overlayRequests.at(-1)?.initialValue, 'https://example.test/path')
+  } finally {
+    stop()
+    releaseLegacy()
+  }
+  assert.equal(rendererBrowserShortcutRegistry.get('tabs.search'), undefined)
+})
 
 test('accepted native navigation hands off focus even after its source session changes tabs', async () => {
   const completion = deferred<boolean>()
@@ -718,7 +761,7 @@ test('activation owns launch, lifecycle, session, and interaction orchestration'
   assert.equal(harness.surfaceCalls.includes('switch:19'), true)
 
   assert.deepEqual(harness.overlayRequests, [{
-    actions: [filePickerAction(sessionBegin.promptId)],
+    actions: [filePickerAction(sessionBegin.promptId), tabSearchAction(sessionBegin.promptId)],
     actionsTabEnabled: true,
     initialActionsMode: false,
     promptId: sessionBegin.promptId,

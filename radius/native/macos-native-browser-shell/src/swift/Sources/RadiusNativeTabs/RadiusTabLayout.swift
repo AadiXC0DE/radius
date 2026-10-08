@@ -56,6 +56,17 @@ public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
   public let groupFaviconPreview: RadiusNativeGroupFaviconPreview
   public let frame: CGRect
 
+  var isPinnedSplit: Bool { kind == .pinnedTab && tabIds.count > 1 }
+  var accessibilityTitle: String {
+    isPinnedSplit ? "Split View, \(tabIds.count) panes, \(title)" : title
+  }
+
+  func withID(_ id: String) -> Self {
+    .init(id: id, kind: kind, tabIds: tabIds, groupId: groupId, title: title,
+      active: active, pinned: pinned, collapsed: collapsed, segments: segments,
+      groupFaviconPreview: groupFaviconPreview, frame: frame)
+  }
+
   /// Layout changes are consumed by the motion/layout system, not by text,
   /// image, hover or accessibility-content reconstruction. Keep model identity
   /// and every non-geometric presentation field in this comparison.
@@ -443,6 +454,32 @@ public enum RadiusTabLayoutEngine {
   ) -> CGFloat {
     guard let last = items.last else { return 1 }
     return last.frame.maxY + CGFloat(metrics.listBottomInset)
+  }
+
+  /// Native layout node IDs may be replaced when a restored slot first splits
+  /// or a split collapses. Retain the AppKit row for an unambiguous surviving
+  /// collection; this maps view keys only, never tab order or split membership.
+  static func continuingRowIDs(previous: [RadiusTabPresentationItem], next: [RadiusTabPresentationItem]) -> [String: String] {
+    let previousIDs = Set(previous.map(\.id))
+    let nextIDs = Set(next.map(\.id))
+    let retired = previous.filter { !nextIDs.contains($0.id) && ($0.kind == .tab || $0.kind == .pinnedTab) }
+    guard !retired.isEmpty else { return [:] }
+    var previousByTab: [Int: RadiusTabPresentationItem] = [:]
+    for item in retired { for tabID in item.tabIds { previousByTab[tabID] = item } }
+    var candidates: [String: [String]] = [:]
+    for item in next where !previousIDs.contains(item.id) && (item.kind == .tab || item.kind == .pinnedTab) {
+      let matches = Set(item.tabIds.compactMap { tabID -> String? in
+        guard let old = previousByTab[tabID], old.kind == item.kind, old.groupId == item.groupId else { return nil }
+        return old.id
+      })
+      guard matches.count == 1, let oldID = matches.first else { continue }
+      candidates[oldID, default: []].append(item.id)
+    }
+    // A real merge/separation creates or removes collection tiles. Do not
+    // alias multiple rows onto one view in either direction.
+    return candidates.reduce(into: [:]) { result, pair in
+      if pair.value.count == 1 { result[pair.key] = pair.value[0] }
+    }
   }
 
   public static func motionPlan(

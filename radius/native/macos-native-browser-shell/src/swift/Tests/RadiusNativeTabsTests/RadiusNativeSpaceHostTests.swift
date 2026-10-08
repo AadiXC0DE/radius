@@ -152,6 +152,8 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     now = 0.02; clock.advance()
     let position = host.position
     XCTAssertEqual(position, 0.578125, accuracy: 0.0001)
+    XCTAssertEqual(host.surface.track.frame.origin, .zero, "Display ticks must not mutate the AppKit view tree")
+    XCTAssertEqual(host.surface.track.layer?.sublayerTransform.m41 ?? 0, -position * host.surface.bounds.width, accuracy: 0.001)
     XCTAssertTrue(host.select(pages[0], direction: -1, animated: true, onFinish: { finishes += 1 }))
     XCTAssertEqual(host.position, position, "Reversal starts at the current live position")
     now = 0.04; clock.advance()
@@ -160,6 +162,8 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     now = 0.12; clock.advance()
     host.settle()
     XCTAssertFalse(host.isAnimating)
+    XCTAssertEqual(host.surface.track.layer?.sublayerTransform.m41, 0)
+    XCTAssertEqual(host.surface.track.frame.minX, -host.position * host.surface.bounds.width)
     XCTAssertTrue(host.surface.acceptsPageInput)
     XCTAssertEqual(finishes, 3)
     for i in 0..<3 {
@@ -209,5 +213,51 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     transition.cancel()
     XCTAssertTrue(pa.superview === a && pb.superview === b)
     XCTAssertEqual(pa.subviews, rows)
+  }
+
+  func testWindowHitTestingReachesOnlyThePresentedPageAfterEitherSlideDirection() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 500, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let container = try XCTUnwrap(window.contentView)
+    let home = NSView(frame: .init(x: 30, y: 20, width: 260, height: 650))
+    container.addSubview(home)
+    let pages = (0..<2).map { _ in RadiusNativeSpacePageView(frame: home.bounds) }
+    let buttons = pages.map { page -> NSButton in
+      let button = NSButton(title: "Interactive page", target: nil, action: nil)
+      button.frame = .init(x: 12, y: 150, width: 160, height: 32)
+      page.addSubview(button)
+      home.addSubview(page)
+      return button
+    }
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    let host = RadiusNativeSpacePageHost(clock: clock)
+    defer { pages.forEach { host.unregister($0) }; window.close() }
+    for index in pages.indices { host.register(pages[index], in: home, presented: index == 0) }
+    for (index, direction, animated) in [(1, 1, true), (0, -1, true), (1, -1, true), (0, 1, false)] {
+      XCTAssertTrue(host.select(pages[index], direction: direction, animated: animated))
+      if animated {
+        XCTAssertNil(host.surface.hitTest(.init(x: host.surface.frame.midX, y: host.surface.frame.midY)),
+          "Moving pages cannot receive input")
+        now += 0.1; clock.advance()
+      }
+      let button = buttons[index]
+      XCTAssertTrue(button.visibleRect.contains(button.bounds),
+        "Settled controls must remain visible to AppKit tracking areas, not only custom hit testing")
+      let point = button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: container)
+      XCTAssertTrue(container.hitTest(point) === button,
+        "The visible control must remain clickable after moving to signed slot \(host.position)")
+      XCTAssertEqual(host.surface.accessibilityChildren()?.count, 1)
+      for local in [CGPoint(x: -1, y: 100), CGPoint(x: 100, y: -1),
+        CGPoint(x: host.surface.bounds.maxX + 1, y: 100), CGPoint(x: 100, y: host.surface.bounds.maxY + 1)] {
+        XCTAssertNil(host.surface.hitTest(host.surface.convert(local, to: container)), "Keep the fixed viewport's input clip")
+      }
+      host.update(pages[index], eligible: false)
+      XCTAssertFalse(container.hitTest(point) === button, "Hidden/fullscreen pages must not receive input")
+      host.update(pages[index], eligible: true)
+    }
+    XCTAssertFalse(window.isVisible)
   }
 }
