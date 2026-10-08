@@ -68,8 +68,9 @@ final class RadiusNativePinnedTabCornerTests: XCTestCase {
         XCTAssertEqual(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 1, 0, accuracy: 0.001,
           "No square border outside the rounded silhouette: dark=\(dark), scale=\(scale), width=\(width)")
       }
-      XCTAssertGreaterThan(bitmap.colorAt(x: width * scale / 4, y: 20 * scale)?.alphaComponent ?? 0, 0.5,
-        "Keep the intended pinned fill; do not just hide the whole tile")
+      XCTAssertEqual(bitmap.colorAt(x: width * scale / 4, y: 20 * scale)?.alphaComponent ?? 0,
+        RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: false).fill.alpha, accuracy: 1.0 / 255,
+        "Paint the neutral overlay at its intended opacity; do not hide the tile")
       XCTAssertFalse(window.isVisible)
     } } }
   }

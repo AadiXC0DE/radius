@@ -1217,7 +1217,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     if item.kind == .groupSpacer { return nil }
     return item.kind == .groupHeader ? .group : .button
   }
-  override func accessibilityLabel() -> String? { item.title }
+  override func accessibilityLabel() -> String? { item.accessibilityTitle }
   override func accessibilityValue() -> Any? {
     if item.kind == .groupHeader { return item.collapsed ? "Collapsed" : "Expanded" }
     return item.active ? "Selected" : nil
@@ -1545,7 +1545,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
         : visualState.textColor.nsColor
     setAccessibilityElement(!isSpacer)
     setAccessibilityRole(isEmpty ? .staticText : isHeader ? .group : .button)
-    setAccessibilityLabel(item.title)
+    setAccessibilityLabel(item.accessibilityTitle)
     setAccessibilityValue(item.active ? "Selected" : nil)
     if isHeader, let groupId = item.groupId {
       setAccessibilityIdentifier("radius.native-shell.group.\(groupId)")
@@ -1562,6 +1562,11 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       iconView.image = nil
     } else if isHeader {
       iconView.image = nil // Dedicated native group chrome owns its exact glyphs/preview.
+    } else if item.isPinnedSplit {
+      // A pinned split is one collection tile. Its identity must not look like
+      // whichever pane happens to supply a favicon or a streaming animation.
+      iconView.image = NSImage(systemSymbolName: "rectangle.split.2x1",
+        accessibilityDescription: "Split View")
     } else if let favicon = tab?.favicons.first.flatMap(radiusImage(fromDataURI:)) {
       iconView.image = favicon
       iconView.contentTintColor = nil
@@ -1593,7 +1598,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
     iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && titleLabel.isEditing)
-    iconView.setActivity(iconView.isHidden ? nil : tab?.faviconStatus,
+    iconView.setActivity(iconView.isHidden || item.isPinnedSplit ? nil : tab?.faviconStatus,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     statusView.isHidden =
@@ -1618,21 +1623,13 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       backgroundOpacity = 0
       layer?.shadowOpacity = 0
     } else if isPinnedTile {
-      let tileBackground =
-        dark
-        ? NSColor(calibratedWhite: 0.14, alpha: 0.9).blended(withFraction: 0.10, of: accentColor)
-        : NSColor.white.withAlphaComponent(0.65).blended(withFraction: 0.12, of: accentColor)
-      backgroundColor =
-        item.active
-        ? .clear
-        : hovered
-          ? tileBackground?.highlight(withLevel: 0.08) ?? tileBackground ?? .clear
-          : tileBackground ?? .clear
+      let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: hovered)
+      backgroundColor = item.active ? .clear : paint.fill.nsColor
       backgroundOpacity = 1
       // The row is a rectangular hit target above the shared selection glass.
       // Paint the rim with the rounded fill, never on that square outer layer.
       backgroundView.layer?.borderWidth = item.active ? 0 : 1
-      backgroundView.layer?.borderColor = item.active ? nil : accentColor.withAlphaComponent(0.14).cgColor
+      backgroundView.layer?.borderColor = item.active ? nil : paint.border.nsColor.cgColor
     } else if item.active {
       // The raised surface supplies the only selected fill, preserving the
       // sidebar's live material and theme hint beneath it.
@@ -1845,17 +1842,25 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let floatingSidebarBackdrop = RadiusNativeFloatingSidebarBackdrop(frame: .zero)
   private let sidebarRevealEdge = RadiusNativeSidebarRevealEdge(frame: .zero)
   private var sidebarOverlayEventMonitor: Any?
+  private var spaceSwipe = RadiusNativeSpaceSwipe()
   private var sidebarChromeWasFloating = false
   private let windowBackdropView = RadiusNativeWindowBackdropView(frame: .zero)
   private var windowBackdropPath: CGPath = CGMutablePath()
   private var pendingWindowBackdropPath: CGPath = CGMutablePath()
   private var emptyCanvasBackdropPath: CGPath?
   private let spacesView = RadiusNativeSpacesView(frame: .zero)
+  private let addSpaceButton = RadiusNativeAddSpaceButton(frame: .zero)
+  private let spaceCreationView = RadiusNativeSpaceCreationView(frame: .zero)
+  private let spaceCreationPage = RadiusNativeSpacePageView(frame: .zero)
+  // Presentation state is independent of visibility: a cancelled form stays
+  // mounted until the live pager finishes sliding it out.
+  private var spaceCreationActive = false
+  private let spaceCreationCanvas = RadiusNativeSpaceCreationCanvasView(frame: .zero)
+  private var consumedSpaceCreationRequest = 0
   private let spaceTransition = RadiusNativeSpaceTransition()
   private let downloadsControlView = RadiusNativeDownloadsControlView(frame: .zero)
   private let appUpdateControl = RadiusNativeAppUpdateControl(frame: .zero)
   private var appUpdatePresentation = RadiusNativeAppUpdatePresentation()
-  private let tabSearchButton = RadiusNativeHeaderButton(kind: .tabSearch)
   private let projectsHeaderView = RadiusNativeProjectsHeaderView(frame: .zero)
   private let tabScrollView = RadiusNativeShellScrollView(frame: .zero)
   private let tabClipView = RadiusNativeShellClipView(frame: .zero)
@@ -2001,8 +2006,6 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var downloadsPopoverSession: RadiusNativeDownloadsPopoverSession?
   private var passwordSavePromptSession: RadiusNativePasswordSavePromptSession?
   private var chooserDialogSession: RadiusNativeChooserDialogSession?
-  private var tabSearchMenuSession: RadiusNativeTabSearchMenuSession?
-  private var tabSearchMenuPresentationID: UUID?
   private var renameSheetSession: RadiusNativeRenameSheetSession?
   private weak var inlineRenameTitle: RadiusNativeInlineTabTitle?
   private var inlineRenameTabId: Int?
@@ -2016,6 +2019,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var lastSplitViewports: [RadiusNativeBrowserSplitViewportGeometry] = []
   private var lastManagedViewportTargetWebContentsIds: [Int] = []
   private var lastVisibleViewportTargetWebContentsIds: [Int] = []
+  private var lastSpaceCreationActive = false
   private var lastTearOutTargetLayout: RadiusNativeTearOutTargetLayout?
   private var permissionPromptPresentationGate = RadiusNativePermissionPromptPresentationGate()
   private var activePaneToolbarPresentation: RadiusNativeSinglePaneLayout?
@@ -2117,6 +2121,11 @@ final class RadiusNativeBrowserShellController: NSObject {
   /// owners. Fixed URL/navigation/footer controls are outside the page viewport.
   func transitionSpace(from source: RadiusNativeBrowserShellController, direction: Int) -> Bool {
     guard source !== self, isAttached, source.isAttached else { return false }
+    // A fast Cancel → switch can reach this handoff before the local draft
+    // pager settles. Release that presentation owner before leasing its live
+    // page across windows; two clocks must never move the same page tree.
+    source.dismissSpaceCreation(animated: false)
+    dismissSpaceCreation(animated: false)
     let collapsedChanged = inheritSpaceSidebarPresentation(from: source)
     rootView.layoutSubtreeIfNeeded()
     layoutChrome(animated: false)
@@ -2188,6 +2197,10 @@ final class RadiusNativeBrowserShellController: NSObject {
   /// the destination cannot flash its stale hidden/pinned sidebar. Section
   /// expansion and persisted preferences remain owned by each shell.
   private func inheritSpaceSidebarPresentation(from source: RadiusNativeBrowserShellController) -> Bool {
+    // The active shell changes mid-gesture. Carry its horizontal tail so a
+    // single swipe cannot scroll the destination's footer or trigger again.
+    spaceSwipe = source.spaceSwipe
+    source.spaceSwipe.reset()
     source.collapsedSidebarOverlayHideWorkItem?.cancel()
     source.collapsedSidebarOverlayHideWorkItem = nil
     collapsedSidebarOverlayHideWorkItem?.cancel()
@@ -2236,7 +2249,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     let host = RadiusNativeSpacePageHost.forWindow(window)
     spacePageHost = host
     host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented)
-    host.update(sidebarPageView, eligible: !state.contentFullscreen)
+    host.register(spaceCreationPage, in: sidebarView, presented: false)
+    updateSpacePageEligibility()
     // Keep native interaction surfaces above the permanently mounted pages.
     // Only this small subtree is separated; neither it nor the pages moves on
     // a warm switch. Geometry is identical to the profile's chrome root.
@@ -2255,6 +2269,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  private func updateSpacePageEligibility() {
+    spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen)
+    spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen)
+  }
+
   private func updateSpaceOverlayPresentation() {
     guard let overlay = spaceOverlayRoot else { return }
     overlay.isHidden = !isSpacePresented || state.contentFullscreen
@@ -2263,6 +2282,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func dismissTransientSpaceUI(preservingSidebar: Bool = false) {
+    dismissSpaceCreation(animated: false)
     dismissWindowInteraction(preservingSidebar: preservingSidebar)
     omniboxEditorView.dismissActiveSession()
     sidebarPageActions.dismiss()
@@ -2271,7 +2291,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     bookmarkPopoverSession?.dismiss(); bookmarkPopoverSession = nil
     permissionPopoverSession?.dismiss(); permissionPopoverSession = nil
     permissionPopoverSourceView = nil
-    tabSearchMenuSession?.dismiss(); tabSearchMenuSession = nil
     findInPageSession?.dismiss(animated: false); findInPageSession = nil
     _ = downloadsPopoverSession?.dismiss(); downloadsPopoverSession = nil
     _ = passwordSavePromptSession?.dismiss(notify: .dismiss); passwordSavePromptSession = nil
@@ -2783,7 +2802,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private var sidebarOverlayInteractionInProgress: Bool {
-    draggedItemID != nil || tearOutTargetPreview != nil || tabSearchMenuSession != nil ||
+    draggedItemID != nil || tearOutTargetPreview != nil ||
       sidebarPageActions.isShown || omniboxEditorView.isSessionActive || renameSheetSession != nil ||
       inlineRenameTitle?.isEditing == true ||
       bookmarkPopoverSession != nil || permissionPopoverSession != nil || downloadsPopoverSession != nil ||
@@ -2818,6 +2837,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     for action: RadiusNativeIntentAction,
     animated: Bool
   ) {
+    if action == .selectSpace {
+      spacesView.pendingSpaceID = pendingCommandOrder.reversed().compactMap { pendingSpaceTargets[$0] }.first
+      spacesView.layoutSubtreeIfNeeded()
+    }
     if action == .runAppUpdate { layoutSidebarFooter() }
     if action == .addProject {
       projectsHeaderView.addingProject = isCommandPending(.addProject)
@@ -2966,7 +2989,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarView.wantsLayer = true
     sidebarView.onPresentationGeometryChanged = { [weak self] in
       guard let self else { return }
-      self.spacePageHost?.update(self.sidebarPageView, eligible: !self.state.contentFullscreen)
+      self.updateSpacePageEligibility()
     }
     rootView.addSubview(windowBackdropView)
     sidebarView.setAccessibilityElement(true)
@@ -3002,7 +3025,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPageView.onRestore = { [weak self] in
       guard let self, self.isAttached else { return }
       self.spacePageRootBounds = nil
-      self.sidebarPageView.frame = self.sidebarView.bounds
+      // The lease restored the page in its actual parent. After opening the
+      // creation pager that parent is the retained host, whose page origin is
+      // -headerHeight, not the sidebar's zero. Let layoutChrome size the page
+      // for its owner; resetting it here would count the header twice.
       self.layoutChrome(animated: false)
     }
     sidebarView.addSubview(sidebarPageView)
@@ -3017,9 +3043,39 @@ final class RadiusNativeBrowserShellController: NSObject {
     // footer controls bottom-anchored during every tick, not at the height
     // read before the expanded sidebar shrank into its inset overlay.
     spacesView.autoresizingMask = [.minYMargin]
-    spacesView.onSelect = { [weak self] id in self?.emit(.selectSpace(profileId: id)) }
-    spacesView.onManage = { [weak self] in self?.openProfileMenu() }
+    spacesView.onSelect = { [weak self] id in
+      guard let self, !self.spaceCreationView.pending else { return }
+      if self.spaceCreationActive {
+        self.dismissSpaceCreation()
+      }
+      if self.state.spaces.first(where: { $0.active })?.id != id { self.emit(.selectSpace(spaceId: id)) }
+    }
+    spacesView.onManage = { [weak self] in self?.beginSpaceCreation() }
     sidebarView.addSubview(spacesView)
+    addSpaceButton.target = self
+    addSpaceButton.action = #selector(openSpaceCreation)
+    addSpaceButton.autoresizingMask = [.minYMargin]
+    sidebarView.addSubview(addSpaceButton)
+    spaceCreationView.onCreate = { [weak self] draftId, profileId, name, color in
+      self?.emit(.createSpace(draftId: draftId, profileId: profileId, name: name, color: color))
+      self?.layoutSidebarFooter()
+    }
+    spaceCreationView.onCancel = { [weak self] in self?.dismissSpaceCreation() }
+    spaceCreationView.onThemeChanged = { [weak self] in self?.layoutChrome(animated: false) }
+    let beginSpaceCreationDrag: RadiusNativeSidebarWindowDrag.Handler = { [weak self] view, event in
+      guard let self, self.spaceCreationActive, self.isSpacePresented else { return false }
+      return beginBackgroundDrag(view, event)
+    }
+    spaceCreationView.onBackgroundMouseDown = beginSpaceCreationDrag
+    spaceCreationCanvas.onBackgroundMouseDown = beginSpaceCreationDrag
+    spaceCreationPage.frame = sidebarView.bounds
+    spaceCreationPage.autoresizingMask = [.width, .height]
+    spaceCreationPage.isHidden = true
+    spaceCreationPage.setAccessibilityLabel("Create a Space")
+    sidebarView.addSubview(spaceCreationPage)
+    spaceCreationPage.addSubview(spaceCreationView)
+    spaceCreationCanvas.layer?.zPosition = RadiusNativeChromeLayer.card + 1
+    rootView.addSubview(spaceCreationCanvas)
 
     downloadsControlView.onOpen = { [weak self] in self?.openDownloads() }
     downloadsControlView.autoresizingMask = [.minYMargin]
@@ -3028,14 +3084,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     appUpdateControl.onUpdate = { [weak self] action in self?.emit(.runAppUpdate(updateAction: action)) }
     appUpdateControl.autoresizingMask = [.minYMargin]
     sidebarView.addSubview(appUpdateControl)
-
-    tabSearchButton.toolTip = "Search tabs"
-    tabSearchButton.setAccessibilityLabel("Search tabs")
-    tabSearchButton.setAccessibilityIdentifier("radius.native-shell.tab-search")
-    tabSearchButton.target = self
-    tabSearchButton.action = #selector(openTabSearch)
-    tabSearchButton.autoresizingMask = [.minYMargin]
-    sidebarView.addSubview(tabSearchButton)
 
     projectsHeaderView.onToggle = { [weak self] in
       self?.toggleSidebarSection(RadiusNativeSidebarPresentationState.projectsSectionID)
@@ -3365,7 +3413,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       permissionPopoverSession?.dismiss()
       permissionPopoverSession = nil
       permissionPopoverSourceView = nil
-      tabSearchMenuSession?.dismiss()
     }
     if state.shellId != self.state.shellId { hoverCardSelection = .init() }
     self.state = state
@@ -3402,6 +3449,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     projectsHeaderView.dark = state.dark
     projectsHeaderView.visualStyle = style.appearance
     updateNativeWindowChrome()
+    spaceCreationView.update(options: state.spaceCreation, dark: state.dark)
+    if state.spaceCreation.requestId > consumedSpaceCreationRequest {
+      consumedSpaceCreationRequest = state.spaceCreation.requestId
+      beginSpaceCreation()
+    }
     layoutChrome(animated: animated)
     resumePendingSplitMenuPresentationIfReady()
     publishSidebarLayoutReservationIfNeeded()
@@ -3443,11 +3495,17 @@ final class RadiusNativeBrowserShellController: NSObject {
       forKey: commandResult.commandId
     ) else { return false }
     pendingCommandTabIds.removeValue(forKey: commandResult.commandId)
+    pendingSpaceTargets.removeValue(forKey: commandResult.commandId)
     pendingCommandOrder.removeAll { $0 == commandResult.commandId }
     updatePendingCommandPresentation(for: action, animated: true)
-
-
-
+    if action == .createSpace {
+      if commandResult.status == .accepted { dismissSpaceCreation(animated: false) }
+      else {
+        spaceCreationView.complete(error: commandResult.message ?? "This Space could not be created. Please try again.")
+        layoutSidebarFooter()
+      }
+      return true
+    }
     if pendingSplitMenuPresentation?.commandId == commandResult.commandId {
       debugSplitMenu("ack command=\(commandResult.commandId) status=\(commandResult.status.rawValue) active=\(String(describing: state.activeTabId)) focused=\(String(describing: state.splitLayout.focusedCellId))")
       if commandResult.status == .accepted {
@@ -3607,13 +3665,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
-  func openTabSearchFromShortcut(allowCollapsedSidebarReveal: Bool) -> Bool {
+  func openTabSearchFromShortcut(allowCollapsedSidebarReveal _: Bool) -> Bool {
     guard isAttached, isSpacePresented, !state.contentFullscreen else { return false }
-    if sidebarCollapsed {
-      guard allowCollapsedSidebarReveal else { return false }
-      guard revealCollapsedSidebarOverlay() else { return false }
-    }
-    openTabSearch()
+    // Search Tabs now opens the window omnibox, independently of sidebar geometry.
+    emit(.openTabSearch(anchorRect: .zero))
     return true
   }
 
@@ -3670,11 +3725,33 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func installSidebarOverlayEventMonitor() {
     if let sidebarOverlayEventMonitor { NSEvent.removeMonitor(sidebarOverlayEventMonitor) }
     sidebarOverlayEventMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown]
+      matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]
     ) { [weak self] event in
-      guard let self, self.isSpacePresented, self.parentWindow?.isKeyWindow == true else { return event }
+      guard let self else { return event }
+      if event.type == .scrollWheel { return self.handleSpaceSwipeEvent(event) }
+      // A click or key command interrupts an in-progress swipe.
+      if event.type != .mouseMoved { self.spaceSwipe.reset() }
+      guard self.isSpacePresented, self.parentWindow?.isKeyWindow == true else { return event }
       return self.handleSidebarOverlayEvent(event)
     }
+  }
+
+  /// Observe before NSScrollView consumes horizontal input. Only gestures
+  /// beginning in this window's visible sidebar participate; webpage history,
+  /// page scrolling, vertical tab scrolling, and the dot-strip wheel stay native.
+  func handleSpaceSwipeEvent(_ event: NSEvent) -> NSEvent? {
+    guard isAttached, isSpacePresented, event.window === parentWindow,
+      parentWindow?.isKeyWindow == true, sidebarPresented, !state.contentFullscreen,
+      !sidebarOverlayInteractionInProgress, !spaceCreationActive else {
+      spaceSwipe.reset(); return event
+    }
+    let point = sidebarView.convert(event.locationInWindow, from: nil)
+    let result = spaceSwipe.handle(event,
+      canStart: sidebarView.bounds.intersection(sidebarView.visibleRect).contains(point)
+        && !isCommandPending(.selectSpace),
+      spaces: state.spaces)
+    if let id = result.spaceId { emit(.selectSpace(spaceId: id)) }
+    return result.consumed ? nil : event
   }
 
   deinit {
@@ -3715,7 +3792,13 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func detach() {
+    spaceSwipe.reset()
+    spaceCreationView.dismissProfileInfo()
     sidebarView.onPresentationGeometryChanged = nil
+    spaceCreationActive = false
+    spacePageHost?.unregister(spaceCreationPage)
+    spaceCreationPage.isHidden = true
+    spaceCreationView.isHidden = true
     spacePageHost?.unregister(sidebarPageView); spacePageHost = nil
     if let overlay = spaceOverlayRoot {
       parentWindow?.setAccessibilityChildren(parentWindow?.accessibilityChildren()?.filter { ($0 as AnyObject) !== overlay })
@@ -3766,6 +3849,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragProjectedPreviewGroupId = nil
     pendingTabProjection = nil
     pendingCommandActions.removeAll()
+    pendingSpaceTargets.removeAll()
     for operationID in Array(finishingTearOutSources.keys) { releaseFinishingTearOutSource(operationID) }
     pendingCommandTabIds.removeAll()
     pendingCommandOrder.removeAll()
@@ -3834,8 +3918,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     passwordSavePromptSession = nil
     _ = chooserDialogSession?.dismiss(notify: .cancel)
     chooserDialogSession = nil
-    tabSearchMenuSession?.dismiss()
-    tabSearchMenuSession = nil
     renameSheetSession?.dismiss()
     renameSheetSession = nil
     inlineRenameTitle?.finishRename(commit: false)
@@ -3880,6 +3962,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     lastSplitViewports.removeAll()
     lastManagedViewportTargetWebContentsIds.removeAll()
     lastVisibleViewportTargetWebContentsIds.removeAll()
+    lastSpaceCreationActive = false
     lastTearOutTargetLayout = nil
     rootView.removeFromSuperview()
     rootView.onLayout = nil
@@ -3887,6 +3970,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarView.onMouseExited = nil
     sidebarView.onBackgroundMouseDown = nil
     pageTopWindowDragView.onBackgroundMouseDown = nil
+    spaceCreationView.onBackgroundMouseDown = nil
+    spaceCreationCanvas.onBackgroundMouseDown = nil
     tabDocumentView.onBackgroundMouseDown = nil
     tabClipView.onBackgroundMouseDown = nil
     tabScrollView.onBackgroundMouseDown = nil
@@ -4024,9 +4109,21 @@ final class RadiusNativeBrowserShellController: NSObject {
       preserveActiveAnimation: preserveSidebarMotion
     )
     sidebarView.isHidden = false
-    if spacePageHost == nil { sidebarPageView.frame = sidebarView.bounds }
-    spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen)
-    let accent = NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)
+    let creatingSpace = spaceCreationActive
+    if state.contentFullscreen { spaceCreationView.dismissProfileInfo() }
+    if spacePageHost == nil {
+      sidebarPageView.frame = sidebarView.bounds
+      sidebarPageView.isHidden = creatingSpace
+      spaceCreationPage.frame = sidebarView.bounds
+      spaceCreationPage.isHidden = !creatingSpace
+    }
+    updateSpacePageEligibility()
+    // Align the artwork with the pager's top clip; keep the dock stationary.
+    let creationTop = RadiusNativeSidebarBrowserGeometry.headerHeight - RadiusNativeSpaceCreationLayout.topInset
+    spaceCreationView.frame = CGRect(x: 0, y: creationTop, width: sidebarWidth,
+      height: max(0, sidebarView.bounds.height - creationTop - RadiusNativeSidebarBrowserGeometry.footerHeight))
+    let accent = NSColor.radiusHex(creatingSpace ? spaceCreationView.colorHex : state.accentColor,
+      fallback: .controlAccentColor)
     let floatingSidebar = floatingSidebarPresented
     let floatingSidebarMode = sidebarCollapsed && !state.contentFullscreen
     sidebarRevealEdge.frame = CGRect(x: 0, y: 8, width: 4, height: max(0, rootView.bounds.height - 16))
@@ -4052,6 +4149,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     navigationControlsView.layer?.zPosition = floatingSidebar
       ? RadiusNativeChromeLayer.floatingSidebarControls : RadiusNativeChromeLayer.controls
     let browserChromeHidden = state.contentFullscreen
+    let pageChromeHidden = browserChromeHidden || creatingSpace
+    spaceCreationCanvas.frame = browserGeometry.browserCardFrame ?? .zero
+    spaceCreationCanvas.update(dark: state.dark, accent: accent)
+    spaceCreationCanvas.isHidden = !creatingSpace || browserChromeHidden || spaceCreationCanvas.frame.isEmpty
     pageTopWindowDragView.frame = RadiusNativePageTopWindowDragGeometry.frame(
       in: rootView.bounds, browserCard: browserGeometry.browserCardFrame,
       hidden: browserChromeHidden || state.contentFullscreenWebContentsId != nil ||
@@ -4067,7 +4168,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     updateSplitResizeHandles(
       splitGeometry.dividers,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     windowBackdropView.frame = rootView.bounds
     pendingWindowBackdropPath = RadiusNativeWindowBackdropGeometry.path(
@@ -4109,7 +4210,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let splitPaneToolbarContexts = RadiusNativeFocusedSplitPaneToolbarResolver.resolveAll(
       presentations: state.splitPaneToolbars,
       panes: splitPaneGeometry,
-      contentFullscreen: state.contentFullscreen,
+      contentFullscreen: pageChromeHidden,
       sidebarNavigation: true
     )
     let focusedSplitPaneToolbarContext = splitPaneToolbarContexts.first(where: {
@@ -4130,7 +4231,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       dark: state.dark,
       accent: .init(red: cardAccent.redComponent, green: cardAccent.greenComponent,
         blue: cardAccent.blueComponent, alpha: cardAccent.alphaComponent),
-      hidden: browserChromeHidden)
+      hidden: pageChromeHidden)
     // Only the complete, identity-validated card plan can open glass gutters.
     // Partial/pending layouts retain the conservative whole-frame exclusion;
     // native mode still waits for its exact viewport receipt before presentation.
@@ -4140,7 +4241,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       hidden: browserChromeHidden)
     let paneToolbarPresentation: RadiusNativeSinglePaneLayout?
     var paneToolbarGeometry: RadiusNativeToolbarGeometryLayout?
-    if state.singlePaneLayout.enabled,
+    if creatingSpace {
+      paneToolbarPresentation = nil
+      paneToolbarGeometry = nil
+    } else if state.singlePaneLayout.enabled,
       state.singlePaneLayout.targetWebContentsId == state.activeTabId
     {
       paneToolbarPresentation = state.singlePaneLayout
@@ -4191,56 +4295,56 @@ final class RadiusNativeBrowserShellController: NSObject {
         appearance: state.dark ? "dark" : "light"
       )
     }
-    updateSplitTitleHeaders(splitPaneToolbarContexts, hidden: browserChromeHidden)
+    updateSplitTitleHeaders(splitPaneToolbarContexts, hidden: pageChromeHidden)
     // Sidebar-first panes have title headers, never duplicate address/navigation
     // controls. Keep legacy geometry support isolated from the active UI.
     let legacyPaneToolbarContexts = splitPaneToolbarContexts.filter { !$0.sidebarNavigation }
     updateSplitPaneNavigationControls(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneOmniboxActivationViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
       accentColor: accent,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneSplitControlViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPanePwaInstallControlViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneExtensionToolbarViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneTerminalControlViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneDiffControlViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneSiteControlViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
       accentColor: accent,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     updateSplitPaneCloseSplitControlViews(
       legacyPaneToolbarContexts,
       dark: state.dark,
-      hidden: browserChromeHidden
+      hidden: pageChromeHidden
     )
     if !browserChromeHidden {
       navigationControlsView.sidebarLayout = true
@@ -4255,7 +4359,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       navigationControlsView.frame = navigationFrame
       navigationControlsView.isHidden = !sidebarPresented
       navigationControlsView.update(
-        activeTab: state.tabs.first(where: { $0.tabId == state.activeTabId }),
+        activeTab: creatingSpace ? nil : activeTab,
         sidebarCollapsed: sidebarCollapsed,
         dark: state.dark,
         showsSidebarToggle: true,
@@ -4268,7 +4372,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       enabled: state.nativeSplitControlEnabled,
       activeSlotTabIds: activeSlot?.root.tabIds ?? [],
       activeTabId: state.activeTabId,
-      contentFullscreen: browserChromeHidden,
+      contentFullscreen: pageChromeHidden,
       editorActive: omniboxEditorView.isInlinePresentationActive,
       singlePaneCandidateFrame: browserGeometry.splitControlFrame,
       focusedSplitPaneToolbarContext: nil
@@ -4339,7 +4443,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     if state.singlePaneLayout.enabled,
       state.singlePaneLayout.bookmarksVisible,
-      !state.contentFullscreen,
+      !pageChromeHidden,
       let bookmarksFrame = browserGeometry.bookmarksFrame,
       !bookmarksFrame.isEmpty,
       let targetTabId = state.singlePaneLayout.targetWebContentsId
@@ -4486,7 +4590,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       omniboxActivationView.isHidden = true
     }
     updateURLBarSurfaces(legacyPaneToolbarContexts, singlePresentation: paneToolbarPresentation,
-      singleGeometry: paneToolbarGeometry, hidden: browserChromeHidden)
+      singleGeometry: paneToolbarGeometry, hidden: pageChromeHidden)
     commandStatusView.frame = CGRect(
       x: 8,
       y: max(8, rootView.bounds.height - 40),
@@ -4512,7 +4616,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     )
     let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth)
     sidebarSearchView.frame = sidebarAddress
-    sidebarSearchView.isHidden = activePaneToolbarPresentation != nil || !sidebarPresented || browserChromeHidden
+    sidebarSearchView.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarPresented || browserChromeHidden
     sidebarSearchView.update(presentation: state.addressBarPresentation, activeTab: activeTab,
       dark: state.dark, accentColor: accent, accessibilityScope: "sidebar")
     sidebarSearchView.configureURLSurface(nil, theme: .init(dark: state.dark), trailingTextReserve: 60)
@@ -4520,7 +4624,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarCopyButton.frame = CGRect(x: sidebarAddress.maxX - 58 + sidebarInset,
       y: sidebarAddress.midY - 12 + sidebarInset, width: 24, height: 24)
     sidebarPageButton.frame = CGRect(x: sidebarAddress.maxX - 30, y: sidebarAddress.midY - 12, width: 24, height: 24)
-    sidebarPageButton.isHidden = activePaneToolbarPresentation != nil
+    sidebarPageButton.isHidden = creatingSpace || activePaneToolbarPresentation != nil
     sidebarCopyButton.updateLink(tabId: activeTab?.tabId, url: activeTab?.url ?? "", reducedMotion: reducedMotion)
     sidebarPageButton.update(dark: state.dark, enabled: activePaneToolbarPresentation != nil)
     sidebarCopyButton.update(dark: state.dark)
@@ -4530,7 +4634,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.addSubview(sidebarCopyButton, positioned: .above, relativeTo: nil)
     sidebarCopyButton.layer?.zPosition = floatingSidebar
       ? RadiusNativeChromeLayer.floatingSidebarControls : RadiusNativeChromeLayer.controls
-    sidebarCopyButton.isHidden = !sidebarPresented || browserChromeHidden
+    sidebarCopyButton.isHidden = creatingSpace || !sidebarPresented || browserChromeHidden
 
     reconcileRows(
       scene: scene,
@@ -6041,7 +6145,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     let anchorPoint = request.nativeAnchorPoint.map {
       source.convert(CGPoint(x: $0.x, y: $0.y), from: rootView)
     }
-    tabSearchMenuSession?.dismiss()
     onNativeHoverInvalidated?()
     hoverCardSession?.dismiss()
     guard isAttached, invocation.envelope.isCurrent(in: state) else { return nil }
@@ -6092,48 +6195,14 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func showTabSearchMenu(
-    promptId: String,
-    request: RadiusNativeTabSearchRequest,
-    previewHandler: @escaping (RadiusNativeTabSearchPreview) -> Void,
-    resolveHandler: @escaping (RadiusNativeTabSearchResponse) -> Void
+    promptId _: String,
+    request _: RadiusNativeTabSearchRequest,
+    previewHandler _: @escaping (RadiusNativeTabSearchPreview) -> Void,
+    resolveHandler _: @escaping (RadiusNativeTabSearchResponse) -> Void
   ) -> Bool {
-    guard isAttached, isSpacePresented,
-      !state.contentFullscreen,
-      !tabSearchButton.isHiddenOrHasHiddenAncestor,
-      tabSearchButton.window != nil,
-      !tabSearchButton.bounds.isEmpty
-    else { return false }
-
-    tabSearchMenuSession?.dismiss()
-    let presentationID = UUID()
-    let menuToken = tabSearchButton.beginMenu()
-    let session = RadiusNativeTabSearchMenuSession(
-      promptId: promptId,
-      request: request,
-      sourceView: tabSearchButton,
-      onPreview: previewHandler
-    ) { [weak self] response in
-      if self?.tabSearchMenuPresentationID == presentationID {
-        self?.tabSearchMenuSession = nil
-        self?.tabSearchMenuPresentationID = nil
-      }
-      self?.tabSearchButton.endMenu(menuToken)
-      resolveHandler(response)
-      self?.scheduleCollapsedSidebarOverlayHide()
-    }
-    tabSearchMenuSession = session
-    tabSearchMenuPresentationID = presentationID
-    DispatchQueue.main.async { [weak self, weak session] in
-      guard let self, let session,
-        self.isAttached,
-        self.tabSearchMenuSession === session
-      else {
-        session?.dismiss()
-        return
-      }
-      session.present()
-    }
-    return true
+    // Retain the bridge signature for older callers, but the retired footer
+    // popover has no anchor. Search Tabs is a window-omnibox subaction now.
+    false
   }
 
   func showFindInPage(
@@ -6352,14 +6421,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     return hidden
   }
 
-  func hideTabSearchMenu(promptId: String) -> Bool {
-    guard tabSearchMenuSession?.promptId == promptId else { return false }
-    let hidden = tabSearchMenuSession?.dismiss() ?? false
-    if hidden {
-      tabSearchMenuSession = nil
-      scheduleCollapsedSidebarOverlayHide()
-    }
-    return hidden
+  func hideTabSearchMenu(promptId _: String) -> Bool {
+    false
   }
 
   func updateOmnibox(_ update: RadiusNativeOmniboxUpdateRequest) -> Bool {
@@ -6595,7 +6658,12 @@ final class RadiusNativeBrowserShellController: NSObject {
         : activeSlot?.root.tabIds ?? []
     ).filter { $0 > 0 && seenManagedIds.insert($0).inserted }
     let visibleViewportTargetWebContentsIds: [Int]
-    if let fullscreenWebContentsId = state.contentFullscreenWebContentsId,
+    let spaceCreationActive = self.spaceCreationActive && !state.contentFullscreen
+    if spaceCreationActive {
+      // Retain native tab/layout identity, but no page from the old Space is
+      // visible or interactive in the draft. Cancel republishes the same ids.
+      visibleViewportTargetWebContentsIds = []
+    } else if let fullscreenWebContentsId = state.contentFullscreenWebContentsId,
       managedViewportTargetWebContentsIds.contains(fullscreenWebContentsId)
     {
       visibleViewportTargetWebContentsIds = [fullscreenWebContentsId]
@@ -6612,6 +6680,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         || splitViewports != lastSplitViewports
         || managedViewportTargetWebContentsIds != lastManagedViewportTargetWebContentsIds
         || visibleViewportTargetWebContentsIds != lastVisibleViewportTargetWebContentsIds
+        || spaceCreationActive != lastSpaceCreationActive
     else {
       return
     }
@@ -6622,6 +6691,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     lastSplitViewports = splitViewports
     lastManagedViewportTargetWebContentsIds = managedViewportTargetWebContentsIds
     lastVisibleViewportTargetWebContentsIds = visibleViewportTargetWebContentsIds
+    lastSpaceCreationActive = spaceCreationActive
     geometrySequence += 1
     let geometry = RadiusNativeBrowserGeometry(
         shellId: state.shellId,
@@ -6632,6 +6702,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         tearOutTargetLayout: tearOutTargetLayout,
         splitViewports: splitViewports,
         viewportVisibilityAuthoritative: true,
+        spaceCreationActive: spaceCreationActive,
         managedViewportTargetWebContentsIds: managedViewportTargetWebContentsIds,
         visibleViewportTargetWebContentsIds: visibleViewportTargetWebContentsIds
       )
@@ -6659,7 +6730,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       // migration. The native consumer never treats an emitted pose as accepted.
       browserCardChromeView.update(browserCardChromePlan)
       browserCardChromeView.isHidden = browserCardChromePlan == nil
-      for view in blankPageViews.values { view.isHidden = false }
+      for view in blankPageViews.values { view.isHidden = spaceCreationActive }
       windowBackdropView.update(path: emptyCanvasBackdropPath ?? windowBackdropPath)
     }
   }
@@ -6716,6 +6787,22 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     let nextItems = scene.pinnedRows + scene.rows
     let pinnedIDs = Set(scene.pinnedRows.map(\.id))
+    if draggedItemID == nil && finishingTearOutSources.isEmpty {
+      let continuingIDs = RadiusTabLayoutEngine.continuingRowIDs(previous: presentationItems, next: nextItems)
+      var retainedIDs: [String: String] = [:]
+      for (oldID, newID) in continuingIDs {
+        guard rowViews[newID] == nil, let row = rowViews.removeValue(forKey: oldID) else { continue }
+        rowViews[newID] = row
+        motionCoordinator.renameKey(from: oldID, to: newID)
+        motionCoordinator.renameKey(from: "opacity:\(oldID)", to: "opacity:\(newID)")
+        retainedIDs[oldID] = newID
+      }
+      if !retainedIDs.isEmpty {
+        presentationItems = presentationItems.map { item in
+          retainedIDs[item.id].map { item.withID($0) } ?? item
+        }
+      }
+    }
     var motionPlan = RadiusTabLayoutEngine.motionPlan(
       previous: presentationItems,
       next: nextItems
@@ -8644,13 +8731,56 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
-  @objc private func openProfileMenu() {
-    let anchor = spacesView.menuAnchorView
-    emit(.openProfileMenu(anchorRect: anchor.convert(anchor.bounds, to: rootView)))
+  private var pendingSpaceTargets: [String: String] = [:]
+
+  private func beginSpaceCreation() {
+    guard !spaceCreationActive, !state.spaceCreation.profiles.isEmpty,
+      isSpacePresented, !state.contentFullscreen else { return }
+    omniboxEditorView.dismissActiveSession()
+    sidebarPageActions.dismiss()
+    prepareSpacePageHost()
+    spaceCreationActive = true
+    spaceCreationView.begin(options: state.spaceCreation, dark: state.dark,
+      sourceColor: state.spaces.first(where: { $0.active })?.color ?? state.accentColor)
+    layoutChrome(animated: false)
+    // Creation advances to a temporary page on the right, regardless of the
+    // fixed + button's position in the footer.
+    // Reuse the native 80 ms pager, including reversal and Reduced Motion.
+    _ = spacePageHost?.select(spaceCreationPage, direction: 1,
+      animated: !reducedMotion && sidebarPresented)
+    sourceView?.window?.makeFirstResponder(spaceCreationView.nameField)
   }
 
-  @objc private func openTabSearch() {
-    emit(.openTabSearch(anchorRect: tabSearchButton.convert(tabSearchButton.bounds, to: rootView)))
+  @objc private func openSpaceCreation() {
+    guard addSpaceButton.isEnabled, !addSpaceButton.isHidden, !spaceCreationView.pending else { return }
+    if spaceCreationActive {
+      // Repeated clicks return focus to the existing draft, never discard it.
+      sourceView?.window?.makeFirstResponder(spaceCreationView.nameField)
+      return
+    }
+    beginSpaceCreation()
+  }
+
+  private func dismissSpaceCreation(animated: Bool = true) {
+    spaceCreationView.dismissProfileInfo()
+    guard spaceCreationActive || !spaceCreationView.isHidden else { return }
+    spaceCreationActive = false
+    spaceCreationView.complete(error: nil)
+    if let window = sourceView?.window,
+      let editor = spaceCreationView.nameField.currentEditor(), window.firstResponder === editor {
+      window.makeFirstResponder(nil)
+    }
+    layoutChrome(animated: false)
+    let selected = spacePageHost?.select(sidebarPageView, direction: -1,
+      animated: animated && !reducedMotion && sidebarPresented && isSpacePresented,
+      onFinish: { [weak self] in
+        guard let self, !self.spaceCreationActive else { return }
+        self.spaceCreationView.isHidden = true
+      }) ?? false
+    if !selected {
+      if !animated { spacePageHost?.settle() }
+      spaceCreationView.isHidden = true
+    }
   }
 
   func updateAppUpdate(_ presentation: RadiusNativeAppUpdatePresentation) {
@@ -8660,15 +8790,30 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func layoutSidebarFooter() {
-    let footer = RadiusNativeSpacesLayout.footer(width: sidebarView.bounds.width, height: sidebarView.bounds.height,
-      updateVisible: appUpdatePresentation.visible, downloadsVisible: state.downloadsPresentation.visible)
+    let creatingSpace = spaceCreationActive
+    let canCreateSpace = !state.spaceCreation.profiles.isEmpty && !state.contentFullscreen
+    // The floating sidebar adds a trailing glass gutter, not content width.
+    // Use the same stable width as the rows so the plus and dot centerline do
+    // not jump when the presentation frame animates or a state echo relayouts.
+    let footer = RadiusNativeSpacesLayout.footer(width: CGFloat(metrics.sidebarWidth), height: sidebarView.bounds.height,
+      addSpaceVisible: canCreateSpace,
+      updateVisible: appUpdatePresentation.visible,
+      downloadsVisible: !creatingSpace && state.downloadsPresentation.visible)
+    addSpaceButton.frame = footer.addSpace
+    addSpaceButton.isHidden = !canCreateSpace
+    addSpaceButton.update(dark: state.dark, creatingSpace: creatingSpace,
+      accent: NSColor.radiusHex(spaceCreationView.colorHex, fallback: .controlAccentColor),
+      enabled: canCreateSpace && !spaceCreationView.pending)
     appUpdateControl.frame = footer.update
+    // Updates are window-level chrome, including while a temporary Space is open.
     appUpdateControl.update(appUpdatePresentation, dark: state.dark, pending: isCommandPending(.runAppUpdate))
     spacesView.frame = footer.spaces
-    spacesView.update(spaces: state.spaces, dark: state.dark)
-    tabSearchButton.frame = footer.search
-    tabSearchButton.update(dark: state.dark)
+    let displayedSpaces = creatingSpace
+      ? state.spaces.map { RadiusNativeSpace(id: $0.id, name: $0.name, color: $0.color, active: false) }
+      : state.spaces
+    spacesView.update(spaces: displayedSpaces, dark: state.dark)
     downloadsControlView.frame = footer.downloads
+    downloadsControlView.isHidden = creatingSpace || !state.downloadsPresentation.visible
   }
 
   @objc private func openDownloads() {
@@ -8685,6 +8830,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let envelope = suppliedEnvelope ?? currentIntentEnvelope()
     guard isSpacePresented else { return envelope.commandId }
     pendingCommandActions[envelope.commandId] = intent.action
+    if case .selectSpace(let id) = intent { pendingSpaceTargets[envelope.commandId] = id }
     if let targetTabId = intent.targetTabId {
       pendingCommandTabIds[envelope.commandId] = targetTabId
     }
@@ -8692,6 +8838,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     if pendingCommandOrder.count > 2_048 {
       for commandId in pendingCommandOrder.prefix(1_024) {
         pendingCommandActions.removeValue(forKey: commandId)
+        pendingSpaceTargets.removeValue(forKey: commandId)
         pendingCommandTabIds.removeValue(forKey: commandId)
       }
       pendingCommandOrder.removeFirst(1_024)

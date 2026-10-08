@@ -1,13 +1,10 @@
 import type { BrowserShortcutDispatchOptions } from '@main/lib/browser-shortcuts'
-import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
-import { projectProfileSpaces } from '@shared/profiles/space-projection'
 import { ProfileSpaceSwitchCancelledError, type ProfileSpacesController, type ProfileSpaceWindow } from './profile-spaces-controller'
 
 export function createProfileSpaceShortcutHandlers<W extends ProfileSpaceWindow>(deps: {
   resolveWindow(options: BrowserShortcutDispatchOptions): W | null
   isBrowserWindow(window: W): boolean
-  profileId(window: W): string | null
-  listProfiles(): readonly BrowserShellProfileRecord[]
+  spaceIds(window: W): readonly string[]
   spaces: ProfileSpacesController<W>
   onError(error: unknown): void
 }) {
@@ -18,8 +15,7 @@ export function createProfileSpaceShortcutHandlers<W extends ProfileSpaceWindow>
     if (source.isDestroyed() || !deps.isBrowserWindow(source)) return
     // Use the exact projection used by the dots, including private-profile
     // exclusion and stable creation order (not registry default/recency order).
-    const spaces = projectProfileSpaces(deps.listProfiles(), deps.profileId(source))
-    void deps.spaces.switchAdjacent(source, spaces.map(space => space.id), direction)
+    void deps.spaces.switchAdjacent(source, deps.spaceIds(source), direction)
       .catch(error => {
         if (!(error instanceof ProfileSpaceSwitchCancelledError)) deps.onError(error)
       })

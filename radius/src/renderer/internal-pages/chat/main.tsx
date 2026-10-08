@@ -3339,22 +3339,16 @@ function ChatInternalPage({
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
     }
     applyOptimisticRuntimePatch(runtimePatch, 'intelligence')
-    if (shouldUpdateSharedRuntimeDefaults) {
-      stageNextTabRuntimeDefaults(runtimePatch)
-      postChatCommand({
-        type: 'set-default-chat-effort',
-        effort: runtimePatch.intelligenceLevel,
-      })
-    }
-    // A blank start surface can already own a conversation id. Preserve its
-    // current draft selection as well as the shared default for future tabs.
+    // Thinking is a page/conversation choice, even before the first message.
+    // Writing the shared default here changes other untouched split panes.
+    // Unbound start pages carry their local override into the first send.
     if (!resolvedChatId) return
     postChatCommand({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
     })
-  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model, shouldUpdateSharedRuntimeDefaults, stageNextTabRuntimeDefaults])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
 
   const handleSpeedChange = React.useCallback((nextSpeed: string) => {
     if (!isPiCodexSpeed(nextSpeed)) return

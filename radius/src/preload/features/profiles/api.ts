@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron'
 
 import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
+import { SPACES_LIST_CHANNEL, SPACE_CREATE_CHANNEL, SPACE_SWITCH_CHANNEL } from '@shared/profiles/spaces'
 
 import {
   PROFILE_CREATE_CHANNEL,
@@ -22,6 +23,9 @@ import {
 } from '@shared/profiles/channels'
 
 export const profilesApi: BrowserShellProfilesApi = {
+  listSpaces: () => ipcRenderer.invoke(SPACES_LIST_CHANNEL),
+  createSpace: (input, draftId) => ipcRenderer.invoke(SPACE_CREATE_CHANNEL, input, draftId),
+  switchSpace: spaceId => ipcRenderer.invoke(SPACE_SWITCH_CHANNEL, spaceId),
   listProfiles() {
     return ipcRenderer.invoke(PROFILE_LIST_CHANNEL)
   },

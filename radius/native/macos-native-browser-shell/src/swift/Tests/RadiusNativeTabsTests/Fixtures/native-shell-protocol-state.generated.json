@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 49,
+  "protocolVersion": 52,
   "revision": 17,
   "nativeRevision": 13,
   "nativeLayoutRevision": 5,
@@ -13,6 +13,16 @@
       "active": true
     }
   ],
+  "spaceCreation": {
+    "profileId": "work",
+    "requestId": 0,
+    "profiles": [
+      {
+        "id": "work",
+        "name": "Work Profile"
+      }
+    ]
+  },
   "accentColor": "#7c5cff",
   "dark": true,
   "sidebarCollapsed": false,
@@ -262,6 +272,12 @@
     "progress": 0.42,
     "progressCompletionMs": 0,
     "shimmering": false
+  },
+  "updatePresentation": {
+    "visible": true,
+    "busy": false,
+    "label": "Restart",
+    "tooltip": "Restart to install update"
   },
   "bookmarkBar": {
     "revision": 3,

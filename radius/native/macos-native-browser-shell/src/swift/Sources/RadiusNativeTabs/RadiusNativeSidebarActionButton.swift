@@ -4,7 +4,7 @@ import QuartzCore
 /// Native Clear/section actions keep a stable hit target while providing the
 /// same light/dark hover feedback as the surrounding Radius sidebar controls.
 class RadiusNativeSidebarActionButton: NSButton {
-  enum Surface { case plain, raised, tile, toolbar, text, placeholder }
+  enum Surface { case plain, raised, tile, toolbar, text, placeholder, accent }
   private var tracking: NSTrackingArea?
   private var hovered = false
   private var pressed = false
@@ -14,6 +14,9 @@ class RadiusNativeSidebarActionButton: NSButton {
   private var surface: Surface = .plain
   var onFocusChanged: ((Bool) -> Void)?
   var interactionReducedMotion = false { didSet { refreshPaint() } }
+  var accentColor = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) {
+    didSet { if surface == .accent { refreshPaint() } }
+  }
   var leadingContentInset: CGFloat = 0 { didSet { needsDisplay = true } }
   var trailingContentInset: CGFloat = 0 { didSet { needsDisplay = true } }
 
@@ -28,7 +31,7 @@ class RadiusNativeSidebarActionButton: NSButton {
   func update(dark: Bool, surface: Surface = .plain) {
     self.dark = dark; self.surface = surface
     if surface == .raised { clipsToBounds = false }
-    if surface == .text || surface == .placeholder { (cell as? NSButtonCell)?.highlightsBy = [] }
+    if surface == .text || surface == .placeholder || surface == .accent { (cell as? NSButtonCell)?.highlightsBy = [] }
     refreshPaint()
   }
   override func layout() {
@@ -64,12 +67,16 @@ class RadiusNativeSidebarActionButton: NSButton {
 
   override func updateTrackingAreas() {
     if let tracking { removeTrackingArea(tracking) }
-    let next = NSTrackingArea(rect: .zero,
-      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+    // Unclipped AppKit controls can inherit a visibleRect larger than their
+    // own bounds. Never let a shadow/animation container enlarge hover input.
+    let visible = isHiddenOrHasHiddenAncestor ? .zero : bounds.intersection(visibleRect)
+    let rect = visible.isEmpty ? .zero : visible
+    let next = NSTrackingArea(rect: rect,
+      options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
     addTrackingArea(next); tracking = next
     super.updateTrackingAreas()
     hovered = window?.isKeyWindow == true &&
-      (window.map { visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+      (window.map { rect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
     refreshPaint()
   }
   override func mouseEntered(with event: NSEvent) { hovered = true; refreshPaint() }
@@ -83,7 +90,7 @@ class RadiusNativeSidebarActionButton: NSButton {
     hovered = false; pressed = false; keyboardFocused = false; refreshPaint()
     if surface == .text { layer?.removeAnimation(forKey: kCATransition) }
     super.viewWillMove(toWindow: newWindow)
-    if surface == .placeholder { layer?.removeAnimation(forKey: "placeholder-hover") }
+    if surface == .placeholder || surface == .accent { layer?.removeAnimation(forKey: "placeholder-hover") }
   }
   private func updateShadowPath() {
     guard let layer else { return }
@@ -98,6 +105,9 @@ class RadiusNativeSidebarActionButton: NSButton {
     let active = isEnabled && (hovered || pressed || menuOpen)
     let background: NSColor
     switch surface {
+    case .accent:
+      background = accentColor.blended(withFraction: pressed ? 0.16 : active ? 0.08 : 0,
+        of: pressed ? .black : .white) ?? accentColor
     case .text:
       background = .clear
     case .plain:
@@ -126,13 +136,14 @@ class RadiusNativeSidebarActionButton: NSButton {
     layer.backgroundColor = background.cgColor
     layer.borderWidth = surface == .raised ? 0.5 : 0
     layer.borderColor = NSColor.labelColor.withAlphaComponent(dark ? 0.3 : 0.25).cgColor
-    if surface == .placeholder {
+    if surface == .placeholder || surface == .accent {
       layer.borderWidth = keyboardFocused && isEnabled ? 1 : 0
-      layer.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+      layer.borderColor = (surface == .accent ? NSColor.white : NSColor.keyboardFocusIndicatorColor).cgColor
       let text = (active || keyboardFocused)
         ? RadiusNativeTabAppearance.radiusDefaults.activeText(dark: dark)
         : RadiusNativeTabAppearance.radiusDefaults.secondaryText(dark: dark)
-      contentTintColor = isEnabled ? NSColor(cgColor: text.withAlpha(1).chromeCGColor) : .disabledControlTextColor
+      contentTintColor = surface == .accent ? .white
+        : isEnabled ? NSColor(cgColor: text.withAlpha(1).chromeCGColor) : .disabledControlTextColor
     }
     layer.shadowColor = NSColor.black.cgColor
     // The layer-backed button's shadow uses screen-oriented Y: positive drops
@@ -142,12 +153,12 @@ class RadiusNativeSidebarActionButton: NSButton {
     layer.shadowOpacity = surface == .raised && isEnabled && !pressed ? (dark ? 0.26 : 0.16) : 0
     if surface == .raised { layer.masksToBounds = false }
     updateShadowPath()
-    if surface == .raised || surface == .tile {
-      contentTintColor = isEnabled ? .labelColor : .disabledControlTextColor
+    if surface == .raised || surface == .tile || surface == .accent {
+      contentTintColor = surface == .accent ? .white : isEnabled ? .labelColor : .disabledControlTextColor
       alphaValue = isEnabled ? 1 : 0.45
     }
     CATransaction.commit()
-    if surface == .placeholder {
+    if surface == .placeholder || surface == .accent {
       if interactionReducedMotion || !isEnabled { layer.removeAnimation(forKey: "placeholder-hover") }
       else if backgroundChanged {
         layer.removeAnimation(forKey: "placeholder-hover")

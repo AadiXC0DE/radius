@@ -8,6 +8,7 @@ import {
   type NativeBrowserShellApplicationServices,
 } from '../../src/renderer/features/native-shell/native-browser-shell-application-controller.ts'
 import type { NativeBrowserShellSessionBinding } from '../../src/renderer/features/native-shell/native-browser-shell-session.ts'
+import type { BrowserUpdatePresentation } from '../../src/shared/updates/presentation.ts'
 import {
   NativeBrowserShellTabsSource,
   type NativeBrowserShellTabsSourceSnapshot,
@@ -120,6 +121,11 @@ test('application controller owns source subscriptions, snapshot publication, an
   const contentFullscreenListeners = new Set<() => void>()
   const downloadsListeners = new Set<() => void>()
   const downloadsViewAllListeners = new Set<() => void>()
+  const updateListeners = new Set<() => void>()
+  let updateRetains = 0, updateReleases = 0, updateActions = 0
+  let updatePresentation: BrowserUpdatePresentation = {
+    visible: true, busy: false, label: 'Update', tooltip: 'Update button preview',
+  }
   let downloadsRetains = 0
   let downloadsReleases = 0
   let openedDownloads = 0
@@ -567,6 +573,13 @@ test('application controller owns source subscriptions, snapshot publication, an
         return () => downloadsListeners.delete(listener)
       },
     },
+    updates: {
+      getSnapshot: () => updatePresentation,
+      subscribe: (listener) => { updateListeners.add(listener); return () => { updateListeners.delete(listener) } },
+      retain: () => { updateRetains += 1 },
+      release: () => { updateReleases += 1 },
+      runUpdate: async () => { updateActions += 1; return true },
+    },
     findInPage: {
       start: () => { findStarts += 1 },
       stop: () => { findStops += 1 },
@@ -754,7 +767,7 @@ test('application controller owns source subscriptions, snapshot publication, an
     tabExtras?: { projectPath?: string; projectLabel?: string }
     url?: string
   } | null = null
-  const source = new NativeBrowserShellTabsSource(tabsSnapshot({
+  const initialSourceSnapshot = tabsSnapshot({
     tabGroups: [{
       id: 'project-group-1',
       name: 'Project One',
@@ -788,7 +801,8 @@ test('application controller owns source subscriptions, snapshot publication, an
         tabId,
       })
     },
-  }))
+  })
+  const source = new NativeBrowserShellTabsSource(initialSourceSnapshot)
   const controller = new NativeBrowserShellApplicationController(
     () => services,
     {
@@ -799,6 +813,53 @@ test('application controller owns source subscriptions, snapshot publication, an
   )
   controller.update(binding(source))
   controller.update(binding(source))
+
+  // Updating one toolbar can synchronously notify another while the target
+  // set is halfway reconciled. Drain those notifications without recursively
+  // entering the whole window projection or publishing intermediate targets.
+  const originalBookmarkUpdate = environment.bookmarks.updateTargets
+  let notificationsRemaining = 3
+  let targetUpdateDepth = 0
+  let maximumTargetUpdateDepth = 0
+  let targetUpdatePasses = 0
+  environment.bookmarks.updateTargets = (...args) => {
+    targetUpdateDepth++
+    targetUpdatePasses++
+    maximumTargetUpdateDepth = Math.max(maximumTargetUpdateDepth, targetUpdateDepth)
+    const result = originalBookmarkUpdate(...args)
+    if (notificationsRemaining-- > 0) {
+      for (const listener of bookmarkListeners) listener()
+      for (const listener of permissionListeners) listener()
+      for (const listener of sharedListeners) listener()
+    }
+    targetUpdateDepth--
+    return result
+  }
+  const publicationsBeforeReentrantUpdate = sessionUpdates.length
+  controller.update(binding(source))
+  assert.equal(maximumTargetUpdateDepth, 1, 'toolbar reconciliation must not reenter itself')
+  assert.equal(targetUpdatePasses, 4, 'one follow-up pass consumes each batch of synchronous notifications')
+  assert.equal(sessionUpdates.length - publicationsBeforeReentrantUpdate, 1, 'publish only the settled target set')
+  environment.bookmarks.updateTargets = originalBookmarkUpdate
+
+  const originalSourceSnapshot = initialSourceSnapshot
+  let supersedeDuringRefresh = true
+  environment.bookmarks.updateTargets = (...args) => {
+    if (supersedeDuringRefresh) {
+      supersedeDuringRefresh = false
+      source.publish({ ...originalSourceSnapshot, nativeRevision: 99 })
+    }
+    return originalBookmarkUpdate(...args)
+  }
+  const publicationsBeforeSupersedingUpdate = sessionUpdates.length
+  controller.update(binding(source))
+  assert.equal(sessionUpdates.length - publicationsBeforeSupersedingUpdate, 1)
+  assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 99, 'publish the latest authoritative revision')
+  environment.bookmarks.updateTargets = () => { throw new Error('target update failed') }
+  assert.throws(() => controller.update(binding(source)), /target update failed/)
+  environment.bookmarks.updateTargets = originalBookmarkUpdate
+  source.publish(originalSourceSnapshot)
+  assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 2, 'an exception must not wedge future refreshes')
 
   assert.equal(sessionUpdates.at(-1)?.state.profileName, 'Profile')
   assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 2)
@@ -812,6 +873,20 @@ test('application controller owns source subscriptions, snapshot publication, an
     shimmering: false,
   })
   assert.equal(downloadsRetains, 1)
+  assert.equal(updateRetains, 1)
+  assert.deepEqual(sessionUpdates.at(-1)?.state.updatePresentation, updatePresentation)
+  assert.equal((await controller.dispatch(intent('run-update'))).status, 'accepted')
+  assert.equal(updateActions, 1)
+  for (const patch of [{ busy: true }, { busy: false, visible: false }]) {
+    updatePresentation = { ...updatePresentation, ...patch }
+    for (const listener of updateListeners) listener()
+    assert.deepEqual(sessionUpdates.at(-1)?.state.updatePresentation, updatePresentation)
+    assert.equal((await controller.dispatch(intent('run-update'))).status, 'rejected')
+  }
+  assert.equal(updateActions, 1)
+  updatePresentation = { visible: true, busy: false, label: 'Restart', tooltip: 'Restart to install update' }
+  for (const listener of updateListeners) listener()
+  assert.equal(sessionUpdates.at(-1)?.state.updatePresentation.label, 'Restart')
   assert.equal(findStarts, 1)
   assert.equal(chooserStarts, 1)
   assert.equal(permissionPromptStarts, 1)
@@ -1386,6 +1461,8 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.equal(downloadsListeners.size, 0)
   assert.equal(downloadsViewAllListeners.size, 0)
   assert.equal(downloadsReleases, 1)
+  assert.equal(updateListeners.size, 0)
+  assert.equal(updateReleases, 1)
   assert.equal(nativeKeybindingReleases, 1)
   assert.equal(sidebarListeners.size, 0)
   assert.deepEqual(omniboxReleases, ['native-application-stop'])

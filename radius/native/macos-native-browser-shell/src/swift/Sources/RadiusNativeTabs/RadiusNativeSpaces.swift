@@ -23,38 +23,77 @@ enum RadiusNativeSpacesLayout {
   static let height: CGFloat = 32
   static let dotDiameter: CGFloat = 6
   static let selectedDotDiameter: CGFloat = 8
-  static let edgeInset: CGFloat = 4
-  static let utilityWidth: CGFloat = 42
-  static let bottomInset: CGFloat = 8
-  static let updateTitleWidth: CGFloat = 86
-  static let updateIconWidth: CGFloat = 32
+  // Square utility slots and one shared outer inset mirror their centers.
+  // Updates stay on the left; New Space owns the former Search slot on the
+  // right. Both keep the same 32pt target and footer baseline.
+  static let edgeInset: CGFloat = 8
+  static let utilityWidth: CGFloat = height
+  static let bottomInset: CGFloat = edgeInset
   static let utilityGap: CGFloat = 4
 
   struct Footer {
+    let addSpace: CGRect
     let update: CGRect
     let downloads: CGRect
     let spaces: CGRect
-    let search: CGRect
   }
 
   static func footer(width: CGFloat, height footerHeight: CGFloat,
-    updateVisible: Bool = false, downloadsVisible: Bool = false) -> Footer {
+    addSpaceVisible: Bool = false, updateVisible: Bool = false, downloadsVisible: Bool = false) -> Footer {
     let y = max(88, footerHeight - height - bottomInset)
-    let downloadsWidth = downloadsVisible ? utilityWidth + utilityGap : 0
-    let titleFits = width >= 2 * (edgeInset + updateTitleWidth + downloadsWidth) + 2 * targetWidth
-    let updateWidth = updateVisible ? (titleFits ? updateTitleWidth : updateIconWidth) : 0
-    let leadingWidth = updateVisible ? updateWidth + downloadsWidth : utilityWidth
-    let reserved = edgeInset + max(utilityWidth, leadingWidth)
+    let addSpaceWidth: CGFloat = addSpaceVisible ? utilityWidth : 0
+    let updateX = edgeInset
+    let updateWidth: CGFloat = updateVisible ? utilityWidth : 0
+    // Downloads uses the inner trailing slot so all three utilities still
+    // leave a full Space-dot target at the minimum 180pt sidebar width.
+    let addSpaceX = width - edgeInset - utilityWidth
+    let downloadWidth: CGFloat = downloadsVisible ? utilityWidth : 0
+    let downloadX = addSpaceX - (downloadsVisible ? utilityGap + utilityWidth : 0)
+    let reserved = max(edgeInset + utilityWidth, updateX + updateWidth, width - downloadX)
     return Footer(
-      update: CGRect(x: edgeInset, y: y, width: updateWidth, height: height),
-      downloads: CGRect(x: edgeInset + (updateVisible ? updateWidth + utilityGap : 0), y: y, width: utilityWidth, height: height),
-      spaces: CGRect(x: reserved, y: y, width: max(0, width - 2 * reserved), height: height),
-      search: CGRect(x: width - edgeInset - utilityWidth, y: y, width: utilityWidth, height: height))
+      addSpace: CGRect(x: addSpaceX, y: y, width: addSpaceWidth, height: height),
+      update: CGRect(x: updateX, y: y, width: updateWidth, height: height),
+      downloads: CGRect(x: downloadX, y: y, width: downloadWidth, height: height),
+      spaces: CGRect(x: reserved, y: y, width: max(0, width - 2 * reserved), height: height))
   }
 
   /// One fixed target per Space. Overflow scrolls only on user input, never
-  /// because selection changed. A single Space needs no switcher.
-  static func dotCount(_ count: Int) -> Int { count > 1 ? count : 0 }
+  /// because selection changed. Creation belongs to the separate trailing plus.
+  static func dotCount(_ count: Int) -> Int { max(0, count) }
+}
+
+@MainActor
+final class RadiusNativeAddSpaceButton: RadiusNativeSidebarActionButton {
+  // The system button cell nudges the symbol by half a point and reapplies
+  // baseline offsets when pressed. Share the section controls' centered paint.
+  override class var cellClass: AnyClass? {
+    get { RadiusNativeCenteredSidebarImageCell.self }
+    set { }
+  }
+  override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    title = ""
+    image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+    imagePosition = .imageOnly
+    imageScaling = .scaleProportionallyDown
+    setButtonType(.momentaryPushIn)
+    setAccessibilityIdentifier("radius.native-shell.add-space")
+    setAccessibilityLabel("Create a Space")
+    setAccessibilityHelp("Open a temporary Space. Nothing is saved until you choose Create Space.")
+    toolTip = "Create a Space"
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func update(dark: Bool, creatingSpace: Bool, accent: NSColor, enabled: Bool) {
+    isEnabled = enabled
+    super.update(dark: dark, surface: creatingSpace ? .placeholder : .plain)
+    contentTintColor = !enabled ? .disabledControlTextColor
+      : creatingSpace ? accent : (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.55)
+    setAccessibilityValue(creatingSpace ? "Creating a Space" : nil)
+  }
 }
 
 @MainActor
@@ -67,6 +106,8 @@ final class RadiusNativeSpaceButton: NSButton {
   private var pressed = false
   private var keyboardFocused = false
   private var dark = false
+  private var pending = false
+  private var highContrast = false
   private(set) var space: RadiusNativeSpace?
 
   override init(frame: NSRect) {
@@ -89,11 +130,14 @@ final class RadiusNativeSpaceButton: NSButton {
   // No NSButton cell chrome: only the dot is ever painted.
   override func draw(_ dirtyRect: NSRect) {}
 
-  func configure(_ space: RadiusNativeSpace, dark: Bool) {
-    self.space = space; self.dark = dark
-    toolTip = space.active ? "\(space.name) — click to manage Spaces" : "Switch to \(space.name)"
+  func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false) {
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else { return }
+    self.space = space; self.dark = dark; self.pending = pending; highContrast = contrast
+    toolTip = pending ? "Opening \(space.name)…" : space.active ? "\(space.name) — current Space" : "Switch to \(space.name)"
     setAccessibilityLabel(space.name)
-    setAccessibilityHelp("Use Left and Right to switch Spaces. Click the current Space, press Down, or right-click to manage Spaces.")
+    setAccessibilityHelp(pending ? "Opening this Space. Your current Space stays available until it is ready."
+      : "Use Left and Right to switch Spaces. Use the plus button to create a Space.")
     setAccessibilityValue(space.active ? 1 : 0)
     setAccessibilityIdentifier("radius.native-shell.space.\(space.id)")
     refreshDot()
@@ -111,11 +155,13 @@ final class RadiusNativeSpaceButton: NSButton {
     let next = color.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
     let changed = dot.backgroundColor != next
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    dot.backgroundColor = next
+    dot.backgroundColor = pending ? NSColor.clear.cgColor : next
+    dot.borderWidth = pending ? 1.5 : 0
+    dot.borderColor = NSColor.radiusHex(space.color, fallback: .controlAccentColor).cgColor
     CATransaction.commit()
     let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if !animated || reducedMotion { dot.removeAnimation(forKey: "fill") }
-    else if changed {
+    if !animated || reducedMotion || pending { dot.removeAnimation(forKey: "fill") }
+    else if changed && !pending {
       dot.removeAnimation(forKey: "fill")
       guard let previous, window != nil else { return }
       let animation = CABasicAnimation(keyPath: "backgroundColor")
@@ -196,6 +242,9 @@ final class RadiusNativeSpacesView: NSView {
   private var spaces: [RadiusNativeSpace] = []
   private var buttons: [String: RadiusNativeSpaceButton] = [:]
   private var dark = false
+  private var configured = false
+  private var lastContrast = false
+  var pendingSpaceID: String? { didSet { if oldValue != pendingSpaceID { needsLayout = true } } }
   private let scroll = Scroller()
   private let strip = Strip()
   override var isFlipped: Bool { true }
@@ -219,8 +268,13 @@ final class RadiusNativeSpacesView: NSView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func update(spaces: [RadiusNativeSpace], dark: Bool) {
-    self.spaces = RadiusNativeSpace.normalized(spaces); self.dark = dark
-    isHidden = self.spaces.count < 2
+    let normalized = RadiusNativeSpace.normalized(spaces)
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else { return }
+    lastContrast = contrast
+    configured = true
+    self.spaces = normalized; self.dark = dark
+    isHidden = self.spaces.isEmpty
     setAccessibilityElement(true)
     setAccessibilityRole(.radioGroup)
     setAccessibilityLabel("Spaces")
@@ -229,22 +283,25 @@ final class RadiusNativeSpacesView: NSView {
   }
   override func layout() {
     super.layout()
-    let visible = spaces.count > 1 ? spaces : []
+    let visible = spaces
     let ids = Set(visible.map(\.id))
     for (id, button) in buttons where !ids.contains(id) { button.removeFromSuperview(); buttons.removeValue(forKey: id) }
     let width = CGFloat(visible.count) * RadiusNativeSpacesLayout.targetWidth
-    scroll.frame = bounds
-    strip.frame = CGRect(x: 0, y: 0, width: max(bounds.width, width), height: bounds.height)
+    if scroll.frame != bounds { scroll.frame = bounds }
+    let stripFrame = CGRect(x: 0, y: 0, width: max(bounds.width, width), height: bounds.height)
+    if strip.frame != stripFrame { strip.frame = stripFrame }
     let startX = max(0, (bounds.width - width) / 2)
     // Preserve a manual scroll position across state acknowledgements; only a
     // genuine resize/deletion can clamp it. Selection does not re-center it.
-    scroll.contentView.scroll(to: CGPoint(x: min(scroll.contentView.bounds.minX, max(0, width - bounds.width)), y: 0))
+    let origin = CGPoint(x: min(scroll.contentView.bounds.minX, max(0, width - bounds.width)), y: 0)
+    if scroll.contentView.bounds.origin != origin { scroll.contentView.scroll(to: origin) }
     for (offset, space) in visible.enumerated() {
       let button = buttons[space.id] ?? RadiusNativeSpaceButton(frame: .zero)
       if button.superview == nil { buttons[space.id] = button; strip.addSubview(button) }
-      button.frame = CGRect(x: startX + CGFloat(offset) * RadiusNativeSpacesLayout.targetWidth,
+      let frame = CGRect(x: startX + CGFloat(offset) * RadiusNativeSpacesLayout.targetWidth,
         y: 0, width: RadiusNativeSpacesLayout.targetWidth, height: bounds.height)
-      button.configure(space, dark: dark)
+      if button.frame != frame { button.frame = frame }
+      button.configure(space, dark: dark, pending: pendingSpaceID == space.id)
       button.target = self; button.action = #selector(selectSpace(_:))
       button.onManage = { [weak self] in self?.onManage?() }
       button.onStep = { [weak self] delta in
@@ -257,8 +314,8 @@ final class RadiusNativeSpacesView: NSView {
   }
   @objc private func selectSpace(_ button: RadiusNativeSpaceButton) {
     guard let space = button.space else { return }
-    if space.active { onManage?() } else { onSelect?(space.id) }
+    onSelect?(space.id)
   }
-  override func mouseDown(with event: NSEvent) { onManage?() }
+  override func mouseDown(with event: NSEvent) {}
   override func rightMouseDown(with event: NSEvent) { onManage?() }
 }

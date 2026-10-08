@@ -271,6 +271,7 @@ export class RendererOmniboxSessionController {
   }
 
   begin(options: RendererOmniboxSessionBeginOptions): void {
+    this.active?.subactions?.dispose?.()
     if (this.active) {
       const previous = this.active
       this.stopBrowserQueries(previous.webContents)
@@ -293,6 +294,7 @@ export class RendererOmniboxSessionController {
     this.dependencies.presentation.finishPrompt(promptId)
     this.dependencies.queryState.finish(promptId)
     this.active = null
+    active.subactions?.dispose?.()
     return true
   }
 
@@ -997,12 +999,20 @@ export class RendererOmniboxSessionController {
 
   private async requestSubaction(active: ActiveSession, request: OmnibarSubactionRequest): Promise<void> {
     const current = () => this.active === active && active.isPromptCurrent(active.promptId) && active.subaction === request
-    try {
-      if (!active.subactions) return
-      const rows = await active.subactions.read(request)
+    const publish = async (rows: OmnibarOverlaySuggestion[]) => {
       if (!current()) return
       active.subactionRows = rows
       await this.updateOverlay(active.promptId, rows, { subaction: request })
+    }
+    try {
+      if (!active.subactions) return
+      let refreshed = false
+      const rows = await active.subactions.read(request, rows => {
+        refreshed = true
+        void publish(rows).catch(error => this.host.reportError('[actions] metadata refresh failed', error))
+      })
+      // A synchronous/warm refresh can beat the initial read's continuation.
+      if (!refreshed) await publish(rows)
     } catch (error) {
       if (!current()) return
       const rows: OmnibarOverlaySuggestion[] = [{ id: `${active.promptId}:subaction-error`,

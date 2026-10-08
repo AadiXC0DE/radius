@@ -105,7 +105,7 @@ export function useTerminalViews({
     // A closed dock is mounted on chat pages too. Do not allocate a Wasm heap
     // in every chat document when no terminal has ever been opened there.
     if (isOpen) void loadTerminalEngine().catch(() => {})
-  }, [isOpen])
+  }, [isOpen, activeInstanceId])
   const documentTheme = useDocumentTerminalTheme()
   const activeInstanceIdRef = React.useRef(activeInstanceId)
   const onSnapshotChangeRef = React.useRef(onSnapshotChange)

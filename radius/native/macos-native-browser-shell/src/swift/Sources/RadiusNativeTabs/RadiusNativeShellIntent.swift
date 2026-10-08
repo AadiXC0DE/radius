@@ -104,10 +104,12 @@ public enum RadiusNativeShellIntent: Sendable {
   case addProject
   case clearTabs
   case openProfileMenu(anchorRect: CGRect)
-  case selectSpace(profileId: String)
+  case selectSpace(spaceId: String)
+  case createSpace(draftId: String, profileId: String, name: String, color: String)
   case openTabSearch(anchorRect: CGRect)
   case openDownloads(anchorRect: CGRect)
   case runAppUpdate(updateAction: RadiusNativeAppUpdateAction)
+  case runUpdate
   case newWorktreeInSection(sectionId: String)
   case resizeSidebar(width: Double)
   case resizeSplit(
@@ -180,9 +182,11 @@ public enum RadiusNativeShellIntent: Sendable {
     case .clearTabs: .clearTabs
     case .openProfileMenu: .openProfileMenu
     case .selectSpace: .selectSpace
+    case .createSpace: .createSpace
     case .openTabSearch: .openTabSearch
     case .openDownloads: .openDownloads
     case .runAppUpdate: .runAppUpdate
+    case .runUpdate: .runUpdate
     case .newWorktreeInSection: .newWorktreeInSection
     case .resizeSidebar: .resizeSidebar
     case .resizeSplit: .resizeSplit
@@ -234,9 +238,11 @@ public enum RadiusNativeShellIntent: Sendable {
       .clearTabs,
       .openProfileMenu,
       .selectSpace,
+      .createSpace,
       .openTabSearch,
       .openDownloads,
       .runAppUpdate,
+      .runUpdate,
       .newWorktreeInSection,
       .resizeSidebar,
       .resizeSplit,
@@ -285,6 +291,7 @@ public enum RadiusNativeShellIntent: Sendable {
       payload["collapsed"] = collapsed
     case .newTab,
       .addProject,
+      .runUpdate,
       .clearTabs:
       break
     case .navigateBack(let tabId),
@@ -357,8 +364,13 @@ public enum RadiusNativeShellIntent: Sendable {
       .openTabSearch(let anchorRect),
       .openDownloads(let anchorRect):
       payload["anchorRect"] = Self.jsonObject(anchorRect)
-    case .selectSpace(let profileId):
+    case .selectSpace(let spaceId):
+      payload["spaceId"] = spaceId
+    case .createSpace(let draftId, let profileId, let name, let color):
+      payload["draftId"] = draftId
       payload["profileId"] = profileId
+      payload["name"] = name
+      payload["color"] = color
     case .runAppUpdate(let updateAction):
       payload["updateAction"] = updateAction.rawValue
     case .newWorktreeInSection(let sectionId):

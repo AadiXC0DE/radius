@@ -11,7 +11,7 @@ class Window {
   isDestroyed() { return this.destroyed }
 }
 
-function fixture() {
+function fixture(prewarming = false) {
   const profiles = new Set(['a', 'b', 'c'])
   const windows = [new Window(1, 'a')]
   windows[0].visible = true
@@ -20,10 +20,18 @@ function fixture() {
   const presentations: string[] = []
   let failure = false
   const selected: string[] = []
+  const idle = new Set<() => void>(), discarded: number[] = [], claimed: number[] = []
+  const create = (id: string) => { const window = new Window(windows.length + 1, id); windows.push(window); return window }
   const controller = new ProfileSpacesController({
-    profileId: (window: Window) => window.profile,
-    hasProfile: id => profiles.has(id),
-    create: id => { const window = new Window(windows.length + 1, id); windows.push(window); return window },
+    spaceId: (window: Window) => window.profile,
+    hasSpace: id => profiles.has(id),
+    create,
+    ...(prewarming ? { prewarm: {
+      candidates: () => [...profiles], create,
+      schedule: (work: () => void) => { idle.add(work); return () => { idle.delete(work) } },
+      discard: (window: Window) => { window.destroyed = true; discarded.push(window.id) },
+      claimed: (window: Window) => { claimed.push(window.id) },
+    } } : {}),
     ready: window => waits.get(window.profile) ?? Promise.resolve(),
     present: async (source, target) => {
       presentations.push(`${source.profile}->${target.profile}`)
@@ -34,8 +42,74 @@ function fixture() {
     selected: id => selected.push(id),
   })
   return { controller, windows, waits, presentationWaits, presentations, selected, profiles,
+    idle, discarded, claimed,
+    runIdle: async () => { const jobs = [...idle]; idle.clear(); jobs.forEach(work => work()); await new Promise(resolve => setImmediate(resolve)) },
     fail: () => { failure = true } }
 }
+
+test('idle prewarm is bounded, hidden, unselected and reused by an actual switch', async () => {
+  const f = fixture(true), a = f.windows[0]
+  f.controller.schedulePrewarm(a)
+  assert.equal(f.windows.length, 1, 'never create synchronously on input')
+  await f.runIdle()
+  assert.equal(f.windows.length, 2)
+  const b = f.windows[1]
+  assert(f.controller.isInactive(b) && !b.visible)
+  assert.deepEqual(f.selected, [])
+  assert.deepEqual(f.presentations, [])
+  f.controller.schedulePrewarm(a); await f.runIdle()
+  assert.equal(f.windows.length, 2, 'only one never-visited candidate')
+  const result = await f.controller.switchTo(a, 'b')
+  assert.equal(result.window, b); assert.equal(result.created, false)
+  assert.deepEqual(f.claimed, [b.id])
+  await f.runIdle()
+  assert.equal(f.windows.length, 3)
+  f.controller.forget(b.id)
+  assert.deepEqual(f.discarded, [f.windows[2].id])
+  assert.equal(a.destroyed, false, 'previously visited runtimes are never disposable')
+})
+
+test('foreground input cancels queued prewarming and shares in-flight readiness', async () => {
+  const f = fixture(true), a = f.windows[0]
+  f.controller.schedulePrewarm(a)
+  await f.controller.switchTo(a, 'c')
+  assert.equal(f.windows[1].profile, 'c')
+  assert(!f.windows.some(w => w.profile === 'b'))
+  let release!: () => void
+  f.waits.set('b', new Promise(resolve => { release = resolve }))
+  await f.runIdle()
+  assert.equal(f.windows.length, 3)
+  const pending = f.controller.switchTo(f.windows[1], 'b')
+  release(); await pending
+  assert.equal(f.windows.length, 3)
+  assert.deepEqual(f.selected, ['c', 'b'])
+})
+
+test('closed/deleted/failed prewarm candidates cannot present or leak a speculative runtime', async () => {
+  for (const reason of ['close', 'delete', 'failure']) {
+    const f = fixture(true), a = f.windows[0]
+    let release!: () => void, reject!: (e: Error) => void
+    f.waits.set('b', new Promise((resolve, fail) => { release = resolve; reject = fail }))
+    f.controller.schedulePrewarm(a); await f.runIdle()
+    if (reason === 'close') { a.destroyed = true; f.controller.forget(a.id); release() }
+    if (reason === 'delete') { f.profiles.delete('b'); release() }
+    if (reason === 'failure') reject(new Error('cold runtime failed'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(f.windows[1].destroyed, true)
+    assert.deepEqual(f.discarded, [f.windows[1].id])
+    assert.deepEqual(f.presentations, [])
+    assert.deepEqual(f.selected, [])
+  }
+})
+
+test('prewarm queues do not outlive a closed source or cross browser surfaces', async () => {
+  const f = fixture(true), a = f.windows[0], other = new Window(101, 'a')
+  f.controller.schedulePrewarm(a); f.controller.forget(a.id); await f.runIdle()
+  assert.equal(f.windows.length, 1)
+  f.controller.schedulePrewarm(a); f.controller.schedulePrewarm(other); await f.runIdle()
+  assert.equal(f.windows.length, 3)
+  assert.notEqual(f.windows[1], f.windows[2])
+})
 
 test('A/B/C and repeated revisits retain exact runtimes, tabs and drafts', async () => {
   const f = fixture(), a = f.windows[0]

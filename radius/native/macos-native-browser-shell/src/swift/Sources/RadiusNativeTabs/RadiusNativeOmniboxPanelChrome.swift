@@ -86,16 +86,20 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
   static let rowsTop: CGFloat = 58
   static let rowHeight: CGFloat = 36
   static let rowPitch: CGFloat = 41
+  static let paletteRowHeight: CGFloat = 44
+  static let paletteRowPitch: CGFloat = 48
   static let maximumRows = 8
   let cardInParent: CGRect
   let paintInParent: CGRect
   let cardInPaint: CGRect
 
-  init?(anchor: CGRect, suggestionCount: Int, parentIsFlipped: Bool = true, commandPalette: Bool = false) {
+  init?(anchor: CGRect, suggestionCount: Int, parentIsFlipped: Bool = true, commandPalette: Bool = false,
+    groupedListHeight: CGFloat? = nil) {
     guard Self.valid(anchor) else { return nil }
     let maxHeight = anchor.height > 0 ? max(96, anchor.height) : 456
     let card = CGRect(x: anchor.minX, y: anchor.minY, width: max(320, anchor.width),
-      height: min(maxHeight, commandPalette ? Self.paletteHeight(suggestionCount: suggestionCount) : Self.height(suggestionCount: suggestionCount)))
+      height: min(maxHeight, groupedListHeight.map { 72 + min(CGFloat(Self.maximumRows) * Self.paletteRowPitch, $0) }
+        ?? (commandPalette ? Self.paletteHeight(suggestionCount: suggestionCount) : Self.height(suggestionCount: suggestionCount))))
     // This view is flipped, but an independent AppKit host need not be. Keep
     // the interactive card in the supplied parent coordinates in either case.
     let paint = CGRect(x: card.minX-Self.sideInset, y: card.minY-(parentIsFlipped ? 0 : Self.bottomInset),
@@ -111,7 +115,7 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
   }
 
   static func paletteHeight(suggestionCount: Int) -> CGFloat {
-    64 + CGFloat(min(maximumRows, max(0, suggestionCount))) * 48 + 8
+    64 + CGFloat(min(maximumRows, max(0, suggestionCount))) * paletteRowPitch + 8
   }
   static func valid(_ rect: CGRect) -> Bool {
     rect.origin.x.isFinite && rect.origin.y.isFinite && rect.size.width.isFinite && rect.size.height.isFinite

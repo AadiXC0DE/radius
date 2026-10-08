@@ -3473,8 +3473,11 @@ html, body, #app {
     --window-sidebar-glass-background,
     var(--window-c-titlebar-background)
   );
-  --tabs-sidebar-pinned-tile-background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
+  /* Match RadiusNativePinnedTabPaint: neutral recessed tiles, not white cards.
+   * On a #e4e4e4 sidebar this lowers CIE L* by ~4.4, close to Dia's ~3.9. */
+  --tabs-sidebar-pinned-tile-background: rgba(0, 0, 0, 0.055);
+  --tabs-sidebar-pinned-hover-background: rgba(0, 0, 0, 0.085);
+  --tabs-sidebar-pinned-border: rgba(0, 0, 0, 0.18);
   background: var(--tabs-sidebar-surface-background);
   color: var(--theme-fg-primary);
   user-select: none;
@@ -3497,8 +3500,9 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar {
-  --tabs-sidebar-pinned-tile-background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(0, 0, 0, 0.22));
+  --tabs-sidebar-pinned-tile-background: rgba(255, 255, 255, 0.055);
+  --tabs-sidebar-pinned-hover-background: rgba(255, 255, 255, 0.085);
+  --tabs-sidebar-pinned-border: rgba(255, 255, 255, 0.14);
   --tabs-sidebar-active-shadow:
     0 1px 3px rgba(255, 255, 255, 0.18),
     0 8px 18px rgba(255, 255, 255, 0.1),
@@ -4137,7 +4141,7 @@ html, body, #app {
   height: var(--tabs-sidebar-pinned-tile-height);
   align-items: center;
   justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 18%, rgba(15, 23, 42, 0.11));
+  border: 1px solid var(--tabs-sidebar-pinned-border);
   border-radius: var(--tabs-sidebar-pinned-radius);
   background: var(--tabs-sidebar-pinned-tile-background);
   color: var(--window-c-tab-inactive-text);
@@ -4153,7 +4157,7 @@ html, body, #app {
 
 :root.dark .tabs-sidebar__pinned-tab:not([data-active='true']) {
   background: var(--tabs-sidebar-pinned-tile-background);
-  border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 16%, rgba(255, 255, 255, 0.12));
+  border-color: var(--tabs-sidebar-pinned-border);
   box-shadow:
     inset 0 1px 0 rgba(0, 0, 0, 0.18),
     inset 0 -1px 0 rgba(255, 255, 255, 0.03);
@@ -4162,17 +4166,8 @@ html, body, #app {
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:not([data-active='true']):hover,
 .tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'],
 .tabs-sidebar__pinned-tab:not([data-active='true'])[data-switcher-highlighted='true'] {
-  background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 6%, rgba(255, 255, 255, 0.88));
-  border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 24%, rgba(15, 23, 42, 0.16));
-}
-
-:root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:not([data-active='true']):hover,
-:root.dark .tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'],
-:root.dark .tabs-sidebar__pinned-tab:not([data-active='true'])[data-switcher-highlighted='true'] {
-  background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 10%, rgba(255, 255, 255, 0.18));
-  border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 20%, rgba(255, 255, 255, 0.16));
+  background: var(--tabs-sidebar-pinned-hover-background);
+  border-color: var(--tabs-sidebar-pinned-border);
 }
 
 .tabs-sidebar__pinned-tab[data-active='true'] {

@@ -210,6 +210,8 @@ export interface NativeBrowserShellAddressBarPresentation {
   zoomOccurredAtMs: number | null
 }
 
+export type NativeBrowserShellUpdatePresentation = import('../updates/presentation').BrowserUpdatePresentation
+
 export interface NativeBrowserShellDownloadsPresentation {
   visible: boolean
   showProgress: boolean
@@ -241,6 +243,7 @@ export interface NativeBrowserShellState {
   shellId: string
   profileName: string
   spaces?: NativeBrowserShellSpace[]
+  spaceCreation?: NativeBrowserShellSpaceCreation
   accentColor: string
   dark: boolean
   sidebarCollapsed: boolean
@@ -256,6 +259,7 @@ export interface NativeBrowserShellState {
   nativeSplitControlEnabled: boolean
   projectsCollapsed: boolean
   downloadsPresentation: NativeBrowserShellDownloadsPresentation
+  updatePresentation: NativeBrowserShellUpdatePresentation
   bookmarkBar: NativeBrowserShellBookmarkBarPresentation
   tabs: NativeBrowserShellTab[]
   tabGroups: NativeBrowserShellTabGroup[]
@@ -269,6 +273,11 @@ export interface NativeBrowserShellSpace {
   name: string
   color: string
   active: boolean
+}
+export interface NativeBrowserShellSpaceCreation {
+  profileId: string
+  requestId: number
+  profiles: Array<{ id: string; name: string }>
 }
 export type NativeBrowserShellGroupCommand = typeof NATIVE_BROWSER_SHELL_GROUP_COMMANDS[number]
 export type NativeBrowserShellBookmarkBarCommand =
@@ -351,6 +360,8 @@ export interface NativeBrowserShellGeometry {
   viewportRect: NativeBrowserShellRect | null
   splitViewports: NativeBrowserShellSplitViewportGeometry[]
   viewportVisibilityAuthoritative: boolean
+  /** Native draft presentation; does not change tab membership or selection. */
+  spaceCreationActive?: boolean
   managedViewportTargetWebContentsIds: number[]
   visibleViewportTargetWebContentsIds: number[]
 }
@@ -480,10 +491,11 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
         | 'open-extensions'
       tabId: number
     }
-  | { action: 'new-tab' | 'add-project' | 'clear-tabs' }
+  | { action: 'new-tab' | 'add-project' | 'clear-tabs' | 'run-update' }
   | { action: 'set-sidebar-collapsed'; collapsed: boolean }
-  | { action: 'select-space'; profileId: string }
   | { action: 'run-app-update'; updateAction: 'download-update' | 'install-update' }
+  | { action: 'select-space'; spaceId: string }
+  | { action: 'create-space'; draftId: string; profileId: string; name: string; color: string }
   | {
       action: 'open-profile-menu'
       anchorRect: NativeBrowserShellAnchorRect

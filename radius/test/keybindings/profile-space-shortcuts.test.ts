@@ -10,6 +10,7 @@ import type { BrowserShortcutDispatchOptions } from '../../src/main/lib/browser-
 import { createProfileSpaceShortcutHandlers } from '../../src/main/features/profiles/window-manager/profile-space-shortcuts'
 import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
 import { getNativeUpdatePresentation } from '../../src/shared/updates/native-update-presentation'
+import { projectProfileSpaces } from '../../src/shared/profiles/space-projection'
 
 const ids = ['spaces.previous', 'spaces.next'] as const
 const executable = (path: string) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
@@ -64,8 +65,8 @@ function fixture() {
   const keys = new Map<contracts.BrowserShortcutId, string | null>(ids.map(id => [id, contracts.getDefaultShortcutAccelerator(id, 'darwin')]))
   const errors: unknown[] = [], presented: string[] = []
   const controller = new ProfileSpacesController({
-    profileId: (window: Window) => window.profile,
-    hasProfile: id => profiles.some(profile => profile.id === id),
+    spaceId: (window: Window) => window.profile,
+    hasSpace: id => profiles.some(profile => profile.id === id),
     create: id => { const window = new Window(windows.length + 1, id); windows.push(window); return window },
     ready: async () => {},
     present: async (source, target) => {
@@ -77,8 +78,7 @@ function fixture() {
   const handlers = createProfileSpaceShortcutHandlers({
     resolveWindow: options => options.targetWindow as unknown as Window ?? (options.source === 'menu' ? focused : null),
     isBrowserWindow: window => window.mode === 'browser',
-    profileId: window => window.profile,
-    listProfiles: () => profiles,
+    spaceIds: window => projectProfileSpaces(profiles, window.profile).map(space => space.id),
     spaces: controller,
     onError: error => errors.push(error),
   })

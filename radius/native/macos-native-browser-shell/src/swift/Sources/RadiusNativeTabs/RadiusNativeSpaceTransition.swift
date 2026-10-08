@@ -67,6 +67,7 @@ final class RadiusNativeSpaceTransition {
       let index: Int
     }
     let page: RadiusNativeSpacePageView
+    let container = RadiusNativeSpaceLayerContainer(frame: .zero)
     weak var home: NSView?
     let frame: CGRect
     let autoresizingMask: NSView.AutoresizingMask
@@ -122,6 +123,7 @@ final class RadiusNativeSpaceTransition {
         item.view.frame = item.frame
       }
       parked = []; parking.removeFromSuperview()
+      container.removeFromSuperview()
     }
   }
 
@@ -225,9 +227,15 @@ final class RadiusNativeSpaceTransition {
       lease.page.transitionOwner = self
       lease.page.autoresizingMask = []
       lease.page.setAccessibilityHidden(true)
-      surface.track.addSubview(lease.page)
-      lease.page.frame = CGRect(x: lease.slot * surface.bounds.width,
+      surface.track.addSubview(lease.container)
+      lease.container.frame = surface.bounds
+      lease.container.addSubview(lease.page)
+      // Keep text backing stores model-visible while layer translations place
+      // the two live pages in signed slots. No offscreen text rasterization or
+      // per-frame AppKit tracking-area invalidation is needed.
+      lease.page.frame = CGRect(x: 0,
         y: -surface.frame.minY, width: lease.frame.width, height: lease.frame.height)
+      lease.container.translateChildren(x: lease.slot * surface.bounds.width)
     }
     setPosition(position)
     CATransaction.commit()
@@ -240,11 +248,7 @@ final class RadiusNativeSpaceTransition {
 
   private func setPosition(_ value: CGFloat) {
     position = value
-    // AppKit must see the same geometry as the compositor. A transform-only
-    // animation leaves NSTextField visibleRect at the model endpoint, dropping
-    // text from half-visible pages. One container frame changes per display
-    // tick; no row layout, model projection, bitmap capture, or IPC runs here.
-    surface.track.setFrameOrigin(.init(x: -value * surface.bounds.width, y: 0))
+    surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(-value * surface.bounds.width, 0, 0)
   }
 
   private func advance(by delta: Double) {

@@ -2,7 +2,7 @@
 import Foundation
 
 public enum RadiusNativeShellProtocol {
-  public static let version = 49
+  public static let version = 52
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130
@@ -16,6 +16,7 @@ public enum RadiusNativeShellProtocol {
       "shellId",
       "profileName",
       "spaces",
+      "spaceCreation",
       "accentColor",
       "dark",
       "sidebarCollapsed",
@@ -31,11 +32,21 @@ public enum RadiusNativeShellProtocol {
       "nativeSplitControlEnabled",
       "projectsCollapsed",
       "downloadsPresentation",
+      "updatePresentation",
       "bookmarkBar",
       "tabs",
       "tabGroups",
       "tabSections",
       "splitLayout",
+    ],
+    "spaceCreation": [
+      "profileId",
+      "requestId",
+      "profiles",
+    ],
+    "spaceCreationProfile": [
+      "id",
+      "name",
     ],
     "tab": [
       "tabId",
@@ -76,6 +87,12 @@ public enum RadiusNativeShellProtocol {
       "progress",
       "progressCompletionMs",
       "shimmering",
+    ],
+    "updatePresentation": [
+      "visible",
+      "busy",
+      "label",
+      "tooltip",
     ],
     "bookmarkBar": [
       "revision",
@@ -229,6 +246,7 @@ public enum RadiusNativeShellProtocol {
       "viewportRect",
       "splitViewports",
       "viewportVisibilityAuthoritative",
+      "spaceCreationActive",
       "managedViewportTargetWebContentsIds",
       "visibleViewportTargetWebContentsIds",
     ],
@@ -380,7 +398,13 @@ public enum RadiusNativeShellProtocol {
     "add-project": [],
     "clear-tabs": [],
     "select-space": [
+      "spaceId",
+    ],
+    "create-space": [
+      "draftId",
       "profileId",
+      "name",
+      "color",
     ],
     "open-profile-menu": [
       "anchorRect",
@@ -394,6 +418,7 @@ public enum RadiusNativeShellProtocol {
     "open-downloads": [
       "anchorRect",
     ],
+    "run-update": [],
     "new-worktree-in-section": [
       "sectionId",
     ],
@@ -478,10 +503,12 @@ public enum RadiusNativeIntentAction: String, Codable, CaseIterable, Sendable {
   case addProject = "add-project"
   case clearTabs = "clear-tabs"
   case selectSpace = "select-space"
+  case createSpace = "create-space"
   case openProfileMenu = "open-profile-menu"
   case openTabSearch = "open-tab-search"
   case runAppUpdate = "run-app-update"
   case openDownloads = "open-downloads"
+  case runUpdate = "run-update"
   case newWorktreeInSection = "new-worktree-in-section"
   case resizeSidebar = "resize-sidebar"
   case resizeSplit = "resize-split"

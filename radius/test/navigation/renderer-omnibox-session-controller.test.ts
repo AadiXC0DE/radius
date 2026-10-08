@@ -42,6 +42,25 @@ const defaultRows: OmnibarOverlaySuggestion[] = [
   { id: 'prompt-1:action:new-terminal-in-group', title: 'New Terminal in Group', url: '', type: 'radius-action', paletteAction: 'new-terminal-in-group' },
 ]
 
+test('progressive subaction metadata updates are ignored after typing, Back and finish', async () => {
+  const h = createHarness()
+  const callbacks: Array<(rows: OmnibarOverlaySuggestion[]) => void> = []
+  const row = (id: string) => ({ id, actionId: 'tabs.search.select', title: id, url: '', type: 'radius-command' })
+  h.controller.begin(h.beginOptions({ initialActionsMode: true, readActions: () => [],
+    subactions: { read: async (_request, update) => { callbacks.push(update!); return [row('initial')] }, perform: async () => {} } }))
+  const input = (revision: number, path = ['tabs']) => h.controller.handleInput({ promptId: 'prompt-1', value: '',
+    scopeActive: true, scope: { keyword: '>', label: 'Search Tabs' }, subaction: { path, query: '', revision } })
+  input(1); await settleAsyncWork()
+  callbacks[0]([row('metadata')]); await settleAsyncWork()
+  assert.equal(h.presentationUpdates.at(-1)?.suggestions[0].id, 'metadata')
+  input(2); await settleAsyncWork()
+  callbacks[0]([row('stale-query')]); await settleAsyncWork()
+  input(3, []); callbacks[1]([row('stale-back')]); await settleAsyncWork()
+  input(4); await settleAsyncWork(); h.controller.finish('prompt-1')
+  callbacks[2]([row('stale-finish')]); await settleAsyncWork()
+  assert(!h.presentationUpdates.some(update => update.suggestions.some(row => row.id.startsWith('stale-'))))
+})
+
 test('subaction requests fence typing, back, finish and late results without browser suggestions', async () => {
   const h = createHarness({ startResult: true })
   const pending: Array<ReturnType<typeof deferred<OmnibarOverlaySuggestion[]>>> = []

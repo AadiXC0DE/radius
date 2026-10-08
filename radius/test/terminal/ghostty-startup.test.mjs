@@ -1,5 +1,5 @@
-/* global Response */
 import assert from 'node:assert/strict'
+import { webcrypto } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -14,6 +14,7 @@ const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
 const radius = resolve(import.meta.dirname, '../..')
 
 test('closed docks do not initialize Wasm; first attachment opens before PTY ready without resets or lost input', async () => {
+  const artifact = await readFile(resolve(radius, '../packages/ghostty-terminal/assets/ghostty-vt.wasm'))
   const bundle = await build({ absWorkingDir: radius, bundle: true, write: false, platform: 'node', format: 'cjs',
     tsconfig: 'tsconfig.test.json', external: ['react'],
     stdin: { resolveDir: radius, contents: `
@@ -22,8 +23,10 @@ test('closed docks do not initialize Wasm; first attachment opens before PTY rea
       export {Terminal} from '../packages/ghostty-terminal/src/index';
     ` },
     plugins: [{ name: 'fixture-asset', setup(builder) {
-      builder.onResolve({ filter: /ghostty-vt\.wasm\?url$/ }, () => ({ path: 'asset', namespace: 'asset' }))
-      builder.onLoad({ filter: /.*/, namespace: 'asset' }, () => ({ contents: 'export default "fixture:ghostty"', loader: 'js' }))
+      builder.onResolve({ filter: /ghostty-vt\.wasm\?url&inline$/ }, () => ({ path: 'asset', namespace: 'asset' }))
+      builder.onLoad({ filter: /.*/, namespace: 'asset' }, () => ({
+        contents: `export default ${JSON.stringify(`data:application/wasm;base64,${artifact.toString('base64')}`)}`, loader: 'js',
+      }))
     } }],
   })
   const module = { exports: {} }
@@ -31,17 +34,20 @@ test('closed docks do not initialize Wasm; first attachment opens before PTY rea
   const { useTerminalViews, Terminal, getTerminalEngineState } = module.exports
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://terminal.test', pretendToBeVisual: true })
   const { window } = dom
-  let resolveAsset, resolveStart, fetched = 0, resets = 0, terminal, api, starts = 0
+  let resolveAsset, resolveStart, initialized = 0, resets = 0, terminal, api, starts = 0
   const written = [], frames = new Map(), saved = new Map()
   let frameId = 0
-  const artifact = await readFile(resolve(radius, '../packages/ghostty-terminal/assets/ghostty-vt.wasm'))
   const globals = { window, document: window.document, navigator: window.navigator, localStorage: window.localStorage,
     HTMLElement: window.HTMLElement, Node: window.Node, AbortController: window.AbortController,
     MutationObserver: window.MutationObserver, ResizeObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true,
     requestAnimationFrame: callback => { frames.set(++frameId, callback); return frameId },
     cancelAnimationFrame: id => frames.delete(id),
-    fetch: () => { fetched++; return new Promise(done => { resolveAsset = () => done(new Response(artifact)) }) },
+    fetch: () => { throw new TypeError('Failed to fetch') },
+    crypto: { randomUUID: webcrypto.randomUUID.bind(webcrypto), subtle: { digest: (...args) => {
+      initialized++
+      return new Promise((done, reject) => { resolveAsset = () => webcrypto.subtle.digest(...args).then(done, reject) })
+    } } },
   }
   for (const [name, value] of Object.entries(globals)) {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
@@ -76,9 +82,9 @@ test('closed docks do not initialize Wasm; first attachment opens before PTY rea
   const root = createRoot(window.document.getElementById('root'))
   try {
     await act(async () => root.render(React.createElement(Page, { isOpen: false })))
-    assert.equal(fetched, 0, 'unopened chat dock must not allocate an engine')
+    assert.equal(initialized, 0, 'unopened chat dock must not allocate an engine')
     await act(async () => root.render(React.createElement(Page, { isOpen: true })))
-    assert.equal(fetched, 1)
+    assert.equal(initialized, 1)
     assert.match(window.document.body.textContent, /Loading libghostty/)
     assert.equal(starts, 0)
     await act(async () => { resolveAsset(); while (getTerminalEngineState().status === 'loading') await new Promise(done => setTimeout(done, 1)) })
@@ -93,7 +99,7 @@ test('closed docks do not initialize Wasm; first attachment opens before PTY rea
     assert.equal(terminal.wasmTerm.getLine(0).slice(0, 6).map(c => String.fromCodePoint(c.codepoint)).join(''), 'REPLAY')
     await act(async () => root.render(React.createElement(Page, { isOpen: false })))
     await act(async () => root.render(React.createElement(Page, { isOpen: true })))
-    assert.equal(fetched, 1)
+    assert.equal(initialized, 1)
     assert.equal(starts, 1, 'retained remount must not restart the shell')
     assert.equal(resets, 0)
   } finally {

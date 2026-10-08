@@ -51,7 +51,7 @@ test('closing either terminal split restores real Ghostty input when the native 
     platform: 'browser', format: 'iife', tsconfig: 'tsconfig.web.json',
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'packaged-ghostty-fixture-asset', setup(build) {
-      build.onResolve({ filter: /ghostty-vt\.wasm\?url$/ }, () => ({ path: 'ghostty', namespace: 'fixture-asset' }))
+      build.onResolve({ filter: /ghostty-vt\.wasm\?url&inline$/ }, () => ({ path: 'ghostty', namespace: 'fixture-asset' }))
       build.onLoad({ filter: /.*/, namespace: 'fixture-asset' }, () => ({
         contents: `export default ${JSON.stringify(`data:application/wasm;base64,${artifact.toString('base64')}`)}`, loader: 'js',
       }))

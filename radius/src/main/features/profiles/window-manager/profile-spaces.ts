@@ -3,15 +3,15 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { showWindowRespectingActivationMode, testWindowsMustRemainHidden } from '@main/windows/agent-window-mode'
-import { ProfileSpacesController } from './profile-spaces-controller'
+import { ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
 
 const statePath = () => join(app.getPath('userData'), 'browser-shell-spaces.json')
 
 export function readLastActiveSpace(): string | undefined {
   try {
     const value = JSON.parse(readFileSync(statePath(), 'utf8'))
-    return value?.version === 1 && typeof value.activeProfileId === 'string'
-      ? value.activeProfileId : undefined
+    if (value?.version === 2 && typeof value.activeSpaceId === 'string') return value.activeSpaceId
+    return value?.version === 1 && typeof value.activeProfileId === 'string' ? value.activeProfileId : undefined
   } catch { return undefined }
 }
 
@@ -110,11 +110,12 @@ export async function presentSpaceWindow(source: BrowserWindow, target: BrowserW
 }
 
 export function createProfileSpaces(deps: {
-  profileId: (window: BrowserWindow) => string | null
-  hasProfile: (id: string) => boolean
-  create: (profileId: string, source: BrowserWindow) => BrowserWindow
+  spaceId: (window: BrowserWindow) => string | null
+  hasSpace: (id: string) => boolean
+  create: (spaceId: string, source: BrowserWindow) => BrowserWindow
   selected: (id: string) => void
   ready?: (window: BrowserWindow) => Promise<void>
+  prewarm?: ProfileSpacesHost<BrowserWindow>['prewarm']
   prepareTransition?: (source: BrowserWindow, target: BrowserWindow) => void
 }): ProfileSpacesController<BrowserWindow> {
   return new ProfileSpacesController({ ...deps,
@@ -123,7 +124,7 @@ export function createProfileSpaces(deps: {
     selected: id => {
       // Tabs/layout remain in the existing engine session store; this is only
       // a launch preference, not another tab/profile database.
-      try { writeJsonAtomic(statePath(), { version: 1, activeProfileId: id }, { space: 2 }) }
+      try { writeJsonAtomic(statePath(), { version: 2, activeSpaceId: id }, { space: 2 }) }
       catch (error) { console.warn('[spaces] Could not save active Space', error) }
       deps.selected(id)
     },

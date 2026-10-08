@@ -19,6 +19,7 @@ public struct RadiusNativeOmniboxSubactionRequest: Codable, Equatable, Sendable 
 }
 
 public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
+  public let sectionTitle: String?
   public let subaction: RadiusNativeOmniboxSubaction?
   public let actionId: String?
   public let actionKeywords: [String]?
@@ -104,7 +105,8 @@ public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
     actionId: String? = nil,
     actionKeywords: [String]? = nil,
     actionDisabledReason: String? = nil,
-    subaction: RadiusNativeOmniboxSubaction? = nil
+    subaction: RadiusNativeOmniboxSubaction? = nil,
+    sectionTitle: String? = nil
   ) {
     self.id = id
     self.paletteAction = paletteAction
@@ -148,6 +150,7 @@ public struct RadiusNativeOmniboxSuggestion: Codable, Equatable, Sendable {
     self.actionKeywords = actionKeywords
     self.actionDisabledReason = actionDisabledReason
     self.subaction = subaction
+    self.sectionTitle = sectionTitle
   }
 
   public var stableIdentity: String {
@@ -243,6 +246,7 @@ public struct RadiusNativeOmniboxShowRequest: Codable, Equatable, Sendable {
   public let actions: [RadiusNativeOmniboxSuggestion]?
   public let actionsTabEnabled: Bool?
   public let initialActionsMode: Bool?
+  public let initialSubaction: RadiusNativeOmniboxSubaction?
 
   public init(
     promptId: String,
@@ -261,7 +265,8 @@ public struct RadiusNativeOmniboxShowRequest: Codable, Equatable, Sendable {
     defaultActions: [RadiusNativeOmniboxSuggestion]? = nil,
     actions: [RadiusNativeOmniboxSuggestion]? = nil,
     actionsTabEnabled: Bool? = nil,
-    initialActionsMode: Bool? = nil
+    initialActionsMode: Bool? = nil,
+    initialSubaction: RadiusNativeOmniboxSubaction? = nil
   ) {
     self.promptId = promptId
     self.targetTabId = targetTabId
@@ -280,6 +285,7 @@ public struct RadiusNativeOmniboxShowRequest: Codable, Equatable, Sendable {
     self.actions = actions
     self.actionsTabEnabled = actionsTabEnabled
     self.initialActionsMode = initialActionsMode
+    self.initialSubaction = initialSubaction
   }
 }
 
@@ -448,6 +454,9 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
   public var subactionRequest: RadiusNativeOmniboxSubactionRequest {
     .init(path: subactionPath, revision: subactionRevision, query: displayValue)
   }
+  public var initialSubactionInput: RadiusNativeOmniboxInputEvent? {
+    subactionPath.isEmpty ? nil : actionsInputEvent(scopeChanged: true)
+  }
   // A complete native-provided value, not a suffix tied to an older query.
   // Matching keystrokes consume this without waiting for the next batch.
   private var inlineCompletionValue: String?
@@ -478,7 +487,13 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
       selectedIndex = 0
       selectionHighlightVisible = true
     }
-    if request.initialActionsMode == true { _ = enterActions() }
+    if request.initialActionsMode == true || request.initialSubaction != nil {
+      _ = enterActions()
+      if let child = request.initialSubaction, !child.id.isEmpty {
+        selectedIndex = suggestions.firstIndex { $0.subaction?.id == child.id }
+        _ = enterSubaction(child)
+      }
+    }
   }
 
   public var displayValue: String {
@@ -995,7 +1010,11 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
     guard isActionsMode, subactionPath.count < 8, let row = selectedSuggestion,
       row.isCommandAction, row.actionDisabledReason == nil, let child = row.subaction,
       !child.id.isEmpty, !child.label.isEmpty else { return nil }
-    actionParents.append(.init(scope: scope, query: displayValue, selectedId: row.id))
+    return enterSubaction(child)
+  }
+
+  private mutating func enterSubaction(_ child: RadiusNativeOmniboxSubaction) -> RadiusNativeOmniboxInputEvent {
+    actionParents.append(.init(scope: scope, query: displayValue, selectedId: selectedSuggestion?.id))
     subactionPath.append(child.id)
     subactionRevision += 1
     scope = .init(keyword: ">", label: child.label, placeholder: child.placeholder)

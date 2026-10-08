@@ -174,14 +174,16 @@ enum RadiusNativeBrowserProjection {
         address: address(tab, annotation: a.addressBarPresentation))
     }
     return .init(revision: revision, nativeRevision: modelRevision, nativeLayoutRevision: layoutRevision,
-      shellId: base.shellId, profileName: base.profileName, spaces: base.spaces, accentColor: base.accentColor, dark: base.dark,
+      shellId: base.shellId, profileName: base.profileName, spaces: base.spaces,
+      spaceCreation: base.spaceCreation, accentColor: base.accentColor, dark: base.dark,
       sidebarCollapsed: base.sidebarCollapsed, activeTabId: activeID, sidebarWidth: base.sidebarWidth,
       sidebarMinimumWidth: base.sidebarMinimumWidth, contentFullscreen: base.contentFullscreen,
       contentFullscreenWebContentsId: base.contentFullscreenWebContentsId, browserContentHidden: base.browserContentHidden,
       singlePaneLayout: base.singlePaneLayout.nativeProjection(revision: revision, enabled: single, target: activeID),
       splitPaneToolbars: toolbars, addressBarPresentation: addressBar,
       nativeSplitControlEnabled: base.nativeSplitControlEnabled, projectsCollapsed: base.projectsCollapsed,
-      downloadsPresentation: base.downloadsPresentation, bookmarkBar: base.bookmarkBar,
+      downloadsPresentation: base.downloadsPresentation, updatePresentation: base.updatePresentation,
+      bookmarkBar: base.bookmarkBar,
       tabs: tabs, tabGroups: groups, tabSections: base.tabSections, splitLayout: projectedLayout)
   }
 }

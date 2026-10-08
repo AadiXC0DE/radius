@@ -34,6 +34,7 @@ type ApplicationMenuDeps = {
   getUpdateState: () => BrowserShellUpdateState
   runUpdateAction: () => void
   openProfileWindow: (profileId: string) => void
+  createSpace: () => void
   importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
   repairTerminalCommand: () => void
@@ -244,11 +245,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   profilesSubmenu.push(
     { type: 'separator' },
     {
-      label: 'Add Space...',
-      click: () => deps.openSettings({ section: 'profiles', profileId: focusedProfileId ?? undefined, createProfile: true }),
+      label: 'Create Space...',
+      click: deps.createSpace,
     },
     {
-      label: 'Manage Spaces...',
+      label: 'Manage Profiles...',
       click: () => deps.openSettings({ section: 'profiles', profileId: focusedProfileId ?? undefined }),
     },
   )

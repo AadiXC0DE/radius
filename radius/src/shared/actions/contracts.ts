@@ -83,3 +83,5 @@ export function customActionShortcutDefinitions(actions: ActionsConfiguration) {
     target: 'renderer' as const,
   }))
 }
+
+export const TAB_SEARCH_SUBACTION = { id: 'tabs', label: 'Search Tabs', placeholder: 'Search tabs…' } as const

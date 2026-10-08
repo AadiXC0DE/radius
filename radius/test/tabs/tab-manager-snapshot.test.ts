@@ -332,6 +332,15 @@ function installWebContentsCreate() {
           .map((tabId) => created.find((tab) => tab.id === tabId) ?? null)
           .filter((tab): tab is FakeWebContents => tab !== null),
         getAll: () => [...created],
+        tabStripStore: {
+          subscribe: () => () => {},
+          getSnapshot: () => ({
+            revision, layoutRevision,
+            ids: created.filter((tab) => !tab.isDestroyed).map((tab) => tab.id),
+            activeTabId: created.find((tab) => !tab.isDestroyed)?.id ?? null,
+            pinnedTabIds: [],
+          }),
+        },
         getCurrentWindowSnapshot: snapshot,
         moveTabs: (tabs: readonly BrowserShellElectronWebContentsRef[], options: { placement: BrowserShellElectronWebContentsPlacement }) => {
           moveTabs(tabs, options.placement)
@@ -387,6 +396,61 @@ function installWebContentsCreate() {
 
 function waitForTabManagerSnapshotEmit(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+for (const transport of ['active', 'batch'] as const) {
+  for (const echoBeforeReply of [false, true]) {
+    test(`compact ${transport} close retains unloaded project tabs (echo first: ${echoBeforeReply})`, async () => {
+      const { createNativeTab, restoreWindow } = installWebContentsCreate()
+      try {
+        const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+        const pin = createNativeTab('radius://terminal/?allowHomeDirectory=1')
+        const home = createNativeTab('radius://terminal/?projectPath=/tmp/fixture')
+        const settings = createNativeTab('radius://project-settings/?projectPath=/tmp/fixture')
+        const closing = createNativeTab('radius://terminal/?allowHomeDirectory=1')
+        // Restored background members exist natively without JS handles.
+        manager.adopt(pin)
+        manager.adopt(closing)
+        let nativeIds = [pin.id, closing.id, home.id, settings.id]
+        const nativeOrder = [...nativeIds]
+        window.webContents.tabStripStore.getSnapshot = () => ({
+          revision: 7, layoutRevision: 4, ids: nativeIds,
+          activeTabId: closing.id, pinnedTabIds: [pin.id, closing.id],
+        })
+        window.webContents.getCurrentWindowSnapshot = () => {
+          assert.fail('compact close must not synchronously serialize the full window')
+        }
+        window.webContents.fromIds = () => {
+          assert.fail('closing a pin must not materialize background project tabs')
+        }
+        const nativeClose = () => {
+          if (echoBeforeReply) nativeIds = nativeIds.filter(id => id !== closing.id)
+          return {
+            acceptedRevision: 8, acceptedLayoutRevision: 5, snapshotDeferred: true,
+            activeTabId: pin.id, closedTabIds: [closing.id], blockedTabIds: [],
+            results: { [closing.id]: { closed: true } },
+          }
+        }
+        window.browserShell.closeNativeActiveTabFast = async () => {
+          nativeClose()
+          return { closed: true, activeTabId: pin.id, revision: 8, layoutRevision: 5 }
+        }
+        window.webContents.closeTabs = async () => nativeClose()
+        const result = transport === 'active'
+          ? (await manager.requestCloseActiveTab({
+              activeTabId: closing.id,
+              beforeClose: (_handle, context) => {
+                assert.deepEqual(context.orderedTabIds, nativeOrder)
+                assert.equal(context.tabIndex, nativeOrder.indexOf(closing.id))
+              },
+            })).closeResult
+          : await manager.requestCloseTabs([closing])
+        assert.deepEqual(result.ids, [pin.id, home.id, settings.id])
+        assert.deepEqual(result.closedTabIds, [closing.id])
+        assert.deepEqual(manager.list().map(tab => tab.id), [pin.id])
+      } finally { restoreWindow() }
+    })
+  }
 }
 
 test('file tabs run unload handling instead of the internal-page fast close', async () => {

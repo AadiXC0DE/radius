@@ -126,6 +126,16 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
     isSearch: Bool
   ) -> String {
     if suggestion.isCommandAction {
+      switch suggestion.actionId {
+      case "tabs.search": return "rectangle.stack"
+      case "tabs.search.select", "tabs.search.restore-tab": return "globe"
+      case "tabs.search.restore-tabGroup": return "rectangle.stack"
+      case "tabs.search.restore-window": return "macwindow"
+      case "tabs.search.more": return "ellipsis"
+      case "tabs.search.history": return "clock.arrow.circlepath"
+      case "tabs.search.bookmarks": return "bookmark"
+      default: break
+      }
       if suggestion.subaction != nil { return "folder" }
       return RadiusNativeActionIcons.symbol(for: suggestion.actionId)
     }
@@ -149,5 +159,31 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
     if isEntity { return "person.crop.square" }
     if isSearch { return "magnifyingglass" }
     return "globe"
+  }
+}
+
+/// Headings are not result rows: arrow keys never land on them.
+struct RadiusNativeOmniboxTabSearchLayout {
+  let rows: [CGRect]
+  let headings: [CGRect?]
+  let height: CGFloat
+  init(suggestions: [RadiusNativeOmniboxSuggestion], width: CGFloat, commandPalette: Bool = true) {
+    // Sections add headings, not a second density. Use the same selectable
+    // rows and spacing as Files and every other action in this picker.
+    let rowHeight = commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowHeight : RadiusNativeOmniboxPanelLayout.rowHeight
+    let rowPitch = commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowPitch : RadiusNativeOmniboxPanelLayout.rowPitch
+    var y: CGFloat = 0
+    var rows: [CGRect] = []
+    var headings: [CGRect?] = []
+    for suggestion in suggestions {
+      if let title = suggestion.sectionTitle {
+        let height: CGFloat = title.isEmpty ? 9 : 24
+        headings.append(CGRect(x: 12, y: y, width: max(0, width - 24), height: height))
+        y += height
+      } else { headings.append(nil) }
+      rows.append(CGRect(x: 0, y: y, width: width, height: rowHeight))
+      y += rowPitch
+    }
+    self.rows = rows; self.headings = headings; height = y
   }
 }

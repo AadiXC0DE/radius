@@ -88,6 +88,9 @@ function makeWindow(id) {
     const state = { ...fixture, shellId: `space-${window.id}`, revision: 1, nativeRevision: 1,
       nativeLayoutRevision: 1, profileName: profile.name, accentColor: profile.color, dark: process.env.RADIUS_SPACES_DARK === '1',
       spaces: profiles.map(profile => ({ ...profile, active: profile.id === id })),
+      spaceCreation: { profileId: id, requestId: 0, profiles: profiles.map(profile => ({ id: profile.id, name: profile.name })) },
+      updatePresentation: { ...fixture.updatePresentation, visible: false },
+      downloadsPresentation: { ...fixture.downloadsPresentation, visible: false },
       sidebarWidth: 260, sidebarMinimumWidth: 180, sidebarCollapsed: floatingSidebar, contentFullscreen: false,
       activeTabId: ownedTabs[0], tabs: ownedTabs.map((tabId, index) => ({
         ...fixture.tabs[0], tabId, title: `${profile.name} ${index ? 'Research' : 'Notes'}`,
@@ -131,8 +134,8 @@ function makeWindow(id) {
   return window
 }
 const controller = createProfileSpaces({
-  profileId: window => window.profile,
-  hasProfile: id => profiles.some(profile => profile.id === id),
+  spaceId: window => window.profile,
+  hasSpace: id => profiles.some(profile => profile.id === id),
   create: makeWindow,
   ready: window => loads.get(window.id),
   prepareTransition: (source, target) => {
@@ -240,9 +243,10 @@ app.whenReady().then(async () => {
   assert(after.ticks > original.ticks)
   assert.equal(readLastActiveSpace(), 'work')
   assert.equal(probe(active.getNativeWindowHandle(), 'inspect', 'radius.native-shell.profile-button'), 'null')
-  probe(active.getNativeWindowHandle(), 'click', 'radius.native-shell.space.work')
-  await until(() => report.spaceMenus.length === 1, 'selected dot opens Space management')
-  assert.equal(report.spaceMenus[0].anchorRect.width, 24)
+  probe(active.getNativeWindowHandle(), 'click', 'radius.native-shell.add-space')
+  assert.equal(JSON.parse(probe(active.getNativeWindowHandle(), 'inspect', 'radius.native-shell.space-creation')).hidden, false)
+  probe(active.getNativeWindowHandle(), 'click', 'radius.native-shell.cancel-space')
+  assert.equal(report.spaceMenus.length, 0, 'Space creation is a local sidebar draft, not a popup')
   report.cases.push({ name: 'retained-native-tab-group-split-draft-and-runtime', ids: after.snapshot.ids })
   // Reversal starts before waiting for the first animation to settle.
   await controller.switchTo(active, 'personal')
@@ -303,8 +307,8 @@ app.whenReady().then(async () => {
       spaceState.revision++
       assert(addon.updateNativeBrowserShell(spaceState.shellId, JSON.stringify(spaceState)))
       const lane = JSON.parse(probe(active.getNativeWindowHandle(), 'inspect', 'radius.native-shell.spaces'))
-      assert.equal(lane.hidden, count === 1)
-      if (count > 1) {
+      assert.equal(lane.hidden, false)
+      if (count >= 1) {
         const current = dots.map(dot => {
           const value = JSON.parse(probe(active.getNativeWindowHandle(), 'inspect', `radius.native-shell.space.${dot.id}`))
           assert(value && !value.hidden)
@@ -317,7 +321,7 @@ app.whenReady().then(async () => {
   }
   spaceState.spaces = originalSpaces; spaceState.revision++
   assert(addon.updateNativeBrowserShell(spaceState.shellId, JSON.stringify(spaceState)))
-  report.cases.push({ name: 'stable-membership-and-singleton-hidden' })
+  report.cases.push({ name: 'stable-membership-and-singleton-creation-entry' })
   if (process.env.RADIUS_SPACES_SETTINGS_BRIDGE) {
     const settings = require(join(dir, 'macos_settings_bridge.node'))
     process.env.BROWSER_SHELL_INITIAL_WINDOW_BOUNDS = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`
@@ -358,7 +362,7 @@ app.whenReady().then(async () => {
       assert(probe(active.getNativeWindowHandle(), 'capture', join(dir, `spaces-${dark ? 'dark' : 'light'}-${width}.png`)))
       const lane = JSON.parse(probe(active.getNativeWindowHandle(), 'inspect', 'radius.native-shell.spaces'))
       assert(lane && lane.width >= 24 && lane.height === 32)
-      assert.equal(lane.width, width - 92)
+      assert.equal(lane.width, width - 80)
       assert.equal(lane.x + lane.width / 2, width / 2)
       assert.equal(probe(active.getNativeWindowHandle(), 'inspect', 'radius.native-shell.profile-button'), 'null')
       const selectedDot = JSON.parse(probe(active.getNativeWindowHandle(), 'inspect', 'radius.native-shell.space.work'))

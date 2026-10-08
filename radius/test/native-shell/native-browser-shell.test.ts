@@ -66,6 +66,21 @@ test('chat activity survives the native snapshot and sanitization independently 
   }).tabs[0]?.faviconStatus, undefined)
 })
 
+test('restored pinned tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
+  const { input } = nativeShellTestState()
+  const pageUrl = 'https://pinned.example/page'
+  const savedIcon = 'data:image/png;base64,saved'
+  const freshIcon = 'data:image/png;base64,fresh'
+  const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
+    ...input,
+    tabs: [nativeShellTestTab(1, { url, pinned: true, favicons })],
+    resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
+  }).tabs[0]?.favicons
+  assert.deepEqual(project(pageUrl, []), [savedIcon])
+  assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
+  assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+})
+
 test('native browser shell state rejects invalid tab identities and caps untrusted strings', () => {
   const state = sanitizeNativeBrowserShellState({
     shellId: 's'.repeat(300),
@@ -3336,7 +3351,7 @@ test('native AppKit shell is backed by the Swift motion and layout library', () 
   assert.doesNotMatch(nativeBridge, /HideCollapsedSidebarOverlay/)
   assert.match(mainHost, /openNativeBrowserShellTabSearch/)
   assert.doesNotMatch(mainHost, /owner\.state\.sidebarCollapsed && !allowCollapsedSidebarReveal/)
-  assert.match(controller, /func openTabSearchFromShortcut\(allowCollapsedSidebarReveal:/)
+  assert.match(controller, /func openTabSearchFromShortcut\(allowCollapsedSidebarReveal _: Bool\)/)
   assert.match(controller, /func requestSidebarToggleFromShortcut\(\) -> Bool/)
   assert.match(controller, /emit\(\.setSidebarCollapsed\(collapsed: collapsed\)\)/)
   assert.match(controller, /func hideCollapsedSidebarOverlay\(\)/)

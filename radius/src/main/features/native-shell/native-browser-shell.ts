@@ -1,3 +1,4 @@
+import type { CreateSpaceInput } from '@shared/profiles/spaces'
 import {
   BrowserWindow,
   ipcMain,
@@ -404,12 +405,15 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
-  selectSpace?: (source: BrowserWindow, profileId: string) => Promise<void>
+  spaceCreationForSender?: (sender: WebContents) => NativeBrowserShellState['spaceCreation']
+  spaceAccentForSender?: (sender: WebContents) => string | null
+  selectSpace?: (source: BrowserWindow, spaceId: string) => Promise<void>
   updates?: {
     getState: () => BrowserShellUpdateState
     subscribe: (listener: (state: BrowserShellUpdateState) => void) => () => void
     run: (action: NativeSidebarUpdatePresentation['action']) => Promise<BrowserShellUpdateActionResult>
   }
+  createSpace?: (source: BrowserWindow, input: CreateSpaceInput, draftId: string) => Promise<void>
 } = {}): () => void {
   const bridge = getNativeBrowserShellBridge()
   options.updates?.subscribe((state) => {
@@ -422,6 +426,9 @@ export function registerNativeBrowserShellHandlers(options: {
   })
   const projectSpaces = (state: NativeBrowserShellState, sender: WebContents) => {
     if (options.spacesForSender) state.spaces = options.spacesForSender(sender)
+    if (options.spaceCreationForSender) state.spaceCreation = options.spaceCreationForSender(sender)
+    const accent = options.spaceAccentForSender?.(sender)
+    if (accent) state.accentColor = accent
     return state
   }
 
@@ -495,10 +502,12 @@ export function registerNativeBrowserShellHandlers(options: {
       owners.set(state.shellId, owner)
       sender.once('destroyed', onDestroyed)
       const selectSpace = options.selectSpace
+      const createSpace = options.createSpace
       const spaceCommands = selectSpace ? new NativeSpaceCommandRouter({
         current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
           !sourceWindow.isDestroyed() && sourceWindow.webContents === sender ? owner.state : null,
-        select: profileId => selectSpace(sourceWindow, profileId),
+        select: spaceId => selectSpace(sourceWindow, spaceId),
+        create: createSpace ? (input, draftId) => createSpace(sourceWindow, input, draftId) : undefined,
         acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
       }) : null
       const updateCommands = options.updates ? new NativeUpdateCommandRouter({
@@ -517,7 +526,7 @@ export function registerNativeBrowserShellHandlers(options: {
               void updateCommands?.dispatch(intent)
               return
             }
-            if (intent.action === 'select-space' && spaceCommands) {
+            if ((intent.action === 'select-space' || intent.action === 'create-space') && spaceCommands) {
               void spaceCommands.dispatch(intent)
               return
             }
@@ -633,7 +642,9 @@ export function registerNativeBrowserShellHandlers(options: {
     for (const owner of owners.values()) {
       if (owner.sender.isDestroyed()) continue
       const next = projectSpaces({ ...owner.state }, owner.sender)
-      if (JSON.stringify(next.spaces) === JSON.stringify(owner.state.spaces)) continue
+      if (JSON.stringify(next.spaces) === JSON.stringify(owner.state.spaces)
+        && JSON.stringify(next.spaceCreation) === JSON.stringify(owner.state.spaceCreation)
+        && next.accentColor === owner.state.accentColor) continue
       const previous = owner.state
       owner.state = next
       if (!bridge.update(next.shellId, next)) owner.state = previous

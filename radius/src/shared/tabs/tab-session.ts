@@ -635,9 +635,12 @@ export function tabSessionSnapshotForProfileWindow(
   windowId?: string | null,
 ): BrowserShellTabSessionSnapshot | null {
   if (!snapshot?.windows.length) return null
-  const selected =
-    (windowId ? snapshot.windows.find((window) => window.id === windowId) : null) ??
-    (snapshot.lastActiveWindowId
+  // An explicit identity is an ownership boundary, not a restore preference.
+  // In particular, a new Space must not adopt another Space's most recent tabs
+  // merely because both Spaces share the same Profile/cookie partition.
+  const selected = windowId
+    ? snapshot.windows.find((window) => window.id === windowId)
+    : (snapshot.lastActiveWindowId
       ? snapshot.windows.find((window) => window.id === snapshot.lastActiveWindowId)
       : null) ??
     [...snapshot.windows].sort((left, right) => right.updatedAt - left.updatedAt)[0] ??

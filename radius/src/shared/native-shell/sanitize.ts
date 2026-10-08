@@ -438,6 +438,7 @@ export function sanitizeNativeBrowserShellGeometry(
     viewportRect,
     splitViewports,
     viewportVisibilityAuthoritative,
+    spaceCreationActive: input.spaceCreationActive === true,
     managedViewportTargetWebContentsIds,
     visibleViewportTargetWebContentsIds,
   }
@@ -843,6 +844,8 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
   const bookmarkBar = input.bookmarkBar && typeof input.bookmarkBar === 'object'
     ? input.bookmarkBar
     : null
+  const updatePresentation = input.updatePresentation && typeof input.updatePresentation === 'object'
+    ? input.updatePresentation : null
   return {
     protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
     revision: finiteNumber(input.revision, 0, 0, Number.MAX_SAFE_INTEGER),
@@ -850,6 +853,13 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     nativeLayoutRevision: finiteNumber(input.nativeLayoutRevision, 0, 0, Number.MAX_SAFE_INTEGER),
     shellId,
     profileName: String(input.profileName ?? 'Profile').slice(0, 160),
+    spaceCreation: {
+      profileId: typeof input.spaceCreation?.profileId === 'string' ? input.spaceCreation.profileId.slice(0, 256) : '',
+      requestId: finiteNumber(input.spaceCreation?.requestId, 0, 0, Number.MAX_SAFE_INTEGER),
+      profiles: Array.isArray(input.spaceCreation?.profiles) ? input.spaceCreation.profiles.slice(0, 100).flatMap(profile =>
+        profile && typeof profile.id === 'string' && profile.id && profile.id.length <= 256
+          ? [{ id: profile.id, name: String(profile.name ?? 'Profile').slice(0, 160) }] : []) : [],
+    },
     spaces: Array.isArray(input.spaces) ? input.spaces.slice(0, 100).flatMap((space, index, all) => {
       if (!space || typeof space.id !== 'string' || !space.id || space.id.length > 256
         || all.findIndex(other => other?.id === space.id) !== index) return []
@@ -886,6 +896,12 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
         60_000,
       ),
       shimmering: Boolean(downloadsPresentation?.shimmering),
+    },
+    updatePresentation: {
+      visible: updatePresentation?.visible === true,
+      busy: updatePresentation?.busy === true,
+      label: updatePresentation?.label === 'Restart' ? 'Restart' : 'Update',
+      tooltip: String(updatePresentation?.tooltip ?? 'Update available').slice(0, 240),
     },
     bookmarkBar: {
       revision: Math.floor(finiteNumber(

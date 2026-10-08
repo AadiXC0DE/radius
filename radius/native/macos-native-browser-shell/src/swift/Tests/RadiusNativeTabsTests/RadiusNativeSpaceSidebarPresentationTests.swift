@@ -17,7 +17,8 @@ final class RadiusNativeSpaceSidebarPresentationTests: XCTestCase {
     let time = Time()
     let clock: RadiusRowAnimationClock
 
-    init(id: Int, collapsed: Bool = true, width: Double = 290, window: NSWindow? = nil) throws {
+    init(id: Int, collapsed: Bool = true, width: Double = 290, window: NSWindow? = nil,
+      pinned: Bool = false, project: Bool = false) throws {
       _ = NSApplication.shared
       ownsWindow = window == nil
       self.window = window ?? NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
@@ -27,9 +28,13 @@ final class RadiusNativeSpaceSidebarPresentationTests: XCTestCase {
       let time = self.time
       clock = RadiusRowAnimationClock(now: { time.value }, automaticallyDriven: false)
       state = .init(revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
-        shellId: "space-sidebar-\(id)", sidebarCollapsed: collapsed, activeTabId: id,
+        shellId: "space-sidebar-\(id)",
+        spaceCreation: .init(profileId: "profile-\(id)", profiles: [.init(id: "profile-\(id)", name: "Test")]),
+        sidebarCollapsed: collapsed, activeTabId: id,
         sidebarWidth: width, singlePaneLayout: .init(layoutRevision: 1, enabled: true, targetWebContentsId: id),
-        tabs: [.init(tabId: id, title: "Space \(id)", url: "https://example.test", active: true)])
+        tabs: [.init(tabId: id, title: "Space \(id)", url: "https://example.test", active: true, pinned: pinned)],
+        tabGroups: project ? [.init(id: "project", name: "Project", tabIds: [id], pinned: true,
+          kind: "project", projectId: "project")] : [])
       var recordGeometry: ((RadiusNativeBrowserGeometry) -> Void)?
       var recordIntent: (([String: Any]) -> Void)?
       controller = RadiusNativeBrowserShellController(sourceView: try XCTUnwrap(self.window.contentView),
@@ -49,6 +54,88 @@ final class RadiusNativeSpaceSidebarPresentationTests: XCTestCase {
       XCTAssertFalse(window.isVisible, "No test window may appear on the user's desktop")
       if ownsWindow { window.close() }
       defaults.removePersistentDomain(forName: suite)
+    }
+  }
+
+  func testCreationPagerKeepsRowsAtTheSameHeightAfterLegacySpaceHandoff() throws {
+    func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+      if let match = view as? T { return match }
+      return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+    for pinned in [false, true] {
+      let a = try Fixture(id: 1, collapsed: false, pinned: pinned)
+      let b = try Fixture(id: 2, collapsed: false, pinned: pinned)
+      defer { b.close(); a.close() }
+      let originalA = try XCTUnwrap(a.controller.debugRowFrameInRoot(for: "slot:tab:1"))
+      let originalB = try XCTUnwrap(b.controller.debugRowFrameInRoot(for: "slot:tab:2"))
+      for f in [a, b] {
+        let content = try XCTUnwrap(f.window.contentView)
+        let plus = try XCTUnwrap(find(RadiusNativeAddSpaceButton.self, in: content))
+        plus.sendAction(plus.action!, to: plus.target)
+        let form = try XCTUnwrap(find(RadiusNativeSpaceCreationView.self, in: content))
+        XCTAssertFalse(form.isHidden)
+        // A same-window draft mounts the persistent page host. The subsequent
+        // cross-window handoff must return that page to its host coordinates.
+        form.cancelButton.performClick(nil)
+        RadiusNativeSpacePageHost.forWindow(f.window).settle()
+      }
+      XCTAssertEqual(a.controller.debugRowFrameInRoot(for: "slot:tab:1"), originalA)
+      XCTAssertEqual(b.controller.debugRowFrameInRoot(for: "slot:tab:2"), originalB)
+      for _ in 0..<3 {
+        a.controller.debugSetReducedMotion(false)
+        b.controller.debugSetReducedMotion(false)
+        XCTAssertTrue(b.controller.transitionSpace(from: a.controller, direction: 1))
+        // Force the same synchronous lease cleanup used by interruption,
+        // resize and Reduced Motion, without showing either test window.
+        b.controller.debugSetReducedMotion(true)
+        XCTAssertEqual(a.controller.debugRowFrameInRoot(for: "slot:tab:1"), originalA,
+          "The outgoing page must not count the 88-point header twice")
+        XCTAssertEqual(b.controller.debugRowFrameInRoot(for: "slot:tab:2"), originalB,
+          "The incoming page must return to its existing host offset")
+        a.controller.update(state: a.state, animated: false)
+        b.controller.update(state: b.state, animated: false)
+        XCTAssertEqual(a.controller.debugRowFrameInRoot(for: "slot:tab:1"), originalA)
+        XCTAssertEqual(b.controller.debugRowFrameInRoot(for: "slot:tab:2"), originalB)
+      }
+      XCTAssertTrue(a.intents.isEmpty && b.intents.isEmpty, "Layout never changes tab or Space membership")
+    }
+  }
+
+  func testActiveCreationDraftHandoffPreservesPinnedProjectAndFloatingSidebarGeometry() throws {
+    func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+      if let match = view as? T { return match }
+      return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+    for collapsed in [false, true] {
+      let a = try Fixture(id: 1, collapsed: collapsed, project: true)
+      let b = try Fixture(id: 2, collapsed: collapsed)
+      defer { b.close(); a.close() }
+      if collapsed {
+        XCTAssertTrue(a.controller.revealCollapsedSidebarOverlay())
+        XCTAssertTrue(b.controller.revealCollapsedSidebarOverlay())
+      }
+      let projectFrame = try XCTUnwrap(a.controller.debugRowFrameInRoot(for: "group:project"))
+      let tabFrame = try XCTUnwrap(a.controller.debugRowFrameInRoot(for: "slot:tab:1"))
+      let destinationFrame = try XCTUnwrap(b.controller.debugRowFrameInRoot(for: "slot:tab:2"))
+      let content = try XCTUnwrap(a.window.contentView)
+      let plus = try XCTUnwrap(find(RadiusNativeAddSpaceButton.self, in: content))
+      plus.sendAction(plus.action!, to: plus.target)
+      let form = try XCTUnwrap(find(RadiusNativeSpaceCreationView.self, in: content))
+      form.nameField.stringValue = "New Space"
+      form.controlTextDidChange(.init(name: NSControl.textDidChangeNotification))
+      form.createButton.performClick(nil)
+      XCTAssertTrue(form.pending)
+      a.controller.debugSetReducedMotion(false)
+      b.controller.debugSetReducedMotion(false)
+      XCTAssertTrue(b.controller.transitionSpace(from: a.controller, direction: 1))
+      b.controller.debugSetReducedMotion(true)
+      XCTAssertTrue(form.isHidden)
+      XCTAssertEqual(a.controller.debugRowFrameInRoot(for: "group:project"), projectFrame)
+      XCTAssertEqual(a.controller.debugRowFrameInRoot(for: "slot:tab:1"), tabFrame)
+      XCTAssertEqual(b.controller.debugRowFrameInRoot(for: "slot:tab:2"), destinationFrame,
+        "The new destination without a retained pager must still use sidebar coordinates")
+      XCTAssertEqual(a.intents.map { $0["action"] as? String }, ["create-space"])
+      XCTAssertTrue(b.intents.isEmpty)
     }
   }
 

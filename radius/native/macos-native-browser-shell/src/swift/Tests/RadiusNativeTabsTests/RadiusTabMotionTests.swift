@@ -4,6 +4,46 @@ import XCTest
 
 final class RadiusTabMotionTests: XCTestCase {
   @MainActor
+  func testNativeRowIDChangePreservesInFlightFrameAndOpacityClocks() {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let view = NSView(frame: .init(x: 8, y: 80, width: 280, height: 40))
+    window.contentView?.addSubview(view)
+    view.alphaValue = 0
+    var time = 0.0
+    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
+    let motion = RadiusTabMotionCoordinator(rowClock: clock)
+    let duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds
+    let target = view.frame.offsetBy(dx: 0, dy: 40)
+    var completions = 0
+    motion.setFrameEased(target, for: view, key: "old", animated: true,
+      durationMilliseconds: duration, configuration: .radiusDefaults) { completions += 1 }
+    motion.setOpacityEased(1, for: view, key: "opacity:old", animated: true,
+      durationMilliseconds: duration, configuration: .radiusDefaults) { completions += 1 }
+    time = duration / 2000; clock.advance()
+    let frame = view.frame
+    let alpha = view.alphaValue
+    XCTAssertNotEqual(frame, target)
+    XCTAssertGreaterThan(alpha, 0); XCTAssertLessThan(alpha, 1)
+    motion.renameKey(from: "old", to: "new")
+    motion.renameKey(from: "opacity:old", to: "opacity:new")
+    motion.setFrameEased(target, for: view, key: "new", animated: false,
+      durationMilliseconds: duration, configuration: .radiusDefaults, preserveActiveAnimation: true)
+    motion.setOpacityEased(1, for: view, key: "opacity:new", animated: false,
+      durationMilliseconds: duration, configuration: .radiusDefaults, preserveActiveAnimation: true)
+    XCTAssertFalse(motion.hasFrameAnimation(key: "old"))
+    XCTAssertTrue(motion.hasFrameAnimation(key: "new"))
+    XCTAssertEqual(clock.activeCount, 2)
+    XCTAssertEqual(view.frame, frame); XCTAssertEqual(view.alphaValue, alpha)
+    time = duration / 1000 + 0.001; clock.advance()
+    XCTAssertEqual(view.frame, target); XCTAssertEqual(view.alphaValue, 1)
+    XCTAssertEqual(completions, 2)
+    XCTAssertEqual(clock.activeCount, 0, "Renaming must not restart or extend the interaction")
+  }
+
+  @MainActor
   func testGroupShapeMorphNeverLagsVerticalPointerOrRestartsForEachMove() {
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 600),
       styleMask: [.borderless], backing: .buffered, defer: false)

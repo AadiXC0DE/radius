@@ -9,6 +9,7 @@ import {
   SPLIT_WITH_TAB_MENU_MUTATION_ACTIONS,
   type SplitWithTabMenuMutationAction,
 } from '../split-with-tab/contracts'
+import { parseCreateSpaceInput } from '../profiles/spaces'
 
 export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIntent | null {
   try {
@@ -41,9 +42,14 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
       shellId,
     } as const
     if (value.action === 'select-space') {
-      const profileId = typeof value.profileId === 'string' ? value.profileId : ''
-      return profileId && profileId.length <= 256
-        ? { ...envelope, action: 'select-space', profileId } : null
+      const spaceId = typeof value.spaceId === 'string' ? value.spaceId : ''
+      return spaceId && spaceId.length <= 256
+        ? { ...envelope, action: 'select-space', spaceId } : null
+    }
+    if (value.action === 'create-space') {
+      const input = parseCreateSpaceInput(value)
+      return input && typeof value.draftId === 'string' && value.draftId.length > 0 && value.draftId.length <= 128
+        ? { ...envelope, action: 'create-space', ...input, draftId: value.draftId } : null
     }
     if (
       value.action === 'activate-tab' ||
@@ -315,7 +321,8 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
     if (
       value.action === 'new-tab' ||
       value.action === 'add-project' ||
-      value.action === 'clear-tabs'
+      value.action === 'clear-tabs' ||
+      value.action === 'run-update'
     ) {
       return { ...envelope, action: value.action }
     }

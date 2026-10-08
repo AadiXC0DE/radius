@@ -96,6 +96,7 @@ private final class RadiusNativeOmniboxTextField: RadiusNativeTextField {
 
 @MainActor
 private final class RadiusNativeOmniboxSuggestionListView: NSView {
+  var virtualChildren: (() -> [Any])?
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     setAccessibilityElement(true)
@@ -110,7 +111,38 @@ private final class RadiusNativeOmniboxSuggestionListView: NSView {
   override var isFlipped: Bool { true }
 
   override func accessibilityChildren() -> [Any]? {
-    subviews.filter { !$0.isHidden && $0 is RadiusNativeOmniboxSuggestionRow }
+    if let virtualChildren { return virtualChildren() }
+    return subviews.filter { !$0.isHidden && $0 is RadiusNativeOmniboxSuggestionRow }
+  }
+}
+
+/// Lightweight AX peers retain the complete result list without allocating a
+/// text field/icon/control tree for every offscreen search result.
+@MainActor
+private final class RadiusNativeOmniboxVirtualRow: NSAccessibilityElement {
+  var read: (() -> (RadiusNativeOmniboxSuggestion, Int, Int, Bool)?)?
+  var frameInScreen: (() -> CGRect)?
+  var press: (() -> Bool)?
+  var reveal: (() -> Bool)?
+  override func accessibilityRole() -> NSAccessibility.Role? { .row }
+  override func accessibilityLabel() -> String? {
+    guard let (row, _, _, _) = read?() else { return nil }
+    let presentation = RadiusNativeOmniboxRowPresentation(suggestion: row)
+    return [presentation.title, presentation.subtitle, presentation.affordance].filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+  override func accessibilityIdentifier() -> String? { read?().map { "radius.omnibar.suggestion.\($0.0.stableIdentity)" } }
+  override func accessibilityIndex() -> Int { read?()?.1 ?? NSNotFound }
+  override func accessibilityHelp() -> String? {
+    guard let (row, index, count, _) = read?() else { return nil }
+    return row.actionDisabledReason ?? "Action \(index + 1) of \(count)"
+  }
+  override func isAccessibilityEnabled() -> Bool { read?().map { $0.0.actionDisabledReason == nil } ?? false }
+  override func isAccessibilitySelected() -> Bool { read?()?.3 ?? false }
+  override func accessibilityFrame() -> NSRect { frameInScreen?() ?? .zero }
+  override func accessibilityPerformPress() -> Bool { press?() ?? false }
+  override func setAccessibilityFocused(_ focused: Bool) {
+    if focused { _ = reveal?() }
+    super.setAccessibilityFocused(focused)
   }
 }
 
@@ -731,6 +763,12 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     return manager
   }()
   private var rows: [RadiusNativeOmniboxSuggestionRow] = []
+  private var resultFrames: [CGRect] = []
+  private var virtualAccessibilityRows: [String: RadiusNativeOmniboxVirtualRow] = [:]
+  private var reconcilingVisibleRows = false
+  private var sectionLabels: [Int: NSTextField] = [:]
+  private var sectionDividers: [Int: NSView] = [:]
+  private var isTabSearch: Bool { session?.subactionPath.first == "tabs" }
   private var request: RadiusNativeOmniboxShowRequest?
   private var session: RadiusNativeOmniboxSession?
   private var outsideClickMonitor: Any?
@@ -758,6 +796,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   var debugSelectedIndex: Int? { session?.selectedIndex }
   var debugTextFieldIsFirstResponder: Bool { textField.currentEditor() != nil }
   var debugFrameHeight: CGFloat { cardView.bounds.height }
+  var debugAllocatedRowCount: Int { rows.count }
+  var debugVisibleResultIndices: [Int] { rows.filter { !$0.isHidden }.map(\.index) }
+  func debugScrollToSuggestion(_ index: Int) { revealSuggestion(at: index) }
 
   func debugDiagnostics() -> RadiusNativeOmniboxDiagnostics {
     let selectedRange = (textField.currentEditor() as? NSTextView)?.selectedRange()
@@ -847,6 +888,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     suggestionScrollView.autohidesScrollers = true
     suggestionScrollView.scrollerStyle = .overlay
     suggestionScrollView.documentView = suggestionListView
+    suggestionScrollView.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(suggestionViewportChanged),
+      name: NSView.boundsDidChangeNotification, object: suggestionScrollView.contentView)
     cardView.addSubview(suggestionScrollView)
 
     ensureSuggestionRows(RadiusNativeOmniboxMaximumVisibleSuggestions)
@@ -865,6 +909,76 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       suggestionListView.addSubview(row)
       rows.append(row)
     }
+  }
+
+  @objc private func suggestionViewportChanged() {
+    guard isTabSearch, !reconcilingVisibleRows else { return }
+    reconcileVisibleRows()
+    updateSelectionHighlight()
+  }
+
+  private func configure(_ row: RadiusNativeOmniboxSuggestionRow, at index: Int, commandHeld: Bool? = nil) {
+    guard let session, session.suggestions.indices.contains(index) else { row.isHidden = true; return }
+    row.index = index
+    row.isHidden = false
+    row.commandPalette = commandPalette
+    row.update(suggestion: session.suggestions[index],
+      selected: session.selectionHighlightVisible && session.selectedIndex == index,
+      dark: request?.appearance == "dark",
+      accentColor: NSColor.radiusHex(request?.accentColor ?? "", fallback: .controlAccentColor),
+      tabSwitchActionConfirmed: session.confirmedTabSwitchIdentity == session.suggestions[index].stableIdentity,
+      position: index, count: session.suggestions.count,
+      accessibilityAppearance: currentAccessibilityAppearance,
+      commandHeld: commandHeld ?? (NSApp.currentEvent?.modifierFlags.contains(.command) == true))
+  }
+
+  private func reconcileVisibleRows() {
+    guard isTabSearch, !reconcilingVisibleRows else { return }
+    reconcilingVisibleRows = true
+    defer { reconcilingVisibleRows = false }
+    // One row of overscan on either side. The scroll document and keyboard
+    // model still contain all results; only the expensive view pool is bounded.
+    let viewport = suggestionScrollView.documentVisibleRect.insetBy(dx: 0,
+      dy: -RadiusNativeOmniboxPanelLayout.paletteRowPitch)
+    let indices = resultFrames.indices.filter { resultFrames[$0].intersects(viewport) }
+    ensureSuggestionRows(indices.count)
+    for (slot, row) in rows.enumerated() {
+      guard indices.indices.contains(slot) else { row.isHidden = true; continue }
+      let index = indices[slot]
+      if row.frame != resultFrames[index] { row.frame = resultFrames[index] }
+      configure(row, at: index)
+    }
+  }
+
+  private func virtualAccessibilityRow(at index: Int) -> RadiusNativeOmniboxVirtualRow? {
+    guard let session, session.suggestions.indices.contains(index) else { return nil }
+    let id = session.suggestions[index].stableIdentity
+    if let existing = virtualAccessibilityRows[id] { return existing }
+    let peer = RadiusNativeOmniboxVirtualRow()
+    peer.setAccessibilityParent(suggestionListView)
+    let currentIndex: () -> Int? = { [weak self] in
+      guard let self, self.isTabSearch else { return nil }
+      return self.session?.suggestions.firstIndex { $0.stableIdentity == id }
+    }
+    peer.read = { [weak self] in
+      guard let self, let session = self.session, let index = currentIndex() else { return nil }
+      return (session.suggestions[index], index, session.suggestions.count,
+        session.selectionHighlightVisible && session.selectedIndex == index)
+    }
+    peer.frameInScreen = { [weak self] in
+      guard let self, let index = currentIndex(), self.resultFrames.indices.contains(index), let window = self.window else { return .zero }
+      return window.convertToScreen(self.suggestionListView.convert(self.resultFrames[index], to: nil))
+    }
+    peer.press = { [weak self] in
+      guard let self, let index = currentIndex(), self.session?.suggestions[index].actionDisabledReason == nil else { return false }
+      self.activateSuggestion(at: index, commandHeld: false); return true
+    }
+    peer.reveal = { [weak self] in
+      guard let self, let index = currentIndex() else { return false }
+      self.revealSuggestion(at: index); return true
+    }
+    virtualAccessibilityRows[id] = peer
+    return peer
   }
 
   required init?(coder: NSCoder) {
@@ -914,7 +1028,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     let visibleSuggestionCount = session?.suggestions.count ?? 0
     inputDivider.isHidden = !commandPalette || visibleSuggestionCount == 0
     inputDivider.frame = CGRect(x: 12, y: 59, width: max(0, cardView.bounds.width - 24), height: 1)
-    let listHeight = commandPalette ? CGFloat(visibleSuggestionCount) * 48 : RadiusNativeOmniboxPanelLayout.listHeight(suggestionCount: visibleSuggestionCount)
+    let groupedLayout = RadiusNativeOmniboxTabSearchLayout(suggestions: isTabSearch ? session?.suggestions ?? [] : [],
+      width: max(0, cardView.bounds.width - 16), commandPalette: commandPalette)
+    let listHeight = isTabSearch ? groupedLayout.height : commandPalette
+      ? CGFloat(visibleSuggestionCount) * RadiusNativeOmniboxPanelLayout.paletteRowPitch
+      : RadiusNativeOmniboxPanelLayout.listHeight(suggestionCount: visibleSuggestionCount)
     suggestionScrollView.frame = RadiusNativeOmniboxPanelLayout.listViewport(
       cardBounds: cardView.bounds, suggestionCount: visibleSuggestionCount)
     if commandPalette {
@@ -927,13 +1045,44 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       width: suggestionScrollView.contentSize.width,
       height: listHeight
     )
-    for (index, row) in rows.enumerated() {
-      row.frame = CGRect(
-        x: 0,
-        y: CGFloat(index) * (commandPalette ? 48 : RadiusNativeOmniboxPanelLayout.rowPitch),
+    for label in sectionLabels.values { label.isHidden = true }
+    for divider in sectionDividers.values { divider.isHidden = true }
+    resultFrames = isTabSearch ? groupedLayout.rows : (0..<visibleSuggestionCount).map { index in
+      CGRect(x: 0,
+        y: CGFloat(index) * (commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowPitch : RadiusNativeOmniboxPanelLayout.rowPitch),
         width: suggestionListView.bounds.width,
-        height: commandPalette ? 44 : RadiusNativeOmniboxPanelLayout.rowHeight
-      )
+        height: commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowHeight : RadiusNativeOmniboxPanelLayout.rowHeight)
+    }
+    if isTabSearch {
+      for index in groupedLayout.rows.indices {
+        if let heading = groupedLayout.headings[index], let title = session?.suggestions[index].sectionTitle {
+          if title.isEmpty {
+            let divider = sectionDividers[index] ?? NSView()
+            if sectionDividers[index] == nil {
+              divider.wantsLayer = true
+              suggestionListView.addSubview(divider)
+              sectionDividers[index] = divider
+            }
+            divider.isHidden = false
+            divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+            divider.frame = CGRect(x: heading.minX, y: heading.midY, width: heading.width, height: 1)
+          } else {
+            let label = sectionLabels[index] ?? NSTextField(labelWithString: "")
+            if sectionLabels[index] == nil {
+              label.font = .systemFont(ofSize: 11, weight: .semibold)
+              label.textColor = .secondaryLabelColor
+              suggestionListView.addSubview(label)
+              sectionLabels[index] = label
+            }
+            label.isHidden = false
+            label.stringValue = title
+            label.frame = heading.insetBy(dx: 0, dy: 4)
+          }
+        }
+      }
+      reconcileVisibleRows()
+    } else {
+      for row in rows where resultFrames.indices.contains(row.index) { row.frame = resultFrames[row.index] }
     }
     submitButton.frame = RadiusNativeOmniboxPanelLayout.submitButton(cardBounds: cardView.bounds)
     submitButton.isHidden = commandPalette
@@ -945,9 +1094,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func updateSelectionHighlight() {
     guard let session, session.selectionHighlightVisible,
-      let index = session.selectedIndex, rows.indices.contains(index), !rows[index].isHidden
+      let index = session.selectedIndex,
+      let row = rows.first(where: { !$0.isHidden && $0.index == index })
     else { selectionHighlight.reset(); return }
-    let row = rows[index]
     selectionHighlight.update(frame: row.frame, color: row.selectionFill,
       borderColor: row.selectionBorder, borderWidth: row.selectionBorderWidth,
       animated: animateSelectionChange, reducedMotion: currentAccessibilityAppearance.reduceMotion)
@@ -989,6 +1138,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     installLifecycleObservers()
     window?.makeKey()
     window?.makeFirstResponder(textField)
+    if let input = initialSession.initialSubactionInput { onInput(input) }
     DispatchQueue.main.async { [weak self] in
       guard let self, self.isSessionActive else { return }
       self.window?.makeFirstResponder(self.textField)
@@ -1036,7 +1186,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
           defaultActions: $0.defaultActions,
           actions: $0.actions,
           actionsTabEnabled: $0.actionsTabEnabled,
-          initialActionsMode: $0.initialActionsMode
+          initialActionsMode: $0.initialActionsMode,
+          initialSubaction: $0.initialSubaction
         )
       }
     }
@@ -1078,7 +1229,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       defaultActions: request.defaultActions,
       actions: request.actions,
       actionsTabEnabled: request.actionsTabEnabled,
-      initialActionsMode: request.initialActionsMode
+      initialActionsMode: request.initialActionsMode,
+      initialSubaction: request.initialSubaction
     )
     frame = paintFrame
     updateAppearance()
@@ -1237,7 +1389,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func normalizedFrame(_ rawFrame: CGRect, suggestionCount: Int) -> CGRect? {
     guard let frame = RadiusNativeOmniboxPanelLayout(anchor: rawFrame, suggestionCount: suggestionCount,
-      parentIsFlipped: superview?.isFlipped ?? true, commandPalette: commandPalette)?.paintInParent else { return nil }
+      parentIsFlipped: superview?.isFlipped ?? true, commandPalette: commandPalette,
+      groupedListHeight: isTabSearch ? RadiusNativeOmniboxTabSearchLayout(
+        suggestions: session?.suggestions ?? [], width: rawFrame.width, commandPalette: commandPalette).height : nil)?.paintInParent else { return nil }
     return RadiusNativeTextRendering.alignedFrame(frame, in: superview)
   }
 
@@ -1292,7 +1446,21 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     renderedActionsMode = session.isActionsMode
     animateSelectionChange = animateSelection
     defer { animateSelectionChange = false }
-    ensureSuggestionRows(session.suggestions.count)
+    if !isTabSearch { ensureSuggestionRows(session.suggestions.count) }
+    if isTabSearch {
+      // Entering from a large root Actions catalog must not retain every
+      // catalog row's controls for the lifetime of a virtualized search.
+      while rows.count > 12 { rows.removeLast().removeFromSuperview() }
+      let ids = Set(session.suggestions.map(\.stableIdentity))
+      virtualAccessibilityRows = virtualAccessibilityRows.filter { ids.contains($0.key) }
+      suggestionListView.virtualChildren = { [weak self] in
+        guard let self, let session = self.session else { return [] }
+        return session.suggestions.indices.compactMap { self.virtualAccessibilityRow(at: $0) }
+      }
+    } else {
+      virtualAccessibilityRows.removeAll()
+      suggestionListView.virtualChildren = nil
+    }
     // `autohidesScrollers` still shows a track under macOS's "Always" setting.
     // Actions keep scrolling and accessibility, but never draw a scroll bar.
     suggestionScrollView.hasVerticalScroller = !session.isActionsMode
@@ -1304,7 +1472,6 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       frame != paintFrame {
       frame = paintFrame
     }
-    let accessibilityAppearance = currentAccessibilityAppearance
     updateScopePresentation()
     textField.setAccessibilityLabel(session.isActionsMode ? "Search \(session.scope?.label ?? "actions")" : "Address and search")
     textField.setAccessibilityHelp(session.isActionsMode
@@ -1328,28 +1495,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
           ? NSRange(location: (session.displayValue as NSString).length, length: 0) : nil)
       }
     }
-    for (index, row) in rows.enumerated() {
-      guard session.suggestions.indices.contains(index) else {
-        row.isHidden = true
-        continue
-      }
-      row.isHidden = false
-      row.commandPalette = commandPalette
-      row.update(
-        suggestion: session.suggestions[index],
-        selected: session.selectionHighlightVisible && session.selectedIndex == index,
-        dark: request?.appearance == "dark",
-        accentColor: NSColor.radiusHex(
-          request?.accentColor ?? "",
-          fallback: .controlAccentColor
-        ),
-        tabSwitchActionConfirmed: session.confirmedTabSwitchIdentity
-          == session.suggestions[index].stableIdentity,
-        position: index,
-        count: session.suggestions.count,
-        accessibilityAppearance: accessibilityAppearance,
-        commandHeld: commandHeld ?? (NSApp.currentEvent?.modifierFlags.contains(.command) == true)
-      )
+    if !isTabSearch {
+      for (index, row) in rows.enumerated() { configure(row, at: index, commandHeld: commandHeld) }
     }
     suggestionListView.isHidden = session.suggestions.isEmpty
     suggestionScrollView.isHidden = session.suggestions.isEmpty
@@ -1358,9 +1505,10 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       session.selectionHighlightVisible
       ? session.selectedSuggestion?.stableIdentity
       : nil
-    let selectedRows = rows.enumerated().compactMap { index, row -> Any? in
-      guard session.selectionHighlightVisible, session.selectedIndex == index else { return nil }
-      return row
+    var selectedRows: [Any] = []
+    if session.selectionHighlightVisible, let index = session.selectedIndex {
+      if isTabSearch, let peer = virtualAccessibilityRow(at: index) { selectedRows = [peer] }
+      else { selectedRows = rows.filter { !$0.isHidden && $0.index == index } }
     }
     suggestionListView.setAccessibilitySelectedChildren(selectedRows)
     let selectedIndex = session.selectionHighlightVisible ? session.selectedIndex : nil
@@ -1436,11 +1584,17 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func revealSelectedSuggestion() {
     guard let session, session.selectionHighlightVisible,
-      let index = session.selectedIndex, rows.indices.contains(index),
-      !rows[index].isHidden,
-      !suggestionScrollView.documentVisibleRect.contains(rows[index].frame)
+      let index = session.selectedIndex
     else { return }
-    suggestionListView.scrollToVisible(rows[index].frame)
+    revealSuggestion(at: index)
+  }
+
+  private func revealSuggestion(at index: Int) {
+    guard resultFrames.indices.contains(index) else { return }
+    if !suggestionScrollView.documentVisibleRect.contains(resultFrames[index]) {
+      suggestionListView.scrollToVisible(resultFrames[index])
+    }
+    if isTabSearch { reconcileVisibleRows(); updateSelectionHighlight() }
   }
 
   @discardableResult
@@ -1672,6 +1826,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     window?.makeFirstResponder(nil)
     isHidden = true
     session = nil
+    resultFrames.removeAll()
+    virtualAccessibilityRows.removeAll()
+    suggestionListView.virtualChildren = nil
     request = nil
     onInput = nil
     onResolve = nil

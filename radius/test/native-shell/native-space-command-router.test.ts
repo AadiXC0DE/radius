@@ -10,7 +10,7 @@ function fixture() {
   const state = sanitizeNativeBrowserShellState(schema.stateFixture)
   const intent: Extract<NativeBrowserShellIntent, { action: 'select-space' }> = {
     protocolVersion: state.protocolVersion, commandId: 'space-1', shellId: state.shellId,
-    action: 'select-space', profileId: 'work', sourceRevision: state.revision,
+    action: 'select-space', spaceId: 'work', sourceRevision: state.revision,
     sourceNativeRevision: state.nativeRevision, sourceNativeLayoutRevision: state.nativeLayoutRevision,
   }
   return { state, intent }
@@ -31,7 +31,7 @@ test('main-owned Space routing is immediate, identity-fenced and deduplicated', 
   finish(); await command
   assert.equal(results.length, 1)
   assert.equal(results[0]?.status, 'accepted')
-  for (const patch of [{ profileId: 'deleted' }, { sourceRevision: state.revision + 1 },
+  for (const patch of [{ spaceId: 'deleted' }, { sourceRevision: state.revision + 1 },
     { sourceNativeRevision: state.nativeRevision + 1 }, { sourceNativeLayoutRevision: state.nativeLayoutRevision + 1 }]) {
     await router.dispatch({ ...intent, ...patch, commandId: JSON.stringify(patch) })
     assert.equal(results.at(-1)?.status, 'rejected')
@@ -50,6 +50,28 @@ test('failed Space switches acknowledge failure and detached owners ignore late 
   assert.equal(results[0]?.status, 'failed')
   assert.equal(results[0]?.message, 'Owned failure')
   state.spaces = [{ id: 'personal', name: 'Personal', color: '#808080', active: false }]
-  await router.dispatch({ ...intent, profileId: 'personal', commandId: 'close' })
+  await router.dispatch({ ...intent, spaceId: 'personal', commandId: 'close' })
   assert.equal(results.length, 1)
+})
+
+test('creation validates the actual Profile, never a Space alias, and acknowledges once', async () => {
+  const { state, intent: base } = fixture()
+  const intent = { ...base, action: 'create-space' as const, draftId: 'draft-1',
+    profileId: 'work', name: 'Research', color: 'purple' }
+  const creations: unknown[] = [], results: NativeBrowserShellCommandResult[] = []
+  const router = new NativeSpaceCommandRouter({ current: () => state,
+    select: async () => { throw new Error('Creation must not be routed as selection') },
+    create: async (input, draftId) => { creations.push({ input, draftId }) },
+    acknowledge: result => results.push(result),
+  })
+  await router.dispatch(intent); await router.dispatch(intent)
+  assert.deepEqual(creations, [{ input: { profileId: 'work', name: 'Research', color: 'purple' }, draftId: 'draft-1' }])
+  assert.equal(results.length, 1)
+  assert.equal(results[0].status, 'accepted')
+  for (const patch of [{ profileId: 'space-work' }, { profileId: 'deleted' }, { name: '  ' },
+    { name: 'x'.repeat(81) }, { color: 'invalid' }, { draftId: '' }]) {
+    await router.dispatch({ ...intent, ...patch, commandId: JSON.stringify(patch) })
+    assert.equal(results.at(-1)?.status, 'rejected')
+  }
+  assert.equal(creations.length, 1)
 })

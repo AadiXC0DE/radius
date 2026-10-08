@@ -9,19 +9,13 @@ import {
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useFocusModeTabsOverlayGate } from '@renderer/features/sidebar-overlay/hooks/use-focus-mode-tabs-overlay-gate'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
-import {
-  applyTabSearchPopoverResponse,
-  buildTabSearchPopoverEntries,
-  loadTabSearchRecentlyClosedEntries,
-  prefetchTabSearchFavicons,
-} from '@renderer/features/tabs/lib/tab-search-menu'
+import { TAB_SEARCH_SUBACTION } from '@shared/actions/contracts'
+import { getWindowRendererOmniboxWindowController } from '@renderer/features/navigation/services/renderer-omnibox-window-controller'
 
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
-function generateSidebarOverlayTabSearchPromptId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `sidebar-overlay:tab-search:${crypto.randomUUID()}`
-  }
-  return `sidebar-overlay:tab-search:${Math.random().toString(36).slice(2)}-${Date.now()}`
+function openTabSearchAction() {
+  void getWindowRendererOmniboxWindowController().activateActions(TAB_SEARCH_SUBACTION)
+    .catch(error => console.error('[browser-shell] tab search failed', error))
 }
 
 type SidebarOverlaySnapshotTab = {
@@ -231,7 +225,6 @@ function SidebarOverlayEntryPointsInner() {
     activeCellId,
     setActiveTab,
     addTab,
-    restoreRecentlyClosedEntry,
     removeTab,
     reorderTabEntryBlock,
     splitTabWithTab,
@@ -601,41 +594,7 @@ function SidebarOverlayEntryPointsInner() {
         })()
         return
       }
-      if (
-        event.action === 'tab-search' &&
-        typeof event.screenX === 'number' &&
-        typeof event.screenY === 'number' &&
-        typeof event.width === 'number' &&
-        typeof event.height === 'number'
-      ) {
-        const screenX = event.screenX
-        const screenY = event.screenY
-        const width = event.width
-        const height = event.height
-        void (async () => {
-          await prefetchTabSearchFavicons(tabs)
-          const recentlyClosedEntries = await loadTabSearchRecentlyClosedEntries()
-          const result = await window.browserShell.showTabSearchPopover({
-            promptId: generateSidebarOverlayTabSearchPromptId(),
-            anchorRect: {
-              x: screenX - window.screenX,
-              y: screenY - window.screenY,
-              width,
-              height,
-            },
-            tabs: buildTabSearchPopoverEntries(tabs, activeTabId),
-            recentlyClosedEntries,
-            placement: 'left',
-          })
-          await applyTabSearchPopoverResponse(result, {
-            addTab,
-            restoreRecentlyClosedEntry,
-            selectTab: setActiveTab,
-          })
-        })().catch((error) => {
-          console.error('[browser-shell] sidebar overlay tab search failed', error)
-        })
-      }
+      if (event.action === 'tab-search') openTabSearchAction()
     })
   }, [
     activeCellId,
@@ -651,7 +610,6 @@ function SidebarOverlayEntryPointsInner() {
     removeTab,
     reorderTabEntryBlock,
     returnTabTearOutToDockedReplica,
-    restoreRecentlyClosedEntry,
     setActiveTab,
     splitTabWithTab,
     tabSlots,
@@ -683,7 +641,7 @@ function SidebarOverlayEntryPointsInner() {
   return (
     <SidebarOverlayTabSearchShortcut
       onTrigger={() => {
-        void showOrRefreshOverlay({ openTabSearch: true })
+        openTabSearchAction()
       }}
     />
   )

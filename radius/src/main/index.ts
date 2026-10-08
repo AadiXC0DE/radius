@@ -635,7 +635,6 @@ import type {
   OpenProfileWindowResult,
 } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
-import { projectProfileSpaces } from '@shared/profiles/space-projection'
 import {
   DEBUG_LOG_RECORD_CHANNEL,
   type BrowserShellDebugLogPayload,
@@ -1046,7 +1045,6 @@ import { registerSiteMenuHandlers } from '@main/features/site-menu/site-menu'
 import { registerSidebarOverlayHandlers } from '@main/features/sidebar/sidebar-overlay'
 import {
   getNativeBrowserShellIdForWebContents,
-  openNativeBrowserShellTabSearch,
   registerNativeBrowserShellHandlers,
   requestNativeBrowserShellSidebarToggle,
   requestNativeBrowserShellSplitMenu,
@@ -1114,7 +1112,6 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
-import { isFocusModeTabsOverlayEnabled } from '@main/features/settings/feature-gates'
 import {
   initializeAppearanceController,
   onAppearanceSnapshotChanged,
@@ -1174,6 +1171,9 @@ import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/b
 import { browserImportWindowRestore } from '@main/features/profiles/import/browser-import-window-restore'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { createProfileSpaces, readLastActiveSpace } from '@main/features/profiles/window-manager/profile-spaces'
+import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
+import { getProfileColorDefinition } from '@shared/profiles/palette'
+import type { BrowserShellSpace, CreateSpaceInput } from '@shared/profiles/spaces'
 import { createProfileSpaceShortcutHandlers } from '@main/features/profiles/window-manager/profile-space-shortcuts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -1557,7 +1557,9 @@ type CreateManagedWindowOptions = {
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
   chromeStyle?: BrowserWindowChromeStyle
   profileId?: string
+  spaceId?: string
   show?: boolean
+  prewarmSpace?: boolean
   tabSessionWindowId?: string
   beforeLoad?: (window: BrowserWindow) => void
 }
@@ -1595,35 +1597,106 @@ type IncognitoOptInExtensionApi = {
 
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
+const spaceRegistry = getSpaceRegistry()
+const spaceIdsByWindow = new Map<number, string>()
+const spaceCreationRequests = new Map<number, number>()
+const createdSpaceDrafts = new Map<string, { input: string; space: BrowserShellSpace }>()
+// Only never-visited speculative windows are disposable. Claiming one removes
+// it from this set before it can receive user input or normal close semantics.
+const speculativeSpaceWindows = new Set<number>()
+function spaceForWindow(window: BrowserWindow): BrowserShellSpace | null {
+  const id = spaceIdsByWindow.get(window.id)
+  const profileId = profileWindowManager.getWindowProfileId(window.id)
+  if (!profileId || !profileRegistry.getProfile(profileId)) return null
+  return id ? spaceRegistry.get(id) : spaceRegistry.spaceForSession(profileId, getTabSessionWindowId(window.id))
+}
+function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace = false): BrowserWindow {
+  const space = spaceRegistry.get(spaceId)
+  if (!space) throw new Error('The selected Space no longer exists.')
+  const profileId = space.profileId
+  const assigned = new Set(profileWindowManager.getWindowsForProfile(profileId)
+    .map(window => getTabSessionWindowId(window.id)).filter(Boolean))
+  const saved = readTabSessionWindows(profileId).find(window => !assigned.has(window.id)
+    && spaceRegistry.spaceForSession(profileId, window.id)?.id === spaceId)
+  return createAndRegisterManagedWindow({
+    profileId, spaceId, prewarmSpace, show: false, bounds: source.getNormalBounds(),
+    ...(saved ? {
+      tabSessionWindowId: saved.id,
+      browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
+        activeTabId: saved.activeTabId, ...(saved.layout ? { layout: saved.layout } : {}) },
+    } : {}),
+  })
+}
 const profileSpaces = createProfileSpaces({
-  profileId: window => profileWindowManager.getWindowProfileId(window.id),
-  hasProfile: id => Boolean(profileRegistry.getProfile(id)),
+  spaceId: window => spaceForWindow(window)?.id ?? null,
+  hasSpace: id => Boolean(spaceRegistry.get(id)),
   ready: window => waitForNativeBrowserShell(window.webContents),
   prepareTransition: (source, target) => {
     refreshNativeProfileSpaces()
-    const profiles = projectProfileSpaces(profileRegistry.listProfiles(), profileWindowManager.getWindowProfileId(source.id))
-    const from = profiles.findIndex(profile => profile.id === profileWindowManager.getWindowProfileId(source.id))
-    const to = profiles.findIndex(profile => profile.id === profileWindowManager.getWindowProfileId(target.id))
+    const spaces = spaceRegistry.list()
+    const from = spaces.findIndex(space => space.id === spaceForWindow(source)?.id)
+    const to = spaces.findIndex(space => space.id === spaceForWindow(target)?.id)
     transitionNativeBrowserShellSpace(source.webContents, target.webContents, to < from ? -1 : 1)
   },
-  create: (profileId, source) => {
-    const assigned = new Set(profileWindowManager.getWindowsForProfile(profileId)
-      .map(window => getTabSessionWindowId(window.id)).filter(Boolean))
-    const saved = readTabSessionWindows(profileId).find(window => !assigned.has(window.id))
-    return createAndRegisterManagedWindow({
-      profileId, show: false, bounds: source.getNormalBounds(),
-      ...(saved ? {
-        tabSessionWindowId: saved.id,
-        browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
-          activeTabId: saved.activeTabId, ...(saved.layout ? { layout: saved.layout } : {}) },
-      } : {}),
-    })
+  create: createSpaceRuntime,
+  prewarm: {
+    candidates: source => {
+      if (appQuitRequested || !source.isVisible() || getWindowContext(source).mode !== 'browser') return []
+      const current = spaceForWindow(source)
+      if (!current) return []
+      // Stay inside the current cookie/profile partition; do not boot every
+      // account's extensions and pages merely because its dot is visible.
+      const spaces = spaceRegistry.list().filter(space => space.profileId === current.profileId)
+      const index = spaces.findIndex(space => space.id === current.id)
+      return [...spaces.slice(index + 1), ...spaces.slice(0, index)].map(space => space.id)
+    },
+    create: (id, source) => createSpaceRuntime(id, source, true),
+    claimed: window => { speculativeSpaceWindows.delete(window.id) },
+    discard: window => { window.destroy() },
+    schedule: work => {
+      // One second of Space-navigation quiet is an idle grace period, not an
+      // input debounce or animation duration. Foreground switches cancel it.
+      const timer = setTimeout(work, 1_000)
+      timer.unref()
+      return () => clearTimeout(timer)
+    },
   },
-  selected: profileId => {
-    profileRegistry.markOpened(profileId)
+  selected: spaceId => {
+    const space = spaceRegistry.get(spaceId)
+    if (space) profileRegistry.markOpened(space.profileId)
     refreshApplicationMenu()
   },
 })
+
+async function selectBrowserSpace(source: BrowserWindow, spaceId: string): Promise<OpenProfileWindowResult> {
+  if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
+  const space = spaceRegistry.get(spaceId)
+  const profile = space && profileRegistry.getProfile(space.profileId)
+  if (!space || !profile) throw new Error('The selected Space no longer exists.')
+  const result = await profileSpaces.switchTo(source, spaceId)
+  return { windowId: result.window.id, created: result.created, profile: withProfileNewtabOverride(profile) ?? profile }
+}
+
+async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string): Promise<BrowserShellSpace> {
+  if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
+  const key = `${source.id}:${draftId}`
+  const fingerprint = JSON.stringify(input)
+  let draft = createdSpaceDrafts.get(key)
+  if (draft && draft.input !== fingerprint) throw new Error('This Space was already created. Retry without changing the saved details.')
+  if (!draft) {
+    draft = { input: fingerprint, space: spaceRegistry.create(input) }
+    createdSpaceDrafts.set(key, draft)
+    refreshNativeProfileSpaces()
+  }
+  await selectBrowserSpace(source, draft.space.id)
+  return draft.space
+}
+
+function beginBrowserSpaceCreation(source: BrowserWindow): void {
+  if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') return
+  spaceCreationRequests.set(source.id, (spaceCreationRequests.get(source.id) ?? 0) + 1)
+  refreshNativeProfileSpaces()
+}
 const pwaWindowContexts = new Map<number, Exclude<PwaWindowContext, { mode: 'browser' }>>()
 let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | null = null
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
@@ -3795,6 +3868,12 @@ function refreshApplicationMenu(): void {
     openProfileWindow: (profileId) => {
       openProfileWindow(profileId)
     },
+    createSpace: () => {
+      const focused = focusedBrowserShellWindowForShortcut({})
+      const window = focused && spaceForWindow(focused) && getWindowContext(focused).mode === 'browser'
+        ? focused : createAndRegisterManagedWindow()
+      beginBrowserSpaceCreation(window)
+    },
     importFromAnotherBrowser: () => {
       void importFromAnotherBrowser({ mode: 'in-app' })
     },
@@ -3905,7 +3984,8 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     },
     onClosed: (windowId, details) => {
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
-      if (!appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
+      const speculative = speculativeSpaceWindows.delete(windowId)
+      if (!speculative && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
         const closedWindow = removeTabSessionWindow(closedProfileId, details.tabSessionWindowId)
         if (closedWindow) {
           recordRecentlyClosedWindow(closedProfileId, { window: closedWindow })
@@ -3915,6 +3995,9 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       cleanupTabSwitcherSessionsForWindow(windowId)
       closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
       profileWindowManager.unregisterWindow(windowId)
+      spaceIdsByWindow.delete(windowId)
+      spaceCreationRequests.delete(windowId)
+      for (const key of createdSpaceDrafts.keys()) if (key.startsWith(`${windowId}:`)) createdSpaceDrafts.delete(key)
       profileSpaces.forget(windowId)
       refreshApplicationMenu()
     },
@@ -3923,6 +4006,14 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
 
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
+  const focused = BrowserWindow.getFocusedWindow()
+  const currentSpace = focused ? spaceForWindow(focused) : null
+  const space = options.spaceId ? spaceRegistry.get(options.spaceId)
+    : options.tabSessionWindowId ? spaceRegistry.spaceForSession(profileId, options.tabSessionWindowId)
+    : currentSpace?.profileId === profileId ? currentSpace : spaceRegistry.get(profileId)
+  if (!space || space.profileId !== profileId) throw new Error('Invalid Profile for this Space.')
+  options = { ...options, spaceId: space.id,
+    tabSessionWindowId: options.tabSessionWindowId ?? spaceRegistry.newWindowSessionId(space.id) }
   let registered = false
   startupDebug('main:create-and-register-window:start', {
     profileId,
@@ -3935,9 +4026,11 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     ...options,
     profileId,
     beforeLoad: (createdWindow) => {
+      if (options.prewarmSpace) speculativeSpaceWindows.add(createdWindow.id)
       options.beforeLoad?.(createdWindow)
       profileWindowManager.registerWindow(profileId, createdWindow)
-      profileRegistry.markOpened(profileId)
+      spaceIdsByWindow.set(createdWindow.id, space.id)
+      if (!options.prewarmSpace) profileRegistry.markOpened(profileId)
       registered = true
       startupDebug('main:create-and-register-window:registered-before-load', {
         profileId,
@@ -3947,7 +4040,9 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   })
   if (!registered) {
     profileWindowManager.registerWindow(profileId, window)
-    profileRegistry.markOpened(profileId)
+    spaceIdsByWindow.set(window.id, space.id)
+    if (options.prewarmSpace) speculativeSpaceWindows.add(window.id)
+    else profileRegistry.markOpened(profileId)
     startupDebug('main:create-and-register-window:registered-after-create', {
       profileId,
       windowId: window.id,
@@ -3963,7 +4058,9 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   })
   window.on('focus', () => {
     for (const sibling of profileSpaces.activate(window)) sibling.hide()
+    profileSpaces.schedulePrewarm(window)
   })
+  if (options.show !== false) window.once('ready-to-show', () => profileSpaces.schedulePrewarm(window))
   return window
 }
 
@@ -5360,8 +5457,12 @@ async function restoreInitialBrowserWindows(
   }
 
   const lastSpace = readLastActiveSpace()
-  const profileId = resolveProfileId(lastSpace && profileRegistry.getProfile(lastSpace) ? lastSpace : undefined)
+  const selectedSpace = (lastSpace ? spaceRegistry.get(lastSpace) : null)
+    ?? spaceRegistry.get(resolveProfileId())
+  if (!selectedSpace) throw new Error('No initial Space is available.')
+  const profileId = selectedSpace.profileId
   const restoredWindows = readTabSessionWindows(profileId)
+    .filter(window => spaceRegistry.spaceForSession(profileId, window.id)?.id === selectedSpace.id)
   startupDebug('main:restore-initial-windows:profile-state', {
     profileId,
     restoredWindowCount: restoredWindows.length,
@@ -5374,6 +5475,7 @@ async function restoreInitialBrowserWindows(
     })
     createAndRegisterManagedWindow({
       profileId,
+      spaceId: selectedSpace.id,
       ...(options.seedGettingStartedTabs
         ? { browserTabSessionWindow: withGettingStartedTabGroup() }
         : {}),
@@ -6400,13 +6502,11 @@ app.whenReady().then(async () => {
   registerWindowControlHandlers()
   registerProfileIpc({
     openProfileWindow,
-    switchSpace: async (source, profileId) => {
-      if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
-      const result = await profileSpaces.switchTo(source, profileId)
-      const profile = profileRegistry.getProfile(profileId)
-      if (!profile) throw new Error('The selected Space no longer exists.')
-      return { windowId: result.window.id, created: result.created, profile: withProfileNewtabOverride(profile) ?? profile }
-    },
+    switchSpace: (source, profileId) => selectBrowserSpace(source, profileId),
+    listSpaces: () => spaceRegistry.list(),
+    selectSpace: selectBrowserSpace,
+    createSpace: createBrowserSpace,
+    beginSpaceCreation: beginBrowserSpaceCreation,
     openPrivateWindow: () => openPrivateBrowsingWindow(),
     openSettings: (options) => openSettingsWindow(options),
     decorateProfile: withProfileNewtabOverride,
@@ -6485,13 +6585,23 @@ app.whenReady().then(async () => {
       subscribe: onBrowserShellUpdateStateChanged,
       run: expectedAction => runBrowserShellNativeUpdateAction({ expectedAction }),
     },
-    selectSpace: async (source, profileId) => {
-      if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
-      await profileSpaces.switchTo(source, profileId)
-    },
+    selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
+    createSpace: async (source, input, draftId) => { await createBrowserSpace(source, input, draftId) },
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
-      return projectProfileSpaces(profileRegistry.listProfiles(), window ? profileWindowManager.getWindowProfileId(window.id) : null)
+      return spaceRegistry.project(window ? spaceForWindow(window)?.id ?? null : null)
+    },
+    spaceCreationForSender: sender => {
+      const window = BrowserWindow.fromWebContents(sender)
+      const space = window ? spaceForWindow(window) : null
+      return { profileId: space?.profileId ?? '', requestId: window ? spaceCreationRequests.get(window.id) ?? 0 : 0,
+        profiles: space ? profileRegistry.listProfiles().filter(profile => !profile.offTheRecord)
+          .map(profile => ({ id: profile.id, name: profile.name })) : [] }
+    },
+    spaceAccentForSender: sender => {
+      const window = BrowserWindow.fromWebContents(sender)
+      const space = window ? spaceForWindow(window) : null
+      return space ? getProfileColorDefinition(space.color).hex : null
     },
   })
   registerBookmarkHandlers()
@@ -6998,8 +7108,7 @@ app.whenReady().then(async () => {
         resolveWindow: options => options.targetWindow
           ?? (options.source === 'menu' ? focusedBrowserShellWindowForShortcut(options) : null),
         isBrowserWindow: window => getWindowContext(window).mode === 'browser',
-        profileId: window => profileWindowManager.getWindowProfileId(window.id),
-        listProfiles: () => profileRegistry.listProfiles(),
+        spaceIds: window => spaceRegistry.project(spaceForWindow(window)?.id ?? null).map(space => space.id),
         spaces: profileSpaces,
         onError: error => console.error('[spaces] Cannot switch Space:', error),
       }),
@@ -7052,19 +7161,6 @@ app.whenReady().then(async () => {
         if (!window) return
         if (requestNativeBrowserShellSplitMenu(window.webContents)) return
         dispatchBrowserShortcut('tabs.split', {
-          source: options.source,
-          targetWindow: window,
-        })
-      },
-      'tabs.search': (options) => {
-        const window = focusedBrowserShellWindowForShortcut(options)
-        if (!window) return
-        const sender = window.webContents
-        if (getNativeBrowserShellIdForWebContents(sender)) {
-          openNativeBrowserShellTabSearch(sender, isFocusModeTabsOverlayEnabled())
-          return
-        }
-        dispatchBrowserShortcut('tabs.search', {
           source: options.source,
           targetWindow: window,
         })
@@ -7128,9 +7224,9 @@ app.whenReady().then(async () => {
       !window.isDestroyed() && getWindowContext(window).mode === 'browser'
       && profileWindowManager.getWindowProfileId(window.id))
     if (!browserWindows.some(window => window.isVisible() && !window.isMinimized())) {
-      const lastProfileId = readLastActiveSpace()
+      const lastSpaceId = readLastActiveSpace()
       const window = browserWindows.find(window =>
-        profileWindowManager.getWindowProfileId(window.id) === lastProfileId) ?? browserWindows[0]
+        spaceForWindow(window)?.id === lastSpaceId) ?? browserWindows[0]
       if (window) {
         if (window.isMinimized()) window.restore()
         for (const sibling of profileSpaces.activate(window)) sibling.hide()

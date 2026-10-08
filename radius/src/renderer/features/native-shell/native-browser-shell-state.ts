@@ -1,5 +1,6 @@
 import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { resolveBrowserUpdatePresentation } from '@shared/updates/presentation'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotNode, TabSlotsState } from '@renderer/features/tabs/lib/tab-slots'
 import {
@@ -41,6 +42,7 @@ export interface NativeBrowserShellSnapshotInput {
   addressBarPresentation: NativeBrowserShellAddressBarPresentation
   nativeSplitControlEnabled: boolean
   downloadsPresentation: NativeBrowserShellDownloadsPresentation
+  updatePresentation?: NativeBrowserShellState['updatePresentation']
   bookmarkBar?: NativeBrowserShellBookmarkBarPresentation
   splitLayout: TabSlotsState
   tabGroupSections: readonly TabGroup[]
@@ -156,6 +158,7 @@ export function selectNativeBrowserShellState(
     nativeSplitControlEnabled: input.nativeSplitControlEnabled,
     projectsCollapsed: input.legacyCollapsedSectionIds.has('pinned-tab-groups'),
     downloadsPresentation: { ...input.downloadsPresentation },
+    updatePresentation: { ...(input.updatePresentation ?? resolveBrowserUpdatePresentation(null)) },
     bookmarkBar: input.bookmarkBar
       ? {
           ...input.bookmarkBar,
@@ -175,7 +178,10 @@ export function selectNativeBrowserShellState(
       muted: tab.muted,
       ...(tab.faviconStatus ? { faviconStatus: tab.faviconStatus } : {}),
       favicons: (() => {
-        const favicon = input.resolveFavicon(tab.favicons[0])
+        // Restored, unloaded pages can have a saved Chromium favicon without
+        // an announced icon URL yet. The restore warmer caches those pixels
+        // under the page URL too; no page load or network fetch is needed.
+        const favicon = input.resolveFavicon(tab.favicons[0]) ?? input.resolveFavicon(tab.url)
         return favicon ? [favicon] : []
       })(),
     })),

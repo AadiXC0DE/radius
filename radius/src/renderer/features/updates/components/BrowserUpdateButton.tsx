@@ -4,73 +4,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Tooltip from '@renderer/components/native-tooltip'
 import type {
   BrowserShellUpdateState,
-  BrowserShellUpdateStatus,
 } from '@shared/updates/contracts'
+import {
+  getButtonLabel, getTooltipTitle, isDevUpdateButtonPreview, shouldShowUpdateButton,
+} from '@shared/updates/presentation'
 
 type BrowserUpdateButtonVariant = 'icon' | 'pill'
 
 type BrowserUpdateButtonProps = {
   variant?: BrowserUpdateButtonVariant
-}
-
-const VISIBLE_UPDATE_STATUSES = new Set<BrowserShellUpdateStatus>([
-  'update-available',
-  'forced-update-required',
-  'downloading',
-  'downloaded',
-  'ready-to-install',
-  'installing',
-])
-
-function isSameRequestedChannel(state: BrowserShellUpdateState): boolean {
-  return state.channel === state.requestedChannel
-}
-
-function isActionableUpdateButtonState(state: BrowserShellUpdateState): boolean {
-  if (!state.updateChecksEnabled) return false
-  if (!isSameRequestedChannel(state)) return false
-  if (!VISIBLE_UPDATE_STATUSES.has(state.status)) return false
-  return Boolean(
-    state.canDownload ||
-    state.canInstall ||
-    state.status === 'downloading' ||
-    state.status === 'installing',
-  )
-}
-
-function isDevUpdateButtonPreview(state: BrowserShellUpdateState): boolean {
-  return state.dev?.forceUpdateButtonVisible === true && !isActionableUpdateButtonState(state)
-}
-
-function shouldShowUpdateButton(state: BrowserShellUpdateState | null): state is BrowserShellUpdateState {
-  if (!state) return false
-  if (state.dev?.forceUpdateButtonVisible === true) return true
-  return isActionableUpdateButtonState(state)
-}
-
-function getButtonLabel(state: BrowserShellUpdateState): string {
-  if (state.status === 'downloaded' || state.status === 'ready-to-install') {
-    return 'Restart'
-  }
-  return 'Update'
-}
-
-function getTooltipTitle(state: BrowserShellUpdateState): string {
-  if (isDevUpdateButtonPreview(state)) {
-    return 'Update button preview'
-  }
-  if (state.status === 'downloaded' || state.status === 'ready-to-install') {
-    return 'Restart to install update'
-  }
-  if (state.status === 'downloading') {
-    return state.progress !== undefined
-      ? `Downloading update ${Math.round(state.progress)}%`
-      : 'Downloading update'
-  }
-  if (state.status === 'installing') {
-    return 'Installing update'
-  }
-  return state.version ? `Update to ${state.version}` : 'Update available'
 }
 
 export function BrowserUpdateButton({ variant = 'pill' }: BrowserUpdateButtonProps) {

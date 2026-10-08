@@ -562,6 +562,14 @@ test('startup adoption trusts an already-complete native snapshot without a repa
   const first = handle(31)
   const second = handle(32)
   const completeSnapshot = nativeRestoreResult([first, second], [first, second]).snapshot
+  // Native profile-persistent pins may exist without a Radius session payload.
+  // The engine keeps favicon URLs; the native sidebar still needs their pixels.
+  completeSnapshot.states = [
+    { ...completeSnapshot.states[1], url: 'https://two.example/', favicons: [] },
+    { ...completeSnapshot.states[0], url: 'https://one.example/', pinned: true,
+      favicons: ['https://one.example/icon.png'] },
+  ]
+  const warmed: Array<{ tabs: BrowserShellTabSessionSnapshot['tabs']; ids: number[] }> = []
   let transactionCount = 0
   const seedFromNative: boolean[] = []
   let current = workspaceSnapshot()
@@ -610,7 +618,7 @@ test('startup adoption trusts an already-complete native snapshot without a repa
     restoreNativeSession: () => {
       throw new Error('unexpected native session restore')
     },
-    warmFavicons: () => {},
+    warmFavicons: (tabs, handles) => warmed.push({ tabs, ids: handles.map(handle => handle.id) }),
     onCommitted: () => {},
   })
 
@@ -620,6 +628,12 @@ test('startup adoption trusts an already-complete native snapshot without a repa
   assert.deepEqual(seedFromNative, [true, true])
   assert.equal(outcome?.activeTabId, 32)
   assert.deepEqual(outcome?.snapshot.orderedTabIds, [31, 32])
+  assert.equal(warmed.length, 1)
+  assert.deepEqual(warmed[0]?.ids, [31, 32])
+  assert.deepEqual(warmed[0]?.tabs.map(tab => ({ url: tab.url, favicons: tab.favicons })), [
+    { url: 'https://one.example/', favicons: ['https://one.example/icon.png'] },
+    { url: 'https://two.example/', favicons: [] },
+  ], 'warm native metadata by tab ID, not snapshot array position')
 })
 
 test('empty-window bootstrap creates one native tab and preserves empty project groups', () => {
