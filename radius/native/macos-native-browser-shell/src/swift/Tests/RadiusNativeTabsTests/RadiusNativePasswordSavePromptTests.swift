@@ -6,6 +6,43 @@ import XCTest
 
 final class RadiusNativePasswordSavePromptTests: XCTestCase {
   @MainActor
+  func testFullShellRoutesPointerToPromptAfterLayoutAndSpaceHostPreparation() throws {
+    for retainedSpaceHost in [false, true] {
+      let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1100, height: 760),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let content = try XCTUnwrap(window.contentView)
+      let suite = "PasswordPromptHitTest.\(UUID().uuidString)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let state = RadiusNativeBrowserShellState(shellId: "prompt-hit-test", activeTabId: 1,
+        sidebarWidth: 250, singlePaneLayout: .init(enabled: true, targetWebContentsId: 1),
+        tabs: [.init(tabId: 1, title: "Example", url: "https://example.test", active: true)])
+      let controller = RadiusNativeBrowserShellController(sourceView: content, state: state,
+        intentDelivery: .legacyJSON { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
+      XCTAssertTrue(controller.attach())
+      defer { controller.detach() }
+      if retainedSpaceHost { XCTAssertTrue(controller.setSpacePresented(true)) }
+      let request = try JSONDecoder().decode(RadiusNativePasswordSavePromptRequest.self,
+        from: Data(#"{"host":"example.test","appearance":"light"}"#.utf8))
+      XCTAssertTrue(controller.showPasswordSavePrompt(promptId: "prompt", request: request, resolveHandler: { _ in }))
+      for resized in [false, true] {
+        if resized { window.setContentSize(.init(width: 1200, height: 820)) }
+        controller.update(state: state, animated: false)
+        content.layoutSubtreeIfNeeded()
+        for action in ["save", "decline", "never"] {
+          let button = try XCTUnwrap(find(action, in: content))
+          let point = button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: content.superview)
+          let hit = content.hitTest(point)
+          XCTAssertTrue(hit === button,
+            "Expected \(action), got \(String(describing: hit)); retained=\(retainedSpaceHost), resized=\(resized)")
+        }
+      }
+    }
+  }
+
+  @MainActor
   private final class Canvas: NSView {
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
