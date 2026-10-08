@@ -4,6 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { HarnessFailureDetails } from '@shared/chat/harness-failure'
 import { readHarnessStderrLines } from '@main/lib/agent-runtime/extensions/harness-stderr-lines.ts'
 import { isCodexSqliteInitializationFailure } from './app-server-failure.ts'
+import { CodexSqliteStartupDiagnostics } from './sqlite-startup-diagnostics.ts'
 
 import {
   ensureCodexAppServerCommand,
@@ -84,6 +85,8 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   private closed = false
   private initialized = false
   private pendingExit: Promise<void> | null = null
+  private sqliteDiagnostics: CodexSqliteStartupDiagnostics | undefined
+  private closeRequested = false
 
   constructor(options: CodexAppServerClientOptions = {}) {
     super()
@@ -124,25 +127,36 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     let stdoutCloseTimeout: NodeJS.Timeout | undefined
     this.initialized = false
     this.pendingExit = null
+    this.closeRequested = false
+    this.sqliteDiagnostics = child.pid ? new CodexSqliteStartupDiagnostics(child.pid, env, this.options.cwd) : undefined
     const spawnedAt = Date.now()
+    let exitedAt: number | undefined
     let resolveExitDrain!: () => void
     const exitDrained = new Promise<void>((resolve) => { resolveExitDrain = resolve })
     let sqliteInitializationFailed = false
     let exitReported = false
     let drainTimer: ReturnType<typeof setTimeout> | undefined
-    const reportExit = (code: number | null, signal: NodeJS.Signals | null) => {
+    const reportExit = async (code: number | null, signal: NodeJS.Signals | null) => {
       if (exitReported) return
       exitReported = true
       clearTimeout(stdoutCloseTimeout)
       if (drainTimer) clearTimeout(drainTimer)
       this.closed = true
+      this.pendingExit = exitDrained
+      // Keep a snapshot from the busy-wait window and one at failure. Collection
+      // has its own 1.5s deadline and must never turn a native failure into a hang.
+      const sqliteDiagnostics = sqliteInitializationFailed && !this.closeRequested
+        ? await this.sqliteDiagnostics?.failure().catch(() => undefined)
+        : undefined
+      this.sqliteDiagnostics?.stop()
       const failure: HarnessFailureDetails = {
         failureCode: sqliteInitializationFailed ? 'sqlite_state_init_failed' : 'app_server_exited',
         phase: this.initialized ? 'turn' : 'startup',
         exitCode: code,
         signal,
-        processAgeMs: Math.max(0, Date.now() - spawnedAt),
+        processAgeMs: Math.max(0, (exitedAt ?? Date.now()) - spawnedAt),
         ...(sqliteInitializationFailed ? { sqliteCause: 'unknown' as const } : {}),
+        ...(sqliteDiagnostics ? { sqliteDiagnostics } : {}),
       }
       this.failAll(new Error(`Codex app-server exited${code === null ? '' : ` with code ${code}`}${signal ? ` (${signal})` : ''}.`))
       this.emit('exit', code, signal, failure)
@@ -151,11 +165,14 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     logFirstTurnTiming('codex-app-server', 'spawned', { childPid: child.pid ?? null, rustLog: env.RUST_LOG ?? null })
 
     child.once('error', (error) => {
+      this.sqliteDiagnostics?.stop()
       this.failTransport(error)
     })
     // Keep parsing final replies and stderr until close, with a bounded drain.
     child.once('exit', (code, signal) => {
       clearTimeout(stdoutCloseTimeout)
+      exitedAt = Date.now()
+      this.sqliteDiagnostics?.initialized()
       this.pendingExit = exitDrained
       // Exit can precede the final stderr line or turn/completed notification.
       // A descendant may retain the pipes, so never wait indefinitely for close.
@@ -288,6 +305,8 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   }
 
   close(error = new Error('Codex app-server is closed.')): void {
+    this.closeRequested = true
+    this.sqliteDiagnostics?.stop()
     this.closed = true
     this.failAll(error)
     const child = this.child
@@ -327,7 +346,10 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
       this.pending.delete(message.id)
       if (message.error) pending.reject(errorFromRpc(`Codex request ${pending.method} failed`, message.error))
       else {
-        if (pending.method === 'initialize') this.initialized = true
+        if (pending.method === 'initialize') {
+          this.initialized = true
+          this.sqliteDiagnostics?.initialized()
+        }
         pending.resolve(message.result)
       }
       return

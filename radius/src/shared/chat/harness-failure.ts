@@ -1,3 +1,5 @@
+import { selectSqliteStartupDiagnostics, type SqliteStartupDiagnostics } from './sqlite-startup-diagnostics.ts'
+
 /** Content-free diagnostics carried with a terminal harness failure. */
 export interface HarnessFailureDetails {
   failureCode: 'app_server_exited' | 'sqlite_state_init_failed'
@@ -6,6 +8,7 @@ export interface HarnessFailureDetails {
   signal: string | null
   processAgeMs: number
   sqliteCause?: 'unknown'
+  sqliteDiagnostics?: SqliteStartupDiagnostics
 }
 
 const SIGNALS = new Set([
@@ -25,6 +28,7 @@ export function selectHarnessFailureDetails(value: unknown): HarnessFailureDetai
   if (data.exitCode !== null && (typeof data.exitCode !== 'number' || !Number.isInteger(data.exitCode) || data.exitCode < -2147483648 || data.exitCode > 2147483647)) return undefined
   if (data.signal !== null && (typeof data.signal !== 'string' || !SIGNALS.has(data.signal))) return undefined
   if (typeof data.processAgeMs !== 'number' || !Number.isSafeInteger(data.processAgeMs) || data.processAgeMs < 0) return undefined
+  const sqliteDiagnostics = data.failureCode === 'sqlite_state_init_failed' ? selectSqliteStartupDiagnostics(data.sqliteDiagnostics) : undefined
   return {
     failureCode: data.failureCode,
     phase: data.phase,
@@ -33,5 +37,6 @@ export function selectHarnessFailureDetails(value: unknown): HarnessFailureDetai
     processAgeMs: data.processAgeMs,
     // This Codex version discards the inner SQLite error. Never infer its cause.
     ...(data.failureCode === 'sqlite_state_init_failed' ? { sqliteCause: 'unknown' as const } : {}),
+    ...(sqliteDiagnostics ? { sqliteDiagnostics } : {}),
   }
 }

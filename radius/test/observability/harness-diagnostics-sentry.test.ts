@@ -69,6 +69,25 @@ test('terminal failure reports survive scrubbing and ignore worker content and c
   ]) assert.equal(selectHarnessFailureDetails({ ...failure, ...invalid }), undefined)
 })
 
+test('automatic SQLite snapshots retain attribution and file metadata as shallow Sentry extras', () => {
+  const report = buildHarnessFailureReport({ ok: false, reason: 'error', harnessFailure: {
+    failureCode: 'sqlite_state_init_failed', phase: 'startup', exitCode: 1, signal: null, processAgeMs: 5310,
+    sqliteDiagnostics: { childPid: 123, hostPid: 12, snapshots: [{
+      stage: 'startup-wait', atMs: 2001, durationMs: 240, status: 'collected', rootSource: 'child-open-file',
+      processScan: 'ok', matchingProcessCount: 2, freeBytes: 1000000,
+      processes: [{ pid: 456, parentPid: 45, owner: 'codex-desktop', currentChild: false, files: ['state_5.sqlite', 'state_5.sqlite-wal'] }],
+      files: [{ file: 'state_5.sqlite', kind: 'file', bytes: 4096, mode: 0o600 }],
+    }] },
+  } }, context)
+  assert.ok(report)
+  assert.equal(report.options.extra.sqliteCause, 'unknown', 'open descriptors do not prove lock ownership')
+  assert.equal(report.options.extra.sqliteChildPid, 123)
+  assert.deepEqual(report.options.extra.sqliteStartupProcesses, [{ pid: 456, parentPid: 45, owner: 'codex-desktop', currentChild: false, files: 'state_5.sqlite,state_5.sqlite-wal' }])
+  assert.deepEqual(report.options.extra.sqliteStartupFiles, [{ file: 'state_5.sqlite', kind: 'file', bytes: 4096, mode: 0o600 }])
+  assert.equal('sqliteDiagnostics' in report.options.extra, false)
+  assert.deepEqual(passwordFilter(report), report)
+})
+
 function breadcrumbFor(line: string) {
   const classified = classifyCodexAppServerLogLine(line)
   assert.ok(classified)

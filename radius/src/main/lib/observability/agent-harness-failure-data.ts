@@ -14,6 +14,21 @@ export function buildHarnessFailureReport(payload: BrowserShellChatEndPayload, c
   if (payload.ok || payload.reason === 'aborted') return null
   const failure = selectHarnessFailureDetails(payload.harnessFailure)
   if (!failure) return null
+  const { sqliteDiagnostics, ...terminalFailure } = failure
+  const sqliteExtra: Record<string, unknown> = {}
+  if (sqliteDiagnostics) {
+    sqliteExtra.sqliteChildPid = sqliteDiagnostics.childPid
+    sqliteExtra.sqliteHostPid = sqliteDiagnostics.hostPid
+    for (const snapshot of sqliteDiagnostics.snapshots) {
+      const prefix = snapshot.stage === 'startup-wait' ? 'sqliteStartup' : 'sqliteFailure'
+      const { processes, files, ...metadata } = snapshot
+      // Keep arrays at extra's top level: SDK default depth would collapse the
+      // nested snapshot -> processes -> files structure before it reaches Relay.
+      sqliteExtra[prefix] = metadata
+      sqliteExtra[`${prefix}Processes`] = processes?.map((proc) => ({ ...proc, files: proc.files.join(',') }))
+      sqliteExtra[`${prefix}Files`] = files
+    }
+  }
   return {
     message: failure.failureCode === 'sqlite_state_init_failed'
       ? 'Codex local SQLite initialization failed'
@@ -27,7 +42,7 @@ export function buildHarnessFailureReport(payload: BrowserShellChatEndPayload, c
         phase: failure.phase,
       },
       // Correlation comes from main's active turn, never the worker's extras.
-      extra: { ...failure, ...context },
+      extra: { ...terminalFailure, ...sqliteExtra, ...context },
       fingerprint: ['agent-harness-failure', context.provider, failure.failureCode, failure.phase],
     },
   }
