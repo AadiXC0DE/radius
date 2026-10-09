@@ -48,6 +48,30 @@ test('production terminal loads its real engine from file-backed bundles when fe
   } finally { terminal.free() }
 })
 
+for (const crypto of [{}, undefined]) {
+  test(`production terminal initializes without ${crypto ? 'crypto.subtle' : 'crypto'}`, async t => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: crypto })
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor)
+      else Reflect.deleteProperty(globalThis, 'crypto')
+    })
+    t.mock.method(globalThis, 'fetch', () => { throw new TypeError('Failed to fetch') })
+    const { engine } = await builtLoader(t)
+    const loaded = await engine.loadTerminalEngine()
+    const receipt = JSON.parse(await readFile(join(terminalPackage, 'assets/ghostty-vt.build.json'), 'utf8'))
+    assert.equal(engine.getTerminalEngineState().status, 'ready')
+    assert.equal(loaded.evidence.sha256, receipt.sha256)
+    assert.equal(loaded.evidence.selfTestPassed, true)
+    const terminal = loaded.ghostty.createTerminal(40, 4)
+    try {
+      const marker = 'PACKAGED_TERMINAL_READY'
+      terminal.write(marker)
+      assert.equal(terminal.getLine(0).slice(0, marker.length).map(cell => String.fromCodePoint(cell.codepoint)).join(''), marker)
+    } finally { terminal.free() }
+  })
+}
+
 test('a failed initialization can retry, publishes loading, and does not poison future terminals', async t => {
   const { engine } = await builtLoader(t)
   const states = []

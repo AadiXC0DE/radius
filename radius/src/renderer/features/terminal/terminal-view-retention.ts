@@ -1,6 +1,7 @@
 import { FitAddon, Terminal, type IDisposable, type ITheme } from '@inspector/ghostty-terminal'
 import { requireTerminalEngine } from './terminal-engine'
 import { attachTerminalExperience, terminalFontSize } from './terminal-experience'
+import { createTerminalRuntimeId } from './terminal-runtime-id'
 
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 
@@ -225,7 +226,7 @@ export function acquireRetainedTerminalView(
   host.append(screen)
 
   const view: RetainedTerminalView = {
-    ownerId: crypto.randomUUID(),
+    ownerId: createTerminalRuntimeId(),
     retainKey,
     acceptResponses: false,
     pendingInput: '',
