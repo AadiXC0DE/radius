@@ -69,6 +69,36 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     if (!sibling || sibling == window) { napi_throw_error(env, nullptr, "Expected another owned fixture window"); return nullptr; }
     [window orderWindow:NSWindowBelow relativeTo:sibling.windowNumber];
     napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "sample-layout") || !strcmp(command, "scroll-bottom") || !strcmp(command, "scroll-top-row")) {
+    NSScrollView* scroll = control.enclosingScrollView;
+    if (!control || !scroll) { napi_throw_error(env, nullptr, "Expected an owned scrolling tab row"); return nullptr; }
+    if (!strcmp(command, "scroll-bottom")) {
+      [scroll.contentView scrollToPoint:NSMakePoint(0, MAX(0, scroll.documentView.frame.size.height - scroll.contentView.bounds.size.height))];
+      [scroll reflectScrolledClipView:scroll.contentView];
+    }
+    if (!strcmp(command, "scroll-top-row")) {
+      [scroll.contentView scrollToPoint:NSMakePoint(0, control.frame.origin.y)];
+      [scroll reflectScrolledClipView:scroll.contentView];
+    }
+    NSRect frame = [control convertRect:control.bounds toView:window.contentView];
+    mach_timebase_info_data_t timebase; mach_timebase_info(&timebase);
+    // ScreenCaptureKit display timestamps use the absolute host clock, which
+    // differs from the continuous clock after sleep. Bracket a paired anchor.
+    uint64_t start = mach_continuous_time();
+    uint64_t absolute = mach_absolute_time();
+    uint64_t end = mach_continuous_time();
+    uint64_t nanos = (uint64_t)((long double)(start + (end - start) / 2) * timebase.numer / timebase.denom);
+    uint64_t absoluteNanos = (uint64_t)((long double)absolute * timebase.numer / timebase.denom);
+    uint64_t uncertainty = (uint64_t)((long double)(end - start) * timebase.numer / timebase.denom);
+    NSDictionary* sample = @{ @"hostContinuousNs": [NSString stringWithFormat:@"%llu", nanos],
+      @"hostAbsoluteNs": [NSString stringWithFormat:@"%llu", absoluteNanos],
+      @"clockAnchorUncertaintyNs": [NSString stringWithFormat:@"%llu", uncertainty],
+      @"x": @(frame.origin.x), @"y": @(frame.origin.y), @"width": @(frame.size.width), @"height": @(frame.size.height),
+      @"scrollY": @(scroll.contentView.bounds.origin.y), @"documentHeight": @(scroll.documentView.frame.size.height),
+      @"viewportY": @(scroll.frame.origin.y), @"viewportHeight": @(scroll.frame.size.height),
+      @"scale": @(window.backingScaleFactor) };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:sample options:0 error:nil] encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
   } else if (!strcmp(command, "geometry")) {
     NSView* sidebar = Find(window.contentView, @"radius.native-shell.sidebar");
     if (!sidebar) { napi_throw_error(env, nullptr, "No authoritative native sidebar"); return nullptr; }

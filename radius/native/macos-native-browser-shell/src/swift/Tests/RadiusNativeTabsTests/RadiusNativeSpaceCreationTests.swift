@@ -224,6 +224,28 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     }
   }
 
+  func testHeaderStartsWithTitleWithoutArtworkOrReservedArtworkSpace() throws {
+    for width: CGFloat in [180, 320, 600] {
+      for dark in [false, true] {
+        let view = RadiusNativeSpaceCreationView(frame: .init(x: 0, y: 0, width: width, height: 600))
+        view.begin(options: options, dark: dark)
+        view.layoutSubtreeIfNeeded()
+        let body = try XCTUnwrap(view.bodyScroll.documentView)
+        XCTAssertTrue(body.subviews.compactMap { $0 as? NSImageView }.isEmpty)
+        let labels = body.subviews.compactMap { $0 as? NSTextField }
+        let heading = try XCTUnwrap(labels.first { $0.stringValue == "Create a Space" })
+        let detail = try XCTUnwrap(labels.first { $0 !== heading })
+        let nameRow = try XCTUnwrap(view.nameField.superview)
+        XCTAssertEqual(heading.frame.minY, RadiusNativeSpaceCreationLayout.topInset)
+        XCTAssertEqual(heading.frame.midX, body.bounds.midX)
+        XCTAssertEqual(detail.frame.minY - heading.frame.maxY, 8)
+        XCTAssertEqual(nameRow.frame.minY - detail.frame.maxY, 16)
+        XCTAssertEqual(nameRow.frame.minX, heading.frame.minX)
+        XCTAssertEqual(nameRow.frame.width, heading.frame.width)
+      }
+    }
+  }
+
   func testFormGridHasSharedColumnsCenterlinesAndBoundedProfileChips() {
     let font = NSFont.systemFont(ofSize: 13, weight: .medium)
     let labelWidth = "Profile".size(withAttributes: [.font: font]).width
@@ -566,8 +588,9 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
         try XCTUnwrap(full.representation(using: .png, properties: [:])).write(to:
           URL(fileURLWithPath: directory).appendingPathComponent(dark ? "space-canvas-dark.png" : "space-canvas-light.png"))
         let body = try XCTUnwrap(form.bodyScroll.documentView)
-        let crop = CGRect(x: 0, y: RadiusNativeSpaceCreationLayout.topInset + 150, width: body.bounds.width,
-          height: form.themePicker.frame.maxY - RadiusNativeSpaceCreationLayout.topInset - 150 + 8)
+        let formTop = try XCTUnwrap(form.nameField.superview).frame.minY - RadiusNativeSpaceFormGeometry.gap
+        let crop = CGRect(x: 0, y: formTop, width: body.bounds.width,
+          height: form.themePicker.frame.maxY - formTop + RadiusNativeSpaceFormGeometry.gap)
         // Crop the composed window, not a transparent layer-backed subtree.
         let local = body.convert(crop, to: whole)
         let scale = CGFloat(full.pixelsWide) / whole.bounds.width

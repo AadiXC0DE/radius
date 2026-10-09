@@ -220,7 +220,7 @@ struct RadiusNativeSpaceCreationLayout {
   static let inset: CGFloat = 16
   static let topInset: CGFloat = 34
 
-  init(size: CGSize, formBottom: CGFloat? = nil) {
+  init(size: CGSize, formBottom: CGFloat) {
     let width = max(0, size.width - Self.inset * 2)
     let height = max(0, size.height)
     top = Self.topInset
@@ -230,7 +230,7 @@ struct RadiusNativeSpaceCreationLayout {
       height: min(28, max(0, height - buttonY - 44)))
     error = .init(x: Self.inset, y: max(0, buttonY - 48), width: width, height: min(42, buttonY))
     bodyViewport = .init(x: 0, y: 0, width: max(0, size.width), height: max(0, error.minY - 8))
-    bodyHeight = max(bodyViewport.height, (formBottom ?? top + 290) + RadiusNativeSpaceFormGeometry.gap)
+    bodyHeight = max(bodyViewport.height, formBottom + RadiusNativeSpaceFormGeometry.gap)
   }
 }
 
@@ -306,7 +306,6 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
   let bodyScroll = RadiusNativeShellScrollView()
   private let bodyClip = RadiusNativeShellClipView()
   private let body = RadiusNativeSpaceCreationBody()
-  private let art = NSImageView()
   private let heading = NSTextField(labelWithString: "Create a Space")
   private let detail = NSTextField(wrappingLabelWithString: "Separate your tabs for life,\nwork, projects, and more.")
   let nameField = NSTextField()
@@ -351,9 +350,6 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     isHidden = true
     setAccessibilityIdentifier("radius.native-shell.space-creation")
     setAccessibilityRole(.group); setAccessibilityLabel("Create a Space")
-    art.image = Self.spaceArtwork()
-    art.imageScaling = .scaleProportionallyUpOrDown
-    art.setAccessibilityElement(false)
     heading.font = .systemFont(ofSize: 17, weight: .semibold); heading.alignment = .center
     detail.font = .systemFont(ofSize: 14); detail.alignment = .center
     nameField.placeholderString = "Space name…"
@@ -425,7 +421,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     bodyScroll.contentView = bodyClip
     bodyScroll.documentView = body
     addSubview(bodyScroll)
-    for view in [art, heading, detail, nameRow, profileRow, themePicker] { body.addSubview(view) }
+    for view in [heading, detail, nameRow, profileRow, themePicker] { body.addSubview(view) }
     for view in [errorLabel, createButton, cancelButton] {
       addSubview(view)
     }
@@ -562,16 +558,15 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
   override func layout() {
     super.layout()
     let inset = RadiusNativeSpaceCreationLayout.inset, width = max(0, bounds.width - inset * 2)
-    let rows = RadiusNativeSpaceFormGeometry(width: width, top: RadiusNativeSpaceCreationLayout.topInset + 158,
+    let rows = RadiusNativeSpaceFormGeometry(width: width, top: RadiusNativeSpaceCreationLayout.topInset + 100,
       profileLabelWidth: profileLabel.stringValue.size(withAttributes: [.font: profileLabel.font!]).width,
       profileTitleWidth: (profilePicker.titleOfSelectedItem ?? "Choose Profile").size(withAttributes: [.font: profilePicker.font!]).width)
     let layout = RadiusNativeSpaceCreationLayout(size: bounds.size, formBottom: rows.theme.maxY)
     let top = layout.top
     bodyScroll.frame = layout.bodyViewport
     body.frame = .init(x: 0, y: 0, width: bounds.width, height: layout.bodyHeight)
-    art.frame = .init(x: bounds.midX - 30, y: top, width: 60, height: 48)
-    heading.frame = .init(x: inset, y: top + 58, width: width, height: 24)
-    detail.frame = .init(x: inset, y: top + 90, width: width, height: 52)
+    heading.frame = .init(x: inset, y: top, width: width, height: 24)
+    detail.frame = .init(x: inset, y: heading.frame.maxY + RadiusNativeSpaceFormGeometry.gap, width: width, height: 52)
     nameRow.frame = rows.name
     nameIcon.frame = RadiusNativeSpaceFormGeometry.leadingIcon(in: nameRow.bounds)
     let nativeTextInset = RadiusNativeSpaceFormGeometry.textInset(for: nameField)
@@ -633,24 +628,5 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
   override func cancelOperation(_ sender: Any?) {
     if profileInfoPopover?.isShown == true { dismissProfileInfo() }
     else { cancel() }
-  }
-
-  private static func spaceArtwork() -> NSImage {
-    NSImage(size: .init(width: 72, height: 48), flipped: true) { _ in
-      for (x, angle, emoji) in [(7.0, -12.0, "🌴"), (39.0, 12.0, "📚"), (23.0, 0.0, "💻")] {
-        NSGraphicsContext.saveGraphicsState()
-        let transform = NSAffineTransform()
-        transform.translateX(by: x + 13, yBy: 25)
-        transform.rotate(byDegrees: angle)
-        transform.concat()
-        let card = NSBezierPath(roundedRect: .init(x: -14, y: -19, width: 28, height: 38), xRadius: 3, yRadius: 3)
-        NSColor.white.setFill(); card.fill()
-        NSColor.black.withAlphaComponent(0.10).setStroke(); card.lineWidth = 0.5; card.stroke()
-        (emoji as NSString).draw(in: .init(x: -12, y: -12, width: 24, height: 26),
-          withAttributes: [.font: NSFont.systemFont(ofSize: 21)])
-        NSGraphicsContext.restoreGraphicsState()
-      }
-      return true
-    }
   }
 }

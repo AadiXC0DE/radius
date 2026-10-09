@@ -64,7 +64,7 @@ final class RadiusNativeSpaceCreationWindowDragTests: XCTestCase {
       ?? content.convert(event.locationInWindow, from: nil))
   }
 
-  func testDraftBackgroundArtworkAndLabelsHandOriginalPressToAppKit() throws {
+  func testDraftBackgroundAndLabelsHandOriginalPressToAppKit() throws {
     for height: CGFloat in [420, 780] {
       try withDraft(height: height) { _, window, content, form, canvas, intents in
         let draft = form.draftId, frames = [form.frame, canvas.frame], initialIntents = intents().count
@@ -74,7 +74,7 @@ final class RadiusNativeSpaceCreationWindowDragTests: XCTestCase {
           (form, .init(x: form.bounds.midX, y: form.createButton.frame.maxY + 3)),
           (canvas, .init(x: canvas.bounds.midX, y: canvas.bounds.midY))]
         let document = try XCTUnwrap(form.bodyScroll.documentView)
-        for y in [top + 24, top + 70, top + 116] {
+        for y in [top + 12, top + 48, top + 92] {
           let point = CGPoint(x: document.bounds.midX, y: y)
           if document.visibleRect.contains(point) { targets.append((document, point)) }
         }

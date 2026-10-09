@@ -4601,19 +4601,34 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Equal utility lanes keep the dot cluster centered on the entire sidebar,
     // even when Downloads has nothing to show. All controls share one baseline.
     layoutSidebarFooter()
-    projectsHeaderView.frame = CGRect(
+    let projectsHeaderFrame = CGRect(
       x: 0,
       y: scene.projectsHeaderTop,
       width: sidebarWidth,
       height: CGFloat(metrics.projectsHeaderHeight)
     )
     let scrollTop = scene.projectsHeaderTop + CGFloat(metrics.projectsHeaderHeight)
-    tabScrollView.frame = CGRect(
+    let scrollFrame = CGRect(
       x: 0,
       y: scrollTop,
       width: sidebarWidth,
       height: max(0, sidebarView.bounds.height - scrollTop - RadiusNativeSidebarBrowserGeometry.footerHeight)
     )
+    // Pinned rows change the origin of the whole scrolling section. Its parent
+    // geometry must use the same clock as the tiles, not jump ahead of them.
+    let animateSidebarContainers = animated && sidebarReconciliationKey != nil
+      && activeProjectedScene == nil && draggedItemID == nil
+      && sidebarReconciliationKey?.scene.projectsHeaderTop != scene.projectsHeaderTop
+      && tabScrollView.frame.width == scrollFrame.width
+    for (view, frame, key) in [
+      (projectsHeaderView as NSView, projectsHeaderFrame, "sidebar:projects-header"),
+      (tabScrollView as NSView, scrollFrame, "sidebar:scroll-viewport")
+    ] {
+      motionCoordinator.setFrameEased(frame, for: view, key: key,
+        animated: animateSidebarContainers,
+        durationMilliseconds: motion.forTabRowTransitions.rowDurationMilliseconds,
+        configuration: motion, preserveActiveAnimation: activeProjectedScene == nil && draggedItemID == nil)
+    }
     let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth)
     sidebarSearchView.frame = sidebarAddress
     sidebarSearchView.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarPresented || browserChromeHidden
@@ -7066,12 +7081,23 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
 
     presentationItems = nextItems
-    tabDocumentView.frame = CGRect(
+    let documentFrame = CGRect(
       x: 0,
       y: 0,
       width: CGFloat(metrics.sidebarWidth),
       height: scene.scrollContentHeight
     )
+    // Shrinking a scrolled document clamps NSClipView's origin immediately.
+    // Ease the document extent with the rows so a close at the bottom cannot
+    // jump down a row and then animate back up to the same on-screen position.
+    let shrinkingDocument = documentFrame.height < tabDocumentView.frame.height
+    motionCoordinator.setFrameEased(documentFrame, for: tabDocumentView,
+      key: "sidebar:scroll-document",
+      animated: animated && shrinkingDocument && previousScene != nil
+        && rowMotionDurationMilliseconds == nil && draggedItemID == nil
+        && documentFrame.width == tabDocumentView.frame.width,
+      durationMilliseconds: rowDuration, configuration: motion,
+      preserveActiveAnimation: rowMotionDurationMilliseconds == nil && draggedItemID == nil)
     let accessibilityStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.rowAccessibility, startedAt: accessibilityStart, nativeRevision: state.nativeRevision) }
     tabDocumentView.setAccessibilityElement(true)
@@ -7108,7 +7134,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       let visibleBefore = performanceTrace.enabled ? tabDocumentView.visibleRect : nil
       let previousRevealedTabId = lastScrolledActiveTabId
       let requestedRect = activeRow.frame.insetBy(dx: 0, dy: -4)
-      let returned = tabDocumentView.scrollToVisible(requestedRect)
+      // A visible successor does not need another four points of reveal
+      // padding. At the top edge that would nudge every row before its reflow.
+      let returned = tabDocumentView.visibleRect.contains(activeRow.frame)
+        ? false : tabDocumentView.scrollToVisible(requestedRect)
       lastScrolledActiveTabId = state.activeTabId
       if let visibleBefore {
         performanceTrace.recordTabReveal(
