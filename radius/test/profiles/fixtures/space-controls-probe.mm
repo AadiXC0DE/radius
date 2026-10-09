@@ -45,7 +45,24 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
   [window.contentView layoutSubtreeIfNeeded];
   NSView* control = Find(window.contentView, [NSString stringWithUTF8String:value]);
   if (!strcmp(command, "favicon")) control = FindFavicon(control);
-  if (!strcmp(command, "order-behind")) {
+  if (!strcmp(command, "foreground")) {
+    napi_create_int32(env, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier, &result);
+  } else if (!strcmp(command, "press-page")) {
+    NSDictionary* point = [NSJSONSerialization JSONObjectWithData:
+      [[NSString stringWithUTF8String:value] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    NSPoint location = [window.contentView convertPoint:NSMakePoint([point[@"x"] doubleValue], [point[@"y"] doubleValue]) toView:nil];
+    NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
+    if (![NSStringFromClass(hit.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) {
+      napi_throw_error(env, nullptr, "Native page did not regain pointer ownership"); return nullptr;
+    }
+    for (NSNumber* type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+      NSEvent* event = [NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue location:location modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+        eventNumber:1 clickCount:1 pressure:0];
+      if (type.unsignedIntegerValue == NSEventTypeLeftMouseDown) [hit mouseDown:event]; else [hit mouseUp:event];
+    }
+    napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "order-behind")) {
     NSInteger number = [[NSString stringWithUTF8String:value] integerValue];
     NSWindow* sibling = nil;
     for (NSWindow* candidate in NSApp.windows) if (candidate.windowNumber == number) sibling = candidate;
@@ -102,7 +119,7 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       @"radius.native-sidebar.presentation.collapsed-section-ids": @[],
     } forName:NSArgumentDomain];
     napi_get_boolean(env, true, &result);
-  } else if (!strcmp(command, "verify-hover")) {
+  } else if (!strcmp(command, "verify-hover") || !strcmp(command, "verify-popup-hover")) {
     if (![control isKindOfClass:NSButton.class] || control.isHiddenOrHasHiddenAncestor) {
       napi_throw_error(env, nullptr, "Expected a visible owned hover button"); return nullptr;
     }
@@ -111,14 +128,16 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     [control updateTrackingAreas];
     NSPoint center = NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds));
     NSPoint location = [control convertPoint:center toView:nil];
-    NSView* hit = [window.contentView hitTest:[window.contentView convertPoint:location fromView:nil]];
+    NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
     BOOL tracked = NO;
     for (NSTrackingArea* area in control.trackingAreas) {
       if (area.owner == control && (area.options & NSTrackingMouseEnteredAndExited)) {
-        if ((area.options & NSTrackingInVisibleRect) || !NSContainsRect(control.bounds, area.rect)) {
+        const bool visibleRect = area.options & NSTrackingInVisibleRect;
+        if ((visibleRect && strcmp(command, "verify-popup-hover")) ||
+            (!visibleRect && !NSContainsRect(control.bounds, area.rect))) {
           napi_throw_error(env, nullptr, "Hover tracking escaped the control bounds"); return nullptr;
         }
-        tracked |= NSPointInRect(center, area.rect);
+        tracked |= visibleRect || NSPointInRect(center, area.rect);
       }
     }
     if (!tracked || hit != control) {
@@ -193,6 +212,33 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
         context:nil eventNumber:1 clickCount:1 pressure:0]];
     }
     napi_get_boolean(env, true, &result);
+  } else if (!strcmp(command, "hit-test")) {
+    if (!control) { napi_throw_error(env, nullptr, "Missing owned pointer target"); return nullptr; }
+    NSPoint location = [control convertPoint:NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds)) toView:nil];
+    NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
+    NSMutableArray* siblings = [NSMutableArray array];
+    for (NSView* view in window.contentView.subviews) {
+      NSView* candidate = [view hitTest:[window.contentView convertPoint:location fromView:nil]];
+      [siblings addObject:@{ @"class": NSStringFromClass(view.class), @"id": view.accessibilityIdentifier ?: @"",
+        @"frame": NSStringFromRect(view.frame), @"z": @(view.layer.zPosition), @"hidden": @(view.hidden),
+        @"hit": candidate ? NSStringFromClass(candidate.class) : @"nil" }];
+    }
+    NSDictionary* detail = @{ @"reached": @(hit == control), @"hit": hit ? NSStringFromClass(hit.class) : @"nil",
+      @"point": NSStringFromPoint(location), @"siblings": siblings };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:detail options:0 error:nil]
+      encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
+  } else if (!strcmp(command, "select-chooser-item")) {
+    // Fixture setup only. Pointer-routing assertions still go through the
+    // window hit test and native mouse tracking for the confirmation button.
+    NSScrollView* scroll = (NSScrollView*)Find(window.contentView, @"radius.chooser-dialog.items");
+    NSTableView* table = [scroll isKindOfClass:NSScrollView.class] ? (NSTableView*)scroll.documentView : nil;
+    NSInteger row = [[NSString stringWithUTF8String:value] integerValue];
+    if (![table isKindOfClass:NSTableView.class] || row < 0 || row >= table.numberOfRows) {
+      napi_throw_error(env, nullptr, "Expected an owned chooser row"); return nullptr;
+    }
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+    napi_get_boolean(env, table.selectedRow == row, &result);
   } else if (!strcmp(command, "press")) {
     if (![control isKindOfClass:NSButton.class] || ![(NSButton*)control isEnabled] || control.isHiddenOrHasHiddenAncestor) {
       napi_throw_error(env, nullptr, "Expected an enabled owned button"); return nullptr;
@@ -200,15 +246,16 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     [control scrollRectToVisible:control.bounds];
     [window.contentView layoutSubtreeIfNeeded];
     NSPoint location = [control convertPoint:NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds)) toView:nil];
-    NSView* hit = [window.contentView hitTest:[window.contentView convertPoint:location fromView:nil]];
+    NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
     if (hit != control) { napi_throw_error(env, nullptr, "Button was not reached by window hit testing"); return nullptr; }
     NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:location modifierFlags:0
       timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
       eventNumber:1 clickCount:1 pressure:0];
     [NSApp postEvent:up atStart:YES];
-    [hit mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:location modifierFlags:0
+    NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:location modifierFlags:0
       timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
-      eventNumber:1 clickCount:1 pressure:1]];
+      eventNumber:1 clickCount:1 pressure:1];
+    [hit mouseDown:down];
     napi_get_boolean(env, true, &result);
   } else if (!strcmp(command, "pick-menu")) {
     NSDictionary* request = [NSJSONSerialization JSONObjectWithData:
