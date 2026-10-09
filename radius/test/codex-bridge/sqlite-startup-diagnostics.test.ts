@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, mkdir, open, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, open, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -74,7 +74,9 @@ test('automatic failure capture records open handles and bad database paths with
     assert.equal(snapshot.status, 'collected')
     assert.equal(snapshot.rootSource, 'child-open-file')
     assert.equal(snapshot.rootKind, 'directory')
-    assert.equal(snapshot.processScan, 'ok')
+    // A busy machine may exceed the directory-wide lsof deadline; the child
+    // descriptor and filesystem evidence must survive that partial result.
+    assert.ok(['ok', 'unavailable'].includes(snapshot.processScan ?? ''))
     assert.equal(snapshot.files?.find((file) => file.file === 'logs_2.sqlite')?.kind, 'directory')
     assert.equal(snapshot.processes?.find((proc) => proc.pid === process.pid)?.currentChild, true)
     assert.ok(snapshot.processes?.find((proc) => proc.pid === process.pid)?.files.includes('state_5.sqlite'))
@@ -82,6 +84,28 @@ test('automatic failure capture records open handles and bad database paths with
     assert.doesNotMatch(JSON.stringify(result), /private|database content|\/Users\/|\/var\//)
   } finally { capture.stop(); await handle.close(); await rm(root, { recursive: true, force: true }) }
 })
+
+for (const directoryScanAvailable of [true, false]) {
+  test(`child evidence survives a ${directoryScanAvailable ? 'complete' : 'timed-out'} directory scan`, { skip: process.platform !== 'darwin' }, async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'radius-sqlite-partial-')))
+    const capture = new CodexSqliteStartupDiagnostics(100, { CODEX_SQLITE_HOME: root }, root, async (command, args) => {
+      if (command === '/bin/ps') return '100 1 /some/codex\n200 1 /some/other\n'
+      if (args.includes('-p')) return `p100\nn${root}/state_5.sqlite\n`
+      assert.ok(args.includes('+d'))
+      return directoryScanAvailable ? `p100\nn${root}/state_5.sqlite\np200\nn${root}/logs_2.sqlite\n` : null
+    })
+    try {
+      const snapshot = (await capture.failure()).snapshots[0]
+      assert.equal(snapshot.status, 'collected')
+      assert.equal(snapshot.rootSource, 'child-open-file')
+      assert.equal(snapshot.processScan, directoryScanAvailable ? 'ok' : 'unavailable')
+      assert.equal(snapshot.matchingProcessCount, directoryScanAvailable ? 2 : 1)
+      assert.deepEqual(snapshot.processes?.[0], {
+        pid: 100, parentPid: 1, owner: 'unknown', currentChild: true, files: ['state_5.sqlite'],
+      })
+    } finally { capture.stop(); await rm(root, { recursive: true, force: true }) }
+  })
+}
 
 test('fast initialization cancels the delayed startup snapshot', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'radius-sqlite-fast-'))

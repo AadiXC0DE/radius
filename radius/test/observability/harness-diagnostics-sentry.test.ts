@@ -10,6 +10,8 @@ import { buildHarnessDiagnosticBreadcrumb } from '../../src/main/lib/agent-runti
 import { buildTurnStallData } from '../../src/main/lib/observability/agent-turn-stall-data.ts'
 import { buildHarnessFailureReport } from '../../src/main/lib/observability/agent-harness-failure-data.ts'
 import { selectHarnessFailureDetails } from '../../src/shared/chat/harness-failure.ts'
+import { CliLoginDiagnostics } from '../../src/main/lib/agent-runtime/cli-login-diagnostics.ts'
+import { buildClaudeLoginFailureReport } from '../../src/main/lib/observability/cli-login-failure-data.ts'
 import {
   checkTurnStall,
   createTurnStallState,
@@ -39,6 +41,30 @@ function passwordFilter(value: unknown, key = ''): unknown {
 
 const context = { requestId: 'req-1', turnId: 'turn-1', runId: 'run-1', conversationId: 'conv-1', provider: 'codex-bridge', model: 'gpt-5.6-sol' }
 const at = '2026-10-07T15:00:00.000Z'
+
+test('Claude login reports retain phase and failure evidence through credential scrubbing', () => {
+  for (const [output, failureKind] of [
+    ['certificate verify failed', 'certificate'], ['ECONNREFUSED', 'connection'],
+    ['invalid_grant', 'rejected'], ['posix_spawnp failed', 'launch'],
+  ]) {
+    const diagnostics = new CliLoginDiagnostics()
+    diagnostics.started()
+    diagnostics.observe('https://claude.com/cai/oauth/')
+    diagnostics.observe(`authorize?state=private-state&code=private-code\n${output}`)
+    // Once recognized, phase and classification survive the bounded tail rolling over.
+    diagnostics.observe('x'.repeat(10_000))
+    diagnostics.exited(1, 0)
+    const report = buildClaudeLoginFailureReport(diagnostics.failure(new Error('private raw error')), {
+      attemptId: 'attempt-1', phase: 'login-process', durationMs: 0,
+    })
+    assert.equal(report?.options.tags.failureKind, failureKind)
+    assert.equal(report?.options.tags.phase, 'browser-sign-in')
+    assert.equal(report?.options.extra.exitCode, 1)
+    assert.equal(report?.options.extra.browserLinkSeen, true)
+    assert.doesNotMatch(JSON.stringify(report), /private|https:|state=|code=/)
+    assert.deepEqual(passwordFilter(report), report)
+  }
+})
 
 test('SQLite startup failures retain classification without exposing native paths', () => {
   const breadcrumb = breadcrumbFor('Error: failed to initialize sqlite state runtime under /Users/private-name/.codex: failed to initialize state runtime at /Users/private-name/.codex')

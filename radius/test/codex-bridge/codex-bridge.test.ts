@@ -818,12 +818,12 @@ test('codex app-server client rejects JSON-RPC errors and pending requests on ex
   }
 })
 
-test('codex client bounds exit draining when a descendant retains stderr', { timeout: 10000 }, async () => {
+test('codex client bounds exit draining plus diagnostics when a descendant retains stderr', { timeout: 10000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'radius-codex-exit-drain-'))
   const runtime = await writeFakeBundledCodex(dir, `
     const { spawn } = await import('node:child_process')
     const { writeSync } = await import('node:fs')
-    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1800)'], { stdio: ['ignore', 'ignore', 2] })
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4500)'], { stdio: ['ignore', 'ignore', 2] })
     writeSync(2, 'Error: failed to initialize sqlite state runtime under /tmp/example: failed to initialize state runtime at /tmp/example\\n')
     process.exit(1)
   `)
@@ -837,10 +837,11 @@ test('codex client bounds exit draining when a descendant retains stderr', { tim
   try {
     const started = Date.now()
     await assert.rejects(client.initialize(), /exited with code 1/)
-    assert.ok(Date.now() - started < 1700, 'pending RPC should reject before the inherited pipe closes')
+    // The 1s pipe drain and 1.5s snapshot deadline both precede RPC rejection.
+    assert.ok(Date.now() - started < 3500, 'bounded drain and diagnostics should finish before the inherited pipe closes')
     assert.equal(exits, 1)
     // A later close event must not report the same exit a second time.
-    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, started + 5000 - Date.now())))
     assert.equal(exits, 1)
   } finally {
     client.close()

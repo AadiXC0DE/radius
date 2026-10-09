@@ -117,7 +117,12 @@ export class CodexSqliteStartupDiagnostics {
   private slowSnapshot: Promise<SqliteStartupSnapshot> | undefined
   private readonly controllers = new Set<AbortController>()
 
-  constructor(private readonly childPid: number, env: NodeJS.ProcessEnv, cwd = process.cwd()) {
+  constructor(
+    private readonly childPid: number,
+    env: NodeJS.ProcessEnv,
+    cwd = process.cwd(),
+    private readonly runCommand = commandOutput,
+  ) {
     this.root = {
       path: resolve(cwd, env.CODEX_SQLITE_HOME?.trim() || env.CODEX_HOME?.trim() || join(homedir(), '.codex')),
       source: env.CODEX_SQLITE_HOME?.trim() ? 'environment' : 'codex-home-fallback',
@@ -170,8 +175,8 @@ export class CodexSqliteStartupDiagnostics {
 
   private async collect(signal: AbortSignal): Promise<Partial<SqliteStartupSnapshot>> {
     const [childFiles, processOutput] = await Promise.all([
-      commandOutput('/usr/sbin/lsof', ['-nP', '-w', '-Fpn', '-p', String(this.childPid)], signal),
-      commandOutput('/bin/ps', ['-axo', 'pid=,ppid=,comm='], signal),
+      this.runCommand('/usr/sbin/lsof', ['-nP', '-w', '-Fpn', '-p', String(this.childPid)], signal),
+      this.runCommand('/bin/ps', ['-axo', 'pid=,ppid=,comm='], signal),
     ])
     const observed = parseSqliteOpenFiles(childFiles ?? '').find((file) => file.pid === this.childPid)
     if (observed) this.root = { path: dirname(observed.path), source: 'child-open-file' }
@@ -179,11 +184,13 @@ export class CodexSqliteStartupDiagnostics {
     if (signal.aborted) return {}
     const [metadata, openFiles] = await Promise.all([
       directoryMetadata(root.path),
-      commandOutput('/usr/sbin/lsof', ['-nP', '-w', '-Fpn', '+d', root.path], signal),
+      this.runCommand('/usr/sbin/lsof', ['-nP', '-w', '-Fpn', '+d', root.path], signal),
     ])
     const table = parseProcessTable(processOutput ?? '')
     const byPid = new Map<number, Set<string>>()
-    for (const file of parseSqliteOpenFiles(openFiles ?? '')) {
+    // A system-wide lsof scan can exceed its deadline on a busy machine. Keep
+    // descriptors already observed in the child, while marking the scan incomplete.
+    for (const file of [...parseSqliteOpenFiles(childFiles ?? ''), ...parseSqliteOpenFiles(openFiles ?? '')]) {
       if (dirname(file.path) !== root.path) continue
       const files = byPid.get(file.pid) ?? new Set<string>()
       files.add(basename(file.path))
