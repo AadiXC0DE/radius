@@ -141,6 +141,29 @@ test('missing or corrupted Ghostty cannot pass as a working terminal', async () 
   await assert.rejects(instantiateGhostty(corrupted), /integrity/)
 })
 
+test('without Web Crypto, corruption is still rejected before any Wasm compilation', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} })
+  t.after(() => Object.defineProperty(globalThis, 'crypto', descriptor))
+  const compile = t.mock.method(WebAssembly, 'compile', () => {
+    throw new Error('unverified bytes must never reach the compiler')
+  })
+  const artifact = new Uint8Array(await readFile(wasmPath))
+  for (const index of [0, Math.floor(artifact.length / 2), artifact.length - 1]) {
+    const corrupted = artifact.slice()
+    corrupted[index] ^= 1
+    await assert.rejects(instantiateGhostty(corrupted), /integrity/)
+  }
+  await assert.rejects(instantiateGhostty(new Uint8Array()), /integrity/)
+  assert.equal(compile.mock.callCount(), 0)
+})
+
+test('an available Web Crypto digest failure is not hidden by the fallback', async t => {
+  const failure = new Error('digest denied')
+  t.mock.method(crypto.subtle, 'digest', async () => { throw failure })
+  await assert.rejects(engine(), error => error === failure)
+})
+
 test('Ghostty preserves UTF-8 across chunks, graphemes, alternate screen and history', async () => {
   const { ghostty } = await engine()
   const terminal = ghostty.createTerminal(40, 4)

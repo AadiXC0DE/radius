@@ -19,7 +19,13 @@ export async function instantiateGhostty(bytes: Uint8Array): Promise<{
   evidence: GhosttyEngineEvidence
 }> {
   const buffer = new Uint8Array(bytes).buffer
-  const digest = await crypto.subtle.digest('SHA-256', buffer)
+  // Packaged internal pages may not expose secure-context Web Crypto. Keep
+  // verifying the same snapshot before compiling it; never skip integrity or
+  // grant the terminal extra browser/Node privileges just to compute a hash.
+  const subtle = globalThis.crypto?.subtle
+  const digest = subtle
+    ? await subtle.digest('SHA-256', buffer)
+    : (await import('fast-sha256')).hash(new Uint8Array(buffer))
   const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
   if (sha256 !== receipt.sha256) throw new Error('libghostty artifact integrity check failed')
   const module = await WebAssembly.compile(buffer)

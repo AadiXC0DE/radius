@@ -11,5 +11,8 @@
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",
     "verify:wasm": "node scripts/build-wasm.mjs --verify"
+  },
+  "dependencies": {
+    "fast-sha256": "1.3.0"
   }
 }
