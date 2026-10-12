@@ -1,5 +1,5 @@
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
-import { projectIdForRootPath } from '@renderer/features/chat/lib/chat-project-domain'
+import { projectIdForRootPath, projectLabelForRootPath } from '@renderer/features/chat/lib/chat-project-domain'
 import { isProjectFolderTabGroup, type TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 
@@ -21,6 +21,20 @@ export function tabProjectFromExtras(extras: BrowserShellTabExtras | undefined):
   } : undefined
 }
 
+function projectRootFromGroupIdentity(projectId: string | undefined): string | undefined {
+  if (!projectId?.startsWith('project:')) return undefined
+  try {
+    const path = decodeURIComponent(projectId.slice('project:'.length))
+    // Only accept a canonical absolute folder identity, not an opaque id,
+    // malformed URI, relative path, or a user-facing group name.
+    if (path.includes('\0') || !(/^(?:\/|[a-z]:\/)/i.test(path)) ||
+        projectIdForRootPath(path) !== projectId) return undefined
+    return path
+  } catch {
+    return undefined
+  }
+}
+
 /** Native membership identifies the group; the project folder owns its cwd.
  * A web tab moved into the group may have no metadata, or a different project. */
 export function tabGroupProjectContext(
@@ -35,6 +49,17 @@ export function tabGroupProjectContext(
   const folderPath = folder?.rootPath.trim()
   const matchingProject = project && projectIdForRootPath(project.projectPath) === groupProjectId
     ? project : undefined
+  // Group metadata survives session/space restore independently of the chat
+  // project cache. Its durable project id already contains the group's cwd.
+  // Never substitute another project's extras or Home when that cache is cold.
+  const restoredPath = projectRootFromGroupIdentity(groupProjectId)
+  const restoredProject: TabProject | undefined = restoredPath ? {
+    projectPath: restoredPath,
+    projectLabel: projectLabelForRootPath(restoredPath, group.name),
+    profileId: extras?.profileId,
+    persistenceRootPath: restoredPath,
+    workspaceKind: group.workspaceKind,
+  } : undefined
   const groupProject = groupProjectId ? (folder && folderPath ? {
     projectPath: folderPath,
     projectLabel: folder.label,
@@ -43,7 +68,7 @@ export function tabGroupProjectContext(
     workspaceKind: folder.kind ?? group.workspaceKind ?? matchingProject?.workspaceKind,
     workspaceId: folder.workspaceId ?? matchingProject?.workspaceId,
     sourceProjectPath: folder.sourceProjectPath ?? matchingProject?.sourceProjectPath,
-  } : matchingProject) : project
+  } : matchingProject ?? restoredProject) : project
   return {
     ...(groupProject ? { groupProject } : {}),
     // Preserve unresolved folder identity so callers can fail closed, not use Home.

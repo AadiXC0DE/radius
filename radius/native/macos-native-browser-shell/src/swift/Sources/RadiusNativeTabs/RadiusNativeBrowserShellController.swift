@@ -1867,6 +1867,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let tabDocumentView = RadiusNativeShellDocumentView(frame: .zero)
   private let sidebarResizeHandle = RadiusNativeSidebarResizeHandle(frame: .zero)
   private let browserCardChromeView = RadiusNativeBrowserCardChromeView(frame: .zero)
+  private let paneBackingView = RadiusNativePaneBackingView(frame: .zero)
   private var blankPageViews: [String: RadiusNativeBlankPageView] = [:]
   private var browserCardChromePlan: RadiusNativeBrowserCardChromePlan?
   private var browserCardPresentationGate = RadiusNativeBrowserCardPresentationGate()
@@ -2180,10 +2181,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     let visibilityStart = performanceTrace.beginSpan()
     source.isSpacePresented = false
     source.rootView.isHidden = true
+    source.paneBackingView.isHidden = true
     source.rootView.setAccessibilityHidden(true)
     source.updateSpaceOverlayPresentation()
     isSpacePresented = true
     rootView.isHidden = state.contentFullscreen
+    paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
     rootView.setAccessibilityHidden(state.contentFullscreen)
     updateSpaceOverlayPresentation()
     updateNativeWindowChrome()
@@ -2238,6 +2241,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     isSpacePresented = presented
     spacePageHost?.setPresented(sidebarPageView, presented)
     rootView.isHidden = !presented || state.contentFullscreen
+    paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
     rootView.setAccessibilityHidden(!presented || state.contentFullscreen)
     updateSpaceOverlayPresentation()
     if presented { updateNativeWindowChrome(); layoutChrome(animated: false) }
@@ -2981,6 +2985,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       self.layoutChrome(animated: false)
     }
     container.addSubview(rootView, positioned: .above, relativeTo: nil)
+    paneBackingView.attach(to: container)
     let windowAccessibilityChildren = window.accessibilityChildren() ?? []
     if !windowAccessibilityChildren.contains(where: { ($0 as AnyObject) === rootView }) {
       window.setAccessibilityChildren(windowAccessibilityChildren + [rootView])
@@ -3096,6 +3101,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     tabScrollView.drawsBackground = false
     tabScrollView.borderType = .noBorder
     tabScrollView.hasVerticalScroller = true
+    tabScrollView.hasHorizontalScroller = false
+    // Pre-lock, cancelled, and edge gestures can reach this NSScrollView.
+    // Keep rows fixed horizontally while the space-swipe recognizer decides;
+    // vertical scrolling and its native elasticity remain unchanged.
+    tabScrollView.horizontalScrollElasticity = .none
     tabScrollView.autohidesScrollers = true
     tabScrollView.scrollerStyle = .overlay
     tabScrollView.documentView = tabDocumentView
@@ -3438,6 +3448,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       rootView.appearance = NSAppearance(named: appearanceName)
     }
     rootView.isHidden = state.contentFullscreen || !isSpacePresented
+    paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
     rootView.setAccessibilityHidden(state.contentFullscreen || !isSpacePresented)
     updateSpaceOverlayPresentation()
     downloadsControlView.update(
@@ -3928,6 +3939,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     browserCardChromePlan = nil
     browserCardPresentationGate.clear()
     browserCardChromeView.update(nil)
+    paneBackingView.update(nil, terminalFrames: [], dark: state.dark)
+    paneBackingView.removeFromSuperview()
     for view in blankPageViews.values { view.removeFromSuperview() }
     blankPageViews.removeAll()
     windowBackdropPath = CGMutablePath(); emptyCanvasBackdropPath = nil
@@ -4232,6 +4245,22 @@ final class RadiusNativeBrowserShellController: NSObject {
       accent: .init(red: cardAccent.redComponent, green: cardAccent.greenComponent,
         blue: cardAccent.blueComponent, alpha: cardAccent.alphaComponent),
       hidden: pageChromeHidden)
+    // Backing lives below guests, so it is safe to update before their async
+    // geometry receipt. The old backing also survives native close until this
+    // layout replaces it; there is never a glass-only hole inside a pane.
+    let terminalIDs = Set(state.tabs.filter {
+      guard let url = URL(string: $0.url) else { return false }
+      return url.scheme == "radius" && url.host == "terminal"
+    }.map(\.tabId))
+    let terminalFrames = browserGeometry.enabled
+      ? (state.activeTabId.map { terminalIDs.contains($0) } == true
+        ? browserGeometry.viewportRect.map { [$0] } ?? [] : [])
+      : splitViewports.filter { terminalIDs.contains($0.tabId) }.map { $0.viewportRect.cgRect }
+    if let parent = paneBackingView.superview {
+      paneBackingView.frame = rootView.convert(rootView.bounds, to: parent)
+    }
+    paneBackingView.update(browserCardChromePlan, terminalFrames: terminalFrames, dark: state.dark)
+    paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
     // Only the complete, identity-validated card plan can open glass gutters.
     // Partial/pending layouts retain the conservative whole-frame exclusion;
     // native mode still waits for its exact viewport receipt before presentation.

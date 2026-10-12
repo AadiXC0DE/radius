@@ -21,6 +21,7 @@ registerHooks({
 })
 
 const { TabManager } = await import('../../src/renderer/features/tabs/lib/tab-manager.ts')
+const { getTerminalPageFaviconDataUri } = await import('../../src/renderer/features/tabs/lib/chat-page-favicon.ts')
 
 for (const scenario of [
   'explicit-target', 'missing-target', 'target-destroyed-in-queue',
@@ -71,6 +72,8 @@ class FakeWebContents extends EventTarget {
   readonly id: number
   url: string
   title = ''
+  favicon?: string | null
+  favicons?: string[]
   loading = false
   canGoBack = false
   canGoForward = false
@@ -105,6 +108,8 @@ class FakeWebContents extends EventTarget {
   private applyObservedState(state: Partial<WebContentsObservedState>): void {
     if (state.url !== undefined) this.url = state.url
     if (state.title !== undefined) this.title = state.title
+    if (state.favicon !== undefined) this.favicon = state.favicon
+    if (state.favicons !== undefined) this.favicons = state.favicons
     if (state.loading !== undefined) this.loading = state.loading
     if (state.canGoBack !== undefined) this.canGoBack = state.canGoBack
     if (state.canGoForward !== undefined) this.canGoForward = state.canGoForward
@@ -167,6 +172,8 @@ function installWebContentsCreate() {
       id: tab.id,
       url: tab.url,
       title: tab.title,
+      ...(tab.favicon !== undefined ? { favicon: tab.favicon } : {}),
+      ...(tab.favicons !== undefined ? { favicons: tab.favicons } : {}),
       loading: tab.loading,
       canGoBack: tab.canGoBack,
       canGoForward: tab.canGoForward,
@@ -397,6 +404,23 @@ function installWebContentsCreate() {
 function waitForTabManagerSnapshotEmit(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
+
+test('terminal split transaction publishes the final destination, title and favicon before navigation', () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+    const anchor = createNativeTab('about:blank')
+    manager.adopt(anchor)
+    const url = 'radius://terminal/?scopeId=split&conversationId=split&terminalInstanceId=one&allowHomeDirectory=1'
+    const result = manager.splitWithNewTab(anchor, url, { direction: 'down' })
+    const created = result.snapshot.states.find(state => state.id === result.tab.id)
+    assert.equal(created?.url, url)
+    assert.equal(created?.title, 'Home')
+    assert.equal(created?.favicon, getTerminalPageFaviconDataUri())
+    assert.deepEqual(created?.favicons, [getTerminalPageFaviconDataUri()])
+    assert.equal(manager.observedState(result.tab)?.url, url)
+  } finally { restoreWindow() }
+})
 
 for (const transport of ['active', 'batch'] as const) {
   for (const echoBeforeReply of [false, true]) {

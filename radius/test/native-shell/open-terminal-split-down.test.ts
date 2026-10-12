@@ -54,7 +54,7 @@ test('terminal split shortcut uses the project group folder, not missing or stal
   }
 })
 
-test('terminal split shortcut fails closed for unresolved project folders but supports matching restored metadata', async () => {
+test('terminal split shortcut resolves a restored group without the chat-project cache or matching tab extras', async () => {
   const project = createProjectRecord('/repos/group', 'Group', 1)
   for (const projectPath of [undefined, '/repos/old', '/repos/group']) {
     const created: string[] = []
@@ -67,13 +67,20 @@ test('terminal split shortcut fails closed for unresolved project folders but su
       readTabExtras: () => ({ projectPath }),
       attachProject: () => {},
     })
-    if (projectPath === project.rootPath) {
-      assert.equal(await operation, 9)
-      assert.equal(parseTerminalPopoutPageUrl(created[0])?.projectPath, project.rootPath)
-    } else {
-      await assert.rejects(operation, /original group project/)
-      assert.deepEqual(created, [])
-    }
+    assert.equal(await operation, 9)
+    assert.equal(parseTerminalPopoutPageUrl(created[0])?.projectPath, project.rootPath)
+    assert.equal(parseTerminalPopoutPageUrl(created[0])?.allowHomeDirectory, false)
+  }
+})
+
+test('terminal split refuses invalid group project identities before making any native mutation', async () => {
+  for (const projectId of ['missing-project', 'project:', 'project:%ZZ', 'project:relative', 'project:%00', 'project:%2Frepos%00bad']) {
+    await assert.rejects(openTerminalSplitDown({
+      activeTabId: 7, tabs: [{ tabId: 7 }],
+      tabGroups: [{ id: 'group', kind: 'project-chat', projectId, tabIds: [7] }],
+      splitTabWithUrl: async () => assert.fail('must not create a tab'),
+    }, { readProject: () => undefined, readTabExtras: () => undefined,
+      attachProject: () => assert.fail('must not bind a project') }), /original group project/)
   }
 })
 

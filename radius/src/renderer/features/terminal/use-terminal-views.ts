@@ -385,11 +385,16 @@ export function useTerminalViews({
       // The native tab and its container do not wait on this promise.
       if (isOpen && engineState.status === 'loading') void loadTerminalEngine().catch(() => {})
       container.textContent = engineState.status === 'failed'
-        ? `Terminal unavailable: ${engineState.error}` : 'Loading libghostty…'
-      container.setAttribute('role', engineState.status === 'failed' ? 'alert' : 'status')
+        ? `Terminal unavailable: ${engineState.error}` : ''
+      container.setAttribute('aria-busy', String(engineState.status === 'loading'))
+      container.setAttribute('aria-label', engineState.status === 'loading' ? 'Starting terminal' : 'Terminal unavailable')
+      if (engineState.status === 'failed') container.setAttribute('role', 'alert')
+      else container.removeAttribute('role')
       return
     }
     container.removeAttribute('role')
+    container.removeAttribute('aria-busy')
+    container.removeAttribute('aria-label')
     if (!container.querySelector('.terminal-view-host')) container.textContent = ''
     const retainKey = retainKeyFor(instanceId)
     const view = acquireRetainedTerminalView(retainKey, documentTheme)

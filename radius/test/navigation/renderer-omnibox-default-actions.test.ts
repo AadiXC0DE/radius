@@ -313,8 +313,8 @@ test('project-folder context overrides a moved tab\'s old project without copyin
   assert.equal(creation.extras?.activeConversationId, undefined)
 })
 
-test('project-folder actions reject unresolved or changed folders instead of falling back to Home', async () => {
-  for (const change of ['missing-before-open', 'removed', 'replaced', 'group-rebound'] as const) {
+test('project-folder actions reject invalid or changed folders instead of falling back to Home', async () => {
+  for (const change of ['invalid-before-open', 'removed', 'replaced', 'group-rebound'] as const) {
     const h = projectFolderFixture()
     if (change === 'replaced') {
       const project = h.services.readProject(h.tabs.tabGroups[0].projectId!)!
@@ -322,7 +322,8 @@ test('project-folder actions reject unresolved or changed folders instead of fal
     } else if (change === 'group-rebound') {
       h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], projectId: 'different-project' }]
     } else h.setProject(undefined)
-    const context = change === 'missing-before-open'
+    if (change === 'invalid-before-open') h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], projectId: 'project:%ZZ' }]
+    const context = change === 'invalid-before-open'
       ? omnibarDefaultActionContext(h.tabs, 7, h.services.readTabExtras, h.services.readProject)
       : h.context
     await assert.rejects(performOmnibarDefaultAction(
@@ -386,11 +387,14 @@ test('blank split terminal picks the group folder and binds the existing pane be
 
 test('split terminals reject stale group/project context before creating, binding or navigating', async () => {
   for (const replaceBlankTab of [false, true]) {
-    for (const change of ['unresolved', 'removed', 'replaced', 'group-rebound', 'ungrouped', 'moved', 'closed', 'navigated'] as const) {
+    for (const change of ['invalid', 'removed', 'replaced', 'group-rebound', 'ungrouped', 'moved', 'closed', 'navigated'] as const) {
       if (change === 'navigated' && !replaceBlankTab) continue
       const h = projectFolderFixture()
       h.tabs.tabs = [{ ...h.tabs.tabs[0], url: replaceBlankTab ? 'about:blank' : 'https://example.test/' }]
-      if (change === 'unresolved') h.setProject(undefined)
+      if (change === 'invalid') {
+        h.setProject(undefined)
+        h.tabs.tabGroups = [{ ...h.tabs.tabGroups[0], projectId: 'missing-project' }]
+      }
       const context = { ...omnibarDefaultActionContext(h.tabs, 7, h.services.readTabExtras, h.services.readProject), replaceBlankTab }
       if (change === 'removed') h.setProject(undefined)
       if (change === 'replaced') h.setProject({
@@ -416,7 +420,7 @@ test('split terminals in ordinary groups preserve an attached workspace without 
   assert.equal(h.splits[0].extras?.activeConversationId, undefined)
 })
 
-test('restored folder metadata is usable only when it matches the group project identity', async () => {
+test('restored folder identity opens without the chat cache and only matching extras enrich it', async () => {
   for (const matches of [false, true]) {
     const h = projectFolderFixture({
       projectPath: matches ? '/repos/radius/worktrees/feature' : '/another/project',
@@ -427,13 +431,28 @@ test('restored folder metadata is usable only when it matches the group project 
     const action = performOmnibarDefaultAction(
       'new-terminal-in-group', context, false, h.tabs, () => 'fresh', undefined, h.services,
     )
-    if (matches) {
-      await action
-      assert.equal(parseTerminalPopoutPageUrl(h.grouped[0].url!)?.projectPath, '/repos/radius/worktrees/feature')
-    } else {
-      await assert.rejects(action, /original group project/)
-      assert.deepEqual(h.grouped, [])
-    }
+    await action
+    assert.equal(parseTerminalPopoutPageUrl(h.grouped[0].url!)?.projectPath, '/repos/radius/worktrees/feature')
+    assert.equal(h.grouped[0].extras?.workspaceKind, 'worktree')
+    assert.equal(h.grouped[0].extras?.workspaceId, matches ? 'worktree-1' : undefined)
+    assert.equal(h.grouped[0].extras?.sourceProjectPath, matches ? '/repos/radius' : undefined)
+  }
+})
+
+test('project terminal menu and blank split pane use the restored folder before chat-project hydration', async () => {
+  for (const mode of ['group', 'split', 'blank'] as const) {
+    const h = projectFolderFixture()
+    h.setProject(undefined)
+    if (mode === 'blank') h.tabs.tabs = [{ ...h.tabs.tabs[0], url: 'about:blank' }]
+    const context = { ...omnibarDefaultActionContext(h.tabs, 7, h.services.readTabExtras, h.services.readProject),
+      replaceBlankTab: mode === 'blank' }
+    const navigations: string[] = []
+    await performOmnibarDefaultAction(mode === 'group' ? 'new-terminal-in-group' : 'new-terminal',
+      context, mode === 'split', h.tabs, () => 'fresh', (_id, url) => { navigations.push(url) }, h.services)
+    const url = mode === 'blank' ? navigations[0] : (mode === 'group' ? h.grouped[0].url : h.splits[0].url)
+    assert.equal(parseTerminalPopoutPageUrl(url!)?.projectPath, '/repos/radius/worktrees/feature')
+    assert.equal(parseTerminalPopoutPageUrl(url!)?.allowHomeDirectory, false)
+    assert.deepEqual(h.calls, [])
   }
 })
 

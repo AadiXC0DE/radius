@@ -276,14 +276,18 @@ test('native terminal shortcut resolves project folders through its host without
   h.service.stop()
 })
 
-test('native terminal shortcut reports an unresolved project folder instead of opening Home', async () => {
+test('command-j resolves the native project folder even before chat-project hydration', async () => {
   const h = terminalSplitFixture()
   h.setSnapshot(snapshot({ splitTabWithUrl: async (...args) => { h.calls.push(args); return 42 } }))
   h.registry.get('terminal.split-down')!()
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(h.failures.length, 1)
-  assert.match(String(h.failures[0]?.[1]), /original group project/)
-  assert.deepEqual(h.calls, [])
+  assert.deepEqual(h.failures, [])
+  assert.equal(h.calls.length, 1)
+  const [url, direction, options] = h.calls[0] as Parameters<NativeBrowserShellTabsSourceSnapshot['splitTabWithUrl']>
+  assert.equal(parseTerminalPopoutPageUrl(url)?.projectPath, '/repos/radius')
+  assert.equal(parseTerminalPopoutPageUrl(url)?.allowHomeDirectory, false)
+  assert.equal(direction, 'down')
+  assert.equal(options?.tabExtras?.projectPath, '/repos/radius')
   h.service.stop()
 })
 

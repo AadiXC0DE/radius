@@ -54,7 +54,7 @@ final class RadiusNativeBlankPageTests: XCTestCase {
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
-    let shell = try XCTUnwrap(window.contentView!.subviews.first { $0 !== source })
+    let shell = try XCTUnwrap(window.contentView!.subviews.first { $0.accessibilityIdentifier() == "radius.native-shell.root" })
     let placeholder = try XCTUnwrap(shell.subviews.compactMap { $0 as? RadiusNativeBlankPageView }.first)
     XCTAssertTrue(placeholder.isHidden)
     controller.acknowledgeBrowserCardGeometry(try XCTUnwrap(latest), succeeded: true)
@@ -87,7 +87,7 @@ final class RadiusNativeBlankPageTests: XCTestCase {
       controller.debugSetReducedMotion(true)
       XCTAssertTrue(controller.attach())
       defer { controller.detach() }
-      let shell = try XCTUnwrap(window.contentView!.subviews.first { $0 !== source })
+      let shell = try XCTUnwrap(window.contentView!.subviews.first { $0.accessibilityIdentifier() == "radius.native-shell.root" })
       controller.acknowledgeBrowserCardGeometry(try XCTUnwrap(latest), succeeded: true)
       XCTAssertTrue(shell.subviews.compactMap { $0 as? RadiusNativeBlankPageView }.isEmpty)
 

@@ -44,6 +44,7 @@ import {
   type PasswordSaveDecision,
 } from '../../passwords/password-save-prompt-request'
 import { radiusContentWebPreferences } from './content-web-preferences'
+import { deriveTerminalTabDisplayMetadata } from '../lib/terminal-tab-display-title'
 import { legacyJavaScriptDialogContext } from './legacy-javascript-dialog-viewport'
 
 export {
@@ -1388,9 +1389,20 @@ export class TabManager {
   ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
     const nativeMetadata = metadataWithRadiusCoreSurfaceInstance(options.metadata, targetUrl)
-    const initialObservedState = nativeMetadata !== undefined
-      ? { metadata: nativeMetadata } satisfies Partial<ElectronWebContentsObservedState>
-      : undefined
+    // The transaction publishes before navigation's first observed-state event.
+    // Seed the actual destination, so a terminal is never published as New Tab.
+    const terminal = deriveTerminalTabDisplayMetadata(targetUrl)
+    const initialObservedState = {
+      url: targetUrl,
+      ...(terminal
+        ? {
+            title: terminal.displayTitle ?? 'Terminal',
+            favicon: terminal.faviconOverride,
+            favicons: terminal.faviconOverride ? [terminal.faviconOverride] : [],
+          }
+        : {}),
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+    } satisfies Partial<ElectronWebContentsObservedState>
     const activeTab = options.activeTab ?? (options.active === false ? 'anchor' : 'created')
     const result = this.applyNativeTabTransaction({
       label: 'tab-manager.split-with-new-tab',

@@ -150,6 +150,19 @@ final class RadiusNativeShellDocumentView: NSView {
 @MainActor
 final class RadiusNativeShellClipView: NSClipView {
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
+  override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+    var constrained = super.constrainBoundsRect(proposedBounds)
+    // Only the whole-space pager owns horizontal motion. A legacy scrollbar
+    // or an in-flight sidebar resize can make the document wider than its
+    // viewport; that must not turn individual tab rows into scrollable content.
+    constrained.origin.x = 0
+    return constrained
+  }
+  override func scroll(to newOrigin: NSPoint) {
+    // Precise scrolling can apply an unconstrained origin before asking for
+    // its settled bounds. Enforce the axis at the write, not one frame later.
+    super.scroll(to: .init(x: 0, y: newOrigin.y))
+  }
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }

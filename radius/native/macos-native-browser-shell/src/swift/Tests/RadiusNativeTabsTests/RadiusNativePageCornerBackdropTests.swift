@@ -111,7 +111,7 @@ final class RadiusNativePageCornerBackdropTests: XCTestCase {
       controller.debugSetReducedMotion(true)
       XCTAssertTrue(controller.attach())
       defer { controller.detach() }
-      let root = try XCTUnwrap(window.contentView!.subviews.first { $0 !== source })
+      let root = try XCTUnwrap(window.contentView!.subviews.first { $0.accessibilityIdentifier() == "radius.native-shell.root" })
       let backdrop = try XCTUnwrap(root.subviews.compactMap { $0 as? RadiusNativeWindowBackdropView }.first)
       for collapsed in [false, true] {
         if collapsed { XCTAssertTrue(controller.requestSidebarToggleFromShortcut()) }
@@ -147,7 +147,7 @@ final class RadiusNativePageCornerBackdropTests: XCTestCase {
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
-    let root = try XCTUnwrap(window.contentView!.subviews.first { $0 !== source })
+    let root = try XCTUnwrap(window.contentView!.subviews.first { $0.accessibilityIdentifier() == "radius.native-shell.root" })
     let backdrop = try XCTUnwrap(root.subviews.compactMap { $0 as? RadiusNativeWindowBackdropView }.first)
     func paintsCorner() throws -> Bool {
       let card = try XCTUnwrap(latest?.browserCardFrame?.cgRect)

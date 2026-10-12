@@ -6311,15 +6311,26 @@ export function useContentViewRuntime(options: {
         },
       },
       nativeLayoutReconciliation: {
-        applyLayout: (layout) => {
-          foldWorkspaceSplits(layout)
+        applyLayout: (layout, layoutRevision) => {
+          // The layout service admits only size changes here. Keep their
+          // revision paired with the unchanged native membership and focus.
+          const current = workspaceModel.getLatest()
+          if (workspaceModel.foldNativeCommit({
+            revision: current.nativeRevision,
+            layoutRevision,
+            ids: current.orderedTabIds,
+            activeTabId: current.activeTabId,
+          }, { splits: layout })) {
+            tabSlotsRef.current = layout
+          }
         },
         enabled: enabled && webContentsReady,
-        getCurrentLayout: () => tabSlotsRef.current,
+        getCurrentLayout: () => workspaceModel.getLatest().splits,
         getWorkspaceLayoutRevision: () => workspaceModel.getLatest().nativeLayoutRevision,
         logSelectionDebug: logTabSelectionDebug,
         reconcileWindow: () => {
-          reconcileNativeWindowHandles()
+          const snapshot = getWebContentsNamespace().getCurrentWindowSnapshot()
+          reconcileNativeWindowHandles(snapshot.ids, snapshot)
         },
       },
       nativeTabMutationAck: {
