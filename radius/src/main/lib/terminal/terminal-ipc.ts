@@ -45,7 +45,7 @@ function isTerminalEventChannel(channel: string): boolean {
 }
 
 export function registerTerminalHandlers(): void {
-  const ownersBySender = new Map<number, Map<string, string>>()
+  const ownersBySender = new Map<number, { owners: Map<string, string>; dispose: () => void }>()
   const ownerFor = (sender: WebContents, ownerId: string | undefined): string | undefined => {
     if (ownerId === undefined) return undefined
     if (typeof ownerId !== 'string' || ownerId.length === 0 || ownerId.length > 200) throw new Error('Invalid terminal owner')
@@ -53,16 +53,41 @@ export function registerTerminalHandlers(): void {
   }
   const rememberOwner = (sender: WebContents, ownerId: string | undefined, terminalId: string) => {
     if (!ownerId) return
-    let owned = ownersBySender.get(sender.id)
-    if (!owned) {
-      owned = new Map()
-      ownersBySender.set(sender.id, owned)
-      sender.once('destroyed', () => {
-        for (const [owner, id] of ownersBySender.get(sender.id) ?? []) browserShellTerminalService.stop(id, owner)
+    let entry = ownersBySender.get(sender.id)
+    if (!entry) {
+      const release = () => {
+        const current = ownersBySender.get(sender.id)
+        if (!current) return
         ownersBySender.delete(sender.id)
-      })
+        current.dispose()
+        for (const [owner, id] of current.owners) browserShellTerminalService.stop(id, owner)
+      }
+      entry = {
+        owners: new Map(),
+        dispose: () => {
+          sender.removeListener('destroyed', release)
+          sender.removeListener('render-process-gone', release)
+          sender.removeListener('did-navigate', release)
+        },
+      }
+      ownersBySender.set(sender.id, entry)
+      sender.once('destroyed', release)
+      sender.once('render-process-gone', release)
+      // did-navigate is main-frame document commit; hashes and aborted
+      // navigations leave the current document and its terminal leases alive.
+      sender.once('did-navigate', release)
     }
-    owned.set(ownerId, terminalId)
+    entry.owners.set(ownerId, terminalId)
+  }
+  const forgetOwner = (sender: WebContents, ownerId: string | undefined) => {
+    if (!ownerId) return
+    const entry = ownersBySender.get(sender.id)
+    if (!entry) return
+    entry.owners.delete(ownerId)
+    if (entry.owners.size === 0) {
+      ownersBySender.delete(sender.id)
+      entry.dispose()
+    }
   }
   ipcMain.handle(TERMINAL_OUTPUT_PAUSED_CHANNEL, (event,request:BrowserShellTerminalOutputPausedRequest) =>
     browserShellTerminalService.setOutputPaused({...request,ownerId:ownerFor(event.sender,request.ownerId) ?? ''}))
@@ -135,7 +160,7 @@ export function registerTerminalHandlers(): void {
     TERMINAL_STOP_CHANNEL,
     (event, request: BrowserShellTerminalStopRequest): BrowserShellTerminalActionResponse => {
       const ownerId = ownerFor(event.sender, request.ownerId)
-      if (ownerId) ownersBySender.get(event.sender.id)?.delete(ownerId)
+      forgetOwner(event.sender, ownerId)
       return browserShellTerminalService.stop(request.terminalId, ownerId)
     },
   )
@@ -143,7 +168,7 @@ export function registerTerminalHandlers(): void {
     TERMINAL_STOP_SESSION_CHANNEL,
     (event, request: BrowserShellTerminalStopSessionRequest): BrowserShellTerminalActionResponse => {
       const ownerId = ownerFor(event.sender, request.ownerId)
-      if (ownerId) ownersBySender.get(event.sender.id)?.delete(ownerId)
+      forgetOwner(event.sender, ownerId)
       return browserShellTerminalService.stopSession({ ...request, ownerId })
     },
   )

@@ -62,6 +62,47 @@ test('GUI object settings update and reset hand-written tables without touching 
   assert.deepEqual(parse(cleared), { profiles: { default: { name: 'Work' } }, notes: { text: 'keep' } })
 })
 
+test('legacy retired conflict policies cannot block unrelated settings and profile migration', t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-legacy-shortcuts-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const preferences = join(home, 'settings-preferences.json')
+  const profiles = join(home, 'profiles.json')
+  const keys = join(home, 'keybindings.json')
+  writeFileSync(preferences, JSON.stringify({ themePreference: 'dark', agentCompletionSound: true }))
+  writeFileSync(profiles, JSON.stringify({ profiles: [{ id: 'work', name: 'Work' }], defaultProfileId: 'work' }))
+  const legacyKeys = JSON.stringify({ platforms: { [process.platform]: {
+    overrides: { 'chat.toggle-side-panel': 'Command+Alt+C', 'tabs.close': null },
+    conflictPolicies: {
+      'chat.toggle-side-panel': 'website-first',
+      'terminal.toggle': 'website-first',
+      'tabs.close': 'prompt-after-website',
+    },
+  } } })
+  writeFileSync(keys, legacyKeys)
+  const file = new RadiusConfigFile(join(home, 'config.toml'), [
+    { path: preferences, kind: 'preferences' },
+    { path: keys, kind: 'keybindings' },
+    { path: profiles, kind: 'profiles' },
+  ])
+  const config = file.read()
+  assert.equal(file.diagnostic, null)
+  assert.equal(config.appearance?.theme, 'dark')
+  assert.equal(config.preferences?.agent_completion_sound, true)
+  assert.deepEqual(config.profiles, { work: { name: 'Work' } })
+  assert.deepEqual(config.browser, { default_profile: 'work' })
+  assert.deepEqual(config.shortcuts, { 'tabs.close': [] })
+  assert.deepEqual(config.shortcut_conflicts, {
+    'terminal.split-down': 'website-first', 'tabs.close': 'prompt-after-website',
+  })
+  assert.equal(readFileSync(keys, 'utf8'), legacyKeys)
+  assert.equal(readFileSync(keys + '.pre-config-toml.bak', 'utf8'), legacyKeys)
+  file.update([{ path: ['appearance', 'theme'], value: 'light' }])
+  assert.equal(new RadiusConfigFile(file.path).read().appearance?.theme, 'light')
+  assert.throws(() => validateRadiusConfiguration({ shortcut_conflicts: {
+    'chat.toggle-side-panel': 'website-first',
+  } }), /Invalid shortcut conflict policy/, 'manual unknown IDs must still be rejected')
+})
+
 test('malformed manual edits retain last good config and cannot be overwritten by Settings', t => {
   const home = mkdtempSync(join(tmpdir(), 'radius-config-')); t.after(() => rmSync(home, { recursive: true, force: true }))
   const file = new RadiusConfigFile(join(home, 'config.toml'))

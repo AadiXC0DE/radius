@@ -5,7 +5,7 @@ import {
   isCoronaCapabilityAllowedForSurface,
 } from '@shared/radius-core-surfaces/capabilities'
 import { CORONA_API_VERSION } from '@shared/radius-core-surfaces/corona-api'
-import { registerTabDestroyedCleanup, unregisterTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
+import { registerTabDocumentCleanup, unregisterTabDocumentCleanup } from '@renderer/features/tabs/state/tab-document-cleanup'
 import type { CoronaSurfaceState } from '@shared/radius-core-surfaces/corona-api'
 import type { RadiusCoreSurfaceName } from '@shared/radius-core-surfaces/manifest'
 import { parseDialogPlaygroundRequest } from '@shared/dialogs/playground'
@@ -886,19 +886,34 @@ export async function invokeRadiusCoreBrowserShellPath(
     const forwarded = ownerId ? [{ ...request, ownerId }, ...args.slice(1)] : args
     const key = ownerId ? `terminal-surface:${ownerId}` : null
     if (key && scope?.webContentsId && (method === 'stop' || method === 'stopSession')) {
-      unregisterTabDestroyedCleanup(scope.webContentsId, key)
+      unregisterTabDocumentCleanup(scope.webContentsId, key)
     }
-    const result = await (handler as (...methodArgs: unknown[]) => unknown)(...forwarded)
+    let released = false
+    let terminalId = ''
+    const release = () => {
+      released = true
+      if (terminalId && ownerId) void browserShell.terminal.stop({ terminalId, ownerId }).catch(error => {
+        console.warn('[terminal] failed to release internal-page owner', error)
+      })
+    }
+    if (method === 'start' && ownerId && key && scope?.webContentsId) {
+      // Register before awaiting IPC: a document can disappear while start is
+      // in flight, even though its forwarding host remains alive.
+      registerTabDocumentCleanup(scope.webContentsId, key, release)
+    }
+    let result: unknown
+    try {
+      result = await (handler as (...methodArgs: unknown[]) => unknown)(...forwarded)
+    } catch (error) {
+      if (method === 'start' && key && scope?.webContentsId) unregisterTabDocumentCleanup(scope.webContentsId, key)
+      throw error
+    }
     if (method === 'start' && ownerId && key && scope?.webContentsId) {
       const response = toRecord(result)
-      const terminalId = toStringValue(toRecord(response.snapshot).id)
+      terminalId = toStringValue(toRecord(response.snapshot).id)
       if (response.success === true && terminalId) {
-        // The actual internal page may disappear while its host window remains.
-        // Release that page's lease, not another page sharing the same PTY.
-        registerTabDestroyedCleanup(scope.webContentsId, key, () => {
-          void browserShell.terminal.stop({ terminalId, ownerId })
-        })
-      }
+        if (released) release()
+      } else unregisterTabDocumentCleanup(scope.webContentsId, key)
     }
     return result
   }

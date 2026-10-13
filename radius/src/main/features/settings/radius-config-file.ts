@@ -220,7 +220,11 @@ export class RadiusConfigFile {
           if (isConfigRecord(current.overrides)) for (const [id, key] of Object.entries(current.overrides)) {
             if (id === 'terminal.toggle' || BROWSER_SHORTCUTS.some(action => action.id === id)) source = patchConfigToml(source, ['shortcuts', id], typeof key === 'string' ? [key] : [])
           }
-          if (isConfigRecord(current.conflictPolicies)) for (const [id, policy] of Object.entries(current.conflictPolicies)) source = patchConfigToml(source, ['shortcut_conflicts', id], policy)
+          if (isConfigRecord(current.conflictPolicies)) for (const [id, policy] of Object.entries(current.conflictPolicies)) {
+            // Match override migration: retired commands must not invalidate
+            // unrelated settings. terminal.toggle has an explicit migration.
+            if (id === 'terminal.toggle' || BROWSER_SHORTCUTS.some(action => action.id === id)) source = patchConfigToml(source, ['shortcut_conflicts', id], policy)
+          }
         }
       }
       source = migrateRetiredTerminalConfig(source)
