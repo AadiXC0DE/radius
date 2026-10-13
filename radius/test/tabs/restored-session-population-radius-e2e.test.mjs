@@ -263,10 +263,22 @@ async function seedNativeFrozenBlankChatSession(userDataDir) {
 }
 
 async function seedVirtualDisplayInitialSession(userDataDir, initialUrl = 'about:blank?virtual-display-seed') {
-  const x = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_X)
-  const y = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_Y)
-  const displayWidth = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_WIDTH)
-  const displayHeight = Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_HEIGHT)
+  const x = Number(
+    process.env.CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_X
+      ?? process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_X,
+  )
+  const y = Number(
+    process.env.CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_Y
+      ?? process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_Y,
+  )
+  const displayWidth = Number(
+    process.env.CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_WIDTH
+      ?? process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_WIDTH,
+  )
+  const displayHeight = Number(
+    process.env.CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_HEIGHT
+      ?? process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_HEIGHT,
+  )
   const hasVirtualDisplayBounds = [x, y, displayWidth, displayHeight].every(Number.isFinite)
   const windowState = hasVirtualDisplayBounds
     ? {
@@ -390,6 +402,7 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
   return {
     child,
     output: () => ({ stdout, stderr }),
+    userDataDir,
   }
 }
 
@@ -441,6 +454,51 @@ function descendantProcessGroupIds(rootPid) {
       .map((pid) => processGroupByPid.get(pid))
       .filter((processGroupId) => Number.isInteger(processGroupId) && processGroupId > 0),
   )]
+}
+
+function processGroupIdsUsingUserDataDir(userDataDir) {
+  if (!userDataDir) return []
+  const ps = spawnSync('ps', ['-axo', 'pgid=,command='], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (ps.status !== 0) return []
+  return [...new Set(ps.stdout
+    .split(/\r?\n/)
+    .filter((line) => line.includes(userDataDir))
+    .map((line) => Number(line.trim().split(/\s+/, 1)[0]))
+    .filter((processGroupId) => Number.isInteger(processGroupId) && processGroupId > 0))]
+}
+
+function findElectronProcessId(userDataDir, electronPath) {
+  const ps = spawnSync('ps', ['axww', '-o', 'pid=,ppid=,command='], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (ps.status !== 0) return null
+  const rows = ps.stdout.split(/\r?\n/).flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+    return match
+      ? [{ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] }]
+      : []
+  })
+  const helper = rows.find((row) => row.command.includes(`--user-data-dir=${userDataDir}`))
+  if (helper) return helper.ppid
+  if (!electronPath) return null
+  return rows.find((row) => (
+    row.command.startsWith(electronPath)
+    && !row.command.includes('--type=')
+  ))?.pid ?? null
+}
+
+async function waitForElectronProcessId(userDataDir, electronPath, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const processId = findElectronProcessId(userDataDir, electronPath)
+    if (Number.isInteger(processId) && processId > 0) return processId
+    await sleep(100)
+  }
+  throw new Error(`Timed out finding the Electron browser process for ${userDataDir}`)
 }
 
 function signalProcessGroup(processGroupId, signal) {
@@ -588,7 +646,619 @@ function snapshotSummaryScript() {
       histories,
       layoutShape,
       activeIndex: snapshot.ids.indexOf(snapshot.activeTabId),
+      nativeSidebarMode: globalThis.document.querySelector('.window-frame')
+        ?.getAttribute('data-native-sidebar-mode') ?? null,
+      nativeSidebarReason: globalThis.document.querySelector('.window-frame')
+        ?.getAttribute('data-native-sidebar-reason') ?? null,
+      nativeShellMounted: globalThis.document.querySelector('.window-frame')
+        ?.getAttribute('data-native-sidebar-mode') === 'native',
+      legacyLayoutSpacerMounted: Boolean(
+        globalThis.document.querySelector('[data-native-tabs-layout-spacer="true"]'),
+      ),
+      nativeNavigationSpacerMounted: Boolean(
+        globalThis.document.querySelector('[data-native-leading-navigation-spacer="true"]'),
+      ),
+      reactSidebarMounted: Boolean(globalThis.document.querySelector('.tabs-sidebar')),
       validation: snapshot.validation,
+    }
+  }})()`
+}
+
+function nativeGroupTopologyTraceScript() {
+  return `(${() => globalThis.__radiusRestoreE2EGroupTopologyTrace ?? []})()`
+}
+
+function sidebarPresentationScript() {
+  return `(${() => {
+    const frame = globalThis.document.querySelector('.window-frame')
+    const mode = frame?.getAttribute('data-native-sidebar-mode') ?? null
+    const legacyPresentationResources = performance.getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) => (
+        name.includes('tabs-sidebar')
+        || name.includes('tabs-bar')
+        || name.includes('legacy-sidebar-entry-points')
+      ))
+    return {
+      dark: globalThis.document.documentElement.classList.contains('dark') ? 'true' : 'false',
+      legacyPresentationResources,
+      mode,
+      nativeNavigationSpacerMounted: Boolean(
+        globalThis.document.querySelector('[data-native-leading-navigation-spacer="true"]'),
+      ),
+      nativeShellMounted: mode === 'native',
+      legacyLayoutSpacerMounted: Boolean(
+        globalThis.document.querySelector('[data-native-tabs-layout-spacer="true"]'),
+      ),
+      reactSidebarMounted: Boolean(globalThis.document.querySelector('.tabs-sidebar')),
+      reason: frame?.getAttribute('data-native-sidebar-reason') ?? null,
+    }
+  }})()`
+}
+
+function sidebarCaptureGeometryScript() {
+  return `(${async () => {
+    const frame = globalThis.document.querySelector('.window-frame')
+    const mode = frame?.getAttribute('data-native-sidebar-mode') ?? null
+    const reason = frame?.getAttribute('data-native-sidebar-reason') ?? null
+    const snapshot = window.webContents?.getCurrentWindowSnapshot?.() ?? null
+    const activeWebContentsId = snapshot?.activeTabId ?? null
+    const rectValue = (rect) => rect
+      ? {
+          x: Math.round(rect.x * 1000) / 1000,
+          y: Math.round(rect.y * 1000) / 1000,
+          width: Math.round(rect.width * 1000) / 1000,
+          height: Math.round(rect.height * 1000) / 1000,
+        }
+      : null
+    let rect = null
+    let rowRects = []
+    let geometryRevision = null
+    let geometrySequence = null
+
+    if (mode === 'native' && activeWebContentsId !== null) {
+      const diagnostics = await window.browserShell
+        .getNativeBrowserShellViewportDiagnosticsForTest(activeWebContentsId)
+      const geometry = diagnostics?.geometry ?? null
+      rect = rectValue(geometry?.sidebarFrame ?? null)
+      rowRects = (geometry?.tearOutTargetLayout?.slots ?? []).map((slot) => ({
+        tabId: slot.tabId,
+        tabIds: [...slot.tabIds],
+        rect: rectValue(slot.rect),
+      }))
+      geometryRevision = geometry?.layoutRevision ?? null
+      geometrySequence = geometry?.sequence ?? null
+    } else if (mode === 'react') {
+      const sidebar = globalThis.document.querySelector('.tabs-sidebar')
+      rect = rectValue(sidebar?.getBoundingClientRect() ?? null)
+      rowRects = Array.from(
+        sidebar?.querySelectorAll('.tabs-sidebar__tab[data-tab-id]') ?? [],
+      ).map((row) => ({
+        tabId: Number(row.getAttribute('data-tab-id')),
+        tabIds: [Number(row.getAttribute('data-tab-id'))],
+        rect: rectValue(row.getBoundingClientRect()),
+      })).filter((row) => Number.isInteger(row.tabId))
+    }
+
+    return {
+      activeWebContentsId,
+      devicePixelRatio: window.devicePixelRatio,
+      geometryRevision,
+      geometrySequence,
+      innerHeight: window.innerHeight,
+      innerWidth: window.innerWidth,
+      mode,
+      reason,
+      rect,
+      rowRects,
+      snapshotRevision: snapshot?.revision ?? null,
+      snapshotTabIds: snapshot?.ids ? [...snapshot.ids] : [],
+    }
+  }})()`
+}
+
+async function waitForSidebarCaptureGeometry(hostClient, expectedTabCount, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  let previousSignature = null
+  let stablePolls = 0
+  let latest = null
+  while (Date.now() < deadline) {
+    latest = await hostClient.evaluate(sidebarCaptureGeometryScript(), { awaitPromise: true })
+    const valid = (
+      (latest?.mode === 'native' || latest?.mode === 'react')
+      && latest?.rect?.width > 0
+      && latest?.rect?.height > 0
+      && latest?.rowRects?.length >= expectedTabCount
+    )
+    if (valid) {
+      const signature = JSON.stringify({
+        mode: latest.mode,
+        rect: latest.rect,
+        rowRects: latest.rowRects,
+        snapshotRevision: latest.snapshotRevision,
+      })
+      stablePolls = signature === previousSignature ? stablePolls + 1 : 1
+      previousSignature = signature
+      if (stablePolls >= 3) return latest
+    } else {
+      previousSignature = null
+      stablePolls = 0
+    }
+    await sleep(100)
+  }
+  throw new Error(`Timed out waiting for stable sidebar capture geometry: ${JSON.stringify(latest)}`)
+}
+
+async function publishSidebarCaptureRequest({
+  app,
+  cycle,
+  electronPath,
+  hostClient,
+  scenario,
+  userDataDir,
+}) {
+  const requestPath = String(
+    process.env.RADIUS_RESTORE_E2E_CAPTURE_REQUEST_PATH ?? '',
+  ).trim()
+  if (!requestPath) return
+  const donePath = String(
+    process.env.RADIUS_RESTORE_E2E_CAPTURE_DONE_PATH ?? `${requestPath}.done`,
+  ).trim()
+  const captureTheme = String(
+    process.env.RADIUS_RESTORE_E2E_CAPTURE_THEME ?? 'light',
+  ).trim()
+  if (captureTheme === 'light' || captureTheme === 'dark') {
+    await hostClient.evaluate(
+      `window.browserShell.updateSettingsPreferences({ themePreference: ${JSON.stringify(captureTheme)} })`,
+      { awaitPromise: true },
+    )
+    await waitForSidebarPresentation(
+      hostClient,
+      (presentation) => presentation.dark === String(captureTheme === 'dark'),
+      `${captureTheme} capture appearance`,
+    )
+  }
+  const geometry = await waitForSidebarCaptureGeometry(hostClient, scenario.targetCount)
+  const executablePath = electronPath
+    ?? (process.env.RADIUS_PACKAGED_APP_EXEC_PATH
+      ? resolve(process.env.RADIUS_PACKAGED_APP_EXEC_PATH)
+      : null)
+  const processId = await waitForElectronProcessId(userDataDir, executablePath)
+  const receivedMonotonicNs = process.hrtime.bigint().toString()
+  const payload = {
+    schemaVersion: 1,
+    cycle,
+    mode: geometry.mode,
+    reason: geometry.reason,
+    processId,
+    scenario: scenario.name,
+    theme: captureTheme,
+    revision: geometry.geometrySequence ?? geometry.snapshotRevision ?? 1,
+    receivedWallUnixNs: (BigInt(Date.now()) * 1_000_000n).toString(),
+    receivedMonotonicNs,
+    rendererWallUnixMs: Date.now(),
+    rendererPerformanceMs: null,
+    rendererTimeOriginMs: null,
+    rect: geometry.rect,
+    devicePixelRatio: geometry.devicePixelRatio,
+    innerWidth: geometry.innerWidth,
+    innerHeight: geometry.innerHeight,
+    geometryRevision: geometry.geometryRevision,
+    geometrySequence: geometry.geometrySequence,
+    rowRects: geometry.rowRects,
+    snapshotRevision: geometry.snapshotRevision,
+    snapshotTabIds: geometry.snapshotTabIds,
+    launcherPid: app?.child?.pid ?? null,
+  }
+  await mkdir(dirname(requestPath), { recursive: true })
+  await writeFile(requestPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  console.error(`[restored-session-e2e] sidebar capture ready: ${requestPath}`)
+
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    if (existsSync(donePath)) return
+    await sleep(100)
+  }
+  throw new Error(`Timed out waiting for sidebar capture completion marker: ${donePath}`)
+}
+
+async function waitForSidebarPresentation(hostClient, predicate, label, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  let presentation = null
+  while (Date.now() < deadline) {
+    presentation = await hostClient.evaluate(sidebarPresentationScript())
+    if (predicate(presentation)) return presentation
+    await sleep(100)
+  }
+  throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(presentation)}`)
+}
+
+async function assertExpectedSidebarPresentation(hostClient) {
+  const expectedMode = String(process.env.RADIUS_RESTORE_E2E_EXPECT_SIDEBAR_MODE ?? '').trim()
+  if (expectedMode !== 'native' && expectedMode !== 'react') return null
+  const expectedReason = String(process.env.RADIUS_RESTORE_E2E_EXPECT_SIDEBAR_REASON ?? '').trim()
+  const presentation = await waitForSidebarPresentation(
+    hostClient,
+    (presentation) => (
+      presentation.mode === expectedMode
+      && presentation.nativeShellMounted === (expectedMode === 'native')
+      && presentation.legacyLayoutSpacerMounted === false
+      && presentation.nativeNavigationSpacerMounted === false
+      && presentation.reactSidebarMounted === (expectedMode === 'react')
+      && (!expectedReason || presentation.reason === expectedReason)
+    ),
+    `${expectedMode} sidebar presentation${expectedReason ? ` (${expectedReason})` : ''}`,
+  )
+  if (expectedMode === 'native') {
+    assert.deepEqual(
+      presentation.legacyPresentationResources,
+      [],
+      `native startup must not request legacy tab presentation chunks: ${JSON.stringify(presentation)}`,
+    )
+  }
+  return presentation
+}
+
+function nativeViewportGeometryScript() {
+  return `(${async () => {
+    const snapshot = window.webContents?.getCurrentWindowSnapshot?.()
+    const activeWebContentsId = snapshot?.activeTabId ?? null
+    const nativeDiagnostics = activeWebContentsId === null
+      ? null
+      : await window.browserShell.getNativeBrowserShellViewportDiagnosticsForTest(
+          activeWebContentsId,
+        )
+    const nativeGeometry = nativeDiagnostics?.geometry ?? null
+    const sidebarWidth = Math.round(
+      nativeGeometry?.sidebarFrame?.width ?? 0,
+    )
+    const viewportRect = nativeGeometry?.viewportRect ?? null
+    const expectedRect = viewportRect ? {
+      x: Math.round(viewportRect.x),
+      y: Math.round(viewportRect.y),
+      width: Math.round(viewportRect.width),
+      height: Math.round(viewportRect.height),
+    } : null
+    const expectedMainRendererBounds = {
+      x: sidebarWidth,
+      y: 0,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }
+    return {
+      activeWebContentsId,
+      expectedMainRendererBounds,
+      expectedRect,
+      innerHeight: window.innerHeight,
+      innerWidth: window.innerWidth,
+      nativeDiagnostics,
+      sidebarWidth,
+    }
+  }})()`
+}
+
+async function waitForNativeViewportGeometry(hostClient, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  let geometry = null
+  while (Date.now() < deadline) {
+    geometry = await hostClient.evaluate(nativeViewportGeometryScript(), { awaitPromise: true })
+    if (
+      geometry?.nativeDiagnostics?.hostViewportRectOverrideActive === true
+      && geometry?.nativeDiagnostics?.geometry?.targetWebContentsId === geometry?.activeWebContentsId
+    ) {
+      return geometry
+    }
+    await sleep(100)
+  }
+  throw new Error(`Timed out waiting for native Chromium viewport geometry: ${JSON.stringify(geometry)}`)
+}
+
+async function verifyNativeSidebarPresentationVariants(hostClient) {
+  await hostClient.evaluate(`window.browserShell.updateSettingsPreferences({ themePreference: 'dark' })`, {
+    awaitPromise: true,
+  })
+  const dark = await waitForSidebarPresentation(
+    hostClient,
+    (presentation) => (
+      presentation.mode === 'native'
+      && presentation.nativeNavigationSpacerMounted === false
+      && presentation.dark === 'true'
+    ),
+    'native dark appearance',
+  )
+
+  await hostClient.evaluate(`window.browserShell.updateSettingsPreferences({ themePreference: 'light' })`, {
+    awaitPromise: true,
+  })
+  const light = await waitForSidebarPresentation(
+    hostClient,
+    (presentation) => (
+      presentation.mode === 'native'
+      && presentation.nativeNavigationSpacerMounted === false
+      && presentation.dark === 'false'
+    ),
+    'native light appearance',
+  )
+
+  const viewportGeometry = await waitForNativeViewportGeometry(hostClient)
+  assert.equal(viewportGeometry.nativeDiagnostics.viewportOwner, 'browser-window')
+  assert.equal(viewportGeometry.nativeDiagnostics.rendererViewportRect, null)
+  assert.deepEqual(
+    viewportGeometry.nativeDiagnostics.mainRendererBounds,
+    viewportGeometry.expectedMainRendererBounds,
+    `Electron must physically inset the primary renderer view for AppKit: ${JSON.stringify(viewportGeometry)}`,
+  )
+  assert.deepEqual(
+    viewportGeometry.nativeDiagnostics.viewportRect,
+    viewportGeometry.expectedRect,
+    `Electron must apply the exact AppKit viewport rectangle: ${JSON.stringify(viewportGeometry)}`,
+  )
+  assert.deepEqual(
+    viewportGeometry.nativeDiagnostics.guestNativeBoundsInWindow,
+    viewportGeometry.expectedRect,
+    `The native guest view must follow the AppKit viewport: ${JSON.stringify(viewportGeometry)}`,
+  )
+  const nativeGeometry = viewportGeometry.nativeDiagnostics.geometry
+  assert.ok(
+    nativeGeometry?.enabled === true
+      && nativeGeometry?.targetWebContentsId === viewportGeometry.activeWebContentsId,
+    `AppKit must own geometry for the active WebContents: ${JSON.stringify(viewportGeometry)}`,
+  )
+  assert.ok(
+    nativeGeometry.omniboxActivationFrame,
+    `AppKit must expose a native omnibox activation frame: ${JSON.stringify({ nativeGeometry, viewportGeometry })}`,
+  )
+  const splitControlFrame = nativeGeometry.splitControlFrame
+  const addressBarFrame = nativeGeometry.addressBarFrame
+  assert.ok(
+    splitControlFrame && addressBarFrame,
+    `AppKit must publish native split-control and address-bar frames: ${JSON.stringify({ nativeGeometry, viewportGeometry })}`,
+  )
+  assert.deepEqual(
+    { width: splitControlFrame.width, height: splitControlFrame.height },
+    { width: 24, height: 24 },
+    `the native split control must preserve its 24-point hit target: ${JSON.stringify({ nativeGeometry, viewportGeometry })}`,
+  )
+  assert.equal(
+    splitControlFrame.y + (splitControlFrame.height / 2),
+    addressBarFrame.y + (addressBarFrame.height / 2),
+    `the native split control must be exactly centered in the AppKit address-bar lane: ${JSON.stringify({ nativeGeometry, viewportGeometry })}`,
+  )
+  assert.ok(
+    splitControlFrame.x >= (
+      nativeGeometry.omniboxActivationFrame.x
+      + nativeGeometry.omniboxActivationFrame.width
+    ),
+    `the native split control must remain outside the omnibox activation surface: ${JSON.stringify({ nativeGeometry, viewportGeometry })}`,
+  )
+  assert.ok(
+    splitControlFrame.x >= addressBarFrame.x
+      && splitControlFrame.x + splitControlFrame.width <= addressBarFrame.x + addressBarFrame.width,
+    `the native split control must remain inside the AppKit address-bar lane: ${JSON.stringify({ nativeGeometry, viewportGeometry })}`,
+  )
+
+  return { dark, light, viewportGeometry, nativeGeometry }
+}
+
+function startSwiftOmniboxBridgeProbeScript() {
+  return `(${async () => {
+    const snapshot = window.webContents?.getCurrentWindowSnapshot?.()
+    const activeWebContentsId = snapshot?.activeTabId ?? null
+    const diagnostics = activeWebContentsId === null
+      ? null
+      : await window.browserShell.getNativeBrowserShellViewportDiagnosticsForTest(
+          activeWebContentsId,
+        )
+    const rect = diagnostics?.geometry?.omniboxActivationFrame ?? null
+    if (!rect) return { error: 'native omnibox activation frame unavailable' }
+    const promptId = `e2e-swift-omnibox-${Date.now()}`
+    const responsePromise = window.browserShell.showOmnibarOverlay({
+      promptId,
+      anchorRect: {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: 456,
+      },
+      initialValue: 'replace-me',
+      selectInitialText: true,
+      placeholder: 'Search or enter URL',
+      appearance: 'dark',
+      suggestions: [],
+    })
+    globalThis.__radiusSwiftOmniboxProbe = { promptId, responsePromise }
+    return { available: await window.browserShell.isOmnibarOverlayAvailable(), promptId }
+  }})()`
+}
+
+function finishSwiftOmniboxBridgeProbeScript() {
+  return `(${async () => {
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    const probe = globalThis.__radiusSwiftOmniboxProbe
+    if (!probe) return { error: 'Swift omnibox probe was not started' }
+    const { promptId, responsePromise } = probe
+    const updated = await window.browserShell.updateOmnibarOverlay({
+      promptId,
+      appearance: 'dark',
+      suggestions: [{
+        id: 'e2e-result',
+        title: 'Radius',
+        subtitle: 'radius.test',
+        url: 'https://radius.test',
+        fillIntoEdit: 'radius.test',
+        inlineAutocompletion: '.test',
+        type: 'url',
+        requestId: 'e2e-request',
+        nativeLineIndex: 0,
+      }],
+      selection: { line: 0, state: 'normal', matchId: 'e2e-result' },
+      defaultIndex: 0,
+      defaultMatchChanged: true,
+      resultSeq: 1,
+      sessionId: 'e2e-session',
+      done: true,
+    })
+    await sleep(100)
+    const hidden = await window.browserShell.hideOmnibarOverlay({ promptId })
+    const response = await responsePromise
+    globalThis.__radiusSwiftOmniboxProbe = null
+    return { hidden, response, updated }
+  }})()`
+}
+
+function probeSwiftTabHoverCardBridgeScript() {
+  return `(${async () => {
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    const promptId = `e2e-swift-tab-hover-card-${Date.now()}`
+    const shown = await window.browserShell.showTabHoverCard({
+      promptId,
+      anchorRect: { x: 36, y: 160, width: 184, height: 32 },
+      coordinateSpace: 'view',
+      title: 'Swift hover card',
+      url: 'https://radius.test/hover-card',
+      host: 'radius.test',
+      items: [{
+        title: 'Swift hover card',
+        url: 'https://radius.test/hover-card',
+        host: 'radius.test',
+      }],
+      pinned: false,
+      showChatAction: true,
+      showBookmarkAction: true,
+      bookmarkFilled: false,
+      placement: 'right',
+      presentationTarget: 'native-shell-sidebar',
+    })
+    await sleep(100)
+    const updated = await window.browserShell.updateTabHoverCard({
+      promptId,
+      title: 'Updated Swift hover card',
+      url: 'https://radius.test/hover-card-updated',
+      host: 'radius.test',
+      items: [
+        {
+          title: 'Updated Swift hover card',
+          url: 'https://radius.test/hover-card-updated',
+          host: 'radius.test',
+        },
+        {
+          title: 'Second split leaf',
+          url: 'https://radius.test/second',
+          host: 'radius.test',
+        },
+      ],
+      pinned: true,
+      bookmarkFilled: true,
+    })
+    await sleep(100)
+    const hidden = await window.browserShell.hideTabHoverCard({ promptId })
+    return { hidden, promptId, shown, updated }
+  }})()`
+}
+
+function nativeCompositeSidebarMutationScript() {
+  return `(${async () => {
+    const bridge = window.__browserShellBenchmark
+    const webContents = window.webContents
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    if (!bridge || !webContents?.getCurrentWindowSnapshot) {
+      return { error: 'native composite smoke bridge is unavailable' }
+    }
+    const before = webContents.getCurrentWindowSnapshot()
+    const sourceGroup = before.groups.find((group) => {
+      const nativeGroupId = Number(group.groupId ?? group.id)
+      return before.states.filter((state) => state.groupId === nativeGroupId).length >= 2
+    })
+    if (!sourceGroup) return { error: 'restored grouped block is unavailable' }
+    const sourceNativeGroupId = Number(sourceGroup.groupId ?? sourceGroup.id)
+    const movingTabIds = before.states
+      .filter((state) => state.groupId === sourceNativeGroupId)
+      .slice(0, 2)
+      .map((state) => state.id)
+    if (movingTabIds.length !== 2) return { error: 'expected two live group members' }
+
+    const observedEvents = []
+    const unsubscribe = webContents.onCurrentWindowChanged((_ids, details) => {
+      observedEvents.push({
+        revision: details.revision,
+        layoutRevision: details.layoutRevision,
+        cause: details.cause,
+      })
+    })
+    try {
+      const targetPinnedIndex = before.states.filter((state) => state.pinned === true).length
+      const pinResult = await bridge.moveTabToSidebarSlot(
+        movingTabIds,
+        targetPinnedIndex,
+        null,
+        {
+          operationId: 'project-group-order-native-composite-pin',
+          targetPinned: true,
+          targetPinnedIndex,
+        },
+      )
+      const pinReplySnapshot = webContents.getCurrentWindowSnapshot()
+      await sleep(100)
+      const pinned = webContents.getCurrentWindowSnapshot()
+      const normalAnchor = pinned.states.find((state) => (
+        state.pinned !== true && !movingTabIds.includes(state.id)
+      ))
+      if (!normalAnchor) return { error: 'normal anchor is unavailable after pin' }
+      const unpinResult = await bridge.moveTabToSidebarSlot(
+        movingTabIds,
+        pinned.ids.length,
+        null,
+        {
+          anchorTabId: normalAnchor.id,
+          anchorPosition: 'after',
+          operationId: 'project-group-order-native-composite-unpin',
+          targetPinned: false,
+          targetPinnedIndex: null,
+        },
+      )
+      const unpinReplySnapshot = webContents.getCurrentWindowSnapshot()
+      await sleep(100)
+      const after = webContents.getCurrentWindowSnapshot()
+      const pinRevision = pinResult?.acceptedRevision ?? null
+      const unpinRevision = unpinResult?.acceptedRevision ?? null
+      const pinnedStates = pinned.states.filter((state) => movingTabIds.includes(state.id))
+      const finalStates = after.states.filter((state) => movingTabIds.includes(state.id))
+      const finalIndexes = movingTabIds.map((tabId) => after.ids.indexOf(tabId))
+      return {
+        beforeRevision: before.revision,
+        pinRevision,
+        unpinRevision,
+        pinReplyRevision: pinReplySnapshot.revision,
+        pinReplyLayoutRevision: pinReplySnapshot.layoutRevision,
+        unpinReplyRevision: unpinReplySnapshot.revision,
+        unpinReplyLayoutRevision: unpinReplySnapshot.layoutRevision,
+        finalRevision: after.revision,
+        movingTabIds,
+        pinnedStates: pinnedStates.map((state) => ({
+          id: state.id,
+          pinned: state.pinned === true,
+          groupId: state.groupId ?? -1,
+        })),
+        finalStates: finalStates.map((state) => ({
+          id: state.id,
+          pinned: state.pinned === true,
+          groupId: state.groupId ?? -1,
+        })),
+        finalIndexes,
+        observedEvents,
+        pinObserverCount: observedEvents.filter((event) => event.revision === pinRevision).length,
+        unpinObserverCount: observedEvents.filter((event) => event.revision === unpinRevision).length,
+        validation: after.validation,
+        parity: bridge.workspaceModelParity(),
+        nativeShellMounted: globalThis.document.querySelector('.window-frame')
+          ?.getAttribute('data-native-sidebar-mode') === 'native',
+        legacyLayoutSpacerMounted: Boolean(
+          globalThis.document.querySelector('[data-native-tabs-layout-spacer="true"]'),
+        ),
+        reactSidebarMounted: Boolean(globalThis.document.querySelector('.tabs-sidebar')),
+      }
+    } finally {
+      unsubscribe()
     }
   }})()`
 }
@@ -815,7 +1485,7 @@ function internalLifecyclePolicyProbeScript(projectPath) {
 
     const rehydration = {
       chat: await discardAndReactivate(chatTabId, '.internal-chat-surface'),
-      terminal: await discardAndReactivate(terminalTabId, '.xterm-screen'),
+      terminal: await discardAndReactivate(terminalTabId, '[data-terminal-engine="libghostty-vt"] canvas'),
       diff: await discardAndReactivate(diffTabId, '#app > *'),
     }
     const finalSnapshot = ns.getCurrentWindowSnapshot()
@@ -929,6 +1599,39 @@ function seedSessionScript(scenario) {
     const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
     const created = []
     if (options.verifyScreenshotWorkspace === true) {
+      globalThis.__radiusRestoreE2EGroupTopologyTraceUnsubscribe?.()
+      const trace = []
+      let previousSignature = ''
+      const recordTopology = (details = null) => {
+        const current = ns.getCurrentWindowSnapshot()
+        const groups = current.groups.map((group) => {
+          const groupId = Number(group.groupId ?? group.id)
+          return {
+            groupId,
+            title: group.title ?? '',
+            projectId: group.metadata?.radius?.group?.projectId ?? null,
+            memberIndexes: current.states
+              .map((state, index) => state.groupId === groupId ? index : -1)
+              .filter((index) => index >= 0),
+          }
+        })
+        const signature = JSON.stringify(groups)
+        if (signature === previousSignature) return
+        previousSignature = signature
+        trace.push({
+          cause: details?.cause ?? null,
+          layoutRevision: details?.layoutRevision ?? current.layoutRevision ?? null,
+          revision: details?.revision ?? current.revision ?? null,
+          groups,
+        })
+      }
+      globalThis.__radiusRestoreE2EGroupTopologyTrace = trace
+      globalThis.__radiusRestoreE2EGroupTopologyTraceUnsubscribe = ns.onCurrentWindowChanged(
+        (_ids, details) => recordTopology(details),
+      )
+      recordTopology()
+    }
+    if (options.verifyScreenshotWorkspace === true) {
       const initial = ns.getCurrentWindowSnapshot()
       const initialHandle = initial.handles[0]
       const initialUrl = options.urls[0]?.replace('{index}', '0')
@@ -964,6 +1667,7 @@ function seedSessionScript(scenario) {
       const snapshot = ns.getCurrentWindowSnapshot()
       if (snapshot.ids.length >= options.targetCount) break
       const index = options.verifyScreenshotWorkspace === true
+        || options.seedIndexFromSnapshot === true
         ? snapshot.ids.length
         : created.length
       const url = options.faviconFixture === true
@@ -1653,6 +2357,7 @@ async function runRestoreScenario(scenario) {
     const cdpPort = 24800 + Math.floor(Math.random() * 1200)
     app = launchRadius({ electronPath, userDataDir, cdpPort, vitePort })
     hostClient = await connectToHostWindow(cdpPort, vitePort)
+    await assertExpectedSidebarPresentation(hostClient)
   }
   const shutdown = async (force = false) => {
     hostClient?.close()
@@ -1768,6 +2473,20 @@ async function runRestoreScenario(scenario) {
         `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
       ].join('\n'),
     )
+    if (scenario.verifyScreenshotWorkspace === true) {
+      const liveAfterPersistence = await hostClient.evaluate(snapshotSummaryScript())
+      const nativeGroupTopologyTrace = await hostClient.evaluate(nativeGroupTopologyTraceScript())
+      assertScreenshotWorkspaceTopology(
+        liveAfterPersistence,
+        (message) => [
+          `[${scenario.name}] live topology changed before shutdown: ${message}`,
+          `seeded snapshot: ${JSON.stringify(seeded)}`,
+          `live snapshot: ${JSON.stringify(liveAfterPersistence)}`,
+          `native group topology trace: ${JSON.stringify(nativeGroupTopologyTrace, null, 2)}`,
+          `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
+        ].join('\n'),
+      )
+    }
     if (seededLegacyFile) {
       assert.equal(
         existsSync(seededLegacyFile),
@@ -2205,6 +2924,132 @@ async function runRestoreScenario(scenario) {
         assert.equal(mutation.validation.valid, true, context(`restored project mutation must keep a valid native model: ${JSON.stringify(mutation)}`))
       }
 
+      if (
+        process.env.RADIUS_RESTORE_E2E_NATIVE_COMPOSITE === '1' &&
+        cycle === scenario.cycles
+      ) {
+        const mutation = await hostClient.evaluate(nativeCompositeSidebarMutationScript(), {
+          awaitPromise: true,
+        })
+        assert.equal(mutation.error, undefined, context(`native composite smoke failed: ${JSON.stringify(mutation)}`))
+        assert.equal(mutation.nativeShellMounted, true, context(`AppKit shell must be active: ${JSON.stringify(mutation)}`))
+        assert.equal(mutation.legacyLayoutSpacerMounted, false, context(`legacy DOM layout spacer must be absent: ${JSON.stringify(mutation)}`))
+        assert.equal(mutation.reactSidebarMounted, false, context(`legacy React sidebar must be absent: ${JSON.stringify(mutation)}`))
+        assert.ok(mutation.pinRevision > mutation.beforeRevision, context(`pin must advance the native revision: ${JSON.stringify(mutation)}`))
+        assert.ok(mutation.unpinRevision > mutation.pinRevision, context(`unpin must advance beyond the pin revision: ${JSON.stringify(mutation)}`))
+        assert.ok(mutation.pinReplyRevision >= mutation.pinRevision, context(`pin reply must not regress behind its accepted revision: ${JSON.stringify(mutation)}`))
+        assert.ok(mutation.unpinReplyRevision >= mutation.unpinRevision, context(`unpin reply must not regress behind its accepted revision: ${JSON.stringify(mutation)}`))
+        assert.ok(mutation.finalRevision >= mutation.unpinRevision, context(`final snapshot must include the accepted unpin revision: ${JSON.stringify(mutation)}`))
+        assert.deepEqual(
+          mutation.observedEvents.map((event) => event.revision),
+          [...new Set(mutation.observedEvents.map((event) => event.revision))],
+          context(`observer revisions must remain unique: ${JSON.stringify(mutation)}`),
+        )
+        assert.equal(mutation.pinObserverCount, 1, context(`pin must publish one observer revision: ${JSON.stringify(mutation)}`))
+        assert.equal(mutation.unpinObserverCount, 1, context(`unpin must publish one observer revision: ${JSON.stringify(mutation)}`))
+        assert.equal(
+          mutation.pinnedStates.every((state) => state.pinned && state.groupId === -1),
+          true,
+          context(`pin must atomically leave the source group: ${JSON.stringify(mutation)}`),
+        )
+        assert.equal(
+          mutation.finalStates.every((state) => !state.pinned && state.groupId === -1),
+          true,
+          context(`unpin must keep the block ungrouped: ${JSON.stringify(mutation)}`),
+        )
+        assert.equal(
+          mutation.finalIndexes[1],
+          mutation.finalIndexes[0] + 1,
+          context(`the block must remain contiguous after unpin: ${JSON.stringify(mutation)}`),
+        )
+        assert.equal(mutation.validation.valid, true, context(`native model must remain valid: ${JSON.stringify(mutation)}`))
+        assert.deepEqual(mutation.parity.mismatches, [], context(`workspace projection must match native state: ${JSON.stringify(mutation)}`))
+        console.log('[radius-native-composite-smoke]', JSON.stringify({
+          scenario: scenario.name,
+          cycle,
+          ...mutation,
+        }))
+      }
+
+      if (
+        process.env.RADIUS_RESTORE_E2E_NATIVE_PRESENTATION_VARIANTS === '1'
+        && cycle === scenario.cycles
+      ) {
+        const variants = await verifyNativeSidebarPresentationVariants(hostClient)
+        console.log('[radius-native-presentation-variants]', JSON.stringify({
+          scenario: scenario.name,
+          cycle,
+          variants,
+        }))
+      }
+
+      if (
+        process.env.RADIUS_RESTORE_E2E_SWIFT_OMNIBAR === '1'
+        && cycle === scenario.cycles
+      ) {
+        const started = await hostClient.evaluate(startSwiftOmniboxBridgeProbeScript(), {
+          awaitPromise: true,
+        })
+        assert.equal(started.error, undefined, context(`Swift omnibox probe failed: ${JSON.stringify(started)}`))
+        assert.equal(started.available, true, context(`Swift omnibox must be available: ${JSON.stringify(started)}`))
+        const probe = await hostClient.evaluate(finishSwiftOmniboxBridgeProbeScript(), {
+          awaitPromise: true,
+        })
+        assert.equal(probe.updated, true, context(`Swift omnibox must accept result updates: ${JSON.stringify(probe)}`))
+        assert.equal(probe.hidden, true, context(`Swift omnibox must close the current prompt: ${JSON.stringify(probe)}`))
+        assert.equal(probe.response?.action, 'dismiss', context(`Swift omnibox must resolve dismissal: ${JSON.stringify(probe)}`))
+        const processOutput = app.output()
+        const combinedProcessOutput = `${processOutput.stdout}\n${processOutput.stderr}`
+        assert.match(
+          combinedProcessOutput,
+          /\[browser-shell:native-shell\] Swift omnibox shown/,
+          context(`the integrated Swift presenter must handle the prompt: ${JSON.stringify(probe)}`),
+        )
+        console.log('[radius-swift-omnibox-smoke]', JSON.stringify({
+          scenario: scenario.name,
+          cycle,
+          ...probe,
+        }))
+      }
+
+      if (
+        process.env.RADIUS_RESTORE_E2E_SWIFT_HOVER_CARD === '1'
+        && cycle === scenario.cycles
+      ) {
+        const probe = await hostClient.evaluate(probeSwiftTabHoverCardBridgeScript(), {
+          awaitPromise: true,
+        })
+        assert.equal(probe.shown, true, context(`Swift hover card must present: ${JSON.stringify(probe)}`))
+        assert.equal(probe.updated, true, context(`Swift hover card must accept updates: ${JSON.stringify(probe)}`))
+        assert.equal(probe.hidden, true, context(`Swift hover card must dismiss: ${JSON.stringify(probe)}`))
+        const processOutput = app.output()
+        const combinedProcessOutput = `${processOutput.stdout}\n${processOutput.stderr}`
+        assert.match(
+          combinedProcessOutput,
+          /\[browser-shell:native-shell\] Swift tab hover card shown/,
+          context(`the integrated Swift hover-card presenter must own the prompt: ${JSON.stringify(probe)}`),
+        )
+        console.log('[radius-swift-tab-hover-card-smoke]', JSON.stringify({
+          scenario: scenario.name,
+          cycle,
+          ...probe,
+        }))
+      }
+
+      if (
+        process.env.RADIUS_RESTORE_E2E_CAPTURE_REQUEST_PATH
+        && cycle === scenario.cycles
+      ) {
+        await publishSidebarCaptureRequest({
+          app,
+          cycle,
+          electronPath,
+          hostClient,
+          scenario,
+          userDataDir,
+        })
+      }
+
       if (cycle < scenario.cycles) {
         // Let the restored session re-persist before the next cycle so a
         // restore -> save round trip that drops tabs is caught.
@@ -2262,6 +3107,21 @@ const SCENARIOS = [
     groupCount: 0,
     activateMiddle: false,
     cycles: 1,
+  },
+  {
+    name: 'visual-three-tabs',
+    targetCount: 3,
+    urls: [
+      'data:text/html,<title>First Tab</title><main>First Tab</main>',
+      'data:text/html,<title>Second Tab</title><main>Second Tab</main>',
+      'data:text/html,<title>Third Tab</title><main>Third Tab</main>',
+    ],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 1,
+    seedIndexFromSnapshot: true,
+    seedOnVirtualDisplay: true,
   },
   {
     name: 'plain',

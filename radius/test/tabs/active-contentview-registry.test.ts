@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createActiveContentViewRegistry } from '../../src/renderer/features/tabs/state/active-contentview-registry.ts'
+import {
+  createActiveContentViewRegistry,
+  RendererContentViewRegistryService,
+} from '../../src/renderer/features/tabs/state/active-contentview-registry.ts'
 
 function contentViewWithRect(rect: {
   bottom: number
@@ -115,4 +118,74 @@ test('active contentview registry prefers the smallest matching client rect', ()
   registry.bind('inner-cell', inner)
 
   assert.equal(registry.getCellIdAtClientPoint({ x: 150, y: 150 }), 'inner-cell')
+})
+
+test('renderer contentview service rejects stale owner cleanup after handoff', () => {
+  const service = new RendererContentViewRegistryService()
+  const firstOwner = {}
+  const secondOwner = {}
+  const first = { id: 'first-view' } as unknown as ContentViewElement
+  const second = { id: 'second-view' } as unknown as ContentViewElement
+  const firstRegistry = service.forOwner(firstOwner)
+  firstRegistry.bind('cell-1', first)
+  firstRegistry.setActiveCellId('cell-1')
+  assert.equal(service.getActive(), first)
+
+  const secondRegistry = service.forOwner(secondOwner)
+  secondRegistry.bind('cell-2', second)
+  secondRegistry.setActiveCellId('cell-2')
+  firstRegistry.bind('cell-1', null)
+  assert.equal(service.getActive(), second)
+  assert.equal(service.release(firstOwner), false)
+  assert.equal(service.getActive(), second)
+  assert.equal(service.release(secondOwner), true)
+  assert.equal(service.getActive(), null)
+})
+
+test('renderer contentview getter is a receiver-independent live callback', () => {
+  const service = new RendererContentViewRegistryService()
+  const firstOwner = {}
+  const first = { id: 'first' } as unknown as ContentViewElement
+  const firstRegistry = service.forOwner(firstOwner)
+  firstRegistry.bind('first-cell', first)
+  firstRegistry.setActiveCellId('first-cell')
+  const { getActive } = service
+  // The tab runtime hands this function directly to the switcher's binding.
+  const consumer = { getContentViewElement: getActive }
+  assert.equal(getActive(), first)
+  assert.equal(consumer.getContentViewElement(), first)
+
+  const secondOwner = {}
+  const second = { id: 'second' } as unknown as ContentViewElement
+  const secondRegistry = service.forOwner(secondOwner)
+  assert.equal(getActive(), null)
+  secondRegistry.bind('second-cell', second)
+  secondRegistry.setActiveCellId('second-cell')
+  assert.equal(consumer.getContentViewElement(), second)
+  assert.equal(service.release(firstOwner), false)
+  assert.equal(getActive(), second)
+  service.release(secondOwner)
+  assert.equal(consumer.getContentViewElement(), null)
+})
+
+test('renderer contentview service emits one release before a replacement owner publishes', () => {
+  const service = new RendererContentViewRegistryService()
+  const firstOwner = {}
+  const secondOwner = {}
+  const first = { id: 'first-view' } as unknown as ContentViewElement
+  const second = { id: 'second-view' } as unknown as ContentViewElement
+  const firstRegistry = service.forOwner(firstOwner)
+  const emitted: Array<ContentViewElement | null> = []
+  firstRegistry.bind('cell-1', first)
+  firstRegistry.setActiveCellId('cell-1')
+  const unsubscribe = firstRegistry.subscribeActiveChange((element) => emitted.push(element))
+
+  const secondRegistry = service.forOwner(secondOwner)
+  secondRegistry.bind('cell-2', second)
+  secondRegistry.setActiveCellId('cell-2')
+
+  unsubscribe()
+  assert.deepEqual(emitted, [null])
+  assert.equal(firstRegistry.getActive(), null)
+  assert.equal(secondRegistry.getActive(), second)
 })

@@ -20,7 +20,6 @@ interface SyntheticMarkdownStreamSnapshot {
   frameIndex: number | null
   textLength: number
   isFinal: boolean
-  panelMode: 'closed' | 'fullscreen' | 'docked'
   presentation: 'default' | 'fullscreen'
 }
 
@@ -38,11 +37,9 @@ declare global {
 }
 
 export function useSyntheticMarkdownStreamDebug({
-  panelMode,
   presentation,
   runtime,
 }: {
-  panelMode: 'closed' | 'fullscreen' | 'docked'
   presentation: 'default' | 'fullscreen'
   runtime: { provider: string; model: string }
 }): {
@@ -62,7 +59,6 @@ export function useSyntheticMarkdownStreamDebug({
       frameIndex: typeof nextFrame?.frameIndex === 'number' ? nextFrame.frameIndex : null,
       textLength: nextFrame?.text.length ?? 0,
       isFinal: nextFrame?.isFinal === true,
-      panelMode,
       presentation,
     })
 
@@ -86,7 +82,7 @@ export function useSyntheticMarkdownStreamDebug({
         delete window.__browserShellSyntheticMarkdownStream
       }
     }
-  }, [frameRef, panelMode, presentation])
+  }, [frameRef, presentation])
 
   const userMessageEntries = React.useMemo(
     () => (frame ? [buildSyntheticMarkdownUserEntry(frame, runtime)] : null),

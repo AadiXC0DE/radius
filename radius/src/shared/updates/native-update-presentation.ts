@@ -1,0 +1,113 @@
+import type { BrowserShellUpdateState } from './contracts'
+import type { NativeSettingsInfoRowSnapshot, NativeSettingsSnapshot } from '../settings/contracts'
+
+export type NativeUpdateAction = 'check-for-updates' | 'download-update' | 'install-update'
+
+export type NativeUpdatePresentation = {
+  action: NativeUpdateAction
+  buttonLabel: string
+  enabled: boolean
+  detail: string
+  statusAccessory: 'none' | 'loading' | 'success'
+}
+
+export type NativeSidebarUpdatePresentation = {
+  visible: boolean
+  enabled: boolean
+  label: string
+  tooltip: string
+  action: 'download-update' | 'install-update'
+}
+
+export function getNativeSidebarUpdatePresentation(state: BrowserShellUpdateState): NativeSidebarUpdatePresentation {
+  const view = getNativeUpdatePresentation(state)
+  const actionable = view.enabled && view.action !== 'check-for-updates'
+  const busy = state.updateChecksEnabled && state.channel === state.requestedChannel
+    && (state.status === 'downloading' || state.status === 'installing')
+  const preview = state.dev?.forceUpdateButtonVisible === true && !actionable && !busy
+  return {
+    visible: actionable || busy || preview,
+    enabled: actionable,
+    label: busy ? 'Updating…' : view.action === 'install-update' ? 'Restart' : state.status === 'error' ? 'Retry' : 'Update',
+    tooltip: preview ? 'Update button preview' : view.detail || view.buttonLabel,
+    action: view.action === 'install-update' ? 'install-update' : 'download-update',
+  }
+}
+
+// Native Settings and the application menu must work without renderer chrome.
+// Capabilities and channel ownership still come from the existing updater.
+export function getNativeUpdatePresentation(state: BrowserShellUpdateState): NativeUpdatePresentation {
+  const base: NativeUpdatePresentation = {
+    action: 'check-for-updates',
+    buttonLabel: 'Check for Updates…',
+    enabled: state.updateChecksEnabled,
+    detail: '',
+    statusAccessory: 'none',
+  }
+  if (!state.updateChecksEnabled) {
+    return { ...base, detail: 'Updates are unavailable in this build.' }
+  }
+  if (state.status === 'checking' || state.status === 'downloading' || state.status === 'installing') {
+    const progress = typeof state.progress === 'number' && Number.isFinite(state.progress)
+      ? ` ${Math.round(Math.max(0, Math.min(100, state.progress)))}%`
+      : ''
+    const label = state.status === 'checking'
+      ? 'Checking for Updates…'
+      : state.status === 'downloading' ? `Downloading Update${progress}…` : 'Installing Update…'
+    return { ...base, buttonLabel: label, enabled: false, detail: state.message ?? label, statusAccessory: 'loading' }
+  }
+  // Never offer an artifact from a previously selected channel.
+  if (state.channel !== state.requestedChannel) return base
+  if (state.canInstall) {
+    return {
+      ...base,
+      action: 'install-update',
+      buttonLabel: 'Restart to Update',
+      detail: state.version ? `Version ${state.version} is ready to install.` : 'An update is ready to install.',
+    }
+  }
+  if (state.canDownload) {
+    return {
+      ...base,
+      action: 'download-update',
+      buttonLabel: state.status === 'error' ? 'Retry Update and Restart' : 'Update and Restart',
+      detail: state.status === 'error'
+        ? state.error || state.message || 'The update failed. Try again.'
+        : state.forceReason || (state.version ? `Version ${state.version} is available.` : 'A new version is available.'),
+    }
+  }
+  if (state.status === 'error') {
+    return { ...base, detail: state.error || state.message || 'Unable to check for updates. Try again.' }
+  }
+  if (state.status === 'no-update') {
+    return { ...base, detail: `Radius ${state.currentVersion} is up to date.`, statusAccessory: 'success' }
+  }
+  return { ...base, detail: state.message ?? '' }
+}
+
+// Progress must not rebuild Settings data or launch harness/auth probes.
+export function withNativeSettingsUpdateState(snapshot: NativeSettingsSnapshot, state: BrowserShellUpdateState): NativeSettingsSnapshot {
+  const about = snapshot.panes.about
+  if (!about) return snapshot
+  const view = getNativeUpdatePresentation(state)
+  const rows = about.rows?.map((row): NativeSettingsInfoRowSnapshot => {
+    if (row.id === 'check-for-updates') {
+      return {
+        ...row, buttonLabel: view.buttonLabel, buttonEnabled: view.enabled,
+        description: view.detail, statusAccessory: view.statusAccessory,
+        actionPayload: { type: view.action },
+      }
+    }
+    if (row.id === 'update-channel') {
+      const menuOptions = row.menuOptions?.map(option => ({
+        ...option, selected: option.id === state.requestedChannel,
+      }))
+      return {
+        ...row, buttonEnabled: view.enabled, menuOptions,
+        value: menuOptions?.find(option => option.selected)?.label ?? row.value,
+      }
+    }
+    return row
+  })
+  return { ...snapshot, panes: { ...snapshot.panes, about: { ...about, rows } } }
+}

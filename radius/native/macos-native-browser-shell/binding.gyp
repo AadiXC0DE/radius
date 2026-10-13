@@ -1,0 +1,131 @@
+{
+  "targets": [
+    {
+      "target_name": "native_browser_shell_bridge",
+      "sources": [ "src/native_browser_shell_bridge.mm" ],
+      "actions": [
+        {
+          "action_name": "build_radius_native_tabs_swift",
+          "inputs": [
+            "src/swift/Package.swift",
+            "src/swift/Package.resolved",
+            "src/swift/build-for-node.sh",
+            "src/swift/Sources/CElectronNativeBrowser/abi.c",
+            "src/swift/Sources/CElectronNativeBrowser/include/native_browser_bridge.h",
+            "src/swift/Sources/RadiusBrowserBridge/NativeBrowserClient.swift",
+            "src/swift/Sources/RadiusBrowserBridge/NativeBrowserCatalog.swift",
+            "src/swift/Sources/RadiusBrowserBridge/NativeBrowserCreation.swift",
+            "src/swift/Sources/RadiusBrowserBridge/NativeBrowserViewports.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserGeometry.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardChrome.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardContentClip.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardChromeView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativePaneBackingView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserViewportProjection.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativePageCorners.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarBrowserGeometry.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarPageActions.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeChromeLayer.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativePopoverPlacement.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeProjectHeaderHover.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarActionButton.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarReconciliationKey.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeWindowBackdrop.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeGlassEffectView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeFloatingSidebarBackdrop.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxPanelPaintView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeChooserDialog.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeContextMenu.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsControl.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeAppUpdateControl.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeUpdateControl.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsPopover.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeFindInPage.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupHeaderChrome.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupHeaderView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeProjectFolderIcon.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeProjectFolderArtwork.generated.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeFileIcon.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeFileIconCatalog.generated.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxBehavior.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxChrome.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxEditor.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxSelectionHighlight.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxRowPresentation.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxShortcutLabel.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxSession.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativePasswordSavePrompt.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativePerformanceTrace.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeProfileMenu.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeShellCommandResult.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeShellIntent.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeShellProtocol.generated.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabHoverCard.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabHoverSelection.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabSearchMenu.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTearOutTarget.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabPrimitives.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabFaviconView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabSelectionSurface.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabSelectionGlide.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaces.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaceCreation.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaceSwipe.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaceTransition.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeTabsCBridge.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeWindowChrome.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusPointerDragGesture.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusPinnedTabOrder.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusSidebarScene.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusSidebarGroupTransition.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusSidebarSceneCache.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabChromeLayout.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabDragPresentation.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabDragProjectionCache.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabGroupPreview.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabInteraction.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabLayout.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabModels.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabScene.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabStyle.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabMotion.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusTabRowTransitions.swift"
+          ],
+          "outputs": [
+            "<(module_root_dir)/build/swift/libRadiusNativeTabs.dylib"
+          ],
+          "action": [
+            "/bin/zsh",
+            "<(module_root_dir)/src/swift/build-for-node.sh",
+            "<(module_root_dir)/build/swift"
+          ]
+        }
+      ],
+      "libraries": [
+        "<(module_root_dir)/build/swift/libRadiusNativeTabs.dylib"
+      ],
+      "copies": [
+        {
+          "destination": "<(PRODUCT_DIR)",
+          "files": [
+            "<(module_root_dir)/build/swift/libRadiusNativeTabs.dylib"
+          ]
+        }
+      ],
+      "xcode_settings": {
+        "CLANG_ENABLE_OBJC_ARC": "YES",
+        "CLANG_CXX_LANGUAGE_STANDARD": "c++20",
+        "MACOSX_DEPLOYMENT_TARGET": "13.0",
+        "LD_RUNPATH_SEARCH_PATHS": [ "@loader_path" ],
+        "OTHER_CPLUSPLUSFLAGS": [ "-std=c++20" ],
+        "OTHER_LDFLAGS": [
+          "-framework", "AppKit",
+          "-framework", "QuartzCore",
+          "-Wl,-rpath,@loader_path"
+        ]
+      }
+    }
+  ]
+}

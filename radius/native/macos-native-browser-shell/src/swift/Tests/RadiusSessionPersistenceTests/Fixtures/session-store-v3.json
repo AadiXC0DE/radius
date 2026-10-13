@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "scope": "Synthetic values only; actual source normalizers, no Electron app, profile IO or browser state.",
+  "sources": {
+    "tmp/native-browser-runtime/src/electron/lib/browser/api/session.ts": "423e956348fc59e4e1638b50db0fe4eb0b23caba2e52b3d012fdf278fe346453",
+    "radius/src/shared/tabs/tab-session.ts": "4e5338b4b41b937fc65b1c2d5af721d62ee6c095c87a47b08876c86f30f73ef4"
+  },
+  "cases": [
+    {
+      "name": "ordinary-and-background-protection",
+      "storedJSON": "{\"version\":3,\"windows\":[{\"id\":\"one\",\"updatedAt\":1,\"tabs\":[{\"id\":\"one-tab\",\"url\":\"https://example.test/one-tab\",\"title\":\"Title one-tab\",\"navigationHistory\":{\"activeIndex\":1,\"entries\":[{\"url\":\"about:blank\"},{\"url\":\"https://example.test/one-tab\"}]},\"metadata\":null,\"restoreDisposition\":\"immediate\"},{\"id\":\"background\",\"url\":\"https://example.test/background\",\"title\":\"Title background\",\"autoDiscardable\":false,\"restoreDisposition\":\"eager\"}],\"groups\":[],\"activeTabId\":\"one-tab\"}],\"lastActiveWindowId\":\"one\"}",
+      "electronAccepted": true,
+      "windowIDs": [
+        "one"
+      ],
+      "startupWindowIDs": [
+        "one"
+      ],
+      "tabCounts": [
+        2
+      ],
+      "groupNames": [
+        []
+      ],
+      "dispositions": [
+        [
+          "immediate",
+          "eager"
+        ]
+      ]
+    },
+    {
+      "name": "canonical-group-and-split",
+      "storedJSON": "{\"version\":3,\"windows\":[{\"id\":\"split\",\"updatedAt\":2,\"tabs\":[{\"id\":\"a\",\"url\":\"https://example.test/a\",\"title\":\"Title a\",\"groupId\":\"g\",\"restoreDisposition\":\"on-demand\"},{\"id\":\"b\",\"url\":\"https://example.test/b\",\"title\":\"Title b\",\"groupId\":\"g\",\"restoreDisposition\":\"immediate\"}],\"groups\":[{\"id\":\"g\",\"name\":\"Group\",\"collapsed\":true,\"color\":\"purple\",\"createdAt\":1,\"tabIds\":[\"a\",\"b\"],\"metadata\":{\"radius\":{\"group\":{\"id\":\"durable\",\"createdAt\":1}}}}],\"activeTabId\":\"b\",\"layout\":{\"slots\":[{\"id\":\"pair\",\"root\":{\"kind\":\"split\",\"id\":\"root\",\"axis\":\"horizontal\",\"children\":[{\"kind\":\"leaf\",\"id\":\"left\",\"tabId\":\"a\"},{\"kind\":\"leaf\",\"id\":\"right\",\"tabId\":\"b\"}],\"sizes\":[0.4,0.6]}}],\"activeSlotId\":\"pair\",\"focusedCellId\":\"right\"},\"window\":{\"bounds\":{\"x\":-30,\"y\":40,\"width\":1200,\"height\":800},\"maximized\":true}}],\"lastActiveWindowId\":\"split\"}",
+      "electronAccepted": true,
+      "windowIDs": [
+        "split"
+      ],
+      "startupWindowIDs": [
+        "split"
+      ],
+      "tabCounts": [
+        2
+      ],
+      "groupNames": [
+        [
+          "Group"
+        ]
+      ],
+      "dispositions": [
+        [
+          "on-demand",
+          "immediate"
+        ]
+      ]
+    },
+    {
+      "name": "byte-distinct-window-identities-and-startup-order",
+      "storedJSON": "{\"version\":3,\"windows\":[{\"id\":\"é\",\"updatedAt\":3,\"tabs\":[{\"id\":\"é-tab\",\"url\":\"https://example.test/é-tab\",\"title\":\"Title é-tab\",\"restoreDisposition\":\"immediate\"}],\"groups\":[],\"activeTabId\":\"é-tab\"},{\"id\":\"é\",\"updatedAt\":1,\"tabs\":[{\"id\":\"é-tab\",\"url\":\"https://example.test/é-tab\",\"title\":\"Title é-tab\",\"restoreDisposition\":\"immediate\"}],\"groups\":[],\"activeTabId\":\"é-tab\"},{\"id\":\"last\",\"updatedAt\":2,\"tabs\":[{\"id\":\"last-tab\",\"url\":\"https://example.test/last-tab\",\"title\":\"Title last-tab\",\"restoreDisposition\":\"immediate\"}],\"groups\":[],\"activeTabId\":\"last-tab\"}],\"lastActiveWindowId\":\"last\"}",
+      "electronAccepted": true,
+      "windowIDs": [
+        "é",
+        "é",
+        "last"
+      ],
+      "startupWindowIDs": [
+        "é",
+        "é",
+        "last"
+      ],
+      "tabCounts": [
+        1,
+        1,
+        1
+      ],
+      "groupNames": [
+        [],
+        [],
+        []
+      ],
+      "dispositions": [
+        [
+          "immediate"
+        ],
+        [
+          "immediate"
+        ],
+        [
+          "immediate"
+        ]
+      ]
+    },
+    {
+      "name": "empty-project-window-radius-versus-legacy-electron-gap",
+      "storedJSON": "{\"version\":3,\"windows\":[{\"id\":\"empty\",\"updatedAt\":5,\"tabs\":[],\"groups\":[{\"id\":\"project-chat:synthetic-project\",\"name\":\"Empty project\",\"collapsed\":false,\"createdAt\":1,\"tabIds\":[],\"preserveWhenEmpty\":true,\"metadata\":{\"radius\":{\"group\":{\"id\":\"durable-empty\",\"kind\":\"project-chat\",\"projectId\":\"synthetic-project\",\"createdAt\":1}}}}],\"activeTabId\":null}],\"lastActiveWindowId\":\"empty\"}",
+      "electronAccepted": false,
+      "windowIDs": [
+        "empty"
+      ],
+      "startupWindowIDs": [
+        "empty"
+      ],
+      "tabCounts": [
+        0
+      ],
+      "groupNames": [
+        [
+          "Empty project"
+        ]
+      ],
+      "dispositions": [
+        []
+      ]
+    }
+  ]
+}

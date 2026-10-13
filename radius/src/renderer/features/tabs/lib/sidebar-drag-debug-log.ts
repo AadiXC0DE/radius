@@ -12,6 +12,7 @@ const LEGACY_PINNED_GROUP_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:pinned-group-d
 let sidebarDragDebugSeq = 0
 
 type SidebarDragDebugHypothesisId = 'H0' | 'H1' | 'H2' | 'H3' | 'H4' | 'H5'
+type SidebarDragDebugData = Record<string, unknown> | (() => Record<string, unknown>)
 
 type SidebarVisualDebugRow = Record<string, unknown> & {
   elementKey: string
@@ -237,7 +238,7 @@ export function diffSidebarPinnedLayoutDebugState(
   if (!before) return { baselineMissing: true }
   const beforeTiles = new Map(before.tiles.map((tile) => [tile.elementKey, tile]))
   const afterTiles = new Map(after.tiles.map((tile) => [tile.elementKey, tile]))
-  const changedTiles = after.tiles.flatMap((tile) => {
+  const changedTiles = after.tiles.flatMap<Record<string, unknown>>((tile) => {
     const previous = beforeTiles.get(tile.elementKey)
     if (!previous) return [{ elementKey: tile.elementKey, status: 'added' }]
     const rectDelta = pinnedLayoutRectDelta(previous.rect, tile.rect)
@@ -344,9 +345,9 @@ export function isSidebarDragDebugEnabled(): boolean {
   }
 }
 
-export function logSidebarDragDebug(event: string, data: Record<string, unknown> = {}): void {
+export function logSidebarDragDebug(event: string, data: SidebarDragDebugData = {}): void {
   if (!isSidebarDragDebugEnabled()) return
-  writeSidebarDragDebug(event, data)
+  writeSidebarDragDebug(event, typeof data === 'function' ? data() : data)
 }
 
 export function isSidebarDragDebugAlwaysEnabled(): boolean {
@@ -358,9 +359,9 @@ export function isSidebarDragDebugAlwaysEnabled(): boolean {
   )
 }
 
-export function logSidebarDragDebugAlways(event: string, data: Record<string, unknown> = {}): void {
+export function logSidebarDragDebugAlways(event: string, data: SidebarDragDebugData = {}): void {
   if (!isSidebarDragDebugAlwaysEnabled()) return
-  writeSidebarDragDebug(event, data)
+  writeSidebarDragDebug(event, typeof data === 'function' ? data() : data)
 }
 
 function sidebarVisualDebugElements(): HTMLElement[] {
@@ -379,10 +380,7 @@ function sidebarVisualDebugElements(): HTMLElement[] {
 
 export function captureSidebarVisualDebugState(): SidebarVisualDebugRow[] {
   if (typeof document === 'undefined') return []
-  // Call sites pass this as an eager log argument; the log itself early-returns
-  // when debugging is off, but the capture (up to 120 rects, computed styles and
-  // sub-queries, each forcing layout) had already run on every native
-  // transaction fold, i.e. every tab switch, in every build.
+  // Capture can be an eager log argument; gate before querying or measuring.
   if (!isSidebarDragDebugEnabled() && !isSidebarDragDebugAlwaysEnabled()) return []
   return sidebarVisualDebugElements().slice(0, 120).map((visualElement, index) => {
     const rect = visualElement.getBoundingClientRect()

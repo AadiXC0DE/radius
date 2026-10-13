@@ -101,6 +101,11 @@ export function getProjectGitDiffTabStatsSnapshot(): ProjectGitDiffTabStatsSnaps
   return snapshot
 }
 
+export const projectGitDiffTabStatsStore = {
+  getSnapshot: getProjectGitDiffTabStatsSnapshot,
+  subscribe: subscribeProjectGitDiffTabStats,
+}
+
 export function useProjectGitDiffTabStatsSnapshot(): ProjectGitDiffTabStatsSnapshot {
   return React.useSyncExternalStore(
     subscribeProjectGitDiffTabStats,

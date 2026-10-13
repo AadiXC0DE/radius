@@ -1,5 +1,4 @@
 import type {
-  BrowserShellWorkOSAuthPendingEmailVerification,
   WorkOSAuthEmailVerificationRequiredResponse,
   WorkOSAuthOAuthEmailVerificationBypassedResponse,
   WorkOSAuthSessionTokenResponse,
@@ -7,6 +6,7 @@ import type {
   WorkOSAuthUser,
 } from '@inspector/contracts'
 import type {
+  BrowserShellWorkOSAuthPendingEmailVerification,
   BrowserShellWorkOSAuthSession,
   BrowserShellWorkOSAuthUser,
 } from '@shared/workos-auth/contracts'

@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   WrapText,
 } from 'lucide-react'
-import { getSetiIconData } from '@inspector/chat-ui/agent-items/seti-file-icon'
 
 import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
@@ -42,6 +41,7 @@ import { ProjectGitDiffFileTree } from '@renderer/features/project-git/diff/comp
 import { DIFF_STYLE, DIFF_THEME } from '@renderer/features/project-git/diff/lib/project-git-diff-rendering'
 import type { FileEntry } from '@renderer/features/project-git/diff/lib/project-git-diff-panel-types'
 import { commitFileViewerNavigation, createFileViewerHistory } from '../lib/file-viewer-navigation'
+import { connectFileViewerFocus, focusFileViewerEditor } from '../lib/file-viewer-focus'
 
 type FileViewerWindow = Window & {
   chrome?: {
@@ -108,10 +108,6 @@ const DEFAULT_FILE_VIEWER_FILE_TREE_WIDTH_PX = 300
 const MIN_FILE_VIEWER_FILE_TREE_WIDTH_PX = 220
 const MAX_FILE_VIEWER_FILE_TREE_WIDTH_PX = 520
 const MIN_FILE_VIEWER_CONTENT_WIDTH_PX = 280
-// Seti glyphs carry generous built-in padding, so the font size is pushed
-// past the canvas size to make the icon fill the favicon area.
-const FILE_VIEWER_SETI_FAVICON_CANVAS_PX = 64
-const FILE_VIEWER_SETI_FAVICON_FONT = '84px seti'
 
 // The file body renders through @pierre/diffs — the same worker-pool shiki
 // highlighter and virtualizer the project-git diff panel uses — so
@@ -374,43 +370,7 @@ function useIsDarkMode() {
   return isDarkMode
 }
 
-function getSetiColorHex(colorClass: string, theme: 'light' | 'dark'): string {
-  const lightColor = /(?:^|\s)text-\[(#[0-9a-fA-F]{6})\]/u.exec(colorClass)?.[1]
-  const darkColor = /(?:^|\s)dark:text-\[(#[0-9a-fA-F]{6})\]/u.exec(colorClass)?.[1]
-  return (theme === 'dark' ? darkColor : lightColor) ?? lightColor ?? darkColor ?? '#6d8086'
-}
-
-function createSetiFileFaviconPngDataUri(filePath: string): string | null {
-  if (typeof document === 'undefined') return null
-  const canvas = document.createElement('canvas')
-  canvas.width = FILE_VIEWER_SETI_FAVICON_CANVAS_PX
-  canvas.height = FILE_VIEWER_SETI_FAVICON_CANVAS_PX
-  const context = canvas.getContext('2d')
-  if (!context) return null
-
-  const icon = getSetiIconData(filePath)
-  const center = FILE_VIEWER_SETI_FAVICON_CANVAS_PX / 2
-  context.clearRect(0, 0, canvas.width, canvas.height)
-  context.fillStyle = getSetiColorHex(icon.colorClass, getCurrentDocumentTheme())
-  context.font = FILE_VIEWER_SETI_FAVICON_FONT
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.fillText(icon.glyph, center, center + 2)
-  return canvas.toDataURL('image/png')
-}
-
-async function resolveSetiFileFaviconDataUri(filePath: string): Promise<string | null> {
-  if (typeof document === 'undefined') return null
-  try {
-    await document.fonts?.load(FILE_VIEWER_SETI_FAVICON_FONT)
-    await document.fonts?.ready
-  } catch {
-    return null
-  }
-  return createSetiFileFaviconPngDataUri(filePath)
-}
-
-function setFileViewerDocumentMetadata(filePath: string, line: number | null): void {
+function setFileViewerDocumentMetadata(filePath: string, line: number | null, theme: 'light' | 'dark'): void {
   const title = `${getFileName(filePath)}${line ? `:${line}` : ''}`
   document.title = title
 
@@ -423,16 +383,8 @@ function setFileViewerDocumentMetadata(filePath: string, line: number | null): v
     document.head.appendChild(favicon)
   }
   favicon.type = 'image/svg+xml'
-  favicon.href = getFilePageFaviconDataUri(filePath)
+  favicon.href = getFilePageFaviconDataUri(filePath, theme)
   favicon.dataset.fileViewerFaviconPath = filePath
-  void resolveSetiFileFaviconDataUri(filePath).then((setiFaviconHref) => {
-    if (!setiFaviconHref) return
-    const currentFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"][data-file-viewer-favicon]')
-    if (currentFavicon?.dataset.fileViewerFaviconPath === filePath) {
-      currentFavicon.type = 'image/png'
-      currentFavicon.href = setiFaviconHref
-    }
-  })
 }
 
 function FileViewerStatusMessage({
@@ -631,27 +583,36 @@ const FileViewerCode = React.memo(function FileViewerCode({
   content,
   filePath,
   targetLine,
+  targetColumn,
   wordWrap,
   onRendered,
   editing,
   onEditChange,
   focusRef,
+  isDarkMode,
 }: {
   cacheKey: string
   content: string
   filePath: string
   targetLine: number | null
+  targetColumn: number | null
   wordWrap: boolean
   onRendered?: () => void
   editing: boolean
   onEditChange: FileEditChangeHandler<undefined, undefined>
   focusRef: React.Ref<FileViewerCodeHandle>
+  isDarkMode: boolean
 }) {
   const editorRef = React.useRef<Editor<'file'> | null>(null)
+  const [attachedEditor, setAttachedEditor] = React.useState<Editor<'file'> | null>(null)
   React.useImperativeHandle(focusRef, () => ({
     focus: () => editorRef.current?.focus({ preventScroll: true }),
   }), [])
-  const isDarkMode = useIsDarkMode()
+  React.useEffect(() => {
+    if (!attachedEditor) return
+    return connectFileViewerFocus({ document, window,
+      focusEditor: () => focusFileViewerEditor(attachedEditor, targetLine, targetColumn) })
+  }, [attachedEditor, targetLine, targetColumn])
   const onRenderedRef = useLatestRef(onRendered)
   const file = React.useMemo(() => ({
     name: filePath,
@@ -674,7 +635,10 @@ const FileViewerCode = React.memo(function FileViewerCode({
   )
   const editorOptions = React.useMemo(() => ({
     ownsVerticalViewport: true,
-    onAttach: (editor: Editor<'file'>) => { editorRef.current = editor },
+    onAttach: (editor: Editor<'file'>) => {
+      editorRef.current = editor
+      setAttachedEditor(editor)
+    },
   }), [])
 
   return (
@@ -749,6 +713,7 @@ const FileViewerMedia = React.memo(function FileViewerMedia({
 })
 
 export function FileViewerPanel({ payload }: FileViewerPanelProps) {
+  const isDarkMode = useIsDarkMode()
   const [activePayload, setActivePayload] = React.useState(payload)
   const filePath = activePayload.filePath
   const targetLine = activePayload.line ?? null
@@ -760,7 +725,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [fileListResponse, setFileListResponse] = React.useState<BrowserShellListWorkspaceFilesResponse | null>(null)
   const [, setFileListLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [navigationWarning, setNavigationWarning] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
   const loadedFilePathRef = React.useRef<string | null>(null)
   const scrolledPayloadKeyRef = React.useRef<string | null>(null)
@@ -788,8 +752,8 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const { preferredEditor, setPreferredEditor } = useProjectGitPreferredEditorPreference()
 
   React.useEffect(() => {
-    setFileViewerDocumentMetadata(filePath, targetLine)
-  }, [filePath, targetLine])
+    setFileViewerDocumentMetadata(filePath, targetLine, isDarkMode ? 'dark' : 'light')
+  }, [filePath, targetLine, isDarkMode])
 
   const loadFile = React.useCallback(async () => {
     const requestId = requestIdRef.current + 1
@@ -952,7 +916,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
         return index !== undefined && index >= 0 ? index : undefined
       })
     } catch (error) {
-      setNavigationWarning(error instanceof Error ? error.message : String(error))
+      console.warn('[file-viewer] failed to initialize browser history', error)
     }
     return () => { navigationHistoryRef.current = null }
   }, [])
@@ -964,7 +928,12 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       const history = navigationHistoryRef.current
       if (!history) return
       const navigation = history.traverse(() => nextPayload.filePath === filePath || allowFileNavigation())
-      setNavigationWarning(navigation.error)
+      if (navigation.error) {
+        console.warn('[file-viewer] failed to reconcile browser history', {
+          error: navigation.error,
+          filePath: nextPayload.filePath,
+        })
+      }
       if (!navigation.accepted) return
       setActivePayload(nextPayload)
       const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
@@ -1056,7 +1025,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       payload: nextPayload,
       setPayload: setActivePayload,
     })
-    setNavigationWarning(navigation.error)
     if (navigation.error) {
       console.warn('[file-viewer] selected file but failed to update browser history', {
         error: navigation.error,
@@ -1249,15 +1217,6 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       </header>
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
-        {navigationWarning ? (
-          <div
-            data-file-viewer-navigation-warning=""
-            className="absolute left-3 right-3 top-3 z-40 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-sm dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
-            role="status"
-          >
-            The file opened, but Radius could not add it to this tab&apos;s Back/Forward history.
-          </div>
-        ) : null}
         <div
           ref={contentGridRef}
           className={[
@@ -1296,11 +1255,13 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                         content={textResponse.content}
                         filePath={textResponse.path || filePath}
                         targetLine={targetLine}
+                        targetColumn={activePayload.column ?? null}
                         wordWrap={wordWrapEnabled}
                         onRendered={maybeAutoScrollToTargetLine}
                         editing={editing.editing}
                         onEditChange={editing.onEditChange}
                         focusRef={codeRef}
+                        isDarkMode={isDarkMode}
                       />
                     </EditProvider>
                   </VirtualizerContext.Provider>

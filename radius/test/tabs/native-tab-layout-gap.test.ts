@@ -74,13 +74,16 @@ test('a revisionless event is accepted without a gap', () => {
 
 test('runtime resyncs native window handles when a layout revision gap is detected', () => {
   const runtimeSource = readFileSync(
-    new URL('../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts', import.meta.url),
+    new URL(
+      '../../src/renderer/features/tabs/runtime/renderer-native-tab-layout-reconciliation-service.ts',
+      import.meta.url,
+    ),
     'utf8',
   )
   assert.match(runtimeSource, /if \(decision\.gapDetected\) \{/)
   assert.match(runtimeSource, /nativeWindowLayout\.revisionGap/)
   assert.match(
     runtimeSource,
-    /if \(decision\.gapDetected\) \{[\s\S]{0,600}?reconcileNativeWindowHandles\(\)/,
+    /if \(decision\.gapDetected\) \{[\s\S]{0,600}?binding\.reconcileWindow\(\)/,
   )
 })

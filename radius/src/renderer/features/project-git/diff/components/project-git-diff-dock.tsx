@@ -21,9 +21,9 @@ import type { ProjectGitDiffTurnFile } from '../lib/project-git-diff-panel-types
 import {
   evictProjectGitDiffDockEntry,
   updateProjectGitDiffDockEntry,
-  useProjectGitDiffDockEntry,
   type ProjectGitDiffDockStoreEntry,
 } from '../lib/project-git-diff-dock-store'
+import { useProjectGitDiffDockEntry } from '../hooks/use-project-git-diff-dock-entry'
 import { useProjectGitDiffPrewarm } from '../hooks/use-project-git-diff-prewarm'
 
 const DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 420
@@ -295,6 +295,7 @@ export function ProjectGitDiffDockLayout({
     <div
       ref={rootRef}
       data-project-git-diff-dock-layout=""
+      data-native-diff-dock-open={dockOpen ? 'true' : 'false'}
       className="relative flex h-full min-h-0 flex-1 overflow-hidden"
       style={{ borderRadius: 'inherit' }}
     >

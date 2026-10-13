@@ -10,6 +10,7 @@ import {
   BrowserSurfacePopupHost,
   type BrowserSurfacePopupDimensions,
 } from '@main/features/browser-surfaces/browser-surface-popup'
+import { resolvePrintPreviewOwnerTabId } from './print-preview-owner'
 import {
   PRINT_PREVIEW_CLOSE_SURFACE_CHANNEL,
   PRINT_PREVIEW_SHOW_SURFACE_CHANNEL,
@@ -33,7 +34,10 @@ type PrintPreviewSurfaceMetadata = {
 }
 
 type BrowserTabWithWebContents = {
+  active?: boolean
+  browserSurfaceHosted?: boolean
   id?: number
+  openerTabId?: number
   url?: string
   webContents?: WebContents | null
 }
@@ -370,13 +374,18 @@ export function registerPrintPreviewSurfaceHandlers(): void {
     if (!previewUrl.startsWith('chrome://print')) return
 
     const tabs = (ownerWindow as BrowserWindowWithBrowserTabs).getBrowserTabs?.() ?? []
-    const ownerTab = tabs.find((tab) =>
-      tab.webContents &&
-      !tab.webContents.isDestroyed() &&
-      tab.webContents.id !== previewWebContents.id &&
-      !tab.webContents.getURL().startsWith('chrome://print'))
-    const ownerTabId = integerFromUnknown(ownerTab?.id) ??
-      integerFromUnknown(ownerTab?.webContents?.id)
+    const ownerTabId = resolvePrintPreviewOwnerTabId({
+      openerTabId: rawTab.openerTabId,
+      previewBrowserTabId,
+      previewWebContentsId: previewWebContents.id,
+      tabs: tabs.map((tab) => ({
+        active: tab.active,
+        destroyed: !tab.webContents || tab.webContents.isDestroyed(),
+        id: tab.id,
+        url: tab.url || tab.webContents?.getURL(),
+        webContentsId: tab.webContents?.id,
+      })),
+    })
 
     void showPrintPreviewSurfaceForTab(
       ownerWindow,

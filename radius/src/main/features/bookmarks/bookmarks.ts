@@ -44,6 +44,8 @@ import {
   showBookmarkOverflowMenu,
 } from '@main/features/bookmarks/bookmark-overflow-menu'
 import { getNativeBookmarkPopoverBridge } from '@main/features/bookmarks/native-bookmark-popover-bridge'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 
 const DISMISSED_RESPONSE: BookmarkPopoverShowResponse = {
   action: 'dismiss',
@@ -54,6 +56,7 @@ const DISMISSED_RESPONSE: BookmarkPopoverShowResponse = {
 
 export function registerBookmarkHandlers(): void {
   const bridge = getNativeBookmarkPopoverBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
   const dialogBridge = getNativeWorktreeDeleteDialogBridge()
 
   ipcMain.handle(
@@ -199,32 +202,60 @@ export function registerBookmarkHandlers(): void {
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return DISMISSED_RESPONSE
       }
-      if (!bridge.isAvailable()) {
-        return DISMISSED_RESPONSE
+
+      const normalizedRequest: BookmarkPopoverShowRequest = {
+        promptId: String(request?.promptId ?? ''),
+        sourceTabId: Number.isInteger(request?.sourceTabId) && Number(request.sourceTabId) > 0
+          ? Number(request.sourceTabId)
+          : undefined,
+        sourceCellId: request?.sourceCellId === null
+          ? null
+          : typeof request?.sourceCellId === 'string'
+            ? request.sourceCellId.slice(0, 256)
+            : undefined,
+        anchorRect: {
+          x: Number(request?.anchorRect?.x) || 0,
+          y: Number(request?.anchorRect?.y) || 0,
+          width: Math.max(0, Number(request?.anchorRect?.width) || 0),
+          height: Math.max(0, Number(request?.anchorRect?.height) || 0),
+        },
+        title: String(request?.title ?? 'Edit bookmark'),
+        name: String(request?.name ?? ''),
+        folders: Array.isArray(request?.folders)
+          ? request.folders.map((folder) => ({
+              id: String(folder?.id ?? ''),
+              title: String(folder?.title ?? ''),
+            }))
+          : [],
+        currentFolderId: String(request?.currentFolderId ?? ''),
       }
 
+      const nativeShellId = getNativeBrowserShellIdForWebContents(event.sender)
+      if (
+        process.env.RADIUS_SWIFT_BOOKMARK_POPOVER !== '0' &&
+        nativeShellId &&
+        nativeShellBridge.isBookmarkPopoverAvailable()
+      ) {
+        const result = await nativeShellBridge.showBookmarkPopover(
+          nativeShellId,
+          normalizedRequest,
+        )
+        if (result) return result
+      }
+
+      if (!bridge.isAvailable()) return DISMISSED_RESPONSE
       const sourceWindowHandle = sourceWindow.getNativeWindowHandle()
 
       try {
         const intent = await bridge.showBookmarkPopover(
-          String(request?.promptId ?? ''),
+          normalizedRequest.promptId,
           sourceWindowHandle,
           {
-            anchorRect: {
-              x: Number(request?.anchorRect?.x) || 0,
-              y: Number(request?.anchorRect?.y) || 0,
-              width: Math.max(0, Number(request?.anchorRect?.width) || 0),
-              height: Math.max(0, Number(request?.anchorRect?.height) || 0),
-            },
-            title: String(request?.title ?? 'Edit bookmark'),
-            name: String(request?.name ?? ''),
-            folders: Array.isArray(request?.folders)
-              ? request.folders.map((folder) => ({
-                  id: String(folder?.id ?? ''),
-                  title: String(folder?.title ?? ''),
-                }))
-              : [],
-            currentFolderId: String(request?.currentFolderId ?? ''),
+            anchorRect: normalizedRequest.anchorRect,
+            title: normalizedRequest.title,
+            name: normalizedRequest.name,
+            folders: normalizedRequest.folders,
+            currentFolderId: normalizedRequest.currentFolderId,
           },
         )
         return intent
@@ -237,9 +268,13 @@ export function registerBookmarkHandlers(): void {
 
   ipcMain.handle(
     BOOKMARKS_HIDE_POPOVER_CHANNEL,
-    (_event, request: BookmarkPopoverHideRequest): boolean => {
-      if (!bridge.isAvailable()) return false
-      return bridge.hideBookmarkPopover(String(request?.promptId ?? ''))
+    (event, request: BookmarkPopoverHideRequest): boolean => {
+      const promptId = String(request?.promptId ?? '')
+      const nativeShellId = getNativeBrowserShellIdForWebContents(event.sender)
+      if (nativeShellId && nativeShellBridge.hideBookmarkPopover(nativeShellId, promptId)) {
+        return true
+      }
+      return bridge.isAvailable() && bridge.hideBookmarkPopover(promptId)
     },
   )
 }

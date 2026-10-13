@@ -8,6 +8,7 @@ import ts from 'typescript'
 import type { WorktreeDeleteDialogPayload, WorktreeDeleteDialogShowResult } from '../../src/main/features/worktrees/native-worktree-delete-dialog-bridge.ts'
 import * as contracts from '../../src/shared/dialogs/contracts.ts'
 import { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE } from '../../src/shared/files/contracts.ts'
+import { trackNativeJavaScriptDialogPresentation } from '../../src/main/features/dialogs/native-javascript-dialog-presentation.ts'
 
 function createHarness() {
   const nativePayloads: WorktreeDeleteDialogPayload[] = []
@@ -51,6 +52,11 @@ function createHarness() {
     },
     '@shared/dialogs/contracts': contracts,
     '@shared/files/contracts': { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE },
+    '@main/features/native-shell/native-browser-shell': {
+      getNativeBrowserShellDialogPresentation: () => undefined,
+      subscribeNativeBrowserShellPresentation: () => () => {},
+    },
+    './native-javascript-dialog-presentation': { trackNativeJavaScriptDialogPresentation },
   }
   const source = readFileSync(resolve(import.meta.dirname, '../../src/main/features/dialogs/javascript-dialogs.ts'), 'utf8')
   const code = ts.transpileModule(source, {

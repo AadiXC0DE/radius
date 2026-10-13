@@ -65,6 +65,7 @@ export function ReadAnythingSidePanel({
         {surface ? (
           <ContentViewport
             key={surface.id}
+            hostId={`read-anything:${surface.id}`}
             webContents={surface}
             allowchromewebui="true"
             className="h-full w-full"

@@ -15,7 +15,7 @@ import WebSocket from 'ws'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
 const radiusRoot = join(repoRoot, 'radius')
-const APP_READY_TIMEOUT_MS = 180_000
+const APP_READY_TIMEOUT_MS = Number(process.env.RADIUS_SHORTCUT_APP_READY_TIMEOUT_MS || 180_000)
 const COMMAND_TIMEOUT_MS = 20_000
 const CHROMIUM_UNSAFE_PORTS = new Set([
   6000,
@@ -322,8 +322,40 @@ async function stopRadius(app) {
 
 async function waitForBridge(hostClient) {
   await waitForValue(
-    () => hostClient.evaluate('Boolean(window.__browserShellBenchmark && window.browserShell)'),
-    Boolean,
+    () => hostClient.evaluate(`(() => {
+      const requiredTabApis = [
+        'getAll',
+        'fromId',
+        'fromIds',
+        'closeTabs',
+        'closeActiveTab',
+        'createActiveTab',
+        'restoreWindowSession',
+        'onCurrentWindowChanged',
+        'onCurrentWindowTabMutationAck',
+        'getCurrentWindowSnapshot',
+        'onCurrentWindowSnapshotChanged',
+        'materializeTab',
+        'validateCurrentWindowTabModel',
+        'applyTabTransaction',
+        'transferTabsIntoCurrentWindow',
+        'onCurrentWindowLayoutChanged',
+        'getTabLayoutSnapshot',
+        'setTabLayoutSnapshot',
+        'getTabGroups',
+        'deleteTabGroup',
+      ];
+      const namespace = window.webContents;
+      return {
+        ready: Boolean(window.__browserShellBenchmark && window.browserShell),
+        hasBrowserShell: Boolean(window.browserShell),
+        hasBenchmarkBridge: Boolean(window.__browserShellBenchmark),
+        hasWebContents: Boolean(namespace),
+        missingTabApis: requiredTabApis.filter((name) => typeof namespace?.[name] !== 'function'),
+        webContentsKeys: namespace ? Object.keys(namespace).sort() : [],
+      };
+    })()`),
+    (value) => value?.ready === true,
     'Radius benchmark bridge',
     APP_READY_TIMEOUT_MS,
   )
@@ -356,7 +388,7 @@ async function collectGuestDiagnostics(hostClient, tabId, script, pageTimeoutMs 
 }
 
 function hostContentViewRectScript(tabId) {
-  return `(() => {
+  return `(async () => {
     const tabId = ${JSON.stringify(tabId)};
     const cv = Array.from(document.querySelectorAll('contentview')).find((candidate) => {
       try {
@@ -366,11 +398,14 @@ function hostContentViewRectScript(tabId) {
         return false;
       }
     });
-    if (!cv) throw new Error('missing contentview for tab ' + tabId);
-    const rect = cv.getBoundingClientRect();
+    const rect = cv
+      ? cv.getBoundingClientRect()
+      : (await window.browserShell.getNativeBrowserShellViewportDiagnosticsForTest(tabId))
+          ?.hostViewportRectOverride;
+    if (!rect) throw new Error('missing hosted viewport for tab ' + tabId);
     return {
-      left: Math.round(rect.left),
-      top: Math.round(rect.top),
+      left: Math.round(rect.left ?? rect.x),
+      top: Math.round(rect.top ?? rect.y),
       width: Math.round(rect.width),
       height: Math.round(rect.height),
     };
@@ -379,7 +414,7 @@ function hostContentViewRectScript(tabId) {
 
 async function guestPoint(hostClient, tabId, selector) {
   const [hostRect, guestRect] = await Promise.all([
-    hostClient.evaluate(hostContentViewRectScript(tabId)),
+    hostClient.evaluate(hostContentViewRectScript(tabId), { awaitPromise: true }),
     collectGuestDiagnostics(hostClient, tabId, `(() => {
       const node = document.querySelector(${JSON.stringify(selector)});
       if (!node) return null;
@@ -623,20 +658,32 @@ async function activateRadius(helperPath, electronPid) {
   await sleep(250)
 }
 
-async function trustedGuestClick(hostClient, tabId, selector, helperPath, electronPid) {
+async function trustedGuestClick(
+  hostClient,
+  tabId,
+  selector,
+  helperPath,
+  electronPid,
+  { activateApplication = true, retryClick = true } = {},
+) {
   const hostPoint = await guestPoint(hostClient, tabId, selector)
   const screenPoint = await hostPointToScreenPoint(hostClient, hostPoint)
-  await activateRadius(helperPath, electronPid)
+  if (activateApplication) await activateRadius(helperPath, electronPid)
   runNativeInput(helperPath, ['click', String(screenPoint.x), String(screenPoint.y)])
-  // An inactive macOS window may consume the first click solely to become key.
-  await sleep(200)
-  runNativeInput(helperPath, ['click', String(screenPoint.x), String(screenPoint.y)])
+  if (retryClick) {
+    // An inactive macOS window may consume the first click solely to become key.
+    await sleep(200)
+    runNativeInput(helperPath, ['click', String(screenPoint.x), String(screenPoint.y)])
+  }
   await sleep(200)
   return screenPoint
 }
 
 async function ensureGuestFocus(hostClient, tabId, activeElement, helperPath, electronPid) {
-  await activateRadius(helperPath, electronPid)
+  const current = await readFixtureState(hostClient, tabId)
+  if (current?.documentHasFocus !== true || current?.activeElement !== activeElement) {
+    await activateRadius(helperPath, electronPid)
+  }
   await waitForValue(
     () => readFixtureState(hostClient, tabId),
     (state) => state?.documentHasFocus === true && state?.activeElement === activeElement,
@@ -818,6 +865,41 @@ async function readFixtureState(hostClient, tabId) {
   return await collectGuestDiagnostics(hostClient, tabId, fixtureStateScript())
 }
 
+async function probeNativeFindSession(hostClient) {
+  return await hostClient.evaluate(`(async () => {
+    const active = window.__browserShellBenchmark.snapshot().find((entry) => entry.active);
+    const targetWebContentsId = active?.tabId ?? null;
+    const diagnostics = Number.isInteger(targetWebContentsId)
+      ? await window.browserShell.getNativeBrowserShellViewportDiagnosticsForTest(
+          targetWebContentsId,
+        )
+      : null;
+    const updateAccepted = Number.isInteger(targetWebContentsId)
+      ? await window.browserShell.updateFindInPage({
+          sessionId: 'browser-shell-find',
+          targetWebContentsId,
+          viewportRect: { x: 0, y: 0, width: 0, height: 0 },
+        })
+      : false;
+    return {
+      browserSplitContentCount: document.querySelectorAll('.browser-split-content').length,
+      diagnostics,
+      targetWebContentsId,
+      updateAccepted,
+    };
+  })()`, { awaitPromise: true })
+}
+
+function assertRectsWithin(actual, expected, tolerance = 0.02) {
+  assert.ok(actual && expected, 'both rectangles must be present')
+  for (const key of ['x', 'y', 'width', 'height']) {
+    assert.ok(
+      Math.abs(actual[key] - expected[key]) <= tolerance,
+      `${key} differs by more than ${tolerance}: ${actual[key]} vs ${expected[key]}`,
+    )
+  }
+}
+
 function isRadiusHostTarget(target, vitePort) {
   return target.type === 'page' && (
     String(target.url).includes(`localhost:${vitePort}`)
@@ -874,12 +956,6 @@ if (process.platform !== 'darwin') {
       )
       debugContext.electronPid = electronPid
 
-      await hostClient.evaluate(`(() => {
-        window.__shortcutFindCommandEvents = [];
-        window.addEventListener('browser-shell:find-command', (event) => {
-          window.__shortcutFindCommandEvents.push(event.detail?.command || null);
-        });
-      })()`)
       const initialSnapshot = await waitForValue(
         () => hostClient.evaluate('window.__browserShellBenchmark.snapshot()'),
         (snapshot) => Array.isArray(snapshot) && snapshot.some((entry) => (
@@ -919,20 +995,27 @@ if (process.platform !== 'darwin') {
       )
       await activateRadius(nativeInput.binaryPath, electronPid)
       runNativeInput(nativeInput.binaryPath, ['shortcut', 'f', 'cmd'])
-      const chatFindCommands = await waitForValue(
-        () => hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
-        (events) => Array.isArray(events) && events.length > 0,
-        'Radius Find in Page fallback for chat Cmd+F',
+      const nativeFindProbe = await waitForValue(
+        () => probeNativeFindSession(hostClient),
+        (probe) => probe?.updateAccepted === true,
+        'native Find in Page presentation for chat Cmd+F',
       )
-      assert.deepEqual(
-        chatFindCommands,
-        ['open'],
-        'Cmd+F on a Radius chat page should open Radius Find in Page exactly once',
+      debugContext.nativeFindProbe = nativeFindProbe
+      assert.equal(nativeFindProbe?.browserSplitContentCount, 0)
+      assert.equal(nativeFindProbe?.diagnostics?.viewportOwner, 'browser-window')
+      assertRectsWithin(
+        nativeFindProbe?.diagnostics?.hostViewportRectOverride,
+        nativeFindProbe?.diagnostics?.geometry?.viewportRect,
+      )
+      assert.equal(
+        nativeFindProbe?.updateAccepted,
+        true,
+        'native find update should resolve AppKit geometry from target WebContents identity',
       )
       await hostClient.evaluate(`(() => {
         void window.browserShell.hideFindInPage({ sessionId: 'browser-shell-find' });
-        window.__shortcutFindCommandEvents = [];
       })()`)
+      if (process.env.RADIUS_SHORTCUT_FIND_ONLY === '1') return
 
       const opened = await hostClient.evaluate(
         `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
@@ -1097,9 +1180,9 @@ if (process.platform !== 'darwin') {
       const mainState = await readFixtureState(hostClient, tabId)
       debugContext.mainState = mainState
       assert.equal(mainState.findCount, 2, 'Cmd+F and Ctrl+F should be website-first')
-      assert.deepEqual(
-        await hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
-        [],
+      assert.equal(
+        (await probeNativeFindSession(hostClient))?.updateAccepted,
+        false,
         'website-consumed Cmd+F and Ctrl+F should not open Radius Find in Page',
       )
       await collectGuestDiagnostics(hostClient, tabId, `(() => {
@@ -1107,14 +1190,14 @@ if (process.platform !== 'darwin') {
         return true;
       })()`)
       await sendDocumentShortcut('f')
-      const fallbackFindCommands = await waitForValue(
-        () => hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
-        (events) => Array.isArray(events) && events.length > 0,
-        'Radius Find in Page fallback for an unhandled Cmd+F',
+      const fallbackFindProbe = await waitForValue(
+        () => probeNativeFindSession(hostClient),
+        (probe) => probe?.updateAccepted === true,
+        'native Find in Page fallback for an unhandled Cmd+F',
       )
-      assert.deepEqual(
-        fallbackFindCommands,
-        ['open'],
+      assert.equal(
+        fallbackFindProbe?.targetWebContentsId,
+        tabId,
         'an unhandled Cmd+F should open Radius Find in Page exactly once',
       )
 
@@ -1143,7 +1226,6 @@ if (process.platform !== 'darwin') {
 
       await hostClient.evaluate(`(() => {
         void window.browserShell.hideFindInPage({ sessionId: 'browser-shell-find' });
-        window.__shortcutFindCommandEvents = [];
       })()`)
 
       const targetsBeforePopup = await fetchJson(`http://127.0.0.1:${cdpPort}/json/list`)
@@ -1154,6 +1236,7 @@ if (process.platform !== 'darwin') {
         '#open-popup',
         nativeInput.binaryPath,
         electronPid,
+        { retryClick: false },
       )
 
       const popupHostTarget = await waitForTarget(
@@ -1181,6 +1264,7 @@ if (process.platform !== 'darwin') {
         '#editor',
         nativeInput.binaryPath,
         electronPid,
+        { activateApplication: false },
       )
       await waitForValue(
         () => readFixtureState(popupHostClient, popupTabId),
@@ -1252,12 +1336,6 @@ if (process.platform !== 'darwin') {
       )
       debugContext.restoredElectronPid = electronPid
 
-      await hostClient.evaluate(`(() => {
-        window.__shortcutFindCommandEvents = [];
-        window.addEventListener('browser-shell:find-command', (event) => {
-          window.__shortcutFindCommandEvents.push(event.detail?.command || null);
-        });
-      })()`)
       const restoredSnapshot = await waitForValue(
         () => hostClient.evaluate('window.__browserShellBenchmark.snapshot()'),
         (snapshot) => Array.isArray(snapshot)
@@ -1303,20 +1381,19 @@ if (process.platform !== 'darwin') {
         electronPid,
         'f',
       )
-      const restoredWebFindCommands = await waitForValue(
-        () => hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
-        (events) => Array.isArray(events) && events.length > 0,
-        'Radius Find in Page fallback for restored web-tab Cmd+F',
+      const restoredWebFindProbe = await waitForValue(
+        () => probeNativeFindSession(hostClient),
+        (probe) => probe?.updateAccepted === true,
+        'native Find in Page fallback for restored web-tab Cmd+F',
       )
-      assert.deepEqual(
-        restoredWebFindCommands,
-        ['open'],
+      assert.equal(
+        restoredWebFindProbe?.targetWebContentsId,
+        restoredFixtureTab.tabId,
         'an unhandled Cmd+F on a restored web tab should open Radius Find in Page exactly once',
       )
 
       await hostClient.evaluate(`(() => {
         void window.browserShell.hideFindInPage({ sessionId: 'browser-shell-find' });
-        window.__shortcutFindCommandEvents = [];
       })()`)
       await hostClient.evaluate(
         `window.__browserShellBenchmark.focusTab(${JSON.stringify(restoredChatTab.tabId)})`,
@@ -1348,14 +1425,14 @@ if (process.platform !== 'darwin') {
       )
       await activateRadius(nativeInput.binaryPath, electronPid)
       runNativeInput(nativeInput.binaryPath, ['shortcut', 'f', 'cmd'])
-      const restoredChatFindCommands = await waitForValue(
-        () => hostClient.evaluate('window.__shortcutFindCommandEvents || []'),
-        (events) => Array.isArray(events) && events.length > 0,
-        'Radius Find in Page fallback for restored chat Cmd+F',
+      const restoredChatFindProbe = await waitForValue(
+        () => probeNativeFindSession(hostClient),
+        (probe) => probe?.updateAccepted === true,
+        'native Find in Page presentation for restored chat Cmd+F',
       )
-      assert.deepEqual(
-        restoredChatFindCommands,
-        ['open'],
+      assert.equal(
+        restoredChatFindProbe?.targetWebContentsId,
+        restoredChatTab.tabId,
         'Cmd+F on a restored Radius chat page should open Radius Find in Page exactly once',
       )
       assert.equal(app.child.exitCode, null, 'restored Radius should remain running after shortcut coverage')

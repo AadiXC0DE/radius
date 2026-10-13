@@ -33,6 +33,9 @@ export async function confirmInstallPwa(
   request: PwaConfirmInstallRequest,
   signal?: AbortSignal,
 ): Promise<PwaConfirmInstallResponse> {
+  if (process.env.BROWSER_SHELL_AUTO_CONFIRM_PWA_INSTALL === '1' && !signal?.aborted) {
+    return { install: true, openAfterInstall: false }
+  }
   const appName = String(request?.name || '').trim() || 'this app'
   const serviceWorkerDetail = (() => {
     if (!request?.serviceWorker) return 'Service worker status is unknown.'

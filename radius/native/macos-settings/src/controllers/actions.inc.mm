@@ -6,13 +6,17 @@
 }
 
 - (void)confirmCreateProfileSheet:(id)sender {
+  if (![self.profileSheetMode isEqualToString:@"create"] || !self.profileSheet) return;
   NSString* name = [self.profileSheetInput.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
   if (name.length == 0) return;
+  NSNumber* sourceWindowId = self.profileSheetSourceWindowId;
   [self closeProfileSheet];
-  EmitActionPayload(@{
+  NSMutableDictionary* payload = [@{
     @"type" : @"create-profile",
     @"name" : name,
-  });
+  } mutableCopy];
+  if (sourceWindowId) payload[@"sourceWindowId"] = sourceWindowId;
+  EmitActionPayload(payload);
   (void)sender;
 }
 

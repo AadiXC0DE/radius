@@ -1,7 +1,6 @@
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import '@xterm/xterm/css/xterm.css'
 
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
@@ -17,16 +16,15 @@ import {
   EMPTY_TERMINAL_TAB_DISPLAY,
 } from '@renderer/features/terminal/terminal-display-tracker'
 import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
-import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
 import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
 import {
   useConsumeTerminalFocusIntent,
   useTerminalFocusIntent,
 } from '@renderer/features/terminal/use-terminal-focus-intent'
-import { useTerminalTabReorder } from '@renderer/features/terminal/use-terminal-tab-reorder'
 import { useTerminalTabs } from '@renderer/features/terminal/use-terminal-tabs'
-import { useTerminalXtermViews } from '@renderer/features/terminal/use-terminal-xterm-views'
+import { useTerminalPageFocus } from '@renderer/features/terminal/use-terminal-page-focus'
+import { useTerminalViews } from '@renderer/features/terminal/use-terminal-views'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import '@renderer/shared/styles/browser-shell.css'
@@ -43,9 +41,15 @@ function TerminalPage() {
   const displayTrackerRef = React.useRef(createTerminalDisplayTracker())
   const postTerminalDisplayRef = React.useRef<() => void>(() => {})
   const {
+    cancelTerminalFocus,
     requestTerminalFocus,
     terminalFocusRequestId,
   } = useTerminalFocusIntent()
+  useTerminalPageFocus({
+    enabled: Boolean(payload),
+    requestFocus: requestTerminalFocus,
+    cancelFocus: cancelTerminalFocus,
+  })
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
@@ -61,8 +65,6 @@ function TerminalPage() {
     activeInstanceId,
     closeTerminalTab,
     handleNewTerminal: createTerminal,
-    setActiveInstanceId,
-    setTabs,
     tabs,
   } = useTerminalTabs({
     initialInstanceId,
@@ -94,9 +96,8 @@ function TerminalPage() {
     getTerminalContainerRef,
     interruptTerminalInstance,
     pasteIntoTerminalInstance,
-    runProjectScriptInTerminal,
     stopTerminalInstance,
-  } = useTerminalXtermViews({
+  } = useTerminalViews({
     activeInstanceId,
     allowHomeDirectory: payload?.allowHomeDirectory,
     browserTabId: payload?.ownerBrowserTabId ?? undefined,
@@ -129,22 +130,6 @@ function TerminalPage() {
     createTerminal()
     requestTerminalFocus()
   }, [createTerminal, requestTerminalFocus])
-  const handleSelectTerminal = React.useCallback((instanceId: string) => {
-    setActiveInstanceId(instanceId)
-    requestTerminalFocus()
-  }, [requestTerminalFocus, setActiveInstanceId])
-  const {
-    finishTabReorder,
-    handleTerminalTabPointerDown,
-    handleTerminalTabPointerMove,
-    setTabElementRef,
-    tabDragVisual,
-    tabOrderKey,
-  } = useTerminalTabReorder({
-    setActiveInstanceId: handleSelectTerminal,
-    setTabs,
-    tabs,
-  })
 
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
     const shouldRefocusTerminal = tab.instanceId === activeInstanceId && tabs.length > 1
@@ -221,8 +206,6 @@ function TerminalPage() {
   }
 
   const canStartTerminal = Boolean(payload.projectPath?.trim() || payload.allowHomeDirectory)
-  const title = payload.projectLabel?.trim() ||
-    (payload.projectPath ? payload.projectPath.split('/').filter(Boolean).at(-1) ?? 'Project' : 'Home')
   return (
     <section
       aria-label="Terminal"
@@ -230,36 +213,6 @@ function TerminalPage() {
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >
-      <TerminalTabsHeader
-        activeInstanceId={activeInstanceId}
-        canStartTerminal={canStartTerminal}
-        layoutGroupId={`terminal-page-${payload.scopeId}-${payload.conversationId}-terminal-tabs`}
-        onCloseTerminalTab={handleCloseTerminalTab}
-        onFullscreenTerminal={() => {}}
-        onMinimizeTerminal={() => {}}
-        onNewTerminal={handleNewTerminal}
-        onOpenTerminalInSplit={() => {}}
-        onRunProjectScript={(request) => {
-          requestTerminalFocus()
-          void runProjectScriptInTerminal(request, activeInstanceId).catch((error: unknown) => {
-            console.warn('[terminal] failed to run project script:', error)
-          })
-        }}
-        onSelectTerminal={handleSelectTerminal}
-        onTabPointerCancel={finishTabReorder}
-        onTabPointerDown={handleTerminalTabPointerDown}
-        onTabPointerMove={handleTerminalTabPointerMove}
-        onTabPointerUp={finishTabReorder}
-        setTabElementRef={setTabElementRef}
-        showFullscreenButton={false}
-        showMinimizeButton={false}
-        showSplitButton={false}
-        tabDragVisual={tabDragVisual}
-        tabOrderKey={tabOrderKey}
-        tabs={tabs}
-        title={title}
-        projectPath={payload.projectPath}
-      />
       <TerminalViewport
         activeInstanceId={activeInstanceId}
         canStartTerminal={canStartTerminal}

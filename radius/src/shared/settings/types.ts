@@ -60,6 +60,8 @@ export type SettingsWindowShowOptions = {
   section?: string
   profileId?: string
   workspacePath?: string
+  createProfile?: boolean
+  sourceWindowId?: number
 }
 
 export type NativeSettingsFieldSnapshot = {
@@ -322,11 +324,16 @@ export type NativeSettingsSnapshot = {
   metadata: {
     profileId?: string
     workspacePath?: string
+    createProfile?: boolean
+    sourceWindowId?: number
   }
 }
 
 export type NativeSettingsAction =
+  | { type: 'open-radius-config' }
   | { type: 'check-for-updates' }
+  | { type: 'download-update' }
+  | { type: 'install-update' }
   | { type: 'set-update-channel'; channel: DesktopUpdateChannel }
   | { type: 'select-section'; section: SettingsSectionId }
   | { type: 'open-electron-section'; section: SettingsSectionId }
@@ -450,6 +457,7 @@ export type NativeSettingsAction =
   | {
       type: 'create-profile'
       name: string
+      sourceWindowId?: number
     }
   | {
       type: 'rename-profile'

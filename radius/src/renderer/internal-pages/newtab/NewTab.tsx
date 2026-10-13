@@ -60,7 +60,6 @@ import {
   sendNewtabRestoreArchivedProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
-  sendNewtabSetDefaultChatEffort,
   sendNewtabSetDefaultChatPermissions,
   sendNewtabStartChat,
   type NewtabArchivedProject,
@@ -73,6 +72,9 @@ import {
   type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useTerminalFocusIntent } from '@renderer/features/terminal/use-terminal-focus-intent'
+import { usePageInputFocus } from '../shared/use-page-input-focus'
+import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
+import { blurPageEditor, focusPageEditor } from '../shared/page-editor-focus'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -331,6 +333,8 @@ export default function NewTab() {
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
   const inputRef = React.useRef<NewtabEditorHandle | null>(null)
+  const omnibarFocusLeaseRef = React.useRef(new NativeOmnibarPageFocusLease())
+  const pendingInputFocusRef = React.useRef(false)
   const {
     cancelTerminalFocus,
     requestTerminalFocus,
@@ -339,10 +343,22 @@ export default function NewTab() {
   const focusInput = React.useCallback(() => {
     if (!pageFocus.canFocus()) return false
     cancelTerminalFocus()
-    const view = inputRef.current?.view
-    view?.focus?.()
-    return Boolean(view?.dom && document.activeElement === view.dom)
+    if (omnibarFocusLeaseRef.current.isActive()) {
+      pendingInputFocusRef.current = true
+      return false
+    }
+    pendingInputFocusRef.current = !focusPageEditor(inputRef.current)
+    return !pendingInputFocusRef.current
   }, [cancelTerminalFocus])
+  const restorePageInputFocus = usePageInputFocus({
+    focusDefault: focusInput,
+    isBlocked: () => omnibarFocusLeaseRef.current.isActive(),
+    cancelPendingFocus: () => {
+      pendingInputFocusRef.current = false
+      cancelTerminalFocus()
+    },
+  })
+
   React.useEffect(() => {
     connectPageFocus()
     return pageFocus.bind(focusInput)
@@ -353,6 +369,19 @@ export default function NewTab() {
     },
     'profiles:updated': ({ colorHex, offTheRecord }) => {
       handleNewtabAccentUpdate({ colorHex, offTheRecord })
+    },
+    'newtab:focus-input': (payload) => {
+      if (payload?.restore === true) restorePageInputFocus()
+      else focusInput()
+    },
+    'newtab:omnibar-focus-changed': (payload) => {
+      const wasActive = omnibarFocusLeaseRef.current.isActive()
+      const active = omnibarFocusLeaseRef.current.update(payload)
+      if (active) {
+        blurPageEditor(inputRef.current)
+      } else if (wasActive && pendingInputFocusRef.current) {
+        focusInput()
+      }
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminal({ focusIfOpen: payload.focusIfOpen === true })
@@ -526,14 +555,6 @@ export default function NewTab() {
     if (!permissionPickMatchesSetting(permissionPick, global.permissions)) return
     setPermissionPick(null)
   }, [global.permissions, permissionPick])
-  React.useEffect(() => {
-    if (intelligenceLevel === null) return
-    const declaredEffort = clampIntelligenceForModelId(
-      runtimeModelId,
-      defaultRuntimeSelection.intelligenceLevel,
-    )
-    if (intelligenceLevel === declaredEffort) setIntelligenceLevel(null)
-  }, [defaultRuntimeSelection.intelligenceLevel, intelligenceLevel, runtimeModelId])
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -1070,10 +1091,11 @@ export default function NewTab() {
   }, [closeMenu])
   const selectIntelligence = React.useCallback((next: string) => {
     const effort = clampIntelligenceForModelId(runtimeModelId, next)
+    // Keep the draft pick local, including when it equals the profile default.
+    // Other open pages must not inherit a change made in this composer.
     setIntelligenceLevel(effort)
     closeMenu()
-    sendNewtabSetDefaultChatEffort(post, effort)
-  }, [closeMenu, post, runtimeModelId])
+  }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
     withMenuClose(setSpeed, closeMenu)(clampSpeedForModelId(runtimeModelId, next))
   }, [closeMenu, runtimeModelId])

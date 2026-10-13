@@ -24,6 +24,7 @@ import {
 } from '../../src/main/features/project-settings/project-settings-service.ts'
 import { _setSettingsWatcherFailureCaptureForTests } from '../../src/main/lib/observability/settings-watcher-failure.ts'
 import { PROJECT_SETTINGS_SCHEMA_URL } from '../../src/shared/project-settings/contracts.ts'
+import { mergeEnvironmentEntries, parseEnvironmentPaste } from '../../src/renderer/internal-pages/project-settings/environment-paste.ts'
 
 function makeProject(): string {
   const projectPath = mkdtempSync(path.join(tmpdir(), 'radius-project-settings-'))
@@ -31,6 +32,33 @@ function makeProject(): string {
   mkdirSync(path.join(projectPath, '.radius'), { recursive: true })
   return projectPath
 }
+
+test('pasted dotenv variables round-trip together through private project settings without replacing unrelated values', () => {
+  const projectPath = makeProject()
+  try {
+    writeFileSync(path.join(projectPath, '.radius/settings.toml'), 'version = 1\n[environment.variables]\nKEEP = "inherited"\nTOKEN = "old"\n')
+    const initial = getProjectSettingsSnapshot(projectPath)
+    const pasted = parseEnvironmentPaste('TOKEN="new-secret"\nEMPTY=\nMULTILINE="first\nsecond"\nURL=https://example.test/?a=b')
+    assert.equal(pasted.kind, 'variables')
+    if (pasted.kind !== 'variables') return
+    const settings = structuredClone(initial.effective)
+    settings.environmentVariables = mergeEnvironmentEntries(settings.environmentVariables, pasted.entries, true, () => crypto.randomUUID())
+    const response = updateLocalProjectSettings({ projectPath, settings, expectedRevision: initial.revision })
+    assert.equal(response.success, true)
+    const saved = getProjectSettingsSnapshot(projectPath)
+    assert.deepEqual(Object.fromEntries(saved.effective.environmentVariables.map(row => [row.name, row.value])), {
+      KEEP: 'inherited', TOKEN: 'new-secret', EMPTY: '', MULTILINE: 'first\nsecond', URL: 'https://example.test/?a=b',
+    })
+    assert.ok(saved.effective.environmentVariables.filter(row => row.name !== 'KEEP').every(row => row.secret))
+    const local = path.join(projectPath, '.radius/settings.local.toml')
+    assert.equal(statSync(local).mode & 0o777, 0o600)
+    assert.match(readFileSync(local, 'utf8'), /\[environment\.secrets\]/)
+    assert.doesNotMatch(readFileSync(path.join(projectPath, '.radius/settings.toml'), 'utf8'), /new-secret|MULTILINE/)
+  } finally {
+    shutdownProjectSettingsWatchers()
+    rmSync(projectPath, { recursive: true, force: true })
+  }
+})
 
 class FakeProjectSettingsWatcher extends EventEmitter {
   closeCount = 0

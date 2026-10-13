@@ -3290,7 +3290,11 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(summary).not.toBeNull()
     expect(summary?.textContent).toContain('Edited 1 file')
     expect(summary?.textContent).toContain('test.md')
-    expect(summary?.textContent).toContain('+0-3')
+    // Rolling digits contain all ten glyphs; their accessible labels carry
+    // the displayed values, including an explicit zero additions count.
+    const totals = summary?.querySelector('[data-streaming-style-part="files-changed-summary-header"]')
+    expect([...totals!.querySelectorAll('.chat-diff-stat-rolling-number')]
+      .map((number) => number.getAttribute('aria-label'))).toEqual(['0', '3'])
     expect(summary?.textContent).not.toContain('/Users/test/')
     expect(summary?.textContent).not.toContain('+3-0')
   })
@@ -3632,11 +3636,15 @@ describe('ChatScrollableTranscript assistant actions', () => {
     })
   }
 
-  it('keeps a prior work block "Working" while it holds a live background subagent', async () => {
+  it('does not re-expand a prior run with a stale started tool when a later run streams', async () => {
     await renderSubagentTranscript('started')
-    // The live Agent row keeps its block active even though a later run streams.
+    // Upstream 6922386e7 fences activity to the last run: a cancelled or
+    // restored run can retain a started tool without still being live.
     expect(container.textContent).toContain('Working')
-    expect(container.textContent).not.toContain('Worked')
+    expect(container.textContent).toContain('Worked')
+    const disclosures = container.querySelectorAll('[data-streaming-style-part="worked-disclosure-button"]')
+    expect(disclosures[0]?.textContent).toContain('Worked')
+    expect(disclosures).toHaveLength(1)
   })
 
   it('collapses the prior work block to "Worked" once the subagent completed', async () => {

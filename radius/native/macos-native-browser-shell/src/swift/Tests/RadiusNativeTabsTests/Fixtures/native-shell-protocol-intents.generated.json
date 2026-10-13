@@ -1,0 +1,607 @@
+[
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-1",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "activate-tab",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-2",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "close-tab",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-3",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "focus-split-cell",
+    "tabId": 11,
+    "cellId": "cell-primary"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-4",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "close-split-cell",
+    "tabId": 11,
+    "cellId": "cell-primary"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-5",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "hover-tab",
+    "tabId": 11,
+    "anchorRect": {
+      "x": 8,
+      "y": 90,
+      "width": 210,
+      "height": 34
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-6",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "leave-tab",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-7",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-tab-context-menu",
+    "tabId": 11,
+    "groupId": "group-contract",
+    "anchorRect": {
+      "x": 8,
+      "y": 90,
+      "width": 210,
+      "height": 34
+    },
+    "point": {
+      "x": 28,
+      "y": 102
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-8",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-group-context-menu",
+    "groupId": "group-contract",
+    "anchorRect": {
+      "x": 8,
+      "y": 90,
+      "width": 210,
+      "height": 34
+    },
+    "point": {
+      "x": 28,
+      "y": 102
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-9",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-section-context-menu",
+    "sectionId": "section-contract",
+    "collapsed": false,
+    "anchorRect": {
+      "x": 160,
+      "y": 90,
+      "width": 20,
+      "height": 20
+    },
+    "point": {
+      "x": 160,
+      "y": 110
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-10",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "new-tab"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-11",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "set-sidebar-collapsed",
+    "collapsed": true
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-12",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "navigate-back",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-13",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "navigate-forward",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-14",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "reload-active-tab",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-15",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "focus-address",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-16",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-extensions",
+    "tabId": 11
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-17",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "toggle-terminal",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "focusIfOpen": false
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-18",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-project-git-diff",
+    "tabId": 11,
+    "cellId": "cell-primary"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-19",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "install-pwa",
+    "tabId": 11,
+    "cellId": "cell-primary"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-20",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-bookmark-editor",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "anchorRect": {
+      "x": 920,
+      "y": 12,
+      "width": 24,
+      "height": 24
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-21",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-bookmark-bar-item",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "bookmarkId": "bookmark-contract"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-22",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "bookmark-bar-command",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "bookmarkId": "bookmark-contract",
+    "command": "rename",
+    "value": "Renamed bookmark"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-23",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-permission-prompt",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "promptId": "permission-contract",
+    "anchorRect": {
+      "x": 976,
+      "y": 12,
+      "width": 24,
+      "height": 24
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-24",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-site-menu",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "anchorRect": {
+      "x": 976,
+      "y": 12,
+      "width": 24,
+      "height": 24
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-25",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "execute-extension-action",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "anchorRect": {
+      "x": 1004,
+      "y": 10.5,
+      "width": 28,
+      "height": 28
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-26",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-extension-action-context-menu",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "extensionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "anchorRect": {
+      "x": 1004,
+      "y": 10.5,
+      "width": 28,
+      "height": 28
+    },
+    "point": {
+      "x": 1018,
+      "y": 24.5
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-27",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-split-menu",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "anchorRect": {
+      "x": 948,
+      "y": 12,
+      "width": 24,
+      "height": 24
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-28",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "split-menu-command",
+    "tabId": 11,
+    "cellId": "cell-primary",
+    "command": "select",
+    "targetTabId": 12
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-29",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "add-project"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-30",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "clear-tabs"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-31",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "select-space",
+    "spaceId": "work"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-32",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "create-space",
+    "draftId": "draft-work",
+    "profileId": "work",
+    "name": "Project",
+    "color": "purple"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-33",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-profile-menu",
+    "anchorRect": {
+      "x": 8,
+      "y": 8,
+      "width": 28,
+      "height": 28
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-34",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-tab-search",
+    "anchorRect": {
+      "x": 184,
+      "y": 8,
+      "width": 28,
+      "height": 28
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-35",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "run-app-update",
+    "updateAction": "download-update"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-36",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "open-downloads",
+    "anchorRect": {
+      "x": 142,
+      "y": 8,
+      "width": 42,
+      "height": 32
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-37",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "run-update"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-38",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "new-worktree-in-section",
+    "sectionId": "section-contract"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-39",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "resize-sidebar",
+    "width": 248
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-40",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "resize-split",
+    "sessionId": "native-split-resize-contract",
+    "sequence": 2,
+    "phase": "update",
+    "splitId": "split-contract",
+    "beforeIndex": 0,
+    "sizes": [
+      0.6,
+      0.4
+    ]
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-41",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "tab-command",
+    "tabId": 11,
+    "command": "rename-tab",
+    "value": "Renamed Tab"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-42",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "group-command",
+    "groupId": "group-contract",
+    "command": "rename-group",
+    "value": "Renamed Group"
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-43",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "tab-tear-out",
+    "operationId": "native-tab-tear-out-contract",
+    "tabId": 11,
+    "sequence": 0,
+    "phase": "begin",
+    "pointer": {
+      "x": 420,
+      "y": 180
+    },
+    "tabRect": {
+      "x": 20,
+      "y": 96,
+      "width": 210,
+      "height": 34
+    }
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-44",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "reorder-tab",
+    "tabId": 11,
+    "tabIds": [
+      11,
+      12
+    ],
+    "targetTabId": 13,
+    "targetGroupId": null,
+    "targetGroupTabIndex": null,
+    "targetPinned": false,
+    "targetPinnedIndex": null,
+    "targetPosition": "after",
+    "index": 2
+  },
+  {
+    "protocolVersion": 52,
+    "commandId": "protocol-fixture-45",
+    "sourceRevision": 17,
+    "sourceNativeRevision": 13,
+    "sourceNativeLayoutRevision": 5,
+    "shellId": "shell-contract-fixture",
+    "action": "reorder-group",
+    "groupId": "group-contract",
+    "index": 1,
+    "targetPinned": false,
+    "targetSectionIndex": 0
+  }
+]

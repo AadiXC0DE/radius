@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { NativeSpaceCommandRouter } from '../../src/main/features/native-shell/native-space-command-router'
+import { sanitizeNativeBrowserShellState } from '../../src/shared/native-shell/sanitize'
+import type { NativeBrowserShellCommandResult, NativeBrowserShellIntent } from '../../src/shared/native-shell/contracts'
+
+function fixture() {
+  const schema = JSON.parse(readFileSync(new URL('../../src/shared/native-shell/protocol-schema.json', import.meta.url), 'utf8'))
+  const state = sanitizeNativeBrowserShellState(schema.stateFixture)
+  const intent: Extract<NativeBrowserShellIntent, { action: 'select-space' }> = {
+    protocolVersion: state.protocolVersion, commandId: 'space-1', shellId: state.shellId,
+    action: 'select-space', spaceId: 'work', sourceRevision: state.revision,
+    sourceNativeRevision: state.nativeRevision, sourceNativeLayoutRevision: state.nativeLayoutRevision,
+  }
+  return { state, intent }
+}
+
+test('main-owned Space routing is immediate, identity-fenced and deduplicated', async () => {
+  const { state, intent } = fixture()
+  const selected: string[] = [], results: NativeBrowserShellCommandResult[] = []
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const router = new NativeSpaceCommandRouter({ current: () => state,
+    select: id => { selected.push(id); return pending }, acknowledge: result => results.push(result) })
+  const command = router.dispatch(intent)
+  assert.deepEqual(selected, ['work'])
+  await router.dispatch(intent)
+  await router.dispatch({ ...intent, shellId: 'foreign', commandId: 'foreign' })
+  assert.equal(selected.length, 1)
+  finish(); await command
+  assert.equal(results.length, 1)
+  assert.equal(results[0]?.status, 'accepted')
+  for (const patch of [{ spaceId: 'deleted' }, { sourceRevision: state.revision + 1 },
+    { sourceNativeRevision: state.nativeRevision + 1 }, { sourceNativeLayoutRevision: state.nativeLayoutRevision + 1 }]) {
+    await router.dispatch({ ...intent, ...patch, commandId: JSON.stringify(patch) })
+    assert.equal(results.at(-1)?.status, 'rejected')
+  }
+  assert.equal(selected.length, 1)
+})
+
+test('failed Space switches acknowledge failure and detached owners ignore late completion', async () => {
+  const { state, intent } = fixture()
+  const results: NativeBrowserShellCommandResult[] = []
+  let attached = true
+  const router = new NativeSpaceCommandRouter({ current: () => attached ? state : null,
+    select: async id => { if (id === 'work') throw new Error('Owned failure'); attached = false },
+    acknowledge: result => results.push(result) })
+  await router.dispatch(intent)
+  assert.equal(results[0]?.status, 'failed')
+  assert.equal(results[0]?.message, 'Owned failure')
+  state.spaces = [{ id: 'personal', name: 'Personal', color: '#808080', active: false }]
+  await router.dispatch({ ...intent, spaceId: 'personal', commandId: 'close' })
+  assert.equal(results.length, 1)
+})
+
+test('creation validates the actual Profile, never a Space alias, and acknowledges once', async () => {
+  const { state, intent: base } = fixture()
+  const intent = { ...base, action: 'create-space' as const, draftId: 'draft-1',
+    profileId: 'work', name: 'Research', color: 'purple' }
+  const creations: unknown[] = [], results: NativeBrowserShellCommandResult[] = []
+  const router = new NativeSpaceCommandRouter({ current: () => state,
+    select: async () => { throw new Error('Creation must not be routed as selection') },
+    create: async (input, draftId) => { creations.push({ input, draftId }) },
+    acknowledge: result => results.push(result),
+  })
+  await router.dispatch(intent); await router.dispatch(intent)
+  assert.deepEqual(creations, [{ input: { profileId: 'work', name: 'Research', color: 'purple' }, draftId: 'draft-1' }])
+  assert.equal(results.length, 1)
+  assert.equal(results[0].status, 'accepted')
+  for (const patch of [{ profileId: 'space-work' }, { profileId: 'deleted' }, { name: '  ' },
+    { name: 'x'.repeat(81) }, { color: 'invalid' }, { draftId: '' }]) {
+    await router.dispatch({ ...intent, ...patch, commandId: JSON.stringify(patch) })
+    assert.equal(results.at(-1)?.status, 'rejected')
+  }
+  assert.equal(creations.length, 1)
+})

@@ -4,7 +4,7 @@ import test from 'node:test'
 import {
   projectGitDiffStatsMessageMatchesTabUrl,
   toProjectGitDiffStatsChangedMessage,
-} from '../../src/renderer/features/tabs/hooks/use-project-git-diff-tab-stats-bridge.ts'
+} from '../../src/renderer/features/tabs/runtime/renderer-project-git-diff-tab-stats-service.ts'
 import { buildRadiusCoreProjectGitDiffPageUrl } from '../../src/shared/internal-pages/urls.ts'
 
 test('project git diff tab stats messages must match the active diff tab URL', () => {

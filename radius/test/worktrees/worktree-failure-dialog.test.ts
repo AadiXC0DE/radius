@@ -23,8 +23,8 @@ function presenter(options: { nativeDecision?: string; nativeThrows?: boolean; n
   const electron = {
     nativeTheme: { shouldUseDarkColors: true },
     clipboard: { writeText: (value: string) => copies.push(value) },
-    dialog: { showMessageBox: async (_parent: unknown, payload: Record<string, unknown>) => {
-      fallbackPayloads.push(payload)
+    dialog: { showMessageBox: async (parentOrOptions: unknown, payload?: Record<string, unknown>) => {
+      fallbackPayloads.push(payload ?? parentOrOptions as Record<string, unknown>)
       return { response: fallbacks.shift() ?? 3 }
     } },
   }

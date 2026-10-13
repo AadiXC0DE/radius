@@ -5,15 +5,18 @@ import test from 'node:test'
 import { resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const radiusRoot = resolve(import.meta.dirname, '../..')
+const electronSrcRoot = process.env.INSPECTOR_ELECTRON_SRC_ROOT?.trim() || null
 
 function readRadiusSource(relativePath: string): string {
   return readFileSync(resolve(radiusRoot, relativePath), 'utf8')
 }
 
 function readRepoSource(relativePath: string): string {
-  return readFileSync(relativePath.startsWith('electron-dev/src/')
-    ? resolveElectronSourcePath(relativePath.slice('electron-dev/src/'.length))
-    : resolve(radiusRoot, '..', relativePath), 'utf8')
+  const electronPrefix = 'electron-dev/src/'
+  if (electronSrcRoot && relativePath.startsWith(electronPrefix)) {
+    return readFileSync(resolve(electronSrcRoot, relativePath.slice(electronPrefix.length)), 'utf8')
+  }
+  return readFileSync(resolve(radiusRoot, '..', relativePath), 'utf8')
 }
 
 test('electron fork new-window events surface Chromium window features', () => {
@@ -34,6 +37,7 @@ test('electron fork new-window events surface Chromium window features', () => {
 
 test('page popups and new-window targets are created as standalone windows', () => {
   const mainSource = readRadiusSource('src/main/index.ts')
+  const tabSessionStoreSource = readRadiusSource('src/main/features/tabs/tab-session-store.ts')
 
   assert.match(mainSource, /function openPagePopupWindow/)
   assert.match(mainSource, /const browserWindowPresentation = request\.presentation === 'browser-window'/)
@@ -61,13 +65,24 @@ test('page popups and new-window targets are created as standalone windows', () 
   assert.match(mainSource, /applyTrafficLightPositionForPagePopup\(createdWindow\)/)
   assert.match(mainSource, /applyTrafficLightPositionForPagePopup\(popupWindow\)/)
   assert.match(mainSource, /queuePendingTabAdoption\(popupWindow/)
+  assert.match(
+    mainSource,
+    /function shouldPersistWindowTabSession\(window: BrowserWindow\): boolean \{\s*return getWindowContext\(window\)\.mode !== 'page-popup'\s*\}/,
+    'page popups are transient browser surfaces, not durable browser workspaces',
+  )
+  assert.match(mainSource, /shouldPersistWindow: shouldPersistWindowTabSession/)
+  assert.match(tabSessionStoreSource, /shouldPersistWindow\?: \(window: BrowserWindow\) => boolean/)
+  assert.match(tabSessionStoreSource, /if \(window && !shouldPersistWindow\(window\)\) return null/)
+  assert.match(tabSessionStoreSource, /if \(window && !shouldPersistWindow\(window\)\) return false/)
 })
 
 test('page popups close after explicit auth callback completion', () => {
   const mainSource = readRadiusSource('src/main/index.ts')
   const preloadSource = readRadiusSource('src/preload/lib/browser-shell.ts')
   const globalSource = readRadiusSource('src/renderer/global.d.ts')
-  const tabsContextSource = readRadiusSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const focusServiceSource = readRadiusSource(
+    'src/renderer/features/tabs/runtime/renderer-page-popup-focus-service.ts',
+  )
 
   assert.match(mainSource, /pagePopupCompletionTargetForUrl\(url\)/)
   assert.match(mainSource, /isPagePopupCompletionUrl\(completionUrl, completionTarget\)/)
@@ -85,8 +100,9 @@ test('page popups close after explicit auth callback completion', () => {
   assert.match(mainSource, /popupWindow\.destroy\(\)/)
   assert.match(preloadSource, /onPagePopupCompleted/)
   assert.match(globalSource, /onPagePopupCompleted/)
-  assert.match(tabsContextSource, /onPagePopupCompleted\(\(event\) =>/)
-  assert.match(tabsContextSource, /switchRuntimeTab\(sourceTabId\)/)
+  assert.match(focusServiceSource, /onPagePopupCompleted/)
+  assert.match(focusServiceSource, /snapshot\.setActiveTab\(sourceTabId\)/)
+  assert.doesNotMatch(focusServiceSource, /React\./)
 })
 
 test('page-popup renderer shell uses compact browser chrome without using sidebar layout', () => {
@@ -119,7 +135,8 @@ test('page-popup renderer shell uses compact browser chrome without using sideba
   )
   assert.match(
     readRadiusSource('src/renderer/features/navigation/components/address-bar.tsx'),
-    /if \(isPagePopupChrome\) \{[\s\S]*?return false[\s\S]*?\}[\s\S]*nativeOmnibarOpenRef\.current/,
+    /nativeOmniboxWindowController\.update\(nativeOmniboxSurfaceOwner, \{[\s\S]*?enabled: !isPagePopupChrome,/,
+    'page-popup chrome must not register a native omnibox activation surface',
   )
   assert.match(
     readRadiusSource('src/renderer/features/navigation/components/address-bar.tsx'),

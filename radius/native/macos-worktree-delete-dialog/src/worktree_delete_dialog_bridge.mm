@@ -1326,7 +1326,9 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   const CGFloat iconRowHeight = 31.0;
   const CGFloat iconGap = 8.0;
   const CGFloat arrowWidth = 18.0;
-  const CGFloat buttonHeight = 34.0;
+  const CGFloat buttonHeight = RadiusDialogStyle::buttonHeight;
+  const CGFloat minimumCardHeight = 240.0;
+  const CGFloat minimumFooterGap = 24.0;
   const CGFloat maxPermissionRowsHeight = 112.0;
   NSFont* titleFont = RadiusDialogStyle::titleFont();
   NSFont* bodyFont = RadiusDialogStyle::bodyFont();
@@ -1355,8 +1357,12 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
       MIN(permissionRowsContentHeight, maxPermissionRowsHeight);
     permissionsHeight += permissionRowsViewportHeight;
   }
-  CGFloat buttonY = permissionsY + permissionsHeight + 23.0;
-  CGFloat cardHeight = MAX(240.0, buttonY + buttonHeight + RadiusDialogStyle::bottomPadding);
+  const CGFloat contentBottom = permissionsY + permissionsHeight;
+  const CGFloat cardHeight = MAX(minimumCardHeight,
+    contentBottom + minimumFooterGap + buttonHeight + RadiusDialogStyle::bottomPadding);
+  // The minimum height leaves extra room for short permission messages. Keep
+  // that room above the actions, not below them, so every variant has one footer.
+  const CGFloat buttonY = cardHeight - RadiusDialogStyle::bottomPadding - buttonHeight;
 
   BSWorktreeDialogCardView* card =
     [[BSWorktreeDialogCardView alloc]

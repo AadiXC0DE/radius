@@ -265,6 +265,68 @@ int main() {
     Key(window, 53, @"\e");
     Check([Result()[@"decision"] isEqual:@"cancel"], "extension Escape cancels");
 
+    // Footer geometry must depend on the final card height, not only on the
+    // message height: the minimum-height empty-permission card has spare space.
+    for (NSString* appearance in @[@"light", @"dark"]) {
+      for (NSNumber* count in @[@0, @1, @4, @12]) {
+        NSMutableArray<NSString*>* permissions = [NSMutableArray array];
+        for (NSUInteger i = 0; i < count.unsignedIntegerValue; i++) {
+          [permissions addObject:i % 2 == 0
+            ? @"Read and change your data on example.invalid and its subdomains"
+            : @"Read browsing history"];
+        }
+        session = show(@{
+          @"fields" : @[], @"dialogKind" : @"extension-install",
+          @"appearance" : appearance,
+          @"title" : count.intValue > 1
+            ? @"Add this extension with a longer, wrapping display name to Radius?"
+            : @"Add \"Ultimate Car Driving Game\" to Radius?",
+          @"detail" : @"This extension did not request special permissions.",
+          @"primaryLabel" : @"Add to Radius", @"permissions" : permissions,
+        });
+        NSView* card = session.primaryButton.superview;
+        NSButton* primary = session.primaryButton;
+        NSButton* cancel = session.actionButtons.firstObject;
+        Capture(card, [NSString stringWithFormat:@"extension-%@-%@-permissions.png", appearance, count]);
+        Check(card.isFlipped, "extension card uses top-down layout coordinates");
+        Check(fabs(NSMaxY(card.bounds) - NSMaxY(primary.frame) - RadiusDialogStyle::bottomPadding) < 0.01,
+          "extension footer keeps the shared 32-point bottom inset even at minimum card height");
+        Check(fabs(NSMinY(primary.frame) - NSMinY(cancel.frame)) < 0.01,
+          "extension actions share a top edge and baseline");
+        Check(fabs(NSMaxX(card.bounds) - NSMaxX(primary.frame) - RadiusDialogStyle::padding) < 0.01,
+          "extension primary action aligns with the content's right inset");
+        Check(fabs(NSMinX(primary.frame) - NSMaxX(cancel.frame) - 8.0) < 0.01,
+          "extension actions retain an 8-point horizontal gap");
+        CGFloat contentBottom = 0;
+        for (NSView* child in card.subviews) {
+          if (![child isKindOfClass:NSButton.class]) contentBottom = MAX(contentBottom, NSMaxY(child.frame));
+        }
+        Check(NSMinY(primary.frame) - contentBottom >= 24.0,
+          "extension footer never overlaps wrapped content or scrollable permissions");
+        for (NSButton* button in session.actionButtons) {
+          CheckButtonLabelFits((BSWorktreeDialogButton*)button);
+          Check(NSContainsRect(card.bounds, button.frame), "extension actions stay inside the card");
+          Check(NSHeight(button.frame) == RadiusDialogStyle::buttonHeight,
+            "extension controls use the shared button height");
+          NSRect beforeHover = button.frame;
+          [button mouseEntered:[NSEvent new]];
+          [button mouseExited:[NSEvent new]];
+          Check(NSEqualRects(beforeHover, button.frame), "hover does not change footer geometry");
+        }
+        if (count.intValue == 0) {
+          Check(NSHeight(card.frame) == 240.0, "short extension prompts retain their compact minimum height");
+          Check(NSMinY(primary.frame) == 174.0, "empty-permission buttons are lowered into the footer");
+        }
+        NSPoint outside = [session.overlayView convertPoint:NSMakePoint(5, 5) toView:nil];
+        NSEvent* click = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:outside modifierFlags:0
+          timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+        [session.overlayView mouseDown:click];
+        Check(!session.resolved, "extension permissions cannot be dismissed by an outside click");
+        Key(window, 53, @"\e");
+        Check([Result()[@"decision"] isEqual:@"cancel"], "Escape still cancels the repositioned footer");
+      }
+    }
+
     session = show(@{@"fields" : @[],
       @"keyboardActive" : @NO});
     Key(window, 53, @"\e");

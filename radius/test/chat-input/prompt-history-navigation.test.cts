@@ -72,5 +72,5 @@ test('the shared composer prioritizes queued edits and both surfaces provide sco
   assert.match(pageSurfaceSource, /const queued = hostQueuedMessages\?\.\[hostQueuedMessages\.length - 1\]/)
   assert.match(pageSurfaceSource, /const queued = queuedMessages\[queuedMessages\.length - 1\]/)
   assert.match(pageSurfaceSource, /const nextDraft = \[queued\.inputText, draft\]/)
-  assert.match(pageSurfaceSource, /editor\?\.commands\?\.focus\?\.\('end'\)/)
+  assert.match(pageSurfaceSource, /focusPageEditor\(editor, 'end'\)/)
 })

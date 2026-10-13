@@ -41,7 +41,6 @@ import {
   useChatConversations,
   type ActiveConversationIdentity,
 } from '@renderer/features/chat/context/chat-conversations-context'
-import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
 import {
   useBrowserShellChatHost,
   useChatHostActions,
@@ -64,9 +63,7 @@ import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/br
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import {
   createChatSurfaceQuoteAttachment,
-  enqueueChatSurfaceQuoteAttachment,
   mergeQuoteAttachmentsIntoFeature,
-  subscribeToChatSurfaceQuoteAttachments,
   type ChatSurfaceQuoteAttachment,
 } from '@renderer/features/chat/host/chat-surface-quote-attachments'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
@@ -142,7 +139,7 @@ import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-sett
 import {
   resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
-import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import type { ProjectTerminalSplitOptions } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
@@ -173,7 +170,6 @@ import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
 import {
   buildChatSurfaceAccentStyle,
-  buildChatSurfaceLayoutStyle,
   buildChatInputPromptHistoryEntries,
   buildModelChangeEvents,
   buildPendingPermissionSurface,
@@ -196,10 +192,6 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
     focus?: (position?: 'start' | 'end' | number) => boolean
   }
-}
-
-type FocusChatInputOptions = {
-  cancelOnOutsideInteraction?: boolean
 }
 
 function clearSubmittedComposerEditorContent(
@@ -517,7 +509,6 @@ export function ChatSurfaceCore({
     ? (
         <ChatTextSelectionToolbar
           onAddToChat={controller.textSelectionActions.onAddToChat}
-          onAskInSideChat={controller.textSelectionActions.onAskInSideChat}
         >
           {controller.messagesContent}
         </ChatTextSelectionToolbar>
@@ -579,7 +570,6 @@ export interface ChatSurfaceController {
   messagesContent: React.ReactNode
   textSelectionActions?: {
     onAddToChat: (text: string) => void
-    onAskInSideChat: (text: string) => void
   }
   permissionBanner: React.ReactNode
   authFallbackBanner: React.ReactNode
@@ -614,19 +604,12 @@ function ShellChatSurfaceControllerHost({
     surfaceId,
   } = controller
   const host = useBrowserShellChatHost()
-  const activeHostBrowserViewContext = host.activeBrowserViewContext
-  const openDockedChat = host.openDocked
   const hostActions = useChatHostActions()
-  const { mode, close: closeChatPanel } = useChatPanel()
   const pendingSeed = host.pendingSeedByBrowserTabId[activeConversation.browserTabId] ?? null
   const pendingSeedMentionContexts = host.pendingSeedMentionContextsByBrowserTabId[activeConversation.browserTabId] ?? []
   const pendingSeedHtmlContent = host.pendingSeedHtmlContentByBrowserTabId[activeConversation.browserTabId]
   const pendingSeedImageAttachments = host.pendingSeedImageAttachmentsByBrowserTabId[activeConversation.browserTabId] ?? []
-  const resolvedSurfaceId = surfaceId ?? (
-    activeConversation.browserViewContext
-      ? `sidechat:${activeConversation.browserViewContext.id}`
-      : `chat-page:${activeConversation.browserTabId}`
-  )
+  const resolvedSurfaceId = surfaceId ?? `chat-page:${activeConversation.browserTabId}`
   const session = useBrowserShellChatSession(activeConversation, resolvedSurfaceId)
   const { isStreaming, error, messages, agentRuns } = session
   const { setConversationFaviconStatus } = host
@@ -672,16 +655,6 @@ function ShellChatSurfaceControllerHost({
   >({})
   const quoteAttachments = quoteAttachmentsBySurfaceId[resolvedSurfaceId] ?? []
 
-  React.useEffect(() => subscribeToChatSurfaceQuoteAttachments(
-    resolvedSurfaceId,
-    (attachment) => {
-      setQuoteAttachmentsBySurfaceId((current) => ({
-        ...current,
-        [resolvedSurfaceId]: [...(current[resolvedSurfaceId] ?? []), attachment],
-      }))
-    },
-  ), [resolvedSurfaceId])
-
   const removeQuoteAttachment = React.useCallback((id: string) => {
     setQuoteAttachmentsBySurfaceId((current) => ({
       ...current,
@@ -717,7 +690,6 @@ function ShellChatSurfaceControllerHost({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const pendingChatInputFocusCleanupRef = React.useRef<(() => void) | null>(null)
-  const pendingChatInputFocusAttemptRef = React.useRef<(() => void) | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
@@ -776,49 +748,24 @@ function ShellChatSurfaceControllerHost({
         FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
     }))
   }, [activeConversationId, expandHydration])
-  const focusChatInput = React.useCallback((options: FocusChatInputOptions = {}) => {
+  const focusChatInput = React.useCallback(() => {
     pendingChatInputFocusCleanupRef.current?.()
-    const currentFocus = getBrowserFocusIntent()
-    if (options.cancelOnOutsideInteraction && currentFocus && currentFocus.target !== 'sidechat') return
-    const intent = requestBrowserFocus(null, 'sidechat')
+    const intent = requestBrowserFocus(activeConversation.browserTabId, 'chat-composer')
     let cancelled = false
-    const cancelOnOutsideInteraction = options.cancelOnOutsideInteraction === true
     let unsubscribeFocus: (() => void) | undefined
-
-    const isInsideComposer = (target: EventTarget | null) => {
-      const inputShell = inputShellRef.current
-      return Boolean(inputShell && target instanceof Node && inputShell.contains(target))
-    }
 
     const cleanup = () => {
       cancelled = true
       unsubscribeFocus?.()
-      if (cancelOnOutsideInteraction) {
-        document.removeEventListener('pointerdown', handleOutsideInteraction, true)
-        document.removeEventListener('focusin', handleOutsideInteraction, true)
-      }
       window.removeEventListener('focus', focusInput)
       if (pendingChatInputFocusCleanupRef.current === cleanup) {
         pendingChatInputFocusCleanupRef.current = null
-        pendingChatInputFocusAttemptRef.current = null
       }
     }
 
     const cancelFocus = () => {
       cancelled = true
       cleanup()
-    }
-
-    function handleOutsideInteraction(event: Event) {
-      if (event.type === 'focusin' && event.target === document.body) return
-      if (!isInsideComposer(event.target)) {
-        cancelFocus()
-      }
-    }
-
-    if (cancelOnOutsideInteraction) {
-      document.addEventListener('pointerdown', handleOutsideInteraction, true)
-      document.addEventListener('focusin', handleOutsideInteraction, true)
     }
 
     pendingChatInputFocusCleanupRef.current = cleanup
@@ -832,14 +779,13 @@ function ShellChatSurfaceControllerHost({
       proseMirror?.focus({ preventScroll: true })
       if (proseMirror && document.activeElement === proseMirror) cleanup()
     }
-    pendingChatInputFocusAttemptRef.current = focusInput
     window.addEventListener('focus', focusInput)
     const hostFocusPromise = window.browserShell.focusBrowserShellHost()
     void hostFocusPromise.then((focused) => {
       if (focused) focusInput()
       else cancelFocus()
     }, cancelFocus)
-  }, [])
+  }, [activeConversation.browserTabId])
 
   React.useEffect(() => () => {
     pendingChatInputFocusCleanupRef.current?.()
@@ -850,28 +796,6 @@ function ShellChatSurfaceControllerHost({
     addQuoteAttachment(text)
     focusChatInput()
   }, [addQuoteAttachment, focusChatInput])
-
-  const handleAskSelectionInSideChat = React.useCallback((text: string) => {
-    const browserViewContext = activeConversation.browserViewContext
-      ?? activeHostBrowserViewContext
-      ?? {
-        id: `tab-slot:browser-tab:${activeConversation.browserTabId}`,
-        slotId: `browser-tab:${activeConversation.browserTabId}`,
-        focusedBrowserTabId: activeConversation.browserTabId,
-        visibleBrowserTabIds: [activeConversation.browserTabId],
-      }
-    openDockedChat(
-      undefined,
-      activeConversation.browserTabId,
-      browserViewContext,
-    )
-    enqueueChatSurfaceQuoteAttachment(`sidechat:${browserViewContext.id}`, text)
-  }, [
-    activeConversation.browserTabId,
-    activeConversation.browserViewContext,
-    activeHostBrowserViewContext,
-    openDockedChat,
-  ])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
   // other hook reads runtime.provider downstream.
@@ -984,25 +908,6 @@ function ShellChatSurfaceControllerHost({
     lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
-  const isDockedSideChatComposerVisible = mode === 'docked' &&
-    resolvedSurfaceId.startsWith('sidechat:') &&
-    !activePlanReply
-  const handleComposerEditorReady = React.useCallback(() => {
-    if (!isDockedSideChatComposerVisible) return
-    pendingChatInputFocusAttemptRef.current?.()
-  }, [isDockedSideChatComposerVisible])
-
-  React.useEffect(() => {
-    if (!isDockedSideChatComposerVisible) return
-    focusChatInput({ cancelOnOutsideInteraction: true })
-  }, [
-    activeConversation.browserTabId,
-    activeConversation.conversation.id,
-    focusChatInput,
-    isDockedSideChatComposerVisible,
-    resolvedSurfaceId,
-  ])
-
   useDocumentPasteWithin(inputShellRef, handlePaste)
 
   const handleErrorRetry = useChatErrorRetry(session, messages)
@@ -1055,17 +960,9 @@ function ShellChatSurfaceControllerHost({
     [],
   )
 
-  // Match the desktop Start Page's centered layout in fullscreen mode; fall
-  // back to a default full-width layout when the chat is docked next to the
-  // browser pane.
-  const isFullscreen = presentation === 'fullscreen' || mode === 'fullscreen'
-  const isDockedSideChat = mode === 'docked'
-  const layoutPresentation: 'default' | 'fullscreen' = isFullscreen ? 'fullscreen' : 'default'
-  const visualStyle: 'default' | 'inline-start' = isFullscreen ? 'inline-start' : 'default'
-  const chatLayoutStyle = React.useMemo(
-    () => buildChatSurfaceLayoutStyle(chatSurfaceStyle, { isDockedSideChat }),
-    [chatSurfaceStyle, isDockedSideChat],
-  )
+  const layoutPresentation = 'fullscreen' as const
+  const visualStyle = 'inline-start' as const
+  const chatLayoutStyle = chatSurfaceStyle
   const handleTerminalClosed = React.useCallback(() => {
     setIsTerminalResizing(false)
     focusChatInput()
@@ -1081,7 +978,7 @@ function ShellChatSurfaceControllerHost({
   } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
     conversationId: activeConversation.conversation.id,
-    isFullscreen,
+    isFullscreen: true,
     onTerminalClosed: handleTerminalClosed,
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
@@ -1096,9 +993,8 @@ function ShellChatSurfaceControllerHost({
       sourceTabId: activeConversation.browserTabId,
       target,
     })
-    if (tabId !== null && mode === 'fullscreen') closeChatPanel()
     return tabId
-  }, [activeConversation.browserTabId, closeChatPanel, mode, openChatLink])
+  }, [activeConversation.browserTabId, openChatLink])
   const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
     identity: {
       projectPath: chatContext.identity.projectPath,
@@ -1265,7 +1161,6 @@ function ShellChatSurfaceControllerHost({
   ])
 
   const syntheticMarkdownStream = useSyntheticMarkdownStreamDebug({
-    panelMode: mode,
     presentation: layoutPresentation,
     runtime,
   })
@@ -1306,7 +1201,7 @@ function ShellChatSurfaceControllerHost({
       activeConversationId: activeConversation.conversation.id,
       activeBrowserTabId: activeConversation.browserTabId,
       isDocumentVisible,
-      mode,
+      mode: 'fullscreen',
       presentation: layoutPresentation,
       isStreaming,
       displayedIsStreaming,
@@ -1442,7 +1337,6 @@ function ShellChatSurfaceControllerHost({
         messagesContent,
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
-          onAskInSideChat: handleAskSelectionInSideChat,
         },
         permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
           ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
@@ -1499,7 +1393,6 @@ function ShellChatSurfaceControllerHost({
                 modelGroups={gatedModelGroups}
                 modelOptions={gatedModelOptions}
                 onComposerFocus={cancelTerminalFocus}
-                onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
@@ -2539,11 +2432,8 @@ function ShellChatComposerControllerHost({
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
-      menuBoundarySelector: surfaceId.startsWith('sidechat:')
-        ? '[data-browser-shell-chat-panel]'
-        : undefined,
     }),
-    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider, surfaceId],
+    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

@@ -7,9 +7,9 @@ const dockPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/project-terminal-dock.tsx',
 )
-const xtermViewsPath = join(
+const viewsPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/terminal/use-terminal-xterm-views.ts',
+  '../../src/renderer/features/terminal/use-terminal-views.ts',
 )
 const terminalFocusIntentPath = join(
   import.meta.dirname,
@@ -75,9 +75,21 @@ const contentViewportPath = join(
   import.meta.dirname,
   '../../src/renderer/features/contentview/components/content-viewport.tsx',
 )
+const contentViewHostServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/contentview/runtime/renderer-contentview-host-service.ts',
+)
 const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+)
+const terminalShortcutServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-terminal-shortcut-service.ts',
+)
+const tabSplitServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-tab-split-service.ts',
 )
 const newtabCommandHandlersPath = join(
   import.meta.dirname,
@@ -109,7 +121,7 @@ const terminalTabDisplayTitlePath = join(
 )
 const chatTabDisplayMetadataHookPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/tabs/hooks/use-chat-tab-display-metadata.ts',
+  '../../src/renderer/features/tabs/runtime/renderer-tab-display-metadata-service.ts',
 )
 const tabsSidebarPrimitivesPath = join(
   import.meta.dirname,
@@ -156,8 +168,9 @@ const viewRetentionPath = join(
   '../../src/renderer/features/terminal/terminal-view-retention.ts',
 )
 const electronBrowserClientPath = join(
-  import.meta.dirname,
-  '../../../electron-dev/src/electron/shell/browser/electron_browser_client.cc',
+  process.env.INSPECTOR_ELECTRON_SRC_ROOT
+    ?? join(import.meta.dirname, '../../../electron-dev/src'),
+  'electron/shell/browser/electron_browser_client.cc',
 )
 
 test('project terminal dock remains a fullscreen chat bottom dock', async () => {
@@ -193,7 +206,7 @@ test('project terminal dock remains a fullscreen chat bottom dock', async () => 
 test('embedded terminal focus consumes explicit intent without readiness retries', async () => {
   const [
     dockSource,
-    xtermSource,
+    viewsSource,
     focusIntentSource,
     newtabSource,
     internalChatSource,
@@ -201,7 +214,7 @@ test('embedded terminal focus consumes explicit intent without readiness retries
     chatDockHookSource,
   ] = await Promise.all([
     readFile(dockPath, 'utf8'),
-    readFile(xtermViewsPath, 'utf8'),
+    readFile(viewsPath, 'utf8'),
     readFile(terminalFocusIntentPath, 'utf8'),
     readFile(newtabPagePath, 'utf8'),
     readFile(internalChatPagePath, 'utf8'),
@@ -240,27 +253,26 @@ test('embedded terminal focus consumes explicit intent without readiness retries
     'chat and newtab surfaces should not use delayed terminal focus retry ladders',
   )
   assert.doesNotMatch(
-    xtermSource,
+    viewsSource,
     /\.then\(\(response\) => \{[\s\S]{0,1800}focusTerminalInstance\(instanceId\)/,
     'PTY startup completion must not turn terminal readiness into new focus intent',
   )
   assert.doesNotMatch(
-    xtermSource,
+    viewsSource,
     /setTimeout\(\(\) => \{[\s\S]{0,180}focusTerminalInstance\(activeInstanceId\)/,
     'the delayed dock resize pass must remain focus-neutral',
   )
 })
 
-test('project terminal renders xterm and pipes raw PTY data through it', async () => {
+test('project terminal routes raw PTY data through Ghostty without xterm imports', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
   const constantsSource = await readFile(terminalConstantsPath, 'utf8')
 
-  assert.match(dockSource, /@xterm\/xterm\/css\/xterm\.css/)
-  assert.match(retentionSource, /from '@xterm\/xterm'/)
-  assert.match(retentionSource, /from '@xterm\/addon-fit'/)
+  assert.doesNotMatch(`${dockSource}\n${retentionSource}\n${viewsSource}`, /@xterm\//)
+  assert.match(retentionSource, /from '@inspector\/ghostty-terminal'/)
   assert.match(retentionSource, /terminal\.onData/)
   assert.match(retentionSource, /terminal\.attachCustomKeyEventHandler/)
   assert.match(
@@ -268,9 +280,9 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
     /event\.metaKey[\s\S]*event\.key !== 'Backspace'[\s\S]*writeToRetainedTerminalSession\(view, '\\u0015'\)/,
     'terminal should preserve the native command-delete clear-line shortcut',
   )
-  assert.match(xtermSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
+  assert.match(viewsSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
   assert.match(
-    xtermSource,
+    viewsSource,
     /currentView\.terminal\.reset\(\)[\s\S]*response\.replayData[\s\S]*currentView\.terminal\.write\(response\.replayData\)/,
     'starting a fresh session should clear the xterm and replay the PTY buffer',
   )
@@ -280,18 +292,18 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
     'terminal should not use a separate React input under the output',
   )
   assert.doesNotMatch(
-    `${dockSource}\n${xtermSource}\n${retentionSource}\n${viewportSource}`,
+    `${dockSource}\n${viewsSource}\n${retentionSource}\n${viewportSource}`,
     /cleanTerminalText|ANSI_PATTERN|outputEntries/,
     'terminal should not strip or re-render ANSI output as React text',
   )
   assert.match(constantsSource, /TERMINAL_BOTTOM_GUTTER_ROWS = 1/)
   assert.match(
-    xtermSource,
+    viewsSource,
     /fitAddon\.proposeDimensions\(\)[\s\S]*proposedSize\.rows - TERMINAL_BOTTOM_GUTTER_ROWS/,
     'terminal fit should reserve a bottom row so the active prompt is never clipped',
   )
   assert.doesNotMatch(
-    `${xtermSource}\n${retentionSource}`,
+    `${viewsSource}\n${retentionSource}`,
     /fitAddon\.fit\(\)/,
     'terminal should not fit to every possible row because that can clip the prompt at the dock edge',
   )
@@ -331,21 +343,21 @@ test('project terminal follows the resolved dark appearance', async () => {
   const tabItemSource = await readFile(tabItemPath, 'utf8')
   const extensionPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
 
   assert.match(
     retentionSource,
-    /const XTERM_DARK_THEME: ITheme = \{[\s\S]*background: '#0a0a0a'[\s\S]*foreground: '#e5e7eb'/,
+    /const GHOSTTY_DARK_THEME: ITheme = \{[\s\S]*background: '#0a0a0a'[\s\S]*foreground: '#e5e7eb'/,
     'xterm should define a real dark palette instead of always rendering on white',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /React\.useSyncExternalStore\([\s\S]*subscribeDocumentTerminalTheme[\s\S]*getDocumentTerminalTheme/,
     'xterm should subscribe to the root resolved appearance so live theme toggles repaint terminals',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /new MutationObserver\(notify\)[\s\S]*attributeFilter: \['class', 'data-theme'\]/,
     'xterm should observe the root class/data-theme values written by the appearance bridge',
   )
@@ -355,21 +367,21 @@ test('project terminal follows the resolved dark appearance', async () => {
     'existing xterm instances should be updated when the app theme changes',
   )
   assert.match(
-    `${xtermSource}\n${retentionSource}`,
-    /acquireRetainedTerminalView\(retainKey, documentTheme\)[\s\S]*createXterm\(documentTheme\)/,
+    `${viewsSource}\n${retentionSource}`,
+    /acquireRetainedTerminalView\(retainKey, documentTheme\)[\s\S]*createGhosttyTerminal\(documentTheme\)/,
     'new xterm instances should start with the current app theme',
   )
   assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-950/)
   assert.match(tabItemSource, /dark:bg-neutral-800 dark:text-neutral-100/)
   assert.match(extensionPageSource, /dark:bg-neutral-950/)
-  assert.match(
+  assert.doesNotMatch(
     extensionPageSource,
-    /<TerminalTabsHeader[\s\S]*onNewTerminal=\{handleNewTerminal\}/,
-    'fullscreen terminal page should keep terminal tabs and the new-terminal button',
+    /TerminalTabsHeader|useTerminalTabReorder/,
+    'browser terminal pages should use the browser tab chrome, not an inner tab strip',
   )
-  assert.match(extensionPageSource, /showFullscreenButton=\{false\}/)
-  assert.match(extensionPageSource, /showSplitButton=\{false\}/)
+  assert.match(dockSource, /<TerminalTabsHeader/,
+    'embedded project docks retain their own terminal tabs')
   assert.match(extensionPageSource, /<TerminalViewport[\s\S]*tabs=\{tabs\}/)
   assert.match(
     extensionPageSource,
@@ -388,15 +400,16 @@ test('project terminal follows the resolved dark appearance', async () => {
   )
   assert.match(extensionPageSource, /postMessage\('terminal:focus-changed', \{ focused \}\)/)
   assert.match(viewportSource, /dark:bg-neutral-950/)
-  assert.match(viewportSource, /dark:\[&_\.xterm-screen\]:!bg-neutral-950/)
-  assert.match(viewportSource, /dark:\[&_\.xterm-viewport\]:!bg-neutral-950/)
+  assert.doesNotMatch(viewportSource, /xterm-screen|xterm-viewport/)
 })
 
 test('fullscreen terminal shortcuts route through the active terminal tab', async () => {
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const terminalShortcutServiceSource = await readFile(terminalShortcutServicePath, 'utf8')
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const browserCellContentSource = await readFile(browserCellContentPath, 'utf8')
   const contentViewportSource = await readFile(contentViewportPath, 'utf8')
+  const contentViewHostServiceSource = await readFile(contentViewHostServicePath, 'utf8')
   const terminalFocusSource = await readFile(terminalContentViewFocusPath, 'utf8')
   const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
   const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
@@ -433,8 +446,8 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     'runtime should close the owning browser tab from the terminal page request without capturing a stale closeTab callback',
   )
   assert.match(
-    runtimeSource,
-    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(wc\.url\) !== null[\s\S]*terminalShortcutFocusTabIdRef\.current !== wc\.id && !activeIsTerminalPage/,
+    terminalShortcutServiceSource,
+    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(webContents\.url\) !== null[\s\S]*this\.focusedTabId !== webContents\.id && !activeIsTerminalPage/,
     'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
   )
   assert.match(
@@ -458,10 +471,11 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     'terminal contentviews should focus from the deterministic post-bind readiness callback',
   )
   assert.match(
-    contentViewportSource,
-    /onBoundReady\?: \(element: BoundContentViewElement, webContents: WebContentsLike\) => void[\s\S]*const notifyBoundReady[\s\S]*onBoundReadyRef\.current\?\.\(view, webContents\)[\s\S]*bindWebContents\.diagnosticAck[\s\S]*notifyBoundReady\(view\)/,
-    'ContentViewport should expose a post-bind callback after native bind acknowledgement',
+    contentViewHostServiceSource,
+    /contentViewport\.bindWebContents\.diagnosticAck[\s\S]*binding\.onBoundReady\?\.\(element, webContents\)/,
+    'the window host service should publish readiness only after native bind acknowledgement',
   )
+  assert.match(contentViewportSource, /onBoundReadyRef\.current\?\.\(view, boundWebContents\)/)
   assert.doesNotMatch(
     browserCellContentSource,
     /TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS|scheduleTerminalContentViewFocus|window\.addEventListener\('focus', handleWindowFocus\)|document\.addEventListener\('visibilitychange', handleVisibilityChange\)/,
@@ -474,14 +488,14 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
   )
   assert.match(
     runtimeSource,
-    /focusTerminalContentView\([\s\S]*focusedContentView \?\? targetHandle[\s\S]*targetHandle\?\.url \?\? null[\s\S]*expectedWebContentsId: targetTabId[\s\S]*\) \|\| focusContentViewGuest\(focusedContentView\)[\s\S]*focusSplitCell\.focusGuest/,
+    /focusTerminalContentView\([\s\S]*asTerminalFocusTarget\(browserHandle\)[\s\S]*expectedWebContentsId: tabId[\s\S]*\) \|\| focusNativeContentView\(browserHandle\) \|\| focusTerminalContentView\([\s\S]*asTerminalFocusTarget\(focusedContentView\)[\s\S]*focusContentViewGuest\(focusedContentView\)/,
     'split terminal cells should receive the same host-to-page focus handoff',
   )
 })
 
 test('project terminal restarts attached-project sessions without a component reset race', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
 
   assert.doesNotMatch(
     dockSource,
@@ -494,7 +508,7 @@ test('project terminal restarts attached-project sessions without a component re
     'project or conversation changes should re-key the persisted tab list instead of resetting component state',
   )
   assert.match(
-    xtermSource,
+    viewsSource,
     /view\.offData\?\.\(\)[\s\S]*view\.offState\?\.\(\)[\s\S]*view\.startedSessionKey = null[\s\S]*applyRetainedViewSnapshot\(view, null\)[\s\S]*view\.terminal\.reset\(\)[\s\S]*window\.browserShell\.terminal\s*\.\s*start/,
     'the xterm hook should clear stale terminal state before starting the replacement project session',
   )
@@ -511,7 +525,7 @@ test('project terminal setup sessions receive their owning Radius tab and group 
 })
 
 test('project terminal tabs own isolated xterm views', async () => {
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
 
@@ -536,7 +550,7 @@ test('project terminal tabs own isolated xterm views', async () => {
     'switching tabs should swap visible xterm surfaces instead of reusing one surface',
   )
   assert.doesNotMatch(
-    xtermSource,
+    viewsSource,
     /const terminalRef = React\.useRef<Terminal/,
     'terminal tabs should not share one renderer xterm instance',
   )
@@ -548,15 +562,16 @@ test('project terminal split transfers the whole dock into the split tab', async
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const terminalSessionKeysSource = await readFile(terminalSessionKeysPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const splitServiceSource = await readFile(tabSplitServicePath, 'utf8')
 
   assert.match(
-    runtimeSource,
+    splitServiceSource,
     /if \(!terminalPayload \|\| terminalPayload\.transferTerminalTabs\) return rawValue[\s\S]*terminalInstanceId: createTerminalInstanceId\(\)/,
     'terminal handoff split URLs should preserve their instance id while ordinary terminal splits still get a fresh PTY',
   )
   assert.match(
-    runtimeSource,
-    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*workspaceModel\.splitWithNewTab\(anchor\.id, splitUrl[\s\S]*workspaceModel\.createActiveTab\(splitUrl/,
+    splitServiceSource,
+    /const url = splitTabUrl\(rawValue\)[\s\S]*binding\.workspaceModel\.splitWithNewTab\(anchor\.id, url[\s\S]*binding\.workspaceModel\.createActiveTab\(url/,
     'all split-url entry points should pass through the fresh-terminal URL normalizer',
   )
   assert.match(
@@ -595,8 +610,8 @@ test('project terminal split transfers the whole dock into the split tab', async
     'the terminal page should hydrate the transferred tab list and register the new split tab as the session owner',
   )
   assert.match(
-    runtimeSource,
-    /terminalTransferUrlWithOwner\(splitUrl, tabId\)[\s\S]*wc\.loadURL\(resolveInternalPageAlias\(transferUrl\)\)/,
+    splitServiceSource,
+    /terminalTransferUrlWithOwner\(url, tabId\)[\s\S]*handle\.loadURL\(resolveInternalPageAlias\(transferUrl\)\)/,
     'the tab runtime should add the created split tab id to terminal handoff URLs before the terminal page claims ownership',
   )
   assert.doesNotMatch(
@@ -613,7 +628,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   const tabMarkupSource = `${headerSource}\n${tabItemSource}`
   const terminalCss = await readFile(terminalCssPath, 'utf8')
   const reorderSource = await readFile(reorderHookPath, 'utf8')
-  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewsSource = await readFile(viewsPath, 'utf8')
 
   assert.match(
     headerSource,
@@ -716,7 +731,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.match(headerSource, /Tooltip title="Minimize terminal"/)
   assert.match(headerSource, /rounded-lg[\s\S]*aria-label="Minimize terminal"/)
   assert.match(dockSource, /onFullscreenTerminal=\{handleToggleFullscreen\}/)
-  assert.match(xtermSource, /terminalInstanceId: instanceId/)
+  assert.match(viewsSource, /terminalInstanceId: instanceId/)
   assert.match(reorderSource, /TAB_REORDER_OVERLAP_THRESHOLD/)
   assert.match(reorderSource, /TAB_REORDER_DIRECTION_DEAD_ZONE_PX/)
   assert.match(reorderSource, /setPointerCapture\(event\.pointerId\)/)
@@ -726,7 +741,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.match(dockSource, /publishTerminalTabCommandRunning\([\s\S]*browserTabId[\s\S]*Object\.values\(commandRunningByInstanceIdRef\.current\)\.some\(Boolean\)/)
   assert.match(dockSource, /registerTerminalTabCommandInterruptHandler\(browserTabId/)
   assert.match(dockSource, /interruptActiveTerminalCommand/)
-  assert.match(xtermSource, /interruptTerminalInstance[\s\S]*data: '\\u0003'/)
+  assert.match(viewsSource, /interruptTerminalInstance[\s\S]*data: '\\u0003'/)
 })
 
 test('running terminal command controls live in the browser tab chrome', async () => {
@@ -735,6 +750,7 @@ test('running terminal command controls live in the browser tab chrome', async (
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
   const internalChatPageSource = await readFile(internalChatPagePath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const terminalShortcutServiceSource = await readFile(terminalShortcutServicePath, 'utf8')
   const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
   const contractSource = await readFile(chatContractPath, 'utf8')
   const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
@@ -883,8 +899,8 @@ test('running terminal command controls live in the browser tab chrome', async (
     /onTerminalCommandRunningChanged: \(\{ browserTabId, running \}\) => \{[\s\S]*setTerminalTabCommandRunning\(browserTabId, running\)/,
   )
   assert.match(
-    runtimeSource,
-    /TERMINAL_INTERRUPT_COMMAND_EVENT[\s\S]*sendToInternalPage\?\.\('terminal:interrupt-command'[\s\S]*internalPages\?\.postMessage\?\.\('terminal:interrupt-command'[\s\S]*internalPages\?\.send\?\.\('terminal:interrupt-command'/,
+    terminalShortcutServiceSource,
+    /TERMINAL_INTERRUPT_COMMAND_EVENT[\s\S]*sendToTerminalPage\(webContents, 'terminal:interrupt-command'\)/,
     'tab chrome stop clicks should be forwarded to internal chat/newtab/terminal pages',
   )
   assert.match(contractSource, /'terminal:command-running-changed': channel<\{ running: boolean \}>\(\)/)

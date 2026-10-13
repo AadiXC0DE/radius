@@ -42,6 +42,7 @@ internal-pages.vite.config.d.ts
 
 # === Hand-written ambient types — keep ===
 !src/renderer/global.d.ts
+!src/renderer/terminal-assets.d.ts
 
 # === OS junk ===
 .DS_Store

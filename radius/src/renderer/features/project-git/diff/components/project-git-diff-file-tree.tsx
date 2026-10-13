@@ -10,6 +10,7 @@ import {
   createDefaultProjectGitDiffCollapsedDirectoryPaths,
   filterProjectGitDiffFileTree,
   flattenProjectGitDiffFileTree,
+  type ProjectGitDiffFileTreeNode,
   type ProjectGitDiffFileTreeVisibleNode,
 } from '../lib/project-git-diff-file-tree'
 import { splitFileNameForExtensionTruncation } from '../lib/project-git-file-name'

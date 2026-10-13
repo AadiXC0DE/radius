@@ -49,7 +49,7 @@ export function buildHistoricalMessageAgentRuns(
           turnIdByTurnIndex.set(currentTurnIndex, turnId)
           const existingRunIndex = runIndexByTurnIndex.get(currentTurnIndex)
           const existingRun = existingRunIndex === undefined ? undefined : runs[existingRunIndex]
-          if (existingRun && existingRun.turnId !== turnId) {
+          if (existingRunIndex !== undefined && existingRun && existingRun.turnId !== turnId) {
             runs[existingRunIndex] = { ...existingRun, turnId }
           }
         }

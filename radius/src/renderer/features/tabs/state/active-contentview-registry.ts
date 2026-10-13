@@ -44,6 +44,8 @@ export interface ActiveContentViewRegistry {
    * Returns an unsubscribe function.
    */
   subscribeActiveChange: (listener: ActiveContentViewListener) => () => void
+  /** Clear every cell binding and active identity without replacing the registry. */
+  clear: () => void
 }
 
 export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
@@ -139,5 +141,76 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
         listeners.delete(listener)
       }
     },
+    clear() {
+      elements.clear()
+      activeCellId = null
+      deferredNotificationCellId = null
+      emitIfChanged()
+    },
   }
 }
+
+/**
+ * Renderer-window service for live ContentView element bindings.
+ *
+ * The service owns the registry independently of React component lifetime.
+ * React may currently mount the custom elements, but a stale hook/component
+ * owner cannot clear or replace bindings published by its successor.
+ */
+export class RendererContentViewRegistryService {
+  private owner: object | null = null
+  private readonly registry = createActiveContentViewRegistry()
+  private readonly facades = new WeakMap<object, ActiveContentViewRegistry>()
+
+  forOwner(owner: object): ActiveContentViewRegistry {
+    this.claim(owner)
+    const current = this.facades.get(owner)
+    if (current) return current
+    const facade: ActiveContentViewRegistry = {
+      bind: (cellId, element) => {
+        if (this.owner === owner) this.registry.bind(cellId, element)
+      },
+      setActiveCellId: (cellId, options) => {
+        if (this.owner === owner) this.registry.setActiveCellId(cellId, options)
+      },
+      getCell: (cellId) => this.owner === owner ? this.registry.getCell(cellId) : null,
+      getCellIdAtClientPoint: (point) => (
+        this.owner === owner ? this.registry.getCellIdAtClientPoint(point) : null
+      ),
+      getActive: () => this.owner === owner ? this.registry.getActive() : null,
+      getActiveCellId: () => this.owner === owner ? this.registry.getActiveCellId() : null,
+      subscribeActiveChange: (listener) => {
+        if (this.owner !== owner) return () => {}
+        return this.registry.subscribeActiveChange((element) => {
+          if (this.owner === owner) listener(element)
+        })
+      },
+      clear: () => {
+        if (this.owner === owner) this.registry.clear()
+      },
+    }
+    this.facades.set(owner, facade)
+    return facade
+  }
+
+  // Passed directly to window-lifetime consumers such as the Ctrl-Tab switcher.
+  // Preserve the service receiver while resolving the current owner's binding.
+  readonly getActive = (): ContentViewElement | null => {
+    return this.registry.getActive()
+  }
+
+  release(owner: object): boolean {
+    if (this.owner !== owner) return false
+    this.registry.clear()
+    this.owner = null
+    return true
+  }
+
+  private claim(owner: object): void {
+    if (this.owner === owner) return
+    this.registry.clear()
+    this.owner = owner
+  }
+}
+
+export const rendererContentViewRegistryService = new RendererContentViewRegistryService()

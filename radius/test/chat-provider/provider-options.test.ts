@@ -1080,11 +1080,11 @@ test('browser-shell keeps Pi catalog internal while Claude Code remains visible'
 })
 
 test('browser-shell chat host no longer reads a default inference provider preference', async () => {
-  const [hostSource, settingsStoreSource] = await Promise.all([
+  const [runtimeServiceSource, settingsStoreSource] = await Promise.all([
     readFile(
       join(
         import.meta.dirname,
-        '../../src/renderer/features/chat/host/browser-shell-chat-host.tsx',
+        '../../src/renderer/features/chat/host/renderer-chat-runtime-service.ts',
       ),
       'utf8',
     ),
@@ -1097,19 +1097,20 @@ test('browser-shell chat host no longer reads a default inference provider prefe
     ),
   ])
 
-  assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
+  assert.doesNotMatch(runtimeServiceSource, /defaultInferenceProvider/)
   // Unpicked conversations (the side chat) resolve against the declared
   // settings defaults, not the hardcoded bundled default.
   assert.match(
-    hostSource,
-    /resolveRuntimeSelectionForConversation\(patch, declaredChatDefaults, status, \{[\s\S]*?agentAuthStatuses/,
+    runtimeServiceSource,
+    /resolveRuntimeSelectionForConversation\([\s\S]*?this\.settings\.getSnapshot\(\)\.declaredChatDefaults,[\s\S]*?agentAuthStatuses: this\.auth\.getSnapshot\(\)\.statuses/,
   )
-  assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.declaredChatDefaults/)
+  assert.match(runtimeServiceSource, /settingsPreferencesStore/)
+  assert.match(runtimeServiceSource, /rendererAgentAuthStatusStore/)
   // New-chat identity comes from ~/.radius/settings.toml, not host-remembered state.
-  assert.doesNotMatch(hostSource, /lastUsedRuntimeSelection/)
-  assert.doesNotMatch(hostSource, /getSettingsPreferences\(\)/)
-  assert.doesNotMatch(hostSource, /onSettingsPreferencesUpdated/)
-  assert.match(settingsStoreSource, /React\.useSyncExternalStore/)
+  assert.doesNotMatch(runtimeServiceSource, /lastUsedRuntimeSelection/)
+  assert.doesNotMatch(runtimeServiceSource, /getSettingsPreferences\(\)/)
+  assert.doesNotMatch(runtimeServiceSource, /onSettingsPreferencesUpdated/)
+  assert.match(settingsStoreSource, /createExternalStore<SettingsPreferencesSnapshot>/)
   assert.match(settingsStoreSource, /getSettingsPreferences\(\)/)
   assert.match(settingsStoreSource, /onSettingsPreferencesUpdated/)
   assert.doesNotMatch(settingsStoreSource, /defaultInferenceProvider/)
@@ -1193,15 +1194,15 @@ test('extension newtab derives its model menu from the runtime catalog and last-
     readFile(
       join(
         import.meta.dirname,
-        '../../src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts',
+        '../../src/renderer/features/tabs/runtime/renderer-newtab-snapshot-service.ts',
       ),
       'utf8',
     ),
   ])
 
-  assert.match(snapshotBridgeSource, /useSettingsPreferencesSnapshot/)
-  assert.match(snapshotBridgeSource, /resolveInitialRuntimeSelection\(settingsPreferences\.declaredChatDefaults/)
-  assert.match(snapshotBridgeSource, /agentHarnessRuntimeCatalogs: settingsPreferences\.agentHarnessRuntimeCatalogs/)
+  assert.match(snapshotBridgeSource, /buildNewtabGlobalSnapshot/)
+  assert.match(snapshotBridgeSource, /resolveInitialRuntimeSelection\([\s\S]*settings\.declaredChatDefaults/)
+  assert.match(snapshotBridgeSource, /agentHarnessRuntimeCatalogs: settings\.agentHarnessRuntimeCatalogs/)
   assert.doesNotMatch(snapshotBridgeSource, /defaultInferenceProvider/)
   assert.doesNotMatch(snapshotBridgeSource, /defaultChatAgent/)
   assert.match(source, /const defaultRuntimeSelection = global\.defaultRuntimeSelection/)

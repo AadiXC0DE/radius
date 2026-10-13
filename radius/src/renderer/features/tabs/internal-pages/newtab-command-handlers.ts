@@ -79,6 +79,8 @@ interface NewtabCommandCallbacks {
     browserTabId: number
     title: string | null
     cliAppId: TerminalCliAppId | null
+    cwd?: string | null
+    sessionProjectPath?: string | null
   }) => void
   onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
@@ -427,10 +429,15 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   const handleTerminalDisplayChanged = (rawPayload: unknown) => {
     const payload = toPageMessagePayload(rawPayload)
     const title = typeof payload?.title === 'string' ? payload.title.trim() : ''
+    const cwd = typeof payload?.cwd === 'string' ? payload.cwd.trim().slice(0, 4_096) : ''
+    const sessionProjectPath = typeof payload?.sessionProjectPath === 'string'
+      ? payload.sessionProjectPath.trim().slice(0, 4_096) : ''
     onTerminalDisplayChanged({
       browserTabId: activeWebContents.id,
       title: title || null,
       cliAppId: normalizeTerminalCliAppId(payload?.cliAppId),
+      ...(cwd ? { cwd } : {}),
+      ...(sessionProjectPath ? { sessionProjectPath } : {}),
     })
   }
 

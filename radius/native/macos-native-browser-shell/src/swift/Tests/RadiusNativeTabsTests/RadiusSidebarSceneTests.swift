@@ -1,0 +1,144 @@
+import CoreGraphics
+import XCTest
+
+@testable import RadiusNativeTabs
+
+final class RadiusSidebarSceneTests: XCTestCase {
+  func testEmptyProjectsAndTabsChromeMatchRadiusVerticalGeometry() {
+    let state = RadiusNativeBrowserShellState(
+      shellId: "sidebar",
+      activeTabId: 1,
+      tabs: [RadiusNativeTab(tabId: 1, title: "New Chat", active: true)]
+    )
+
+    let scene = RadiusSidebarSceneBuilder.build(state: state)
+
+    XCTAssertEqual(scene.projectsHeaderTop, 45)
+    XCTAssertEqual(scene.pinnedSectionHeight, 0)
+    XCTAssertEqual(scene.rows.map(\.frame), [CGRect(x: 8, y: 88, width: 210, height: 34)])
+    XCTAssertEqual(
+      scene.chromeItems.map(\.id),
+      ["projects-empty", "projects-tabs-boundary", "tabs-header", "new-tab"]
+    )
+    XCTAssertEqual(
+      scene.chromeItems.map(\.frame),
+      [
+        CGRect(x: 8, y: 0, width: 210, height: 34),
+        CGRect(x: 8, y: 38, width: 210, height: 8),
+        CGRect(x: 0, y: 50, width: 220, height: 30),
+        CGRect(x: 8, y: 126, width: 210, height: 34),
+      ]
+    )
+    XCTAssertEqual(scene.scrollContentHeight, 168)
+  }
+
+  func testProjectSectionIsASeparatePrimitiveBeforeItsGroups() {
+    let tabs = (1...6).map { RadiusNativeTab(tabId: $0, title: "Tab \($0)", active: $0 == 1) }
+    let projectGroup = RadiusNativeTabGroup(
+      id: "project-group",
+      name: "Radius Native",
+      tabIds: [5, 6],
+      kind: "project-chat",
+      managed: true,
+      projectId: "radius-native",
+      workspaceKind: "project"
+    )
+    let state = RadiusNativeBrowserShellState(
+      shellId: "sidebar-rich",
+      activeTabId: 1,
+      tabs: tabs,
+      tabGroups: [
+        RadiusNativeTabGroup(id: "research", name: "Research", tabIds: [2, 3]),
+        RadiusNativeTabGroup(id: "archive", name: "Archive", tabIds: [4], collapsed: true),
+        projectGroup,
+      ],
+      tabSections: [
+        RadiusNativeTabSection(
+          id: "project:radius-native",
+          title: "Radius Native",
+          groupIds: [projectGroup.id],
+          rootPath: "/tmp/radius-native"
+        )
+      ]
+    )
+
+    let scene = RadiusSidebarSceneBuilder.build(state: state)
+
+    XCTAssertEqual(scene.rows.first?.frame.origin.y, 88)
+    XCTAssertEqual(
+      scene.chromeItems.first(where: { $0.kind == .sectionHeader })?.frame.origin.y, 286)
+    XCTAssertEqual(scene.rows.first(where: { $0.id == "group:project-group" })?.frame.origin.y, 324)
+    XCTAssertEqual(scene.chromeItems.first(where: { $0.kind == .newTab })?.frame.origin.y, 446)
+    XCTAssertEqual(scene.scrollContentHeight, 488)
+  }
+
+  func testCollapsedProjectSectionHidesItsGroupsWithoutMutatingTabState() {
+    let state = RadiusNativeBrowserShellState(
+      shellId: "sidebar-collapsed",
+      tabs: [RadiusNativeTab(tabId: 1, title: "One")],
+      tabGroups: [
+        RadiusNativeTabGroup(
+          id: "project-group",
+          name: "Project",
+          tabIds: [1],
+          kind: "project-chat",
+          managed: true,
+          projectId: "project"
+        )
+      ],
+      tabSections: [
+        RadiusNativeTabSection(
+          id: "project:project",
+          title: "Project",
+          groupIds: ["project-group"],
+          collapsed: true
+        )
+      ]
+    )
+
+    let scene = RadiusSidebarSceneBuilder.build(state: state)
+
+    XCTAssertEqual(scene.rows.count, 0)
+    XCTAssertEqual(scene.chromeItems.filter { $0.kind == .sectionHeader }.count, 1)
+    XCTAssertEqual(scene.chromeItems.last?.kind, .newTab)
+    XCTAssertEqual(state.tabs.map(\.tabId), [1])
+  }
+
+  func testClearTabsCapabilityIsDerivedFromCommittedTabsAndNativePendingState() {
+    let state = RadiusNativeBrowserShellState(
+      shellId: "sidebar-clear",
+      tabs: [
+        RadiusNativeTab(tabId: 1, title: "Pinned", pinned: true),
+        RadiusNativeTab(tabId: 2, title: "Pinned group"),
+        RadiusNativeTab(tabId: 3, title: "Clearable"),
+      ],
+      tabGroups: [
+        RadiusNativeTabGroup(id: "pinned-group", name: "Pinned group", tabIds: [2], pinned: true)
+      ]
+    )
+
+    XCTAssertEqual(RadiusSidebarSceneBuilder.clearableTabIds(in: state), [3])
+    XCTAssertEqual(
+      RadiusSidebarSceneBuilder.build(state: state)
+        .chromeItems.first(where: { $0.kind == .tabsHeader })?.enabled,
+      true
+    )
+    XCTAssertEqual(
+      RadiusSidebarSceneBuilder.build(state: state, clearTabsPending: true)
+        .chromeItems.first(where: { $0.kind == .tabsHeader })?.enabled,
+      false
+    )
+
+    let protectedState = RadiusNativeBrowserShellState(
+      shellId: "sidebar-clear-protected",
+      tabs: Array(state.tabs.prefix(2)),
+      tabGroups: state.tabGroups
+    )
+    XCTAssertEqual(RadiusSidebarSceneBuilder.clearableTabIds(in: protectedState), [])
+    XCTAssertEqual(
+      RadiusSidebarSceneBuilder.build(state: protectedState)
+        .chromeItems.first(where: { $0.kind == .tabsHeader })?.enabled,
+      false
+    )
+  }
+}

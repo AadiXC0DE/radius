@@ -30,6 +30,13 @@ export class TerminalOutputBatcher {
   private chunks: string[] = []
   private charCount = 0
   private cancelScheduledFlush: CancelScheduledFlush | null = null
+  private interactiveUntil = 0
+
+  /** Let the next echo through immediately; this is a priority window, not a delay. */
+  expectInteractiveOutput(): void {
+    this.interactiveUntil = performance.now() + 150
+    this.flush()
+  }
 
   constructor(
     publish: (data: string) => void,
@@ -57,6 +64,11 @@ export class TerminalOutputBatcher {
     }
 
     if (this.charCount === 0) return
+    if (performance.now() < this.interactiveUntil) {
+      this.interactiveUntil = 0
+      this.flush()
+      return
+    }
     if (this.cancelScheduledFlush) return
     this.cancelScheduledFlush = this.scheduleFlush(() => {
       this.cancelScheduledFlush = null

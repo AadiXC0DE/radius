@@ -3,11 +3,20 @@ import { BrowserWindow, dialog, ipcMain } from 'electron'
 import {
   CHOOSERS_HIDE_DIALOG_CHANNEL,
   CHOOSERS_SHOW_DIALOG_CHANNEL,
+  CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserCertificate,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
 import { getNativeChooserDialogBridge } from '@main/features/permissions/native-chooser-dialog-bridge'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
+
+interface ActiveChooserDialog {
+  dismiss: () => boolean
+  promptId: string
+  update: (request: BrowserShellChooserDialogRequest) => boolean
+}
 
 function displayOrigin(origin: string | undefined): string {
   if (!origin) return 'this site'
@@ -82,7 +91,18 @@ export async function showChooserFallbackDialog(
 }
 
 export function registerChooserHandlers(): void {
-  const nativeBridge = getNativeChooserDialogBridge()
+  const legacyBridge = getNativeChooserDialogBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
+  const allowLegacyPresenter = process.env.RADIUS_NATIVE_CHOOSER_FALLBACK !== '0'
+  const activeDialogs = new Map<string, ActiveChooserDialog>()
+  const activeDialogKeyBySender = new Map<number, string>()
+
+  const dialogKey = (senderId: number, promptId: string): string => `${senderId}:${promptId}`
+
+  const dismissSenderDialog = (senderId: number): void => {
+    const key = activeDialogKeyBySender.get(senderId)
+    if (key) activeDialogs.get(key)?.dismiss()
+  }
 
   ipcMain.handle(
     CHOOSERS_SHOW_DIALOG_CHANNEL,
@@ -105,49 +125,158 @@ export function registerChooserHandlers(): void {
         ...request,
         promptId,
       }
+      const sender = event.sender
+      const senderId = sender.id
+      const nativeShellId = getNativeBrowserShellIdForWebContents(sender)
+      const useSwiftPresenter = Boolean(
+        process.env.RADIUS_SWIFT_CHOOSER_DIALOG !== '0'
+        && nativeShellId
+        && nativeShellBridge.isChooserDialogAvailable(),
+      )
       tracePermissionSiteChooser('chooser IPC received', {
-        senderId: event.sender.id,
+        senderId,
         windowId: sourceWindow.id,
         promptId,
         kind: normalizedRequest.kind,
         origin: normalizedRequest.origin,
-        itemCount: normalizedRequest.certificates?.length ?? 0,
-        nativeAvailable: nativeBridge.isAvailable(),
+        itemCount: normalizedRequest.kind === 'client-certificate'
+          ? normalizedRequest.certificates?.length ?? 0
+          : normalizedRequest.devices?.length ?? 0,
+        isCertificate: normalizedRequest.kind === 'client-certificate',
+        swiftAvailable: nativeShellBridge.isChooserDialogAvailable(),
+        legacyAvailable: legacyBridge.isAvailable(),
       })
 
-      if (nativeBridge.isAvailable()) {
-        const nativeResponse = await nativeBridge.showChooserDialog(
+      dismissSenderDialog(senderId)
+
+      let presenter: {
+        responsePromise: Promise<BrowserShellChooserDialogResponse>
+        updatePresenter: (request: BrowserShellChooserDialogRequest) => boolean
+        hidePresenter: () => boolean
+      } | null = null
+
+      if (useSwiftPresenter && nativeShellId) {
+        const responsePromise = nativeShellBridge.showChooserDialog(
+          nativeShellId,
           promptId,
+          normalizedRequest,
+        )
+        if (responsePromise) {
+          presenter = {
+            responsePromise,
+            updatePresenter: (nextRequest) => nativeShellBridge.updateChooserDialog(
+              nativeShellId,
+              promptId,
+              nextRequest,
+            ),
+            hidePresenter: () => nativeShellBridge.hideChooserDialog(
+              nativeShellId,
+              promptId,
+            ),
+          }
+        }
+      }
+
+      if (!presenter && allowLegacyPresenter && legacyBridge.isAvailable()) {
+        const legacyPromptId = `${senderId}:${promptId}`
+        const responsePromise = legacyBridge.showChooserDialog(
+          legacyPromptId,
           sourceWindow.getNativeWindowHandle(),
           normalizedRequest,
         )
-        if (nativeResponse !== 'show-failed') {
+        if (responsePromise !== 'show-failed') {
+          presenter = {
+            responsePromise,
+            updatePresenter: (nextRequest) => legacyBridge.updateChooserDialog(
+              legacyPromptId,
+              nextRequest,
+            ),
+            hidePresenter: () => legacyBridge.hideChooserDialog(legacyPromptId),
+          }
+        }
+      }
+
+      if (!presenter) {
+        if (!allowLegacyPresenter) return { action: 'cancel' }
+        return showChooserFallbackDialog(sourceWindow, normalizedRequest)
+      }
+
+      return await new Promise<BrowserShellChooserDialogResponse>((resolve) => {
+        const key = dialogKey(senderId, promptId)
+        let settled = false
+        let activeDialog: ActiveChooserDialog
+
+        const cleanup = (): void => {
+          sender.removeListener('destroyed', dismiss)
+          sourceWindow.removeListener('close', dismiss)
+          if (activeDialogs.get(key) === activeDialog) {
+            activeDialogs.delete(key)
+            if (activeDialogKeyBySender.get(senderId) === key) {
+              activeDialogKeyBySender.delete(senderId)
+            }
+          }
+        }
+        const settle = (response: BrowserShellChooserDialogResponse): void => {
+          if (settled) return
+          settled = true
+          cleanup()
           tracePermissionSiteChooser('chooser returning native response', {
-            senderId: event.sender.id,
+            senderId,
             windowId: sourceWindow.id,
             promptId,
             kind: normalizedRequest.kind,
-            action: nativeResponse.action,
+            action: response.action,
           })
-          return nativeResponse
+          resolve(response)
         }
-        tracePermissionSiteChooser('native chooser show failed; using fallback', {
-          senderId: event.sender.id,
-          windowId: sourceWindow.id,
-          promptId,
-          kind: normalizedRequest.kind,
-        })
-      }
+        const dismiss = (): boolean => {
+          if (settled) return false
+          let hidden = false
+          try {
+            hidden = presenter?.hidePresenter() ?? false
+          } catch (error) {
+            console.error('[browser-shell] chooser dismiss failed', error)
+          }
+          settle({ action: 'cancel' })
+          return hidden
+        }
 
-      return showChooserFallbackDialog(sourceWindow, normalizedRequest)
+        activeDialog = {
+          dismiss,
+          promptId,
+          update: (nextRequest) => presenter?.updatePresenter({
+            ...nextRequest,
+            promptId,
+          }) ?? false,
+        }
+        activeDialogs.set(key, activeDialog)
+        activeDialogKeyBySender.set(senderId, key)
+        sender.once('destroyed', dismiss)
+        sourceWindow.once('close', dismiss)
+        void presenter.responsePromise.then(settle, (error) => {
+          console.error('[browser-shell] chooser presenter failed', error)
+          settle({ action: 'cancel' })
+        })
+      })
+    },
+  )
+
+  ipcMain.handle(
+    CHOOSERS_UPDATE_DIALOG_CHANNEL,
+    (event, promptId: string, request: BrowserShellChooserDialogRequest): boolean => {
+      if (!promptId) return false
+      return activeDialogs.get(dialogKey(event.sender.id, promptId))?.update({
+        ...request,
+        promptId,
+      }) ?? false
     },
   )
 
   ipcMain.handle(
     CHOOSERS_HIDE_DIALOG_CHANNEL,
-    (_event, promptId: string): boolean => {
+    (event, promptId: string): boolean => {
       if (!promptId) return false
-      return nativeBridge.hideChooserDialog(promptId)
+      return activeDialogs.get(dialogKey(event.sender.id, promptId))?.dismiss() ?? false
     },
   )
 }

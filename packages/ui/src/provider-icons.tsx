@@ -1,1 +1,1 @@
-export { Claude, Cursor, Radius, Radius, OpenAI, ZLM } from '@inspector/brand-icons'
+export { Claude, Cursor, Radius, OpenAI, ZLM } from '@inspector/brand-icons'

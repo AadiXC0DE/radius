@@ -1,0 +1,520 @@
+import AppKit
+import Foundation
+import QuartzCore
+
+enum RadiusNativeFindInPageAction: String, Codable, Sendable {
+  case queryChanged = "query-changed"
+  case next
+  case previous
+  case close
+}
+
+enum RadiusNativeFindInPageAppearance: String, Decodable, Sendable {
+  case light
+  case dark
+}
+
+struct RadiusNativeFindInPageRect: Codable, Equatable, Sendable {
+  let x: Double
+  let y: Double
+  let width: Double
+  let height: Double
+
+  var cgRect: CGRect {
+    CGRect(x: x, y: y, width: max(0, width), height: max(0, height))
+  }
+}
+
+struct RadiusNativeFindInPageRequest: Decodable, Equatable, Sendable {
+  let viewportRect: RadiusNativeFindInPageRect
+  let value: String
+  let matchCount: Int
+  let activeMatchOrdinal: Int
+  let appearance: RadiusNativeFindInPageAppearance?
+
+  private enum CodingKeys: String, CodingKey {
+    case viewportRect
+    case value
+    case matchCount
+    case activeMatchOrdinal
+    case appearance
+  }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    viewportRect = try values.decode(RadiusNativeFindInPageRect.self, forKey: .viewportRect)
+    value = String((try values.decodeIfPresent(String.self, forKey: .value) ?? "").prefix(16_384))
+    matchCount = try values.decodeIfPresent(Int.self, forKey: .matchCount) ?? -1
+    activeMatchOrdinal = try values.decodeIfPresent(Int.self, forKey: .activeMatchOrdinal) ?? -1
+    appearance = try values.decodeIfPresent(
+      RadiusNativeFindInPageAppearance.self,
+      forKey: .appearance
+    )
+  }
+}
+
+struct RadiusNativeFindInPageUpdate: Decodable, Equatable, Sendable {
+  let viewportRect: RadiusNativeFindInPageRect?
+  let value: String?
+  let matchCount: Int?
+  let activeMatchOrdinal: Int?
+
+  private enum CodingKeys: String, CodingKey {
+    case viewportRect
+    case value
+    case matchCount
+    case activeMatchOrdinal
+  }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    viewportRect = try values.decodeIfPresent(RadiusNativeFindInPageRect.self, forKey: .viewportRect)
+    value = try values.decodeIfPresent(String.self, forKey: .value).map {
+      String($0.prefix(16_384))
+    }
+    matchCount = try values.decodeIfPresent(Int.self, forKey: .matchCount)
+    activeMatchOrdinal = try values.decodeIfPresent(Int.self, forKey: .activeMatchOrdinal)
+  }
+}
+
+struct RadiusNativeFindInPageEvent: Codable, Equatable, Sendable {
+  let sessionId: String
+  let action: RadiusNativeFindInPageAction
+  let value: String?
+}
+
+enum RadiusNativeFindInPagePresentation {
+  static let panelSize = CGSize(width: 300, height: 32)
+  static let viewportInset: CGFloat = 12
+
+  static func panelFrame(in viewportRect: CGRect) -> CGRect {
+    let x = viewportRect.width < panelSize.width + viewportInset * 2
+      ? viewportRect.minX + viewportInset
+      : viewportRect.maxX - panelSize.width - viewportInset
+    return CGRect(
+      x: x,
+      y: viewportRect.minY + viewportInset,
+      width: panelSize.width,
+      height: panelSize.height
+    )
+  }
+
+  static func resultLabel(matchCount: Int, activeMatchOrdinal: Int) -> String? {
+    guard matchCount >= 0, activeMatchOrdinal >= 0 else { return nil }
+    return matchCount > 0 ? "\(activeMatchOrdinal)/\(matchCount)" : "0/0"
+  }
+
+  static func navigationEnabled(matchCount: Int, activeMatchOrdinal: Int) -> Bool {
+    matchCount > 0 && activeMatchOrdinal >= 0
+  }
+}
+
+@MainActor
+private final class RadiusNativeFindInPagePanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+private final class RadiusNativeFindInPageTextField: RadiusNativeTextField {
+  var onPrevious: (() -> Void)?
+  var onNext: (() -> Void)?
+  var onClose: (() -> Void)?
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    switch event.keyCode {
+    case 53:
+      onClose?()
+      return true
+    case 36, 76:
+      if event.modifierFlags.contains(.shift) {
+        onPrevious?()
+      } else {
+        onNext?()
+      }
+      return true
+    default:
+      return super.performKeyEquivalent(with: event)
+    }
+  }
+}
+
+@MainActor
+private final class RadiusNativeFindInPageButton: NSButton {
+  var dark = false { didSet { updatePresentation() } }
+  private var hovered = false
+  private var trackingAreaRef: NSTrackingArea?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    isBordered = false
+    imagePosition = .imageOnly
+    imageScaling = .scaleProportionallyDown
+    focusRingType = .none
+    wantsLayer = true
+    layer?.cornerRadius = 5
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(area)
+    trackingAreaRef = area
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovered = true
+    updatePresentation()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = false
+    updatePresentation()
+  }
+
+  override var isEnabled: Bool {
+    didSet { updatePresentation() }
+  }
+
+  func updatePresentation() {
+    let foreground = dark ? NSColor.white : NSColor.black
+    contentTintColor = foreground.withAlphaComponent(isEnabled ? (dark ? 0.90 : 0.68) : (dark ? 0.42 : 0.30))
+    layer?.backgroundColor = hovered && isEnabled
+      ? foreground.withAlphaComponent(dark ? 0.12 : 0.07).cgColor
+      : NSColor.clear.cgColor
+  }
+}
+
+@MainActor
+private final class RadiusNativeFindInPageView: NSView, NSTextFieldDelegate {
+  var onEvent: ((RadiusNativeFindInPageAction, String?) -> Void)?
+  let searchField = RadiusNativeFindInPageTextField(frame: CGRect(x: 32, y: 6, width: 232, height: 20))
+
+  private let searchIconView = NSImageView(frame: CGRect(x: 11, y: 8, width: 15, height: 15))
+  private let countLabel = RadiusNativeTextField(labelWithString: "")
+  private let previousButton = RadiusNativeFindInPageButton(frame: CGRect(x: 214, y: 4, width: 24, height: 24))
+  private let nextButton = RadiusNativeFindInPageButton(frame: CGRect(x: 240, y: 4, width: 24, height: 24))
+  private let closeButton = RadiusNativeFindInPageButton(frame: CGRect(x: 268, y: 4, width: 24, height: 24))
+  private var suppressChangeEvent = false
+  private(set) var matchCount = -1
+  private(set) var activeMatchOrdinal = -1
+  private let dark: Bool
+
+  override var isFlipped: Bool { true }
+
+  init(request: RadiusNativeFindInPageRequest) {
+    dark = request.appearance == .dark
+    super.init(frame: CGRect(origin: .zero, size: RadiusNativeFindInPagePresentation.panelSize))
+    configure()
+    update(
+      value: request.value,
+      matchCount: request.matchCount,
+      activeMatchOrdinal: request.activeMatchOrdinal
+    )
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyAppearance()
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    guard !suppressChangeEvent else { return }
+    update(value: searchField.stringValue, matchCount: -1, activeMatchOrdinal: -1)
+    onEvent?(.queryChanged, searchField.stringValue)
+  }
+
+  func update(value: String?, matchCount: Int?, activeMatchOrdinal: Int?) {
+    if let matchCount { self.matchCount = matchCount }
+    if let activeMatchOrdinal { self.activeMatchOrdinal = activeMatchOrdinal }
+    if let value, searchField.stringValue != value {
+      suppressChangeEvent = true
+      searchField.stringValue = value
+      suppressChangeEvent = false
+    }
+
+    let hasValue = !searchField.stringValue.isEmpty
+    let result = RadiusNativeFindInPagePresentation.resultLabel(
+      matchCount: self.matchCount,
+      activeMatchOrdinal: self.activeMatchOrdinal
+    )
+    searchField.frame = CGRect(x: 32, y: 6, width: hasValue ? 128 : 232, height: 20)
+    countLabel.isHidden = !hasValue || result == nil
+    countLabel.stringValue = result ?? ""
+    previousButton.isHidden = !hasValue
+    nextButton.isHidden = !hasValue
+    let navigationEnabled = hasValue && RadiusNativeFindInPagePresentation.navigationEnabled(
+      matchCount: self.matchCount,
+      activeMatchOrdinal: self.activeMatchOrdinal
+    )
+    previousButton.isEnabled = navigationEnabled
+    nextButton.isEnabled = navigationEnabled
+  }
+
+  private func configure() {
+    wantsLayer = true
+    layer?.cornerRadius = 6
+    layer?.masksToBounds = true
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Find in page")
+    setAccessibilityIdentifier("radius.find-in-page.swift")
+
+    searchIconView.imageScaling = .scaleProportionallyDown
+    searchIconView.image = NSImage(
+      systemSymbolName: "magnifyingglass",
+      accessibilityDescription: nil
+    )?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+    searchIconView.image?.isTemplate = true
+    addSubview(searchIconView)
+
+    searchField.placeholderString = "Find in page..."
+    searchField.font = .systemFont(ofSize: 13)
+    searchField.delegate = self
+    searchField.isBezeled = false
+    searchField.isBordered = false
+    searchField.drawsBackground = false
+    searchField.focusRingType = .none
+    searchField.isEditable = true
+    searchField.isSelectable = true
+    searchField.isContinuous = true
+    searchField.setAccessibilityLabel("Find in page")
+    searchField.setAccessibilityIdentifier("radius.find-in-page.input")
+    searchField.onPrevious = { [weak self] in self?.emit(.previous) }
+    searchField.onNext = { [weak self] in self?.emit(.next) }
+    searchField.onClose = { [weak self] in self?.onEvent?(.close, nil) }
+    addSubview(searchField)
+
+    countLabel.frame = CGRect(x: 166, y: 8, width: 42, height: 18)
+    countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    countLabel.alignment = .right
+    countLabel.setAccessibilityIdentifier("radius.find-in-page.result-count")
+    addSubview(countLabel)
+
+    configureButton(
+      previousButton,
+      symbol: "chevron.up",
+      label: "Previous match",
+      identifier: "radius.find-in-page.previous",
+      action: #selector(previousPressed)
+    )
+    configureButton(
+      nextButton,
+      symbol: "chevron.down",
+      label: "Next match",
+      identifier: "radius.find-in-page.next",
+      action: #selector(nextPressed)
+    )
+    configureButton(
+      closeButton,
+      symbol: "xmark",
+      label: "Close find in page",
+      identifier: "radius.find-in-page.close",
+      action: #selector(closePressed)
+    )
+    applyAppearance()
+    setAccessibilityChildren([searchField, countLabel, previousButton, nextButton, closeButton])
+  }
+
+  private func configureButton(
+    _ button: RadiusNativeFindInPageButton,
+    symbol: String,
+    label: String,
+    identifier: String,
+    action: Selector
+  ) {
+    button.target = self
+    button.action = action
+    button.image = NSImage(
+      systemSymbolName: symbol,
+      accessibilityDescription: label
+    )?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+    button.image?.isTemplate = true
+    button.setAccessibilityLabel(label)
+    button.setAccessibilityIdentifier(identifier)
+    button.dark = dark
+    addSubview(button)
+  }
+
+  private func applyAppearance() {
+    let foreground = dark ? NSColor.white : NSColor.black
+    layer?.backgroundColor = (dark
+      ? NSColor(srgbRed: 31.0 / 255.0, green: 31.0 / 255.0, blue: 34.0 / 255.0, alpha: 0.98)
+      : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.98)).cgColor
+    searchIconView.contentTintColor = foreground.withAlphaComponent(dark ? 0.58 : 0.48)
+    searchField.textColor = dark
+      ? NSColor(srgbRed: 245.0 / 255.0, green: 245.0 / 255.0, blue: 245.0 / 255.0, alpha: 1)
+      : NSColor(srgbRed: 31.0 / 255.0, green: 35.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
+    searchField.placeholderAttributedString = NSAttributedString(
+      string: "Find in page...",
+      attributes: [.foregroundColor: foreground.withAlphaComponent(dark ? 0.58 : 0.48)]
+    )
+    countLabel.textColor = foreground.withAlphaComponent(dark ? 0.58 : 0.48)
+    previousButton.dark = dark
+    nextButton.dark = dark
+    closeButton.dark = dark
+  }
+
+  private func emit(_ action: RadiusNativeFindInPageAction) {
+    onEvent?(action, searchField.stringValue)
+  }
+
+  @objc private func previousPressed() { emit(.previous) }
+  @objc private func nextPressed() { emit(.next) }
+  @objc private func closePressed() { onEvent?(.close, nil) }
+}
+
+@MainActor
+final class RadiusNativeFindInPageSession {
+  let sessionId: String
+
+  private weak var sourceView: NSView?
+  private weak var sourceWindow: NSWindow?
+  private let onEvent: (RadiusNativeFindInPageEvent) -> Void
+  private var panel: RadiusNativeFindInPagePanel?
+  private var content: RadiusNativeFindInPageView?
+  private var closing = false
+
+  init(
+    sessionId: String,
+    request: RadiusNativeFindInPageRequest,
+    sourceView: NSView,
+    onEvent: @escaping (RadiusNativeFindInPageEvent) -> Void
+  ) {
+    self.sessionId = sessionId
+    self.request = request
+    self.sourceView = sourceView
+    self.sourceWindow = sourceView.window
+    self.onEvent = onEvent
+  }
+
+  private var request: RadiusNativeFindInPageRequest
+
+  func present() -> Bool {
+    guard let sourceView, let sourceWindow, sourceView.window === sourceWindow else {
+      return false
+    }
+    let finalFrame = panelFrame(sourceView: sourceView, viewportRect: request.viewportRect.cgRect)
+    guard !finalFrame.isEmpty else { return false }
+    let initialFrame = scaledFrame(finalFrame, scale: 0.96)
+    let panel = RadiusNativeFindInPagePanel(
+      contentRect: initialFrame,
+      styleMask: .borderless,
+      backing: .buffered,
+      defer: false
+    )
+    panel.isReleasedWhenClosed = false
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.alphaValue = 0
+    panel.level = NSWindow.Level(rawValue: sourceWindow.level.rawValue + 1)
+    panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    panel.appearance = NSAppearance(named: request.appearance == .dark ? .darkAqua : .aqua)
+
+    let content = RadiusNativeFindInPageView(request: request)
+    content.appearance = panel.appearance
+    content.onEvent = { [weak self] action, value in
+      guard let self else { return }
+      self.onEvent(RadiusNativeFindInPageEvent(
+        sessionId: self.sessionId,
+        action: action,
+        value: value
+      ))
+    }
+    panel.contentView = content
+    self.panel = panel
+    self.content = content
+
+    sourceWindow.addChildWindow(panel, ordered: .above)
+    panel.makeKeyAndOrderFront(nil)
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      panel.alphaValue = 1
+      panel.setFrame(finalFrame, display: true)
+    } else {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.16
+        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        panel.animator().alphaValue = 1
+        panel.animator().setFrame(finalFrame, display: true)
+      }
+    }
+    panel.makeFirstResponder(content.searchField)
+    return true
+  }
+
+  func update(_ update: RadiusNativeFindInPageUpdate) -> Bool {
+    guard !closing, let panel, let content else { return false }
+    if let viewportRect = update.viewportRect?.cgRect, let sourceView {
+      panel.setFrame(
+        panelFrame(sourceView: sourceView, viewportRect: viewportRect),
+        display: true,
+        animate: false
+      )
+    }
+    content.update(
+      value: update.value,
+      matchCount: update.matchCount,
+      activeMatchOrdinal: update.activeMatchOrdinal
+    )
+    return true
+  }
+
+  @discardableResult
+  func dismiss(animated: Bool = true) -> Bool {
+    guard !closing, let panel else { return false }
+    closing = true
+    if panel.isKeyWindow, let sourceWindow, sourceWindow.isVisible, NSApp.isActive {
+      sourceWindow.makeKey()
+    }
+    let finish = { [weak self, weak panel] in
+      guard let self else { return }
+      if let panel {
+        self.sourceWindow?.removeChildWindow(panel)
+        panel.orderOut(nil)
+      }
+      self.panel = nil
+      self.content = nil
+    }
+    guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      finish()
+      return true
+    }
+    let exitFrame = scaledFrame(panel.frame, scale: 0.96)
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.12
+      context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+      panel.animator().alphaValue = 0
+      panel.animator().setFrame(exitFrame, display: true)
+    } completionHandler: {
+      finish()
+    }
+    return true
+  }
+
+  private func panelFrame(sourceView: NSView, viewportRect: CGRect) -> CGRect {
+    let localFrame = RadiusNativeFindInPagePresentation.panelFrame(in: viewportRect)
+    let windowFrame = sourceView.convert(localFrame, to: nil)
+    return sourceView.window?.convertToScreen(windowFrame) ?? .zero
+  }
+
+  private func scaledFrame(_ frame: CGRect, scale: CGFloat) -> CGRect {
+    let widthDelta = frame.width * (1 - scale)
+    let heightDelta = frame.height * (1 - scale)
+    return frame.insetBy(dx: widthDelta / 2, dy: heightDelta / 2)
+  }
+}

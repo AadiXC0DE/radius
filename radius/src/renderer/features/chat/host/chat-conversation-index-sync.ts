@@ -8,7 +8,7 @@ import type {
   BrowserShellChatTabExtras,
   ProjectRecord,
 } from '../context/chat-conversations-state'
-import type { BrowserShellChatHostState } from './browser-shell-chat-host'
+import type { BrowserShellChatHostState } from './browser-shell-chat-host-state'
 import {
   getProjectForConversation,
   projectPathFromScopeId,

@@ -2,8 +2,16 @@ import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 
 type ShortcutDebugDetail = Record<string, unknown>
 
-const SHORTCUT_DEBUG_URL = import.meta.env?.VITE_RADIUS_SHORTCUT_DEBUG_URL?.trim() || ''
-const SHORTCUT_DEBUG_ENABLED = import.meta.env?.VITE_RADIUS_SHORTCUT_DEBUG === '1' || SHORTCUT_DEBUG_URL.length > 0
+const shortcutDebugEnvironment = (
+  import.meta as ImportMeta & {
+    env?: Record<string, string | boolean | undefined>
+  }
+).env
+const SHORTCUT_DEBUG_URL = typeof shortcutDebugEnvironment?.VITE_RADIUS_SHORTCUT_DEBUG_URL === 'string'
+  ? shortcutDebugEnvironment.VITE_RADIUS_SHORTCUT_DEBUG_URL.trim()
+  : ''
+const SHORTCUT_DEBUG_ENABLED = shortcutDebugEnvironment?.VITE_RADIUS_SHORTCUT_DEBUG === '1' ||
+  SHORTCUT_DEBUG_URL.length > 0
 const DEBUG_SHORTCUT_IDS = new Set<BrowserShortcutId>(['page.zoom-reset', 'page.zoom-in', 'page.zoom-out', 'sidebar.toggle'])
 
 export function shouldLogShortcutDebug(id?: string | null): boolean {

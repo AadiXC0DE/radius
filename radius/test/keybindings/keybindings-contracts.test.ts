@@ -23,6 +23,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
   for (const id of [
     'tabs.new',
     'tabs.new-in-active-group',
+    'tabs.split-right',
     'worktrees.new',
     'app.open-settings',
     'app.new-incognito-window',
@@ -31,8 +32,8 @@ test('keybinding catalog keeps stable command ids and categories', () => {
     'page.zoom-out',
     'page.zoom-reset',
     'address-bar.focus',
-    'chat.toggle-side-panel',
     'chat.focus-composer',
+    'chat.split-with-page',
     'chat.attach-project',
     'chat.copy-branch',
   ] satisfies BrowserShortcutId[]) {
@@ -58,7 +59,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
   )
 })
 
-test('address bar focus shortcut fans out to the active address bar event', async () => {
+test('address bar focus shortcut routes through the renderer-window omnibox service', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const repoRoot = resolve(import.meta.dirname, '../..')
@@ -68,7 +69,8 @@ test('address bar focus shortcut fans out to the active address bar event', asyn
   )
 
   assert.match(tabsContextSource, /useBrowserShortcut\('address-bar\.focus'/)
-  assert.match(tabsContextSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
+  assert.match(tabsContextSource, /rendererOmniboxFocusedSessionService\.requestFocus\(activeTab\.tabId\)/)
+  assert.doesNotMatch(tabsContextSource, /browser-shell:focus-active-address-bar/)
 })
 
 test('focus composer shortcut reaches the chat page from any focus state', async () => {
@@ -174,22 +176,38 @@ test('automatic blank newtab focus replaces an old-tab native omnibar owner', as
     resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
     'utf8',
   )
+  const newtabFocusServiceSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/runtime/renderer-newtab-focus-service.ts'),
+    'utf8',
+  )
   const addressBarSource = readFileSync(
     resolve(repoRoot, 'src/renderer/features/navigation/components/address-bar.tsx'),
     'utf8',
   )
+  const windowControllerSource = readFileSync(
+    resolve(
+      repoRoot,
+      'src/renderer/features/navigation/services/renderer-omnibox-window-controller.ts',
+    ),
+    'utf8',
+  )
 
-  assert.match(runtimeSource, /requestAddressBarFocus\(targetTabId\)/)
+  assert.match(newtabFocusServiceSource, /this\.focusedSession\.requestFocus\(targetTabId\)/)
   assert.match(runtimeSource, /scheduleAcceptedNewTabAddressBarFocus/)
   assert.doesNotMatch(runtimeSource, /BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS/)
-  assert.match(addressBarSource, /subscribeAddressBarFocusIntent/)
-  assert.match(addressBarSource, /peekAddressBarFocusIntent\(\)/)
-  assert.match(addressBarSource, /consumeAddressBarFocusIntent/)
+  assert.match(windowControllerSource, /this\.focusedSessions\.createHost\(\)/)
+  assert.match(windowControllerSource, /entry\.focusedSession\.update\(\{/)
+  assert.doesNotMatch(addressBarSource, /AddressBarFocusIntent/)
   assert.doesNotMatch(runtimeSource, /pendingNewtabInputFocusIdsRef|newtab\.focus-input-requested/)
-  assert.match(addressBarSource, /new NativeOmnibarOwnership<WebContentsHandle>\(\)/)
-  assert.match(addressBarSource, /hideNativeOmnibar\('owner-changed'\)/)
-  assert.match(addressBarSource, /isCurrentPrompt\(promptId\)/)
-  assert.match(addressBarSource, /release\(promptId\)/)
+  assert.doesNotMatch(runtimeSource, /browser-shell:cancel-active-address-bar/)
+  assert.match(newtabFocusServiceSource, /this\.focusedSession\.cancelActive\(reason\)/)
+  assert.match(newtabFocusServiceSource, /this\.focusedSession\.cancelRequest\(activationRequestId\)/)
+  assert.match(windowControllerSource, /lease\.prepareSession\(\)/)
+  assert.match(windowControllerSource, /lease\.beginSession\(\{/)
+  assert.doesNotMatch(addressBarSource, /rendererOmniboxSessionLifecycleService/)
+  assert.match(windowControllerSource, /entry\.focusedSession\.isCurrentPrompt\(promptId\)/)
+  assert.match(windowControllerSource, /entry\.focusedSession\.finish\(candidatePromptId\)/)
+  assert.doesNotMatch(addressBarSource, /nativeOmniboxQueryState/)
 })
 
 test('accelerators normalize consistently for comparison and Electron', () => {
@@ -244,7 +262,7 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
   assert.equal(getDefaultShortcutAccelerator('tabs.new-in-active-group', 'darwin'), 'CommandOrControl+N')
   assert.equal(getDefaultShortcutAccelerator('worktrees.new', 'darwin'), 'CommandOrControl+Alt+N')
-  assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
+  assert.equal(BROWSER_SHORTCUTS.some(shortcut => shortcut.id === 'chat.toggle-side-panel'), false)
   assert.equal(getDefaultShortcutAccelerator('chat.focus-composer', 'darwin'), 'CommandOrControl+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
   assert.equal(getShortcut('app.new-window' as BrowserShortcutId), undefined)
@@ -346,7 +364,38 @@ test('conflict detection distinguishes remappable, native, and reserved owners',
   )
 })
 
-test('terminal toggle keeps command-j as a small macOS alias', async () => {
+test('command-d splits right on Mac without conflicting with bookmarks or split options', async () => {
+  const split = getShortcut('tabs.split-right')!
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'darwin'), 'Command+D')
+  assert.equal(split.target, 'renderer')
+  assert.equal(isShortcutRemappable(split), true)
+  assert.equal(getDefaultConflictPolicy(split), 'radius-first')
+  assert.equal(split.menu?.menuId, 'view')
+  assert.equal(getDefaultShortcutAccelerator('bookmark.toggle', 'darwin'), null)
+  assert.equal(getDefaultShortcutAccelerator('tabs.split', 'darwin'), 'CommandOrControl+\\')
+  const effective = Object.fromEntries(BROWSER_SHORTCUTS.map(shortcut => [
+    shortcut.id, getDefaultShortcutAccelerator(shortcut.id, 'darwin'),
+  ]))
+  assert.deepEqual(buildConflictList(split.id, 'Command+D', effective, 'darwin'), [])
+  for (const platform of ['win32', 'linux'] as const) {
+    assert.equal(getDefaultShortcutAccelerator(split.id, platform), null)
+    assert.equal(getDefaultShortcutAccelerator('bookmark.toggle', platform), 'CommandOrControl+D')
+  }
+
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const tabsContextSource = readFileSync(
+    resolve(import.meta.dirname, '../../src/renderer/features/tabs/context/tabs-context.tsx'), 'utf8',
+  )
+  const handler = tabsContextSource.match(
+    /useBrowserShortcut\('tabs\.split-right', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
+  )
+  assert.ok(handler, 'legacy layouts must also support the split-right shortcut')
+  assert.match(handler[1], /if \(!activeTab\) return/)
+  assert.match(handler[1], /runtime\.splitTabWithNewTab\('right', \{ anchorTabId: activeTab\.tabId \}\)/)
+})
+
+test('command-j and control-backtick share one remappable terminal split command', async () => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const repoRoot = resolve(import.meta.dirname, '../..')
@@ -355,9 +404,18 @@ test('terminal toggle keeps command-j as a small macOS alias', async () => {
     'utf8',
   )
 
-  assert.match(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command\+J'/)
-  assert.match(shortcutSource, /process\.platform === 'darwin'/)
-  assert.match(shortcutSource, /dispatchShortcut\('terminal\.toggle'\)/)
+  const split = getShortcut('terminal.split-down')
+  assert.ok(split)
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'darwin'), 'Command+J')
+  assert.equal(split.target, 'renderer')
+  assert.equal(isShortcutRemappable(split), true)
+  assert.equal(getDefaultConflictPolicy(split), 'radius-first')
+  assert.equal(split.menu?.menuId, 'view')
+  assert.ok(!BROWSER_SHORTCUTS.some(shortcut => shortcut.id === 'terminal.toggle' as BrowserShortcutId))
+  assert.deepEqual(split.alternateAccelerators, ['Control+`'])
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'win32'), 'Control+`')
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'linux'), 'Control+`')
+  assert.doesNotMatch(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR|terminalToggleMacAlias/)
 })
 
 test('website shortcut fallback listens on both ContentView IPC surfaces', async () => {

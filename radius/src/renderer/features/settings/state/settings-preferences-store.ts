@@ -1,5 +1,3 @@
-import * as React from 'react'
-
 import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 import {
   agentHarnessModelCatalogsFromRuntimeCatalogs,
@@ -319,12 +317,4 @@ export const settingsPreferencesStore = {
       }
     }
   },
-}
-
-export function useSettingsPreferencesSnapshot(): SettingsPreferencesSnapshot {
-  return React.useSyncExternalStore(
-    settingsPreferencesStore.subscribe,
-    settingsPreferencesStore.getSnapshot,
-    settingsPreferencesStore.getSnapshot,
-  )
 }

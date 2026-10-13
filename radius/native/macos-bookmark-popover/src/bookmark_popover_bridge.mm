@@ -1216,6 +1216,7 @@ BookmarkOverflowSessions() {
   titleLabel.font = titleFont;
   titleLabel.textColor = NSColor.labelColor;
   titleLabel.stringValue = self.titleText ?: @"";
+  titleLabel.accessibilityIdentifier = @"radius.bookmark-popover.title";
   [self.view addSubview:titleLabel];
 
   NSImageView* globeView = [[NSImageView alloc]
@@ -1276,6 +1277,8 @@ BookmarkOverflowSessions() {
   nameField.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
   nameField.textColor = NSColor.labelColor;
   nameField.stringValue = self.initialName ?: @"";
+  nameField.accessibilityIdentifier = @"radius.bookmark-popover.name";
+  nameField.accessibilityLabel = @"Bookmark name";
   nameField.delegate = self;
   nameField.wantsLayer = YES;
   nameField.layer.borderWidth = 1.0;
@@ -1317,6 +1320,8 @@ BookmarkOverflowSessions() {
   folderPicker.layer.cornerRadius = kBSFieldCornerRadius;
   folderPicker.frame =
     NSMakeRect(fieldX, cursorY, fieldWidth, kFieldHeight);
+  folderPicker.accessibilityIdentifier = @"radius.bookmark-popover.folder";
+  folderPicker.accessibilityLabel = @"Bookmark folder";
   [self.view addSubview:folderPicker];
   self.folderPickerButton = folderPicker;
 
@@ -1341,6 +1346,8 @@ BookmarkOverflowSessions() {
   newFolderField.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
   newFolderField.textColor = NSColor.labelColor;
   newFolderField.placeholderString = @"New folder name...";
+  newFolderField.accessibilityIdentifier = @"radius.bookmark-popover.new-folder";
+  newFolderField.accessibilityLabel = @"New bookmark folder name";
   newFolderField.wantsLayer = YES;
   newFolderField.layer.borderWidth = 1.0;
   newFolderField.layer.borderColor =
@@ -1413,6 +1420,8 @@ BookmarkOverflowSessions() {
   removeButton.attributedTitle = removeTitle;
   removeButton.frame = NSMakeRect(kSidePadding, cursorY, removeWidth,
     kButtonHeight);
+  removeButton.accessibilityIdentifier = @"radius.bookmark-popover.remove";
+  removeButton.accessibilityLabel = @"Remove bookmark";
   [self.view addSubview:removeButton];
 
   // Done (right) — dark filled, with the ⏎ glyph trailing the text.
@@ -1440,6 +1449,8 @@ BookmarkOverflowSessions() {
   doneButton.attributedTitle = doneTitle;
   doneButton.frame = NSMakeRect(kPopoverWidth - kSidePadding - doneWidth,
     cursorY, doneWidth, kButtonHeight);
+  doneButton.accessibilityIdentifier = @"radius.bookmark-popover.done";
+  doneButton.accessibilityLabel = @"Save bookmark";
   [self.view addSubview:doneButton];
 
   // Hidden Enter catcher so Enter triggers Done without the visible Done

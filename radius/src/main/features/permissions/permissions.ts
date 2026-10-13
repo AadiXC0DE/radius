@@ -17,6 +17,8 @@ import {
   type PermissionPopoverRequest,
 } from '@shared/permissions/contracts'
 import { getNativePermissionPopoverBridge } from '@main/features/permissions/native-permission-popover-bridge'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 
 interface ActivePermissionPopover {
   promptId: string
@@ -34,6 +36,9 @@ function summarizePermissionRequest(
   request: PermissionPopoverRequest,
 ): Record<string, unknown> {
   return {
+    sourceTabId: request?.sourceTabId,
+    sourceCellId: request?.sourceCellId,
+    sourcePromptId: request?.sourcePromptId,
     kind: request?.kind,
     host: request?.host,
     anchorRect: request?.anchorRect,
@@ -51,6 +56,7 @@ function summarizePermissionRequest(
 
 export function registerPermissionsHandlers(): void {
   const bridge = getNativePermissionPopoverBridge()
+  const nativeShellBridge = getNativeBrowserShellBridge()
   const activePopovers = new Map<string, ActivePermissionPopover>()
   const activePromptBySender = new Map<number, string>()
 
@@ -107,10 +113,16 @@ export function registerPermissionsHandlers(): void {
         return 'dismiss'
       }
 
-      // Native popover only ships on macOS today. On other platforms the
-      // bridge reports unavailable; renderer-side handler will fall back
-      // to its own deny.
-      if (!bridge.isAvailable()) {
+      const nativeShellId = getNativeBrowserShellIdForWebContents(event.sender)
+      const useSwiftPresenter = Boolean(
+        process.env.RADIUS_SWIFT_PERMISSION_POPOVER !== '0' &&
+        nativeShellId &&
+        nativeShellBridge.isPermissionPopoverAvailable(),
+      )
+
+      // Native popovers only ship on macOS today. On other platforms both
+      // bridges report unavailable and the renderer-side handler denies.
+      if (!useSwiftPresenter && !bridge.isAvailable()) {
         tracePermissionSiteMain('show IPC dismissed: native bridge unavailable', {
           senderId: event.sender.id,
           windowId: sourceWindow.id,
@@ -166,7 +178,11 @@ export function registerPermissionsHandlers(): void {
 
           dismiss = (): void => {
             try {
-              bridge.hidePermissionPopover(promptId)
+              if (useSwiftPresenter && nativeShellId) {
+                nativeShellBridge.hidePermissionPopover(nativeShellId, promptId)
+              } else {
+                bridge.hidePermissionPopover(promptId)
+              }
             } catch (error) {
               console.error('[browser-shell] permission popover dismiss failed', error)
             }
@@ -185,21 +201,45 @@ export function registerPermissionsHandlers(): void {
           sender.once('destroyed', dismiss)
           sourceWindow.once('close', dismiss)
 
-          void bridge.showPermissionPopover(
-            promptId,
-            sourceWindowHandle,
-            {
-              host: String(request?.host ?? ''),
-              kind: request?.kind,
-              anchorRect: {
-                x: Number(request?.anchorRect?.x) || 0,
-                y: Number(request?.anchorRect?.y) || 0,
-                width: Math.max(0, Number(request?.anchorRect?.width) || 0),
-                height: Math.max(0, Number(request?.anchorRect?.height) || 0),
-              },
-              browserSurface: request?.browserSurface,
+          const normalizedRequest: PermissionPopoverRequest = {
+            sourceTabId:
+              Number.isInteger(request?.sourceTabId) && Number(request.sourceTabId) > 0
+                ? Number(request.sourceTabId)
+                : undefined,
+            sourceCellId: request?.sourceCellId === null
+              ? null
+              : typeof request?.sourceCellId === 'string'
+                ? request.sourceCellId.slice(0, 256)
+                : undefined,
+            sourcePromptId: typeof request?.sourcePromptId === 'string'
+              ? request.sourcePromptId.slice(0, 512)
+              : undefined,
+            host: String(request?.host ?? ''),
+            kind: request?.kind,
+            anchorRect: {
+              x: Number(request?.anchorRect?.x) || 0,
+              y: Number(request?.anchorRect?.y) || 0,
+              width: Math.max(0, Number(request?.anchorRect?.width) || 0),
+              height: Math.max(0, Number(request?.anchorRect?.height) || 0),
             },
-          ).then(settle, (error) => {
+            browserSurface: request?.browserSurface,
+          }
+          const presentation = useSwiftPresenter && nativeShellId
+            ? nativeShellBridge.showPermissionPopover(
+              nativeShellId,
+              promptId,
+              normalizedRequest,
+            )
+            : bridge.showPermissionPopover(
+              promptId,
+              sourceWindowHandle,
+              normalizedRequest,
+            )
+          if (!presentation) {
+            settle('dismiss')
+            return
+          }
+          void presentation.then(settle, (error) => {
             console.error('[browser-shell] permission popover bridge error', error)
             tracePermissionSiteMain('native permission bridge rejected', {
               promptId,

@@ -10,8 +10,12 @@ import type {
   ImportBrowserProfileInput,
   ImportChromeProfileInput,
   OpenProfileWindowResult,
+  ProfileSwitcherMenuResult,
+  ProfileSwitcherMenuShowRequest,
   SetProfileColorInput,
 } from '@shared/profiles/contracts'
+import type { BrowserShellOpenPrivateWindowResponse } from '@shared/private-browsing/contracts'
+import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { runBrowserImport } from '@main/features/profiles/import/browser-import-orchestrator'
@@ -25,9 +29,12 @@ import {
 import { pickBrowserProfileDirectory, pickChromeProfileDirectory } from '@main/features/profiles/import/chrome-profile-picker'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { registerProfileSpaceIpc } from '@main/features/profiles/window-manager/register-profile-space-ipc'
 import { createMacNativeSettingsBridge } from '@main/features/settings/native-settings-bridge'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { getPrivateBrowsingProfile } from '@main/features/private-browsing/private-browsing'
+import { parseCreateSpaceInput, SPACES_LIST_CHANNEL, SPACE_CREATE_CHANNEL, SPACE_SWITCH_CHANNEL,
+  type BrowserShellSpace, type CreateSpaceInput } from '@shared/profiles/spaces'
 
 import {
   PROFILE_CREATE_CHANNEL,
@@ -48,12 +55,34 @@ import {
 
 type RegisterProfileIpcDeps = {
   openProfileWindow: (profileId: string) => OpenProfileWindowResult
+  switchSpace: (source: BrowserWindow, profileId: string) => Promise<OpenProfileWindowResult>
+  listSpaces: () => BrowserShellSpace[]
+  selectSpace: (source: BrowserWindow, spaceId: string) => Promise<OpenProfileWindowResult>
+  createSpace: (source: BrowserWindow, input: CreateSpaceInput, draftId: string) => Promise<BrowserShellSpace>
+  beginSpaceCreation: (source: BrowserWindow) => void
+  openPrivateWindow: () => BrowserShellOpenPrivateWindowResponse | Promise<BrowserShellOpenPrivateWindowResponse>
+  openSettings: (options: SettingsWindowShowOptions) => unknown
   setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
   decorateProfile?: (profile: BrowserShellProfileRecord | null) => BrowserShellProfileRecord | null
   onProfilesChanged?: () => void
 }
 
 export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
+  const owningWindow = (sender: WebContents): BrowserWindow => {
+    const window = BrowserWindow.fromWebContents(sender)
+    if (!window || window.webContents !== sender) throw new Error('Only the browser shell may manage Spaces.')
+    return window
+  }
+  ipcMain.handle(SPACES_LIST_CHANNEL, event => { owningWindow(event.sender); return deps.listSpaces() })
+  ipcMain.handle(SPACE_SWITCH_CHANNEL, (event, spaceId: unknown) => {
+    if (typeof spaceId !== 'string' || !spaceId || spaceId.length > 256) throw new Error('Invalid Space.')
+    return deps.selectSpace(owningWindow(event.sender), spaceId)
+  })
+  ipcMain.handle(SPACE_CREATE_CHANNEL, (event, raw: unknown, draftId: unknown) => {
+    const input = parseCreateSpaceInput(raw)
+    if (!input || typeof draftId !== 'string' || !draftId || draftId.length > 128) throw new Error('Invalid Space draft.')
+    return deps.createSpace(owningWindow(event.sender), input, draftId)
+  })
   const currentProfileContext = (sender: WebContents): CurrentProfileContext => {
     const window = BrowserWindow.fromWebContents(sender)
     const profileId = window ? getProfileWindowManager().getWindowProfileId(window.id) : null
@@ -112,6 +141,8 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     return deps.openProfileWindow(profileId)
   })
 
+  registerProfileSpaceIpc(deps.switchSpace)
+
   ipcMain.handle(PROFILE_PICK_DIRECTORY_CHANNEL, (event): Promise<string | null> => {
     const window = BrowserWindow.fromWebContents(event.sender)
     return pickChromeProfileDirectory(window)
@@ -140,16 +171,18 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
 
   ipcMain.handle(
     PROFILE_SHOW_SWITCHER_MENU_CHANNEL,
-    (event, payload: { screenX: number; screenY: number }) => {
+    async (event, payload: ProfileSwitcherMenuShowRequest): Promise<ProfileSwitcherMenuResult> => {
       if (process.platform !== 'darwin') return null
-
-      const bridge = createMacNativeSettingsBridge()
-      if (!bridge.isAvailable()) return null
 
       const window = BrowserWindow.fromWebContents(event.sender)
       const activeProfileId = window
         ? getProfileWindowManager().getWindowProfileId(window.id)
         : null
+
+      if (payload?.presentationTarget === 'native-shell-profile-control') {
+        deps.beginSpaceCreation(owningWindow(event.sender))
+        return null
+      }
 
       const profiles = getProfileRegistry().listProfiles().map((profile) => ({
         id: profile.id,
@@ -157,6 +190,9 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
         isActive: profile.id === activeProfileId,
         colorHex: resolveProfileColor(profile).hex,
       }))
+
+      const bridge = createMacNativeSettingsBridge()
+      if (!bridge.isAvailable()) return null
 
       const result = bridge.showProfileMenu({
         profiles,

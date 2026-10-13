@@ -85,6 +85,13 @@ export type BrowserTabNumberShortcutId =
   | 'tabs.select-9'
 
 export type BrowserShortcutId =
+  | 'actions.open'
+  | 'app.open-config'
+  | 'help.contact'
+  | 'chat.new'
+  | 'terminal.new'
+  | 'tabs.split-left'
+  | `custom.${string}`
   // Tabs
   | 'tabs.new'
   | 'tabs.new-in-active-group'
@@ -98,13 +105,14 @@ export type BrowserShortcutId =
   | 'tabs.move-left'
   | 'tabs.move-right'
   | 'tabs.split'
+  | 'tabs.split-right'
   | 'tabs.search'
   // Worktrees
   | 'worktrees.new'
   // Sidebar
   | 'sidebar.toggle'
   // Terminal
-  | 'terminal.toggle'
+  | 'terminal.split-down'
   // Navigation
   | 'nav.back'
   | 'nav.forward'
@@ -119,8 +127,7 @@ export type BrowserShortcutId =
   // Address bar
   | 'address-bar.focus'
   // Chat
-  | 'chat.toggle-side-panel'
-  | 'chat.close-side-panel'
+  | 'chat.split-with-page'
   | 'chat.focus-composer'
   | 'chat.attach-project'
   | 'chat.copy-branch'
@@ -132,6 +139,9 @@ export type BrowserShortcutId =
   | 'dev-tools.toggle'
   // Theme
   | 'theme.toggle'
+  // Profile-backed Spaces
+  | 'spaces.previous'
+  | 'spaces.next'
   // Profile switching (1..9)
   | 'profiles.switch-1'
   | 'profiles.switch-2'
@@ -196,6 +206,7 @@ export interface BrowserKeybindingsSnapshot {
 
 export interface BrowserShortcutTriggerEvent {
   id: BrowserShortcutId
+  targetTabId?: number | null
   dispatchedAtEpochMs?: number
 }
 
@@ -217,7 +228,6 @@ export const BROWSER_KEYBINDINGS_RESET_SHORTCUT_CHANNEL = 'browser-shell:keybind
 export const BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL = 'browser-shell:keybindings:reset-all'
 export const BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL = 'browser-shell:keybindings:set-conflict-policy'
 export const BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL = 'browser-shell:keybindings:get-contentview-preload-path'
-export const BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL = 'browser-shell:chat-escape-shortcut:set'
 export const BROWSER_SHELL_FOCUS_HOST_CHANNEL = 'browser-shell:focus-host'
 export const BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL = 'browser-shell:test-focus-window'
 export const BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL = 'browser-shell:test-is-window-focused'
@@ -255,6 +265,12 @@ const tabNumberSwitchEntries: BrowserShortcutDefinition[] = Array.from(
 )
 
 export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
+  { id: 'actions.open', label: 'Actions', description: 'Search and run Radius actions.', category: 'radius', accelerator: 'CommandOrControl+Shift+P' },
+  { id: 'app.open-config', label: 'Open config.toml', description: 'Edit settings, shortcuts and Actions in one file.', category: 'radius', accelerator: null, target: 'main' },
+  { id: 'help.contact', label: 'Contact the Team', description: 'Get help with Radius.', category: 'help', accelerator: null },
+  { id: 'chat.new', label: 'New Chat', description: 'Open a fresh chat.', category: 'radius', accelerator: null },
+  { id: 'terminal.new', label: 'New Terminal', description: 'Open an independent terminal.', category: 'radius', accelerator: null },
+  { id: 'tabs.split-left', label: 'Add Left Split', description: 'Add a split to the left of the current tab.', category: 'tabs', accelerator: null },
   {
     id: 'tabs.new',
     accelerator: 'CommandOrControl+T',
@@ -331,7 +347,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'tabs.previous',
     accelerator: 'CommandOrControl+Shift+[',
-    label: 'Select Previous Tab',
+    label: 'Previous Tab',
     description: 'Switch to the tab to the left of the active tab.',
     category: 'tabs',
     menu: { menuId: 'view', order: 31 },
@@ -339,7 +355,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'tabs.next',
     accelerator: 'CommandOrControl+Shift+]',
-    label: 'Select Next Tab',
+    label: 'Next Tab',
     description: 'Switch to the tab to the right of the active tab.',
     category: 'tabs',
     menu: { menuId: 'view', order: 32 },
@@ -365,14 +381,26 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Split Tab',
     description: 'Open split-tab options for the active tab.',
     category: 'tabs',
+    target: 'main',
     menu: { menuId: 'view', order: 29 },
+  },
+  {
+    id: 'tabs.split-right',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Command+D' },
+    label: 'Add Right Split',
+    description: 'Open and focus a new tab to the right of the active pane.',
+    category: 'tabs',
+    target: 'renderer',
+    menu: { menuId: 'view', order: 28 },
   },
   {
     id: 'tabs.search',
     accelerator: 'CommandOrControl+Shift+A',
     label: 'Search Tabs',
-    description: 'Search and switch between open tabs.',
+    description: 'Search open and recently closed tabs in the address bar.',
     category: 'tabs',
+    target: 'renderer',
     menu: { menuId: 'view', order: 30 },
   },
   {
@@ -381,22 +409,27 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Toggle Sidebar',
     description: 'Show or hide the tab sidebar.',
     category: 'view',
+    target: 'main',
     menu: { menuId: 'view', order: 35 },
   },
   {
-    id: 'terminal.toggle',
+    id: 'terminal.split-down',
     accelerator: 'Control+`',
-    label: 'Toggle Terminal',
-    description: 'Show or hide the integrated terminal.',
+    defaultAccelerators: { darwin: 'Command+J' },
+    alternateAccelerators: ['Control+`'],
+    label: 'Split Terminal Down',
+    description: 'Open and focus a new terminal below the active pane.',
     category: 'view',
-    menu: { menuId: 'view', order: 36 },
+    target: 'renderer',
+    menu: { menuId: 'view', order: 34 },
   },
   {
-    id: 'chat.toggle-side-panel',
+    id: 'chat.split-with-page',
     accelerator: 'CommandOrControl+Shift+E',
-    label: 'Toggle Side Chat',
-    description: 'Open or close the side chat for the active tab.',
+    label: 'Chat with Current Page',
+    description: 'Open a new chat on the right with the current tab attached as context.',
     category: 'view',
+    target: 'renderer',
     menu: { menuId: 'view', order: 37 },
   },
   {
@@ -512,6 +545,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'bookmark.toggle',
     accelerator: 'CommandOrControl+D',
+    defaultAccelerators: { darwin: null },
     label: 'Bookmark This Page',
     description: 'Add or edit a bookmark for the active page.',
     category: 'bookmarks',
@@ -541,6 +575,26 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Toggle the app theme.',
     category: 'view',
     menu: { menuId: 'view', order: 60 },
+  },
+  {
+    id: 'spaces.previous',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Command+Alt+Left' },
+    label: 'Previous Space',
+    description: 'Switch to the previous Space in sidebar order, wrapping at the beginning.',
+    category: 'profiles',
+    target: 'main',
+    menu: { menuId: 'window', order: 10 },
+  },
+  {
+    id: 'spaces.next',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Command+Alt+Right' },
+    label: 'Next Space',
+    description: 'Switch to the next Space in sidebar order, wrapping at the end.',
+    category: 'profiles',
+    target: 'main',
+    menu: { menuId: 'window', order: 11 },
   },
   ...profileSwitchEntries,
   {

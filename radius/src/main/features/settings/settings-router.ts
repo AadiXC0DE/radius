@@ -8,7 +8,6 @@ import type {
   NativeSettingsAction,
   SettingsWindowRefreshBehavior,
   SettingsWindowShowOptions,
-  SettingsWindowPresenter,
 } from '@shared/settings/contracts'
 import { applyTrafficLightPositionForLayout } from '@main/windows/browser-window-options'
 import { createMacNativeSettingsBridge } from './native-settings-bridge'
@@ -17,6 +16,8 @@ import { setAppearancePreference } from '@main/features/appearance/appearance-co
 
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
+import { getRadiusConfig } from './radius-config'
+import { setConfiguredContentBlocking } from './content-blocking-config'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import {
   cacheHarnessModelCatalog,
@@ -65,9 +66,12 @@ import {
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
 import {
-  checkForBrowserShellUpdatesManually,
+  onBrowserShellUpdateStateChanged,
+  getBrowserShellUpdateState,
+  runBrowserShellNativeUpdateAction,
   setBrowserShellUpdateChannel,
 } from '@main/lib/updates/update-controller'
+import { getNativeUpdatePresentation } from '@shared/updates/native-update-presentation'
 import {
   resetAllKeybindings,
   resetKeybinding,
@@ -81,7 +85,6 @@ import {
   getAgentHarnessSetupLane,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service.ts'
-import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { openFileInRadiusTab } from '@main/lib/agent-runtime/open-path.ts'
@@ -108,7 +111,7 @@ type ElectronProcess = NodeJS.Process & {
 
 type MacPresenterRefreshOptions = SettingsWindowRefreshBehavior
 
-let macPresenter: SettingsWindowPresenter | null = null
+let macPresenter: MacNativeSettingsPresenter | null = null
 let latestMacOptions: SettingsWindowShowOptions | undefined
 let macRefreshTimer: NodeJS.Timeout | null = null
 let macRefreshPreserveFocus = false
@@ -121,7 +124,7 @@ let profileSettingsHandlers: {
   getFocusedProfileId: () => string | null
   openProfileWindow: (profileId: string) => void
   openUrlInProfile: (profileId: string, url: string) => Promise<void> | void
-  createProfile: (name: string) => Promise<string | null> | string | null
+  createProfile: (name: string, sourceWindowId?: number) => Promise<string | null> | string | null
   renameProfile: (profileId: string, name: string) => Promise<string | null> | string | null
   deleteProfile: (profileId: string) => Promise<string | null> | string | null
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null
@@ -130,12 +133,9 @@ let profileSettingsHandlers: {
   onPreferencesChanged?: (updates: Record<string, unknown>) => void
 } | null = null
 
-const SETTINGS_UPDATE_MIN_LOADING_MS = 650
-const SETTINGS_UPDATE_CHECKMARK_MS = 1200
 const PI_CONFIG_REFRESH_DEBOUNCE_MS = 150
 const SETTINGS_AGENT_AUTH_OWNER = 'settings' satisfies AgentAuthFlowOwner
 
-let settingsUpdateRunId = 0
 let settingsWorkOSAuthController: AbortController | null = null
 const settingsAgentAuthFlowVersions = new Map<PiInferenceProviderId, number>()
 const settingsHarnessOAuthFlowVersions = new Map<string, number>()
@@ -145,10 +145,6 @@ const settingsHarnessOAuthFlows = new Map<string, {
   setupLaneId?: string
   version: number
 }>()
-
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 function nextSettingsAgentAuthFlowVersion(providerId: PiInferenceProviderId): number {
   const version = (settingsAgentAuthFlowVersions.get(providerId) ?? 0) + 1
@@ -321,7 +317,7 @@ function setContentBlockingPreference(
   key: keyof ElectronContentBlockingPrefsPatch,
   value: boolean,
 ): void {
-  getSettingsProfileSession().setContentBlockingPrefs?.({ [key]: value })
+  setConfiguredContentBlocking(getSettingsProfileId() ?? 'default', getSettingsProfileSession(), { [key]: value })
 }
 
 function reloadActiveTabsForContentBlockingProfile(): void {
@@ -352,15 +348,19 @@ function notifyNoElectronSettingsWindow(): void {
     .catch(() => {})
 }
 
-function getMacPresenter(): SettingsWindowPresenter {
+function getMacPresenter(): MacNativeSettingsPresenter {
   if (macPresenter) {
     return macPresenter
   }
 
   const bridge = createMacNativeSettingsBridge()
+  const unsubscribeUpdates = onBrowserShellUpdateStateChanged((state) => {
+    macPresenter?.refreshUpdateState(state)
+  })
   macPresenter = new MacNativeSettingsPresenter({
     bridge,
     onBridgeUnavailable: () => {
+      unsubscribeUpdates()
       cancelSettingsOAuthSignInFlows()
       macPresenter = null
       void stopPiConfigRefreshWatcher()
@@ -372,6 +372,7 @@ function getMacPresenter(): SettingsWindowPresenter {
       })
     },
     onClose: () => {
+      unsubscribeUpdates()
       cancelSettingsOAuthSignInFlows()
       macPresenter = null
       latestMacOptions = undefined
@@ -540,34 +541,6 @@ function setAgentHarnessActiveSetupLane(harnessId: string, setupLaneId: string):
   broadcastSettingsPreferences()
 }
 
-async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
-  const runId = ++settingsUpdateRunId
-  const startedAt = Date.now()
-  setNativeSettingsUpdatePhase('checking')
-  scheduleMacPresenterRefresh()
-  try {
-    await action()
-  } catch (error) {
-    console.warn('[settings-router] Settings update check failed', error)
-  } finally {
-    const remainingLoadingMs = SETTINGS_UPDATE_MIN_LOADING_MS - (Date.now() - startedAt)
-    if (remainingLoadingMs > 0) {
-      await wait(remainingLoadingMs)
-    }
-    if (runId === settingsUpdateRunId) {
-      setNativeSettingsUpdatePhase('checked')
-      scheduleMacPresenterRefresh()
-      setTimeout(() => {
-        if (runId !== settingsUpdateRunId) {
-          return
-        }
-        setNativeSettingsUpdatePhase('idle')
-        scheduleMacPresenterRefresh()
-      }, SETTINGS_UPDATE_CHECKMARK_MS)
-    }
-  }
-}
-
 async function handleMacNativeActionFailure(action: NativeSettingsAction, error: unknown): Promise<void> {
   console.error('[settings-router] Native settings action failed', {
     action: redactNativeSettingsActionForLog(action),
@@ -703,11 +676,23 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
 
 async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
+    case 'open-radius-config': {
+      const config = getRadiusConfig()
+      config.read()
+      const error = await shell.openPath(config.path)
+      if (error) throw new Error(error)
+      return
+    }
     case 'check-for-updates':
-      await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))
+    case 'download-update':
+    case 'install-update':
+      await runBrowserShellNativeUpdateAction({ expectedAction: action.type, showNativePrompt: false })
+      macPresenter?.refreshUpdateState(getBrowserShellUpdateState())
       return
     case 'set-update-channel':
-      await runQuietSettingsUpdate(() => setBrowserShellUpdateChannel(action.channel, { showNativePrompt: false }))
+      if (!getNativeUpdatePresentation(getBrowserShellUpdateState()).enabled) return
+      await setBrowserShellUpdateChannel(action.channel, { showNativePrompt: false })
+      macPresenter?.refreshUpdateState(getBrowserShellUpdateState())
       return
     case 'open-url':
       await shell.openExternal(action.url)
@@ -1069,7 +1054,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'create-profile':
       latestMacOptions = {
         ...latestMacOptions,
-        profileId: await profileSettingsHandlers?.createProfile?.(action.name)
+        profileId: await profileSettingsHandlers?.createProfile?.(action.name, action.sourceWindowId)
           ?? profileSettingsHandlers?.getFocusedProfileId()
           ?? latestMacOptions?.profileId,
         section: 'profiles',
@@ -1229,7 +1214,7 @@ export function configureProfileSettingsActions(handlers: {
   getFocusedProfileId: () => string | null
   openProfileWindow: (profileId: string) => void
   openUrlInProfile: (profileId: string, url: string) => Promise<void> | void
-  createProfile: (name: string) => Promise<string | null> | string | null
+  createProfile: (name: string, sourceWindowId?: number) => Promise<string | null> | string | null
   renameProfile: (profileId: string, name: string) => Promise<string | null> | string | null
   deleteProfile: (profileId: string) => Promise<string | null> | string | null
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null

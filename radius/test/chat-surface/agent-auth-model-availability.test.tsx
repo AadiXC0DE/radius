@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import type { BrowserShellAgentAuthStatuses } from '../../src/shared/agent-auth/contracts'
 import { ModelSelector } from '../../../packages/chat-ui/src/composer/ModelSelector'
 import { useAgentAuthStatuses } from '../../src/renderer/features/chat/host/hooks/use-agent-auth-statuses'
+import { RendererAgentAuthStatusStore } from '../../src/renderer/features/chat/host/renderer-agent-auth-status-store'
 import { modelGroupsWithProviderConnectionStatus } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { buildProviderConnectionStatus } from '../../src/renderer/features/chat/components/chat-surface.helpers'
 
@@ -13,6 +14,22 @@ const settings = vi.hoisted(() => ({
   snapshot: { agentHarnessRuntimeCatalogs: {} as Record<string, unknown>, preferences: {} as Record<string, unknown> },
   listeners: new Set<() => void>(),
 }))
+const authOwner = vi.hoisted(() => ({
+  store: null as import('../../src/renderer/features/chat/host/renderer-agent-auth-status-store').RendererAgentAuthStatusStore | null,
+}))
+vi.mock('../../src/renderer/features/chat/host/renderer-agent-auth-status-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/host/renderer-agent-auth-status-store')>()
+  return {
+    ...actual,
+    rendererAgentAuthStatusStore: {
+      getSnapshot: () => authOwner.store!.getSnapshot(),
+      subscribe: (listener: () => void) => authOwner.store!.subscribe(listener),
+      subscribeChanged: (listener: (statuses: BrowserShellAgentAuthStatuses) => void) => authOwner.store!.subscribeChanged(listener),
+      start: () => authOwner.store!.start(),
+      refresh: () => authOwner.store!.refresh(),
+    },
+  }
+})
 vi.mock('../../src/renderer/features/settings/state/settings-preferences-store', () => ({
   settingsPreferencesStore: {
     getSnapshot: () => settings.snapshot,
@@ -47,6 +64,9 @@ async function harness() {
     getAgentAuthStatuses: vi.fn(() => { const read = deferred(); reads.push(read); return read.promise }),
     onAgentAuthChanged: (listener) => { pushAuth = listener; return unsubscribeAuth },
   } as typeof window.browserShell
+  settings.snapshot = { agentHarnessRuntimeCatalogs: {}, preferences: {} }
+  authOwner.store = new RendererAgentAuthStatusStore()
+  authOwner.store.start()
   function Picker() {
     const { statuses } = useAgentAuthStatuses()
     const groups = modelGroupsWithProviderConnectionStatus([{
@@ -70,6 +90,10 @@ async function harness() {
     select: () => click(row()),
     close: () => {
       act(() => root.unmount())
+      // React consumers do not own this feed; the renderer window does.
+      expect(unsubscribeAuth).not.toHaveBeenCalled()
+      authOwner.store!.dispose()
+      authOwner.store = null
       expect(unsubscribeAuth).toHaveBeenCalledOnce()
       expect(settings.listeners.size).toBe(0)
       window.browserShell = originalApi

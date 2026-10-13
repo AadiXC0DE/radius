@@ -1,5 +1,5 @@
 import type { OmnibarOverlaySuggestion } from '@shared/omnibar-overlay/contracts'
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 

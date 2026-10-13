@@ -360,13 +360,14 @@ test('concurrent internal chat links serialize split creation per source tab', a
   assert.deepEqual(loadedUrls, [{ tabId: 202, url: 'radius://files/?path=%2Frepo%2Fapp.ts' }])
 })
 
-test('chat link routing is wired through sidechat, internal chat pages, and the host bridge', () => {
+test('chat link routing is wired through chat surfaces, internal chat pages, and the host bridge', () => {
   const readSource = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
   const chatSurface = readSource('src/renderer/features/chat/components/chat-surface.tsx')
   const toolHost = readSource('src/renderer/features/chat/components/browser-shell-tool-host-provider.tsx')
   const internalChat = readSource('src/renderer/internal-pages/chat/main.tsx')
   const bridge = readSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const tabsContext = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const routingService = readSource('src/renderer/features/tabs/runtime/renderer-chat-link-navigation-service.ts')
 
   assert.match(chatSurface, /<ChatLinkNavigationBoundary>/)
   assert.match(chatSurface, /onOpenLink: handleOpenLink/)
@@ -377,5 +378,7 @@ test('chat link routing is wired through sidechat, internal chat pages, and the 
   assert.match(internalChat, /type: 'open-link'/)
   assert.match(bridge, /const sourceTabId = getTab\(\)\?\.tabId \?\? null/)
   assert.match(bridge, /resolveChatLinkNavigationTarget\(url\)/)
-  assert.match(tabsContext, /openChatLinkInTabs\(\{ sourceTabId, target \}/)
+  assert.match(tabsContext, /rendererChatLinkNavigationService\.openChatLink/)
+  assert.match(routingService, /openChatLinkInTabs\(request/)
+  assert.match(routingService, /binding\.source\.getSnapshot\(\)\.splitLayout\.slots/)
 })

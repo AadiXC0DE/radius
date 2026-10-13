@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "policy": {
+    "normalActivationDistance": 6,
+    "pinnedActivationDistance": 3,
+    "reorderAdvanceDistance": 6,
+    "reverseHysteresisDistance": 12,
+    "collapsedGroupOpenDelayMilliseconds": 450,
+    "tearOutDistance": 12,
+    "groupBottomExitCenterOffset": -12,
+    "groupBottomReentryCenterInset": 24,
+    "groupDraggedSlotBoundaryOffset": 10,
+    "groupTopEntryCenterInset": -18,
+    "groupTopExitCenterInset": 17,
+    "groupTopReentryCenterInset": 29,
+    "groupBottomEntryCenterInset": -14
+  },
+  "traces": [
+    {
+      "name": "normal-row-activation-and-reverse-hysteresis",
+      "items": [
+        { "id": "slot:one", "kind": "tab", "tabId": 1, "x": 8, "y": 8, "width": 210, "height": 34 },
+        { "id": "slot:two", "kind": "tab", "tabId": 2, "x": 8, "y": 46, "width": 210, "height": 34 }
+      ],
+      "draggedItemId": "slot:one",
+      "begin": { "x": 20, "y": 25 },
+      "updates": [
+        { "x": 20, "y": 30, "phase": "pressed", "targetItemId": null },
+        { "x": 20, "y": 55, "phase": "reordering", "targetItemId": "slot:two" },
+        { "x": 20, "y": 54, "phase": "reordering", "targetItemId": "slot:two" },
+        { "x": 20, "y": 42, "phase": "reordering", "targetItemId": "slot:one" }
+      ],
+      "endTargetItemId": "slot:one"
+    },
+    {
+      "name": "pinned-grid-uses-shorter-activation-distance",
+      "items": [
+        { "id": "slot:pinned-one", "kind": "pinnedTab", "tabId": 1, "x": 8, "y": 8, "width": 102, "height": 40 },
+        { "id": "slot:pinned-two", "kind": "pinnedTab", "tabId": 2, "x": 116, "y": 8, "width": 102, "height": 40 }
+      ],
+      "draggedItemId": "slot:pinned-one",
+      "begin": { "x": 59, "y": 28 },
+      "updates": [
+        { "x": 61, "y": 28, "phase": "pressed", "targetItemId": null },
+        { "x": 170, "y": 28, "phase": "reordering", "targetItemId": "slot:pinned-two" }
+      ],
+      "endTargetItemId": "slot:pinned-two"
+    },
+    {
+      "name": "spacers-and-empty-rows-are-never-targets",
+      "items": [
+        { "id": "slot:one", "kind": "tab", "tabId": 1, "x": 32, "y": 46, "width": 182, "height": 34, "groupId": "group-a" },
+        { "id": "group-empty:group-a", "kind": "groupEmpty", "x": 32, "y": 84, "width": 182, "height": 34, "groupId": "group-a" },
+        { "id": "group-spacer:group-a", "kind": "groupSpacer", "x": 8, "y": 122, "width": 204, "height": 4, "groupId": "group-a" },
+        { "id": "slot:two", "kind": "tab", "tabId": 2, "x": 8, "y": 130, "width": 210, "height": 34 }
+      ],
+      "draggedItemId": "slot:one",
+      "begin": { "x": 50, "y": 63 },
+      "updates": [
+        { "x": 50, "y": 104, "phase": "reordering", "targetItemId": "slot:one" },
+        { "x": 50, "y": 147, "phase": "reordering", "targetItemId": "slot:two" }
+      ],
+      "endTargetItemId": "slot:two"
+    },
+    {
+      "name": "group-block-crosses-standalone-tab-by-leading-edge",
+      "items": [
+        { "id": "group:group-a", "kind": "groupHeader", "tabId": 1, "x": 8, "y": 0, "width": 210, "height": 34, "groupId": "group-a" },
+        { "id": "slot:group-a-one", "kind": "tab", "tabId": 1, "x": 32, "y": 38, "width": 182, "height": 34, "groupId": "group-a" },
+        { "id": "group-spacer:group-a", "kind": "groupSpacer", "x": 8, "y": 76, "width": 204, "height": 4, "groupId": "group-a" },
+        { "id": "slot:standalone", "kind": "tab", "tabId": 2, "x": 8, "y": 84, "width": 210, "height": 34 }
+      ],
+      "draggedItemId": "group:group-a",
+      "begin": { "x": 20, "y": 17 },
+      "updates": [
+        { "x": 20, "y": 22, "phase": "pressed", "targetItemId": null },
+        { "x": 20, "y": 40, "phase": "reordering", "targetItemId": "slot:standalone" },
+        { "x": 20, "y": 35, "phase": "reordering", "targetItemId": "slot:standalone" },
+        { "x": 20, "y": 28, "phase": "reordering", "targetItemId": "group:group-a" }
+      ],
+      "endTargetItemId": "group:group-a"
+    }
+  ]
+}

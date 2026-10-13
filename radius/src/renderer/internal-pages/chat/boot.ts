@@ -38,6 +38,8 @@ import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/them
 
 import { mountChatBootShell } from './boot-shell'
 import { chatBootstrapSnapshot } from './bootstrap-snapshot'
+import { chatPageContextBootstrap } from './page-context-bootstrap'
+import { pageContextForChat } from '@shared/chat/chat-page-context'
 import { dismissPrelaunchBootShell, isPrelaunchBootShellDismissed } from './prelaunch-composer'
 
 // If the app never signals handoff (crash before the composer mounts,
@@ -145,13 +147,16 @@ function isChatRenderBenchmarkUrl(): boolean {
 if (isChatRenderBenchmarkUrl()) {
   dismissPrelaunchBootShell()
 } else {
-  // A URL without a chat id is the pristine newtab start surface (centered
-  // logo + composer); with a chat id the composer sits at the bottom while
-  // the transcript resolves — matching the app's own first frame.
+  // A new page-chat split already has an id, but its birth seed identifies it
+  // as a pristine start surface. Only existing conversations wait at the
+  // bottom for their transcript; boot and React must make the same decision.
   mountChatBootShell({
     initialComposerFocus,
-    startSurface: parseChatPageUrl(window.location.href) === null,
+    startSurface: chatPageContextBootstrap.read().fresh || parseChatPageUrl(window.location.href) === null,
     presentationSeed,
+    pageContext: pageContextForChat(chatPageContextBootstrap.read().seed,
+      parseChatPageUrl(window.location.href), chatPageContextBootstrap.read().dismissedPageContextId),
+    onRemovePageContext: chatPageContextBootstrap.dismiss,
   })
 }
 

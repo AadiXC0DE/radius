@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import type { BrowserTab } from '../../src/renderer/features/tabs/runtime/browser-tab-model.ts'
+import type {
+  ChatCommandBridgeDeps,
+  ChatCommandBridgeSurfaceBinding,
+} from '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts'
+import {
+  RendererChatInternalPageBridgeService,
+  type RendererChatInternalPageBridgeInput,
+  type RendererChatInternalPageBridgeRuntime,
+} from '../../src/renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service.ts'
+import type { WebContentsHandle } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+
+interface InstalledProbe {
+  cleaned: boolean
+  getDeps: () => ChatCommandBridgeDeps
+  getSurfaceBinding: () => ChatCommandBridgeSurfaceBinding | null
+  getTab: () => BrowserTab | null
+  webContentsId: number
+}
+
+function fakeWebContents(id: number, url: string): WebContentsHandle {
+  return { id, url, isDestroyed: false } as unknown as WebContentsHandle
+}
+
+function fakeTab(tabId: number, url: string, title = `Tab ${tabId}`): BrowserTab {
+  return { tabId, url, title } as BrowserTab
+}
+
+function createHarness(onCleanup: (probe: InstalledProbe) => void = () => {}) {
+  const installed: InstalledProbe[] = []
+  const refreshed: number[] = []
+  const debugged: Array<{ webContentsIds: number[]; runtimeSelectionRevision: number }> = []
+  const appearanceRegistrations: Array<{ cleaned: boolean; webContentsId: number | null }> = []
+  const appearancePosts: number[] = []
+  let readyListener: ((event: { browserTabId: number }) => void) | null = null
+  let readyReleases = 0
+  const runtime: RendererChatInternalPageBridgeRuntime = {
+    debugRefresh: (payload) => debugged.push(payload),
+    install: (webContents, getTab, getDeps, options) => {
+      const probe: InstalledProbe = {
+        cleaned: false,
+        getDeps,
+        getSurfaceBinding: () => options.getSurfaceBinding?.() ?? null,
+        getTab,
+        webContentsId: webContents.id,
+      }
+      installed.push(probe)
+      return () => {
+        onCleanup(probe)
+        probe.cleaned = true
+      }
+    },
+    refresh: (webContentsId) => {
+      if (webContentsId !== null && webContentsId !== undefined) refreshed.push(webContentsId)
+    },
+    postLatestAppearance: (webContents) => {
+      if (webContents) appearancePosts.push(webContents.id)
+    },
+    registerAppearanceSurface: (webContents) => {
+      const registration = {
+        cleaned: false,
+        webContentsId: webContents?.id ?? null,
+      }
+      appearanceRegistrations.push(registration)
+      return () => { registration.cleaned = true }
+    },
+    subscribeReady: (listener) => {
+      readyListener = listener
+      return () => { readyReleases += 1 }
+    },
+  }
+  return {
+    appearancePosts,
+    appearanceRegistrations,
+    debugged,
+    installed,
+    readyListener: () => readyListener,
+    readyReleases: () => readyReleases,
+    refreshed,
+    runtime,
+    service: new RendererChatInternalPageBridgeService(runtime),
+  }
+}
+
+function bridgeInput(options: {
+  runtimeSelectionRevision?: number
+  conversationId?: string
+  tabs?: readonly BrowserTab[]
+} = {}): RendererChatInternalPageBridgeInput {
+  const active = fakeWebContents(1, 'https://example.com')
+  const chat = fakeWebContents(2, 'radius://chat/?id=conversation-tab')
+  const ordinary = fakeWebContents(3, 'https://radius.test')
+  const tabs = options.tabs ?? [
+    fakeTab(1, active.url, 'Active'),
+    fakeTab(2, chat.url, 'Chat'),
+    fakeTab(3, ordinary.url, 'Ordinary'),
+  ]
+  const byId = new Map<number, WebContentsHandle>([
+    [1, active],
+    [2, chat],
+    [3, ordinary],
+  ])
+  return {
+    activeTab: tabs.find((tab) => tab.tabId === 1) ?? null,
+    activeWebContents: active,
+    tabs,
+    getWebContentsById: (tabId) => tabId == null ? null : byId.get(tabId) ?? null,
+    deps: { marker: options.conversationId ?? 'first' } as unknown as ChatCommandBridgeDeps,
+    runtimeSelectionRevision: options.runtimeSelectionRevision ?? 1,
+  }
+}
+
+test('chat bridge service owns active and background chat lifetimes', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput()
+  harness.service.update(owner, input)
+
+  assert.deepEqual(harness.installed.map((probe) => probe.webContentsId), [1, 2])
+  assert.deepEqual(harness.refreshed, [1, 2])
+  assert.equal(harness.installed[1]?.getTab()?.tabId, 2)
+  assert.deepEqual(harness.appearanceRegistrations.map((entry) => entry.webContentsId), [1])
+  harness.readyListener()?.({ browserTabId: 2 })
+  harness.readyListener()?.({ browserTabId: 1 })
+  assert.deepEqual(harness.appearancePosts, [1])
+
+  const updatedTabs = input.tabs.map((tab) => (
+    tab.tabId === 2 ? { ...tab, title: 'Updated Chat' } : tab
+  ))
+  const updated = bridgeInput({ tabs: updatedTabs, conversationId: 'conversation-next' })
+  harness.refreshed.length = 0
+  harness.service.update(owner, updated)
+
+  assert.equal(harness.installed.length, 2)
+  assert.equal(harness.installed[1]?.getTab()?.title, 'Updated Chat')
+  assert.deepEqual(harness.refreshed, [])
+})
+
+test('chat bridge service refreshes revisions and fences stale owner cleanup', () => {
+  const harness = createHarness()
+  const firstOwner = {}
+  const secondOwner = {}
+  harness.service.update(firstOwner, bridgeInput())
+  harness.refreshed.length = 0
+
+  harness.service.update(firstOwner, bridgeInput({ runtimeSelectionRevision: 2 }))
+  assert.deepEqual(harness.refreshed, [1, 2])
+
+  harness.service.update(secondOwner, bridgeInput({ runtimeSelectionRevision: 2 }))
+  assert.equal(harness.installed.slice(0, 2).every((probe) => probe.cleaned), true)
+  assert.equal(harness.installed.length, 4)
+
+  harness.service.release(firstOwner)
+  assert.equal(harness.installed.slice(2).some((probe) => probe.cleaned), false)
+  harness.service.release(secondOwner)
+  assert.equal(harness.installed.slice(2).every((probe) => probe.cleaned), true)
+  assert.equal(harness.appearanceRegistrations.every((entry) => entry.cleaned), true)
+  assert.equal(harness.readyReleases(), 2)
+})
+
+test('releasing chat bridges keeps their last dependencies alive through cleanup and allows rebinding', () => {
+  const cleaned: number[] = []
+  const previews: string[] = []
+  const harness = createHarness((probe) => {
+    // The real installChatCommandBridge cleanup reads getDeps to clear previews.
+    probe.getDeps().setPopoverPreviewTabId(null)
+    assert.equal(probe.getTab()?.tabId, probe.webContentsId)
+    cleaned.push(probe.webContentsId)
+  })
+  const first = bridgeInput()
+  first.deps = { setPopoverPreviewTabId: () => previews.push('first') } as unknown as ChatCommandBridgeDeps
+  const owner = {}
+  harness.service.update(owner, first)
+  assert.doesNotThrow(() => harness.service.release(owner))
+  harness.service.release(owner)
+  assert.deepEqual(cleaned, [1, 2], 'cleanup must run exactly once')
+  assert.equal(harness.readyReleases(), 1)
+  assert.equal(harness.appearanceRegistrations.every((entry) => entry.cleaned), true)
+
+  const next = bridgeInput()
+  next.deps = { setPopoverPreviewTabId: () => previews.push('next') } as unknown as ChatCommandBridgeDeps
+  const nextOwner = {}
+  harness.service.update(nextOwner, next)
+  assert.deepEqual(harness.installed.slice(2).map((probe) => probe.webContentsId), [1, 2])
+  assert.equal(harness.installed[0]?.getDeps(), first.deps, 'retired callbacks cannot borrow the new owner')
+  harness.service.release(nextOwner)
+  assert.deepEqual(previews, ['first', 'first', 'next', 'next'])
+})
+
+test('chat bridge cleanup reads the latest dependencies from its own lifetime', () => {
+  const inputs: ChatCommandBridgeDeps[] = []
+  const harness = createHarness((probe) => inputs.push(probe.getDeps()))
+  const owner = {}
+  harness.service.update(owner, bridgeInput())
+  const updated = bridgeInput({ conversationId: 'updated' })
+  harness.service.update(owner, updated)
+  harness.service.update({}, bridgeInput({ conversationId: 'replacement' }))
+  assert.deepEqual(inputs, [updated.deps, updated.deps])
+  assert.equal(harness.installed[0]?.getDeps(), updated.deps)
+})
+
+test('synchronous ready notifications cannot reinstall a bridge still being installed', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/?id=restored')] })
+  const install = harness.runtime.install
+  let attempts = 0
+  harness.runtime.install = (...args) => {
+    const cleanup = install(...args)
+    // observeState immediately delivers ready; selecting that conversation
+    // synchronously publishes chat state back to this service.
+    if (++attempts < 8) harness.service.update(owner, { ...input })
+    return cleanup
+  }
+  harness.service.update(owner, input)
+  assert.equal(attempts, 1)
+  assert.deepEqual(harness.refreshed, [1])
+  harness.service.release(owner)
+  assert.equal(harness.installed.every((entry) => entry.cleaned), true)
+})
+
+test('release during installation cleans up the returned bridge without resurrecting it', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
+  const install = harness.runtime.install
+  harness.runtime.install = (...args) => {
+    const cleanup = install(...args)
+    harness.service.release(owner)
+    return cleanup
+  }
+  harness.service.update(owner, input)
+  assert.equal(harness.installed[0]?.cleaned, true)
+  assert.deepEqual(harness.refreshed, [])
+})
+
+test('replacement during installation cannot overwrite the replacement bridge', () => {
+  const harness = createHarness()
+  const firstOwner = {}, nextOwner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
+  const next = { ...input, deps: { marker: 'replacement' } as unknown as ChatCommandBridgeDeps }
+  const install = harness.runtime.install
+  let first = true
+  harness.runtime.install = (...args) => {
+    const cleanup = install(...args)
+    if (first) {
+      first = false
+      harness.service.update(nextOwner, next)
+    }
+    return cleanup
+  }
+  harness.service.update(firstOwner, input)
+  assert.equal(harness.installed.length, 2)
+  assert.equal(harness.installed[0]?.cleaned, true)
+  assert.equal(harness.installed[1]?.cleaned, false)
+  harness.service.update(nextOwner, next)
+  assert.equal(harness.installed.length, 2)
+  assert.equal(harness.installed[1]?.getDeps(), next.deps)
+  harness.service.release(nextOwner)
+  assert.equal(harness.installed.every((entry) => entry.cleaned), true)
+})
+
+test('an installation failure leaves no reservation and can be retried', () => {
+  const harness = createHarness()
+  const owner = {}
+  const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
+  const install = harness.runtime.install
+  harness.runtime.install = () => { throw new Error('install failed') }
+  assert.throws(() => harness.service.update(owner, input), /install failed/)
+  harness.runtime.install = install
+  harness.service.update(owner, input)
+  assert.equal(harness.installed.length, 1)
+  harness.service.release(owner)
+  assert.equal(harness.installed[0]?.cleaned, true)
+})

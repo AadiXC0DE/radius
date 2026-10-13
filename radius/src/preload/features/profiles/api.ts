@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron'
 
 import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
+import { SPACES_LIST_CHANNEL, SPACE_CREATE_CHANNEL, SPACE_SWITCH_CHANNEL } from '@shared/profiles/spaces'
 
 import {
   PROFILE_CREATE_CHANNEL,
@@ -13,6 +14,7 @@ import {
   PROFILE_IMPORT_CHANNEL,
   PROFILE_LIST_CHANNEL,
   PROFILE_OPEN_WINDOW_CHANNEL,
+  PROFILE_SWITCH_SPACE_CHANNEL,
   PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL,
   PROFILE_PICK_DIRECTORY_CHANNEL,
   PROFILE_SET_COLOR_CHANNEL,
@@ -21,6 +23,9 @@ import {
 } from '@shared/profiles/channels'
 
 export const profilesApi: BrowserShellProfilesApi = {
+  listSpaces: () => ipcRenderer.invoke(SPACES_LIST_CHANNEL),
+  createSpace: (input, draftId) => ipcRenderer.invoke(SPACE_CREATE_CHANNEL, input, draftId),
+  switchSpace: spaceId => ipcRenderer.invoke(SPACE_SWITCH_CHANNEL, spaceId),
   listProfiles() {
     return ipcRenderer.invoke(PROFILE_LIST_CHANNEL)
   },
@@ -49,7 +54,7 @@ export const profilesApi: BrowserShellProfilesApi = {
     return ipcRenderer.invoke(PROFILE_OPEN_WINDOW_CHANNEL, profileId)
   },
   switchProfile(profileId) {
-    return ipcRenderer.invoke(PROFILE_OPEN_WINDOW_CHANNEL, profileId)
+    return ipcRenderer.invoke(PROFILE_SWITCH_SPACE_CHANNEL, profileId)
   },
   pickChromeProfileDirectory() {
     return ipcRenderer.invoke(PROFILE_PICK_DIRECTORY_CHANNEL)
@@ -63,8 +68,8 @@ export const profilesApi: BrowserShellProfilesApi = {
   setProfileColor(input) {
     return ipcRenderer.invoke(PROFILE_SET_COLOR_CHANNEL, input)
   },
-  showProfileSwitcherMenu(screenX, screenY) {
-    return ipcRenderer.invoke(PROFILE_SHOW_SWITCHER_MENU_CHANNEL, { screenX, screenY })
+  showProfileSwitcherMenu(request) {
+    return ipcRenderer.invoke(PROFILE_SHOW_SWITCHER_MENU_CHANNEL, request)
   },
   onProfilesUpdated(callback) {
     const handler = () => {

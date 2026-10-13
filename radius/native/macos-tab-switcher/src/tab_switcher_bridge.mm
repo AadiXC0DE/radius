@@ -296,6 +296,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
 - (instancetype)initWithTab:(NSDictionary*)tab
          usesDarkAppearance:(BOOL)usesDarkAppearance;
 - (void)setSelected:(BOOL)selected animated:(BOOL)animated;
+- (void)refreshTextBacking;
 @end
 
 @implementation BSTabSwitcherCard {
@@ -311,6 +312,33 @@ napi_value CreateBoolean(napi_env env, bool value) {
 }
 
 - (BOOL)isFlipped { return YES; }
+
+- (void)refreshTextBacking {
+  // The switcher can live on a different display from NSScreen.mainScreen.
+  // Re-rasterize all text on attachment and every backing-scale transition.
+  const CGFloat scale = self.window ? self.window.backingScaleFactor : 1.0;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _titleLayer.contentsScale = scale;
+  _groupNameLayer.contentsScale = scale;
+  [_titleLayer setNeedsDisplay];
+  [_groupNameLayer setNeedsDisplay];
+  for (CATextLayer* textLayer in _labelTextLayers) {
+    textLayer.contentsScale = scale;
+    [textLayer setNeedsDisplay];
+  }
+  [CATransaction commit];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self refreshTextBacking];
+}
+
+- (void)viewDidChangeBackingProperties {
+  [super viewDidChangeBackingProperties];
+  [self refreshTextBacking];
+}
 
 - (instancetype)initWithTab:(NSDictionary*)tab {
   return [self initWithTab:tab usesDarkAppearance:YES];
@@ -396,7 +424,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
   _titleLayer.fontSize = titleFont.pointSize;
   _titleLayer.truncationMode = kCATruncationEnd;
   _titleLayer.alignmentMode = kCAAlignmentLeft;
-  _titleLayer.contentsScale = NSScreen.mainScreen.backingScaleFactor ?: 2.0;
+  _titleLayer.contentsScale = self.window ? self.window.backingScaleFactor : 1.0;
   [self.layer addSublayer:_titleLayer];
 
   const CGFloat groupNameY = labelY + kLabelHeight + kGroupLabelTopGap;
@@ -413,7 +441,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
   _groupNameLayer.fontSize = groupNameFont.pointSize;
   _groupNameLayer.truncationMode = kCATruncationEnd;
   _groupNameLayer.alignmentMode = kCAAlignmentLeft;
-  _groupNameLayer.contentsScale = NSScreen.mainScreen.backingScaleFactor ?: 2.0;
+  _groupNameLayer.contentsScale = self.window ? self.window.backingScaleFactor : 1.0;
   _groupNameLayer.hidden = YES;
   [self.layer addSublayer:_groupNameLayer];
 
@@ -517,7 +545,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
     textLayer.fontSize = titleFont.pointSize;
     textLayer.truncationMode = kCATruncationEnd;
     textLayer.alignmentMode = kCAAlignmentLeft;
-    textLayer.contentsScale = NSScreen.mainScreen.backingScaleFactor ?: 2.0;
+    textLayer.contentsScale = self.window ? self.window.backingScaleFactor : 1.0;
     [self.layer addSublayer:textLayer];
     [_labelItemLayers addObject:textLayer];
     [_labelTextLayers addObject:textLayer];

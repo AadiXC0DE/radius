@@ -1,77 +1,104 @@
 // @vitest-environment jsdom
-import * as React from 'react'
-import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { usePushSnapshotOnChange } from '../../src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge'
-import { dispatchNewtabReady } from '../../src/renderer/features/tabs/internal-pages/newtab-events'
-import type { WebContentsHandle } from '../../src/renderer/features/tabs/runtime/tab-manager'
+import { RendererNewtabSnapshotService, type RendererNewtabSnapshotDependencies } from '../../src/renderer/features/tabs/runtime/renderer-newtab-snapshot-service'
+import { dispatchNewtabReady, subscribeToNewtabReady } from '../../src/renderer/features/tabs/internal-pages/newtab-events'
+import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source'
+import type { SettingsPreferencesSnapshot } from '../../src/renderer/features/settings/state/settings-preferences-store'
+import type { NewtabHostWebContents } from '../../src/renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 
-;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+function stateSource<T>(initial: T) {
+  let value = initial
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot: () => value,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    publish(next: T) { value = next; for (const listener of listeners) listener() },
+  }
+}
 
-it('delivers the cached catalog on reload and retries the newest catalog for active and background pages', () => {
+function fixture(hydrated = true) {
+  const active = { id: 10, isDestroyed: false } as NewtabHostWebContents
+  const background = { id: 20, isDestroyed: false } as NewtabHostWebContents
+  const source = stateSource({
+    activeTabId: active.id,
+    tabs: [{ tabId: active.id, active: true }, { tabId: background.id, active: false }],
+    tabGroups: [],
+    getWebContentsById: (id: number) => id === active.id ? active : id === background.id ? background : null,
+  } as unknown as NativeBrowserShellTabsSourceSnapshot)
+  const settings = stateSource<SettingsPreferencesSnapshot>({
+    preferences: {}, piRuntimeModelOverrides: {}, agentHarnessRuntimeCatalogs: {}, agentHarnessModelCatalogs: {},
+    declaredChatDefaults: null, revision: 1, hydrated,
+  })
+  const pushGlobal = vi.fn()
+  const pushTab = vi.fn()
+  const service = new RendererNewtabSnapshotService({
+    available: () => true,
+    agentAuth: stateSource({ statuses: null, hydrated: true, revision: 1 }),
+    archivedProjects: stateSource([]), recentProjects: stateSource([]),
+    tabExtras: stateSource({ 10: { projectPath: '/first' }, 20: { projectPath: '/second' } }),
+    skills: stateSource({ status: 'ready', skills: [] }), settings, encodeGroupId: (id) => id,
+    resolveInitialRuntimeSelection: () => ({ provider: 'pi', model: 'test' }),
+    postGlobal: pushGlobal, postTab: pushTab, subscribeReady: subscribeToNewtabReady,
+    timers: { setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: (id) => window.clearTimeout(id as number) },
+  } as RendererNewtabSnapshotDependencies)
+  const owner = {}
+  service.bind(owner, source)
+  return { active, background, source, settings, pushGlobal, pushTab, dispose: () => service.release(owner) }
+}
+
+it('delivers cached catalogs on reload and retries current catalogs for active and background pages without React', () => {
   vi.useFakeTimers()
-  const container = document.createElement('div')
-  const root = createRoot(container)
-  const active = { id: 10 } as WebContentsHandle
-  const background = { id: 20 } as WebContentsHandle
-  const push = vi.fn()
-  const lookup = (id: number) => id === background.id ? background : null
-  function Bridge({ catalog }: { catalog: string[] }) {
-    usePushSnapshotOnChange(active, catalog, push, lookup)
-    return null
-  }
+  const f = fixture()
   try {
-    const cached = ['GPT-6', 'Luna']
-    act(() => root.render(<Bridge catalog={cached} />))
-    expect(push).toHaveBeenLastCalledWith(active, cached)
-    push.mockClear()
-    act(() => dispatchNewtabReady({ browserTabId: active.id }))
-    expect(push).toHaveBeenLastCalledWith(active, cached)
-    const fresh = ['GPT-6.1', 'GPT-6', 'Luna']
-    act(() => root.render(<Bridge catalog={fresh} />))
-    push.mockClear()
-    act(() => vi.advanceTimersByTime(1500))
-    expect(push.mock.calls.length).toBeGreaterThan(0)
-    expect(push.mock.calls.every(([, payload]) => payload === fresh)).toBe(true)
+    f.pushGlobal.mockClear()
+    dispatchNewtabReady({ browserTabId: f.active.id })
+    expect(f.pushGlobal).toHaveBeenCalledWith(f.active, expect.anything())
+    const fresh = { ...f.settings.getSnapshot(), declaredChatDefaults: { model: 'fresh-model' } }
+    f.settings.publish(fresh)
+    f.pushGlobal.mockClear()
+    vi.advanceTimersByTime(1500)
+    expect(f.pushGlobal).toHaveBeenCalled()
+    const activePayload = f.pushGlobal.mock.calls.at(-1)?.[1]
+    expect(f.pushGlobal.mock.calls.every(([, payload]) => payload === activePayload)).toBe(true)
 
-    push.mockClear()
-    act(() => dispatchNewtabReady({ browserTabId: background.id }))
-    expect(push).toHaveBeenLastCalledWith(background, fresh)
-    // Account/catalog invalidation must also win over a pending retry.
-    const removed: string[] = []
-    act(() => root.render(<Bridge catalog={removed} />))
-    push.mockClear()
-    act(() => vi.advanceTimersByTime(1500))
-    expect(push.mock.calls.length).toBeGreaterThan(0)
-    expect(push.mock.calls.every(([wc, payload]) => wc === background && payload === removed)).toBe(true)
-  } finally {
-    act(() => root.unmount())
-    vi.useRealTimers()
-  }
+    dispatchNewtabReady({ browserTabId: f.background.id })
+    expect(f.pushGlobal).toHaveBeenLastCalledWith(f.background, activePayload)
+    f.settings.publish({ ...fresh, agentHarnessRuntimeCatalogs: {} })
+    const latest = f.pushGlobal.mock.calls.at(-1)?.[1]
+    expect(latest).not.toBe(activePayload)
+    f.pushGlobal.mockClear()
+    vi.advanceTimersByTime(1500)
+    expect(f.pushGlobal).toHaveBeenCalled()
+    expect(f.pushGlobal.mock.calls.every(([wc, payload]) => wc === f.background && payload === latest)).toBe(true)
+  } finally { f.dispose(); vi.useRealTimers() }
 })
 
-it('never retries a newly active tab attachment snapshot into the previous tab', () => {
+it('never retries a newly active attachment snapshot into the previous tab', () => {
   vi.useFakeTimers()
-  const container = document.createElement('div')
-  const root = createRoot(container)
-  const first = { id: 10 } as WebContentsHandle
-  const second = { id: 20 } as WebContentsHandle
-  const push = vi.fn()
-  function Bridge({ wc, project }: { wc: WebContentsHandle; project: string }) {
-    usePushSnapshotOnChange(wc, project, push)
-    return null
-  }
+  const f = fixture()
   try {
-    act(() => root.render(<Bridge wc={first} project="first-project" />))
-    act(() => dispatchNewtabReady({ browserTabId: first.id }))
-    act(() => root.render(<Bridge wc={second} project="second-project" />))
-    push.mockClear()
-    act(() => vi.advanceTimersByTime(1500))
-    expect(push.mock.calls.length).toBeGreaterThan(0)
-    expect(push.mock.calls.every(([wc, project]) => wc === second && project === 'second-project')).toBe(true)
-  } finally {
-    act(() => root.unmount())
-    vi.useRealTimers()
-  }
+    dispatchNewtabReady({ browserTabId: f.active.id })
+    f.source.publish({ ...f.source.getSnapshot(), activeTabId: f.background.id })
+    f.pushTab.mockClear()
+    vi.advanceTimersByTime(1500)
+    expect(f.pushTab).toHaveBeenCalled()
+    expect(f.pushTab.mock.calls.every(([wc, snapshot]) => wc === f.background && snapshot.projectAttachment.projectPath === '/second')).toBe(true)
+  } finally { f.dispose(); vi.useRealTimers() }
+})
+
+it('waits for settings hydration and releases ready targets when their tabs close', () => {
+  vi.useFakeTimers()
+  const f = fixture(false)
+  try {
+    dispatchNewtabReady({ browserTabId: f.background.id })
+    vi.advanceTimersByTime(1500)
+    expect(f.pushGlobal).not.toHaveBeenCalled()
+    f.settings.publish({ ...f.settings.getSnapshot(), hydrated: true })
+    expect(f.pushGlobal.mock.calls.map(([target]) => target.id).sort()).toEqual([10, 20])
+    dispatchNewtabReady({ browserTabId: f.background.id })
+    f.source.publish({ ...f.source.getSnapshot(), tabs: [{ tabId: 10, active: true }] } as NativeBrowserShellTabsSourceSnapshot)
+    f.pushGlobal.mockClear()
+    vi.advanceTimersByTime(1500)
+    expect(f.pushGlobal.mock.calls.every(([target]) => target.id !== 20)).toBe(true)
+  } finally { f.dispose(); vi.useRealTimers() }
 })

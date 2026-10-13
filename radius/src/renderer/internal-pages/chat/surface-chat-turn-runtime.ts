@@ -1684,14 +1684,6 @@ export class SurfaceChatTurnRuntime {
     this.planProgress = [...planProgressByKey.values()]
   }
 
-  private scheduleCommit(): void {
-    if (this.commitTimer) return
-    this.commitTimer = scheduleCoalesced(() => {
-      this.commitTimer = null
-      this.commit()
-    })
-  }
-
   private cancelScheduledCommit(): void {
     this.commitTimer?.cancel()
     this.commitTimer = null

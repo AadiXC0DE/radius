@@ -6,7 +6,7 @@ import {
   dismissedCurrentTabKey,
   type ChatHostReducerDeps,
 } from '../../src/renderer/features/chat/host/browser-shell-chat-host-reducer.ts'
-import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host'
+import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host-state.ts'
 
 const deps: ChatHostReducerDeps = {
   normalizeRuntimeProvider: (provider) => provider ?? 'pi',
@@ -31,9 +31,6 @@ function makeBaseState(): BrowserShellChatHostState {
     tabExtrasById: {},
     activeBrowserTabId: null,
     activeBrowserViewContext: null,
-    activeConversationIdByBrowserViewId: {},
-    modeByBrowserViewId: {},
-    modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: {},

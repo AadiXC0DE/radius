@@ -1,5 +1,6 @@
-import { ChevronDown, FolderClosed, FolderOpen, SquarePen, X } from 'lucide-react'
+import { ChevronDown, SquarePen, X } from 'lucide-react'
 import { memo } from 'react'
+import { projectFolderIconDataUri } from '@shared/icons/project-folder'
 
 import Tooltip from '@renderer/components/native-tooltip'
 import { TabGroupNameInlineEditor } from '@renderer/features/tabs/components/tab-group-name-inline-editor'
@@ -190,11 +191,8 @@ function TabsSidebarGroupHeaderRowComponent({
           aria-label={item.group.collapsed ? 'Expand tab group' : 'Collapse tab group'}
         >
           {hasProjectMetadata ? (
-            item.group.collapsed ? (
-              <FolderClosed size={16} strokeWidth={1.9} />
-            ) : (
-              <FolderOpen size={16} strokeWidth={1.9} />
-            )
+            <img src={projectFolderIconDataUri(!item.group.collapsed)} width={20} height={20}
+              alt="" aria-hidden="true" draggable={false} />
           ) : item.group.collapsed ? (
             <SidebarGroupFaviconPreview
               overflowCount={groupOverflowCount}

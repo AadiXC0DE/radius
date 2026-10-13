@@ -5,6 +5,7 @@ import {
 } from '../../../../shared/internal-pages/urls.ts'
 import { parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/urls.ts'
 import type { TerminalCliAppId } from '../../../../shared/terminal/cli-apps.ts'
+import { fileIconDataUri, themedFileIconDataUri } from '../../../../shared/icons/file-icon.ts'
 
 const RADIUS_INTERNAL_PAGE_FAVICON_LIGHT_COLOR = '#22201A'
 const RADIUS_INTERNAL_PAGE_FAVICON_DARK_COLOR = '#FFFFFF'
@@ -91,7 +92,9 @@ export const CHAT_PAGE_FAVICON_DATA_URI = RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI
 const TERMINAL_PAGE_FAVICON_LIGHT_COLOR = '#24292f'
 
 function createTerminalPageFaviconSvg(color: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" color="${color}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>`
+  // Same rounded prompt as RadiusNativeOmniboxTerminalGlyph (the Command-T
+  // action). A 3× coordinate grid preserves its thirds without rounding.
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 60 60" fill="none" color="${color}" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="10" width="40" height="40" rx="8"/><path d="M20 25 25 30 20 35M32.5 35H40"/></svg>`
 }
 
 const TERMINAL_PAGE_FAVICON_SVG = createTerminalPageFaviconSvg(TERMINAL_PAGE_FAVICON_LIGHT_COLOR)
@@ -166,83 +169,8 @@ export function isRadiusInternalPageFavicon(favicon: string | null | undefined):
 
 export const DIFFS_PAGE_FAVICON_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAACXBIWXMAAAPoAAAD6AG1e1JrAAABQklEQVR4nO2YsY3CMBiF3wgZIaNkhIzAJrDBlae4oTkluqRIMoFHYARKpBDJHQUURo5+R1bwcTmwERx+0pMby/+XZzcvQNBtigAsAXAA0oM3ABYvCxQD2HoCkRNvad5VaRi1JpSWa6WTOdYZC/K46WNXxKwredZXgvWVdOGs+64/d0VMEBpqZQPakNWGVMFkFhCtu6D2pSCohOapt3oh826RdVVtO8wF0OCu5JTSOPMq0E8Had19dftSTObOA5qjW6ECEPOREPP1qANQ/6CEmEP/CeiBkgHISUKnvJW+HYBOb5HQHL0n0PGrEU91Zc8GFB3zlvuEOeRN8xsQN5pqItZF7Cslda5cD60jNZrshVbksZeJAaqtXUEMzltOMGYvs9bqaLJJreoLXCuiPmbOea1ur6Vi1E3WtTk9Dx//DfC/dQYPvxW8Y+T3cAAAAABJRU5ErkJggg=='
 
-const FILE_PAGE_FAVICON_EXTENSION_COLORS: Record<string, string> = {
-  bash: '#627379',
-  c: '#498ba7',
-  cc: '#498ba7',
-  cjs: '#b7b73b',
-  conf: '#627379',
-  cpp: '#498ba7',
-  css: '#498ba7',
-  csv: '#7fae42',
-  go: '#498ba7',
-  h: '#9068b0',
-  hpp: '#9068b0',
-  html: '#cc6d2e',
-  java: '#b8383d',
-  js: '#b7b73b',
-  json: '#b7b73b',
-  jsx: '#498ba7',
-  kt: '#cc6d2e',
-  lock: '#627379',
-  md: '#498ba7',
-  mdx: '#498ba7',
-  mjs: '#b7b73b',
-  php: '#9068b0',
-  py: '#498ba7',
-  rb: '#b8383d',
-  rs: '#627379',
-  scss: '#dd4b78',
-  sh: '#627379',
-  sql: '#dd4b78',
-  svg: '#9068b0',
-  swift: '#cc6d2e',
-  ts: '#498ba7',
-  tsx: '#498ba7',
-  txt: '#627379',
-  vue: '#7fae42',
-  xml: '#cc6d2e',
-  yaml: '#9068b0',
-  yml: '#9068b0',
-  zsh: '#627379',
-}
-
-function getFilePageFaviconExtension(path: string | null | undefined): string {
-  const fileName = path?.trim().split(/[\\/]/).pop()?.toLowerCase() ?? ''
-  if (!fileName) return ''
-  const lastDot = fileName.lastIndexOf('.')
-  if (lastDot <= 0 || lastDot === fileName.length - 1) return ''
-  return fileName.slice(lastDot + 1)
-}
-
-function getFilePageFaviconLabel(extension: string): string {
-  const label = extension.replace(/[^a-z0-9]/g, '').slice(0, 3).toUpperCase()
-  return label || 'TXT'
-}
-
-function createFilePageFaviconSvg(path: string | null | undefined): string {
-  const extension = getFilePageFaviconExtension(path)
-  const label = getFilePageFaviconLabel(extension)
-  const accentColor = FILE_PAGE_FAVICON_EXTENSION_COLORS[extension] ?? '#627379'
-  const fontSize = label.length > 2 ? 8 : 9
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" data-radius-file-favicon="true"><path d="M8 3.5h11.2L26 10.3V28.5H8Z" fill="${accentColor}"/><path d="M19.2 3.5v7h6.8Z" fill="#FFFFFF" opacity="0.42"/><path d="M8 3.5h11.2L26 10.3V28.5H8Z" fill="none" stroke="rgba(0,0,0,0.18)" stroke-width="1"/><text x="17" y="22.2" text-anchor="middle" fill="#FFFFFF" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="${fontSize}" font-weight="700" letter-spacing="0">${label}</text></svg>`
-}
-
-export function getFilePageFaviconDataUri(path: string | null | undefined): string {
-  return encodeSvgDataUri(createFilePageFaviconSvg(path))
-}
-
-function isFilePageFaviconDataUri(favicon: string): boolean {
-  if (!favicon.startsWith('data:image/svg+xml')) return false
-  try {
-    return decodeURIComponent(favicon.split(',')[1] ?? '').includes('data-radius-file-favicon="true"')
-  } catch {
-    return false
-  }
-}
-
-function isRenderedFilePageFaviconDataUri(favicon: string): boolean {
-  return favicon.startsWith('data:image/png')
+export function getFilePageFaviconDataUri(path: string | null | undefined, theme?: BrowserTabFaviconTheme | null): string {
+  return fileIconDataUri(path ?? '', normalizeFaviconTheme(theme))
 }
 
 function isDiffsPageProtocol(url: URL): boolean {
@@ -306,9 +234,8 @@ export function getBrowserTabFaviconsForUrl(
   const filePage = parseFileViewerPageUrl(url)
   if (filePage) {
     const pageFavicons = normalizeFavicons(favicons, fallback)
-    const renderedFileFavicon = pageFavicons.find(isRenderedFilePageFaviconDataUri)
-    const fileFavicon = pageFavicons.find(isFilePageFaviconDataUri)
-    return [renderedFileFavicon ?? fileFavicon ?? getFilePageFaviconDataUri(filePage.filePath)]
+    const fileFavicon = pageFavicons.map(source => themedFileIconDataUri(source, normalizeFaviconTheme(theme))).find(Boolean)
+    return [fileFavicon ?? getFilePageFaviconDataUri(filePage.filePath, theme)]
   }
 
   if (parseProjectSettingsPageUrl(url)) {

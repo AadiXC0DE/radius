@@ -284,6 +284,7 @@ export function deriveProjectGitDiffTabDisplayMetadata(
 
 export function deriveFileViewerTabDisplayMetadata(
   rawUrl: string | undefined | null,
+  options: { faviconTheme?: BrowserTabFaviconTheme | null } = {},
 ): BrowserTabDisplayMetadata | null {
   const filePage = parseFileViewerPageUrl(rawUrl)
   if (!filePage) return null
@@ -293,6 +294,7 @@ export function deriveFileViewerTabDisplayMetadata(
     displayTitle: filePage.line ? `${fileName}:${filePage.line}` : fileName,
     displayTitleSource: 'file',
     hoverPreviewText: displayPath,
+    ...(options.faviconTheme ? { faviconTheme: options.faviconTheme } : {}),
   }
 }
 

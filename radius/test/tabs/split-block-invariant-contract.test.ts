@@ -127,24 +127,20 @@ test('post-split group membership is folded from the committed native snapshot',
   assert.doesNotMatch(runtime, /runtime\.add-split-pair-to-existing-group/)
 })
 
-test('explicit runtime restore normalizes legacy non-contiguous splits once per window', () => {
-  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
-
-  const normalize = sliceBetween(
-    source,
-    'function normalizeRestoredSplitBlockOrder(',
-    'function summarizeTabSlotsForFlickerDebug(',
+test('session restore folds Electron order without a renderer-side split reorder repair', () => {
+  const runtime = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const restoreService = readRepoFile(
+    'src/renderer/features/tabs/runtime/renderer-tab-session-restore-service.ts',
   )
-  // Once-per-window guard.
-  assert.match(normalize, /if \(didNormalizeRef\.current\) return/)
-  // No-ops for flat windows and layouts that do not cover the strip.
-  assert.match(normalize, /visibleTabIds\(slot\.root\)\.length > 1/)
-  assert.match(normalize, /flattenedTabIds\.length !== handles\.length\) return/)
-  // The flatten is the slot-major layout order applied through the manager.
-  assert.match(normalize, /manager\.reorder\(orderedHandles\)/)
 
-  // Startup is constructor/native-owned; only explicit runtime restore needs
-  // the compatibility normalization.
-  const calls = source.match(/normalizeRestoredSplitBlockOrder\(\n\s+manager,/g) ?? []
-  assert.equal(calls.length, 1, 'only explicit runtime restore normalizes legacy order')
+  assert.doesNotMatch(runtime, /normalizeRestoredSplitBlockOrder/)
+  assert.doesNotMatch(restoreService, /\.reorder\(/)
+  assert.match(
+    restoreService,
+    /binding\.tabManager\.foldNativeSnapshotOrder\(restored\.snapshot\.ids, restored\.handles\)/,
+  )
+  assert.match(
+    restoreService,
+    /binding\.tabManager\.foldNativeSnapshotOrder\(\s*nativeSnapshot\.ids,/,
+  )
 })

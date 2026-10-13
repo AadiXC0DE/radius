@@ -1,3 +1,4 @@
+import { types } from 'node:util'
 import type { WebContents } from 'electron'
 
 import {
@@ -9,22 +10,13 @@ import {
   evaluateFindElementsInWebContents,
   evaluateSearchPageInWebContents,
 } from '../../operations/page-query.ts'
-import { isRegExpLike } from '../locators/descriptors.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 
-/**
- * Agents call these Playwright-style — `tab.query.findText(/wind|radar/i,
- * { maxResults: 50 })` — but the parsers want one object with a string
- * `pattern`. A RegExp serialises to `{}` and used to fail as
- * "search_page expects a non-empty pattern string" (Mind2Web traces, both
- * arms). Fold a RegExp or string first argument plus an options object into
- * the parser shape.
- */
+/** Fold string/RegExp plus options into the parser's object contract. */
 export function normalizeQueryInput(input: unknown, extra?: unknown): unknown {
   const options = extra && typeof extra === 'object' ? (extra as Record<string, unknown>) : {}
-  // `instanceof RegExp` is false for a RegExp created inside the sandbox
-  // realm, so use the tag check the locator code already relies on.
-  if (isRegExpLike(input)) {
+  // browser_run executes in another VM realm, so instanceof RegExp is insufficient.
+  if (types.isRegExp(input)) {
     return {
       ...options,
       pattern: input.source,

@@ -24,6 +24,7 @@ import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equi
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
   shouldPersistProfile?: (profileId: string | null) => boolean
+  shouldPersistWindow?: (window: BrowserWindow) => boolean
 }
 type BrowserProfileSession = Session & {
   getBrowserTabSession?: () => unknown
@@ -371,10 +372,12 @@ export function registerTabSessionHandlers(
   options: RegisterTabSessionHandlersOptions = {},
 ): void {
   const shouldPersistProfile = options.shouldPersistProfile ?? (() => true)
+  const shouldPersistWindow = options.shouldPersistWindow ?? (() => true)
   ipcMain.handle(TAB_SESSION_LOAD_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     const profileId = window ? resolveProfileId(window.id) : null
     if (!shouldPersistProfile(profileId)) return null
+    if (window && !shouldPersistWindow(window)) return null
     const windowSessionId = window ? getOrCreateWindowSessionId(window, profileId) : null
     return readTabSessionSnapshot(profileId, windowSessionId)
   })
@@ -384,6 +387,7 @@ export function registerTabSessionHandlers(
     const window = BrowserWindow.fromWebContents(event.sender)
     const profileId = window ? resolveProfileId(window.id) : null
     if (!shouldPersistProfile(profileId)) return false
+    if (window && !shouldPersistWindow(window)) return false
     return writeSnapshot(profileId, normalized, window)
   })
 }

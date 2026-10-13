@@ -12,6 +12,8 @@ import { isFocusModeTabsOverlayEnabled } from './feature-gates'
 import { getNativeSettingsPreferences } from './settings-preferences-store'
 import { readRadiusDeclaredChatDefaults } from './radius-settings-toml'
 import { getAppearanceSnapshot } from '@main/features/appearance/appearance-controller'
+import { getRadiusConfig } from './radius-config'
+import { getBrowserKeybindingsSnapshot } from '@main/lib/keybindings/keybindings-store'
 
 export function getSettingsPreferencesPayload(): Record<string, unknown> {
   const preferences = getNativeSettingsPreferences()
@@ -69,10 +71,14 @@ export function getSettingsPreferencesPayload(): Record<string, unknown> {
   } = preferencesWithRuntimeModels
   return {
     ...rendererPreferences,
+    actionsConfiguration: getRadiusConfig().read().actions ?? {},
+    actionKeybindings: getBrowserKeybindingsSnapshot(),
+    configurationPath: getRadiusConfig().path,
+    configurationError: getRadiusConfig().diagnostic,
     appearanceSnapshot: getAppearanceSnapshot(),
     agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
-    // Hand-declared new-chat identity from ~/.radius/settings.toml; validated
+    // Hand-declared new-chat identity from ~/.radius/config.toml; validated
     // against the catalogs renderer-side by the runtime-selection resolver.
     radiusChatDefaults: readRadiusDeclaredChatDefaults(),
     // Resolved gate (env override + stored preference + build default) —

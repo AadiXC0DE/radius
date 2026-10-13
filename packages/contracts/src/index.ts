@@ -154,7 +154,7 @@ export interface BrowserTabContext {
   favicon?: string
 }
 
-export type BrowserShellSurfaceMode = 'chat-page' | 'side' | 'btw' | 'newtab'
+export type BrowserShellSurfaceMode = 'chat-page' | 'btw' | 'newtab'
 
 /**
  * A user-visible page/context card that was attached to the current turn.

@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs'
-import path from 'node:path'
+import { watch, type FSWatcher } from 'node:fs'
+import { stringify } from 'smol-toml'
 
 import { radiusBrowserHome } from '@main/lib/persistence/radius-browser-state'
-import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
+import { getRadiusConfig } from './radius-config'
 import {
   captureSettingsWatcherFailure,
   settingsWatcherFailureDiagnostics,
@@ -13,7 +13,7 @@ import {
 } from '@shared/chat/agent-permission-settings'
 
 /**
- * Hand-declared chat defaults from `~/.radius/settings.toml`. This file is the
+ * Hand-declared chat defaults from `~/.radius/config.toml`. This file is the
  * user-authored source of truth for new-chat identity — which harness model
  * (and intelligence/speed) a fresh conversation starts with, and the shared
  * default permission policy. Per-conversation picks never write
@@ -42,7 +42,7 @@ export type RadiusDeclaredChatDefaults = {
   permissions?: AgentPermissionSetting
 }
 
-const SETTINGS_TOML_FILE = 'settings.toml'
+const SETTINGS_TOML_FILE = 'config.toml'
 
 type RadiusSettingsWatcher = Pick<FSWatcher, 'close' | 'on'>
 type RadiusSettingsWatchFactory = (
@@ -54,7 +54,7 @@ const createRadiusSettingsWatcher: RadiusSettingsWatchFactory = (directory, list
   watch(directory, listener)
 
 export function radiusSettingsTomlPath(): string {
-  return path.join(radiusBrowserHome(), SETTINGS_TOML_FILE)
+  return getRadiusConfig().path
 }
 
 function stripComment(line: string): string {
@@ -228,29 +228,25 @@ export function upsertChatSectionKey(
 }
 
 /**
- * Persist hand-declared new-chat defaults into `~/.radius/settings.toml`, creating
+ * Persist hand-declared new-chat defaults into `~/.radius/config.toml`, creating
  * the file (and `[chat]` section) if needed. This is the write side the Settings
  * UI drives; the file watcher then fans the change back out through the settings
  * payload. Only provided fields are touched — omitted fields keep whatever the
  * user (or a prior write) put there.
  */
 export function writeRadiusDeclaredChatDefaults(update: RadiusDeclaredChatDefaults): void {
-  const filePath = radiusSettingsTomlPath()
-  let source = ''
-  try {
-    if (existsSync(filePath)) source = readFileSync(filePath, 'utf8')
-  } catch {
-    source = ''
-  }
-
-  let next = source
+  const config = getRadiusConfig()
+  const chat = config.read().chat ?? {}
+  const changes: Array<{ path: string[]; value: unknown }> = []
   for (const field of CHAT_FIELD_ORDER) {
     const value = update[field]?.trim()
-    if (value) next = upsertChatSectionKey(next, field, value)
+    if (!value) continue
+    for (const key of Object.keys(chat)) {
+      if (CHAT_DEFAULT_KEYS[key] === field && key !== CHAT_FIELD_TOML_KEYS[field]) changes.push({ path: ['chat', key], value: undefined })
+    }
+    changes.push({ path: ['chat', CHAT_FIELD_TOML_KEYS[field]], value })
   }
-
-  if (next === source) return
-  writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)
+  config.update(changes)
 }
 
 /**
@@ -263,17 +259,11 @@ export function writeRadiusChatPermissions(setting: AgentPermissionSetting): voi
 }
 
 export function readRadiusDeclaredChatDefaults(): RadiusDeclaredChatDefaults | null {
-  try {
-    const filePath = radiusSettingsTomlPath()
-    if (!existsSync(filePath)) return null
-    return parseRadiusDeclaredChatDefaults(readFileSync(filePath, 'utf8'))
-  } catch {
-    return null
-  }
+  return parseRadiusDeclaredChatDefaults(stringify(getRadiusConfig().read()))
 }
 
 /**
- * Watch the radius home for settings.toml edits so hand edits propagate to open
+ * Watch the radius home for config.toml edits so hand edits propagate to open
  * surfaces without a restart. Watches the directory (the file may not exist
  * yet) and debounces editor write bursts.
  */
@@ -281,6 +271,17 @@ export function watchRadiusSettingsToml(
   onChange: () => void,
   createWatcher: RadiusSettingsWatchFactory = createRadiusSettingsWatcher,
 ): () => void {
+  if (createWatcher === createRadiusSettingsWatcher) {
+    const config = getRadiusConfig()
+    const unsubscribe = config.subscribe(onChange)
+    try {
+      const stop = config.startWatching()
+      return () => { unsubscribe(); stop() }
+    } catch (error) {
+      captureSettingsWatcherFailure('radius-settings', error)
+      return unsubscribe
+    }
+  }
   let watcher: RadiusSettingsWatcher | null = null
   let debounceTimer: NodeJS.Timeout | null = null
 

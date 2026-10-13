@@ -189,13 +189,13 @@ test('writeRadiusChatPermissions round-trips one shared value and preserves [cha
       model: 'claude-code/opus-4-8',
       permissions: 'bypass',
     })
-    const contents = readFileSync(join(home, 'settings.toml'), 'utf8')
+    const contents = readFileSync(join(home, 'config.toml'), 'utf8')
     assert.equal(contents.match(/permissions =/g)?.length, 1)
     assert.equal(contents.match(/\[chat\]/g)?.length, 1)
 
     // Unchanged write is a no-op (mtime-independent check via content equality).
     writeRadiusChatPermissions('bypass')
-    assert.equal(readFileSync(join(home, 'settings.toml'), 'utf8'), contents)
+    assert.equal(readFileSync(join(home, 'config.toml'), 'utf8'), contents)
   } finally {
     if (previousHome === undefined) delete process.env.RADIUS_HOME
     else process.env.RADIUS_HOME = previousHome
@@ -220,7 +220,7 @@ test('writeRadiusDeclaredChatDefaults round-trips through the reader', () => {
       model: 'claude-code/sonnet-5',
       intelligenceLevel: 'medium',
     })
-    const contents = readFileSync(join(home, 'settings.toml'), 'utf8')
+    const contents = readFileSync(join(home, 'config.toml'), 'utf8')
     assert.equal(contents.match(/default_model/g)?.length, 1)
     assert.equal(contents.match(/effort =/g)?.length, 1)
   } finally {

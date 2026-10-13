@@ -14,7 +14,7 @@ import { scheduleCoalesced } from '../lib/coalesced-schedule'
 import { setUnthrottledInterval } from '../lib/unthrottled-interval'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
-import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
+import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-provider-data'
 import { isPiCodexIntelligenceLevel, isPiCodexSpeed } from '@shared/pi/codex-runtime-settings'
 import {
   resolveBrowserShellRuntimeSelection,

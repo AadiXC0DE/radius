@@ -1,0 +1,231 @@
+/** A logical browser surface retains one live tab runtime per Space.
+ * Multiple Spaces may use the same Profile/cookie partition.
+ * No tabs are copied, reparented, closed or reconstructed when switching.
+ * Separate logical surfaces never steal each other's Space windows. */
+export interface ProfileSpaceWindow { id: number; isDestroyed(): boolean }
+
+export class ProfileSpaceSwitchCancelledError extends Error {
+  constructor() { super('The Space switch was cancelled.'); this.name = 'ProfileSpaceSwitchCancelledError' }
+}
+
+export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
+  spaceId(window: W): string | null
+  hasSpace(spaceId: string): boolean
+  create(spaceId: string, source: W): W
+  ready(window: W): Promise<void>
+  present(source: W, target: W): Promise<void>
+  selected(spaceId: string): void
+  prewarm?: {
+    candidates(source: W): readonly string[]
+    create(spaceId: string, source: W): W
+    discard(window: W): void
+    /** Return a cancellation callback. This is idle work, never input delay. */
+    schedule(work: () => void): () => void
+    claimed?(window: W): void
+  }
+}
+
+type Surface<W> = {
+  active: W
+  windows: Map<string, W>
+  generation: number
+  presentation: Promise<void> | null
+  presentingTarget: W | null
+  requestedSpaceId: string | null
+  cancelPrewarm?: () => void
+  prewarmed?: W
+}
+
+export class ProfileSpacesController<W extends ProfileSpaceWindow> {
+  private readonly surfaces = new Map<number, Surface<W>>()
+  private readonly readiness = new Map<number, Promise<void>>()
+
+  constructor(private readonly host: ProfileSpacesHost<W>) {}
+
+  private surfaceFor(source: W, sourceSpace: string): Surface<W> {
+    let surface = this.surfaces.get(source.id)
+    if (!surface) {
+      surface = { active: source, windows: new Map([[sourceSpace, source]]), generation: 0,
+        presentation: null, presentingTarget: null, requestedSpaceId: null }
+      this.surfaces.set(source.id, surface)
+    }
+    return surface
+  }
+
+  private ready(window: W): Promise<void> {
+    let pending = this.readiness.get(window.id)
+    if (!pending) {
+      pending = Promise.resolve().then(() => this.host.ready(window))
+      this.readiness.set(window.id, pending)
+      void pending.finally(() => {
+        if (this.readiness.get(window.id) === pending) this.readiness.delete(window.id)
+      }).catch(() => {})
+    }
+    return pending
+  }
+
+  /** At most one speculative runtime per logical surface. It never selects,
+   * presents, persists an active Space or queues a user's switch behind itself. */
+  schedulePrewarm(source: W): void {
+    const prewarm = this.host.prewarm, sourceSpace = this.host.spaceId(source)
+    if (!prewarm || source.isDestroyed() || !sourceSpace || !this.host.hasSpace(sourceSpace)) return
+    const surface = this.surfaceFor(source, sourceSpace)
+    surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
+    if (surface.prewarmed) {
+      const id = this.host.spaceId(surface.prewarmed)
+      if (surface.prewarmed.isDestroyed() || !id || !this.host.hasSpace(id)) this.discardPrewarm(surface)
+    }
+    if (surface.active !== source || surface.presentation || surface.requestedSpaceId || surface.prewarmed) return
+    surface.cancelPrewarm = prewarm.schedule(() => {
+      surface.cancelPrewarm = undefined
+      if (source.isDestroyed() || surface.active !== source || surface.presentation || surface.requestedSpaceId || surface.prewarmed
+        || this.surfaces.get(source.id) !== surface) return
+      const id = prewarm.candidates(source).find(id => {
+        const retained = surface.windows.get(id)
+        return id !== sourceSpace && this.host.hasSpace(id) && (!retained || retained.isDestroyed())
+      })
+      if (!id) return
+      let target: W
+      try { target = prewarm.create(id, source) } catch { return }
+      surface.prewarmed = target
+      surface.windows.set(id, target); this.surfaces.set(target.id, surface)
+      void this.ready(target).then(() => {
+        if (!this.host.hasSpace(id) && surface.prewarmed === target) this.discardPrewarm(surface)
+      }, () => {
+        // A claimed runtime now belongs to the foreground error/retry path.
+        if (surface.prewarmed === target) this.discardPrewarm(surface)
+      })
+    })
+  }
+
+  private discardPrewarm(surface: Surface<W>): void {
+    const target = surface.prewarmed
+    surface.prewarmed = undefined
+    if (!target) return
+    for (const [id, window] of surface.windows) if (window === target) surface.windows.delete(id)
+    this.surfaces.delete(target.id); this.readiness.delete(target.id)
+    if (!target.isDestroyed()) this.host.prewarm?.discard(target)
+  }
+
+  isInactive(window: W): boolean {
+    const surface = this.surfaces.get(window.id)
+    return Boolean(surface && surface.active !== window)
+  }
+
+  activeWindowFor(window: W): W {
+    return this.surfaces.get(window.id)?.active ?? window
+  }
+
+  /** Relative input follows the newest intent during readiness/presentation,
+   * not the old visible profile. No extra input delay or animation queue. */
+  async switchAdjacent(source: W, orderedSpaceIds: readonly string[], direction: -1 | 1): Promise<void> {
+    const ids = [...new Set(orderedSpaceIds)].filter(id => this.host.hasSpace(id))
+    if (source.isDestroyed() || ids.length < 2 || !ids.includes(this.host.spaceId(source) ?? '')) return
+    const surface = this.surfaces.get(source.id)
+    const requested = surface?.requestedSpaceId
+    const currentId = requested && ids.includes(requested)
+      ? requested : this.host.spaceId(surface?.active ?? source)
+    const index = ids.indexOf(currentId ?? '')
+    if (index < 0) return
+    await this.switchTo(source, ids[(index + direction + ids.length) % ids.length])
+  }
+
+  async switchTo(source: W, spaceId: string): Promise<{ window: W; created: boolean }> {
+    const sourceSpace = this.host.spaceId(source)
+    if (source.isDestroyed() || !sourceSpace || !this.host.hasSpace(sourceSpace)
+      || !this.host.hasSpace(spaceId)) throw new Error('This Space is no longer available.')
+    const surface = this.surfaceFor(source, sourceSpace)
+    if (surface.active !== source && surface.presentingTarget !== source) {
+      throw new Error('Switch Spaces from the visible browser window.')
+    }
+    const generation = ++surface.generation
+    surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
+    surface.requestedSpaceId = spaceId
+    try {
+      return await this.performSwitch(source, sourceSpace, spaceId, surface, generation)
+    } finally {
+      if (surface.generation === generation) {
+        surface.requestedSpaceId = null
+        this.schedulePrewarm(surface.active)
+      }
+    }
+  }
+
+  private async performSwitch(source: W, sourceSpace: string, spaceId: string,
+    surface: Surface<W>, generation: number): Promise<{ window: W; created: boolean }> {
+    if (!surface.presentation && sourceSpace === spaceId) return { window: source, created: false }
+    let target = surface.windows.get(spaceId)
+    const created = !target || target.isDestroyed()
+    if (created) {
+      target = this.host.create(spaceId, source)
+      surface.windows.set(spaceId, target)
+      this.surfaces.set(target.id, surface)
+    }
+    if (!target) throw new Error('Unable to create Space.')
+    if (surface.prewarmed === target) {
+      surface.prewarmed = undefined
+      this.host.prewarm?.claimed?.(target)
+    }
+    // Coalesce only in-flight readiness; a retained renderer can later reload.
+    await this.ready(target)
+    // Serialize OS ownership changes, not user intent. A newer request may
+    // prepare while an earlier handoff is running; only the latest proceeds.
+    // A failed handoff rolls back in the host and does not poison the next one.
+    if (surface.presentation) await surface.presentation.catch(() => {})
+    if (surface.generation !== generation || source.isDestroyed() || target.isDestroyed()
+      || !this.host.hasSpace(spaceId)) throw new ProfileSpaceSwitchCancelledError()
+    const from = surface.active
+    if (from.isDestroyed()) throw new ProfileSpaceSwitchCancelledError()
+    if (from === target) { this.host.selected(spaceId); return { window: target, created } }
+    surface.presentingTarget = target
+    const presentation = Promise.resolve().then(() => this.host.present(from, target))
+    surface.presentation = presentation
+    try {
+      await presentation
+      surface.active = target
+      if (surface.generation === generation) this.host.selected(spaceId)
+      return { window: target, created }
+    } finally {
+      if (surface.presentation === presentation) {
+        surface.presentation = null; surface.presentingTarget = null
+      }
+    }
+  }
+
+  /** Explicit window activation (Dock/menu) selects its Space in the surface. */
+  activate(window: W): W[] {
+    const surface = this.surfaces.get(window.id)
+    if (!surface || surface.presentation || window.isDestroyed()) return []
+    const changed = surface.active !== window
+    surface.generation++
+    surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
+    if (surface.prewarmed === window) {
+      surface.prewarmed = undefined
+      this.host.prewarm?.claimed?.(window)
+    }
+    surface.requestedSpaceId = null
+    surface.active = window
+    const spaceId = this.host.spaceId(window)
+    if (changed && spaceId) this.host.selected(spaceId)
+    this.schedulePrewarm(window)
+    return [...surface.windows.values()].filter(candidate => candidate !== window && !candidate.isDestroyed())
+  }
+
+  forget(windowId: number): void {
+    const surface = this.surfaces.get(windowId)
+    this.surfaces.delete(windowId)
+    this.readiness.delete(windowId)
+    if (!surface) return
+    surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
+    if (surface.prewarmed?.id === windowId) surface.prewarmed = undefined
+    surface.generation++
+    surface.requestedSpaceId = null
+    for (const [id, window] of surface.windows) if (window.id === windowId) surface.windows.delete(id)
+    // Surviving hidden runtimes remain available through their own windows;
+    // closing a surface must not silently destroy background work.
+    if (surface.active.id === windowId) {
+      this.discardPrewarm(surface)
+      for (const window of surface.windows.values()) this.surfaces.delete(window.id)
+    }
+  }
+}

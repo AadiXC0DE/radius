@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { buildChatPageUrl } from '../../src/shared/chat/chat-url.ts'
+import { createEmptyChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
+import {
+  RendererChatConversationService,
+} from '../../src/renderer/features/chat/host/renderer-chat-conversation-service.ts'
+import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host-state.ts'
+import type {
+  RendererChatHostStateUpdate,
+} from '../../src/renderer/features/chat/host/renderer-chat-host-store.ts'
+import type {
+  BrowserShellTabExtras,
+} from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
+
+class MutableChatState {
+  constructor(private snapshot: BrowserShellChatHostState) {}
+
+  readonly getSnapshot = (): BrowserShellChatHostState => this.snapshot
+
+  readonly setState = (update: RendererChatHostStateUpdate): boolean => {
+    const next = typeof update === 'function' ? update(this.snapshot) : update
+    if (next === this.snapshot) return false
+    this.snapshot = next
+    return true
+  }
+}
+
+class MutableTabExtras {
+  constructor(private snapshot: Record<number, BrowserShellTabExtras | undefined>) {}
+
+  readonly getSnapshot = (): Record<number, BrowserShellTabExtras | undefined> => this.snapshot
+
+  readonly getExtras = (tabId: number): BrowserShellTabExtras | undefined => this.snapshot[tabId]
+
+  readonly updateExtras = (
+    tabId: number,
+    patch: Partial<BrowserShellTabExtras>,
+  ): BrowserShellTabExtras => {
+    const next = { ...this.snapshot[tabId], ...patch }
+    this.snapshot = { ...this.snapshot, [tabId]: next }
+    return next
+  }
+
+  readonly removeExtras = (tabId: number): void => {
+    const { [tabId]: _removed, ...rest } = this.snapshot
+    void _removed
+    this.snapshot = rest
+  }
+}
+
+function chatState(overrides: Partial<BrowserShellChatHostState> = {}): BrowserShellChatHostState {
+  return {
+    ...createEmptyChatConversationsState(),
+    activeBrowserTabId: 7,
+    activeBrowserViewContext: {
+      id: 'view-1',
+      slotId: 'slot-1',
+      focusedBrowserTabId: 7,
+      visibleBrowserTabIds: [7],
+    },
+    pendingSeedByBrowserTabId: {},
+    pendingSeedMentionContextsByBrowserTabId: {},
+    pendingSeedHtmlContentByBrowserTabId: {},
+    pendingSeedImageAttachmentsByBrowserTabId: {},
+    browserTabs: [{
+      tabId: 7,
+      title: 'Example',
+      url: 'https://example.com',
+      active: true,
+    }],
+    runtimeSelectionRevision: 0,
+    conversationFaviconStatusById: {},
+    conversationHoverPreviewTextById: {},
+    ...overrides,
+  }
+}
+
+test('conversation presentation and draft mutations are owned outside React', () => {
+  const conversation = {
+    id: 'chat:existing',
+    label: 'New Chat',
+    labelSource: 'default' as const,
+    createdAt: 10,
+    lastUsedAt: 10,
+    inputState: {
+      inputValue: 'before',
+      inputHtmlValue: '<p>before</p>',
+    },
+  }
+  const state = new MutableChatState(chatState({
+    conversationsByScopeId: { scope: [conversation] },
+  }))
+  const service = new RendererChatConversationService(
+    state,
+    new MutableTabExtras({ 7: { profileId: 'profile-1' } }),
+    () => 500,
+  )
+
+  assert.equal(service.setConversationFaviconStatus(conversation.id, 'streaming'), true)
+  assert.equal(state.getSnapshot().conversationFaviconStatusById[conversation.id], 'streaming')
+  assert.equal(service.setConversationFaviconStatus(conversation.id, 'streaming'), false)
+
+  assert.equal(service.setConversationHoverPreviewText(conversation.id, '  main  '), true)
+  assert.equal(state.getSnapshot().conversationHoverPreviewTextById[conversation.id], 'main')
+
+  assert.equal(service.updateConversationLabel('scope', conversation.id, '  Native title  ', {
+    source: 'harness',
+    replacePolicy: 'if-generic',
+  }), true)
+  assert.equal(state.getSnapshot().conversationsByScopeId.scope?.[0]?.label, 'Native title')
+  assert.equal(state.getSnapshot().conversationsByScopeId.scope?.[0]?.labelSource, 'harness')
+
+  assert.equal(service.markConversationMessageActivity('scope', conversation.id), true)
+  assert.equal(state.getSnapshot().conversationsByScopeId.scope?.[0]?.lastMessageAt, 500)
+  assert.equal(state.getSnapshot().conversationsByScopeId.scope?.[0]?.lastUsedAt, 500)
+
+  assert.equal(service.updateConversationInputState('scope', conversation.id, {
+    inputValue: 'after',
+    inputHtmlValue: undefined,
+  }), true)
+  assert.deepEqual(state.getSnapshot().conversationsByScopeId.scope?.[0]?.inputState, {
+    inputValue: 'after',
+  })
+
+  assert.equal(service.setConversationFaviconStatus(conversation.id, null), true)
+  assert.equal(service.setConversationHoverPreviewText(conversation.id, null), true)
+  assert.equal(state.getSnapshot().conversationFaviconStatusById[conversation.id], undefined)
+  assert.equal(state.getSnapshot().conversationHoverPreviewTextById[conversation.id], undefined)
+})
+
+test('browser context sync and tab cleanup are owned outside React', () => {
+  const state = new MutableChatState(chatState({
+    activeConversationIdByBrowserTabId: { 7: 'chat:existing' },
+    pendingSeedByBrowserTabId: { 7: 'draft' },
+    pendingSeedMentionContextsByBrowserTabId: { 7: [] },
+    pendingSeedHtmlContentByBrowserTabId: { 7: '<p>draft</p>' },
+    pendingSeedImageAttachmentsByBrowserTabId: { 7: [] },
+  }))
+  const extras = new MutableTabExtras({ 7: { profileId: 'profile-1' } })
+  const service = new RendererChatConversationService(state, extras, () => 600)
+
+  assert.equal(service.syncBrowserTabs([
+    { tabId: 7, title: 'One', url: 'https://example.com', active: true },
+    { tabId: 8, title: 'Two', url: 'https://example.com/two', active: false },
+  ]), true)
+  assert.equal(service.setActiveBrowserViewContext({
+    id: 'view-2',
+    slotId: 'slot-2',
+    focusedBrowserTabId: 7,
+    visibleBrowserTabIds: [7, 8],
+  }), true)
+  assert.equal(service.setActiveBrowserTabContext({
+    browserTabId: 7,
+    profileId: 'profile-1',
+    projectPath: '/repo',
+    projectLabel: 'Repo',
+  }), true)
+  assert.equal(service.setPendingSeedForBrowserTab(7, '  explain  ', [], '<p>explain</p>'), true)
+  assert.equal(state.getSnapshot().pendingSeedByBrowserTabId[7], 'explain')
+  assert.equal(state.getSnapshot().tabExtrasById[7]?.projectPath, '/repo')
+
+  assert.equal(service.removeBrowserTab(7), true)
+  assert.equal(extras.getExtras(7), undefined)
+  assert.equal(state.getSnapshot().activeConversationIdByBrowserTabId[7], undefined)
+  assert.equal(state.getSnapshot().pendingSeedByBrowserTabId[7], undefined)
+  assert.deepEqual(state.getSnapshot().activeBrowserViewContext?.visibleBrowserTabIds, [8])
+  assert.equal(state.getSnapshot().activeBrowserViewContext?.focusedBrowserTabId, 8)
+})

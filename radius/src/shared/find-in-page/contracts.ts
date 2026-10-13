@@ -20,6 +20,8 @@ export interface FindInPageRect {
 
 export interface FindInPageShowRequest {
   sessionId: string
+  /** Authoritative native viewport identity when AppKit owns pane geometry. */
+  targetWebContentsId?: number
   viewportRect: FindInPageRect
   value: string
   matchCount: number
@@ -29,6 +31,8 @@ export interface FindInPageShowRequest {
 
 export interface FindInPageUpdateRequest {
   sessionId: string
+  /** Authoritative native viewport identity when AppKit owns pane geometry. */
+  targetWebContentsId?: number
   viewportRect?: FindInPageRect
   value?: string
   matchCount?: number

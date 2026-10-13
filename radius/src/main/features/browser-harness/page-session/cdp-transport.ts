@@ -122,10 +122,11 @@ export class CdpTransport {
   }
 
   async detach(): Promise<void> {
-    if (!this.debugger.isAttached()) return
     try {
-      this.debugger.detach()
+      if (this.debugger.isAttached()) this.debugger.detach()
     } finally {
+      // Chromium may already have detached (e.g. on close or crash). Our JS
+      // listeners and cached contexts still need releasing in that case.
       this.removeDebuggerListeners()
       this.resetTransportState()
       this.hooks.onDetach?.()

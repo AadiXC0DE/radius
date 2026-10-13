@@ -164,7 +164,7 @@ test('radius switchTab self-heals the per-tab event pipe and materializes stale 
   // tab: activation rebinds + rehydrates before the noop-active early return.
   const beforeNoopActive = sliceBetween(
     switchTab,
-    'const nativeState = nativeSnapshotObservedStatesByIdRef.current.get(tabId)',
+    'const nativeState = readAcceptedNativeProjection().statesById.get(tabId)',
     "recordBenchmarkDuration('switchTab.noopActive'",
   )
   assert.match(beforeNoopActive, /ensureTabEventClientBinding\(targetHandle\)/)
@@ -189,11 +189,13 @@ test('radius switchTab self-heals the per-tab event pipe and materializes stale 
 })
 
 test('radius omnibox session start re-arms the suggest event pipe', () => {
-  const source = readRepoFile('src/renderer/features/navigation/components/address-bar.tsx')
+  const source = readRepoFile(
+    'src/renderer/features/navigation/services/renderer-omnibox-chromium-session-service.ts',
+  )
   const start = sliceBetween(
     source,
-    'const startNativeOmniboxSession = useCallback',
-    'const dispatchSiteMenuAction = useCallback',
+    'start(options: RendererOmniboxChromiumSessionStartOptions)',
+    'updateInput(input: string',
   )
   // Session results arrive via holder client_->OnOmniboxResultChanged; a tab
   // without the per-tab pipe starts a session whose results never arrive.
@@ -201,10 +203,10 @@ test('radius omnibox session start re-arms the suggest event pipe', () => {
   // self-recovery, and it must happen before the async session start.
   const beforeStart = sliceBetween(
     start,
-    "recordBenchmarkEvent('addressBar.nativeOmniboxSession.start.queued'",
-    'const session = await startSession({',
+    "this.host.recordEvent('addressBar.nativeOmniboxSession.start.queued'",
+    'void this.startAsync(',
   )
-  assert.match(beforeStart, /webContents\?\.ensureEventClientBinding\(\)/)
+  assert.match(beforeStart, /options\.target\?\.ensureEventClientBinding\(\)/)
 })
 
 test('radius handle type declares the rebind API', () => {

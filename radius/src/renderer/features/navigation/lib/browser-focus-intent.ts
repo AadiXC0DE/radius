@@ -1,9 +1,9 @@
 import type { BrowserFocusIntent, BrowserFocusTarget } from '@shared/tabs/browser-focus-intent'
 import {
   fanOutInternalPageMessage,
-  type InternalPageMessageTarget,
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 
+type InternalPageMessageTarget = Parameters<typeof fanOutInternalPageMessage>[0]
 type FocusIntentListener = (intent: BrowserFocusIntent, previous: BrowserFocusIntent | null) => void
 
 let nextRequestId = 1

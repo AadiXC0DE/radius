@@ -58,7 +58,7 @@ test('JS wrapper release cannot destroy a TabModel-owned native tab', () => {
   assert.match(unbound, /refcount_ <= 0 && !web_contents_owned_by_tab_model_/)
 })
 
-test('TabManager queues active closes and uses subscribed native-highlighted handles per operation', () => {
+test('TabManager queues active closes without retargeting to a highlighted handle', () => {
   const source = readRepoFile('src/renderer/features/tabs/runtime/tab-manager.ts')
   const queue = sliceBetween(
     source,
@@ -92,100 +92,129 @@ test('TabManager queues active closes and uses subscribed native-highlighted han
   assert.match(requestCloseTabs, /options\.waitForBeforeUnload \?\? !liveTabs\.every\(shouldBypassBeforeUnloadForRadiusOwnedTabClose\)/)
   assert.match(requestCloseTabs, /waitForBeforeUnload \? undefined : 'fast-if-no-beforeunload'/)
   assert.match(requestCloseTabs, /const closedTabIds = new Set\(nativeResult\.closedTabIds\)/)
-  assert.match(requestCloseTabs, /ids: this\.tabs[\s\S]*\.filter\(\(tabId\) => !closedTabIds\.has\(tabId\)\)/)
+  assert.match(requestCloseTabs, /ids: getWebContentsNamespace\(\)\.tabStripStore\.getSnapshot\(\)\.ids[\s\S]*\.filter\(\(tabId\) => !closedTabIds\.has\(tabId\)\)/)
+  assert.doesNotMatch(requestCloseTabs, /ids: this\.tabs/)
   assert.match(requestNow, /this\.tabs\.filter\(\(handle\) => !handle\.isDestroyed\)/)
   assert.match(requestNow, /const requestedActiveTabId = typeof options\.activeTabId === 'number' \? options\.activeTabId : null/)
-  assert.match(requestNow, /orderedHandles\.find\(\(handle\) => handle\.id === requestedActiveTabId\)/)
-  assert.match(requestNow, /handle\.highlighted === true/)
+  assert.match(requestNow, /orderedHandles\.find\(\(handle\) => handle\.id === targetTabId\)/)
+  assert.match(requestNow, /namespace\.getCurrentWindowSnapshot\(\)\.activeTabId/)
+  assert.doesNotMatch(requestNow, /orderedHandles\.find\(\(handle\) => handle\.highlighted/)
   assert.match(requestNow, /tabManager\.closeActiveTab\.localHandles/)
-  assert.match(requestNow, /options\.beforeClose\?\.\(fallbackActiveWebContents/)
+  assert.match(requestNow, /options\.beforeClose\?\.\(activeWebContents/)
   assert.match(requestNow, /window\.browserShell\.closeNativeActiveTabFast/)
   assert.match(requestNow, /causeJson: JSON\.stringify\(cause\)/)
   assert.match(requestNow, /browser-window-ipc/)
-  assert.match(requestNow, /namespace\.closeActiveTab\(\{[\s\S]*activeTab: fallbackActiveWebContents/)
+  assert.match(requestNow, /namespace\.closeActiveTab\(\{[\s\S]*activeTab: activeWebContents/)
   assert.match(requestNow, /restoreToken: closePreparation\?\.restoreToken/)
   assert.match(requestNow, /chromePhase: 'fast-if-no-beforeunload'/)
   assert.match(requestNow, /snapshotMode: 'deferred'/)
   assert.match(requestNow, /tabManager\.closeActiveTab\.nativeFastRequest/)
   assert.match(requestNow, /forkTiming: closeResult\.timing/)
-  assert.match(requestNow, /const locallyProjectedIds = orderedHandles/)
-  assert.match(requestNow, /\.filter\(\(id\) => !closed \|\| id !== fallbackActiveWebContents\.id\)/)
-  assert.match(requestNow, /ids: locallyProjectedIds/)
+  assert.match(requestNow, /const acknowledgedIds = namespace\.tabStripStore\.getSnapshot\(\)\.ids/)
+  assert.doesNotMatch(requestNow, /const \w+Ids = orderedHandles/)
+  assert.match(requestNow, /\.filter\(\(id\) => !closed \|\| id !== activeWebContents\.id\)/)
+  assert.match(requestNow, /ids: acknowledgedIds/)
   assert.doesNotMatch(requestNow, /nativeResult\.orderedTabIds/)
   assert.match(requestNow, /this\.foldNativeSnapshotOrder\(closeResult\.ids\)/)
   assert.match(requestNow, /native active close succeeded without authoritative tab order/)
   assert.match(requestNow, /blockedReason === 'beforeunload-required'/)
-  assert.match(requestNow, /this\.requestCloseTabs\(\[fallbackActiveWebContents\]/)
+  assert.match(requestNow, /this\.requestCloseTabs\(\[activeWebContents\]/)
   assert.match(requestCloseTabs, /native close succeeded without authoritative tab order/)
 })
 
 test('runtime close-active sends the native command before folding acknowledged state', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const closeServiceSource = readRepoFile(
+    'src/renderer/features/tabs/runtime/renderer-tab-close-service.ts',
+  )
   const workspaceModelSource = readRepoFile('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
   const closeActiveTab = sliceBetween(
     source,
     'const closeActiveTab = React.useCallback',
-    'closeBrowserTabFromInternalPageRef.current =',
+    'const adoptBatchCloseOutcome = React.useCallback',
   )
   const adoptNativeCloseSnapshot = sliceBetween(
     source,
     'const adoptNativeCloseSnapshot = React.useCallback',
     'const closeTab = React.useCallback',
   )
-  const adoptMainNativeCloseCommit = sliceBetween(
-    source,
-    'const adoptMainNativeCloseCommit = React.useCallback',
-    'React.useEffect(() => {\n    const subscribe = window.browserShell.onNativeActiveTabCloseCommitted',
+  const closeActiveService = sliceBetween(
+    closeServiceSource,
+    'readonly closeActiveTab = async',
+    'readonly closeOtherTabs = async',
+  )
+  const adoptNativeActiveClose = sliceBetween(
+    closeServiceSource,
+    'private adoptNativeActiveClose(',
+    'private currentBinding(',
   )
   const workspaceClose = sliceBetween(
     workspaceModelSource,
     'async closeActiveTab(options:',
     '/**\n   * Stage-B write-through pathfinder: rename a workspace group.',
   )
-  const nativeRequestIndex = closeActiveTab.indexOf('await workspaceModel.closeActiveTab')
-  const projectionIndex = closeActiveTab.indexOf('adoptNativeCloseSnapshot(closeResult')
+  const nativeRequestIndex = closeActiveService.indexOf('await binding.workspaceModel.closeActiveTab')
+  const projectionIndex = closeActiveService.indexOf('current.onCommitted')
   const modelNativeRequestIndex = workspaceClose.indexOf('await closeActiveTab({')
-  const modelFoldIndex = workspaceClose.indexOf('this.foldNativeCommit({')
+  const modelFoldIndex = workspaceClose.indexOf('this.finishCloseAttempt({')
 
+  assert.match(closeActiveTab, /await rendererTabCloseService\.closeActiveTab\(/)
+  assert.doesNotMatch(closeActiveTab, /workspaceModel\.closeActiveTab\(/)
   assert.ok(nativeRequestIndex >= 0)
   assert.ok(projectionIndex > nativeRequestIndex)
   assert.ok(modelNativeRequestIndex >= 0)
   assert.ok(modelFoldIndex > modelNativeRequestIndex)
   assert.doesNotMatch(source, /pendingOptimisticClose|close-active-tab-burst|queueCloseActiveBurst/)
-  assert.match(adoptNativeCloseSnapshot, /nativeSnapshotKnownRef\.current = true/)
-  assert.match(adoptNativeCloseSnapshot, /nativeSnapshotIdsRef\.current = \[\.\.\.authoritativeIds\]/)
+  assert.match(adoptNativeCloseSnapshot, /acceptNativeCloseProjection\(\{/)
+  assert.match(adoptNativeCloseSnapshot, /ids: authoritativeIds/)
+  assert.match(adoptNativeCloseSnapshot, /revision: Math\.max\(result\.acceptedRevision, snapshot\?\.revision \?\? 0\)/)
   assert.match(adoptNativeCloseSnapshot, /rejected native close acknowledgement without authoritative order/)
-  assert.match(adoptMainNativeCloseCommit, /workspaceModel\.getLatest\(\)\.orderedTabIds/)
-  assert.doesNotMatch(adoptMainNativeCloseCommit, /manager\.list\(\)/)
+  assert.match(closeServiceSource, /binding\.subscribeNativeActiveClose/)
+  assert.match(adoptNativeActiveClose, /binding\.workspaceModel\.getLatest\(\)/)
+  assert.match(adoptNativeActiveClose, /binding\.workspaceModel\.adoptCommittedClose/)
+  assert.match(adoptNativeActiveClose, /binding\.workspaceModel\.publishCoherent\(\)/)
+  assert.doesNotMatch(adoptNativeActiveClose, /manager\.list\(\)/)
+  assert.doesNotMatch(source, /const adoptMainNativeCloseCommit/)
 })
 
 test('Cmd+W prepares recently-closed metadata from cached history before native close', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const closeServiceSource = readRepoFile(
+    'src/renderer/features/tabs/runtime/renderer-tab-close-service.ts',
+  )
+  const recentlyClosedSource = readRepoFile(
+    'src/renderer/features/tabs/runtime/renderer-recently-closed-service.ts',
+  )
   const recentlyClosedRequest = sliceBetween(
-    source,
-    'const recentlyClosedTabRequestForHandle = React.useCallback',
-    'const stashRecentlyClosedTabForRestore = React.useCallback',
+    recentlyClosedSource,
+    'readonly prepareTab =',
+    'readonly prepareGroup =',
   )
   const closeActiveTab = sliceBetween(
-    source,
-    'const closeActiveTab = React.useCallback',
-    'closeBrowserTabFromInternalPageRef.current =',
+    closeServiceSource,
+    'readonly closeActiveTab = async',
+    'readonly closeOtherTabs = async',
   )
 
-  assert.match(recentlyClosedRequest, /lastKnownNavigationHistoryByTabIdRef\.current\.get\(wc\.id\)/)
-  assert.match(recentlyClosedRequest, /browserDebugRef\.current\.tabs\.find/)
-  assert.match(recentlyClosedRequest, /fallbackNavigationHistoryForRecentlyClosedTab\(userFacingUrl, title\)/)
+  assert.match(recentlyClosedRequest, /binding\.getNavigationHistory\(handle\.id\)/)
+  assert.match(recentlyClosedRequest, /fallbackNavigationHistory\(userFacingUrl, title\)/)
   assert.doesNotMatch(recentlyClosedRequest, /navigationHistorySnapshotForWebContents\(wc\)/)
   assert.match(recentlyClosedRequest, /recentlyClosed\.requestFromCache/)
   assert.match(closeActiveTab, /context\.phase === 'beforeunload-retry'/)
-  assert.match(closeActiveTab, /stashRecentlyClosedTabForRestore\(wc, request\)/)
-  assert.match(closeActiveTab, /return request\?\.restoreToken \? \{ restoreToken: request\.restoreToken \} : undefined/)
-  assert.match(closeActiveTab, /workspaceModel\.closeActiveTab\(/)
-  assert.match(closeActiveTab, /workspaceSnapshot: workspaceCloseOutcome\.snapshot/)
+  assert.match(closeActiveTab, /binding\.stashRecentlyClosed\(handle, recentlyClosedRequest\)/)
+  assert.match(closeActiveTab, /recentlyClosedRequest\?\.restoreToken/)
+  assert.match(closeActiveTab, /binding\.workspaceModel\.closeActiveTab\(/)
+  assert.doesNotMatch(source, /const recentlyClosedTabRequestForHandle = React\.useCallback/)
 })
 
 test('runtime tab activation projects visible state while workspace model owns native selection', () => {
   const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const presentationStoreSource = readRepoFile(
+    'src/renderer/features/tabs/runtime/renderer-browser-presentation-store.ts',
+  )
+  const splitServiceSource = readRepoFile(
+    'src/renderer/features/tabs/runtime/renderer-tab-split-service.ts',
+  )
   const workspaceModelSource = readRepoFile('src/renderer/features/tabs/workspace/tab-workspace-model.ts')
   const switchTab = sliceBetween(
     source,
@@ -193,24 +222,28 @@ test('runtime tab activation projects visible state while workspace model owns n
     'const closeTab = React.useCallback',
   )
   const focusSplitCell = sliceBetween(
-    source,
-    'const focusSplitCell = React.useCallback',
-    'const closeSplitCell = React.useCallback',
+    splitServiceSource,
+    'readonly focusSplitCell = async',
+    'readonly setSplitSizes =',
   )
 
-  assert.match(source, /function browserStateWithProjectedActiveTab\(prev: BrowserState, activeTab: BrowserTab\)/)
+  assert.match(presentationStoreSource, /export function browserStateWithProjectedActiveTab\(/)
   assert.match(switchTab, /const projectedActiveTab = tabFromWebContents\(/)
   assert.match(switchTab, /const projectedBrowserState = browserStateWithProjectedActiveTab\(/)
-  assert.match(switchTab, /setBrowser\(projectedBrowserState\)/)
+  assert.match(switchTab, /browserPresentation\.stage\(projectedBrowserState\)/)
+  assert.match(switchTab, /browserPresentation\.publishLatest\(\)/)
   assert.doesNotMatch(switchTab, /ACTIVE_SWITCH_SYNC_QUIET_MS/)
   assert.match(switchTab, /workspaceModel\.activateTab\(tabId,/)
-  assert.match(switchTab, /acceptedNativeTabRevisionRef\.current = Math\.max\(/)
-  assert.match(focusSplitCell, /const projectedActiveTab = tabFromWebContents\(/)
-  assert.match(focusSplitCell, /workspaceModel\.activateTab\(targetTabId,/)
-  assert.match(focusSplitCell, /const committedLayout = activationOutcome\.snapshot\.splits/)
+  assert.match(switchTab, /noteAcceptedNativeTabRevision\(activation\.acceptedRevision\)/)
+  assert.match(focusSplitCell, /const preparation = binding\.prepareFocus\(\{ cellId, tabId, targetHandle \}\)/)
+  assert.match(focusSplitCell, /binding\.workspaceModel\.activateTab\(tabId,/)
+  assert.match(focusSplitCell, /focusedCellId: cellId/)
+  assert.match(focusSplitCell, /binding\.onFocusCommitted\(\{/)
   assert.doesNotMatch(focusSplitCell, /pendingNativeActivationAckRef/)
   assert.doesNotMatch(focusSplitCell, /foldNativeActivationAck/)
-  assert.match(focusSplitCell, /setBrowser\(projectedBrowserState\)/)
+  assert.match(source, /onFocusCommitted: \(\{ cellId, outcome, tabId, targetHandle \}\) => \{[\s\S]*?const committedLayout = outcome\.snapshot\.splits/)
+  assert.match(source, /onFocusCommitted:[\s\S]*?const projectedActiveTab = tabFromWebContents\(/)
+  assert.match(source, /onFocusCommitted:[\s\S]*?browserPresentation\.publishLatest\(\)/)
   assert.doesNotMatch(focusSplitCell, /setNativeTabLayoutSnapshot\(/)
   assert.match(workspaceModelSource, /activateTab\(\s*tabId: number,/)
   assert.match(workspaceModelSource, /splits: splitsAfterActivation\(before\.splits, tabId, options\.focusedCellId\)/)
@@ -294,10 +327,10 @@ test('runtime addTab uses active-create snapshot projection instead of immediate
   assert.doesNotMatch(createActiveTab, /deferredNewtab\.nativeMaterializeScheduled/)
   assert.doesNotMatch(createActiveTab, /scheduleDeferredNewtabMaterialization/)
   assert.match(createActiveTab, /snapshotDeferred: result\.snapshotDeferred === true/)
-  assert.match(createActiveTab, /createActiveTab\.setBrowser\.reducer/)
+  assert.match(createActiveTab, /createActiveTab\.browserPresentation\.reducer/)
   assert.doesNotMatch(source, /active-create-quiet-window/)
   assert.doesNotMatch(source, /managerSnapshotAddedActiveTabs/)
-  assert.match(createActiveTab, /acceptedNativeTabRevisionRef\.current = Math\.max/)
+  assert.match(createActiveTab, /noteAcceptedNativeTabRevision\(/)
   assert.match(createActiveTab, /scheduleDeferredTabPresentationRefresh\(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS/)
   assert.doesNotMatch(createActiveTab, /refreshTabPresentation\(\{\},/)
   assert.doesNotMatch(source, /workspaceModel\.createActiveTabs\(/)
@@ -318,9 +351,10 @@ test('runtime addTab uses active-create snapshot projection instead of immediate
   const closeActiveTab = sliceBetween(
     source,
     'const closeActiveTab = React.useCallback',
-    'closeBrowserTabFromInternalPageRef.current',
+    'const adoptBatchCloseOutcome = React.useCallback',
   )
-  assert.match(source, /type CloseActiveTabTargetSource =[\s\S]*'focused-slot'[\s\S]*'active-contentview'[\s\S]*'active-tab-ref'[\s\S]*'native-highlighted'/)
+  assert.match(source, /source: 'native-active-tab'/)
+  assert.match(source, /activeTabCloseTarget\(workspace, handles\)/)
   assert.match(source, /function webContentsIdFromActiveContentView\(element: ContentViewElement \| null\)/)
   assert.match(source, /const resolveCloseActiveTabTarget = React\.useCallback/)
   assert.match(source, /const focusedLeaf = getFocusedLeaf\(tabSlotsRef\.current\)/)
@@ -328,7 +362,7 @@ test('runtime addTab uses active-create snapshot projection instead of immediate
   assert.match(closeActiveTab, /const closeTarget = resolveCloseActiveTabTarget\(refreshedTabsBeforeClose\)/)
   assert.doesNotMatch(closeActiveTab, /refreshedTabsBeforeClose\[0\]\?\.id/)
   assert.match(closeActiveTab, /const fallbackActiveTabId = closeTarget\.handle\.id/)
-  assert.match(closeActiveTab, /workspaceModel\.closeActiveTab\(\{[\s\S]*activeTabId: fallbackActiveTabId/)
+  assert.match(closeActiveTab, /rendererTabCloseService\.closeActiveTab\(\{[\s\S]*activeTabId: fallbackActiveTabId/)
   assert.match(contextAddTab, /return runtime\.addTab\(url\)/)
   assert.doesNotMatch(contextAddTab, /removeBrowserTab/)
   assert.match(contextAddTabToRight, /return runtime\.addTabToRight\(tabId\)/)
@@ -434,7 +468,7 @@ test('Electron fork exposes queued active create and close current-window primit
   assert.match(source, /closeFastIfNoBeforeUnload native API is not available/)
   assert.match(
     mojo,
-    /CloseFastIfNoBeforeUnload\(int32 wc_id, string cause_json,\s*int32 activate_wc_id,\s*string restore_token,\s*bool has_expected_revision,\s*uint64 expected_revision\)/,
+    /CloseFastIfNoBeforeUnload\(int32 wc_id, string cause_json,\s*int32 activate_wc_id,\s*string restore_token,\s*bool has_expected_revision,\s*uint64 expected_revision,\s*bool has_expected_layout_revision,\s*uint64 expected_layout_revision\)/,
   )
   assert.doesNotMatch(mojo, /\[Sync\]\s+CloseFastIfNoBeforeUnload/)
   assert.match(service, /WebContentsHolder::CloseFastIfNoBeforeUnload/)

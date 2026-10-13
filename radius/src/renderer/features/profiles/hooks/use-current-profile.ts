@@ -1,5 +1,11 @@
-import { useProfilesContext } from '@renderer/features/profiles/context/profiles-context'
+import * as React from 'react'
+
+import { rendererProfilesStore } from '@renderer/features/profiles/state/renderer-profiles-store'
 
 export function useCurrentProfile() {
-  return useProfilesContext().currentProfile
+  return React.useSyncExternalStore(
+    rendererProfilesStore.subscribe,
+    rendererProfilesStore.getSnapshot,
+    rendererProfilesStore.getSnapshot,
+  ).currentProfile
 }

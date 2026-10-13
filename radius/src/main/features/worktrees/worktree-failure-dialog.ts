@@ -44,10 +44,13 @@ export async function showWorktreePreparationFailureDialog(
     if (decision !== 'show-failed') return
   }
   while (!parent?.isDestroyed()) {
-    const { response } = await dialog.showMessageBox(parent, {
-      type: 'error', message: title, detail: `${detail}\n\n${error}`,
+    const options = {
+      type: 'error' as const, message: title, detail: `${detail}\n\n${error}`,
       buttons: ['OK', 'Copy error'], defaultId: 0, cancelId: 0, noLink: true,
-    })
+    }
+    const { response } = await (parent
+      ? dialog.showMessageBox(parent, options)
+      : dialog.showMessageBox(options))
     if (response !== 1) return
     clipboard.writeText(error)
   }

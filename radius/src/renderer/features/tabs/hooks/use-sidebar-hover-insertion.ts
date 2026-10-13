@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
-  resolveSidebarEffectiveHoverInsertionState,
   type SidebarHoverInsertionState,
 } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 
@@ -13,17 +12,12 @@ export function useSidebarHoverInsertion({
   suppressHoverInsertion = false,
 }: UseSidebarHoverInsertionOptions = {}) {
   const [hoverInsertionState, setHoverInsertionState] = useState<SidebarHoverInsertionState | null>(null)
-  const [localHoverInsertionState, setLocalHoverInsertionState] = useState<SidebarHoverInsertionState | null>(null)
   const phantomSlotRef = useRef<HTMLLIElement | null>(null)
   const phantomGhostRef = useRef<HTMLDivElement | null>(null)
   const cursorScreenYRef = useRef<number | null>(null)
   const suppressHoverInsertionRef = useRef(suppressHoverInsertion)
   suppressHoverInsertionRef.current = suppressHoverInsertion
-  const effectiveHoverInsertionState = resolveSidebarEffectiveHoverInsertionState({
-    hoverInsertionState,
-    localHoverInsertionState,
-    suppressHoverInsertion,
-  })
+  const effectiveHoverInsertionState = suppressHoverInsertion ? null : hoverInsertionState
 
   // The outer phantom row reserves space. The inner ghost follows the cursor
   // via direct DOM writes so cross-window hover updates do not re-render per frame.
@@ -105,7 +99,6 @@ export function useSidebarHoverInsertion({
     if (!suppressHoverInsertion) return
     cursorScreenYRef.current = null
     setHoverInsertionState(null)
-    setLocalHoverInsertionState(null)
   }, [suppressHoverInsertion])
 
   useEffect(() => {
@@ -118,7 +111,6 @@ export function useSidebarHoverInsertion({
   }, [effectiveHoverInsertionState, applyPhantomCursorTransform])
 
   const clearLocalHoverInsertionState = useCallback(() => {
-    setLocalHoverInsertionState(null)
     setHoverInsertionState(null)
   }, [])
 
@@ -127,6 +119,5 @@ export function useSidebarHoverInsertion({
     hoverInsertionState: effectiveHoverInsertionState,
     phantomGhostRef,
     phantomSlotRef,
-    setLocalHoverInsertionState,
   }
 }

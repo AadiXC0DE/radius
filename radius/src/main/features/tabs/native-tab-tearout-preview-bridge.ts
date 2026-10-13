@@ -15,9 +15,10 @@ type ScreenRect = {
 type NativeTabPreviewModule = {
   beginLift: (sessionId: string) => boolean
   cancelPreview: (sessionId: string) => boolean
-  endPreview: (sessionId: string) => boolean
+  endPreview: (sessionId: string, immediate?: boolean) => boolean
   getSplitDropZoneIntent?: (sessionId: string) => 'left' | 'right' | null
   isPreviewReady?: (sessionId: string) => boolean
+  isPreviewSettled?: (sessionId: string) => boolean
   performHapticFeedback?: (pattern: HapticFeedbackPattern) => boolean
   returnToDockedReplica: (sessionId: string, payloadJson: string) => boolean
   startPreview: (sessionId: string, sourceWindowHandle: Buffer, payloadJson: string) => boolean
@@ -68,14 +69,24 @@ export type NativeTabPreviewStartPayload = {
     title: string
     url: string
   }
-  /** Primed/captured full-window snapshot. Native crops the tab image from this and crossfades into it. */
+  /** Host-window snapshot, used only to crop a horizontal docked row. */
   windowSnapshotDataUrl?: string
+  /** Snapshot of the dragged tab's own native WebContents, not the host UI. */
+  contentSnapshotDataUrl?: string
   /** Rasterised SVG snapshot of the source tab DOM. Native crossfades from this into the window snapshot. */
   tabSnapshotDataUrl?: string
   tabRect: ScreenRect
 }
 
 export type NativeTabPreviewUpdatePayload = {
+  /** Retarget an in-flight morph without first moving its visible pixels. */
+  pointer: { x: number; y: number }
+  tabRect?: ScreenRect
+} | {
+  /** Capture-only updates cannot move the pointer-owned panel. */
+  contentSnapshotDataUrl: string
+  appearance?: 'light' | 'dark'
+} | {
   appearance?: 'light' | 'dark'
   bounds: ScreenRect
   debugTuning?: TabTearOutDebugConfig
@@ -116,10 +127,11 @@ export type NativeTabTearOutPreviewBridge = {
    */
   beginLift: (sessionId: string) => boolean
   cancelPreview: (sessionId: string) => boolean
-  endPreview: (sessionId: string) => boolean
+  endPreview: (sessionId: string, immediate?: boolean) => boolean
   getSplitDropZoneIntent: (sessionId: string) => 'left' | 'right' | null
   isAvailable: () => boolean
   isPreviewReady: (sessionId: string) => boolean
+  isPreviewSettled: (sessionId: string) => boolean
   /**
    * Fire a one-shot trackpad haptic pulse via NSHapticFeedbackManager.
    * Silently no-ops on non-darwin or hardware without a Force Touch
@@ -128,8 +140,8 @@ export type NativeTabTearOutPreviewBridge = {
    */
   performHapticFeedback: (pattern: HapticFeedbackPattern) => boolean
   /**
-   * Reverse the lift: snap the panel back to docked size at the supplied
-   * bounds and time-fade the chrome layers out so the gesture can resume
+   * Reverse the lift: morph from its visible shape to the supplied
+   * bounds and crossfade the chrome layers so the gesture can resume
    * in-strip reordering. Resets lift bookkeeping so a subsequent `beginLift`
    * call can re-lift the same session.
    */
@@ -188,8 +200,8 @@ export function createNativeTabTearOutPreviewBridge(): NativeTabTearOutPreviewBr
     cancelPreview(sessionId) {
       return loadBridgeModule()?.cancelPreview(sessionId) ?? false
     },
-    endPreview(sessionId) {
-      return loadBridgeModule()?.endPreview(sessionId) ?? false
+    endPreview(sessionId, immediate) {
+      return loadBridgeModule()?.endPreview(sessionId, immediate) ?? false
     },
     getSplitDropZoneIntent(sessionId) {
       const bridgeModule = loadBridgeModule()
@@ -208,6 +220,9 @@ export function createNativeTabTearOutPreviewBridge(): NativeTabTearOutPreviewBr
         return false
       }
       return bridgeModule.isPreviewReady(sessionId)
+    },
+    isPreviewSettled(sessionId) {
+      return loadBridgeModule()?.isPreviewSettled?.(sessionId) ?? false
     },
     performHapticFeedback(pattern) {
       const bridgeModule = loadBridgeModule()

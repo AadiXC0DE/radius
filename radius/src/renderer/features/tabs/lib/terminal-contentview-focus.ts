@@ -11,6 +11,7 @@ type TerminalInternalPageTarget = {
 
 type TerminalContentViewFocusTarget = TerminalInternalPageTarget & {
   focus?: () => void
+  focusContentViewGuest?: () => boolean
   focusGuest?: () => boolean
   getBoundWebContentsId?: () => number | undefined
   webContents?: TerminalInternalPageTarget | null
@@ -63,11 +64,22 @@ function postTerminalFocusMessage(
 }
 
 export function focusNativeContentView(
-  target: Pick<TerminalContentViewFocusTarget, 'focus' | 'focusGuest'> | null | undefined,
+  target: Pick<
+    TerminalContentViewFocusTarget,
+    'focus' | 'focusContentViewGuest' | 'focusGuest'
+  > | null | undefined,
 ): boolean {
   if (!target) return false
 
   let focused = false
+  if (typeof target.focusContentViewGuest === 'function') {
+    try {
+      return target.focusContentViewGuest()
+    } catch {
+      return false
+    }
+  }
+
   try {
     if (typeof target.focus === 'function') {
       target.focus()
@@ -79,7 +91,7 @@ export function focusNativeContentView(
 
   try {
     if (typeof target.focusGuest === 'function') {
-      focused = target.focusGuest() || focused
+      return target.focusGuest()
     }
   } catch {
     return focused
@@ -96,12 +108,13 @@ export function focusTerminalContentView(
   if (!target || !isTerminalPageUrl(targetUrl)) return false
   if (!boundContentViewMatches(target, options.expectedWebContentsId)) return false
 
-  const focusedNative = focusNativeContentView(target)
-  const postedFocus =
-    postTerminalFocusMessage(target) ||
+  // Sending a page message does not establish native keyboard ownership.
+  // Keep the caller's focus intent pending until the viewport actually binds.
+  if (!focusNativeContentView(target)) return false
+  void (postTerminalFocusMessage(target) ||
     postTerminalFocusMessage(target.webContents, { includeLegacySend: true }) ||
-    postTerminalFocusMessage(target, { includeLegacySend: true })
-  return focusedNative || postedFocus
+    postTerminalFocusMessage(target, { includeLegacySend: true }))
+  return true
 }
 
 export async function focusTerminalContentViewWhenReady(

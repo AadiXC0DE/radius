@@ -30,6 +30,9 @@ export interface SiteMenuThreatProtectionSummary {
 }
 
 export interface SiteMenuShowRequest {
+  /** Exact native-shell source identity; omitted by legacy DOM callers. */
+  sourceTabId?: number
+  sourceCellId?: string | null
   /** Full URL of the active tab. */
   url: string
   /** Display hostname rendered in the "Connection is secure" footer. */

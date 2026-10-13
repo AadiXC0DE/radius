@@ -76,7 +76,7 @@ export class ChatTurnViewportProjector {
 
   applyBatch(events: readonly CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
-    this.reducer.apply(events, { isStreaming: false })
+    this.reducer.apply([...events], { isStreaming: false })
     for (const event of events) {
       if (!this.runTurnId.has(event.runId)) this.runTurnId.set(event.runId, event.turnId)
       if (event.kind !== 'turn.started' || event.payload.origin !== 'agent') continue

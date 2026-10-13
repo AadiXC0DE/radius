@@ -502,11 +502,11 @@ describe('UserMessage copy button', () => {
       )
     })
 
-    const previewSwatch = container.querySelector<HTMLElement>(
-      'button[aria-label="Preview screenshot.png"] span[aria-hidden="true"]',
+    const previewImage = container.querySelector<HTMLImageElement>(
+      'button[aria-label="Preview screenshot.png"] img',
     )
 
-    expect(previewSwatch?.style.backgroundImage).toContain('data:image/png;base64,preview')
+    expect(previewImage?.getAttribute('src')).toBe('data:image/png;base64,preview')
   })
 
   it('renders sent page references outside the read-only bubble with attachments', async () => {

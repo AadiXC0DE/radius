@@ -11,14 +11,12 @@ const {
   statSync,
   writeFileSync,
 } = require('node:fs')
-const { createWriteStream } = require('node:fs')
 const { spawn } = require('node:child_process')
 const { createHash } = require('node:crypto')
 const { homedir, tmpdir } = require('node:os')
-const http = require('node:http')
-const https = require('node:https')
 const path = require('node:path')
 const { localElectronHeaders, headerIdentity } = require('./lib/local-electron-headers.cjs')
+const { downloadText, downloadFile } = require('./lib/native-header-download.cjs')
 
 // Bump when the build args/flags or stamp shape change so all callers
 // invalidate their caches on next run.
@@ -271,47 +269,6 @@ function ensureNodeGypHeadersInstalled(headersCacheDirectory) {
   })
 }
 
-function requestUrl(url, onResponse) {
-  const client = url.startsWith('https:') ? https : http
-  return new Promise((resolve, reject) => {
-    const req = client.get(url, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume()
-        resolve(requestUrl(new URL(res.headers.location, url).toString(), onResponse))
-        return
-      }
-      if (res.statusCode !== 200) {
-        res.resume()
-        reject(new Error(`GET ${url} failed with ${res.statusCode}`))
-        return
-      }
-      resolve(onResponse(res))
-    })
-    req.on('error', reject)
-  })
-}
-
-async function downloadText(url) {
-  return requestUrl(url, (res) => new Promise((resolve, reject) => {
-    const chunks = []
-    res.on('data', (chunk) => chunks.push(chunk))
-    res.on('error', reject)
-    res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-  }))
-}
-
-async function downloadFile(url, destination) {
-  const tmp = `${destination}.tmp-${process.pid}`
-  await requestUrl(url, (res) => new Promise((resolve, reject) => {
-    const out = createWriteStream(tmp)
-    res.pipe(out)
-    res.on('error', reject)
-    out.on('error', reject)
-    out.on('finish', resolve)
-  }))
-  renameSync(tmp, destination)
-}
-
 function parseShasums(raw) {
   const checksums = new Map()
   for (const line of raw.trim().split('\n')) {
@@ -347,7 +304,7 @@ async function ensureElectronHeadersTarball() {
 
   mkdirSync(cacheDir, { recursive: true })
   if (!existsSync(tarballPath) || fileSha256(tarballPath) !== expected) {
-    await downloadFile(tarballUrl, tarballPath)
+    await downloadFile(tarballUrl, tarballPath, { expectedSha256: expected })
   }
   const actual = fileSha256(tarballPath)
   if (actual !== expected) {

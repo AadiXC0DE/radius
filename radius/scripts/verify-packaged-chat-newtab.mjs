@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
 import { spawn, spawnSync } from 'node:child_process'
+import { Buffer } from 'node:buffer'
 import { createServer } from 'node:net'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -53,7 +54,7 @@ function executableForApp(appPath) {
 }
 
 async function fetchJson(url) {
-  const response = await globalThis.fetch(url)
+  const response = await globalThis.fetch(url, { signal: globalThis.AbortSignal.timeout(5_000) })
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)
   return await response.json()
 }
@@ -64,9 +65,17 @@ class CdpClient {
     this.pending = new Map()
     this.opened = new Promise((resolve, reject) => {
       this.ws = new WebSocket(wsUrl)
-      this.ws.once('open', resolve)
-      this.ws.once('error', reject)
+      const timer = setTimeout(() => {
+        this.ws.terminate()
+        reject(new Error('CDP connection timed out'))
+      }, 5_000)
+      this.ws.once('open', () => { clearTimeout(timer); resolve() })
+      this.ws.once('error', (error) => { clearTimeout(timer); reject(error) })
       this.ws.on('message', (data) => this.onMessage(data))
+      this.ws.on('close', () => {
+        for (const pending of this.pending.values()) pending.reject(new Error('CDP connection closed'))
+        this.pending.clear()
+      })
     })
   }
 
@@ -85,14 +94,14 @@ class CdpClient {
     else pending.resolve(message.result ?? {})
   }
 
-  async send(method, params = {}) {
+  async send(method, params = {}, timeoutMs = COMMAND_TIMEOUT_MS) {
     await this.opened
     const id = this.nextId++
     return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
         reject(new Error(`CDP command timed out: ${method}`))
-      }, COMMAND_TIMEOUT_MS)
+      }, timeoutMs)
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer)
@@ -145,6 +154,7 @@ async function waitForHostClient(port, getLogs) {
     }
     for (const target of targets) {
       if (!target.webSocketDebuggerUrl || target.type !== 'page') continue
+      if (!/\/out\/renderer\/index\.html(?:\?|$)/u.test(target.url)) continue
       const client = new CdpClient(target.webSocketDebuggerUrl)
       try {
         const hostReady = await client.evaluate(
@@ -328,15 +338,141 @@ async function seedUserData(userDataDir) {
   return true
 }
 
-async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
+async function waitForBenchmark(client, getLogs) {
+  const deadline = Date.now() + APP_READY_TIMEOUT_MS
+  while (!await client.evaluate('Boolean(window.__browserShellBenchmark?.seedChatConversation)')) {
+    if (Date.now() > deadline) fail('Authenticated chat benchmark bridge did not become ready', getLogs())
+    await sleep(100)
+  }
+}
+
+async function verifyChatBindings(port, host, expected, getLogs, screenshotPrefix) {
+  const bindings = []
+  for (const entry of expected) {
+    await host.evaluate(`window.webContents.applyTabTransaction({
+      label: 'packaged-chat-recovery.activate',
+      operations: [{ type: 'activateTab', tab: ${entry.tabId} }],
+    })`)
+    const page = await waitForUsableChatTarget(port, { urlIncludes: `id=${entry.conversationId}`, getLogs })
+    const target = (await listChatTargets(port)).find((candidate) => candidate.id === page.targetId)
+    const guest = new CdpClient(target.webSocketDebuggerUrl)
+    try {
+      const binding = await guest.evaluate(`new Promise((resolve, reject) => {
+        const bridge = window.contentViewPage;
+        const timer = setTimeout(() => { unsubscribe(); reject(new Error('No bound chat snapshot')); }, 10000);
+        const unsubscribe = bridge.onMessage('chat:snapshot', (snapshot) => {
+          clearTimeout(timer); unsubscribe();
+          resolve({ chatId: snapshot.route?.chatId, found: snapshot.route?.found, title: snapshot.conversation?.label });
+        });
+        bridge.postMessage('chat:command', {
+          type: 'ready', chatId: ${JSON.stringify(entry.conversationId)},
+          capabilities: { surfaceOwnedTurnHydration: 1 },
+        });
+      })`, true)
+      if (binding?.chatId !== entry.conversationId || binding.found === false) {
+        fail(`Incorrect restored conversation binding: ${JSON.stringify({ entry, binding })}`, getLogs())
+      }
+      if (entry.transcriptMarker) {
+        const transcriptDeadline = Date.now() + 10_000
+        while (!await guest.evaluate(`document.body.innerText.includes(${JSON.stringify(entry.transcriptMarker)})`)) {
+          if (Date.now() > transcriptDeadline) fail(`Saved transcript did not restore for ${entry.conversationId}`, getLogs())
+          await sleep(100)
+        }
+      }
+      bindings.push({ ...entry, ...binding })
+      // Exercise the actual editor without submitting or starting an agent.
+      const draft = `Unsent draft for ${entry.conversationId}`
+      await guest.evaluate(`document.querySelector('[contenteditable="true"]').focus()`)
+      if (!await guest.evaluate(`document.querySelector('[contenteditable="true"]').textContent.includes(${JSON.stringify(draft)})`)) {
+        await guest.send('Input.insertText', { text: draft })
+      }
+      await sleep(100)
+      if (!await guest.evaluate(`document.querySelector('[contenteditable="true"]').textContent.includes(${JSON.stringify(draft)})`)) {
+        fail(`Restored composer rejected input for ${entry.conversationId}`, getLogs())
+      }
+      if (screenshotPrefix) {
+        const screenshot = await guest.send('Page.captureScreenshot', { format: 'png' })
+        await writeFile(`${screenshotPrefix}-${entry.conversationId}.png`, Buffer.from(screenshot.data, 'base64'))
+      }
+    } finally {
+      guest.close()
+    }
+  }
+  return bindings
+}
+
+async function verifyChatRecovery(port, client, getLogs) {
+  try {
+    await waitForBenchmark(client, getLogs)
+    const tabs = await client.evaluate('window.__browserShellBenchmark.snapshot()')
+    const chatTabs = tabs.filter((tab) => /^radius:\/\/chat/u.test(tab.url)).slice(0, 2)
+    if (chatTabs.length !== 2) fail('Recovery requires two real native chat tabs', getLogs())
+    const expected = []
+    for (const [index, tab] of chatTabs.entries()) {
+      const conversationId = `packaged-recovery-${index}`
+      await client.evaluate(`(() => {
+        window.__browserShellBenchmark.seedChatConversation(${JSON.stringify({
+          browserTabId: tab.tabId, conversationId, label: `Recovery ${index}`,
+        })});
+        return window.webContents.fromId(${tab.tabId}).loadURL(${JSON.stringify(`radius://chat/?id=${conversationId}`)});
+      })()`, true)
+      await waitForUsableChatTarget(port, { urlIncludes: `id=${conversationId}`, getLogs })
+      expected.push({ tabId: tab.tabId, conversationId })
+    }
+    await verifyChatBindings(port, client, expected, getLogs)
+    for (const entry of expected) {
+      entry.transcriptMarker = `Saved transcript for ${entry.conversationId}`
+      await client.evaluate(`(async () => {
+        const state = JSON.parse(localStorage.getItem('browser-shell.chat.host.v2'));
+        const pair = Object.entries(state.conversationsByScopeId).find(([, conversations]) =>
+          conversations.some(item => item.id === ${JSON.stringify(entry.conversationId)}));
+        if (!pair) throw new Error('Missing persisted conversation for transcript fixture');
+        const [scopeId, conversations] = pair;
+        const conversation = conversations.find(item => item.id === ${JSON.stringify(entry.conversationId)});
+        await window.browserShell.saveChatHistory({
+          scopeId, sessionId: conversation.id,
+          persistenceRootPath: conversation.workspace?.persistenceRootPath || state.tabExtrasById?.[${entry.tabId}]?.persistenceRootPath || scopeId,
+          state: { messages: [{ id: 'saved-' + conversation.id, role: 'user',
+            parts: [{ type: 'text', text: ${JSON.stringify(entry.transcriptMarker)} }], createdAt: Date.now() }],
+            persistence: { updatedAt: Date.now() } },
+        });
+      })()`, true)
+    }
+    const initialIds = await client.evaluate('window.webContents.getAll({ adopt: true }).map(tab => tab.id)')
+    for (const mode of ['reload', 'crash', 'crash']) {
+      console.error(`[packaged-chat-smoke] verifying host ${mode} with two bound chats`)
+      if (mode === 'crash') await client.send('Page.crash', {}, 5_000).catch(() => {})
+      else await client.send('Page.reload')
+      client.close()
+      client = await waitForHostClient(port, getLogs)
+      await waitForBenchmark(client, getLogs)
+      const actualIds = await client.evaluate('window.webContents.getAll({ adopt: true }).map(tab => tab.id)')
+      if (JSON.stringify(actualIds) !== JSON.stringify(initialIds)) {
+        fail(`Host ${mode} lost native tabs: ${JSON.stringify({ initialIds, actualIds })}`, getLogs())
+      }
+      await verifyChatBindings(port, client, expected, getLogs)
+    }
+    return { client, receipt: { expected, nativeIds: initialIds, hostReloads: 1, hostCrashes: 2 } }
+  } catch (error) {
+    client.close()
+    throw error
+  }
+}
+
+async function runScenario({ appPath, disableWarm, verifyLegacyAlias, verifyRestoredChats }) {
   const mode = disableWarm ? 'cold' : 'warm'
   const executable = executableForApp(appPath)
   const userDataDir = await mkdtemp(path.join(tmpdir(), `radius-packaged-chat-${disableWarm ? 'cold' : 'warm'}-`))
   const authenticatedMode = await seedUserData(userDataDir)
+  if (verifyRestoredChats && !authenticatedMode) {
+    await rm(userDataDir, { recursive: true, force: true })
+    fail('--verify-restored-chats requires RADIUS_PACKAGED_SMOKE_AUTH_STORE; authentication is never bypassed in a package')
+  }
   const port = await freePort()
   const env = {
     ...process.env,
     BROWSER_SHELL_USER_DATA_DIR: userDataDir,
+    RADIUS_HOME: path.join(userDataDir, 'radius-home'),
     BROWSER_SHELL_SKIP_STARTUP_NUX: '1',
     ELECTRON_ENABLE_LOGGING: '1',
     ELECTRON_OS_CRYPT_APP_NAME:
@@ -347,17 +483,23 @@ async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_OVERRIDE_DIST_PATH
 
-  const child = spawn(executable, [
-    `--remote-debugging-port=${port}`,
-    '--disable-features=CalculateNativeWinOcclusion',
-  ], {
-    env,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
   let output = ''
-  child.stdout.on('data', (chunk) => { output += String(chunk) })
-  child.stderr.on('data', (chunk) => { output += String(chunk) })
+  const launch = () => {
+    const child = spawn(executable, [
+      `--remote-debugging-port=${port}`,
+      '--disable-features=CalculateNativeWinOcclusion',
+      // Enable only with a disposable fixture, not an encrypted real login.
+      ...(process.env.RADIUS_PACKAGED_SMOKE_MOCK_KEYCHAIN === '1' ? ['--use-mock-keychain'] : []),
+    ], {
+      env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    child.stdout.on('data', (chunk) => { output += String(chunk) })
+    child.stderr.on('data', (chunk) => { output += String(chunk) })
+    return child
+  }
+  let child = launch()
   const getLogs = () => output.slice(-20_000)
   let client = null
   try {
@@ -368,15 +510,16 @@ async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
     if (authenticatedMode) {
       console.error(`[packaged-chat-smoke] ${mode}: waiting for initial authenticated chat renderer`)
       first = await waitForUsableChatTarget(port, { getLogs })
-      const existingTargetIds = new Set((await listChatTargets(port)).map((target) => target.id))
       await sleep(disableWarm ? 500 : 3_000)
       const shortcutHandled = await client.evaluate(
-        `window.browserShell.runBrowserShortcut('tabs.new', { source: 'keyboard' })`,
+        `window.browserShell.runBrowserShortcut('chat.new', { source: 'keyboard' })`,
         true,
       )
-      if (shortcutHandled !== true) fail('Packaged tabs.new shortcut was not handled', output)
+      if (shortcutHandled !== true) fail('Packaged chat.new shortcut was not handled', output)
       console.error(`[packaged-chat-smoke] ${mode}: waiting for second authenticated chat renderer`)
-      second = await waitForUsableChatTarget(port, { excludeTargetIds: existingTargetIds, getLogs })
+      // A warm tab already has a CDP target before adoption. Only exclude the
+      // first visible chat, not every pre-existing (including prewarmed) target.
+      second = await waitForUsableChatTarget(port, { excludeTargetIds: new Set([first.targetId]), getLogs })
     } else {
       console.error(`[packaged-chat-smoke] ${mode}: mounting first packaged chat surface`)
       await client.evaluate(mountDirectUrlExpression(
@@ -412,6 +555,44 @@ async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
       }
     }
 
+    let recovery = null
+    if (verifyRestoredChats) {
+      const result = await verifyChatRecovery(port, client, getLogs)
+      client = result.client
+      recovery = result.receipt
+      // Wait for Radius's own conversation persistence, then restart the
+      // entire app using the same disposable profile (no fabricated restore).
+      const durableDeadline = Date.now() + 10_000
+      while (!await client.evaluate(`(() => {
+        const state = JSON.parse(localStorage.getItem('browser-shell.chat.host.v2') || '{}');
+        const ids = Object.values(state.conversationsByScopeId || {}).flat().map(item => item.id);
+        return ${JSON.stringify(recovery.expected.map((entry) => entry.conversationId))}.every(id => ids.includes(id));
+      })()`)) {
+        if (Date.now() > durableDeadline) fail('Chat identities were not persisted before relaunch', getLogs())
+        await sleep(100)
+      }
+      await sleep(1_000)
+      console.error(`[packaged-chat-smoke] ${mode}: verifying full app restart with the same profile`)
+      client.close()
+      await stopApp(child)
+      child = launch()
+      client = await waitForHostClient(port, getLogs)
+      await waitForBenchmark(client, getLogs)
+      const restoredIds = await client.evaluate('window.webContents.getAll({ adopt: true }).map(tab => tab.id)')
+      if (JSON.stringify(restoredIds) !== JSON.stringify(recovery.nativeIds)) {
+        fail(`Full restart changed native tab identity: ${JSON.stringify({ expected: recovery.nativeIds, restoredIds })}`, getLogs())
+      }
+      const artifactDir = process.env.RADIUS_PACKAGED_SMOKE_ARTIFACT_DIR?.trim()
+      if (artifactDir) await mkdir(artifactDir, { recursive: true })
+      recovery.restoredBindings = await verifyChatBindings(
+        port, client, recovery.expected, getLogs, artifactDir ? path.join(artifactDir, mode) : null,
+      )
+      recovery.fullRestarts = 1
+      if (/Maximum call stack size exceeded|Minified React error #185|native startup restore invariant failed/u.test(output)) {
+        fail('Packaged chat initialization or native recovery regression detected', output)
+      }
+    }
+
     await sleep(IDLE_SETTLE_MS)
     const cpu = await sampleSustainedCpu(child.pid)
     if (cpu.sustained.length > 0) {
@@ -421,6 +602,7 @@ async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
     return {
       mode,
       authenticatedMode,
+      recovery,
       initialPage: first.page,
       newTabPage: second.page,
       legacyAliasPage: legacyAlias?.page ?? null,
@@ -435,15 +617,16 @@ async function runScenario({ appPath, disableWarm, verifyLegacyAlias }) {
 
 const cliArgs = process.argv.slice(2)
 const verifyLegacyAlias = !cliArgs.includes('--skip-legacy-alias')
+const verifyRestoredChats = cliArgs.includes('--verify-restored-chats')
 const appArgument = cliArgs.find((argument) => !argument.startsWith('--'))
 const appPath = appArgument ? path.resolve(appArgument) : ''
 if (!appPath || !existsSync(appPath)) {
-  console.error('Usage: node scripts/verify-packaged-chat-newtab.mjs /path/to/Radius.app [--skip-legacy-alias]')
+  console.error('Usage: node scripts/verify-packaged-chat-newtab.mjs /path/to/Radius.app [--skip-legacy-alias] [--verify-restored-chats]')
   process.exit(2)
 }
 
 const results = []
 for (const disableWarm of [false, true]) {
-  results.push(await runScenario({ appPath, disableWarm, verifyLegacyAlias }))
+  results.push(await runScenario({ appPath, disableWarm, verifyLegacyAlias, verifyRestoredChats }))
 }
 console.log(JSON.stringify({ ok: true, appPath, results }, null, 2))

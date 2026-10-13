@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { getRadiusConfig } from './radius-config'
 
 import { app, session, type Session } from 'electron'
 
@@ -41,7 +42,7 @@ import {
 import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
 import { getAppearanceSnapshot } from '@main/features/appearance/appearance-controller'
 import { readRadiusDeclaredChatDefaults } from './radius-settings-toml'
-import { getNativeSettingsUpdatePhase } from './settings-ui-state'
+import { getNativeUpdatePresentation } from '@shared/updates/native-update-presentation'
 import {
   getNativeChatAgentConnectState,
   getNativeHarnessSetupLaneConnectState,
@@ -1245,11 +1246,10 @@ export async function buildNativeSettingsSnapshot(
     declaredChatDefaults?.model,
     declaredChatDefaults?.intelligenceLevel,
   )
-  const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
+  const updateState = getBrowserShellUpdateState()
+  const effectiveUpdateChannel = updateState.requestedChannel
+  const updatePresentation = getNativeUpdatePresentation(updateState)
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
-  const updatePhase = getNativeSettingsUpdatePhase()
-  const updateStatusAccessory: NativeSettingsInfoRowSnapshot['statusAccessory'] =
-    updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
 
   // Harness auth is collected separately per setup lane below. Avoid running
   // every harness's default auth probe here as well, which used to launch the
@@ -1585,6 +1585,11 @@ export async function buildNativeSettingsSnapshot(
           toolbarIcon: pane.toolbarIcon,
           rows: [
             sectionHeader('files-header', 'Files'),
+            infoRow('radius-config', 'Open config.toml', {
+              description: getRadiusConfig().diagnostic ?? 'One file for settings, shortcuts and Actions. Changes reload automatically.',
+              value: getRadiusConfig().path,
+              actionPayload: { type: 'open-radius-config' },
+            }),
             infoRow('preferred-editor', 'Default IDE', {
               value: getPreferredEditorLabel(preferences.preferredEditor),
               menuOptions: buildPreferredEditorMenuOptions(preferences.preferredEditor),
@@ -1601,13 +1606,13 @@ export async function buildNativeSettingsSnapshot(
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
             infoRow('default-chat-model', 'Default model', {
-              description: 'Model new agent chats start with. Saved to ~/.radius/settings.toml.',
+              description: 'Model new agent chats start with. Saved to ~/.radius/config.toml.',
               value: defaultChatModelMenu.value,
               menuOptions: defaultChatModelMenu.menuOptions,
             }),
             ...(defaultChatEffortMenu
               ? [infoRow('default-chat-effort', 'Default effort', {
-                  description: 'Reasoning effort new agent chats start with. Saved to ~/.radius/settings.toml.',
+                  description: 'Reasoning effort new agent chats start with. Saved to ~/.radius/config.toml.',
                   value: defaultChatEffortMenu.value,
                   menuOptions: defaultChatEffortMenu.menuOptions,
                 })]
@@ -1669,14 +1674,16 @@ export async function buildNativeSettingsSnapshot(
             sectionHeader('updates-header', 'Updates'),
             infoRow('update-channel', 'Channel', {
               value: getUpdateChannelLabel(effectiveUpdateChannel),
+              buttonEnabled: updatePresentation.enabled,
               menuOptions: buildUpdateChannelMenuOptions(effectiveUpdateChannel),
             }),
             infoRow('check-for-updates', 'Update App', {
-              buttonLabel: 'Check for Updates',
-              buttonEnabled: updatePhase !== 'checking',
-              statusAccessory: updateStatusAccessory,
+              buttonLabel: updatePresentation.buttonLabel,
+              buttonEnabled: updatePresentation.enabled,
+              description: updatePresentation.detail,
+              statusAccessory: updatePresentation.statusAccessory,
               reserveStatusAccessory: true,
-              actionPayload: { type: 'check-for-updates' },
+              actionPayload: { type: updatePresentation.action },
             }),
 
             sectionHeader('system-header', 'System'),
@@ -1704,6 +1711,8 @@ export async function buildNativeSettingsSnapshot(
     metadata: {
       profileId: options?.profileId,
       workspacePath: options?.workspacePath,
+      createProfile: options?.createProfile,
+      sourceWindowId: options?.sourceWindowId,
     },
   }
 }

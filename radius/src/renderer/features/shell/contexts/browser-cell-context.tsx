@@ -7,15 +7,6 @@ import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-mana
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserCellActions } from '@renderer/features/shell/hooks/use-browser-cell-actions'
 
-export interface BrowserCellChatButton {
-  /** True when the chat button should render on this cell. */
-  eligible: boolean
-  /** True when the panel is opening; reserve the slot to prevent layout flicker. */
-  reserveSlot: boolean
-  /** Toggle handler for this cell's page-level chat button. */
-  onToggle: (() => void) | undefined
-}
-
 export interface BrowserCellPermissions {
   pending: PendingPermissionPrompt | null
   registerAnchor: ((rect: DOMRect | null) => void) | undefined
@@ -43,7 +34,6 @@ export interface BrowserCellContextValue {
   permissions: BrowserCellPermissions
   bookmark: UseBookmarkStateResult
 
-  chatButton: BrowserCellChatButton
 
   /** Forward the cell's bound `<contentview>` element into the
    *  active-contentview registry. Closure over `leaf.id` so the

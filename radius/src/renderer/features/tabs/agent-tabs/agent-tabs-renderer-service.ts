@@ -4,7 +4,7 @@ import type {
 } from '@shared/tabs/agent-tabs'
 import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
-import type { BrowserState, BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
@@ -21,8 +21,8 @@ import {
 } from './agent-tabs-snapshots.ts'
 
 export type AgentTabsRuntime = {
-  browser: BrowserState
-  tabGroups: TabGroup[]
+  browser: { tabs: readonly BrowserTab[] }
+  tabGroups: readonly TabGroup[]
   createTab: (url?: string, activate?: boolean) => Promise<number | null>
   closeTab: (tabId: number) => Promise<void>
   switchTab: (tabId: number) => Promise<void>
@@ -81,6 +81,7 @@ function fallbackTabFromWebContents(
   const openerTabId = typeof typed.openerTabId === 'number' ? typed.openerTabId : -1
   return {
     tabId: wc.id,
+    webContentsId: wc.id,
     openerTabId,
     browserTabId,
     browserOpenerTabId: openerTabId,

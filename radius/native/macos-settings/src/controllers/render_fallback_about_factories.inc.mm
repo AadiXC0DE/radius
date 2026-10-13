@@ -84,6 +84,8 @@
       [self.paneContainer addSubview:labelField];
 
       NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(tableOriginX + labelWidth + gap, y, valueWidth, 26.0) pullsDown:NO];
+      popup.enabled = buttonEnabled;
+      popup.identifier = [@"radius.settings." stringByAppendingString:NativeString(row[@"id"], @"")];
       popup.target = self;
       popup.action = @selector(settingsPopupSelectionChanged:);
       popup.controlSize = NSControlSizeRegular;
@@ -125,6 +127,7 @@
     // Button row: render a centered button instead of label-value pair
     if (buttonLabel.length > 0) {
       NSButton* btn = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
+      btn.identifier = [@"radius.settings." stringByAppendingString:NativeString(row[@"id"], @"")];
       objc_setAssociatedObject(btn, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       btn.enabled = buttonEnabled;
       [btn sizeToFit];
@@ -165,6 +168,25 @@
       }
 
       y += 34.0;
+      NSString* detail = NativeString(DictionaryValue(row, @"description"), @"");
+      if (detail.length > 0) {
+        CGFloat detailWidth = MIN(420.0, paneWidth - 80.0);
+        NSTextField* detailField = [NSTextField wrappingLabelWithString:detail];
+        detailField.identifier = [btn.identifier stringByAppendingString:@".detail"];
+        detailField.font = [NSFont systemFontOfSize:12];
+        detailField.textColor = [NSColor secondaryLabelColor];
+        detailField.alignment = NSTextAlignmentCenter;
+        detailField.preferredMaxLayoutWidth = detailWidth;
+        detailField.selectable = YES;
+        detailField.toolTip = detail;
+        CGFloat detailHeight = ceil([detail boundingRectWithSize:NSMakeSize(detailWidth, CGFLOAT_MAX)
+          options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+          attributes:@{NSFontAttributeName: detailField.font}
+          context:nil].size.height) + 4.0;
+        detailField.frame = NSMakeRect(floor((paneWidth - detailWidth) / 2.0), y, detailWidth, detailHeight);
+        [self.paneContainer addSubview:detailField];
+        y += detailHeight + 8.0;
+      }
       continue;
     }
 
@@ -373,6 +395,7 @@
 }
 
 - (void)closeProfileSheet {
+  self.profileSheetSourceWindowId = nil;
   if (!self.profileSheet || !self.window) {
     self.profileSheet = nil;
     self.profileSheetInput = nil;
@@ -430,6 +453,10 @@
 
 - (void)showCreateProfileSheet:(id)sender {
   if (!self.window) return;
+  if ([self.profileSheetMode isEqualToString:@"create"] && self.profileSheet) {
+    [self.profileSheet makeFirstResponder:self.profileSheetInput];
+    return;
+  }
   [self closeProfileSheet];
 
   NSPanel* sheet = [self makeProfileSheetWithSize:NSMakeSize(455, 220)];
@@ -459,6 +486,8 @@
   self.profileSheetInput = input;
   self.profileSheetConfirmButton = confirmButton;
   self.profileSheetMode = @"create";
+  id sourceWindowId = DictionaryValue(DictionaryValue(self.snapshot, @"metadata"), @"sourceWindowId");
+  self.profileSheetSourceWindowId = [sourceWindowId isKindOfClass:NSNumber.class] ? sourceWindowId : nil;
   self.profileSheetProfileItem = nil;
   [self updateProfileSheetConfirmButtonState];
 
@@ -466,7 +495,7 @@
         completionHandler:^(NSModalResponse returnCode) {
           [sheet orderOut:nil];
         }];
-  [self.window makeFirstResponder:input];
+  [sheet makeFirstResponder:input];
   (void)sender;
 }
 

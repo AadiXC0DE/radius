@@ -18,16 +18,18 @@ function sourceBetween(source: string, start: string, end: string): string {
 }
 
 test('active tab context writes project workspace extras atomically', () => {
-  const hostSource = readRadiusSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const hostSource = readRadiusSource(
+    'src/renderer/features/chat/host/renderer-chat-conversation-service.ts',
+  )
   const syncFieldsEqualSource = sourceBetween(
     hostSource,
     'function tabExtrasSyncFieldsEqual',
-    'type RuntimeSelectionByConversationId',
+    'function browserTabsEqual',
   )
   const setActiveTabContextSource = sourceBetween(
     hostSource,
-    'const setActiveBrowserTabContext',
-    'const getSelectedConversationForTab',
+    'readonly setActiveBrowserTabContext',
+    'readonly syncBrowserTabs',
   )
 
   assert.match(syncFieldsEqualSource, /workspaceKind/)
@@ -45,6 +47,12 @@ test('project tab grouping is attach-time, not a continuous extras reconciliatio
   const runtimeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const newtabSource = readRadiusSource('src/renderer/internal-pages/newtab/NewTab.tsx')
   const newtabCommandHandlersSource = readRadiusSource('src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts')
+  const projectCommandSource = readRadiusSource(
+    'src/renderer/features/tabs/runtime/renderer-project-command-service.ts',
+  )
+  const workspaceModelSource = readRadiusSource(
+    'src/renderer/features/tabs/workspace/tab-workspace-model.ts',
+  )
   const createGroupWithTabSource = sourceBetween(
     runtimeSource,
     'const createGroupWithTab = React.useCallback',
@@ -54,10 +62,12 @@ test('project tab grouping is attach-time, not a continuous extras reconciliatio
   assert.doesNotMatch(tabsContextSource, /deriveProjectChatTabGroupInputs/)
   assert.doesNotMatch(tabsContextSource, /reconcileManagedProjectTabGroups/)
   assert.match(tabsContextSource, /attachProjectToBrowserTabAndGroup/)
-  assert.match(tabsContextSource, /organizeTabIntoProjectGroup/)
-  assert.match(tabsContextSource, /managed:\s*false/)
-  assert.match(createGroupWithTabSource, /getWebContentsNamespace\(\)\.groupTabs\(\[tabId\]\)/)
-  assert.match(createGroupWithTabSource, /syncTabs\(\)/)
+  assert.doesNotMatch(tabsContextSource, /organizeTabIntoProjectGroup/)
+  assert.match(projectCommandSource, /readonly attachWorkspaceTab/)
+  assert.match(workspaceModelSource, /commitProjectAttachment\(input:/)
+  assert.match(workspaceModelSource, /managed:\s*false/)
+  assert.match(createGroupWithTabSource, /model\.createGroup\(tabId, options\)/)
+  assert.doesNotMatch(createGroupWithTabSource, /getWebContentsNamespace\(\)\.groupTabs/)
   assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
   assert.match(newtabSource, /sendNewtabSelectRecentProject\(post/)
   assert.match(newtabSource, /sendNewtabRemoveProject\(post\)/)
@@ -69,20 +79,15 @@ test('project tab grouping is attach-time, not a continuous extras reconciliatio
 })
 
 test('worktree creation opens through the workspace-tab orchestration path', () => {
-  const tabsContextSource = readRadiusSource('src/renderer/features/tabs/context/tabs-context.tsx')
-  const worktreeDialogsSource = readRadiusSource('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx')
-  const newtabAttachProjectSource = readRadiusSource('src/renderer/features/tabs/hooks/use-newtab-attach-project-subscription.ts')
+  const projectCommandSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-project-command-service.ts')
+  const projectWorkspaceSource = readRadiusSource('src/renderer/features/tabs/runtime/project-workspace-service.ts')
+  const newtabAttachProjectSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-newtab-attachment-service.ts')
   const chatPageSource = readRadiusSource('src/renderer/internal-pages/chat/main.tsx')
   const workspaceDescriptorSource = readRadiusSource('src/renderer/features/tabs/lib/workspace-tab-descriptor.ts')
   const openWorkspaceTabSource = sourceBetween(
-    tabsContextSource,
-    'const openWorkspaceTabWithProjectGroup = React.useCallback',
-    'const openCreatedWorktreeTab = React.useCallback',
-  )
-  const openCreatedWorktreeTabSource = sourceBetween(
-    tabsContextSource,
-    'const openCreatedWorktreeTab = React.useCallback',
-    'const handleWorktreeDeleted = React.useCallback',
+    projectCommandSource,
+    'private readonly openWorkspaceTab',
+    'private readonly handleWorktreeDeleted',
   )
   const chatPageProjectAttachSource = sourceBetween(
     chatPageSource,
@@ -90,20 +95,18 @@ test('worktree creation opens through the workspace-tab orchestration path', () 
     'const toggleBranchMenu = React.useCallback',
   )
 
-  assert.match(openWorkspaceTabSource, /runtime\.createTabInNewGroup/)
-  assert.match(openWorkspaceTabSource, /runtime\.createTabInNewGroup\([\s\S]*options\.activate !== false/)
-  assert.match(openCreatedWorktreeTabSource, /activate:\s*true/)
-  assert.doesNotMatch(openCreatedWorktreeTabSource, /shouldPreserveActiveStreamingChat/)
-  assert.match(tabsContextSource, /@renderer\/features\/tabs\/lib\/workspace-tab-descriptor/)
-  assert.doesNotMatch(tabsContextSource, /function workspaceLabelForTabDescriptor/)
+  assert.match(openWorkspaceTabSource, /createBackgroundTab\(buildAttachedWorkspaceNewtabUrl\(workspace\)/)
+  assert.match(openWorkspaceTabSource, /this\.attachment\.attach\(\{/)
+  assert.match(openWorkspaceTabSource, /await context\.setActiveTab\(tabId\)/)
+  assert.match(projectCommandSource, /preserveActiveStreamingChat/)
+  assert.match(projectCommandSource, /@renderer\/features\/tabs\/lib\/workspace-tab-descriptor/)
+  assert.doesNotMatch(projectCommandSource, /function workspaceLabelForTabDescriptor/)
   assert.match(workspaceDescriptorSource, /projectAttached/)
   assert.match(workspaceDescriptorSource, /projectToWorkspaceTabDescriptor/)
 
-  assert.match(worktreeDialogsSource, /onCreationPrepared/)
-  assert.match(worktreeDialogsSource, /openWorkspaceOnce\(payload\.workspace\)/)
-  assert.match(worktreeDialogsSource, /openWorkspaceOnce\(response\.workspace\)/)
-  assert.doesNotMatch(worktreeDialogsSource, /runtime\.createTab/)
-  assert.doesNotMatch(worktreeDialogsSource, /recentProjectsStore/)
+  assert.match(projectWorkspaceSource, /currentContext\.openWorkspaceTab\(response\.workspace/)
+  assert.doesNotMatch(projectWorkspaceSource, /runtime\.createTab/)
+  assert.doesNotMatch(projectWorkspaceSource, /recentProjectsStore/)
   assert.doesNotMatch(newtabAttachProjectSource, /recentProjectsStore/)
   assert.match(chatPageProjectAttachSource, /sendChatSurfaceAttachProject\(post\)/)
   assert.match(chatPageProjectAttachSource, /sendChatSurfaceSelectRecentProject\(post/)
@@ -130,18 +133,18 @@ test('chat tab restore metadata carries workspace identity', () => {
 })
 
 test('chat context identity carries workspace metadata for URL-only restores', () => {
-  const hostSource = readRadiusSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const contextServiceSource = readRadiusSource('src/renderer/features/chat/host/renderer-chat-context-service.ts')
   const sharedChatContractSource = readRadiusSource('src/shared/chat/contracts.ts')
-  const bridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const bridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const hostIdentityTypeSource = sourceBetween(
-    hostSource,
+    contextServiceSource,
     'export interface BrowserShellChatIdentity',
     'export interface BrowserShellChatContext',
   )
   const resolveContextSource = sourceBetween(
-    hostSource,
-    'const resolveChatContext = React.useCallback',
-    'const activeChatContext = React.useMemo',
+    contextServiceSource,
+    'readonly resolveChatContext =',
+    'export const rendererChatContextService',
   )
   const buildProjectSnapshotSource = sourceBetween(
     bridgeSource,
@@ -163,9 +166,11 @@ test('chat context identity carries workspace metadata for URL-only restores', (
   assert.match(buildProjectSnapshotSource, /sourceProjectPath: identity\?\.sourceProjectPath \?\? extras\?\.sourceProjectPath \?\? null/)
 })
 
-test('ordinary new tabs clear stale chat host project extras', () => {
+test('destroyed tabs clear stale chat host project extras outside React', () => {
   const tabsContextSource = readRadiusSource('src/renderer/features/tabs/context/tabs-context.tsx')
-  const activeTabHostSyncSource = readRadiusSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')
+  const activeTabHostSyncSource = readRadiusSource(
+    'src/renderer/features/tabs/runtime/renderer-chat-browser-state-service.ts',
+  )
   const addTabSource = sourceBetween(
     tabsContextSource,
     'const addTab = React.useCallback',
@@ -177,10 +182,9 @@ test('ordinary new tabs clear stale chat host project extras', () => {
     'const tabsFrameActionRef = React.useRef',
   )
 
-  assert.match(addTabSource, /await runtime\.addTab\(url\)/)
-  assert.match(addTabSource, /removeBrowserTab\(tabId\)/)
-  assert.match(addTabSource, /await runtime\.addTabToRight\(tabId\)/)
-  assert.match(addTabSource, /removeBrowserTab\(createdTabId\)/)
+  assert.match(addTabSource, /return runtime\.addTab\(url\)/)
+  assert.match(addTabSource, /return runtime\.addTabToRight\(tabId\)/)
+  assert.doesNotMatch(addTabSource, /removeBrowserTab/)
   assert.match(contextValueSource, /addTab,\s*\n\s*addTabToRight,/)
   assert.doesNotMatch(contextValueSource, /addTab:\s*runtime\.addTab/)
   assert.doesNotMatch(contextValueSource, /addTabToRight:\s*runtime\.addTabToRight/)

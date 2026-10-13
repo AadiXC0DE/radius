@@ -19,8 +19,14 @@ import {
   type BrowserShellJavaScriptDialogResponse,
 } from '@shared/dialogs/contracts'
 import { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE } from '@shared/files/contracts'
+import {
+  getNativeBrowserShellDialogPresentation,
+  subscribeNativeBrowserShellPresentation,
+} from '@main/features/native-shell/native-browser-shell'
+import { trackNativeJavaScriptDialogPresentation } from './native-javascript-dialog-presentation'
 
 const activeJavaScriptDialogOwners = new Map<string, number>()
+const nativePresentationDialogIds = new Set<string>()
 
 function isFileDiscardConfirmation(request: BrowserShellJavaScriptDialogRequest): boolean {
   if (request.kind !== 'confirm' || request.message !== FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE) return false
@@ -154,6 +160,25 @@ async function showNativeJavaScriptDialog(
     rendererDialogId,
   )
   activeJavaScriptDialogOwners.set(promptId, ownerWebContentsId)
+  const readNativePresentation = () => typeof request.ownerTabId === 'number'
+    ? getNativeBrowserShellDialogPresentation(parent.webContents, request.ownerTabId)
+    : undefined
+  const presentation = request.presentationScope === 'page' ? readNativePresentation() : undefined
+  const effectiveRequest = presentation ? { ...request, ...presentation } : request
+  let stopTracking = () => {}
+  const trackPresentation = () => {
+    if (!presentation) return
+    nativePresentationDialogIds.add(promptId)
+    stopTracking = trackNativeJavaScriptDialogPresentation({
+      read: readNativePresentation,
+      subscribe: (listener) => subscribeNativeBrowserShellPresentation(parent.webContents, listener),
+      apply: (current) => {
+        if (current.pageViewportBounds) bridge.setWorktreeDialogBounds(promptId, current.pageViewportBounds)
+        bridge.setWorktreeDialogVisible(promptId, current.visible)
+        bridge.setWorktreeDialogKeyboardActive(promptId, current.visible && current.keyboardActive)
+      },
+    })
+  }
   const requestFocusOwner = () => {
     if (activeJavaScriptDialogOwners.get(promptId) !== ownerWebContentsId) {
       return
@@ -168,23 +193,27 @@ async function showNativeJavaScriptDialog(
   }
   try {
     if (request.kind === 'prompt') {
-      const result = await bridge.showWorktreeCreateDialogWithShowFailure(
+      const pendingResult = bridge.showWorktreeCreateDialogWithShowFailure(
         promptId,
         parent.getNativeWindowHandle(),
-        nativeJavaScriptPromptPayload(request),
+        nativeJavaScriptPromptPayload(effectiveRequest),
         requestFocusOwner,
       )
+      trackPresentation()
+      const result = await pendingResult
       if (result.decision === 'show-failed') return null
       if (result.decision !== 'accept') return { action: 'cancel' }
       return { action: 'accept', value: result.value }
     }
 
-    const decision = await bridge.showWorktreeDeleteDialogWithShowFailure(
+    const pendingDecision = bridge.showWorktreeDeleteDialogWithShowFailure(
       promptId,
       parent.getNativeWindowHandle(),
-      nativeJavaScriptDialogPayload(request),
+      nativeJavaScriptDialogPayload(effectiveRequest),
       requestFocusOwner,
     )
+    trackPresentation()
+    const decision = await pendingDecision
     if (decision === 'show-failed') return null
     if (request.kind === 'alert') return { action: 'accept' }
     return decision === 'accept' ? { action: 'accept' } : { action: 'cancel' }
@@ -192,6 +221,8 @@ async function showNativeJavaScriptDialog(
     console.warn('[browser-shell:dialogs] native JavaScript dialog failed', error)
     return null
   } finally {
+    stopTracking()
+    nativePresentationDialogIds.delete(promptId)
     activeJavaScriptDialogOwners.delete(promptId)
   }
 }
@@ -250,6 +281,7 @@ export function registerJavaScriptDialogHandlers(): void {
       if (activeJavaScriptDialogOwners.get(dialogId) !== event.sender.id) {
         return
       }
+      if (nativePresentationDialogIds.has(dialogId)) return
       const bridge = getNativeWorktreeDeleteDialogBridge()
       if (request.pageViewportBounds) {
         bridge.setWorktreeDialogBounds(dialogId, request.pageViewportBounds)

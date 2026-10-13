@@ -29,6 +29,8 @@ function harness() {
     url = 'file:///fixture/renderer/index.html'
     bounds = { x: 100, y: 100, width: 1200, height: 800 }
     sent: Array<{ channel: string; payload: unknown }> = []
+    nativeTabIds: number[] = []
+    getBrowserTabs() { return this.nativeTabIds.map((id) => ({ id })) }
     webContents = Object.assign(new EventEmitter(), {
       capturePage: () => capture(),
       send: (channel: string, payload: unknown) => this.sent.push({ channel, payload }),
@@ -79,6 +81,15 @@ function harness() {
         screen: { getCursorScreenPoint: () => ({ x: 150, y: 120 }) },
       }
       if (name.endsWith('/native-tab-tearout-preview-bridge')) return { createNativeTabTearOutPreviewBridge: () => bridge }
+      if (name.endsWith('/native-browser-shell')) return {
+        getNativeBrowserShellTearOutTargetLayout: () => undefined,
+        nativeBrowserShellTearOutSource: () => null,
+        updateNativeBrowserShellTearOutTarget: () => false,
+      }
+      if (name.endsWith('/native-sidebar-overlay-bridge')) return {
+        getNativeSidebarOverlayBridge: () => ({ setSuppressedForNativeTarget() {} }),
+      }
+      if (name.endsWith('/tab-tearout-snapshot')) return { captureTearOutContentSnapshot: async () => undefined }
       if (name.endsWith('/native-appearance')) return { getNativeAppearanceForWindow: () => 'dark' }
       if (name.endsWith('/tab-tearout-debug-store')) return { getTabTearOutDebugConfig: () => ({}) }
       if (name.startsWith('@main/')) return load(resolve(root, 'src/main', name.slice(6) + '.ts'))
@@ -169,8 +180,9 @@ test('a new-window drop allocates once at release and exposes adoption before bo
   const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
   assert.equal(pending.tab.id, 81)
   assert.equal(pending.transferToken, 'transfer')
-  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target), null)
-  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
+  assert.deepEqual(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target), pending,
+    'retain the transfer receipt until its authenticated native ACK')
+  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId, transferToken: 'transfer' }, target)
   assert.equal(target.visible, true)
   assert.equal(target.destroyed, false)
   assert.equal(h.source.destroyed, true)
@@ -189,6 +201,8 @@ test('a drop into an existing split row allocates no window and uses tab-aligned
   }, target)
   const { previewSessionId } = await h.begin()
   h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL, { previewSessionId, pointer: { x: 1650, y: 120 } })
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), null,
+    'a cross-window target takes precedence over a stale source split magnet')
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
   const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
   assert.equal(pending.insertionIndex, 2)
@@ -197,6 +211,15 @@ test('a drop into an existing split row allocates no window and uses tab-aligned
   h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
   assert.equal(h.source.destroyed, true)
   assert.equal(target.destroyed, false)
+})
+
+test('split targets cannot be read from another window or an ended preview', async () => {
+  const h = harness()
+  const { previewSessionId } = await h.begin()
+  const otherWindow = h.addWindow()
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }, otherWindow), null)
+  h.call(channels.TEAROUT_PREVIEW_CANCEL_CHANNEL, { previewSessionId })
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), null)
 })
 
 test('a failed window constructor rejects commit and releases the preview for source rollback', async () => {
@@ -223,15 +246,14 @@ test('source close during capture cannot create an orphan preview or hidden wind
   assert.equal(h.panels.length, 0)
 })
 
-test('an unconsumed adoption timeout returns the tab to its source and closes the failed target', async () => {
+test('an unconsumed timeout rejects the handoff without transferring or recreating source tabs', async () => {
   const h = harness()
   const { previewSessionId } = await h.begin()
-  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
   h.documentReady()
   h.expireTimers()
-  const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL)
-  assert.equal(pending.tab.id, 81)
-  assert.equal(pending.insertionIndex, Number.MAX_SAFE_INTEGER)
+  await assert.rejects(commit, /not accepted/)
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
   assert.equal(h.source.destroyed, false)
   assert.equal(h.created[0].destroyed, true)
 })
@@ -291,7 +313,7 @@ test('a cold group destination keeps its pending transfer until its shell docume
   assert.equal(target.destroyed, false)
   const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
   assert.deepEqual(pending.group, group)
-  assert.equal(h.timers.size, 0)
+  assert.equal(h.timers.size, 1, 'a claim is not a transfer ACK')
   h.advanceTime(30_000)
   h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
   assert.equal(target.visible, true)
@@ -301,18 +323,16 @@ test('a cold group destination keeps its pending transfer until its shell docume
 })
 
 for (const failure of ['main-frame load', 'renderer gone', 'window closed'] as const) {
-  test(`an unconsumed destination ${failure} returns the transfer without waiting for document readiness`, async () => {
+  test(`an unconsumed destination ${failure} rejects the handoff without waiting for document readiness`, async () => {
     const h = harness()
     const { previewSessionId } = await h.begin()
-    h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+    const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
     const target = h.created[0]
     if (failure === 'main-frame load') target.webContents.emit('did-fail-load', {}, -105, 'failed', target.url, true)
     else if (failure === 'renderer gone') target.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
     else target.close()
-    const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL)
-    assert.equal(pending.tab.id, 81)
-    assert.equal(pending.insertionIndex, Number.MAX_SAFE_INTEGER)
-    assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null, 'fallback is queued only once')
+    await assert.rejects(commit, /not accepted/)
+    assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null, 'source retained its handles')
     assert.equal(h.source.destroyed, false)
     assert.equal(target.destroyed, true)
     assert.equal(h.timers.size, 0)
@@ -335,7 +355,7 @@ test('subframe failure or a superseded load does not cancel the destination shel
   h.documentReady()
   h.advanceTime(5_000)
   assert.equal(target.destroyed, true, 'a ready but unconsumed shell still expires')
-  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL).tab.id, 81)
+  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
   assert.equal(target.webContents.eventNames().length, 0)
 })
 
@@ -348,7 +368,7 @@ test('a consumed transfer is not rolled back by a later host renderer failure', 
   target.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
   assert.equal(target.destroyed, false)
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
-  assert.equal(target.webContents.eventNames().length, 0)
+  assert.ok(target.webContents.eventNames().length > 0, 'continue watching until the actual ACK')
   h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
   assert.equal(target.visible, true)
   assert.equal(h.source.destroyed, true)
@@ -367,7 +387,7 @@ test('closing the source during destination loading releases its listeners and p
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target), null)
 })
 
-test('closing an existing destination before it claims a transfer returns it to the source', async () => {
+test('closing an existing destination rejects the handoff and leaves the source alive', async () => {
   const h = harness()
   const target = h.addWindow()
   h.call(channels.TEAROUT_TARGET_BAR_LAYOUT_CHANNEL, {
@@ -376,12 +396,73 @@ test('closing an existing destination before it claims a transfer returns it to 
   }, target)
   const { previewSessionId } = await h.begin()
   h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL, { previewSessionId, pointer: { x: 1650, y: 120 } })
-  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
   assert.equal(h.timers.size, 1, 'an existing shell is already ready')
   target.close()
-  assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL).tab.id, 81)
+  await assert.rejects(commit, /not accepted/)
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
   assert.equal(h.source.destroyed, false)
   assert.equal(h.timers.size, 0)
   assert.equal(target.webContents.eventNames().length, 0)
+})
+
+test('claiming a rejected native transfer does not strand the source or leak a hidden window', async () => {
+  const h = harness()
+  h.source.nativeTabIds = [81]
+  const { previewSessionId } = await h.begin()
+  const receipt = { previewSessionId, transferToken: 'failed-transfer' }
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, {
+    ...receipt, closeSourceWindow: true,
+    tab: { ...h.tab, tabId: 81, webContentsId: 81 },
+  })
+  const target = h.created[0]
+  h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  assert.equal(h.call(channels.TEAROUT_TARGET_FAILED_CHANNEL, receipt, h.source), false)
+  assert.equal(h.call(channels.TEAROUT_TARGET_FAILED_CHANNEL,
+    { ...receipt, transferToken: 'stale' }, target), false)
+  assert.equal(h.call(channels.TEAROUT_TARGET_FAILED_CHANNEL, receipt, target), true)
+  await assert.rejects(commit, /not accepted/)
+  assert.deepEqual(h.source.nativeTabIds, [81])
+  assert.equal(h.source.destroyed, false)
+  assert.equal(target.destroyed, true)
+  assert.equal(h.call(channels.TEAROUT_HAS_PENDING_CHANNEL, {}, target), false)
+  assert.equal(h.timers.size, 0)
+})
+
+test('commit resolves on the destination ACK, not window allocation, and preserves new source tabs', async () => {
+  const h = harness()
+  const { previewSessionId } = await h.begin()
+  const receipt = { previewSessionId, transferToken: 'accepted-transfer' }
+  let completed = false
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { ...receipt, closeSourceWindow: true })
+    .then(() => { completed = true })
+  await Promise.resolve()
+  assert.equal(completed, false)
+  const target = h.created[0]
+  assert.equal(h.call(channels.TEAROUT_TARGET_FAILED_CHANNEL, receipt, target), false,
+    'a presentation error cannot roll back tabs no longer owned by the source')
+  h.source.nativeTabIds = [99] // Cmd+T while the destination was loading.
+  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, receipt, target)
+  await commit
+  assert.equal(completed, true)
+  assert.equal(h.source.destroyed, false)
+  assert.equal(target.visible, true)
+})
+
+test('a claimed but untransferred handoff times out safely against actual native ownership', async () => {
+  const h = harness()
+  h.source.nativeTabIds = [81]
+  const { previewSessionId } = await h.begin()
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, {
+    previewSessionId, closeSourceWindow: true,
+    tab: { ...h.tab, tabId: 81, webContentsId: 81 },
+  })
+  const target = h.created[0]
+  h.documentReady()
+  h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  h.expireTimers()
+  await assert.rejects(commit, /not accepted/)
+  assert.deepEqual(h.source.nativeTabIds, [81])
+  assert.equal(h.source.destroyed, false)
+  assert.equal(target.destroyed, true)
 })

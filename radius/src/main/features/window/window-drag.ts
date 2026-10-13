@@ -15,11 +15,15 @@
 import { BrowserWindow, ipcMain } from 'electron'
 
 import { getNativeWindowDragBridge } from '@main/features/window/native-window-drag-bridge'
+import { getNativeBrowserShellPageWindowDragRect } from '@main/features/native-shell/native-browser-shell'
 import {
   WINDOW_DRAG_BEGIN_CHANNEL,
   type WindowDragBeginRequest,
 } from '@shared/window/contracts'
 
+// Page gestures use a stricter path than trusted browser chrome: only the
+// active, unsplit native viewport supplies the bounds, and the native bridge
+// must still own the real, unreleased mouse press inside those bounds.
 export function registerWindowDragHandlers(): void {
   const bridge = getNativeWindowDragBridge()
 
@@ -29,6 +33,11 @@ export function registerWindowDragHandlers(): void {
       if (!bridge.isAvailable()) return false
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return false
+      if (request?.pageWebContentsId !== undefined) {
+        if (!Number.isSafeInteger(request.pageWebContentsId) || request.pageWebContentsId <= 0) return false
+        const rect = getNativeBrowserShellPageWindowDragRect(event.sender, request.pageWebContentsId)
+        return rect !== null && bridge.beginPageWindowDrag(sourceWindow.getNativeWindowHandle(), rect)
+      }
       const screenX = Number(request?.screenX)
       const screenY = Number(request?.screenY)
       if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return false

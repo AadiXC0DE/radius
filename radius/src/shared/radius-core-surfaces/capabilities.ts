@@ -198,6 +198,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'terminal.start',
   'terminal.write',
   'terminal.resize',
+  'terminal.setOutputPaused',
   'terminal.runProjectScript',
   'terminal.stop',
   'terminal.stopSession',

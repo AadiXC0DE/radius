@@ -1,0 +1,415 @@
+import AppKit
+import XCTest
+@testable import RadiusNativeTabs
+
+@MainActor
+final class RadiusNativeWindowBackdropTests: XCTestCase {
+  private func withShell(native: Bool = false,
+    _ body: @MainActor (RadiusNativeBrowserShellController, RadiusNativeWindowBackdropView, NSWindow, () -> [RadiusNativeBrowserGeometry]) throws -> Void) throws {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let source = NSView(frame: window.contentView!.bounds)
+    window.contentView!.addSubview(source)
+    let suite = "RadiusGlassTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var geometries: [RadiusNativeBrowserGeometry] = []
+    let controller = RadiusNativeBrowserShellController(sourceView: source,
+      state: .init(shellId: "glass", accentColor: "#7c5cff"),
+      intentDelivery: native ? .native({ _, _ in }) : .legacyJSON({ _ in }),
+      geometryHandler: { geometries.append($0) },
+      sidebarPreferenceStore: .init(defaults: defaults))
+    controller.debugSetReducedMotion(true)
+    XCTAssertTrue(controller.attach())
+    defer { controller.detach() }
+    let root = try XCTUnwrap(window.contentView!.subviews.first { $0.accessibilityIdentifier() == "radius.native-shell.root" })
+    let backdrop = try XCTUnwrap(root.subviews.compactMap { $0 as? RadiusNativeWindowBackdropView }.first)
+    try body(controller, backdrop, window, { geometries })
+    XCTAssertFalse(window.isVisible)
+  }
+
+  func testEmptyCanvasSharesTheSidebarMaterialWithoutPaintingPagesOrChat() throws {
+    try withShell { controller, backdrop, _, _ in
+      @MainActor func paints(_ point: CGPoint) -> Bool {
+        (backdrop.layer?.mask as? CAShapeLayer)?.path?.contains(point) == true
+      }
+      XCTAssertTrue(paints(.init(x: 100, y: 300)))
+      XCTAssertTrue(paints(.init(x: 500, y: 300)), "Empty canvas must not leave a material-shaped hole")
+      controller.update(state: .init(shellId: "glass", activeTabId: 1,
+        singlePaneLayout: .init(enabled: true, targetWebContentsId: 1),
+        tabs: [.init(tabId: 1, title: "Owned page", active: true)]), animated: false)
+      XCTAssertFalse(paints(.init(x: 500, y: 300)))
+      controller.update(state: .init(shellId: "glass"), animated: false)
+      XCTAssertTrue(paints(.init(x: 500, y: 300)))
+    }
+  }
+
+  func testGlassTintIsTranslucentAndChangesWithTheProfile() throws {
+    try withShell { controller, backdrop, _, _ in
+      @MainActor func colors() throws -> [CGColor] {
+        let gradients = backdrop.subviews.compactMap { $0.layer as? CAGradientLayer }
+        return try XCTUnwrap(gradients.first?.colors as? [CGColor])
+      }
+      let purple = try colors()
+      XCTAssertFalse(purple.isEmpty)
+      XCTAssertTrue(purple.allSatisfy { $0.alpha > 0 && $0.alpha <= 0.18 }, "Tint must leave native material visible")
+      controller.update(state: .init(shellId: "glass", accentColor: "#20aa50"), animated: false)
+      let green = try colors()
+      XCTAssertNotEqual(purple, green, "Same-appearance profile changes must repaint the tint")
+      XCTAssertNil(backdrop.hitTest(.init(x: 500, y: 300)))
+      if let fallback = backdrop.glassView.effectView as? NSVisualEffectView {
+        XCTAssertEqual(fallback.blendingMode, .behindWindow)
+        XCTAssertEqual(fallback.state, .followsWindowActiveState)
+      } else if #available(macOS 26.0, *) {
+        let glass = try XCTUnwrap(backdrop.glassView.effectView as? NSGlassEffectView)
+        XCTAssertEqual(glass.style, .regular)
+        XCTAssertNil(glass.tintColor, "The visible theme wash must not be tinted a second time by the material")
+      }
+    }
+  }
+
+  func testThemeHintStaysVisibleAboveGlassInDockedAndInsetSidebars() throws {
+    for placement in [RadiusNativeGlassEffectView.Placement.window, .overlay] {
+      let backdrop = RadiusNativeWindowBackdropView(frame: .init(x: 0, y: 0, width: 320, height: 600),
+        placement: placement, cornerRadius: placement == .overlay ? 12 : 0)
+      backdrop.update(path: CGPath(roundedRect: backdrop.bounds, cornerWidth: 12, cornerHeight: 12, transform: nil))
+      let tintView = try XCTUnwrap(backdrop.subviews.first { $0.layer is CAGradientLayer })
+      let tint = try XCTUnwrap(tintView.layer as? CAGradientLayer)
+      let effect = backdrop.glassView.effectView
+      for dark in [false, true] {
+        for accent in [RadiusNativeRGBA.rgb255(124, 92, 255), .rgb255(30, 180, 90), .rgb255(230, 105, 45)] {
+          let theme = RadiusNativeWindowGlassTheme(accentColor: accent)
+          backdrop.updateTheme(theme, dark: dark)
+          for active in [false, true] {
+            backdrop.applyEnvironment(active: active, reduceTransparency: false, increaseContrast: false)
+            XCTAssertFalse(tintView.isHidden, "The profile color must remain visible over Liquid Glass, not only the older material")
+            XCTAssertTrue(backdrop.subviews.last === tintView)
+            XCTAssertFalse(effect.isHidden, "Keep the live glass/blur under the translucent theme hint")
+            XCTAssertTrue(backdrop.glassView.effectView === effect)
+            let colors = try XCTUnwrap(tint.colors as? [CGColor])
+            XCTAssertEqual(colors, theme.paint(dark: dark, active: active,
+              reduceTransparency: false, increaseContrast: false).tintStops.map(\.chromeCGColor))
+            XCTAssertTrue(colors.allSatisfy { $0.alpha > 0 && $0.alpha <= 0.12 })
+            XCTAssertNil(tintView.hitTest(.init(x: 100, y: 100)))
+            XCTAssertTrue(tint.animationKeys()?.isEmpty ?? true)
+            if #available(macOS 26.0, *), let glass = effect as? NSGlassEffectView {
+              XCTAssertNil(glass.tintColor)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testThemeHintKeepsARecognizableHueWithoutIncreasingOpacity() {
+    let accent = RadiusNativeRGBA.rgb255(124, 92, 255)
+    let theme = RadiusNativeWindowGlassTheme(accentColor: accent)
+    let sourceChroma = max(accent.red, accent.green, accent.blue) - min(accent.red, accent.green, accent.blue)
+    let tint = theme.glassTintColor
+    let hintChroma = max(tint.red, tint.green, tint.blue) - min(tint.red, tint.green, tint.blue)
+    XCTAssertEqual(hintChroma, sourceChroma * 0.65, accuracy: 1e-12)
+    XCTAssertEqual(theme.glassTintOpacity, 0.12)
+  }
+
+  private func splitState(axis: RadiusNativeSplitAxis, dark: Bool = false,
+    revision: Int = 1, sizes: [Double] = [0.45, 0.55], partial: Bool = false) -> RadiusNativeBrowserShellState {
+    .init(nativeLayoutRevision: revision, shellId: "glass", dark: dark, activeTabId: 2,
+      singlePaneLayout: .init(layoutRevision: revision),
+      splitPaneToolbars: partial ? [] : [
+        .init(cellId: "a", tabId: 1, addressBarPresentation: .init(tabId: 1)),
+        .init(cellId: "b", tabId: 2, addressBarPresentation: .init(tabId: 2))],
+      tabs: [.init(tabId: 1, title: "First"), .init(tabId: 2, title: "Second", active: true)],
+      splitLayout: .init(slots: [.init(id: "slot", root: .split(id: "split", axis: axis,
+        children: [.leaf(id: "a", tabId: 1), .leaf(id: "b", tabId: 2)], sizes: sizes))],
+        activeSlotId: "slot", focusedCellId: "b"))
+  }
+
+  private func splitFrames(_ state: RadiusNativeBrowserShellState,
+    _ geometry: RadiusNativeBrowserGeometry) -> [CGRect] {
+    RadiusNativeSplitPaneGeometryEngine.layout(browserCardFrame: geometry.browserCardFrame?.cgRect,
+      splitLayout: state.splitLayout, activeTabId: state.activeTabId).map(\.frame)
+  }
+
+  private func gutter(_ frames: [CGRect], axis: RadiusNativeSplitAxis) -> CGPoint {
+    axis == .horizontal ? .init(x: (frames[0].maxX + frames[1].minX)/2, y: frames[0].midY)
+      : .init(x: frames[0].midX, y: (frames[0].maxY + frames[1].minY)/2)
+  }
+
+  func testSplitGuttersUseGlassAndEachPaneStaysProtectedInBothAxesAndAppearances() throws {
+    try withShell { controller, backdrop, _, geometries in
+      for axis in [RadiusNativeSplitAxis.horizontal, .vertical] {
+        for dark in [false, true] {
+          let state = splitState(axis: axis, dark: dark)
+          controller.update(state: state, animated: false)
+          let geometry = try XCTUnwrap(geometries().last), frames = splitFrames(state, geometry)
+          XCTAssertEqual(frames.count, 2)
+          let mask = try XCTUnwrap((backdrop.layer?.mask as? CAShapeLayer)?.path)
+          XCTAssertTrue(mask.contains(gutter(frames, axis: axis)))
+          let outer = try XCTUnwrap(geometry.browserCardFrame?.cgRect)
+          XCTAssertTrue(mask.contains(.init(x: outer.minX + 1, y: outer.midY)))
+          for frame in frames {
+            XCTAssertFalse(mask.contains(.init(x: frame.midX, y: frame.midY)))
+            XCTAssertFalse(mask.contains(.init(x: frame.midX, y: frame.minY + 20)), "Headers remain opaque")
+            XCTAssertTrue(mask.contains(.init(x: frame.minX + 0.75, y: frame.minY + 0.75)))
+            XCTAssertTrue(mask.contains(.init(x: frame.maxX - 0.75, y: frame.maxY - 0.75)))
+          }
+        }
+      }
+    }
+  }
+
+  func testSplitGlassWaitsForExactReceiptOnResizeAndNeverUsesPartialPresentation() throws {
+    try withShell(native: true) { controller, backdrop, window, geometries in
+      @MainActor func paints(_ point: CGPoint) -> Bool {
+        (backdrop.layer?.mask as? CAShapeLayer)?.path?.contains(point) == true
+      }
+      let state = splitState(axis: .horizontal)
+      controller.update(state: state, animated: false)
+      let first = try XCTUnwrap(geometries().last), frames = splitFrames(state, first)
+      let gap = gutter(frames, axis: .horizontal)
+      XCTAssertFalse(paints(gap))
+      controller.acknowledgeBrowserCardGeometry(first, succeeded: true)
+      XCTAssertTrue(paints(gap))
+      window.setContentSize(.init(width: 960, height: 600))
+      window.contentView?.layoutSubtreeIfNeeded()
+      let resized = try XCTUnwrap(geometries().last)
+      let nextGap = gutter(splitFrames(state, resized), axis: .horizontal)
+      XCTAssertFalse(paints(nextGap))
+      controller.acknowledgeBrowserCardGeometry(first, succeeded: true)
+      XCTAssertFalse(paints(nextGap), "An old receipt cannot expose new gutters")
+      controller.acknowledgeBrowserCardGeometry(resized, succeeded: true)
+      XCTAssertTrue(paints(nextGap))
+      let moved = splitState(axis: .horizontal, revision: 2, sizes: [0.7, 0.3])
+      controller.update(state: moved, animated: false)
+      let movedGeometry = try XCTUnwrap(geometries().last)
+      let movedGap = gutter(splitFrames(moved, movedGeometry), axis: .horizontal)
+      XCTAssertFalse(paints(movedGap))
+      controller.acknowledgeBrowserCardGeometry(movedGeometry, succeeded: true)
+      XCTAssertTrue(paints(movedGap))
+      XCTAssertFalse(paints(nextGap), "The old gutter is now occupied by a pane")
+      controller.update(state: splitState(axis: .horizontal, revision: 3, partial: true), animated: false)
+      controller.acknowledgeBrowserCardGeometry(try XCTUnwrap(geometries().last), succeeded: true)
+      XCTAssertFalse(paints(nextGap), "Incomplete contexts must not authorize glass above guests")
+      controller.update(state: .init(nativeLayoutRevision: 4, shellId: "glass", activeTabId: 1,
+        singlePaneLayout: .init(layoutRevision: 4, enabled: true, targetWebContentsId: 1),
+        tabs: [.init(tabId: 1, title: "Single", active: true)]), animated: false)
+      controller.acknowledgeBrowserCardGeometry(try XCTUnwrap(geometries().last), succeeded: true)
+      XCTAssertFalse(paints(movedGap), "Closing a split restores the single-card exclusion")
+    }
+  }
+
+  func testActualCardLayersKeepTheThreePointFocusRingAndClearOuterGlassAtBothScales() throws {
+    try withShell { controller, backdrop, _, geometries in
+      for axis in [RadiusNativeSplitAxis.horizontal, .vertical] {
+        for dark in [false, true] {
+          let state = splitState(axis: axis, dark: dark)
+          controller.update(state: state, animated: false)
+          let geometry = try XCTUnwrap(geometries().last), frames = splitFrames(state, geometry)
+          let chrome = try XCTUnwrap(backdrop.superview?.subviews.compactMap {
+            $0 as? RadiusNativeBrowserCardChromeView
+          }.first)
+          // Render the real production layers into owned memory, not a mock
+          // plan or a screen capture. Per-pane shadows may contribute a faint
+          // alpha, but neither the shared slab nor an opaque inner ring may.
+          let focused = frames[1]
+          let transparentGap = axis == .horizontal
+            ? CGPoint(x: focused.minX - 4.5, y: focused.midY)
+            : CGPoint(x: focused.midX, y: focused.minY - 4.5)
+          let focusRing = axis == .horizontal
+            ? CGPoint(x: focused.minX - 1.5, y: focused.midY)
+            : CGPoint(x: focused.midX, y: focused.minY - 1.5)
+          for scale in [1, 2] {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+              pixelsWide: Int(chrome.bounds.width)*scale, pixelsHigh: Int(chrome.bounds.height)*scale,
+              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = chrome.bounds.size
+            let graphics = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+            let context = graphics.cgContext
+            context.translateBy(x: 0, y: chrome.bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            chrome.layer?.render(in: context)
+            func pixel(_ point: CGPoint) throws -> NSColor {
+              try XCTUnwrap(bitmap.colorAt(x: Int(point.x*CGFloat(scale)),
+                y: Int(point.y*CGFloat(scale)))?.usingColorSpace(.deviceRGB))
+            }
+            XCTAssertLessThan(try pixel(transparentGap).alphaComponent, 0.25,
+              "\(axis), dark=\(dark), \(scale)x: space outside the three-point outline must show glass")
+            XCTAssertGreaterThan(try pixel(focusRing).alphaComponent, 0.4, "Keep the active outline")
+            XCTAssertLessThan(try pixel(focusRing).alphaComponent, 0.8, "The outline remains translucent")
+            for edge in [
+              CGPoint(x: focused.minX - 1.5, y: focused.midY),
+              CGPoint(x: focused.maxX + 1.5, y: focused.midY),
+              CGPoint(x: focused.midX, y: focused.minY - 1.5),
+              CGPoint(x: focused.midX, y: focused.maxY + 1.5),
+            ] {
+              XCTAssertGreaterThan(try pixel(edge).alphaComponent, 0.4,
+                "Compact split margins must not clip the active outline at \(edge)")
+              XCTAssertLessThan(try pixel(edge).alphaComponent, 0.8)
+            }
+            XCTAssertLessThan(try pixel(.init(x: focused.midX, y: focused.midY)).alphaComponent, 0.01,
+              "Host chrome must not paint over guest pixels")
+            XCTAssertGreaterThan(try pixel(.init(x: focused.midX, y: focused.minY + 20)).alphaComponent, 0.99,
+              "Each card still supplies an opaque titlebar")
+            if let directory = ProcessInfo.processInfo.environment["RADIUS_SPLIT_PADDING_IMAGES"] {
+              try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
+                URL(fileURLWithPath: directory).appendingPathComponent("\(axis)-\(dark ? "dark" : "light")-\(scale)x.png"))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testEmptyCanvasWaitsForExactSuccessfulNativeViewportReceipt() throws {
+    try withShell(native: true) { controller, backdrop, window, geometries in
+      @MainActor func paintsCanvas() -> Bool {
+        (backdrop.layer?.mask as? CAShapeLayer)?.path?.contains(.init(x: 500, y: 300)) == true
+      }
+      let initial = try XCTUnwrap(geometries().last)
+      XCTAssertFalse(paintsCanvas())
+      controller.acknowledgeBrowserCardGeometry(initial, succeeded: false)
+      XCTAssertFalse(paintsCanvas())
+      controller.acknowledgeBrowserCardGeometry(initial, succeeded: true)
+      XCTAssertFalse(paintsCanvas(), "A duplicate receipt cannot reverse a failure")
+      window.setContentSize(.init(width: 920, height: 600))
+      window.contentView?.layoutSubtreeIfNeeded()
+      let resized = try XCTUnwrap(geometries().last)
+      XCTAssertNotEqual(resized.sequence, initial.sequence)
+      controller.acknowledgeBrowserCardGeometry(initial, succeeded: true)
+      XCTAssertFalse(paintsCanvas(), "Late acknowledgements cannot authorize newer geometry")
+      controller.acknowledgeBrowserCardGeometry(resized, succeeded: true)
+      XCTAssertTrue(paintsCanvas())
+      controller.update(state: .init(nativeLayoutRevision: 2, shellId: "glass", activeTabId: 1,
+        singlePaneLayout: .init(layoutRevision: 2, enabled: true, targetWebContentsId: 1),
+        tabs: [.init(tabId: 1, title: "Page", active: true)]), animated: false)
+      XCTAssertFalse(paintsCanvas(), "Revoke glass coverage immediately when a page owns the canvas")
+      let page = try XCTUnwrap(geometries().last)
+      controller.acknowledgeBrowserCardGeometry(page, succeeded: true)
+      XCTAssertFalse(paintsCanvas())
+      controller.update(state: .init(nativeLayoutRevision: 3, shellId: "glass",
+        singlePaneLayout: .init(layoutRevision: 3)), animated: false)
+      XCTAssertFalse(paintsCanvas(), "Wait for removal of the last page surface")
+      controller.acknowledgeBrowserCardGeometry(try XCTUnwrap(geometries().last), succeeded: true)
+      XCTAssertTrue(paintsCanvas())
+    }
+  }
+
+  func testEnvironmentChangesHaveNoImplicitAnimationsAndSolidGroundIsAccessibilityOnly() throws {
+    try withShell { _, backdrop, _, _ in
+      for dark in [false, true] {
+        backdrop.updateTheme(.init(accentColor: .rgb255(255, 0, 255)), dark: dark)
+        for active in [false, true] {
+          for reduceTransparency in [false, true] {
+            for increaseContrast in [false, true] {
+              backdrop.applyEnvironment(active: active, reduceTransparency: reduceTransparency,
+                increaseContrast: increaseContrast)
+              let tint = try XCTUnwrap(backdrop.subviews.compactMap { $0.layer as? CAGradientLayer }.first)
+              let ground = try XCTUnwrap(backdrop.glassView.subviews.last)
+              XCTAssertEqual(ground.isHidden, !reduceTransparency && !increaseContrast)
+              XCTAssertEqual(ground.layer?.backgroundColor?.alpha, 1)
+              XCTAssertEqual(backdrop.glassView.effectView.isHidden, reduceTransparency || increaseContrast)
+              XCTAssertTrue((tint.colors as? [CGColor] ?? []).allSatisfy { $0.alpha <= 0.12 })
+              XCTAssertTrue(tint.animationKeys()?.isEmpty ?? true)
+              XCTAssertTrue(ground.layer?.animationKeys()?.isEmpty ?? true)
+              XCTAssertEqual(tint.frame, backdrop.bounds)
+              XCTAssertEqual(ground.frame, backdrop.bounds)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testThemeSanitizesTintWithoutChangingAccentAndPreservesBackdropContrast() {
+    let accents: [RadiusNativeRGBA] = [.rgb255(255, 0, 0), .rgb255(0, 255, 0), .rgb255(0, 0, 255),
+      .rgb255(124, 92, 255), .white, .black, .clear,
+      .init(red: .nan, green: .infinity, blue: -1, alpha: .nan)]
+    for accent in accents {
+      for opacity in [0.0, 0.12, 1, -1, .nan, .infinity] {
+        let theme = RadiusNativeWindowGlassTheme(accentColor: accent, glassTintOpacity: opacity)
+        if accent.red.isFinite { XCTAssertEqual(theme.accentColor, accent) }
+        for dark in [false, true] {
+          for active in [false, true] {
+            let paint = theme.paint(dark: dark, active: active, reduceTransparency: false, increaseContrast: false)
+            XCTAssertNil(paint.solidGround)
+            for stop in paint.tintStops {
+              XCTAssertTrue([stop.red, stop.green, stop.blue, stop.alpha].allSatisfy { $0.isFinite && (0...1).contains($0) })
+              XCTAssertLessThanOrEqual(stop.alpha, 0.18)
+              // Source-over leaves >=82% of the underlying material's local
+              // contrast, independently of how saturated the accent is.
+              let overWhite = stop.red*stop.alpha + (1-stop.alpha)
+              let overBlack = stop.red*stop.alpha
+              XCTAssertGreaterThanOrEqual(overWhite-overBlack, 0.82-1e-12)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testPartialLoadingAndHiddenTargetsNeverCountAsEmptyCanvas() {
+    XCTAssertTrue(RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(.init(shellId: "empty")))
+    let occupied: [RadiusNativeBrowserShellState] = [
+      .init(shellId: "target", activeTabId: 1),
+      .init(shellId: "loading", tabs: [.init(tabId: 1, title: "Loading", loading: true)]),
+      .init(shellId: "disabled-target", singlePaneLayout: .init(targetWebContentsId: 1)),
+      .init(shellId: "enabled-without-target", singlePaneLayout: .init(enabled: true)),
+      .init(shellId: "pending-split", splitLayout: .init(slots: [.init(id: "slot", root: .leaf(id: "cell", tabId: 1))])),
+      .init(shellId: "pending-toolbar", splitPaneToolbars: [.init(cellId: "cell", tabId: 1, addressBarPresentation: .init())]),
+      .init(shellId: "hidden", browserContentHidden: true),
+      .init(shellId: "fullscreen", contentFullscreen: true),
+    ]
+    for state in occupied { XCTAssertFalse(RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state), state.shellId) }
+  }
+
+  func testTintCompositesOverOwnedLightAndDarkBackgroundsAtBothScales() throws {
+    // This verifies native paint/transparency, not WindowServer blur. The
+    // background is an owned two-tone fixture; no screen pixels are sampled.
+    final class Canvas: NSView {
+      override var isFlipped: Bool { true }
+      override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 0.2, green: 0.3, blue: 0.4, alpha: 1).setFill()
+        CGRect(x: 0, y: 0, width: bounds.width/2, height: bounds.height).fill()
+        NSColor(srgbRed: 0.8, green: 0.85, blue: 0.9, alpha: 1).setFill()
+        CGRect(x: bounds.width/2, y: 0, width: bounds.width/2, height: bounds.height).fill()
+      }
+    }
+    try withShell { _, backdrop, window, _ in
+      let canvas = Canvas(frame: .init(x: 0, y: 0, width: 400, height: 100))
+      // Reparent the actual production tint view so the test background is
+      // known; the NSVisualEffectView itself cannot be certified offscreen.
+      let tint = try XCTUnwrap(backdrop.subviews.first { $0.layer is CAGradientLayer })
+      let originalFrame = tint.frame
+      defer { backdrop.addSubview(tint); tint.frame = originalFrame }
+      window.contentView?.addSubview(canvas)
+      canvas.addSubview(tint); tint.frame = canvas.bounds
+      for (name, accent) in [("purple", RadiusNativeRGBA.rgb255(124, 92, 255)), ("green", .rgb255(32, 170, 80))] {
+        for dark in [false, true] {
+          backdrop.updateTheme(.init(accentColor: accent), dark: dark)
+          backdrop.applyEnvironment(active: true, reduceTransparency: false, increaseContrast: false)
+          for scale in [1, 2] {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400*scale,
+              pixelsHigh: 100*scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+              isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = canvas.bounds.size
+            canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+            let left = try XCTUnwrap(bitmap.colorAt(x: 100*scale, y: 50*scale)?.usingColorSpace(.deviceRGB))
+            let right = try XCTUnwrap(bitmap.colorAt(x: 300*scale, y: 50*scale)?.usingColorSpace(.deviceRGB))
+            XCTAssertGreaterThan(right.redComponent-left.redComponent, 0.49)
+            XCTAssertGreaterThan(right.greenComponent-left.greenComponent, 0.45)
+            XCTAssertGreaterThan(right.blueComponent-left.blueComponent, 0.40)
+            if let directory = ProcessInfo.processInfo.environment["RADIUS_GLASS_TINT_IMAGES"] {
+              let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+              try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(
+                "\(name)-\(dark ? "dark" : "light")-\(scale)x.png"), options: .withoutOverwriting)
+            }
+          }
+        }
+      }
+      canvas.removeFromSuperview()
+    }
+  }
+}

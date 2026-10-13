@@ -38,7 +38,6 @@ import {
   type SidebarSourceGroupPlaceholder,
 } from '../../src/renderer/features/tabs/lib/sidebar-layout-model.ts'
 import {
-  resolveSidebarEffectiveHoverInsertionState,
   type SidebarHoverInsertionState,
 } from '../../src/renderer/features/tabs/lib/sidebar-hover-insertion.ts'
 import {
@@ -139,14 +138,14 @@ test('grouped ghost geometry matches the settled tab from either layout base', (
 
   assert.deepEqual(sectionGeometry, {
     leftInset: 40,
-    rightInset: 8,
-    width: 172,
+    rightInset: 10,
+    width: 170,
     x: 40,
   })
   assert.deepEqual(groupRowGeometry, {
     leftInset: 32,
-    rightInset: 6,
-    width: 172,
+    rightInset: 8,
+    width: 170,
     x: 40,
   })
   assert.equal(
@@ -157,6 +156,11 @@ test('grouped ghost geometry matches the settled tab from either layout base', (
     SIDEBAR_LAYOUT_METRICS.groupedRightInset,
     SIDEBAR_LAYOUT_METRICS.normalRightInset + SIDEBAR_LAYOUT_METRICS.groupedRowRightInset,
   )
+})
+
+test('group containers share the ordinary trailing edge and retain child inset', () => {
+  assert.equal(SIDEBAR_LAYOUT_METRICS.groupHeaderRightInset, SIDEBAR_LAYOUT_METRICS.normalRightInset)
+  assert.equal(SIDEBAR_LAYOUT_METRICS.groupedRowRightInset - SIDEBAR_LAYOUT_METRICS.groupHeaderRightInset, 6)
 })
 
 test('normal ghost geometry remains the full regular tab border box', () => {
@@ -1341,15 +1345,10 @@ test('simulation: pinned preview suppresses stale normal-list phantom gap', () =
     { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 84 },
   ])
 
-  const suppressedHover = resolveSidebarEffectiveHoverInsertionState({
-    hoverInsertionState: staleNormalHover,
-    localHoverInsertionState: null,
-    suppressHoverInsertion: true,
-  })
   const suppressed = layout(
     [entry(3), entry(4)],
     [],
-    { hoverInsertionState: suppressedHover },
+    { hoverInsertionState: null },
   )
 
   assert.deepEqual(snapshotRows(suppressed.rows), [

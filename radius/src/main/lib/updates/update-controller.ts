@@ -26,10 +26,13 @@ import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { getInstallId } from '@main/lib/install-id'
 import { radiusReleaseKitProduct } from './release-kit-product'
 import { syncUpdateProgressWindow } from './update-progress-window'
+import { getNativeUpdatePresentation, type NativeUpdateAction } from '@shared/updates/native-update-presentation'
 
 const { autoUpdater } = electronUpdater as typeof import('electron-updater')
 
 let registered = false
+const stateListeners = new Set<(state: BrowserShellUpdateState) => void>()
+let nativeUpdateActionInFlight: Promise<BrowserShellUpdateActionResult> | null = null
 let nativeUpdatePromptInFlight: Promise<void> | null = null
 let activeNativeUpdatePromptKey: string | null = null
 let devForceUpdateButtonVisible = false
@@ -96,6 +99,13 @@ function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellU
   }
   syncUpdateProgressWindow(state)
   broadcastState(state)
+  for (const listener of stateListeners) {
+    try {
+      listener(state)
+    } catch (error) {
+      console.warn('[updates] Native update state listener failed:', error)
+    }
+  }
   return state
 }
 
@@ -310,7 +320,7 @@ function maybeShowNativeUpdatePrompt(
   ) {
     showNativeUpdatePrompt(`available:${versionKey}:${forced ? 'forced' : 'optional'}`, {
       forced,
-      allowDismiss: !forced,
+      allowDismiss: !forced && options.manual !== true,
       show: async () => {
         const presentation = resolveNativeUpdatePromptPresentation({
           activateApp: forced || options.manual === true,
@@ -432,6 +442,31 @@ export function getBrowserShellUpdateState(): BrowserShellUpdateState {
   return state
 }
 
+export function onBrowserShellUpdateStateChanged(listener: (state: BrowserShellUpdateState) => void): () => void {
+  stateListeners.add(listener)
+  return () => { stateListeners.delete(listener) }
+}
+
+export function runBrowserShellNativeUpdateAction(options: {
+  expectedAction?: NativeUpdateAction
+  showNativePrompt?: boolean
+} = {}): Promise<BrowserShellUpdateActionResult> {
+  if (nativeUpdateActionInFlight) return nativeUpdateActionInFlight
+  const presentation = getNativeUpdatePresentation(state)
+  if (!presentation.enabled || (options.expectedAction && options.expectedAction !== presentation.action)) {
+    return Promise.resolve({ ok: false, state, error: 'The update state changed. Please try again.' })
+  }
+  // Set the guard before invoking the updater, which publishes state synchronously.
+  nativeUpdateActionInFlight = Promise.resolve().then(() => {
+    switch (presentation.action) {
+      case 'download-update': return downloadBrowserShellUpdate({ installAfterDownload: true })
+      case 'install-update': return installBrowserShellUpdate()
+      default: return checkForBrowserShellUpdatesManually({ showNativePrompt: options.showNativePrompt })
+    }
+  }).finally(() => { nativeUpdateActionInFlight = null })
+  return nativeUpdateActionInFlight
+}
+
 export function getBrowserShellUpdateChannelOptions() {
   return releaseKitUpdates.getChannelOptions()
 }
@@ -447,15 +482,7 @@ export function getBrowserShellDevUpdateButtonOverride(): boolean {
 
 export function setBrowserShellDevUpdateButtonOverride(enabled: boolean): BrowserShellUpdateState {
   devForceUpdateButtonVisible = enabled
-  state = {
-    ...state,
-    dev: {
-      ...state.dev,
-      forceUpdateButtonVisible: enabled,
-    },
-  }
-  broadcastState(state)
-  return state
+  return syncControllerState(releaseKitUpdates.getState())
 }
 
 export function showBrowserShellDevUpdateProgressWindowPreview(): void {

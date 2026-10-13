@@ -47,7 +47,7 @@ test('native guest focus renews browser-chrome ownership without repeating the r
 })
 
 test('native guest focus cannot supersede explicit commands or cancel a composer handoff', () => {
-  for (const target of ['address-bar', 'sidechat', 'chat-composer', 'page'] as const) {
+  for (const target of ['address-bar', 'chat-composer', 'page'] as const) {
     for (const targetTabId of [42, 99, null]) {
       const explicit = requestBrowserFocus(targetTabId, target)
       recordBrowserGuestFocus(42)
@@ -66,7 +66,6 @@ test('browser-chrome ownership reaches the guest and prevents deferred composer 
   assert.equal(focuses, 0)
   assert.equal(controller.canFocus(), false)
 })
-
 test('canonical focus delivery revokes the previous tab without focusing it', () => {
   const delivered: Array<{ tabId: number; channel: string; intent: BrowserFocusIntent }> = []
   const makePage = (id: number) => ({

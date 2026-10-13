@@ -1,0 +1,301 @@
+import XCTest
+
+@testable import RadiusNativeTabs
+
+final class RadiusNativeOmniboxSessionTests: XCTestCase {
+  private let anchor = RadiusNativeBrowserGeometryRect(
+    x: 200,
+    y: 8,
+    width: 700,
+    height: 456
+  )
+
+  func testSuggestionsStayHiddenUntilTheUserEdits() {
+    var session = makeSession(initialValue: "https://radius.test")
+    XCTAssertTrue(
+      session.apply(
+        .init(
+          suggestions: [suggestion(id: "one", title: "Radius")],
+          resultSeq: 1,
+          sessionId: "session"
+        )))
+    XCTAssertTrue(session.suggestions.isEmpty)
+
+    _ = session.edit(displayValue: "rad")
+    XCTAssertTrue(
+      session.apply(
+        .init(
+          suggestions: [suggestion(id: "one", title: "Radius")],
+          resultSeq: 2,
+          sessionId: "session"
+        )))
+    XCTAssertEqual(session.suggestions.map(\.id), ["one"])
+    XCTAssertEqual(session.selectedIndex, 0)
+  }
+
+  func testSequenceAndSessionFenceProtectPresentedResults() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "r")
+    XCTAssertTrue(
+      session.apply(
+        .init(
+          suggestions: [suggestion(id: "new", title: "New")],
+          resultSeq: 4,
+          sessionId: "a"
+        )))
+    XCTAssertFalse(
+      session.apply(
+        .init(
+          suggestions: [suggestion(id: "stale", title: "Stale")],
+          resultSeq: 3,
+          sessionId: "a"
+        )))
+    XCTAssertEqual(session.suggestions.map(\.id), ["new"])
+    XCTAssertTrue(
+      session.apply(
+        .init(
+          suggestions: [suggestion(id: "replacement", title: "Replacement")],
+          resultSeq: 1,
+          sessionId: "b"
+        )))
+    XCTAssertEqual(session.suggestions.map(\.id), ["replacement"])
+  }
+
+  func testArrowSelectionPreviewsWithoutLosingLiteralInput() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "rad")
+    _ = session.apply(
+      .init(suggestions: [
+        suggestion(id: "one", title: "Radius", fill: "radius.com"),
+        suggestion(id: "two", title: "Radio", fill: "radio.test"),
+      ]))
+
+    let event = session.moveSelection(by: 1)
+    XCTAssertEqual(session.rawValue, "radio.test")
+    XCTAssertEqual(session.userTypedRawValue, "rad")
+    XCTAssertEqual(event?.type, "selection")
+    XCTAssertEqual(event?.selectedSuggestion?.id, "two")
+
+    session.restoreLiteralInput()
+    XCTAssertEqual(session.rawValue, "rad")
+  }
+
+  func testScopeSeparatesDisplayAndRawValues() {
+    let request = RadiusNativeOmniboxShowRequest(
+      promptId: "prompt",
+      anchorRect: anchor,
+      initialValue: "tabs radius",
+      scope: .init(keyword: "tabs", label: "Tabs", placeholder: "Search tabs")
+    )
+    var session = RadiusNativeOmniboxSession(request: request)
+    XCTAssertEqual(session.displayValue, "radius")
+    let input = session.edit(displayValue: "swift")
+    XCTAssertEqual(input.value, "tabs swift")
+  }
+
+  func testClearingAnEmptyScopeReturnsToAnUnscopedEmptyEdit() {
+    var session = RadiusNativeOmniboxSession(
+      request: .init(
+        promptId: "prompt",
+        anchorRect: anchor,
+        initialValue: "tabs ",
+        scope: .init(keyword: "tabs", label: "Tabs", placeholder: "Search tabs")
+      ))
+
+    let event = session.clearScope(preservingDisplayValue: false)
+
+    XCTAssertNil(session.scope)
+    XCTAssertEqual(session.rawValue, "")
+    XCTAssertEqual(session.displayValue, "")
+    XCTAssertEqual(event.value, "")
+    XCTAssertEqual(event.preventInlineAutocomplete, true)
+  }
+
+  func testSubmissionCarriesStableNativeSuggestionIdentity() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "rad")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "match",
+          title: "Radius",
+          url: "https://radius.test",
+          fillIntoEdit: "radius.test",
+          type: "url",
+          requestId: "request",
+          nativeLineIndex: 7
+        )
+      ]))
+
+    let response = session.submitResponse()
+    XCTAssertEqual(response?.action, "submit")
+    XCTAssertEqual(response?.value, "https://radius.test")
+    XCTAssertEqual(response?.selectedSuggestion?.id, "match")
+    XCTAssertEqual(response?.selectedSuggestion?.requestId, "request")
+    XCTAssertEqual(response?.selectedSuggestion?.nativeLineIndex, 7)
+  }
+
+  func testInlineCompletionUsesChromiumCandidateWithoutCommittingIt() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "rad")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "match",
+          title: "Radius",
+          url: "https://www.radius.com",
+          fillIntoEdit: "https://www.radius.com",
+          inlineAutocompletion: "ius.com"
+        )
+      ]))
+    XCTAssertEqual(session.inlineCompletionSuffix, "ius.com")
+    XCTAssertEqual(session.rawValue, "rad")
+  }
+
+  func testTabFirstConfirmsAnOpenTabSuggestion() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "radius")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "tab",
+          title: "Radius",
+          url: "https://radius.test",
+          type: "open-tab",
+          requestId: "request"
+        )
+      ]))
+    XCTAssertTrue(session.confirmSelectedTabSwitchIfAvailable())
+    XCTAssertEqual(session.submitResponse()?.selectedSuggestion?.tabSwitchConfirmed, true)
+  }
+
+  func testActionSubmissionPreservesTheOriginalActionIndex() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "radius")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "tab",
+          title: "Radius",
+          url: "https://radius.test",
+          type: "open-tab",
+          actionHints: ["", "Switch to this tab", "Dismiss"]
+        )
+      ]))
+
+    let response = session.submitActionResponse(suggestionIndex: 0, actionIndex: 1)
+
+    XCTAssertEqual(response?.value, "https://radius.test")
+    XCTAssertEqual(response?.selectedSuggestion?.id, "tab")
+    XCTAssertEqual(response?.selectedSuggestion?.actionIndex, 1)
+    XCTAssertEqual(response?.selectedSuggestion?.tabSwitchConfirmed, true)
+    XCTAssertNil(session.submitActionResponse(suggestionIndex: 0, actionIndex: 0))
+  }
+
+  func testTabAcceptsInlineCompletionWhenNoTabSwitchIsAvailable() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "rad")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "match",
+          title: "Radius",
+          url: "https://www.radius.com",
+          inlineAutocompletion: "ius.com"
+        )
+      ]))
+    let event = session.acceptInlineCompletion()
+    XCTAssertEqual(event?.value, "radius.com")
+    XCTAssertEqual(event?.preventInlineAutocomplete, true)
+    XCTAssertEqual(session.rawValue, "radius.com")
+  }
+
+  func testTabActivatesKeywordHintAfterOtherTabBehaviorsDecline() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "tabs")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "keyword",
+          title: "Search Tabs",
+          url: "",
+          fillIntoEdit: "tabs ",
+          type: "keyword-hint",
+          keyword: "tabs",
+          keywordHint: true,
+          keywordPlaceholder: "Search tabs"
+        )
+      ]))
+    let event = session.activateKeywordHintIfAvailable()
+    XCTAssertEqual(event?.keywordHintActivated, true)
+    XCTAssertEqual(event?.value, "tabs ")
+    XCTAssertEqual(event?.scopeActive, true)
+    XCTAssertEqual(event?.scopeChanged, true)
+    XCTAssertEqual(event?.keywordModeEntryMethod, "tab")
+    XCTAssertEqual(event?.scope?.keyword, "tabs")
+    XCTAssertEqual(session.scope?.keyword, "tabs")
+    XCTAssertEqual(session.displayValue, "")
+  }
+
+  func testSpaceActivatesCachedKeywordScopeInsideTheNativeSession() {
+    var session = makeSession()
+    _ = session.edit(displayValue: "tabs")
+    _ = session.apply(
+      .init(suggestions: [
+        RadiusNativeOmniboxSuggestion(
+          id: "keyword",
+          title: "Search Tabs",
+          subtitle: "Press Tab to search Tabs",
+          url: "",
+          fillIntoEdit: "tabs ",
+          type: "keyword-hint",
+          keyword: "tabs",
+          keywordMode: true,
+          keywordHint: true,
+          keywordPlaceholder: "Search tabs"
+        )
+      ]))
+
+    let event = session.edit(displayValue: "tabs ")
+
+    XCTAssertEqual(event.scopeActive, true)
+    XCTAssertEqual(event.scopeChanged, true)
+    XCTAssertEqual(event.keywordModeEntryMethod, "space-at-end")
+    XCTAssertEqual(event.scope?.keyword, "tabs")
+    XCTAssertEqual(event.scope?.label, "Tabs")
+    XCTAssertEqual(session.displayValue, "")
+  }
+
+  func testLocalScopeActivationDoesNotDependOnChromiumSuggestions() {
+    var session = makeSession()
+
+    let event = session.edit(displayValue: "@tabs ")
+
+    XCTAssertEqual(event.scopeActive, true)
+    XCTAssertEqual(event.scope?.keyword, "@tabs")
+    XCTAssertEqual(event.scope?.label, "Search Tabs")
+    XCTAssertEqual(session.displayValue, "")
+  }
+
+  private func makeSession(initialValue: String = "") -> RadiusNativeOmniboxSession {
+    RadiusNativeOmniboxSession(
+      request: .init(
+        promptId: "prompt",
+        anchorRect: anchor,
+        initialValue: initialValue
+      ))
+  }
+
+  private func suggestion(
+    id: String,
+    title: String,
+    fill: String? = nil
+  ) -> RadiusNativeOmniboxSuggestion {
+    RadiusNativeOmniboxSuggestion(
+      id: id,
+      title: title,
+      url: fill ?? title,
+      fillIntoEdit: fill
+    )
+  }
+}

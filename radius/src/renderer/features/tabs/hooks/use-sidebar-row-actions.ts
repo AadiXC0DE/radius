@@ -13,7 +13,7 @@ import type { BrowserTabSelectionOptions } from '@renderer/features/tabs/hooks/u
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { useTabFinderTargetStateGetter } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
-import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
+import type { TabHoverCardPayload } from '@renderer/features/tabs/runtime/tab-hover-card-controller'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   buildTabHoverCardPreviewItems,
@@ -194,7 +194,7 @@ export function useSidebarRowActions({
 
   const handleGroupNameCommit = useCallback(
     (group: TabGroup, value: string) => {
-      renameTabGroup(group.id, value || group.name)
+      void renameTabGroup(group.id, value || group.name)
       setEditingTabGroupId(null)
     },
     [renameTabGroup, setEditingTabGroupId],
@@ -270,7 +270,7 @@ export function useSidebarRowActions({
         await focusTargetTab()
         await splitTabWithNewTab(direction)
       }
-      const runHoverCardAction = (buttonId: 'comment' | 'split') => {
+      const runHoverCardAction = (buttonId: 'split') => {
         if (!tab) return
         tabHoverCardActions.getActionPayload(tab).onActionButton?.({
           action: 'click',
@@ -299,9 +299,7 @@ export function useSidebarRowActions({
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {
         void duplicateTab(tabId)
-      } else if (result.action === 'chat-with-tab') {
-        runHoverCardAction('comment')
-      } else if (result.action === 'open-as-split') {
+            } else if (result.action === 'open-as-split') {
         runHoverCardAction('split')
       } else if (result.action === 'rename-tab') {
         renameTab(tabId)

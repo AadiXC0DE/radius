@@ -31,6 +31,9 @@ export interface BookmarkPopoverShowRequest {
    * generates one per popover open and discards it on resolve.
    */
   promptId: string
+  /** Exact native-shell source identity; omitted by legacy DOM callers. */
+  sourceTabId?: number
+  sourceCellId?: string | null
   /**
    * Anchor rect in the embedder window's content-view-local coordinate
    * space, with origin top-left (DOM coords). The renderer computes this

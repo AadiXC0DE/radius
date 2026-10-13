@@ -12,10 +12,8 @@ import {
 } from '../../src/renderer/features/chat/components/chat-text-selection-toolbar.tsx'
 import {
   buildChatQuoteContext,
-  enqueueChatSurfaceQuoteAttachment,
   mergeQuoteAttachmentsIntoFeature,
   resetChatSurfaceQuoteAttachmentsForTests,
-  subscribeToChatSurfaceQuoteAttachments,
 } from '../../src/renderer/features/chat/host/chat-surface-quote-attachments.ts'
 
 test.afterEach(() => {
@@ -91,7 +89,7 @@ test('selection toolbar waits for pointerup before appearing', async () => {
     await act(async () => {
       root.render(React.createElement(
         ChatTextSelectionToolbar,
-        { onAddToChat: () => {}, onAskInSideChat: () => {} },
+        { onAddToChat: () => {} },
         React.createElement('p', null, 'select me'),
       ))
     })
@@ -115,6 +113,10 @@ test('selection toolbar waits for pointerup before appearing', async () => {
       await new Promise((resolve) => dom.window.setTimeout(resolve, 0))
     })
     assert.ok(dom.window.document.querySelector('[data-chat-text-selection-toolbar]'))
+    assert.deepEqual(
+      Array.from(dom.window.document.querySelectorAll('[data-chat-text-selection-toolbar] button'), button => button.textContent),
+      ['Add to chat'],
+    )
   } finally {
     await act(async () => root.unmount())
     if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window
@@ -134,16 +136,7 @@ test('selection toolbar waits for pointerup before appearing', async () => {
   }
 })
 
-test('sidechat quote attachments queue by surface and render as removable context cards', () => {
-  const received: string[] = []
-  enqueueChatSurfaceQuoteAttachment('sidechat:view-1', '  selected context  ')
-  const unsubscribe = subscribeToChatSurfaceQuoteAttachments(
-    'sidechat:view-1',
-    (attachment) => received.push(attachment.text),
-  )
-  enqueueChatSurfaceQuoteAttachment('sidechat:view-2', 'other surface')
-
-  assert.deepEqual(received, ['selected context'])
+test('selected text renders as removable chat context cards', () => {
   const removed: string[] = []
   const feature = mergeQuoteAttachmentsIntoFeature(
     false,
@@ -165,7 +158,6 @@ test('sidechat quote attachments queue by surface and render as removable contex
     buildChatQuoteContext([{ id: 'quote-1', text: 'selected context' }]),
     '<selected_text_context>\nselected context\n</selected_text_context>',
   )
-  unsubscribe()
 })
 
 test('selected text uses the compact shared attachment card', () => {
@@ -214,7 +206,7 @@ test('the shared chat shell owns the selection toolbar for host and internal cha
 
   assert.match(
     surfaceSource,
-    /export function ChatSurfaceCore[\s\S]*<ChatTextSelectionToolbar[\s\S]*messagesContent=\{messagesContent\}/,
+    /export function ChatSurfaceCore[\s\S]*<ChatTextSelectionToolbar[\s\S]*messagesContent=\{\([\s\S]*<ChatLinkNavigationBoundary>[\s\S]*\{messagesContent\}/,
   )
   assert.match(
     chatInputSource,
@@ -232,15 +224,9 @@ test('the shared chat shell owns the selection toolbar for host and internal cha
     /\[resolvedSurfaceId\]: \[\.\.\.\(current\[resolvedSurfaceId\] \?\? \[\]\), attachment\]/,
   )
   assert.doesNotMatch(surfaceSource, /quoteAttachmentState\.surfaceId/)
-  assert.match(surfaceSource, /openDockedChat\(\s*undefined,[\s\S]*enqueueChatSurfaceQuoteAttachment/)
-  assert.match(internalChatSource, /textSelectionActions: \{[\s\S]*handleAddSelectionToChat[\s\S]*handleAskSelectionInSideChat/)
   assert.match(internalChatSource, /handleAddSelectionToChat[\s\S]*addQuoteAttachment\(text\)/)
   assert.match(internalChatSource, /mergeQuoteAttachmentsIntoFeature/)
   assert.match(internalChatSource, /buildChatQuoteContext/)
   assert.doesNotMatch(internalChatSource, /appendChatTextSelectionToDraft/)
-  assert.match(internalChatSource, /type: 'ask-in-side-chat'/)
-  assert.match(commandBridgeSource, /'ask-in-side-chat': \(command\) => handleAskInSideChat/)
-  assert.match(commandBridgeSource, /getDeps\(\)\.openDocked\(undefined, activeTab\.tabId/)
-  assert.match(commandBridgeSource, /enqueueChatSurfaceQuoteAttachment\(`sidechat:\$\{browserViewContext\.id\}`/)
   assert.doesNotMatch(preloadSource, /text.selection|TextSelection/)
 })

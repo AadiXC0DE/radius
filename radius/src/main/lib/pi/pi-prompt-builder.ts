@@ -289,8 +289,6 @@ function requestSurfaceMode(request: BrowserShellChatStartRequest): BrowserShell
 
 function browserContextIntro(surfaceMode: BrowserShellSurfaceMode | undefined): string {
   switch (surfaceMode) {
-    case 'side':
-      return 'You are working inside Radius sidechat, a lightweight chat surface attached to the current browser view.'
     case 'btw':
       return 'You are working inside Radius BTW mode, a lightweight chat surface attached to the current browser view.'
     case 'chat-page':
@@ -298,16 +296,16 @@ function browserContextIntro(surfaceMode: BrowserShellSurfaceMode | undefined): 
     case 'newtab':
       return 'You are working inside Radius newtab chat. Browser context comes from attached pages and the current browser view.'
     default:
-      return 'You are working inside Radius, an AI chat sidebar attached to the current browser view.'
+      return 'You are working inside Radius, an AI browser with dedicated chat tabs.'
   }
 }
 
 function buildSurfaceModeContext(request: BrowserShellChatStartRequest): string | undefined {
   const surfaceMode = requestSurfaceMode(request)
-  if (surfaceMode !== 'side' && surfaceMode !== 'btw') return undefined
+  if (surfaceMode !== 'btw') return undefined
 
-  const label = surfaceMode === 'btw' ? 'BTW Mode' : 'Side Mode'
-  const surfaceName = surfaceMode === 'btw' ? 'BTW mode' : 'sidechat'
+  const label = 'BTW Mode'
+  const surfaceName = 'BTW mode'
   return [
     `[${label}]`,
     `This turn was sent from Radius ${surfaceName}, a lightweight surface anchored to the current browser view.`,

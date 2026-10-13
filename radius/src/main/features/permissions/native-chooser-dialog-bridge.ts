@@ -11,6 +11,7 @@ type NativeChooserDialogModule = {
     payloadJson: string,
     onResolve: (resultJson: string) => void,
   ) => boolean
+  updateChooserDialog: (promptId: string, payloadJson: string) => boolean
   hideChooserDialog: (promptId: string) => boolean
 }
 
@@ -20,7 +21,11 @@ export type NativeChooserDialogBridge = {
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: BrowserShellChooserDialogRequest,
-  ) => Promise<BrowserShellChooserDialogResponse | 'show-failed'>
+  ) => Promise<BrowserShellChooserDialogResponse> | 'show-failed'
+  updateChooserDialog: (
+    promptId: string,
+    payload: BrowserShellChooserDialogRequest,
+  ) => boolean
   hideChooserDialog: (promptId: string) => boolean
 }
 
@@ -35,7 +40,11 @@ function normalizeChooserResult(resultJson: string): BrowserShellChooserDialogRe
   try {
     const parsed = JSON.parse(resultJson) as {
       action?: unknown
+      deviceId?: unknown
       certIndex?: unknown
+    }
+    if (parsed.action === 'select-device' && typeof parsed.deviceId === 'string') {
+      return { action: 'select-device', deviceId: parsed.deviceId }
     }
     if (parsed.action === 'select-certificate' && typeof parsed.certIndex === 'number') {
       return { action: 'select-certificate', certIndex: parsed.certIndex }
@@ -54,16 +63,17 @@ export function getNativeChooserDialogBridge(): NativeChooserDialogBridge {
 
   return {
     isAvailable: () => Boolean(module),
-    showChooserDialog: async (promptId, sourceWindowHandle, payload) => {
+    showChooserDialog: (promptId, sourceWindowHandle, payload) => {
       if (!module) return 'show-failed'
       traceNativeChooserBridge('showChooserDialog called', {
         promptId,
         kind: payload.kind,
         origin: payload.origin,
+        deviceCount: payload.devices?.length ?? 0,
         certificateCount: payload.certificates?.length ?? 0,
       })
 
-      return await new Promise<BrowserShellChooserDialogResponse | 'show-failed'>((resolve) => {
+      return new Promise<BrowserShellChooserDialogResponse>((resolve) => {
         let settled = false
         const settle = (response: BrowserShellChooserDialogResponse | 'show-failed') => {
           if (settled) return
@@ -86,6 +96,17 @@ export function getNativeChooserDialogBridge(): NativeChooserDialogBridge {
         )
         if (!ok) settle('show-failed')
       })
+    },
+    updateChooserDialog: (promptId, payload) => {
+      const ok = Boolean(module?.updateChooserDialog(promptId, JSON.stringify(payload)))
+      traceNativeChooserBridge('updateChooserDialog called', {
+        promptId,
+        kind: payload.kind,
+        ok,
+        deviceCount: payload.devices?.length ?? 0,
+        certificateCount: payload.certificates?.length ?? 0,
+      })
+      return ok
     },
     hideChooserDialog: (promptId) => {
       const ok = Boolean(module?.hideChooserDialog(promptId))

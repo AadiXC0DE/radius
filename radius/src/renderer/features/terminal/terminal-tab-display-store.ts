@@ -5,18 +5,26 @@ import type { TerminalCliAppId } from '@shared/terminal/cli-apps'
 
 /**
  * Per-browser-tab display state published by a fullscreen terminal surface:
- * the OSC title set by the foreground app and which known CLI app (if any)
- * is running. The tab strip uses it for the tab title, favicon, and to
- * suppress the command-activity stop indicator.
+ * the OSC title, known CLI app (if any), and current working directory.
+ * The tab strip uses it for the tab title, favicon, and command-activity
+ * indicator; address chrome uses the directory without adopting the OSC title.
  */
 export interface TerminalTabDisplayState {
   title: string | null
   cliAppId: TerminalCliAppId | null
+  /** Current active terminal instance's directory, independent of its OSC title. */
+  cwd?: string | null
+  sessionProjectPath?: string | null
 }
 
 const displayStore = createExternalStore<ReadonlyMap<number, TerminalTabDisplayState>>({
   initial: new Map<number, TerminalTabDisplayState>(),
 })
+
+export const terminalTabDisplayStore = {
+  getSnapshot: displayStore.getSnapshot,
+  subscribe: displayStore.subscribe,
+}
 
 function normalizeBrowserTabId(browserTabId: number | null | undefined): number | null {
   return typeof browserTabId === 'number' && Number.isFinite(browserTabId)
@@ -33,9 +41,11 @@ export function setTerminalTabDisplayState(
 
   displayStore.setState((current) => {
     const existing = current.get(normalizedBrowserTabId)
-    const empty = !state.title && !state.cliAppId
+    const empty = !state.title && !state.cliAppId && !state.cwd
     if (empty && !existing) return current
-    if (existing && existing.title === state.title && existing.cliAppId === state.cliAppId) {
+    if (existing && existing.title === state.title && existing.cliAppId === state.cliAppId &&
+      (existing.cwd ?? null) === (state.cwd ?? null) &&
+      (existing.sessionProjectPath ?? null) === (state.sessionProjectPath ?? null)) {
       return current
     }
 
@@ -65,6 +75,8 @@ export function publishTerminalTabDisplayState(
     window.contentViewPage.postMessage('terminal:display-changed', {
       title: state.title,
       cliAppId: state.cliAppId,
+      cwd: state.cwd,
+      sessionProjectPath: state.sessionProjectPath,
     })
     return
   }

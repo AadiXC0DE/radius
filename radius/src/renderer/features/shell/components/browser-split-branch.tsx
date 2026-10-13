@@ -62,7 +62,7 @@ export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
       {node.children.map((child, index) => (
         <React.Fragment key={child.id}>
           {index > 0 ? (
-            <BranchResizeAffordance
+            <LegacyBranchResizeAffordance
               axis={node.axis}
               splitId={node.id}
               containerRef={containerRef}
@@ -96,7 +96,7 @@ export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
   )
 })
 
-interface BranchResizeAffordanceProps {
+interface LegacyBranchResizeAffordanceProps {
   axis: SplitNode['axis']
   splitId: string
   containerRef: React.RefObject<HTMLDivElement | null>
@@ -106,7 +106,12 @@ interface BranchResizeAffordanceProps {
   focusedSide: SplitResizeFocusedSide
 }
 
-function BranchResizeAffordance({
+/**
+ * DOM pointer-resize ownership exists only for explicit fallback layouts.
+ * Keeping the hook graph in a separate component prevents native AppKit panes
+ * from mounting a second gesture recognizer or body-cursor lifecycle.
+ */
+function LegacyBranchResizeAffordance({
   axis,
   splitId,
   containerRef,
@@ -114,7 +119,7 @@ function BranchResizeAffordance({
   sizes,
   beforeIndex,
   focusedSide,
-}: BranchResizeAffordanceProps) {
+}: LegacyBranchResizeAffordanceProps) {
   const { setSplitSizes } = useBrowserShellFrame()
   const startSizesRef = React.useRef<number[] | null>(null)
   const startFlexSpacePxRef = React.useRef<number>(0)
@@ -125,15 +130,11 @@ function BranchResizeAffordance({
     const nextSizes = pendingSizesRef.current
     if (!nextSizes) return
 
-    const beforeElement = childElementsRef.current[beforeIndex]
-    const afterElement = childElementsRef.current[beforeIndex + 1]
-    if (beforeElement) {
-      beforeElement.style.flexGrow = String(nextSizes[beforeIndex])
+    for (const [index, size] of nextSizes.entries()) {
+      const element = childElementsRef.current[index]
+      if (element) element.style.flexGrow = String(size)
     }
-    if (afterElement) {
-      afterElement.style.flexGrow = String(nextSizes[beforeIndex + 1])
-    }
-  }, [beforeIndex, childElementsRef])
+  }, [childElementsRef])
 
   const scheduleLiveResize = React.useCallback((nextSizes: number[]) => {
     pendingSizesRef.current = nextSizes

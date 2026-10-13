@@ -44,6 +44,8 @@ files:
   - '!docs/**'
   - '!scripts/**'
   - '!native/**'
+  # A stale workspace install must not reintroduce the retired terminal engine.
+  - '!**/node_modules/@xterm/**'
   - '!*.p12'
   - '!*.cer'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
@@ -51,6 +53,10 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
 extraResources:
+  - from: resources/licenses
+    to: licenses
+    filter:
+      - '**/*'
   - from: resources/radius-cli
     to: cli
     filter:
@@ -98,6 +104,7 @@ extraResources:
     to: native
     filter:
       - '*/build/Release/*.node'
+      - '*/build/Release/*.dylib'
   - from: ../memories
     to: memories
     filter:

@@ -46,10 +46,16 @@ type TabPreviewTab = Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'> &
 
 interface EnsureTabPreviewSourceOptions {
   isCurrentIdentity?: (identity: TabPreviewIdentity) => boolean
+  /** Refresh undersized cached frames on hover, not during background warming. */
+  upgradeCachedPreview?: boolean
+  /** Logical pane size; captures use 2x pixels with the same aspect ratio. */
+  previewSize?: { width: number; height: number }
 }
 
-const PREVIEW_WIDTH = 264
-const PREVIEW_HEIGHT = 168
+export const TAB_PREVIEW_SIZE = { width: 264, height: 168 } as const
+const TAB_PREVIEW_CAPTURE_SCALE = 2
+const PREVIEW_WIDTH = TAB_PREVIEW_SIZE.width
+const PREVIEW_HEIGHT = TAB_PREVIEW_SIZE.height
 const SYNTHETIC_PREVIEW_DATA_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
 
@@ -333,19 +339,42 @@ export async function ensureTabPreviewSource(
   const getPreview = wc?.getPreview
   if (!getPreview || !tab.tabId) return null
 
-  const existing = inflight.get(key)
+  const logicalSize = options.previewSize ?? TAB_PREVIEW_SIZE
+  const previewSize = {
+    width: Math.max(2, Math.round(logicalSize.width * TAB_PREVIEW_CAPTURE_SCALE)),
+    height: Math.max(2, Math.round(logicalSize.height * TAB_PREVIEW_CAPTURE_SCALE)),
+  }
+  // A small split-pane request must not satisfy a concurrent full-card request.
+  const requestKey = `${key}:${previewSize.width}x${previewSize.height}:${Boolean(options.upgradeCachedPreview)}`
+  const existing = inflight.get(requestKey)
   if (existing) return existing
 
   const task = (async () => {
     try {
-      const result = await getPreview.call(wc, {
+      const request = {
         includeThumbnail: true,
         includePreview: true,
         preferLastFrame: true,
-        previewSize: { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
-      })
+        previewSize,
+      }
+      let result = await getPreview.call(wc, request)
       if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
       if (!result) return cache.get(key) ?? null
+
+      // The fork's last-frame fast path ignores previewSize. Upgrade a small
+      // cached frame once through its native capture API, without selecting
+      // the tab. A missing/discarded surface can still return the old frame.
+      if (options.upgradeCachedPreview && (result.previewSource === 'last-frame' || result.previewFromLastFrame) &&
+          (!(result.previewWidth && result.previewWidth >= previewSize.width) ||
+           !(result.previewHeight && result.previewHeight >= previewSize.height))) {
+        try {
+          const upgraded = await getPreview.call(wc, { ...request, preferLastFrame: false })
+          if (upgraded?.previewPngData?.length) result = upgraded
+        } catch {
+          // Keep the available cached image if the tab surface disappeared.
+        }
+        if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      }
 
       const [nativeThumbnail, nativePreview] = await Promise.all([
         bytesToDataUri(result.thumbnailPngData),
@@ -382,10 +411,10 @@ export async function ensureTabPreviewSource(
       if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
       return cache.get(key) ?? null
     } finally {
-      inflight.delete(key)
+      inflight.delete(requestKey)
     }
   })()
 
-  inflight.set(key, task)
+  inflight.set(requestKey, task)
   return task
 }

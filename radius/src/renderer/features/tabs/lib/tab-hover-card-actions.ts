@@ -1,5 +1,6 @@
 import type {
   SplitWithTabMenuAction,
+  SplitWithTabMenuCommand,
   SplitWithTabMenuShowResponse,
 } from '../../../../shared/split-with-tab/contracts.ts'
 import type { TabHoverCardButtonAction } from '../../../../shared/tab-hover-card/contracts.ts'
@@ -71,7 +72,6 @@ export type HoverCardActionDispatcher<Event extends HoverCardActionEvent = Hover
   getTabSlots: () => readonly HoverCardActionSlot[]
   getWebContentsById: (tabId: number) => HoverCardBookmarksHost | null
   hideOpenSplitMenu: () => void
-  openDocked: (prompt: undefined, tabId: number, browserViewContext?: BrowserShellBrowserViewContext | null) => void
   scheduleSplitMenu: (event: Event) => void
   setActiveTab: (tabId: number) => Promise<void> | void
   setTabPinned: (tabId: number, pinned: boolean) => void
@@ -127,6 +127,42 @@ export function splitTabIdsForSourceTab(
   return new Set(sourceSlot.leaves.map((leaf) => leaf.tabId))
 }
 
+export function buildSplitWithTabMenuCommands(
+  sourceTabId: number | null,
+  visibleTabIds: readonly number[] | undefined,
+): SplitWithTabMenuCommand[] {
+  const splitTabIds = visibleTabIds && sourceTabId !== null && visibleTabIds.includes(sourceTabId)
+    ? visibleTabIds
+    : sourceTabId === null
+      ? []
+      : [sourceTabId]
+  const sourceIndex = sourceTabId === null ? -1 : splitTabIds.indexOf(sourceTabId)
+  const sourceIsSplit = splitTabIds.length > 1 && sourceIndex >= 0
+
+  return [
+    ...(sourceIsSplit
+      ? [
+          { action: 'move-tab-left', label: 'Move Left', enabled: sourceIndex > 0 } as const,
+          {
+            action: 'move-tab-right',
+            label: 'Move Right',
+            enabled: sourceIndex < splitTabIds.length - 1,
+          } as const,
+        ]
+      : []),
+    { action: 'new-tab', label: 'New Tab', separatorBefore: sourceIsSplit },
+    { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
+    { action: 'add-left-split', label: 'Add Left Split' },
+    ...(sourceIsSplit
+      ? [{
+          action: 'separate-tab-from-split',
+          label: 'Separate Tab from Split',
+          separatorBefore: true,
+        } as const]
+      : []),
+  ]
+}
+
 export function shouldDirectSplitOpenNewTab(
   sourceTabId: number,
   tabSlots: readonly HoverCardActionSlot[],
@@ -144,10 +180,6 @@ export function shouldDirectSplitOpenNewTab(
 export function isSplitHoverCardButtonId(buttonId: string): boolean {
   return buttonId === HOVER_CARD_SPLIT_BUTTON_ID ||
     buttonId === LEGACY_HOVER_CARD_SPLIT_BUTTON_ID
-}
-
-export function canChatWithTab(tab: HoverCardActionTab | null): boolean {
-  return Boolean(tab)
 }
 
 export async function toggleBookmarkForTab(
@@ -357,6 +389,9 @@ export async function applySplitWithTabMenuResponse(
   handlers: {
     splitSourceWithExistingTab: (sourceTabId: number, selectedTabId: number) => Promise<void> | void
     splitSourceWithNewTab: (sourceTabId: number) => Promise<void> | void
+    addSplit?: (sourceTabId: number, direction: 'left' | 'right') => Promise<void> | void
+    moveSplit?: (sourceTabId: number, direction: 'left' | 'right') => Promise<void> | void
+    separateSplit?: (sourceTabId: number) => Promise<void> | void
   },
 ): Promise<void> {
   const action = response.action as SplitWithTabMenuAction
@@ -366,6 +401,24 @@ export async function applySplitWithTabMenuResponse(
   }
   if (action === 'new-tab') {
     await handlers.splitSourceWithNewTab(sourceTabId)
+    return
+  }
+  if (action === 'add-left-split' || action === 'add-right-split') {
+    await handlers.addSplit?.(
+      sourceTabId,
+      action === 'add-left-split' ? 'left' : 'right',
+    )
+    return
+  }
+  if (action === 'move-tab-left' || action === 'move-tab-right') {
+    await handlers.moveSplit?.(
+      sourceTabId,
+      action === 'move-tab-left' ? 'left' : 'right',
+    )
+    return
+  }
+  if (action === 'separate-tab-from-split') {
+    await handlers.separateSplit?.(sourceTabId)
   }
 }
 
@@ -399,10 +452,5 @@ export async function dispatchTabHoverCardAction<Event extends HoverCardActionEv
     await toggleBookmarkForTab(dispatcher.getWebContentsById(event.tabId), tab)
     return
   }
-  if (event.buttonId === 'comment') {
-    if (!canChatWithTab(tab)) return
-    const browserViewContext = browserViewContextForTab(event.tabId, dispatcher.getTabSlots())
-    await dispatcher.setActiveTab(event.tabId)
-    dispatcher.openDocked(undefined, event.tabId, browserViewContext)
-  }
+
 }
