@@ -218,7 +218,7 @@ export class TabHoverCardPresenter implements TabHoverCardController {
     }, LEAVE_GRACE_MS)
   }
 
-  readonly hide = (): void => {
+  readonly hide: TabHoverCardController['hide'] = (options): void => {
     this.generation += 1
     this.clearShowTimer()
     this.clearHideTimer()
@@ -226,9 +226,11 @@ export class TabHoverCardPresenter implements TabHoverCardController {
     this.cardHovered = false
     this.anchorHovered = false
     this.activeAction = null
+    // Activation starts a new hover session, even during the warm leave window.
+    if (options?.resetDelay) this.lastVisibleAt = -Infinity
     if (!this.visible || !this.promptId) return
     this.visible = false
-    this.lastVisibleAt = this.host.now()
+    if (!options?.resetDelay) this.lastVisibleAt = this.host.now()
     void this.host.hide({ promptId: this.promptId })
   }
 

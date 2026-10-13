@@ -8887,6 +8887,11 @@ final class RadiusNativeBrowserShellController: NSObject {
   ) -> String {
     let envelope = suppliedEnvelope ?? currentIntentEnvelope()
     guard isSpacePresented else { return envelope.commandId }
+    if intent.action == .activateTab || intent.action == .focusSplitCell {
+      // Close on mouse-down, before the command crosses the renderer bridge.
+      hoverCardSession?.dismiss()
+      hoverCardSession = nil
+    }
     pendingCommandActions[envelope.commandId] = intent.action
     if case .selectSpace(let id) = intent { pendingSpaceTargets[envelope.commandId] = id }
     if let targetTabId = intent.targetTabId {
