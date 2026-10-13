@@ -200,10 +200,12 @@ function validateDownload(value: unknown, label: string): AgentRuntimeDownload {
   return { url, integrity, executablePath, fileIntegrities, ...(teamIdentifier ? { teamIdentifier } : {}) }
 }
 
-function defaultRuntimeRoot(): string {
-  const userDataPath = process.env.RADIUS_USER_DATA_PATH?.trim()
-    || process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
-  return path.join(userDataPath || path.join(homedir(), '.radius'), 'agent-runtimes')
+export function resolveAgentRuntimeRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const runtimeRoot = env.RADIUS_AGENT_RUNTIME_ROOT?.trim()
+  if (runtimeRoot) return path.resolve(runtimeRoot)
+  const userDataPath = env.RADIUS_USER_DATA_PATH?.trim()
+    || env.BROWSER_SHELL_USER_DATA_DIR?.trim()
+  return path.resolve(userDataPath || path.join(homedir(), '.radius'), 'agent-runtimes')
 }
 
 function resolveInstall(options: AgentRuntimeInstallerOptions): ResolvedAgentRuntimeInstall {
@@ -222,7 +224,7 @@ function resolveInstall(options: AgentRuntimeInstallerOptions): ResolvedAgentRun
     throw new Error(`Agent runtime ${options.agentId}@${version} does not support ${target}.`)
   }
   const download = validateDownload(platformDefinition.download, `agents.${options.agentId}.platforms.${target}.download`)
-  const runtimeRoot = path.resolve(options.runtimeRoot ?? defaultRuntimeRoot())
+  const runtimeRoot = path.resolve(options.runtimeRoot ?? resolveAgentRuntimeRoot())
   const installDirectory = path.join(runtimeRoot, options.agentId, version, target)
   return {
     agentId: options.agentId,
