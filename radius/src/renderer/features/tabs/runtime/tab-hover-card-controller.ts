@@ -70,6 +70,6 @@ export interface TabHoverCardController {
     anchorRect: TabHoverCardShowAnchorRect,
     payload: TabHoverCardPayload,
   ) => void
-  hide: () => void
+  hide: (options?: { resetDelay?: boolean }) => void
   scheduleHide: () => void
 }

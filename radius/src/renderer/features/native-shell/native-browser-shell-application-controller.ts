@@ -563,6 +563,9 @@ export class NativeBrowserShellApplicationController {
   ): Promise<NativeBrowserShellIntentDispatchOutcome> => {
     const binding = this.currentRuntimeBinding()
     const actions: NativeBrowserShellCommandActions = binding.actions
+    if (intent.action === 'activate-tab' || intent.action === 'focus-split-cell') {
+      this.services.hoverCard.hide()
+    }
     return dispatchNativeBrowserShellIntent({
       actions,
       intent,
