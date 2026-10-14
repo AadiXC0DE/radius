@@ -1703,6 +1703,10 @@ const FileChangesSummaryCard: React.FC<{
   )
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
 type WorkDisclosureSegment =
   | { kind: 'work'; key: string; node: React.ReactNode }
   | { kind: 'pinned'; key: string; node: React.ReactNode; className?: string }
@@ -1727,18 +1731,58 @@ const WorkedActivityDisclosure: React.FC<{
   segments,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen)
+  const [settledClosed, setSettledClosed] = React.useState(false)
   const reducedMotion = useReducedMotion()
   const openRef = React.useRef(defaultOpen)
+  const settledClosedRef = React.useRef(false)
+  const collapsePendingRef = React.useRef(false)
+  const collapseFrameIdsRef = React.useRef<number[]>([])
   const [activeNowMs, setActiveNowMs] = React.useState<number | undefined>(() => (isActive ? Date.now() : undefined))
   const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext)
   const beginDisclosureTransitionRef = React.useRef(virtualRowGeometry?.beginDisclosureTransition)
   beginDisclosureTransitionRef.current = virtualRowGeometry?.beginDisclosureTransition
+  const cancelPendingCollapseFrames = React.useCallback(() => {
+    for (const frameId of collapseFrameIdsRef.current) cancelAnimationFrame(frameId)
+    collapseFrameIdsRef.current = []
+  }, [])
+  const clearSettledClosed = React.useCallback(() => {
+    if (!settledClosedRef.current) return
+    settledClosedRef.current = false
+    setSettledClosed(false)
+  }, [])
   const setOpenForTransition = React.useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      collapsePendingRef.current = false
+      clearSettledClosed()
+    } else if (openRef.current) {
+      collapsePendingRef.current = true
+    }
     if (openRef.current === nextOpen) return
     openRef.current = nextOpen
     beginDisclosureTransitionRef.current?.()
     setOpen(nextOpen)
-  }, [])
+  }, [clearSettledClosed])
+  // A hidden document runs no animation frames, so an armed or in-flight
+  // collapse would otherwise resume on the first frame after tab return.
+  // Bypass AnimatePresence for this closed state instead of merely asking
+  // Framer for a zero-duration exit: removing the presence wrapper is what
+  // makes the exiting body unmount in the same hidden render.
+  const settleClosedNow = React.useCallback(() => {
+    cancelPendingCollapseFrames()
+    const wasCollapsePending = collapsePendingRef.current
+    collapsePendingRef.current = false
+    if (openRef.current) {
+      openRef.current = false
+      beginDisclosureTransitionRef.current?.()
+      setOpen(false)
+    } else if (wasCollapsePending) {
+      beginDisclosureTransitionRef.current?.()
+    }
+    if (!settledClosedRef.current) {
+      settledClosedRef.current = true
+      setSettledClosed(true)
+    }
+  }, [cancelPendingCollapseFrames])
 
   // While the turn is active the work block stays expanded and cannot be
   // collapsed; once it completes it auto-collapses but remains re-expandable.
@@ -1748,11 +1792,18 @@ const WorkedActivityDisclosure: React.FC<{
     wasActiveRef.current = isActive
 
     if (isActive || hasError) {
+      cancelPendingCollapseFrames()
       setOpenForTransition(true)
       return
     }
 
     if (wasActive) {
+      if (isDocumentHidden()) {
+        collapsePendingRef.current = true
+        settleClosedNow()
+        return
+      }
+
       // active -> done. The parent has, in this same render, reorganized the run
       // (the final answer is split out into its own block below this one). If we
       // collapse now, the reorg and the height animation land in the same frame
@@ -1761,19 +1812,38 @@ const WorkedActivityDisclosure: React.FC<{
       // reorganized-but-still-expanded layout settles, then animate the drawer
       // closed on the next frame.
       setOpenForTransition(true)
-      let secondRaf = 0
-      const firstRaf = requestAnimationFrame(() => {
-        secondRaf = requestAnimationFrame(() => setOpenForTransition(false))
-      })
-      return () => {
-        cancelAnimationFrame(firstRaf)
-        cancelAnimationFrame(secondRaf)
+      collapsePendingRef.current = true
+      cancelPendingCollapseFrames()
+      const forgetCollapseFrame = (frameId: number) => {
+        collapseFrameIdsRef.current = collapseFrameIdsRef.current.filter(
+          (candidate) => candidate !== frameId,
+        )
       }
+      const firstRaf = requestAnimationFrame(() => {
+        forgetCollapseFrame(firstRaf)
+        const secondRaf = requestAnimationFrame(() => {
+          forgetCollapseFrame(secondRaf)
+          setOpenForTransition(false)
+        })
+        collapseFrameIdsRef.current.push(secondRaf)
+      })
+      collapseFrameIdsRef.current.push(firstRaf)
+      return cancelPendingCollapseFrames
     }
 
     setOpenForTransition(false)
     return undefined
-  }, [hasError, isActive, setOpenForTransition])
+  }, [cancelPendingCollapseFrames, hasError, isActive, setOpenForTransition, settleClosedNow])
+
+  React.useEffect(() => {
+    if (isActive || hasError || typeof document === 'undefined') return undefined
+    const handleVisibilityChange = () => {
+      if (!isDocumentHidden()) return
+      if (collapsePendingRef.current || !openRef.current) settleClosedNow()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [hasError, isActive, settleClosedNow])
 
   React.useEffect(() => {
     if (!isActive) return
@@ -1825,6 +1895,9 @@ const WorkedActivityDisclosure: React.FC<{
           className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
           onClick={(event) => {
             const nextOpen = !open
+            cancelPendingCollapseFrames()
+            collapsePendingRef.current = !nextOpen && openRef.current
+            if (nextOpen) clearSettledClosed()
             virtualRowGeometry?.syncDisclosureState(event.currentTarget.parentElement ?? event.currentTarget, nextOpen)
             openRef.current = nextOpen
             setOpen(nextOpen)
@@ -1835,7 +1908,8 @@ const WorkedActivityDisclosure: React.FC<{
           </span>
           <ChevronRight
             className={clsx(
-              'size-4 shrink-0 text-current opacity-70 transition-transform duration-200',
+              'size-4 shrink-0 text-current opacity-70',
+              settledClosed ? 'transition-none' : 'transition-transform duration-200',
               open && 'rotate-90',
             )}
             strokeWidth={1.8}
@@ -1870,8 +1944,14 @@ const WorkedActivityDisclosure: React.FC<{
           >
             {segment.node}
           </div>
+        ) : settledClosed && !bodyVisible ? (
+          <React.Fragment key={segment.key} />
         ) : (
-          <AnimatePresence key={segment.key} initial={false}>
+          <AnimatePresence
+            key={segment.key}
+            initial={false}
+            onExitComplete={() => { collapsePendingRef.current = false }}
+          >
             {bodyVisible && (
               <motion.div
                 key="body"

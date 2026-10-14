@@ -1312,6 +1312,83 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(container.textContent).toContain('Reconnecting... 2/5')
   })
 
+  it.each([
+    { phase: 'hidden completion' },
+    { phase: 'hide while collapse is pending' },
+    { phase: 'hide while collapse is exiting' },
+  ])('settles the completed work drawer before return ($phase)', async ({ phase }) => {
+    let visibility: DocumentVisibilityState = 'visible'
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextFrame = 0
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++nextFrame, callback)
+      return nextFrame
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+    const runFrame = () => {
+      const callbacks = [...frames.values()]
+      frames.clear()
+      callbacks.forEach((callback) => callback(performance.now()))
+    }
+    const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
+      if (item.kind === 'assistant') return <p>{item.text}</p>
+      if (item.kind === 'system') return <span>{item.message}</span>
+      if (item.kind === 'interleaved-explore') return <div>Running command</div>
+      return null
+    }
+    const renderTranscript = (isStreaming: boolean) => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 28, 5, 27)),
+          ]}
+          agentRunEntries={[
+            reconnectingWorkRun('run-1', 0, isStreaming),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderStatusAwareAgentItem}
+          visualStyle="inline-start"
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+    }
+    const disclosureBodies = () => container.querySelectorAll(
+      '[data-streaming-style-part="worked-disclosure-body"]',
+    )
+    const disclosureButton = () => container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="worked-disclosure-button"]',
+    )
+
+    await act(async () => { renderTranscript(true) })
+    expect(disclosureBodies().length).toBeGreaterThan(0)
+    frames.clear()
+
+    if (phase === 'hidden completion') {
+      visibility = 'hidden'
+      await act(async () => { renderTranscript(false) })
+    } else {
+      await act(async () => { renderTranscript(false) })
+      expect(disclosureBodies().length).toBeGreaterThan(0)
+
+      if (phase === 'hide while collapse is exiting') {
+        await act(async () => { runFrame() })
+        await act(async () => { runFrame() })
+        expect(disclosureButton()?.getAttribute('aria-expanded')).toBe('false')
+        expect(disclosureBodies().length).toBeGreaterThan(0)
+      }
+
+      visibility = 'hidden'
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+
+    expect(disclosureButton()?.getAttribute('aria-expanded')).toBe('false')
+    expect(disclosureBodies()).toHaveLength(0)
+  })
+
   it('renders model change dividers before the message that switched models', async () => {
     await act(async () => {
       root.render(
