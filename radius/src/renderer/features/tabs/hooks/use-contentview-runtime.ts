@@ -87,6 +87,7 @@ import {
   reconcileNativeActivationHandles,
 } from '@renderer/features/tabs/runtime/renderer-native-tab-handle-reconciliation'
 import {
+  faviconTabsFromNativeSnapshot,
   warmRestoredTabFavicons,
 } from '@renderer/features/tabs/runtime/tab-session-restore-helpers'
 import {
@@ -2560,13 +2561,21 @@ export function useContentViewRuntime(options: {
       // also arrived before the subscriptions below were installed, the
       // sidebar has a tab but the workspace still has no active slot. Fold a
       // fresh authoritative snapshot here so the ContentView can mount.
-      if (workspaceModel.getLatest().splits.slots.length > 0) return
       const managedHandles = manager.list()
       const nativeWindowSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(
         managedHandles[0],
       )
       didAttemptRestoreRef.current = true
-      foldCommittedNativeSnapshotRef.current(nativeWindowSnapshot)
+      // The manager can contain only the active tab. The native snapshot also
+      // has dormant background handles, whose saved pixels must be warmed
+      // even when their layout is already present.
+      warmRestoredTabFavicons(
+        faviconTabsFromNativeSnapshot(nativeWindowSnapshot.handles, nativeWindowSnapshot.states),
+        nativeWindowSnapshot.handles,
+      )
+      if (workspaceModel.getLatest().splits.slots.length === 0) {
+        foldCommittedNativeSnapshotRef.current(nativeWindowSnapshot)
+      }
       return
     }
     const initialSnapshot = consumeInitialTabSessionSnapshot()

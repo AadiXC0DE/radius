@@ -349,7 +349,14 @@ function ensureFaviconDataUriInternal(
 
   const inflightKey = `${rawFavicon}\u0000${size}`
   const existing = inflight.get(inflightKey)
-  if (existing) return existing
+  if (existing) {
+    // An image-ready notification may overtake an empty native lookup. Wait
+    // for that lookup to settle, then read again instead of consuming its
+    // stale result as the refresh. Ordinary ensures still share the request.
+    return forceRefresh
+      ? existing.then(() => ensureFaviconDataUriInternal(rawFavicon, size, true))
+      : existing
+  }
 
   const task = (async (): Promise<string | null> => {
     const source = faviconSources.get(rawFavicon)
@@ -395,7 +402,10 @@ export function refreshFaviconDataUri(
   webContents?: FaviconWebContentsSource | null,
   size = getPreferredFaviconPixelSize(),
 ): Promise<string | null> {
-  if (webContents) registerFaviconSourceForWebContents(rawFavicon, webContents)
+  // Register without starting an ensure: this call itself owns the refresh.
+  if (rawFavicon && isRemoteUrl(rawFavicon) && webContents) {
+    faviconSources.set(rawFavicon, webContents)
+  }
   return ensureFaviconDataUriInternal(rawFavicon, size, true)
 }
 

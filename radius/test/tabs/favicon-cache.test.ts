@@ -10,6 +10,7 @@ import {
   getPreferredFaviconPixelSize,
   getRenderableFaviconSrc,
   registerFaviconSourceForWebContents,
+  refreshFaviconDataUri,
   subscribeFaviconCache,
 } from '../../src/renderer/shared/lib/favicon-cache.ts'
 
@@ -229,4 +230,43 @@ test('intrinsic resolver PNG size allows a later native source to upgrade the ca
     'data:image/png;base64,BAgBBg==',
   )
   assert.deepEqual(calls, ['fallback', 'native:48'])
+})
+
+
+test('image-ready refresh retries after an in-flight empty lookup', async () => {
+  const faviconUrl = 'https://example.test/delayed.png'
+  globalWithWindow.window = {}
+  let finishFirst!: (value: null) => void
+  let calls = 0
+  const source = {
+    id: 71,
+    getFaviconImage: async () => {
+      calls++
+      if (calls === 1) return new Promise<null>((resolve) => { finishFirst = resolve })
+      return { pngData: new Uint8Array([1, 2, 3]), pixelWidth: 48, pixelHeight: 48 }
+    },
+  }
+  const candidateLookup = refreshFaviconDataUri(faviconUrl, source)
+  const imageReadyLookup = refreshFaviconDataUri(faviconUrl, source)
+  finishFirst(null)
+  assert.equal(await candidateLookup, null)
+  assert.equal(await imageReadyLookup, 'data:image/png;base64,AQID')
+  assert.equal(calls, 2)
+  assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,AQID')
+})
+
+test('image-ready notification refreshes pixels when the favicon URL is unchanged', async () => {
+  const faviconUrl = 'https://example.test/same.png'
+  globalWithWindow.window = {}
+  let value = 1
+  const source = {
+    id: 72,
+    getFaviconImage: async () => ({ pngData: new Uint8Array([value]), pixelWidth: 48, pixelHeight: 48 }),
+  }
+  await refreshFaviconDataUri(faviconUrl, source)
+  const before = getFaviconCacheSnapshot()
+  value = 2
+  await refreshFaviconDataUri(faviconUrl, source)
+  assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,Ag==')
+  assert.ok(getFaviconCacheSnapshot() > before)
 })

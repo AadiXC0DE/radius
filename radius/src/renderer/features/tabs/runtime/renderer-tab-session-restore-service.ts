@@ -17,6 +17,7 @@ import { recordBenchmarkEvent } from '../lib/benchmark-diagnostics'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
 import type { TabManager, WebContentsHandle } from './tab-manager'
 import {
+  faviconTabsFromNativeSnapshot,
   nativeGroupIdForHandle,
   resolvePersistedSnapshotLoadUrls,
   restoredNativeTabGroupsFromSession,
@@ -369,19 +370,11 @@ export class RendererTabSessionRestoreService {
     // Profile-persistent tabs can be restored entirely by Electron, without
     // a Radius session payload. Their native metadata still needs decoding
     // from Chromium's favicon database before AppKit can draw the icons.
-    // Match by native ID: snapshot state order need not equal handle order.
+    // Include dormant handles absent from the manager and match by native ID:
+    // snapshot state order need not equal handle order.
     binding.warmFavicons(
-      snapshot?.tabs ?? handles.map((handle) => {
-        const state = finalNativeStateById.get(handle.id)
-        return {
-          id: String(handle.id),
-          url: state?.url ?? '',
-          favicons: (state?.favicons ?? []).filter(
-            (icon): icon is string => typeof icon === 'string' && icon.length > 0,
-          ),
-        }
-      }),
-      handles,
+      faviconTabsFromNativeSnapshot(nativeSnapshot.handles, nativeSnapshot.states),
+      nativeSnapshot.handles,
     )
 
     const before = binding.workspaceModel.getLatest()

@@ -123,6 +123,23 @@ export function restoredObservedStateForTab(
   }
 }
 
+export function faviconTabsFromNativeSnapshot(
+  handles: readonly WebContentsHandle[],
+  states: readonly { id: number; url?: string; favicons?: readonly unknown[] }[],
+): PersistedTabEntry[] {
+  const stateById = new Map(states.map((state) => [state.id, state]))
+  return handles.map((handle) => {
+    const state = stateById.get(handle.id)
+    return {
+      id: String(handle.id),
+      url: state?.url ?? handle.url ?? '',
+      favicons: (state?.favicons ?? handle.favicons ?? []).filter(
+        (icon): icon is string => typeof icon === 'string' && icon.length > 0,
+      ),
+    }
+  })
+}
+
 export function warmRestoredTabFavicons(
   tabs: readonly PersistedTabEntry[],
   handles: readonly WebContentsHandle[],
