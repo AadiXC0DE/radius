@@ -1059,6 +1059,7 @@ function isDocumentHidden() {
 const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
     const [settledClosed, setSettledClosed] = React.useState(false);
+    const [presenceGeneration, setPresenceGeneration] = React.useState(0);
     const reducedMotion = useReducedMotion();
     const openRef = React.useRef(defaultOpen);
     const settledClosedRef = React.useRef(false);
@@ -1095,9 +1096,11 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
     }, [clearSettledClosed]);
     // A hidden document runs no animation frames, so an armed or in-flight
     // collapse would otherwise resume on the first frame after tab return.
-    // Bypass AnimatePresence for this closed state instead of merely asking
-    // Framer for a zero-duration exit: removing the presence wrapper is what
-    // makes the exiting body unmount in the same hidden render.
+    // Remount AnimatePresence under a new generation for this closed state
+    // instead of merely asking Framer for a zero-duration exit: discarding
+    // the old presence makes the exiting body unmount in the same hidden
+    // render, while the fresh empty presence stays mounted so the next
+    // visible reopen is a post-mount insertion and keeps its enter animation.
     const settleClosedNow = React.useCallback(() => {
         cancelPendingCollapseFrames();
         const wasCollapsePending = collapsePendingRef.current;
@@ -1110,6 +1113,7 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
         else if (wasCollapsePending) {
             beginDisclosureTransitionRef.current?.();
         }
+        setPresenceGeneration((generation) => generation + 1);
         if (!settledClosedRef.current) {
             settledClosedRef.current = true;
             setSettledClosed(true);
@@ -1226,7 +1230,7 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
             (shared toggle); pinned reply bubbles stay visible in arrival order. */}
       {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
-          </div>) : settledClosed && !bodyVisible ? (<React.Fragment key={segment.key}/>) : (<AnimatePresence key={segment.key} initial={false} onExitComplete={() => { collapsePendingRef.current = false; }}>
+          </div>) : (<AnimatePresence key={`${segment.key}:${presenceGeneration}`} initial={false} onExitComplete={() => { collapsePendingRef.current = false; }}>
             {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: reducedMotion ? 'auto' : 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{
                     height: reducedMotion ? 'auto' : 0,
                     opacity: 0,
