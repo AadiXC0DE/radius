@@ -86,6 +86,10 @@ async function main() {
   emit('tool.started', { toolName: 'browser_run', args: { title: 'Inspect page controls' } })
   assert.equal(inspect().cursorPresent, false, 'Tool text alone does not create an overlay')
   const page = new BrowserPageSession(tab.webContents)
+  const readOnly = await withBrowserCursorActivity(() => {}, () => page.observe(1000),
+    () => { throw new Error('No control lease for read-only fixture') })
+  assert(readOnly.text.includes('Live browser cursor'), 'Read-only observation remains available without a lease')
+  report.cases.push({ name: 'read-only-observation-without-control', text: readOnly.text })
   if (process.env.RADIUS_CURSOR_DRAG_LABEL_AUDIT === '1') {
     state.accentColor = '#7DAFEF'; state.revision++
     refreshTheme()
@@ -218,7 +222,7 @@ async function main() {
   assert.equal(inspect().pressed, false)
   report.cases.push({ name: 'drag-arrival-and-immediate-tracking', dragMs, travelDurationMs: dragFlight.points.at(-1).t })
 
-  // Cancellation must stop actual held input, not just hide its overlay.
+  // Cancellation stops held input and production cleanup releases the button.
   await runInput(() => page.dispatchMouseMove({ x: 100, y: 100 }))
   await runInput(() => page.dispatchMouseButton({ x: 100, y: 100, type: 'mousePressed' }))
   await tab.webContents.executeJavaScript('window.inputEvents = []')
@@ -232,9 +236,11 @@ async function main() {
   await rejected
   const stopped = await tab.webContents.executeJavaScript('window.inputEvents.slice()')
   assert(stopped.length > 1 && stopped.at(-1).x < 760)
+  assert.equal(stopped.at(-1).type, 'mouseup')
+  assert.deepEqual({x:stopped.at(-1).x,y:stopped.at(-1).y}, {x:stopped.at(-2).x,y:stopped.at(-2).y})
+  assert.equal(inspect().pressed, false)
   await delay(60)
   assert.equal(await tab.webContents.executeJavaScript('window.inputEvents.length'), stopped.length)
-  await runInput(() => page.dispatchMouseButton({ ...stopped.at(-1), type: 'mouseReleased' }))
   report.cases.push({ name: 'cancelled-drag-stops-input', eventsBeforeCancellation: stopped.length, finalPoint: stopped.at(-1) })
 
   const hiddenMove = runInput(() => page.dispatchMouseMove({ x: 700, y: 500 }))

@@ -50,6 +50,9 @@ export function publishBrowserCursorActivity(targetId: number, activity: Browser
 
 /** Wait for visible travel, never for held-button tracking or button release. */
 export async function beforeBrowserCursorInput(targetId: number, method: string, params: Record<string, unknown>): Promise<void> {
+  // Read-only RPCs deliberately work without a control lease. The transport
+  // also passes Runtime/DOM/Accessibility commands here; validate only input.
+  if (!method.startsWith('Input.')) return
   validateBrowserCursorInput()
   const scope = activityScope.getStore()
   if (!scope?.active) return
@@ -72,7 +75,7 @@ export async function beforeBrowserCursorInput(targetId: number, method: string,
   } catch { /* An unavailable overlay must not prevent browser input. */ }
   // A turn can be stopped while awaiting arrival. Validate outside the visual
   // fallback catch; revoked control must not become a delayed click.
-  scope.validateInput?.()
+  validateBrowserCursorInput()
   if (pressed) publishBrowserCursorActivity(targetId, { action: 'click', point: { x, y }, pressed: true })
 }
 

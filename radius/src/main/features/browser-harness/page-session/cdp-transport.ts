@@ -144,7 +144,11 @@ export class CdpTransport {
       return this.debugger.sendCommand(method, input, sessionId)
     }
     return method === 'Input.dispatchMouseEvent' && !sessionId
-      ? this.dragInput.send(params, dispatch) : dispatch(params)
+      ? this.dragInput.send(params, dispatch,
+        // Error cleanup only: DragInput constructs a release at its last
+        // successful point. It must work after the control lease is revoked.
+        release => this.debugger.sendCommand('Input.dispatchMouseEvent', release))
+      : dispatch(params)
   }
 
   async sendJson(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpResult> {

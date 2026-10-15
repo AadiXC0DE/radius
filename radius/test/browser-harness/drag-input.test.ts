@@ -70,14 +70,53 @@ test('reduced-motion, unavailable presentation and unscoped input bypass pacing'
   }
 })
 
-test('revoking control during paced drag prevents the remaining input', async () => {
+test('revoking control during paced drag releases at the last successful point without further movement', async () => {
   const f = fixture()
   await assert.rejects(withBrowserCursorActivity(() => {}, async () => {
     await f.send({ type: 'mousePressed', x: 0, y: 0, button: 'left' })
     await f.send({ type: 'mouseMoved', x: 700, y: 500, buttons: 1 })
   }, () => { if (f.events.length >= 5) throw new Error('revoked') }), /revoked/)
-  assert.equal(f.events.length, 5)
+  assert.equal(f.events.length, 6)
+  const lastMove = f.events.at(-2)!, released = f.events.at(-1)!
+  assert.equal(released.type, 'mouseReleased')
+  assert.equal(released.button, 'left'); assert.equal(released.buttons, 0)
+  assert.equal(released.x, lastMove.x); assert.equal(released.y, lastMove.y)
+  assert.equal(released.at, lastMove.at + planDragInput({x:0,y:0},{x:700,y:500})[1].t)
   assert(Number(f.events.at(-1)!.x) < 700)
+})
+
+test('a failed move releases each held button, and preserves the original error if cleanup fails', async () => {
+  const f = fixture()
+  const releases: Array<Record<string, unknown>> = []
+  await withBrowserCursorActivity(() => {}, async () => {
+    await f.send({ type: 'mousePressed', x: 10, y: 20, button: 'left', modifiers: 8 })
+    await f.send({ type: 'mousePressed', x: 10, y: 20, button: 'right', modifiers: 8 })
+    await assert.rejects(f.input.send({ type: 'mouseMoved', x: 600, y: 20, buttons: 3 },
+      async () => { throw new Error('input failed') }, async params => {
+        releases.push(params); throw new Error('cleanup failed')
+      }), /input failed/)
+  })
+  assert.deepEqual(releases.map(p => ({button:p.button,buttons:p.buttons,x:p.x,y:p.y,modifiers:p.modifiers})), [
+    {button:'left',buttons:2,x:10,y:20,modifiers:8}, {button:'right',buttons:0,x:10,y:20,modifiers:8},
+  ])
+})
+
+test('superseded drag cannot release a newer input sequence', async () => {
+  const events: Array<Record<string, unknown>> = []
+  let advance!: () => void
+  const waiting = new Promise<void>(resolve => { advance = resolve })
+  const input = new DragInput(42, { now: () => 0, sleep: () => waiting })
+  const dispatch = async (params: Record<string, unknown>) => { events.push(params) }
+  await withBrowserCursorActivity(() => {}, async () => {
+    await input.send({ type: 'mousePressed', x: 0, y: 0, button: 'left' }, dispatch)
+    const move = input.send({ type: 'mouseMoved', x: 600, y: 0, buttons: 1 }, dispatch)
+    const rejection = assert.rejects(move, /superseded/)
+    await input.send({ type: 'mouseReleased', x: 0, y: 0, button: 'left' }, dispatch)
+    await input.send({ type: 'mousePressed', x: 20, y: 20, button: 'left' }, dispatch)
+    advance()
+    await rejection
+  })
+  assert.deepEqual(events.map(p => p.type), ['mousePressed', 'mouseReleased', 'mousePressed'])
 })
 
 test('reset cancels an in-flight drag and never replays stale points', async () => {
