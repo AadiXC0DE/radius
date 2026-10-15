@@ -3,6 +3,7 @@ import type {
   NativeAutocompletePopupOptions,
 } from '@shared/contracts/native-autocomplete'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type { LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
@@ -2647,8 +2648,8 @@ declare global {
       }
 
       /** Every live browser tab id across all windows; see shared/tabs/live-browser-tab-ids. */
-      tabIdentity?: {
-        liveBrowserTabIds: () => Promise<{ ids: number[]; windowCount: number }>
+      tabIdentity: {
+        liveBrowserTabIds: () => Promise<LiveBrowserTabIdsResponse>
       }
 
       /** Flush this renderer's DOM storage to disk now; see shared/storage/durable-state-flush. */

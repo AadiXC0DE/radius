@@ -11,6 +11,8 @@ export const LIVE_BROWSER_TAB_IDS_CHANNEL = 'browser-shell:tabs:live-browser-tab
 export interface LiveBrowserTabIdsResponse {
   /** Browser tab ids (fork `getBrowserTabs()` / `getBrowserSurfaceTabs()` ids) across all windows. */
   ids: number[]
+  /** Saved tabs, including inactive Spaces that have no live window yet. */
+  persistedIds: number[]
   /** Live browser-shell windows consulted. */
   windowCount: number
 }

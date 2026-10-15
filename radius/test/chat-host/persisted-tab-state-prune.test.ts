@@ -7,7 +7,7 @@ import {
   recordPersistedTabStatePrune,
   resetPersistedTabStatePrunes,
 } from '../../src/renderer/features/chat/host/persisted-tab-state-prune'
-import { collectLiveBrowserTabIds } from '../../src/main/windows/live-browser-tab-ids'
+import { collectLiveBrowserTabIds, createLiveBrowserTabIdsQuery } from '../../src/main/windows/live-browser-tab-ids'
 
 test('prune plan drops only keys no live tab owns and reports why', () => {
   const plan = planPersistedTabStatePrune({
@@ -59,12 +59,48 @@ test('live tab ids are collected across every window and both id fields', () => 
     },
     { isDestroyed: () => true, getBrowserTabs: () => [{ id: 99 }] },
     { isDestroyed: () => false }, // not a browser-shell window
-    {
-      isDestroyed: () => false,
-      getBrowserTabs: () => { throw new Error('window closing') },
-      getBrowserSurfaceTabs: () => [{ id: 30 }],
-    },
   ] as unknown as Electron.BrowserWindow[]
-  const response = collectLiveBrowserTabIds(windows)
-  assert.deepEqual(response, { ids: [10, 11, 12, 20, 30], windowCount: 2 })
+  const response = collectLiveBrowserTabIds(windows, [90, 90, -1])
+  assert.deepEqual(response, { ids: [10, 11, 12, 20], persistedIds: [90], windowCount: 1 })
+})
+
+test('a failed native read cannot authorize pruning from a partial window list', () => {
+  const windows = [{
+    isDestroyed: () => false,
+    getBrowserTabs: () => { throw new Error('native snapshot unavailable') },
+  }] as unknown as Electron.BrowserWindow[]
+  assert.throws(() => collectLiveBrowserTabIds(windows), /native snapshot unavailable/)
+})
+
+test('reconciliation waits for every startup window and queries the finished model', async () => {
+  const ids = [10]
+  let reads = 0
+  const query = createLiveBrowserTabIdsQuery(() => {
+    reads++
+    return { ids: [...ids], persistedIds: [90], windowCount: 2 }
+  })
+  const pending = query.query()
+  await Promise.resolve()
+  assert.equal(reads, 0)
+  ids.push(20)
+  query.completeStartupRestore(true)
+  assert.deepEqual(await pending, { ids: [10, 20], persistedIds: [90], windowCount: 2 })
+  assert.equal(reads, 1)
+})
+
+test('failed startup restoration does not expose a partial live tab set', async () => {
+  const query = createLiveBrowserTabIdsQuery(() => { throw new Error('must not collect') })
+  const pending = query.query()
+  query.completeStartupRestore(false)
+  await assert.rejects(pending, /Initial browser window restore failed/)
+})
+
+test('saved tabs in inactive Spaces retain their per-tab state', () => {
+  const plan = planPersistedTabStatePrune({
+    extrasTabIds: [10, 90, 99], activeConversationTabIds: [90],
+    liveTabIds: [10], persistedTabIds: [90], windowCount: 1,
+  })
+  assert.deepEqual(plan.kept, [10, 90])
+  assert.deepEqual(plan.drop, [{ browserTabId: 99, reason: 'not-live', hadExtras: true, hadActiveConversation: false }])
+  assert.equal(plan.liveCount, 1)
 })

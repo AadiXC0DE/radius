@@ -1063,6 +1063,7 @@ import {
 import { registerSavedTabGroupHandlers } from '@main/features/tabs/saved-tab-groups-store'
 import {
   getTabSessionWindowId,
+  readPersistedBrowserTabIds,
   readTabSessionSnapshot,
   readTabSessionWindows,
   registerTabSessionHandlers,
@@ -6628,7 +6629,9 @@ app.whenReady().then(async () => {
     },
   )
   registerChatTitleHandlers()
-  registerLiveBrowserTabIdsHandler()
+  const completeStartupTabRestore = registerLiveBrowserTabIdsHandler(() => (
+    profileRegistry.listProfiles().flatMap(profile => readPersistedBrowserTabIds(profile.id))
+  ))
   registerDurableStateFlushHandler()
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
@@ -7195,6 +7198,10 @@ app.whenReady().then(async () => {
   })
   try {
     await restoreStartupNuxOrInitialBrowserWindows(hasStoredProfilesBeforeBootstrap)
+    completeStartupTabRestore(true)
+  } catch (error) {
+    completeStartupTabRestore(false)
+    throw error
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
