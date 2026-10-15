@@ -100,6 +100,10 @@ class CdpClient {
       this.ws.once('open', resolveOpened)
       this.ws.once('error', rejectOpened)
       this.ws.on('message', (data) => this.handleMessage(data))
+      this.ws.on('close', () => {
+        for (const pending of this.pending.values()) pending.reject(new Error('Radius CDP connection closed'))
+        this.pending.clear()
+      })
     })
   }
 
@@ -401,6 +405,8 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
   child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
   return {
     child,
+    mainPid: packagedAppExecPath || prebuiltAppDir ? child.pid : null,
+    electronPath: packagedAppExecPath || electronPath,
     output: () => ({ stdout, stderr }),
     userDataDir,
   }
@@ -511,45 +517,43 @@ function signalProcessGroup(processGroupId, signal) {
 
 async function stopRadius(app, options = {}) {
   if (!app?.child?.pid) return
-  const force = options.force === true
-  const signal = force ? 'SIGKILL' : 'SIGTERM'
-  // electron-vite can put Electron in a new process group beneath pnpm. Signal
-  // those descendant groups directly before pnpm exits and reparents them;
-  // otherwise they retain the captured stdout/stderr pipes and Node's test
-  // runner never finishes after every scenario has passed.
-  //
-  // A graceful stop sends SIGTERM so Electron runs its quit path (which
-  // flushes renderer localStorage: the chat host's conversations are batched
-  // by Chromium for seconds and a SIGKILL drops them). Only `force` (crash
-  // scenarios) and the fallback below hard-kill the app.
   const descendantGroups = descendantProcessGroupIds(app.child.pid)
     .filter((processGroupId) => processGroupId !== app.child.pid)
-  for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, signal)
-  try {
-    process.kill(-app.child.pid, signal)
-  } catch {
-    try {
-      app.child.kill(signal)
-    } catch {
-      // Already gone.
-    }
-  }
-  if (!(await waitForChildExit(app.child, force ? 10_000 : 8_000))) {
-    for (const processGroupId of descendantGroups) signalProcessGroup(processGroupId, 'SIGKILL')
-    try {
-      process.kill(-app.child.pid, 'SIGKILL')
-    } catch {
-      try {
-        app.child.kill('SIGKILL')
-      } catch {
-        // Already gone.
-      }
-    }
+  const cleanup = async () => {
+    for (const group of descendantGroups) signalProcessGroup(group, 'SIGKILL')
+    signalProcessGroup(app.child.pid, 'SIGKILL')
     await waitForChildExit(app.child, 10_000)
+    app.child.stdout?.destroy()
+    app.child.stderr?.destroy()
+    app.child.unref()
   }
-  app.child.stdout?.destroy()
-  app.child.stderr?.destroy()
-  app.child.unref()
+  try {
+    if (options.force === true) return
+    // SIGTERM to the whole group kills the renderer before it can acknowledge
+    // main's quit-time session flush. Leave all helpers alive until main exits.
+    const mainPid = app.mainPid ?? findElectronProcessId(app.userDataDir, app.electronPath)
+    assert.ok(mainPid, 'graceful shutdown requires the owned Electron main PID')
+    process.kill(mainPid, 'SIGTERM')
+    const deadline = Date.now() + 15_000
+    let exited = false
+    while (Date.now() < deadline) {
+      try { process.kill(mainPid, 0) } catch { exited = true; break }
+      await sleep(50)
+    }
+    assert.ok(exited, 'Electron main must finish normal quit before process-group cleanup')
+    if (mainPid === app.child.pid) {
+      await waitForChildExit(app.child, 1_000)
+      assert.equal(app.child.exitCode, 0, `Electron quit failed: ${app.child.signalCode}`)
+    }
+    const output = app.output()
+    assert.doesNotMatch(`${output.stdout}\n${output.stderr}`,
+      /final native tab session flush failed|render-process-gone[^\n]*"reason":"(?:crashed|oom|killed)"/,
+      'normal restart must not kill the renderer or lose its final session flush')
+  } finally {
+    // Also reaps pnpm/electron-vite wrappers after a successful main-process
+    // quit. Whole-group termination is reserved for crashes and final cleanup.
+    await cleanup()
+  }
 }
 
 async function waitForCurrentWindowBridge(hostClient) {
@@ -591,12 +595,16 @@ function snapshotSummaryScript() {
     const flattenLayout = (node) => node.kind === 'leaf'
       ? [node]
       : node.children.flatMap(flattenLayout)
+    const layoutTree = (node) => node.kind === 'leaf'
+      ? { kind: 'leaf', id: node.id, tabIndex: snapshot.ids.indexOf(node.tabId) }
+      : { kind: 'split', id: node.id, axis: node.axis, sizes: node.sizes ?? null, children: node.children.map(layoutTree) }
     const layoutShape = {
       activeSlotId: snapshot.layout.activeSlotId,
       focusedCellId: snapshot.layout.focusedCellId,
       slots: snapshot.layout.slots.map((slot) => ({
         id: slot.id,
         kind: slot.root.kind,
+        root: layoutTree(slot.root),
         axis: slot.root.kind === 'split' ? slot.root.axis : null,
         sizes: slot.root.kind === 'split' ? (slot.root.sizes ?? null) : null,
         leafIndexes: flattenLayout(slot.root).map((leaf) => snapshot.ids.indexOf(leaf.tabId)),
@@ -614,13 +622,6 @@ function snapshotSummaryScript() {
       metadata: snapshot.states.map((state) => state.metadata ?? null),
       favicons: snapshot.states.map((state) => Array.isArray(state.favicons) ? [...state.favicons] : []),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
-      pinnedFaviconCount: snapshot.states.filter((state) => (
-        state.pinned === true && Array.isArray(state.favicons) && state.favicons.length > 0
-      )).length,
-      renderedPinnedFaviconCount: globalThis.document.querySelectorAll(
-        '.tabs-sidebar__pinned-tab .tabs-sidebar__favicon[data-has-image="true"] img, '
-        + '.horizontal-pinned-tab .horizontal-pinned-tab__favicon img',
-      ).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
       groupShapes: snapshot.groups.map((group) => {
         const groupId = Number(group.groupId ?? group.id)
@@ -662,6 +663,40 @@ function snapshotSummaryScript() {
       validation: snapshot.validation,
     }
   }})()`
+}
+
+async function assertPinnedFaviconImages(hostClient, expectedCount, context) {
+  const probe = await hostClient.evaluate(`(${async () => {
+    const snapshot = window.webContents.getCurrentWindowSnapshot()
+    const pins = snapshot.states.filter((state) => state.pinned)
+    const activeTabId = snapshot.activeTabId
+    const rows = await Promise.all(pins.map(async (state) => {
+      const handle = snapshot.handles.find((entry) => entry.id === state.id)
+      const before = handle.getBrowserSurfaceDiagnostics().primaryMainFrameProcess.ready
+      const image = await handle.getFaviconImageForPageUrl(state.url, 48)
+      return { tabId: state.id, bytes: image?.pngData?.byteLength ?? 0,
+        before, after: handle.getBrowserSurfaceDiagnostics().primaryMainFrameProcess.ready }
+    }))
+    const deadline = Date.now() + 15_000
+    let rendered = null
+    while (Date.now() < deadline) {
+      const diagnostics = await window.browserShell.getNativeBrowserShellViewportDiagnosticsForTest(activeTabId)
+      rendered = diagnostics?.pinnedFavicons ?? null
+      if (rows.length === rendered?.length && rows.every((row) => rendered.some((view) => (
+        view.tabId === row.tabId && view.hasImage && view.visible
+      )))) break
+      await new Promise((resolveWait) => setTimeout(resolveWait, 50))
+    }
+    return { rows, rendered, activeTabId, activeAfter: window.webContents.getCurrentWindowSnapshot().activeTabId }
+  }})()`, { awaitPromise: true })
+  const details = `${context}: ${JSON.stringify(probe)}`
+  assert.equal(probe.rows.length, expectedCount, details)
+  assert.ok(probe.rows.every((row) => row.bytes > 0 && row.before === row.after), details)
+  assert.equal(probe.activeAfter, probe.activeTabId, `favicon checks must not activate a pin: ${details}`)
+  assert.equal(probe.rendered?.length, expectedCount, details)
+  assert.ok(probe.rows.every((row) => probe.rendered.some((view) => (
+    view.tabId === row.tabId && view.hasImage && view.visible
+  ))), `every native pinned image view must display a decoded favicon: ${details}`)
 }
 
 function nativeGroupTopologyTraceScript() {
@@ -1859,6 +1894,34 @@ function seedSessionScript(scenario) {
       await sleep(200)
       snapshot = ns.getCurrentWindowSnapshot()
     }
+    if (options.nestedSplit) {
+      const ids = [...snapshot.ids]
+      const fixture = options.nestedSplit
+      const sideways = fixture.kind === 'left-right'
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.seed-nested-split',
+        operations: [
+          { type: 'splitTabs', anchorTab: ids[1], targetTab: ids[2],
+            options: { direction: sideways ? 'right' : 'down', size: 0.6 } },
+          { type: 'splitTabs', anchorTab: ids[2], targetTab: ids[3],
+            options: { direction: sideways ? 'down' : 'right', size: 0.35 } },
+          ...(fixture.kind === 'grid' ? [{ type: 'splitTabs', anchorTab: ids[1], targetTab: ids[4],
+            options: { direction: 'right', size: 0.45 } }] : []),
+        ],
+      })
+      if (fixture.grouped) {
+        ns.applyTabTransaction({
+          label: 'restored-session-population-e2e.group-complete-nested-split',
+          operations: [{ type: 'groupTabs', tabs: ids.slice(1, 4),
+            options: { title: 'Nested restore', color: 'purple' } }],
+        })
+      }
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.focus-nested-pane',
+        operations: [{ type: 'activateTab', tab: ids[fixture.focusIndex] }],
+      })
+      snapshot = ns.getCurrentWindowSnapshot()
+    }
     if (options.chatConversation) {
       const conversation = options.chatConversation
       const conversationState = snapshot.states.find((state) => (
@@ -1901,12 +1964,16 @@ function seedSessionScript(scenario) {
     const flattenLayout = (node) => node.kind === 'leaf'
       ? [node]
       : node.children.flatMap(flattenLayout)
+    const layoutTree = (node) => node.kind === 'leaf'
+      ? { kind: 'leaf', id: node.id, tabIndex: snapshot.ids.indexOf(node.tabId) }
+      : { kind: 'split', id: node.id, axis: node.axis, sizes: node.sizes ?? null, children: node.children.map(layoutTree) }
     const layoutShape = {
       activeSlotId: snapshot.layout.activeSlotId,
       focusedCellId: snapshot.layout.focusedCellId,
       slots: snapshot.layout.slots.map((slot) => ({
         id: slot.id,
         kind: slot.root.kind,
+        root: layoutTree(slot.root),
         axis: slot.root.kind === 'split' ? slot.root.axis : null,
         sizes: slot.root.kind === 'split' ? (slot.root.sizes ?? null) : null,
         leafIndexes: flattenLayout(slot.root).map((leaf) => snapshot.ids.indexOf(leaf.tabId)),
@@ -1919,13 +1986,6 @@ function seedSessionScript(scenario) {
       metadata: snapshot.states.map((state) => state.metadata ?? null),
       favicons: snapshot.states.map((state) => Array.isArray(state.favicons) ? [...state.favicons] : []),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
-      pinnedFaviconCount: snapshot.states.filter((state) => (
-        state.pinned === true && Array.isArray(state.favicons) && state.favicons.length > 0
-      )).length,
-      renderedPinnedFaviconCount: globalThis.document.querySelectorAll(
-        '.tabs-sidebar__pinned-tab .tabs-sidebar__favicon[data-has-image="true"] img, '
-        + '.horizontal-pinned-tab .horizontal-pinned-tab__favicon img',
-      ).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
       groupShapes: snapshot.groups.map((group) => {
         const groupId = Number(group.groupId ?? group.id)
@@ -2219,7 +2279,13 @@ function readPersistedWindows(userDataDir) {
             leaves: total.leaves + slotCount.leaves,
           }
         }, { splits: 0, leaves: 0 })
+        const layoutTree = (node) => node.kind === 'leaf'
+          ? { kind: 'leaf', id: node.id, tabIndex: window.tabs.findIndex((tab) => tab.id === node.tabId) }
+          : { kind: 'split', id: node.id, axis: node.axis, sizes: node.sizes ?? null, children: node.children.map(layoutTree) }
         windows.push({
+          layoutRoots: layoutSlots.map((slot) => layoutTree(slot.root)),
+          activeSlotId: window.layout?.activeSlotId ?? null,
+          focusedCellId: window.layout?.focusedCellId ?? null,
           filePath,
           id: window?.id ?? null,
           tabCount: Array.isArray(window?.tabs) ? window.tabs.length : 0,
@@ -2228,6 +2294,11 @@ function readPersistedWindows(userDataDir) {
           openerCount: Array.isArray(window?.tabs)
             ? window.tabs.filter((tab) => typeof tab?.openerTabId === 'string' && tab.openerTabId.length > 0).length
             : 0,
+          histories: (window.tabs ?? []).map((tab) => ({
+            id: tab.browserTabId,
+            activeIndex: tab.navigationHistory?.activeIndex ?? 0,
+            entries: (tab.navigationHistory?.entries ?? []).map((entry) => entry.url),
+          })),
           historyDepths: Array.isArray(window?.tabs)
             ? window.tabs.map((tab) => Array.isArray(tab?.navigationHistory?.entries)
                 ? tab.navigationHistory.entries.length
@@ -2289,18 +2360,23 @@ async function waitForPersistedCount(userDataDir, minimumCount, expectedTopology
     const topologyReady = windows.some((window) => (
       window.tabCount >= minimumCount &&
       window.groups.length >= (expectedTopology.groupCount ?? 0) &&
-      window.layoutSplitCount >= (expectedTopology.splitCount ?? 0)
+      window.layoutSplitCount >= (expectedTopology.splitCount ?? 0) &&
+      (!expectedTopology.layoutRoots || (
+        JSON.stringify(window.layoutRoots) === JSON.stringify(expectedTopology.layoutRoots) &&
+        window.activeSlotId === expectedTopology.activeSlotId &&
+        window.focusedCellId === expectedTopology.focusedCellId
+      ))
     ))
     if (count === lastCount && count >= minimumCount && topologyReady) {
       stablePolls += 1
-      if (stablePolls >= PERSIST_STABLE_POLLS) break
+      if (stablePolls >= PERSIST_STABLE_POLLS) return count
     } else {
       stablePolls = 0
     }
     lastCount = count
     await sleep(500)
   }
-  return maxPersistedTabCount(userDataDir)
+  throw new Error(`Timed out waiting for persisted session topology: ${JSON.stringify({ expectedTopology, windows: readPersistedWindows(userDataDir) })}`)
 }
 
 
@@ -2411,11 +2487,7 @@ async function runRestoreScenario(scenario) {
       )
     }
     if (scenario.verifyPinnedFavicons === true) {
-      assert.equal(
-        seeded.pinnedFaviconCount,
-        scenario.pinCount,
-        `[${scenario.name}] seed run should observe a favicon for every pinned tab: ${JSON.stringify(seeded)}`,
-      )
+      await assertPinnedFaviconImages(hostClient, scenario.pinCount, `[${scenario.name}] seed`)
     }
     if (scenario.groupCount > 0) {
       assert.ok(
@@ -2446,6 +2518,11 @@ async function runRestoreScenario(scenario) {
     const expectedPersistedTopology = {
       groupCount: seeded.groupShapes.length,
       splitCount: seeded.layoutShape.slots.filter((slot) => slot.kind === 'split').length,
+      ...(scenario.nestedSplit || scenario.verifySplitLayout ? {
+        layoutRoots: seeded.layoutShape.slots.map((slot) => slot.root),
+        activeSlotId: seeded.layoutShape.activeSlotId,
+        focusedCellId: seeded.layoutShape.focusedCellId,
+      } : {}),
     }
     let persistedTabCount = await waitForPersistedCount(
       userDataDir,
@@ -2512,11 +2589,25 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed split blocks must retain tab-strip order: ${JSON.stringify(seeded)}`,
       )
     }
+    if (scenario.nestedSplit) {
+      const root = seededLayoutShape.slots.find((slot) => slot.kind === 'split')?.root
+      const outerAxis = scenario.nestedSplit.kind === 'left-right' ? 'horizontal' : 'vertical'
+      assert.equal(root?.axis, outerAxis, 'nested fixture must use the requested outer axis')
+      assert.equal(root.children[1]?.kind, 'split', 'bottom/right half must contain two panes')
+      assert.equal(root.children[1]?.axis, outerAxis === 'vertical' ? 'horizontal' : 'vertical')
+      assert.equal(root.children[1]?.children.length, 2)
+      assert.equal(root.children[0]?.kind, scenario.nestedSplit.kind === 'grid' ? 'split' : 'leaf')
+    }
     // The ids live before shutdown are what restore must hand back and what
     // the chat host's per-tab state (persisted by the host itself, keyed by
     // these ids) must find live again.
     let previousCycleIds = sortedIds(seeded.ids)
     await shutdown(scenario.crashAfterSeed === true)
+    if (scenario.historyDepth > 1) {
+      const persisted = readPersistedWindows(userDataDir).find((entry) => entry.tabCount === seeded.ids.length)
+      assert.deepEqual(persisted?.histories, seeded.histories,
+        `[${scenario.name}] quit must flush every history entry and active index before restart`)
+    }
 
     // Restore cycles: every relaunch must expose the full persisted session
     // through the native model, and re-persist it without loss.
@@ -2579,16 +2670,7 @@ async function runRestoreScenario(scenario) {
         context(`restored pinned partition must match seed (expected ${seededPinnedCount}, actual ${restored.pinnedCount})`),
       )
       if (scenario.verifyPinnedFavicons === true) {
-        assert.equal(
-          restored.pinnedFaviconCount,
-          seededPinnedCount,
-          context(`restored native pinned tabs must retain every favicon (expected ${seededPinnedCount}, actual ${restored.pinnedFaviconCount})`),
-        )
-        assert.equal(
-          restored.renderedPinnedFaviconCount,
-          seededPinnedCount,
-          context(`restored pinned-tab UI must render every favicon (expected ${seededPinnedCount}, actual ${restored.renderedPinnedFaviconCount})`),
-        )
+        await assertPinnedFaviconImages(hostClient, seededPinnedCount, context('restored pinned images'))
       }
       assert.equal(
         restored.groupedCount,
@@ -2663,7 +2745,7 @@ async function runRestoreScenario(scenario) {
         context(`chat host reconciliation must not drop state for any tab (live ${prune.liveCount} across ${prune.windowCount} window(s))`),
       )
       previousCycleIds = restoredIds
-      if (scenario.verifySplitLayout === true) {
+      if (scenario.verifySplitLayout === true || scenario.nestedSplit) {
         assert.deepEqual(
           restored.layoutShape,
           seededLayoutShape,
@@ -3053,7 +3135,7 @@ async function runRestoreScenario(scenario) {
       if (cycle < scenario.cycles) {
         // Let the restored session re-persist before the next cycle so a
         // restore -> save round trip that drops tabs is caught.
-        persistedTabCount = await waitForPersistedCount(userDataDir, persistedTabCount)
+        persistedTabCount = await waitForPersistedCount(userDataDir, persistedTabCount, expectedPersistedTopology)
         assert.equal(
           persistedTabCount,
           restored.ids.length,
@@ -3070,7 +3152,7 @@ async function runRestoreScenario(scenario) {
     throw error
   } finally {
     hostClient?.close()
-    await stopRadius(app)
+    await stopRadius(app, { force: true })
     if (process.env.RADIUS_RESTORE_E2E_KEEP_TEMP === '1') {
       console.error(`[restored-session-e2e] preserved user data: ${userDataDir}`)
     } else {
@@ -3151,6 +3233,25 @@ const SCENARIOS = [
     cycles: 2,
     verifySplitLayout: true,
   },
+  ...[
+    { name: 'top-over-two-bottom-focus-top', kind: 'top-bottom', focusIndex: 1 },
+    { name: 'top-over-two-bottom-focus-left', kind: 'top-bottom', focusIndex: 2 },
+    { name: 'top-over-two-bottom-focus-right-grouped', kind: 'top-bottom', focusIndex: 3, grouped: true },
+    { name: 'top-over-two-bottom-background', kind: 'top-bottom', focusIndex: 4 },
+    { name: 'top-over-two-bottom-sigkill', kind: 'top-bottom', focusIndex: 3, crash: true },
+    { name: 'left-with-two-right', kind: 'left-right', focusIndex: 3 },
+    { name: 'four-pane-grid', kind: 'grid', focusIndex: 4 },
+  ].map(({ name, crash, ...nestedSplit }) => ({
+    name: `nested-split-${name}`,
+    targetCount: nestedSplit.kind === 'grid' ? 6 : 5,
+    urls: ['data:text/html,<title>Split pane {index}</title><main>Split pane {index}</main>'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 2,
+    nestedSplit,
+    crashAfterSeed: crash === true,
+  })),
   {
     name: 'screenshot-mixed-workspace',
     targetCount: 24,

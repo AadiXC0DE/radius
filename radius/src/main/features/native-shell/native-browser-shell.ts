@@ -294,6 +294,7 @@ function readViewportDiagnostics(
   const topology = raw as Record<string, unknown>
   return {
     geometry: owner.latestGeometry,
+    pinnedFavicons: getNativeBrowserShellBridge().getPinnedFaviconDiagnosticsForTest(owner.state.shellId),
     mainRendererBounds: readRect(owner.sourceWindow.getMainWebContentsViewBounds?.()),
     viewportOwner: topology.viewportOwner === 'browser-window'
       || topology.viewportOwner === 'renderer-element'

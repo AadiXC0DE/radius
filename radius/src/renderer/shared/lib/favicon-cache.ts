@@ -48,8 +48,8 @@ export type FaviconWebContentsSource = {
   }
 }
 
-function isDataUri(value: string): boolean {
-  return value.startsWith('data:')
+function isImageDataUri(value: string): boolean {
+  return /^data:image\/[^;,]+[;,]/i.test(value)
 }
 
 function isRemoteUrl(value: string): boolean {
@@ -167,7 +167,7 @@ function cacheFaviconDataUriForKeys(
   pixelWidth: number,
   pixelHeight: number,
 ): void {
-  if (!isDataUri(dataUri)) return
+  if (!isImageDataUri(dataUri)) return
   const entry: FaviconCacheEntry = {
     dataUri,
     pixelWidth: normalizePixelDimension(pixelWidth, MIN_FAVICON_PIXEL_SIZE),
@@ -268,7 +268,7 @@ export function registerFaviconSourceForWebContents(
   rawFavicon: string | undefined | null,
   webContents: FaviconWebContentsSource | undefined | null,
 ): void {
-  if (!rawFavicon || isDataUri(rawFavicon) || !isRemoteUrl(rawFavicon) || !webContents) {
+  if (!rawFavicon || isImageDataUri(rawFavicon) || !isRemoteUrl(rawFavicon) || !webContents) {
     return
   }
   faviconSources.set(rawFavicon, webContents)
@@ -290,8 +290,10 @@ export function registerFaviconSourceForWebContents(
 
 export function getCachedFaviconDataUri(rawFavicon: string | undefined | null): string | undefined {
   if (!rawFavicon) return undefined
-  if (isDataUri(rawFavicon)) return rawFavicon
+  // Page URLs can themselves be data:text/html; saved pixels take precedence
+  // over a raw image URL (including SVGs already converted to native PNGs).
   return cache.get(rawFavicon)?.dataUri
+    ?? (isImageDataUri(rawFavicon) ? rawFavicon : undefined)
 }
 
 /** True when the host preload exposes the favicon resolver (host window only; internal pages lack it). */
@@ -311,7 +313,7 @@ export function isDirectlyLoadableFavicon(rawFavicon: string | undefined | null)
 
 export function getRenderableFaviconSrc(rawFavicon: string | undefined | null): string | undefined {
   const cached = getCachedFaviconDataUri(rawFavicon)
-  return cached && isDataUri(cached) ? cached : undefined
+  return cached && isImageDataUri(cached) ? cached : undefined
 }
 
 export function getFaviconCacheSnapshot(): number {
@@ -332,7 +334,9 @@ function ensureFaviconDataUriInternal(
 ): Promise<string | null> {
   if (!rawFavicon) return Promise.resolve(null)
   const size = normalizeRequestedPixelSize(requestedSize)
-  if (isDataUri(rawFavicon)) {
+  if (isImageDataUri(rawFavicon)) {
+    const saved = cache.get(rawFavicon)
+    if (saved) return Promise.resolve(saved.dataUri)
     const dimensions = faviconDataUriDimensions(rawFavicon)
     cacheFaviconDataUriForKeys(
       [rawFavicon],
@@ -368,7 +372,7 @@ function ensureFaviconDataUriInternal(
     return window.browserShell.resolveTabSwitcherFavicon(rawFavicon)
   })()
     .then((dataUri) => {
-      const safeDataUri = dataUri && isDataUri(dataUri) ? dataUri : null
+      const safeDataUri = dataUri && isImageDataUri(dataUri) ? dataUri : null
       if (safeDataUri && cache.get(rawFavicon)?.dataUri !== safeDataUri) {
         const dimensions = faviconDataUriDimensions(safeDataUri)
         cacheFaviconDataUriForKeys(
@@ -466,7 +470,7 @@ export function ensureSavedPageFaviconDataUri(
 
 export function prefetchFavicons(urls: ReadonlyArray<string | undefined | null>): void {
   for (const url of urls) {
-    if (url && !isDataUri(url)) {
+    if (url && !isImageDataUri(url)) {
       void ensureFaviconDataUri(url)
     }
   }

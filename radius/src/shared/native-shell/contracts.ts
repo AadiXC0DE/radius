@@ -366,7 +366,14 @@ export interface NativeBrowserShellGeometry {
   visibleViewportTargetWebContentsIds: number[]
 }
 
+export type NativeBrowserShellPinnedFaviconDiagnostics = Array<{
+  tabId: number
+  hasImage: boolean
+  visible: boolean
+}>
+
 export interface NativeBrowserShellViewportDiagnostics {
+  pinnedFavicons?: NativeBrowserShellPinnedFaviconDiagnostics | null
   geometry: NativeBrowserShellGeometry | null
   mainRendererBounds: NativeBrowserShellRect | null
   viewportOwner: 'browser-window' | 'renderer-element' | 'none' | null

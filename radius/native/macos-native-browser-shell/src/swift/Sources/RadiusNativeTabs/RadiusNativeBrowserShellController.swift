@@ -1036,6 +1036,11 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   private var applyingPresentation = false
   private var presentationInvalidated = false
   private(set) var debugPresentationUpdateCount = 0
+  private(set) var debugHasFaviconImage = false
+  var debugFaviconVisible: Bool {
+    iconView.window != nil && !iconView.isHiddenOrHasHiddenAncestor
+      && iconView.image != nil && !iconView.visibleRect.isEmpty
+  }
 
   /// Configure a reused view once, after all inputs are coherent. Individual
   /// property updates remain supported for hover/drag previews and existing
@@ -1558,6 +1563,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     }
     iconView.contentTintColor = .secondaryLabelColor
 
+    debugHasFaviconImage = false
     if isSpacer || isEmpty {
       iconView.image = nil
     } else if isHeader {
@@ -1568,6 +1574,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       iconView.image = NSImage(systemSymbolName: "rectangle.split.2x1",
         accessibilityDescription: "Split View")
     } else if let favicon = tab?.favicons.first.flatMap(radiusImage(fromDataURI:)) {
+      debugHasFaviconImage = true
       iconView.image = favicon
       iconView.contentTintColor = nil
     } else if item.tabIds.count > 1 {
@@ -6471,6 +6478,21 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func updateOmnibox(_ update: RadiusNativeOmniboxUpdateRequest) -> Bool {
     omniboxEditorView.update(update)
+  }
+
+  struct PinnedFaviconDiagnostic: Encodable {
+    let tabId: Int
+    let hasImage: Bool
+    let visible: Bool
+  }
+
+  func pinnedFaviconDiagnosticsForTest() -> [PinnedFaviconDiagnostic] {
+    rowViews.values.compactMap { row in
+      guard row.item.kind == .pinnedTab, row.item.tabIds.count == 1,
+        let tabId = row.item.tabIds.first else { return nil }
+      return PinnedFaviconDiagnostic(tabId: tabId,
+        hasImage: row.debugHasFaviconImage, visible: row.debugFaviconVisible)
+    }.sorted { $0.tabId < $1.tabId }
   }
 
   func omniboxDiagnosticsForTest() -> RadiusNativeOmniboxDiagnostics {
