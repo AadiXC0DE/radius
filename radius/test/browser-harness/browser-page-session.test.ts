@@ -6,6 +6,7 @@ import type { WebContents } from 'electron'
 import { BrowserPageSession, getBrowserPageSession, releaseBrowserPageSession } from '../../src/main/features/browser-harness/page-session/index.ts'
 import { createPlaywrightFacade } from '../../src/main/features/browser-harness/user-runtime/facades/playwright.ts'
 import { createBrowserRunStorageFacade } from '../../src/main/features/browser-harness/user-runtime/facades/storage.ts'
+import { withBrowserCursorActivity } from '../../src/main/features/browser-harness/cursor/activity-scope.ts'
 
 type CdpCommand = {
   method: string
@@ -367,6 +368,22 @@ test('BrowserPageSession exposes CDP screenshots and page-side observations', as
     )).length,
     1,
   )
+})
+
+test('read-only page observations work without a lease while native input still requires control', async () => {
+  const { fakeDebugger, session } = makeSession()
+  let inputChecks = 0
+  await withBrowserCursorActivity(() => {}, async () => {
+    const observation = await session.observe(123)
+    const screenshot = await session.captureScreenshot({ format: 'png' })
+    assert.equal(observation.title, 'Example')
+    assert.equal(observation.text, 'Submit')
+    assert.equal(screenshot.data, Buffer.from('fake-png').toString('base64'))
+    assert.equal(inputChecks, 0, 'Read commands preserve the read-only RPC exemption')
+    await assert.rejects(session.dispatchMouseClick({ x: 10, y: 20 }), /no control lease/)
+  }, () => { inputChecks++; throw new Error('no control lease') })
+  assert(inputChecks > 0)
+  assert.equal(fakeDebugger.commands.filter(command => command.method.startsWith('Input.')).length, 0)
 })
 
 test('BrowserPageSession routes page inspection through the isolated-world helper', async () => {

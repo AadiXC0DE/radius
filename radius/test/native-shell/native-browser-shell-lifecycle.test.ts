@@ -6,6 +6,8 @@ import vm from 'node:vm'
 import ts from 'typescript'
 
 import * as contracts from '../../src/shared/native-shell/contracts'
+import * as chatText from '../../src/shared/appearance/chat-text'
+import * as chatBubble from '../../src/shared/appearance/chat-bubble'
 import * as sanitize from '../../src/shared/native-shell/sanitize'
 import * as geometry from '../../src/shared/native-shell/viewport-geometry-controller'
 import * as viewportGeometry from '../../src/main/features/native-shell/native-browser-shell-viewport-geometry'
@@ -77,6 +79,8 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
+    '@shared/appearance/chat-text': chatText,
+    '@shared/appearance/chat-bubble': chatBubble,
     electron: {
       BrowserWindow: { fromWebContents: () => window },
       ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },

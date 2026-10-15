@@ -868,6 +868,9 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     }) : [],
     accentColor: String(input.accentColor ?? '#7c5cff').slice(0, 16),
     dark: Boolean(input.dark),
+    privateWindow: input.privateWindow === true,
+    chatTextColor: typeof input.chatTextColor === 'string' && /^#[0-9a-f]{6}$/i.test(input.chatTextColor)
+      ? input.chatTextColor : undefined,
     sidebarCollapsed: Boolean(input.sidebarCollapsed),
     activeTabId,
     sidebarWidth: finiteNumber(

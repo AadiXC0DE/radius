@@ -246,6 +246,10 @@ export interface NativeBrowserShellState {
   spaceCreation?: NativeBrowserShellSpaceCreation
   accentColor: string
   dark: boolean
+  /** Private chat uses its own bubble surface instead of the profile tint. */
+  privateWindow?: boolean
+  /** Sent-message foreground for native overlays, including private windows. */
+  chatTextColor?: string
   sidebarCollapsed: boolean
   activeTabId: number | null
   sidebarWidth: number

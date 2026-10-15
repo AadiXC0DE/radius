@@ -4,7 +4,9 @@ import type {
   BrowserHarnessCursorPoint,
 } from '@shared/browser-harness/cursor-contracts'
 
-const CURSOR_ANIMATION_MS = 260
+import { RADIUS_INTERACTION_DURATION_MS } from '@shared/ui-motion'
+import { chatBubbleColor } from '@shared/appearance/chat-bubble'
+const CURSOR_ANIMATION_MS = RADIUS_INTERACTION_DURATION_MS
 
 type CursorTarget = {
   webContentsId: number
@@ -128,6 +130,11 @@ async function handleCursorMove(event: BrowserHarnessCursorMoveEvent): Promise<v
 
   let ok = false
   try {
+    const rect = target.element.getBoundingClientRect()
+    const styles = getComputedStyle(target.element)
+    const accentColor = styles.getPropertyValue('--profile-loader-color').trim()
+      || styles.getPropertyValue('--profile-color').trim()
+      || getComputedStyle(document.documentElement).getPropertyValue('--theme-accent').trim()
     ok = await window.browserShell.browserHarnessCursor.moveNative({
       promptId,
       screenX: point.x,
@@ -135,6 +142,10 @@ async function handleCursorMove(event: BrowserHarnessCursorMoveEvent): Promise<v
       action: event.action,
       path: sanitizePath(target.element, event.path),
       animationDurationMs: CURSOR_ANIMATION_MS,
+      accentColor: chatBubbleColor(accentColor, document.documentElement.classList.contains('dark'),
+        document.documentElement.dataset.privateBrowsing === 'true' || Boolean(target.element.closest('[data-private-browsing="true"]'))),
+      viewport: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      points: [{ x: event.x, y: event.y, t: 0 }],
     })
   } catch {
     ok = false

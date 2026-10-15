@@ -40,6 +40,12 @@ export function getProfileColorDefinition(id: ProfileColorId | string | undefine
   return PROFILE_COLOR_PALETTE.find((entry) => entry.id === DEFAULT_PROFILE_COLOR_ID) ?? PROFILE_COLOR_PALETTE[0]
 }
 
+/** Graphite keeps the blue send/progress accent used by chat. */
+export function getProfileLoaderColor(colorHex: string, colorId?: string): string {
+  const id = colorId ?? PROFILE_COLOR_PALETTE.find(color => color.hex.toLowerCase() === colorHex.toLowerCase())?.id
+  return id === 'graphite' ? getProfileColorDefinition('blue').hex : colorHex
+}
+
 export function resolveProfileColor(
   profile: { id: string; color?: string | null } | null | undefined,
 ): ProfileColorDefinition {

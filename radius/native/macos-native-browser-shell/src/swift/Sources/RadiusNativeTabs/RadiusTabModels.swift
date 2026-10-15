@@ -475,6 +475,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let spaceCreation: RadiusNativeSpaceCreationOptions
   public let accentColor: String
   public let dark: Bool
+  public let privateWindow: Bool
+  public let chatTextColor: String?
   public let sidebarCollapsed: Bool
   public let activeTabId: Int?
   public let sidebarWidth: Double
@@ -511,6 +513,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case spaceCreation
     case accentColor
     case dark
+    case privateWindow
+    case chatTextColor
     case sidebarCollapsed
     case activeTabId
     case sidebarWidth
@@ -543,6 +547,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     spaceCreation: RadiusNativeSpaceCreationOptions = .init(),
     accentColor: String = "#7c5cff",
     dark: Bool = false,
+    privateWindow: Bool = false,
+    chatTextColor: String? = nil,
     sidebarCollapsed: Bool = false,
     activeTabId: Int? = nil,
     sidebarWidth: Double = RadiusNativeShellProtocol.sidebarWidth,
@@ -574,6 +580,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.spaceCreation = spaceCreation
     self.accentColor = accentColor
     self.dark = dark
+    self.privateWindow = privateWindow
+    self.chatTextColor = chatTextColor
     self.sidebarCollapsed = sidebarCollapsed
     self.activeTabId = activeTabId
     self.sidebarWidth = sidebarWidth
@@ -620,6 +628,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     spaceCreation = try values.decodeIfPresent(RadiusNativeSpaceCreationOptions.self, forKey: .spaceCreation) ?? .init()
     accentColor = try values.decodeIfPresent(String.self, forKey: .accentColor) ?? "#7c5cff"
     dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
+    privateWindow = try values.decodeIfPresent(Bool.self, forKey: .privateWindow) ?? false
+    chatTextColor = try values.decodeIfPresent(String.self, forKey: .chatTextColor)
     sidebarCollapsed = try values.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false
     activeTabId = try values.decodeIfPresent(Int.self, forKey: .activeTabId)
     sidebarWidth =
@@ -692,6 +702,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(spaceCreation, forKey: .spaceCreation)
     try values.encode(accentColor, forKey: .accentColor)
     try values.encode(dark, forKey: .dark)
+    try values.encode(privateWindow, forKey: .privateWindow)
+    try values.encodeIfPresent(chatTextColor, forKey: .chatTextColor)
     try values.encode(sidebarCollapsed, forKey: .sidebarCollapsed)
     if let activeTabId {
       try values.encode(activeTabId, forKey: .activeTabId)

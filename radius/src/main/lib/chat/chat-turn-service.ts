@@ -90,6 +90,7 @@ import {
   hideBrowserHarnessCursorForLease,
   registerBrowserHarnessCursorTurn,
   unregisterBrowserHarnessCursorTurn,
+  updateBrowserHarnessCursorEvents,
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { browserSessions } from '@main/features/browser-harness/session'
 import {
@@ -2752,6 +2753,7 @@ export class ChatTurnService {
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
+    updateBrowserHarnessCursorEvents(active.controlLease, events)
     for (const event of events) {
       noteTurnActivity(active.stall, event as { kind: string; seq?: number; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
     }
