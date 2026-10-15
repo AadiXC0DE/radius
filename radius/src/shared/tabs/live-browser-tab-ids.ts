@@ -1,3 +1,5 @@
+import type { BrowserShellProfileTabSessionSnapshot } from './tab-session'
+
 /**
  * Renderer → main query: every browser tab id that is live in any window.
  *
@@ -15,4 +17,16 @@ export interface LiveBrowserTabIdsResponse {
   persistedIds: number[]
   /** Live browser-shell windows consulted. */
   windowCount: number
+}
+
+export function requirePersistedBrowserTabIds(
+  snapshot: BrowserShellProfileTabSessionSnapshot | null,
+): number[] {
+  // The fork returns null for both missing files and read/parse failures. It
+  // cannot prove the profile has no saved tabs, so never authorize cleanup.
+  // Even a genuinely new profile may conservatively defer orphan cleanup.
+  if (!snapshot) throw new Error('Saved browser tab session is unavailable; preserving per-tab state')
+  return snapshot.windows.flatMap(window => window.tabs.flatMap(tab => (
+    tab.browserTabId === undefined ? [] : [tab.browserTabId]
+  )))
 }

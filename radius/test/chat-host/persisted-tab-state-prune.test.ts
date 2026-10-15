@@ -8,6 +8,8 @@ import {
   resetPersistedTabStatePrunes,
 } from '../../src/renderer/features/chat/host/persisted-tab-state-prune'
 import { collectLiveBrowserTabIds, createLiveBrowserTabIdsQuery } from '../../src/main/windows/live-browser-tab-ids'
+import { requirePersistedBrowserTabIds } from '../../src/shared/tabs/live-browser-tab-ids'
+import { normalizeBrowserShellProfileTabSessionSnapshot } from '../../src/shared/tabs/tab-session'
 
 test('prune plan drops only keys no live tab owns and reports why', () => {
   const plan = planPersistedTabStatePrune({
@@ -93,6 +95,22 @@ test('failed startup restoration does not expose a partial live tab set', async 
   const pending = query.query()
   query.completeStartupRestore(false)
   await assert.rejects(pending, /Initial browser window restore failed/)
+})
+
+test('an unreadable saved profile rejects reconciliation despite healthy live windows', async () => {
+  const saved = normalizeBrowserShellProfileTabSessionSnapshot({
+    version: 3, windows: [{
+      id: 'saved-window', updatedAt: 1, activeTabId: 'saved-tab', groups: [],
+      tabs: [{ id: 'saved-tab', browserTabId: 90, url: 'https://saved.test', title: 'Saved' }],
+    }], lastActiveWindowId: 'saved-window',
+  })
+  assert.deepEqual(requirePersistedBrowserTabIds(saved), [90])
+  const windows = [{ isDestroyed: () => false, getBrowserTabs: () => [{ id: 10 }] }] as unknown as Electron.BrowserWindow[]
+  const query = createLiveBrowserTabIdsQuery(() => collectLiveBrowserTabIds(
+    windows, [saved, null].flatMap(requirePersistedBrowserTabIds),
+  ))
+  query.completeStartupRestore(true)
+  await assert.rejects(query.query(), /Saved browser tab session is unavailable/)
 })
 
 test('saved tabs in inactive Spaces retain their per-tab state', () => {

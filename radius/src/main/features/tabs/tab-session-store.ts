@@ -20,6 +20,7 @@ import {
 } from '@shared/tabs/tab-session'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equivalence'
+import { requirePersistedBrowserTabIds } from '@shared/tabs/live-browser-tab-ids'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
@@ -283,10 +284,7 @@ export function readTabSessionWindows(profileId: string | null): BrowserShellPro
 
 /** Reconciliation must preserve saved tabs even when their Space is inactive. */
 export function readPersistedBrowserTabIds(profileId: string): number[] {
-  const snapshot = readProfileSnapshot(profileId, true)
-  return snapshot?.windows.flatMap(window => window.tabs.flatMap(tab => (
-    tab.browserTabId === undefined ? [] : [tab.browserTabId]
-  ))) ?? []
+  return requirePersistedBrowserTabIds(readProfileSnapshot(profileId, true))
 }
 
 export function assignTabSessionWindowId(windowId: number, sessionWindowId: string): void {
