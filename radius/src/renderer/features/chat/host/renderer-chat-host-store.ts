@@ -2,6 +2,8 @@ import {
   persistChatConversationsState,
 } from '../context/chat-conversations-state'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
+import type { LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
+import { planPersistedTabStatePrune, recordPersistedTabStatePrune } from './persisted-tab-state-prune'
 import {
   rendererProjectTabBindingService,
   type ProjectTabBindingEvent,
@@ -35,6 +37,7 @@ interface RendererChatHostProjectBindingSource {
 interface RendererChatHostTabExtrasSource {
   getSnapshot: typeof browserShellTabExtrasStore.getSnapshot
   subscribe: typeof browserShellTabExtrasStore.subscribe
+  removeExtras: typeof browserShellTabExtrasStore.removeExtras
 }
 
 function createWindowRendererChatHostPersistenceHost(): RendererChatHostPersistenceHost {
@@ -54,6 +57,7 @@ export type RendererChatHostStateUpdate =
 export class RendererChatHostStore {
   private snapshot: BrowserShellChatHostState
   private started = false
+  private lifecycle = 0
   private unsubscribeProjectBindings: (() => void) | null = null
   private unsubscribeTabExtras: (() => void) | null = null
   private publishedConversationIndexSignature = ''
@@ -67,6 +71,9 @@ export class RendererChatHostStore {
     private readonly tabExtras: RendererChatHostTabExtrasSource = browserShellTabExtrasStore,
     private readonly persistence: RendererChatHostPersistenceHost =
       createWindowRendererChatHostPersistenceHost(),
+    private readonly readTabIds: () => Promise<LiveBrowserTabIdsResponse> = () => (
+      window.browserShell.tabIdentity.liveBrowserTabIds()
+    ),
   ) {
     this.snapshot = initialState
   }
@@ -103,17 +110,70 @@ export class RendererChatHostStore {
     })
     this.unsubscribeTabExtras = this.tabExtras.subscribe(this.publishSideEffects)
     this.publishSideEffects()
+    void this.reconcilePersistedTabState(++this.lifecycle)
     return true
   }
 
   dispose(): boolean {
     if (!this.started) return false
     this.started = false
+    this.lifecycle += 1
     this.unsubscribeProjectBindings?.()
     this.unsubscribeProjectBindings = null
     this.unsubscribeTabExtras?.()
     this.unsubscribeTabExtras = null
     return true
+  }
+
+  private async reconcilePersistedTabState(lifecycle: number): Promise<void> {
+    // Only reconcile state that existed when this owner started. A tab or
+    // binding created while IPC is pending must not be removed by an older
+    // native snapshot. Readiness is owned by main, not a React mount timer.
+    const initialExtras = this.tabExtras.getSnapshot()
+    const initialHostExtras = this.snapshot.tabExtrasById
+    const initialActive = this.snapshot.activeConversationIdByBrowserTabId
+    try {
+      const { ids, persistedIds, windowCount } = await this.readTabIds()
+      if (!this.started || this.lifecycle !== lifecycle) return
+      const currentExtras = this.tabExtras.getSnapshot()
+      const currentHostExtras = this.snapshot.tabExtrasById
+      const currentActive = this.snapshot.activeConversationIdByBrowserTabId
+      const initialIds = new Set([
+        ...Object.keys(initialExtras), ...Object.keys(initialHostExtras), ...Object.keys(initialActive),
+      ].map(Number))
+      const unchangedIds = [...initialIds].filter(id => (
+        initialExtras[id] === currentExtras[id] &&
+        initialHostExtras[id] === currentHostExtras[id] &&
+        initialActive[id] === currentActive[id]
+      ))
+      const plan = planPersistedTabStatePrune({
+        extrasTabIds: unchangedIds.filter(id => currentExtras[id] || currentHostExtras[id]),
+        activeConversationTabIds: unchangedIds.filter(id => currentActive[id]),
+        liveTabIds: ids,
+        persistedTabIds: persistedIds,
+        windowCount,
+      })
+      if (plan.drop.length > 0) {
+        const activeConversationIdByBrowserTabId = { ...currentActive }
+        const tabExtrasById = { ...currentHostExtras }
+        for (const { browserTabId } of plan.drop) {
+          delete activeConversationIdByBrowserTabId[browserTabId]
+          delete tabExtrasById[browserTabId]
+          this.tabExtras.removeExtras(browserTabId)
+        }
+        this.setState(previous => ({ ...previous, activeConversationIdByBrowserTabId, tabExtrasById }))
+      }
+      const withState = new Set([
+        ...Object.keys(currentExtras), ...Object.keys(currentHostExtras), ...Object.keys(currentActive),
+      ].map(Number))
+      recordPersistedTabStatePrune({
+        ...plan, at: Date.now(), liveWithoutState: ids.filter(id => !withState.has(id)),
+      })
+    } catch (error) {
+      if (this.started && this.lifecycle === lifecycle) {
+        console.warn('[chat-host] preserving per-tab state because reconciliation failed', error)
+      }
+    }
   }
 
   private readonly publishSideEffects = (): void => {

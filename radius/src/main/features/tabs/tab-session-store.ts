@@ -20,6 +20,7 @@ import {
 } from '@shared/tabs/tab-session'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equivalence'
+import { requirePersistedBrowserTabIds } from '@shared/tabs/live-browser-tab-ids'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
@@ -125,15 +126,20 @@ function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot
   return snapshot.tabs.length > 0 || snapshot.groups.length > 0
 }
 
-function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
+function readProfileSnapshot(profileId: string | null, strict = false): BrowserShellProfileTabSessionSnapshot | null {
   const browserSession = profileSessionFor(profileId)
   if (typeof browserSession?.getBrowserTabSession !== 'function') {
+    if (strict) throw new Error('Native browser tab session read API is unavailable')
     console.error('[browser-shell] native browser tab session read API is unavailable')
     return null
   }
   try {
-    return normalizeProfileSnapshot(browserSession.getBrowserTabSession())
+    const raw = browserSession.getBrowserTabSession()
+    const snapshot = normalizeProfileSnapshot(raw)
+    if (strict && raw != null && !snapshot) throw new Error('Invalid native browser tab session')
+    return snapshot
   } catch (error) {
+    if (strict) throw error
     console.warn('[browser-shell] failed to load native browser tab session snapshot', error)
     return null
   }
@@ -274,6 +280,11 @@ export function readTabSessionWindows(profileId: string | null): BrowserShellPro
     profileSnapshot.windows,
     profileSnapshot.lastActiveWindowId,
   )
+}
+
+/** Reconciliation must preserve saved tabs even when their Space is inactive. */
+export function readPersistedBrowserTabIds(profileId: string): number[] {
+  return requirePersistedBrowserTabIds(readProfileSnapshot(profileId, true))
 }
 
 export function assignTabSessionWindowId(windowId: number, sessionWindowId: string): void {

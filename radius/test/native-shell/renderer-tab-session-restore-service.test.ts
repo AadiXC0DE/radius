@@ -557,84 +557,86 @@ test('startup adoption repairs metadata, layout, and missing groups in one revis
   ])
 })
 
-test('startup adoption trusts an already-complete native snapshot without a repair transaction', () => {
-  const service = new RendererTabSessionRestoreService()
-  const first = handle(31)
-  const second = handle(32)
-  const completeSnapshot = nativeRestoreResult([first, second], [first, second]).snapshot
-  // Native profile-persistent pins may exist without a Radius session payload.
-  // The engine keeps favicon URLs; the native sidebar still needs their pixels.
-  completeSnapshot.states = [
-    { ...completeSnapshot.states[1], url: 'https://two.example/', favicons: [] },
-    { ...completeSnapshot.states[0], url: 'https://one.example/', pinned: true,
-      favicons: ['https://one.example/icon.png'] },
-  ]
-  const warmed: Array<{ tabs: BrowserShellTabSessionSnapshot['tabs']; ids: number[] }> = []
-  let transactionCount = 0
-  const seedFromNative: boolean[] = []
-  let current = workspaceSnapshot()
+for (const activeHandleOnly of [false, true]) {
+  test(`startup adoption warms all native pins with ${activeHandleOnly ? 'only the active handle' : 'all handles'} managed`, () => {
+    const service = new RendererTabSessionRestoreService()
+    const first = handle(31)
+    const second = handle(32)
+    const completeSnapshot = nativeRestoreResult([first, second], [first, second]).snapshot
+    // Native profile-persistent pins may exist without a Radius session payload.
+    // The engine keeps favicon URLs; the native sidebar still needs their pixels.
+    completeSnapshot.states = [
+      { ...completeSnapshot.states[1], url: 'https://two.example/', favicons: [] },
+      { ...completeSnapshot.states[0], url: 'https://one.example/', pinned: true,
+        favicons: ['https://one.example/icon.png'] },
+    ]
+    const warmed: Array<{ tabs: BrowserShellTabSessionSnapshot['tabs']; ids: number[] }> = []
+    let transactionCount = 0
+    const seedFromNative: boolean[] = []
+    let current = workspaceSnapshot()
 
-  service.bind({}, {
-    tabManager: {
-      adopt: (_candidate, options) => seedFromNative.push(options.seedFromNative === true),
-      batch: <T>(operation: () => T) => operation(),
-      foldNativeSnapshotOrder: () => true,
-      list: () => [first, second],
-      open: () => {
-        throw new Error('unexpected startup tab creation')
+    service.bind({}, {
+      tabManager: {
+        adopt: (_candidate, options) => seedFromNative.push(options.seedFromNative === true),
+        batch: <T>(operation: () => T) => operation(),
+        foldNativeSnapshotOrder: () => true,
+        list: () => activeHandleOnly ? [second] : [first, second],
+        open: () => {
+          throw new Error('unexpected startup tab creation')
+        },
+        allowChromeHistory: true,
+        allowChromeSettings: true,
+        allowChromeWebUI: true,
+        browserName: 'Radius',
+        browserLogo: '',
       },
-      allowChromeHistory: true,
-      allowChromeSettings: true,
-      allowChromeWebUI: true,
-      browserName: 'Radius',
-      browserLogo: '',
-    },
-    applyNativeTransaction: () => {
-      transactionCount += 1
-      throw new Error('unexpected native repair transaction')
-    },
-    workspaceModel: {
-      getLatest: () => current,
-      restoreCommittedSnapshot: (snapshot, options) => {
-        current = workspaceSnapshot({
-          workspaceRevision: 2,
-          nativeRevision: snapshot.revision,
-          nativeLayoutRevision: snapshot.layoutRevision,
-          orderedTabIds: snapshot.ids,
-          displayTabIds: snapshot.ids,
-          activeTabId: options.activeTabId ?? snapshot.activeTabId,
-          groups: options.groups,
-          sections: options.groups,
-          splits: options.splits,
-        })
-        return true
+      applyNativeTransaction: () => {
+        transactionCount += 1
+        throw new Error('unexpected native repair transaction')
       },
-      publishCoherent: () => {},
-    },
-    getContentViewKeybindingsPreloadPath: () => undefined,
-    getContentWebPreferences: () => '',
-    getCurrentWindowSnapshot: () => completeSnapshot,
-    getNewtabPresentationSeed: () => null,
-    restoreNativeSession: () => {
-      throw new Error('unexpected native session restore')
-    },
-    warmFavicons: (tabs, handles) => warmed.push({ tabs, ids: handles.map(handle => handle.id) }),
-    onCommitted: () => {},
+      workspaceModel: {
+        getLatest: () => current,
+        restoreCommittedSnapshot: (snapshot, options) => {
+          current = workspaceSnapshot({
+            workspaceRevision: 2,
+            nativeRevision: snapshot.revision,
+            nativeLayoutRevision: snapshot.layoutRevision,
+            orderedTabIds: snapshot.ids,
+            displayTabIds: snapshot.ids,
+            activeTabId: options.activeTabId ?? snapshot.activeTabId,
+            groups: options.groups,
+            sections: options.groups,
+            splits: options.splits,
+          })
+          return true
+        },
+        publishCoherent: () => {},
+      },
+      getContentViewKeybindingsPreloadPath: () => undefined,
+      getContentWebPreferences: () => '',
+      getCurrentWindowSnapshot: () => completeSnapshot,
+      getNewtabPresentationSeed: () => null,
+      restoreNativeSession: () => {
+        throw new Error('unexpected native session restore')
+      },
+      warmFavicons: (tabs, handles) => warmed.push({ tabs, ids: handles.map(handle => handle.id) }),
+      onCommitted: () => {},
+    })
+
+    const outcome = service.adoptPrecreated(activeHandleOnly ? [second] : [first, second])
+
+    assert.equal(transactionCount, 0)
+    assert.deepEqual(seedFromNative, activeHandleOnly ? [true] : [true, true])
+    assert.equal(outcome?.activeTabId, 32)
+    assert.deepEqual(outcome?.snapshot.orderedTabIds, [31, 32])
+    assert.equal(warmed.length, 1)
+    assert.deepEqual(warmed[0]?.ids, [31, 32])
+    assert.deepEqual(warmed[0]?.tabs.map(tab => ({ url: tab.url, favicons: tab.favicons })), [
+      { url: 'https://one.example/', favicons: ['https://one.example/icon.png'] },
+      { url: 'https://two.example/', favicons: [] },
+    ], 'warm native metadata by tab ID, not snapshot array position')
   })
-
-  const outcome = service.adoptPrecreated([first, second])
-
-  assert.equal(transactionCount, 0)
-  assert.deepEqual(seedFromNative, [true, true])
-  assert.equal(outcome?.activeTabId, 32)
-  assert.deepEqual(outcome?.snapshot.orderedTabIds, [31, 32])
-  assert.equal(warmed.length, 1)
-  assert.deepEqual(warmed[0]?.ids, [31, 32])
-  assert.deepEqual(warmed[0]?.tabs.map(tab => ({ url: tab.url, favicons: tab.favicons })), [
-    { url: 'https://one.example/', favicons: ['https://one.example/icon.png'] },
-    { url: 'https://two.example/', favicons: [] },
-  ], 'warm native metadata by tab ID, not snapshot array position')
-})
+}
 
 test('empty-window bootstrap creates one native tab and preserves empty project groups', () => {
   const service = new RendererTabSessionRestoreService()

@@ -7,6 +7,11 @@ import {
   RendererChatHostStore,
 } from '../../src/renderer/features/chat/host/renderer-chat-host-store.ts'
 import type { ProjectTabBindingEvent } from '../../src/renderer/features/tabs/runtime/project-tab-binding-service.ts'
+import type { BrowserShellTabExtrasState } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
+import type { LiveBrowserTabIdsResponse } from '../../src/shared/tabs/live-browser-tab-ids.ts'
+import { getPersistedTabStatePrunes, resetPersistedTabStatePrunes } from '../../src/renderer/features/chat/host/persisted-tab-state-prune.ts'
+
+const emptyTabIds = async () => ({ ids: [], persistedIds: [], windowCount: 0 })
 
 function initialState() {
   return {
@@ -45,11 +50,13 @@ test('chat host store starts once and publishes synchronous state updates outsid
     {
       getSnapshot: () => ({}),
       subscribe: () => () => {},
+      removeExtras: () => {},
     },
     {
       persist: (state) => { persisted.push(state) },
       publishConversationIndex: async (entries) => { publishedIndexes.push(entries) },
     },
+    emptyTabIds,
   )
   let notifications = 0
   store.subscribe(() => { notifications += 1 })
@@ -105,11 +112,13 @@ test('chat host store applies committed project binding events without changing 
     {
       getSnapshot: () => ({ 7: previousExtras }),
       subscribe: () => () => {},
+      removeExtras: () => {},
     },
     {
       persist: () => {},
       publishConversationIndex: async () => {},
     },
+    emptyTabIds,
   )
   store.start()
   const event: ProjectTabBindingEvent = {
@@ -133,4 +142,99 @@ test('chat host store applies committed project binding events without changing 
   })
   assert.deepEqual(next.conversationsByScopeId[sourceScopeId], [])
   assert.equal(next.conversationsByScopeId[targetScopeId]?.[0]?.id, 'tab-conversation')
+  store.dispose()
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail })
+  return { promise, resolve, reject }
+}
+
+function reconciliationFixture() {
+  resetPersistedTabStatePrunes()
+  const state = initialState()
+  state.tabExtrasById = { 7: { profileId: 'one' }, 8: { profileId: 'one' }, 9: { profileId: 'one' }, 99: { profileId: 'one' } }
+  state.activeConversationIdByBrowserTabId = { 7: 'live', 8: 'other-window', 9: 'saved-space', 99: 'orphan' }
+  let extras: BrowserShellTabExtrasState = { ...state.tabExtrasById }
+  const persisted: typeof state[] = []
+  const queries: ReturnType<typeof deferred<LiveBrowserTabIdsResponse>>[] = []
+  const store = new RendererChatHostStore(state, undefined,
+    { subscribe: () => () => {} },
+    {
+      getSnapshot: () => extras, subscribe: () => () => {},
+      removeExtras: id => { const next = { ...extras }; delete next[id]; extras = next },
+    },
+    { persist: next => persisted.push(next), publishConversationIndex: async () => {} },
+    () => { const query = deferred<LiveBrowserTabIdsResponse>(); queries.push(query); return query.promise },
+  )
+  return { store, persisted, queries, extras: () => extras,
+    updateExtras: (id: number) => { extras = { ...extras, [id]: { profileId: 'updated' } } },
+  }
+}
+
+const restoredTabIds: LiveBrowserTabIdsResponse = { ids: [7, 8], persistedIds: [9], windowCount: 2 }
+
+test('startup reconciliation removes only orphans and persists both per-tab stores', async () => {
+  const fixture = reconciliationFixture()
+  fixture.store.start()
+  fixture.store.start()
+  assert.equal(fixture.queries.length, 1)
+  assert.ok(fixture.extras()[99], 'do not prune while native restoration is pending')
+  fixture.queries[0].resolve(restoredTabIds)
+  await fixture.queries[0].promise
+  assert.deepEqual(Object.keys(fixture.extras()), ['7', '8', '9'])
+  assert.deepEqual(fixture.store.getSnapshot().activeConversationIdByBrowserTabId,
+    { 7: 'live', 8: 'other-window', 9: 'saved-space' })
+  assert.deepEqual(Object.keys(fixture.persisted.at(-1)!.tabExtrasById), ['7', '8', '9'])
+  assert.deepEqual(getPersistedTabStatePrunes()[0].drop,
+    [{ browserTabId: 99, reason: 'not-live', hadExtras: true, hadActiveConversation: true }])
+  fixture.store.dispose()
+})
+
+test('reconciliation preserves bindings created or changed while native query was pending', async () => {
+  const fixture = reconciliationFixture()
+  fixture.store.start()
+  fixture.updateExtras(99)
+  fixture.updateExtras(100)
+  fixture.store.setState(previous => ({ ...previous,
+    activeConversationIdByBrowserTabId: { ...previous.activeConversationIdByBrowserTabId, 100: 'new' },
+  }))
+  fixture.queries[0].resolve(restoredTabIds)
+  await fixture.queries[0].promise
+  assert.ok(fixture.extras()[99])
+  assert.ok(fixture.extras()[100])
+  assert.equal(fixture.store.getSnapshot().activeConversationIdByBrowserTabId[100], 'new')
+  assert.deepEqual(getPersistedTabStatePrunes()[0].drop, [])
+  fixture.store.dispose()
+})
+
+test('disposed owners and stale replies after restart never prune state', async () => {
+  const fixture = reconciliationFixture()
+  fixture.store.start()
+  fixture.store.dispose()
+  fixture.store.start()
+  fixture.queries[0].resolve({ ids: [], persistedIds: [], windowCount: 0 })
+  await fixture.queries[0].promise
+  assert.ok(fixture.extras()[99])
+  assert.deepEqual(getPersistedTabStatePrunes(), [])
+  fixture.queries[1].resolve(restoredTabIds)
+  await fixture.queries[1].promise
+  assert.equal(fixture.extras()[99], undefined)
+  assert.equal(getPersistedTabStatePrunes().length, 1)
+  fixture.store.dispose()
+})
+
+test('failed native queries leave persisted state intact', async (t) => {
+  const fixture = reconciliationFixture()
+  const warning = t.mock.method(console, 'warn', () => {})
+  fixture.store.start()
+  fixture.queries[0].reject(new Error('native snapshot unavailable'))
+  await fixture.queries[0].promise.catch(() => {})
+  assert.ok(fixture.extras()[99])
+  assert.equal(fixture.store.getSnapshot().activeConversationIdByBrowserTabId[99], 'orphan')
+  assert.deepEqual(getPersistedTabStatePrunes(), [])
+  assert.equal(warning.mock.callCount(), 1)
+  fixture.store.dispose()
 })

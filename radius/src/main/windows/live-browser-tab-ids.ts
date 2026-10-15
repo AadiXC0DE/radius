@@ -22,6 +22,7 @@ function pushId(target: Set<number>, value: unknown): void {
  */
 export function collectLiveBrowserTabIds(
   windows: BrowserWindow[] = electron.BrowserWindow.getAllWindows(),
+  persistedTabIds: Iterable<number> = [],
 ): LiveBrowserTabIdsResponse {
   const ids = new Set<number>()
   let windowCount = 0
@@ -30,27 +31,47 @@ export function collectLiveBrowserTabIds(
     const typed = window as BrowserWindowWithTabs
     if (typeof typed.getBrowserTabs !== 'function') continue
     windowCount += 1
-    const tabs = [
-      ...safeTabs(() => typed.getBrowserTabs?.() ?? []),
-      ...safeTabs(() => typed.getBrowserSurfaceTabs?.() ?? []),
+    const tabs: NativeTabLike[] = [
+      ...typed.getBrowserTabs(),
+      ...(typed.getBrowserSurfaceTabs?.() ?? []),
     ]
     for (const tab of tabs) {
       pushId(ids, tab?.id)
       pushId(ids, tab?.webContentsHandleId)
     }
   }
-  return { ids: [...ids].sort((left, right) => left - right), windowCount }
-}
-
-function safeTabs(read: () => NativeTabLike[]): NativeTabLike[] {
-  try {
-    const tabs = read()
-    return Array.isArray(tabs) ? tabs : []
-  } catch {
-    return []
+  const persistedIds = new Set<number>()
+  for (const id of persistedTabIds) pushId(persistedIds, id)
+  return {
+    ids: [...ids].sort((left, right) => left - right),
+    persistedIds: [...persistedIds].sort((left, right) => left - right),
+    windowCount,
   }
 }
 
-export function registerLiveBrowserTabIdsHandler(): void {
-  electron.ipcMain.handle(LIVE_BROWSER_TAB_IDS_CHANNEL, () => collectLiveBrowserTabIds())
+/** Do not authorize destructive reconciliation from a partial startup model. */
+export function createLiveBrowserTabIdsQuery(collect: () => LiveBrowserTabIdsResponse) {
+  let completeStartupRestore!: (succeeded: boolean) => void
+  const startupRestored = new Promise<boolean>((resolve) => {
+    completeStartupRestore = resolve
+  })
+  return {
+    completeStartupRestore,
+    query: async (): Promise<LiveBrowserTabIdsResponse> => {
+      if (!await startupRestored) throw new Error('Initial browser window restore failed')
+      // Read every window in one main-process turn. A native read failure must
+      // reject the query, never masquerade as an empty window and delete state.
+      return collect()
+    },
+  }
+}
+
+export function registerLiveBrowserTabIdsHandler(
+  persistedTabIds: () => Iterable<number>,
+): (succeeded: boolean) => void {
+  const { query, completeStartupRestore } = createLiveBrowserTabIdsQuery(() => (
+    collectLiveBrowserTabIds(electron.BrowserWindow.getAllWindows(), persistedTabIds())
+  ))
+  electron.ipcMain.handle(LIVE_BROWSER_TAB_IDS_CHANNEL, query)
+  return completeStartupRestore
 }

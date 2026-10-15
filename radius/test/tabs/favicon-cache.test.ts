@@ -10,6 +10,7 @@ import {
   getPreferredFaviconPixelSize,
   getRenderableFaviconSrc,
   registerFaviconSourceForWebContents,
+  refreshFaviconDataUri,
   subscribeFaviconCache,
 } from '../../src/renderer/shared/lib/favicon-cache.ts'
 
@@ -229,4 +230,74 @@ test('intrinsic resolver PNG size allows a later native source to upgrade the ca
     'data:image/png;base64,BAgBBg==',
   )
   assert.deepEqual(calls, ['fallback', 'native:48'])
+})
+
+
+test('image-ready refresh retries after an in-flight empty lookup', async () => {
+  const faviconUrl = 'https://example.test/delayed.png'
+  globalWithWindow.window = {}
+  let finishFirst!: (value: null) => void
+  let calls = 0
+  const source = {
+    id: 71,
+    getFaviconImage: async () => {
+      calls++
+      if (calls === 1) return new Promise<null>((resolve) => { finishFirst = resolve })
+      return { pngData: new Uint8Array([1, 2, 3]), pixelWidth: 48, pixelHeight: 48 }
+    },
+  }
+  const candidateLookup = refreshFaviconDataUri(faviconUrl, source)
+  const imageReadyLookup = refreshFaviconDataUri(faviconUrl, source)
+  finishFirst(null)
+  assert.equal(await candidateLookup, null)
+  assert.equal(await imageReadyLookup, 'data:image/png;base64,AQID')
+  assert.equal(calls, 2)
+  assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,AQID')
+})
+
+test('image-ready notification refreshes pixels when the favicon URL is unchanged', async () => {
+  const faviconUrl = 'https://example.test/same.png'
+  globalWithWindow.window = {}
+  let value = 1
+  const source = {
+    id: 72,
+    getFaviconImage: async () => ({ pngData: new Uint8Array([value]), pixelWidth: 48, pixelHeight: 48 }),
+  }
+  await refreshFaviconDataUri(faviconUrl, source)
+  const before = getFaviconCacheSnapshot()
+  value = 2
+  await refreshFaviconDataUri(faviconUrl, source)
+  assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,Ag==')
+  assert.ok(getFaviconCacheSnapshot() > before)
+})
+
+
+test('saved PNG wins over data-URL pages and SVG candidate URLs', async () => {
+  const pageUrl = 'data:text/html,<title>restored pin</title>'
+  const faviconUrl = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'
+  const source = {
+    id: 27,
+    getFaviconImageForPageUrl: async () => ({
+      faviconUrl, pngData: new Uint8Array([5, 6, 7, 8]), pixelWidth: 32, pixelHeight: 32,
+    }),
+  }
+  assert.equal(getCachedFaviconDataUri(pageUrl), undefined)
+  const png = await ensureSavedPageFaviconDataUri(pageUrl, source, 32)
+  assert.equal(png, 'data:image/png;base64,BQYHCA==')
+  for (const key of [pageUrl, faviconUrl]) {
+    assert.equal(getCachedFaviconDataUri(key), png)
+    assert.equal(getRenderableFaviconSrc(key), png)
+    assert.equal(await ensureFaviconDataUri(key, 32), png)
+    assert.equal(getCachedFaviconDataUri(key), png)
+  }
+})
+
+test('non-image data URIs are never published as favicon images', async () => {
+  const html = 'data:text/html,<title>not an image</title>'
+  globalWithWindow.window = { browserShell: { resolveTabSwitcherFavicon: async () => html } }
+  for (const key of [html, 'https://example.test/bad-resolver.ico']) {
+    assert.equal(await ensureFaviconDataUri(key), null)
+    assert.equal(getCachedFaviconDataUri(key), undefined)
+    assert.equal(getRenderableFaviconSrc(key), undefined)
+  }
 })

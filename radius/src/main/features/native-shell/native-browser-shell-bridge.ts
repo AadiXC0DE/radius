@@ -1,3 +1,4 @@
+import type { NativeBrowserShellPinnedFaviconDiagnostics } from '@shared/native-shell/contracts'
 import { loadNativeModule } from '@main/lib/native/load-native-module'
 import type { NativeSidebarUpdatePresentation } from '@shared/updates/native-update-presentation'
 import { parseContextMenuResponse } from './native-context-menu-response'
@@ -146,6 +147,7 @@ interface NativeBrowserShellModule {
     payloadJson: string,
   ) => boolean
   hideNativeBrowserShellOmnibox?: (shellId: string, promptId: string) => boolean
+  getNativeBrowserShellPinnedFaviconDiagnosticsForTest?: (shellId: string) => string | null
   getNativeBrowserShellOmniboxDiagnosticsForTest?: (shellId: string) => string | null
   replaceNativeBrowserShellOmniboxTextForTest?: (
     shellId: string,
@@ -294,6 +296,7 @@ export interface NativeBrowserShellBridge {
     request: OmnibarOverlayUpdateRequest,
   ) => boolean
   hideOmnibox: (shellId: string, promptId: string) => boolean
+  getPinnedFaviconDiagnosticsForTest: (shellId: string) => NativeBrowserShellPinnedFaviconDiagnostics | null
   getOmniboxDiagnosticsForTest: (shellId: string) => NativeOmnibarDiagnostics | null
   replaceOmniboxTextForTest: (
     shellId: string,
@@ -752,6 +755,17 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
       } catch (error) {
         console.error('[browser-shell] Swift omnibox hide failed', error)
         return false
+      }
+    },
+    getPinnedFaviconDiagnosticsForTest: (shellId) => {
+      try {
+        const json = moduleRef?.getNativeBrowserShellPinnedFaviconDiagnosticsForTest?.(shellId)
+        const rows: unknown = json ? JSON.parse(json) : null
+        if (!Array.isArray(rows)) return null
+        return rows.filter((row) => typeof row?.tabId === 'number'
+          && typeof row.hasImage === 'boolean' && typeof row.visible === 'boolean')
+      } catch {
+        return null
       }
     },
     getOmniboxDiagnosticsForTest: (shellId) => {
