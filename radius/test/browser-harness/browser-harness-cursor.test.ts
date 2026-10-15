@@ -110,7 +110,7 @@ test('renderer cursor registry only moves the cursor for the mounted contentview
 })
 
 test('native cursor bridge resolves the Electron handle to a parent NSWindow', async () => {
-  const bridge = await source('radius/native/macos-browser-harness-cursor/src/cursor_bridge.mm')
+  const bridge = await source('radius/native/macos-browser-harness-cursor/src/cursor_bridge.mm') + await source('radius/native/macos-browser-harness-cursor/src/cursor_overlay.inc.mm')
 
   assert.match(bridge, /id NativeObjectFromHandleBuffer/)
   assert.match(bridge, /NSWindow\* ParentWindowForNativeObject\(id object\)/)
@@ -120,23 +120,16 @@ test('native cursor bridge resolves the Electron handle to a parent NSWindow', a
   assert.match(bridge, /movePromptId:\(NSString\*\)promptId\s+parentWindow:\(NSWindow\*\)parentWindow/)
 })
 
-test('native cursor bridge keeps clicks as the pointer and uses a grab hand for drags', async () => {
-  const bridge = await source('radius/native/macos-browser-harness-cursor/src/cursor_bridge.mm')
-
-  assert.match(bridge, /BOOL IsDragAction\(NSString\* action\)/)
-  assert.match(bridge, /return \[action isEqualToString:@"drag"\]/)
-  assert.match(bridge, /NSBezierPath\* MakeGrabHandCursorPath\(\)/)
-  assert.match(bridge, /BOOL isDragAction = IsDragAction\(self\.action\)/)
-  assert.match(bridge, /NSColor\* outlineWhite = \[NSColor colorWithCalibratedWhite:1\.0 alpha:1\.0\]/)
-  assert.match(bridge, /if \(isDragAction\) \{[\s\S]*MakeGrabHandCursorPath\(\)/)
-  assert.match(bridge, /cursor\.lineWidth = 4\.0/)
-  assert.match(bridge, /\[outlineWhite setStroke\]/)
-  assert.doesNotMatch(bridge, /BOOL IsClickAction/)
-  assert.doesNotMatch(bridge, /IsPulseAction/)
-  assert.doesNotMatch(bridge, /pulseStartDate/)
-  assert.doesNotMatch(bridge, /pulseTimer/)
-  assert.doesNotMatch(bridge, /clickTarget/)
-  assert.doesNotMatch(bridge, /dragGrip/)
+test('native Cua cursor and tag use the same supplied window accent above native content', async () => {
+  const bridge = await source('radius/native/macos-browser-harness-cursor/src/cursor_overlay.inc.mm')
+  assert.match(bridge, /CuaCursorPath/)
+  assert.match(bridge, /self.accent = CursorAccent/)
+  assert.match(bridge, /\[self.accent setFill\];\s+\[cursor fill\]/)
+  assert.match(bridge, /\[self.accent setFill\];[\s\S]*bezierPathWithRoundedRect:tag/)
+  assert.match(bridge, /hitTest:\(NSPoint\)point \{\s+return nil;\s+\}/)
+  assert.match(bridge, /electronShouldRemainAboveContentViewGuests/)
+  assert.match(bridge, /accessibilityDisplayShouldReduceMotion/)
+  assert.doesNotMatch(bridge, /NSPanel|addChildWindow|#5ec0e8|#4f46e5/)
 })
 
 test('top-level browser harness and browser_run CUA helpers show the scoped cursor before coordinate input', async () => {

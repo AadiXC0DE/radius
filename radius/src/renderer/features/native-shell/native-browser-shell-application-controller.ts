@@ -102,6 +102,7 @@ import {
   subscribeFaviconCache,
 } from '@renderer/shared/lib/favicon-cache'
 import type { AppearanceSnapshot } from '@shared/appearance/contracts'
+import { chatTextColor } from '@shared/appearance/chat-text'
 import type {
   NativeBrowserShellIntent,
   NativeBrowserShellExtensionAction,
@@ -1311,6 +1312,8 @@ export class NativeBrowserShellApplicationController {
       spaces: projectProfileSpaces(this.environment.profiles.getSnapshot().profiles ?? [], currentProfile?.id ?? null),
       accentColor: resolveProfileColor(currentProfile).hex,
       dark: appearance.resolvedTheme === 'dark',
+      privateWindow: currentProfile?.offTheRecord === true,
+      chatTextColor: chatTextColor(appearance.resolvedTheme === 'dark', currentProfile?.offTheRecord === true),
       sidebarCollapsed: this.environment.sidebarPresentation.getSnapshot().collapsed,
       activeTabId: tabs.activeTabId,
       legacySidebarWidth: this.sidebarWidth,

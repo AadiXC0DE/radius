@@ -34,6 +34,7 @@ import { createCaptchaFacade } from './facades/captcha.ts'
 import { createBrowserRunClipboardFacade } from './facades/clipboard.ts'
 import { createAxFacade } from './facades/ax.ts'
 import { createCuaFacade } from './facades/cua.ts'
+import { publishBrowserCursorActivity } from '../cursor/activity-scope.ts'
 import { createDomCuaFacade } from './facades/dom-cua.ts'
 import { createBrowserRunPageFetch } from './facades/fetch.ts'
 import { createNetworkFacade } from './facades/network.ts'
@@ -447,7 +448,12 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     })
     return record?.mhtml ?? null
   }
-  const recordAction: BrowserRunActionTraceRecorder | undefined = shouldRecordActionTrace ? async (entry) => {
+  const recordAction: BrowserRunActionTraceRecorder = async (entry) => {
+    // Live info events are independent of recording/evidence collection.
+    if (['QUERY', 'READ', 'OBSERVE', 'SNAPSHOT', 'EVALUATE'].includes(entry.action)) {
+      publishBrowserCursorActivity(options.wc.id, { action: 'read' })
+    }
+    if (!shouldRecordActionTrace) return
     const traced: BrowserRunActionTraceEntry = {
       ...entry,
       url: entry.url ?? options.wc.getURL(),
@@ -477,7 +483,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       }
     }
     actionTrace.push(traced)
-  } : undefined
+  }
   const verificationLedger: BrowserRunVerificationEntry[] = []
   const session = getBrowserRunSession(options.context)
   const sessionKey = browserRunSessionKey(options.context)

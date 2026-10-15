@@ -7,6 +7,8 @@ import { browserSessions } from '../session/index.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { captureFailureSnapshot } from '../user-runtime/failure-snapshot.ts'
 import { assertBrowserHarnessControlLeaseActive } from './browser-harness-control-lease.ts'
+import { withBrowserCursorActivity } from '../cursor/activity-scope.ts'
+import { setBrowserHarnessCursorLabel, updateBrowserHarnessCursorActivity, shouldAnimateBrowserHarnessCursorInput } from '../cursor/browser-harness-cursor.ts'
 
 // Tool calls that resolve or inspect a target outside `browser_run`'s own
 // cell-level snapshot path; a failure here is captured against the session's
@@ -33,7 +35,21 @@ class BrowserHarnessService {
       assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
     }
     try {
-      return await this.dispatch(payload, context, input)
+      const title = input && typeof input === 'object' && 'title' in input && typeof input.title === 'string'
+        ? input.title : undefined
+      // Nested browser calls may supply a more descriptive title than the
+      // outer tool event. Only the start changes it, never input or completion.
+      if (title?.trim()) setBrowserHarnessCursorLabel(context?.controlLease, title)
+      return await withBrowserCursorActivity((targetId, activity) => {
+        return updateBrowserHarnessCursorActivity(context?.controlLease, targetId, activity, title)
+      }, async () => {
+        const page = browserSessions.peek(context)?.activePage
+        if (page?.isLive()) updateBrowserHarnessCursorActivity(context?.controlLease, page.wc.id, {
+          action: method === 'browser_navigate' ? 'navigate' : 'read',
+        }, title)
+        return await this.dispatch(payload, context, input)
+      }, () => assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness'),
+      shouldAnimateBrowserHarnessCursorInput)
     } catch (error) {
       await this.snapshotRpcFailure(method, context, error)
       throw error
