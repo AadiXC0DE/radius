@@ -5,6 +5,14 @@ import type {
 import type { NativeActiveTabCloseCommittedPayload } from '@shared/tabs/native-active-close'
 import type { TabGroup } from '../groups/tab-groups'
 import type { WebContentsHandle } from './tab-manager'
+import {
+  closeDiagnosticError,
+  rendererTabCloseDiagnostics,
+  summarizeCloseHandles,
+  summarizeCloseOutcome,
+  summarizeCloseWorkspace,
+  type TabCloseDiagnostics,
+} from './tab-close-diagnostics'
 import type {
   TabWorkspaceModel,
   WorkspaceCloseOutcome,
@@ -122,6 +130,8 @@ export class RendererTabCloseService {
   private readonly closingTabIds = new Set<number>()
   private nativeActiveCloseCleanup: (() => void) | null = null
 
+  constructor(private readonly diagnostics: TabCloseDiagnostics = rendererTabCloseDiagnostics) {}
+
   bind(owner: object, binding: RendererTabCloseRuntimeBinding): () => boolean {
     if (this.owner !== owner) {
       this.nativeActiveCloseCleanup?.()
@@ -174,9 +184,15 @@ export class RendererTabCloseService {
   ): Promise<boolean> => {
     const binding = this.binding
     const owner = this.owner
-    if (!binding || !owner) return false
+    if (!binding || !owner) {
+      this.recordUnavailableClose(tabId, options, 'runtime-unbound')
+      return false
+    }
     const workspaceBeforeClose = binding.workspaceModel.getLatest()
-    if (!workspaceBeforeClose.orderedTabIds.includes(tabId)) return false
+    if (!workspaceBeforeClose.orderedTabIds.includes(tabId)) {
+      this.recordUnavailableClose(tabId, options, 'tab-not-in-workspace')
+      return false
+    }
     if (workspaceBeforeClose.orderedTabIds.length > 1) {
       const outcome = await this.performClose([tabId], {
         causeLabel: options.causeLabel ?? 'runtime.close-tab',
@@ -212,25 +228,40 @@ export class RendererTabCloseService {
   ): Promise<RendererActiveTabCloseResult> => {
     const binding = this.binding
     const owner = this.owner
-    if (!binding || !owner) {
+    const diagnostic = this.diagnostics.begin({
+      path: options.causeLabel ?? 'runtime.close-active-tab',
+      tabIds: [options.activeTabId], closingTabIds: [...this.closingTabIds],
+      expectedRevision: options.expectedRevision,
+      expectedLayoutRevision: options.expectedLayoutRevision,
+    })
+    const unavailable = (reason: string): RendererActiveTabCloseResult => {
+      this.diagnostics.finish(diagnostic, reason)
       return { status: 'unavailable', outcome: null, replacement: null }
     }
+    if (!binding || !owner) {
+      return unavailable('runtime-unbound')
+    }
     const { activeTabId } = options
+    diagnostic.before = summarizeCloseWorkspace(binding.workspaceModel.getLatest())
     if (!binding.workspaceModel.getLatest().orderedTabIds.includes(activeTabId)) {
-      return { status: 'unavailable', outcome: null, replacement: null }
+      return unavailable('tab-not-in-workspace')
     }
     const reservedTabIds = this.reserve([activeTabId])
     if (reservedTabIds.length === 0) {
+      this.diagnostics.finish(diagnostic, 'deduplicated')
       binding.onDeduplicated?.([activeTabId], options.causeLabel ?? 'runtime.close-active-tab')
       return { status: 'deduplicated', outcome: null, replacement: null }
     }
 
     try {
+      diagnostic.phase = 'resolve-handles'
       const handles = binding.resolveHandles([activeTabId])
+      diagnostic.handles = summarizeCloseHandles(handles)
       const handle = handles?.find((candidate) => candidate.id === activeTabId) ?? null
-      if (!handle) return { status: 'unavailable', outcome: null, replacement: null }
+      if (!handle) return unavailable('handle-unavailable')
       let recentlyClosedRequest: BrowserShellRecentlyClosedTabRecordRequest | null = null
       const causeLabel = options.causeLabel ?? 'runtime.close-active-tab'
+      diagnostic.phase = 'native-close-active-tab'
       const outcome = await binding.workspaceModel.closeActiveTab({
         activeTabId,
         cause: {
@@ -243,6 +274,7 @@ export class RendererTabCloseService {
           ? { expectedRevision: options.expectedRevision }
           : {}),
         beforeClose: (_closingTabId, context) => {
+          diagnostic.phase = context.phase
           options.onBeforeClose?.({
             phase: context.phase,
             tabId: activeTabId,
@@ -260,11 +292,15 @@ export class RendererTabCloseService {
             : undefined
         },
       })
-      if (!outcome) return { status: 'unavailable', outcome: null, replacement: null }
+      diagnostic.result = summarizeCloseOutcome(outcome)
+      if (!outcome) return unavailable('workspace-close-unavailable')
       if (!outcome.closedTabIds.includes(activeTabId)) {
+        this.diagnostics.finish(diagnostic, 'native-blocked')
         return { status: 'blocked', outcome, replacement: null }
       }
 
+      diagnostic.phase = 'after-native-commit'
+      this.diagnostics.finish(diagnostic, 'closed')
       options.onAccepted?.(outcome)
       void binding.recordRecentlyClosed(recentlyClosedRequest)
       const current = this.currentBinding(owner)
@@ -283,6 +319,7 @@ export class RendererTabCloseService {
         return { status: 'closed', outcome, replacement: null }
       }
 
+      diagnostic.phase = 'last-tab-replacement'
       const replacement = await current.createLastTabReplacement()
       if (replacement.tabId !== null) {
         current.workspaceModel.markAutoLastTabReplacement(replacement.tabId)
@@ -290,9 +327,13 @@ export class RendererTabCloseService {
       current.onLastTabReplacement?.({ replacement, sourceTabId: activeTabId })
       return { status: 'closed', outcome, replacement }
     } catch (error) {
+      diagnostic.error = closeDiagnosticError(error)
+      this.diagnostics.finish(diagnostic, 'exception')
       console.warn('[browser-shell] failed to close active tab', error)
       return { status: 'failed', outcome: null, replacement: null, error }
     } finally {
+      diagnostic.ownerChanged = this.owner !== owner
+      diagnostic.durationMs = Date.now() - diagnostic.startedAt
       this.releaseReserved(reservedTabIds)
     }
   }
@@ -480,21 +521,39 @@ export class RendererTabCloseService {
     options: RendererTabCloseOptions,
   ): Promise<WorkspaceCloseOutcome | null> {
     const causeLabel = options.causeLabel ?? 'runtime.close-tabs'
+    const diagnostic = this.diagnostics.begin({
+      path: causeLabel, tabIds, closingTabIds: [...this.closingTabIds],
+      expectedRevision: options.expectedRevision,
+      expectedLayoutRevision: options.expectedLayoutRevision,
+    })
     const attempt = this.beginClose(tabIds, causeLabel)
-    if (!attempt) return null
+    if (!attempt) {
+      this.diagnostics.finish(diagnostic, this.binding && this.owner ? 'deduplicated' : 'runtime-unbound')
+      return null
+    }
     const { binding, owner, reservedTabIds } = attempt
     const reservedTabIdSet = new Set(reservedTabIds)
 
     try {
       const workspaceBeforeClose = binding.workspaceModel.getLatest()
+      diagnostic.before = summarizeCloseWorkspace(workspaceBeforeClose)
       const liveClosingTabIds = workspaceBeforeClose.orderedTabIds.filter((tabId) => (
         reservedTabIdSet.has(tabId)
       ))
-      if (liveClosingTabIds.length === 0) return null
+      if (liveClosingTabIds.length === 0) {
+        this.diagnostics.finish(diagnostic, 'tab-not-in-workspace')
+        return null
+      }
 
+      diagnostic.phase = 'resolve-handles'
       const handlesToClose = binding.resolveHandles(liveClosingTabIds)
-      if (!handlesToClose || handlesToClose.length === 0) return null
+      diagnostic.handles = summarizeCloseHandles(handlesToClose)
+      if (!handlesToClose || handlesToClose.length === 0) {
+        this.diagnostics.finish(diagnostic, 'handle-unavailable')
+        return null
+      }
 
+      diagnostic.phase = 'prepare-recently-closed'
       const recentlyClosedRequestsByTabId = new Map<
         number,
         BrowserShellRecentlyClosedTabRecordRequest | null
@@ -508,6 +567,10 @@ export class RendererTabCloseService {
         binding.stashRecentlyClosed(handle, request)
       }
 
+      diagnostic.phase = 'native-close-tabs'
+      diagnostic.expectedRevision = options.expectedRevision ?? (
+        options.expectedLayoutRevision === undefined ? binding.getNativeRevision() : undefined
+      )
       const outcome = await binding.workspaceModel.closeTabs(liveClosingTabIds, {
         cause: { source: 'radius', label: causeLabel },
         ...(options.nextActiveTabId !== undefined ? { nextActiveTabId: options.nextActiveTabId } : {}),
@@ -516,13 +579,20 @@ export class RendererTabCloseService {
           : {}),
         ...(options.expectedRevision !== undefined
           ? { expectedRevision: options.expectedRevision }
-          : options.expectedLayoutRevision === undefined
-            ? { expectedRevision: binding.getNativeRevision() }
+          : diagnostic.expectedRevision !== undefined
+            ? { expectedRevision: diagnostic.expectedRevision }
             : {}),
       })
-      if (!outcome) return null
+      diagnostic.result = summarizeCloseOutcome(outcome)
+      if (!outcome) {
+        this.diagnostics.finish(diagnostic, 'workspace-close-unavailable')
+        return null
+      }
 
       const closedTabIds = outcome.closedTabIds.filter((tabId) => reservedTabIdSet.has(tabId))
+      this.diagnostics.finish(diagnostic,
+        liveClosingTabIds.every((tabId) => closedTabIds.includes(tabId)) ? 'closed' : 'native-blocked')
+      diagnostic.phase = 'after-native-commit'
       for (const closedTabId of closedTabIds) {
         void binding.recordRecentlyClosed(
           recentlyClosedRequestsByTabId.get(closedTabId) ?? null,
@@ -533,11 +603,25 @@ export class RendererTabCloseService {
       }
       return outcome
     } catch (error) {
+      diagnostic.error = closeDiagnosticError(error)
+      this.diagnostics.finish(diagnostic, 'exception')
       console.warn('[browser-shell] failed to close tab batch', error)
       return null
     } finally {
+      diagnostic.ownerChanged = this.owner !== owner
+      diagnostic.durationMs = Date.now() - diagnostic.startedAt
       this.releaseReserved(reservedTabIds)
     }
+  }
+
+  private recordUnavailableClose(tabId: number, options: RendererTabCloseOptions, reason: string): void {
+    const diagnostic = this.diagnostics.begin({
+      path: options.causeLabel ?? 'runtime.close-tab',
+      tabIds: [tabId], closingTabIds: [...this.closingTabIds],
+      expectedRevision: options.expectedRevision,
+      expectedLayoutRevision: options.expectedLayoutRevision,
+    })
+    this.diagnostics.finish(diagnostic, reason)
   }
 
   private async activateIfRetained(
