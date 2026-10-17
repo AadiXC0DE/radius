@@ -39,7 +39,7 @@ const context = {
   capabilities: {},
 } as BrowserShellChatContext
 
-function createHarness() {
+function createHarness(options: { enqueue?: () => unknown; navigate?: () => Promise<string | null> } = {}) {
   const order: string[] = []
   const pendingSeeds: unknown[][] = []
   const enqueued: unknown[] = []
@@ -71,9 +71,10 @@ function createHarness() {
       navigations.push({ kind: 'load', options, url })
       return url
     },
-    replaceAddressInPlace: async (url: string, options?: unknown) => {
+    replaceAddressInPlace: async (url: string, navigationOptions?: unknown) => {
       order.push('replace')
-      navigations.push({ kind: 'replace', options, url })
+      navigations.push({ kind: 'replace', options: navigationOptions, url })
+      if (options.navigate) return options.navigate()
       return url
     },
     setActiveTab: async (tabId: number) => {
@@ -153,6 +154,7 @@ function createHarness() {
       enqueueMessage: (_context, message) => {
         order.push('enqueue')
         enqueued.push(message)
+        return options.enqueue?.()
       },
       generateTitle: async (options) => {
         order.push('title')
@@ -223,12 +225,12 @@ test('newtab modern chat start commits identity and message before in-place navi
 
   assert.deepEqual(harness.order, [
     'create',
-    'select',
     'begin-turn',
     'seed',
     'publish-context',
     'enqueue',
     'title',
+    'select',
     'replace',
   ])
   assert.equal(harness.runtimeTurns.length, 1)
@@ -253,6 +255,57 @@ test('newtab modern chat start commits identity and message before in-place navi
   assert.equal(harness.labels.length, 1)
   assert.equal(harness.service.release(owner), true)
   assert.equal(harness.eventReleases(), 2)
+})
+
+test('first-submit acknowledgement waits for enqueue and replays one result across retries', async () => {
+  let release!: () => void
+  const h = createHarness({ enqueue: () => new Promise<void>(resolve => { release = resolve }) })
+  h.service.bind({}, { getSnapshot: () => h.snapshot })
+  const options = { browserTabId: 7, forceNewConversation: true,
+    initialMessage: { clientMessageId: 'first', text: 'hello', displayText: 'hello' } }
+  const first = h.service.submitInitialMessage(options)
+  const concurrent = h.service.submitInitialMessage(options)
+  let accepted = false
+  void first.then(() => { accepted = true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(accepted, false)
+  assert.equal(h.createdConversations.length, 1)
+  assert.equal(h.order.includes('select'), false, 'the page must not resolve its route before queue acceptance')
+  release()
+  const result = await first
+  assert.deepEqual(result, { clientMessageId: 'first', ok: true, browserTabId: 7, chatId: 'chat-7' })
+  assert.deepEqual(await concurrent, result)
+  assert.deepEqual(await h.service.submitInitialMessage(options), result)
+  assert.equal(h.createdConversations.length, 1)
+  assert.equal(h.enqueued.length, 1)
+})
+
+test('an enqueue failure retries the same conversation and distinct tab requests remain distinct', async () => {
+  let fail = true
+  const h = createHarness({ enqueue: () => { if (fail) throw new Error('queue unavailable') } })
+  h.service.bind({}, { getSnapshot: () => h.snapshot })
+  const options = { browserTabId: 7, forceNewConversation: true,
+    initialMessage: { clientMessageId: 'same-id', text: 'same text', displayText: 'same text' } }
+  assert.equal((await h.service.submitInitialMessage(options)).ok, false)
+  assert.equal(h.createdConversations.length, 1)
+  fail = false
+  assert.equal((await h.service.submitInitialMessage(options)).ok, true)
+  assert.equal(h.createdConversations.length, 1, 'failure must not orphan a new conversation per retry')
+  assert.equal((await h.service.submitInitialMessage({ ...options, browserTabId: 8 })).ok, true)
+  assert.equal(h.createdConversations.length, 2, 'request identity includes the originating tab')
+})
+
+test('a navigation failure after acceptance cannot enqueue the first message twice', async () => {
+  const h = createHarness({ navigate: async () => { throw new Error('navigation failed') } })
+  h.service.bind({}, { getSnapshot: () => h.snapshot })
+  const options = { browserTabId: 7, forceNewConversation: true, transitionInPlace: true,
+    initialMessage: { clientMessageId: 'accepted', text: 'hello', displayText: 'hello' } }
+  const result = await h.service.submitInitialMessage(options)
+  assert.equal(result.ok, true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(await h.service.submitInitialMessage(options), result)
+  assert.equal(h.createdConversations.length, 1)
+  assert.equal(h.enqueued.length, 1)
 })
 
 test('legacy chat start preserves the pending seed and explicit navigation mode', async () => {
@@ -376,4 +429,27 @@ test('new-tab and split chat routes mutate tabs only through the authoritative s
     { active: false, kind: 'add-tab', url: 'radius://chat/?id=chat-7' },
     { direction: 'right', kind: 'split', tabId: 9 },
   ])
+})
+
+test('a queued transaction cannot recreate a released surface and accepted work cannot resurrect a closed tab', async () => {
+  const h = createHarness()
+  const owner = {}
+  h.service.bind(owner, { getSnapshot: () => h.snapshot })
+  const request = { browserTabId: 7, initialMessage: { clientMessageId: 'closed', text: 'hello', displayText: 'hello' } }
+  const pending = h.service.submitInitialMessage(request)
+  h.service.release(owner)
+  assert.equal((await pending).ok, false)
+  assert.equal(h.createdConversations.length, 0)
+
+  let accept: (() => void) | undefined
+  const closing = createHarness({ enqueue: () => new Promise<void>(resolve => { accept = resolve }) })
+  closing.service.bind({}, { getSnapshot: () => closing.snapshot })
+  const submitted = closing.service.submitInitialMessage(request)
+  await new Promise(resolve => setImmediate(resolve))
+  closing.setTabs([])
+  accept?.()
+  assert.equal((await submitted).ok, true, 'queue acceptance remains true even if its presentation closed')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(closing.order.includes('select'), false)
+  assert.equal(closing.navigations.length, 0)
 })

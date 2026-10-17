@@ -50,6 +50,7 @@ import {
   summarizeProjectGroupNativeSnapshot,
   summarizeProjectGroupOrder,
 } from '../lib/project-group-order-debug-log'
+import { isNativeTabRevisionConflict } from './native-tab-transaction-errors'
 
 // TabWorkspaceModel — renderer structural authority.
 //
@@ -1739,6 +1740,9 @@ export class TabWorkspaceModel {
         ],
       })
     } catch (error) {
+      // Preserve the conflict for the domain owner, which can rebuild its
+      // metadata from current state. Replaying this captured payload is unsafe.
+      if (isNativeTabRevisionConflict(error)) throw error
       console.warn('[workspace-model] failed to commit native group rename', error)
       return null
     }

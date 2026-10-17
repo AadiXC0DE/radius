@@ -45,6 +45,11 @@ export const NEWTAB_AUTH_COMPLETED_DOM_EVENT = 'browser-shell:newtab-auth-comple
 export const NEWTAB_GLOBAL_SNAPSHOT_CHANNEL = 'newtab:global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_CHANNEL = 'newtab:tab-snapshot'
 export const NEWTAB_AUTH_COMPLETED_CHANNEL = 'newtab:auth-completed'
+export const NEWTAB_START_CHAT_RESULT_CHANNEL = 'newtab:start-chat-result'
+
+export type NewtabStartChatResult =
+  | { clientMessageId: string; ok: true; browserTabId: number; chatId: string }
+  | { clientMessageId: string; ok: false; error: string }
 
 export type NewtabRecentProject = {
   path: string

@@ -1,5 +1,6 @@
 import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
+import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 import { WorktreeCreationFailure } from '../newtab/components/worktree-creation-failure'
 import '../newtab/components/worktree-creation-failure.css'
 import type {
@@ -51,6 +52,7 @@ import {
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  NEWTAB_START_CHAT_RESULT_CHANNEL,
   sendNewtabSetDefaultBrowser,
   type NewtabArchivedProject,
   type NewtabRecentProject,
@@ -107,6 +109,8 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { ChatCommandResultWaiter } from './chat-command-result-waiter'
+import { FirstChatSubmit } from './first-chat-submit'
+import { FirstChatSubmitErrorBanner } from './first-chat-submit-error-banner'
 import { resolveResubmitAttachments } from './resubmit-attachments'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
@@ -731,6 +735,7 @@ function useDocumentVisible(): boolean {
     // letting React yield keeps the first paint on the earliest vsync.
     const update = () => {
       const next = getDocumentVisible()
+      recordChatDeliveryDiagnostic('page.visibility', { documentVisible: next, reason: 'document' })
       React.startTransition(() => setVisible(next))
     }
     update()
@@ -808,6 +813,11 @@ function ChatInternalPage({
     chatPageContextBootstrap.subscribe, chatPageContextBootstrap.read, chatPageContextBootstrap.read,
   )
   const [draft, setDraft] = React.useState('')
+  const draftLatestRef = useLatestValue(draft)
+  const [startSubmitError, setStartSubmitError] = React.useState<string | null>(null)
+  const [acceptedStartChatId, setAcceptedStartChatId] = React.useState<string | null>(null)
+  const [firstChatSubmit] = React.useState(() => new FirstChatSubmit())
+  React.useEffect(() => () => firstChatSubmit.dispose(), [firstChatSubmit])
   const [dismissedPageContextId, setDismissedPageContextId] = React.useState<string | null>(null)
   const draftHtmlRef = React.useRef<string | undefined>(undefined)
   const [showMissingChat, setShowMissingChat] = React.useState(false)
@@ -1021,6 +1031,7 @@ function ChatInternalPage({
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
   const { info, post } = useContentViewPage(CHAT_PAGE, {
+    [NEWTAB_START_CHAT_RESULT_CHANNEL]: (result) => { firstChatSubmit.settle(result) },
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
     },
@@ -1035,6 +1046,10 @@ function ChatInternalPage({
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
     },
     'chat:visibility-state': (payload) => {
+      recordChatDeliveryDiagnostic('page.visibility', {
+        pageVisible: payload.pageVisible, active: payload.active, reason: 'native-tab',
+        clientMessageId: firstChatSubmit.pendingClientMessageId,
+      })
       setHostVisibilityState(payload)
     },
     'chat:command-result': (payload) => {
@@ -1355,7 +1370,8 @@ function ChatInternalPage({
   React.useEffect(() => clearWarmAdoptReadyRetries, [clearWarmAdoptReadyRetries])
 
   useChatPageRouteChange(chatId, (previousChatId) => {
-    if (chatId) {
+    setAcceptedStartChatId(null)
+    if (chatId && !firstChatSubmit.pendingClientMessageId) {
       startSubmitPendingRef.current = false
       setIsStartSubmitPending(false)
     }
@@ -1363,7 +1379,11 @@ function ChatInternalPage({
     if (isInitialResolvedChat) {
       setShowMissingChat(false)
       setDismissedErrorMessage(null)
-      restoreStoredPageState(chatId)
+      // A first-submit route adopts this surface's composer. Loading an empty
+      // saved draft here would erase input typed while acceptance was pending.
+      const isFirstSubmitAdoption = Boolean(firstChatSubmit.pendingClientMessageId)
+        || acceptedStartChatId === chatId
+      if (!isFirstSubmitAdoption) restoreStoredPageState(chatId)
       return
     }
     setSnapshot(null)
@@ -1383,7 +1403,7 @@ function ChatInternalPage({
         gitStatus: payload.surface?.git?.status ?? null,
         currentBranch: payload.surface?.git?.currentBranch ?? null,
       })
-      if (payload.route.chatId) {
+      if (payload.route.chatId && !firstChatSubmit.pendingClientMessageId) {
         startSubmitPendingRef.current = false
         setIsStartSubmitPending(false)
       }
@@ -1393,7 +1413,7 @@ function ChatInternalPage({
         setDraft((current) => current || payload.composer?.draft || '')
       }
     })
-  }, [chatId])
+  }, [chatId, firstChatSubmit])
 
   React.useEffect(() => () => {
     startTransitionCleanupRef.current?.()
@@ -1416,7 +1436,7 @@ function ChatInternalPage({
   }, [post])
 
   const state = snapshot?.route ?? null
-  const resolvedChatId = snapshot?.route.chatId ?? chatId
+  const resolvedChatId = snapshot?.route.chatId ?? chatId ?? acceptedStartChatId
   const context = snapshot?.context
   const contextProjectAttachment = React.useMemo(
     () => projectAttachmentFromChatContext(context),
@@ -2000,10 +2020,10 @@ function ChatInternalPage({
     [modelOptions, providerConnectionStatus, runtime.provider],
   )
   const visibleError = React.useMemo(() => {
-    const errorMessage = snapshot?.session?.errorMessage?.trim()
+    const errorMessage = startSubmitError ?? snapshot?.session?.errorMessage?.trim()
     if (!errorMessage || dismissedErrorMessage === errorMessage) return null
     return new Error(errorMessage)
-  }, [dismissedErrorMessage, snapshot?.session?.errorMessage])
+  }, [dismissedErrorMessage, snapshot?.session?.errorMessage, startSubmitError])
   // While an existing conversation is still resolving — we have a chat id (from
   // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
   // hero; it would briefly replace the chat on every reload. A chat with no id
@@ -2489,7 +2509,7 @@ function ChatInternalPage({
         (options.includeComposerAttachments === false ? 0 : quoteAttachments.length)
         + (options.quoteAttachments?.length ?? 0),
     })
-    if (isStreaming && !options.resubmit) {
+    if (isStreaming && !options.resubmit && !firstChatSubmit.pendingClientMessageId) {
       warnChatSend('internal-page:submit-blocked', {
         chatId: resolvedChatId || null,
         isStreaming,
@@ -2502,14 +2522,14 @@ function ChatInternalPage({
     if (!runtimeSelectionAuthoritative) {
       return false
     }
-    if (!resolvedChatId && startSubmitPendingRef.current) {
+    if (startSubmitPendingRef.current) {
       return false
     }
 
     // Pre-submit stale-resume gate: hold the send (composer untouched) when
     // resuming this conversation would be expensive. Runs before any composer
     // mutation so Cancel is a no-op.
-    if (!options.skipStaleResumeGate && !options.resubmit && resolvedChatId && content.text.trim()) {
+    if (!options.skipStaleResumeGate && !options.resubmit && resolvedChatId && !firstChatSubmit.pendingClientMessageId && content.text.trim()) {
       const staleGate = staleResumeGateRef.current
       const gateProvider = runtimeForModelSelection(content.modelSelection).provider
       if (staleGate && await staleGate.gate({ content, options }, resolvedChatId, gateProvider)) {
@@ -2560,14 +2580,37 @@ function ChatInternalPage({
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
     const displayText = trimmed || attachmentNote || (quoteContext ? 'Selected text' : 'Attachment')
     const sendRuntime = runtimeForModelSelection(content.modelSelection)
-    if (!resolvedChatId) {
+    if (!resolvedChatId || firstChatSubmit.pendingClientMessageId) {
+      // Preparation above awaits attachment persistence; another submit may
+      // have claimed the first-message slot while it was running.
+      if (startSubmitPendingRef.current) return false
       if (isStartSurface) {
         beginStartTransition()
       }
       // Local echo: render the first bubble immediately. The start-chat command
       // carries the same clientMessageId into the host-owned queue, so routing
       // and delivery no longer boomerang through a page-drained pending seed.
-      const clientMessageId = createClientMessageId()
+      const submitPayload = {
+        prompt: combinedMessage,
+        displayText,
+        runtime: {
+          provider: sendRuntime.provider,
+          model: sendRuntime.model,
+          credentialSource: sendRuntime.credentialSource,
+          intelligenceLevel: sendRuntime.intelligenceLevel,
+          speed: sendRuntime.speed,
+          permissionMode: sendRuntime.permissionMode,
+          chatMode: sendRuntime.chatMode,
+        },
+        ...(mentionContexts.length ? { mentionContexts } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
+        ...(tabAttachments.length ? { tabAttachments } : {}),
+      }
+      const clientMessageId = firstChatSubmit.clientMessageIdFor(submitPayload) ?? createClientMessageId()
+      setStartSubmitError(null)
+      setDismissedErrorMessage(null)
       startSubmitPendingRef.current = true
       setIsStartSubmitPending(true)
       setPendingUserMessages((current) => [
@@ -2584,12 +2627,6 @@ function ChatInternalPage({
           modelId: sendRuntime.model,
         },
       ])
-      if (options.clearComposerOnSend !== false) {
-        updateDraft('')
-        clearEditorContent(editorRef.current)
-        attachments.clearAttachments()
-        clearQuoteAttachments()
-      }
       debugHarnessSelection('internal-chat:start-chat-runtime-sent', {
         provider: sendRuntime.provider,
         model: sendRuntime.model,
@@ -2600,29 +2637,49 @@ function ChatInternalPage({
         chatMode: sendRuntime.chatMode ?? 'agent',
         textLength: combinedMessage.length,
       })
-      post('newtab:start-chat', {
-        prompt: combinedMessage,
-        clientMessageId,
-        displayText,
-        runtime: {
-          provider: sendRuntime.provider,
-          model: sendRuntime.model,
-          credentialSource: sendRuntime.credentialSource,
-          intelligenceLevel: sendRuntime.intelligenceLevel,
-          speed: sendRuntime.speed,
-          permissionMode: sendRuntime.permissionMode,
-          chatMode: sendRuntime.chatMode,
-        },
-        ...(mentionContexts.length ? { mentionContexts } : {}),
-        ...(htmlContent ? { htmlContent } : {}),
-        ...(imageAttachments.length ? { imageAttachments } : {}),
-        ...(quoteAttachmentsForSend.length ? { quoteAttachments: quoteAttachmentsForSend } : {}),
-        ...(tabAttachments.length ? { tabAttachments } : {}),
-      })
-      if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
-        consumePageContext(mentionContexts)
+      try {
+        const result = await firstChatSubmit.submit({ ...submitPayload, clientMessageId }, payload => post('newtab:start-chat', payload), (reply) => {
+          startSubmitPendingRef.current = false
+          setIsStartSubmitPending(false)
+          if (reply.ok) {
+            setAcceptedStartChatId(reply.chatId)
+            setStartSubmitError(null)
+            // Acceptance can arrive after a timeout or after the user types more.
+            // Clear only the submitted draft and attachments, preserving new input.
+            if (options.clearComposerOnSend !== false) {
+              if (draftLatestRef.current.trim() === content.text.trim()) {
+                updateDraft('')
+                clearEditorContent(editorRef.current)
+              }
+              if (options.includeComposerAttachments !== false) {
+                for (const attachment of liveAttachments) {
+                  if (attachment.id) attachments.removeAttachment(attachment.id)
+                }
+                const sentQuoteIds = new Set(quoteAttachmentsForSend.map(quote => quote.id))
+                setQuoteAttachments(current => current.filter(quote => !sentQuoteIds.has(quote.id)))
+                consumePageContext(mentionContexts)
+              }
+            }
+            postChatCommand({ type: 'ready', chatId: reply.chatId,
+              capabilities: CHAT_PAGE_READY_CAPABILITIES })
+          } else {
+            setStartSubmitError(reply.error)
+            setPendingUserMessages(current => current.filter(message => message.clientMessageId !== clientMessageId))
+            startTransitionCleanupRef.current?.()
+            setIsStartTransitioning(false)
+          }
+        })
+        if (!result.ok) {
+          setStartSubmitError(result.error)
+          setPendingUserMessages(current => current.filter(message => message.clientMessageId !== clientMessageId))
+          startTransitionCleanupRef.current?.()
+          setIsStartTransitioning(false)
+        }
+        return result.ok
+      } finally {
+        startSubmitPendingRef.current = false
+        setIsStartSubmitPending(false)
       }
-      return true
     }
 
     const clientMessageId = createClientMessageId()
@@ -2715,6 +2772,8 @@ function ChatInternalPage({
   }, [
     attachments,
     chatCommandResultWaiter,
+    draftLatestRef,
+    firstChatSubmit,
     clearQuoteAttachments,
     confirmedMessages,
     consumePageContext,
@@ -2771,6 +2830,10 @@ function ChatInternalPage({
   }, [submitContent])
 
   const handleErrorRetry = React.useCallback(() => {
+    if (startSubmitError) {
+      void submitText(draftLatestRef.current, { htmlContent: draftHtmlRef.current })
+      return
+    }
     const retryEntry = findErrorRetryUserMessageEntry(userMessageEntries, confirmedMessages.length)
     if (!retryEntry) {
       setDismissedErrorMessage(null)
@@ -2801,7 +2864,7 @@ function ChatInternalPage({
         messageIndex: retryEntry.messageIndex,
       },
     })
-  }, [confirmedMessages, submitText, userMessageEntries])
+  }, [confirmedMessages, draftLatestRef, startSubmitError, submitText, userMessageEntries])
 
   const planReplyActiveConversation = React.useMemo(() => ({
     browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
@@ -3749,7 +3812,7 @@ function ChatInternalPage({
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending) || isWorktreeUnavailable,
+    sendDisabled: attachments.hasPendingAttachments || isStartSubmitPending || isWorktreeUnavailable,
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -4262,7 +4325,13 @@ function ChatInternalPage({
           ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
           : null,
         authFallbackBanner: null,
-        errorBanner: (
+        errorBanner: startSubmitError ? (
+          <FirstChatSubmitErrorBanner
+            error={visibleError?.message ?? null}
+            onRetry={handleErrorRetry}
+            onDismiss={() => setDismissedErrorMessage(startSubmitError)}
+          />
+        ) : (
           <BrowserShellChatErrorBanner
             error={visibleError}
             onRetry={handleErrorRetry}

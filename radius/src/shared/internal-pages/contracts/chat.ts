@@ -29,6 +29,8 @@ import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  NEWTAB_START_CHAT_RESULT_CHANNEL,
+  type NewtabStartChatResult,
   type NewtabArchivedProject,
   type NewtabRecentProject,
   type NewtabStartChatPayload,
@@ -447,6 +449,7 @@ export const CHAT_PAGE = defineInternalPage({
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),
     [NEWTAB_TAB_SNAPSHOT_CHANNEL]: channel<NewtabTabSnapshot>(),
     [NEWTAB_AUTH_COMPLETED_CHANNEL]: channel<{ authenticated: true }>(),
+    [NEWTAB_START_CHAT_RESULT_CHANNEL]: channel<NewtabStartChatResult>(),
     'newtab:default-browser-status': channel<{
       isDefault: boolean
       canPrompt: boolean

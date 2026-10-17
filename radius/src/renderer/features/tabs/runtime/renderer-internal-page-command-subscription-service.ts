@@ -1,4 +1,5 @@
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 import { isNewtabUrl } from '@shared/internal-pages/urls'
 import { parseRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
 import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
@@ -9,7 +10,7 @@ import {
 import type { TabManager, WebContentsHandle } from './tab-manager'
 
 const DEFAULT_RETRY_DELAY_MS = 250
-const DEFAULT_ACTIVE_SUBSCRIBE_DELAY_MS = 1_000
+const DEFAULT_ACTIVE_SUBSCRIBE_DELAY_MS = 0
 
 export interface RendererInternalPageCommandSubscriptionHandlers {
   subscribe: (options: { signal?: AbortSignal }) => Promise<() => void>
@@ -82,8 +83,10 @@ export class RendererInternalPageCommandSubscriptionService {
       this.owner === owner
       && this.binding?.manager === binding.manager
       && this.binding.source === binding.source
-      && this.binding.buildHandlers === binding.buildHandlers
     ) {
+      // Handler factories are configuration, not ownership. Existing handlers
+      // resolve current command dependencies through their window service.
+      this.binding = binding
       this.ensureSubscriptions(owner, this.generation)
       return
     }
@@ -175,6 +178,10 @@ export class RendererInternalPageCommandSubscriptionService {
       webContentsId: webContents.id,
       webContentsUrl: webContents.url,
     })
+    if (delayMs === 0) {
+      this.subscribeWebContents(owner, generation, webContents)
+      return
+    }
     const timer = setTimeout(() => {
       this.subscribeTimers.delete(webContents)
       if (!this.isEligible(owner, generation, webContents)) {
@@ -206,7 +213,7 @@ export class RendererInternalPageCommandSubscriptionService {
     this.pending.set(webContents, controller)
     const handlers = binding.buildHandlers(webContents)
     void handlers.subscribe({ signal: controller.signal }).then((unsubscribe) => {
-      this.pending.delete(webContents)
+      if (this.pending.get(webContents) === controller) this.pending.delete(webContents)
       const current = this.currentBinding(owner, generation)
       if (
         !current
@@ -228,14 +235,21 @@ export class RendererInternalPageCommandSubscriptionService {
         return
       }
       this.unsubscribers.set(webContents, unsubscribe)
+      recordChatDeliveryDiagnostic('subscription.attached', {
+        webContentsId: webContents.id, elapsedMs: performanceNow() - subscribeStartedAtMs,
+      })
       recordBenchmarkDuration('newtabCommand.subscribe.resolved', subscribeStartedAtMs, {
         webContentsId: webContents.id,
         webContentsUrl: webContents.url,
       })
     }).catch((error: unknown) => {
-      this.pending.delete(webContents)
+      if (this.pending.get(webContents) === controller) this.pending.delete(webContents)
       if (!this.currentBinding(owner, generation) || controller.signal.aborted) return
       const shouldRetry = isSubscriptionSurface(webContents.url)
+      if (shouldRetry) recordChatDeliveryDiagnostic('subscription.failed', {
+        webContentsId: webContents.id, elapsedMs: performanceNow() - subscribeStartedAtMs,
+        retrying: true, reason: isBridgeWaitTimeout(error) ? 'bridge-wait-timeout' : 'exception',
+      })
       recordBenchmarkDuration('newtabCommand.subscribe.failed', subscribeStartedAtMs, {
         error: error instanceof Error ? error.message : String(error),
         shouldRetry,
@@ -272,6 +286,9 @@ export class RendererInternalPageCommandSubscriptionService {
     const unsubscribeStartedAtMs = performanceNow()
     const timer = this.subscribeTimers.get(webContents)
     const hadScheduledSubscribe = timer !== undefined
+    if (this.unsubscribers.has(webContents) || this.pending.has(webContents)) {
+      recordChatDeliveryDiagnostic('subscription.released', { webContentsId: webContents.id })
+    }
     if (timer !== undefined) {
       clearTimeout(timer)
       this.subscribeTimers.delete(webContents)

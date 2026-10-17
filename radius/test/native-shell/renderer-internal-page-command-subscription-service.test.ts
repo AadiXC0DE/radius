@@ -145,3 +145,56 @@ test('internal-page command subscriptions dispose a late async attachment', asyn
   await flushTimers()
   assert.equal(cleanupCount, 1)
 })
+
+test('command ingress attaches immediately and survives repeated handler factory updates', async () => {
+  const active = handle(7, 'radius://chat/')
+  const harness = managerHarness([active])
+  const source = new NativeBrowserShellTabsSource(sourceSnapshot(7))
+  let attached = 0
+  let cleaned = 0
+  const service = new RendererInternalPageCommandSubscriptionService()
+  const owner = {}
+  const bind = () => service.bind(owner, {
+    manager: harness.manager,
+    source,
+    buildHandlers: () => ({ subscribe: async () => {
+      attached += 1
+      return () => { cleaned += 1 }
+    } }),
+  })
+  bind()
+  assert.equal(attached, 1, 'there must be no initial input delivery timer')
+  for (let i = 0; i < 1_000; i += 1) bind()
+  await Promise.resolve()
+  for (let i = 0; i < 1_000; i += 1) bind()
+  assert.equal(attached, 1)
+  assert.equal(cleaned, 0)
+  source.publish(sourceSnapshot(null))
+  source.publish(sourceSnapshot(7))
+  assert.equal(attached, 1, 'visibility changes preserve the live bridge')
+  service.release(owner)
+  assert.equal(cleaned, 1)
+})
+
+test('a retired attachment cannot clear the replacement lifetime pending slot', async () => {
+  const active = handle(7, 'radius://chat/')
+  const harness = managerHarness([active])
+  const source = new NativeBrowserShellTabsSource(sourceSnapshot(7))
+  const service = new RendererInternalPageCommandSubscriptionService()
+  const replies: Array<(cleanup: () => void) => void> = []
+  const binding = { manager: harness.manager, source, buildHandlers: () => ({
+    subscribe: () => new Promise<() => void>(resolve => replies.push(resolve)),
+  }) }
+  service.bind({}, binding)
+  const owner = {}
+  service.bind(owner, binding)
+  let cleaned = 0
+  replies[0](() => { cleaned += 1 })
+  await Promise.resolve()
+  service.bind(owner, binding)
+  assert.equal(replies.length, 2, 'the replacement is still attaching')
+  replies[1](() => { cleaned += 1 })
+  await Promise.resolve()
+  service.release(owner)
+  assert.equal(cleaned, 2)
+})

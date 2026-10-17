@@ -64,7 +64,6 @@ export interface NewtabCommandHandlerState
   extends DedupeWindowState,
     HandledUrlsState {
   handledDefaultBrowserRequestIds?: Set<string>
-  handledStartChatClientMessageIds?: Set<string>
 }
 
 interface NewtabCommandCallbacks {
@@ -150,6 +149,9 @@ function isFileViewerLabPlacementMessage(channel: string, rawUrl: string | undef
 }
 
 function isInternalPageMessageAllowed(channel: string, rawUrl: string | undefined): boolean {
+  // The first-submit acknowledgement can be lost after the address acquires a
+  // conversation id. Keep its idempotent retry lane open on that chat page.
+  if (channel === 'newtab:start-chat' && isChatPageUrl(rawUrl)) return true
   if (channel.startsWith('newtab:')) {
     return isNewtabMessageSourceUrl(rawUrl) || isFileViewerLabPlacementMessage(channel, rawUrl)
   }
@@ -460,18 +462,6 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const displayText = extractDisplayTextFromPayload(rawPagePayload)
       const quoteAttachments = extractQuoteAttachmentsFromPayload(rawPagePayload)
       const tabAttachments = extractTabAttachmentsFromPayload(rawPagePayload)
-      if (clientMessageId) {
-        const handledIds = state.handledStartChatClientMessageIds ?? new Set<string>()
-        state.handledStartChatClientMessageIds = handledIds
-        if (handledIds.has(clientMessageId)) {
-          logChatSendDebug('newtab-command:typed-start-chat-deduped-by-client-id', {
-            browserTabId: activeWebContents.id,
-            clientMessageId,
-          })
-          return
-        }
-        handledIds.add(clientMessageId)
-      }
       // Dedupe on everything except imageAttachments — their data URLs are
       // too large to stringify into the key.
       const payload = {
@@ -480,7 +470,11 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         ...(mentionContexts?.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
       }
-      const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', payload)
+      // Modern requests are deduplicated by the routing transaction, where
+      // acceptance can be replayed. Seeing a request is not accepting it.
+      const duplicate = !clientMessageId && shouldSkipDuplicateMessage('newtab:start-chat', {
+        ...payload, browserTabId: activeWebContents.id,
+      })
       if (duplicate) {
         logChatSendDebug('newtab-command:typed-start-chat-deduped', {
           browserTabId: activeWebContents.id,

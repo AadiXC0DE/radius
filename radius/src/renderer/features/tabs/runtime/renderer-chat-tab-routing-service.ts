@@ -5,6 +5,7 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 import {
   setBrowserShellChatContext,
 } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
@@ -51,6 +52,15 @@ import {
   parsePiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { buildRadiusCoreChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import type { NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
+
+interface InitialChatTransaction {
+  options: OpenChatInCurrentTabOptions
+  identity?: ActiveConversationIdentity
+  accepted?: Extract<NewtabStartChatResult, { ok: true }>
+  pending?: Promise<NewtabStartChatResult>
+  resolve?: (result: NewtabStartChatResult) => void
+}
 
 export interface ChatTabRuntimeRequest {
   provider: string
@@ -220,6 +230,7 @@ export class RendererChatTabRoutingService {
   private owner: object | null = null
   private source: ChatTabRoutingSource | null = null
   private unsubscribeEvents: Array<() => void> = []
+  private readonly initialChats = new Map<number, Map<string, InitialChatTransaction>>()
 
   constructor(
     private readonly profiles: Pick<RendererProfilesStore, 'getSnapshot'> = rendererProfilesStore,
@@ -276,6 +287,81 @@ export class RendererChatTabRoutingService {
   readonly openChatInCurrentTab = async (
     options: OpenChatInCurrentTabOptions = {},
   ): Promise<number | null> => {
+    if (options.initialMessage) {
+      const result = await this.submitInitialMessage(options)
+      return result.ok ? result.browserTabId : null
+    }
+    return this.openChat(options)
+  }
+
+  /** A request owns one conversation and one queue handoff across retries. */
+  readonly submitInitialMessage = (
+    options: OpenChatInCurrentTabOptions,
+  ): Promise<NewtabStartChatResult> => {
+    const clientMessageId = options.initialMessage?.clientMessageId ?? ''
+    const snapshot = this.source?.getSnapshot()
+    const browserTabId = options.browserTabId ?? snapshot?.activeTabId
+    if (!clientMessageId || browserTabId == null || !snapshot?.tabs.some(tab => tab.tabId === browserTabId)) {
+      recordChatDeliveryDiagnostic('host.rejected', { clientMessageId, reason: 'tab-unavailable' })
+      return Promise.resolve({ clientMessageId, ok: false, error: 'The chat tab is no longer available.' })
+    }
+    for (const tabId of this.initialChats.keys()) {
+      if (!snapshot.tabs.some(tab => tab.tabId === tabId)) this.initialChats.delete(tabId)
+    }
+    let requests = this.initialChats.get(browserTabId)
+    if (!requests) {
+      requests = new Map()
+      this.initialChats.set(browserTabId, requests)
+    }
+    let transaction = requests.get(clientMessageId)
+    if (!transaction) {
+      recordChatDeliveryDiagnostic('host.received', { clientMessageId, browserTabId })
+      transaction = { options: { ...options, browserTabId } }
+      requests.set(clientMessageId, transaction)
+    }
+    if (transaction.accepted) return Promise.resolve(transaction.accepted)
+    if (transaction.pending) return transaction.pending
+    const current = transaction
+    // Reserve before calling code that can synchronously publish/reenter.
+    current.pending = new Promise(resolve => { current.resolve = resolve })
+    void Promise.resolve().then(async () => {
+      try {
+        if (this.initialChats.get(browserTabId)?.get(clientMessageId) !== current) {
+          current.resolve?.({ clientMessageId, ok: false, error: 'The chat surface closed before acceptance.' })
+          return
+        }
+        await this.openChat(current.options, current)
+        if (!current.accepted) recordChatDeliveryDiagnostic('host.rejected', {
+          clientMessageId, browserTabId, reason: 'not-accepted',
+        })
+        current.resolve?.(current.accepted ?? { clientMessageId, ok: false,
+          error: 'The chat tab could not accept the message. Please try again.' })
+      } catch (error) {
+        if (!current.accepted) recordChatDeliveryDiagnostic('host.rejected', {
+          clientMessageId, browserTabId, reason: 'exception',
+          conversationId: current.identity?.conversation.id,
+        })
+        // Navigation is presentation. Once queued, a failure there must never
+        // turn acceptance into a retry that creates another conversation.
+        current.resolve?.(current.accepted ?? { clientMessageId, ok: false,
+          error: error instanceof Error ? error.message : 'Could not start the chat. Please try again.' })
+      } finally {
+        // A replay needs only the receipt, not the submitted attachment data.
+        if (current.accepted) {
+          current.options = { browserTabId }
+          current.identity = undefined
+        }
+        current.pending = undefined
+        current.resolve = undefined
+      }
+    })
+    return current.pending
+  }
+
+  private readonly openChat = async (
+    options: OpenChatInCurrentTabOptions = {},
+    transaction?: InitialChatTransaction,
+  ): Promise<number | null> => {
     const source = this.source
     const snapshot = source?.getSnapshot()
     const browserTabId = options.browserTabId ?? snapshot?.activeTabId ?? null
@@ -311,16 +397,13 @@ export class RendererChatTabRoutingService {
       persistenceRootPath: extras?.persistenceRootPath,
       label: DEFAULT_CHAT_CHROME_TITLE,
     }
-    const identity = options.forceNewConversation && !options.chatId
+    const identity = transaction?.identity ?? (options.forceNewConversation && !options.chatId
       ? this.conversations.createConversation(request)
       : this.conversations.openConversationForSurface({
           ...request,
           conversationId: options.chatId,
-        })
-    this.conversations.selectConversationForTab({
-      ...request,
-      conversationId: identity.conversation.id,
-    })
+        }))
+    if (transaction) transaction.identity = identity
 
     const runtimeSelection = normalizeChatTabRuntime(options.runtime)
     if (options.initialMessage) {
@@ -349,7 +432,26 @@ export class RendererChatTabRoutingService {
     } else if (options.initialMessage) {
       this.conversations.setPendingSeedForBrowserTab(browserTabId, null)
       await this.enqueueInitialMessage(browserTabId, identity, options.initialMessage)
+      recordChatDeliveryDiagnostic('host.accepted', {
+        clientMessageId: options.initialMessage.clientMessageId,
+        browserTabId, conversationId: identity.conversation.id,
+      })
+      if (transaction) transaction.accepted = {
+        clientMessageId: options.initialMessage.clientMessageId,
+        ok: true, browserTabId, chatId: identity.conversation.id,
+      }
+      if (transaction?.accepted) transaction.resolve?.(transaction.accepted)
     }
+
+    if (this.source !== source || !source.getSnapshot().tabs.some(tab => tab.tabId === browserTabId)) {
+      return null
+    }
+    // Publish the route only after its first message is accepted. A snapshot
+    // must not unlock the new-chat composer while enqueue is still pending.
+    this.conversations.selectConversationForTab({
+      ...request,
+      conversationId: identity.conversation.id,
+    })
 
     const chatUrl = buildRadiusCoreChatPageUrl(identity.conversation.id)
     debugChatSend('chat-routing:conversation-selected', {
@@ -579,7 +681,12 @@ export class RendererChatTabRoutingService {
       hasHtmlContent: Boolean(request.htmlContent),
       clientMessageId: request.clientMessageId ?? null,
     })
-    void this.openChatInCurrentTab(optionsFromNewtabRequest(request))
+    const options = optionsFromNewtabRequest(request)
+    if (options.initialMessage) {
+      void this.submitInitialMessage(options).then(result => request.respond?.(result))
+    } else {
+      void this.openChatInCurrentTab(options).catch(error => console.warn('[chat-routing] start failed', error))
+    }
   }
 
   private readonly handleOpenChatFromHistory = (
@@ -600,7 +707,7 @@ export class RendererChatTabRoutingService {
     if (!context) throw new Error('Chat context invariant failed for initial message')
     this.effects.publishContext(context.identity.scopeId, context.identity.sessionId, context)
     await this.effects.enqueueMessage(context, initialMessage)
-    void this.effects.generateTitle({
+    void Promise.resolve().then(() => this.effects.generateTitle({
       conversationId: identity.conversation.id,
       currentLabel: identity.conversation.label,
       context,
@@ -613,7 +720,7 @@ export class RendererChatTabRoutingService {
           { source: 'radius-generated', replacePolicy: 'if-generic' },
         )
       },
-    })
+    })).catch(error => console.warn('[chat-routing] title generation failed', error))
     debugChatSend('chat-routing:initial-message-enqueued', {
       browserTabId,
       chatId: identity.conversation.id,
@@ -626,6 +733,7 @@ export class RendererChatTabRoutingService {
     for (const unsubscribe of this.unsubscribeEvents.splice(0)) unsubscribe()
     this.owner = null
     this.source = null
+    this.initialChats.clear()
   }
 }
 

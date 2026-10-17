@@ -12,6 +12,7 @@ import type {
   WebContentsHandle,
 } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
 import { setTerminalTabDisplayState, terminalTabDisplayStore } from '../../src/renderer/features/terminal/terminal-tab-display-store.ts'
+import { subscribeToNewtabStartChat } from '../../src/renderer/features/tabs/internal-pages/newtab-events'
 
 function webContents(
   id: number,
@@ -211,4 +212,30 @@ test('newtab command service fences handlers from a released owner', () => {
   service.buildHandlers(secondOwner, handle)
     .handlePageMessage('newtab:open-url', { url: 'https://current.test/' })
   assert.deepEqual(opened, ['same:https://current.test/'])
+})
+
+test('modern first submits reach the transaction across tabs and on retry, regardless of equal text', () => {
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = new EventTarget()
+  const received: Array<{ tabId: number; id?: string }> = []
+  const unsubscribe = subscribeToNewtabStartChat(request => received.push({ tabId: request.browserTabId, id: request.clientMessageId }))
+  const first = webContents(1, [])
+  const second = webContents(2, [])
+  const harness = managerHarness([first, second])
+  const service = new RendererNewtabCommandService({ eventTarget: () => null, sessionStorage: () => null })
+  const owner = {}
+  try {
+    service.bind(owner, binding(harness.manager, []))
+    service.buildHandlers(owner, first).handlePageMessage('newtab:start-chat', { prompt: 'same', clientMessageId: 'a' })
+    const handler = service.buildHandlers(owner, second)
+    handler.handlePageMessage('newtab:start-chat', { prompt: 'same', clientMessageId: 'b' })
+    Object.assign(second, { url: 'radius://chat/?id=accepted-chat' })
+    assert.equal(handler.handlePageMessage('newtab:start-chat', { prompt: 'same', clientMessageId: 'b' }), true)
+    assert.deepEqual(received, [{ tabId: 1, id: 'a' }, { tabId: 2, id: 'b' }, { tabId: 2, id: 'b' }])
+  } finally {
+    service.release(owner)
+    unsubscribe()
+    if (previousWindow === undefined) delete (globalThis as typeof globalThis & { window?: unknown }).window
+    else (globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+  }
 })

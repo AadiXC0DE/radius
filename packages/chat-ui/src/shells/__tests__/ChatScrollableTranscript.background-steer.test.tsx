@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { AgentRunEntry } from '@inspector/chat-core'
+import type { ChatTranscriptUserEntry } from '../../contexts/ChatTranscriptUserEntry'
+import { ChatScrollableTranscript } from '../ChatScrollableTranscript'
+
+vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const user: ChatTranscriptUserEntry = { key: 'root-user', turnIndex: 0, messageIndex: 0, text: 'ROOT' }
+const rootRun: AgentRunEntry = {
+  key: 'root-run', runId: 'root-run', turnId: 'root-turn', turnIndex: 0,
+  items: [{ kind: 'assistant', key: 'answer', runId: 'root-run', segmentId: 'answer', text: 'ANSWER', isFinal: true }],
+}
+const continuation: AgentRunEntry = {
+  key: 'background', runId: 'background', turnId: 'background-turn', turnIndex: 1,
+  origin: 'agent', parentTurnIndex: 0,
+  items: [{ kind: 'thinking', key: 'thinking', runId: 'background', text: 'CONTINUING', isComplete: false }],
+}
+const steer = (key = 'pending'): ChatTranscriptUserEntry => ({
+  key, turnIndex: 1, turnId: 'background-turn', messageIndex: 1, text: 'STEER', delivery: 'steer',
+})
+let container: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  vi.stubGlobal('requestAnimationFrame', () => 0)
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
+async function render(users: ChatTranscriptUserEntry[], runs: AgentRunEntry[], maxTurnGroups?: number) {
+  await act(async () => root.render(<ChatScrollableTranscript
+    userMessageEntries={users}
+    agentRunEntries={runs}
+    renderUserMessage={entry => <p data-user={entry.key}>{entry.text}</p>}
+    renderAgentItem={item => <p>{'text' in item ? item.text : ''}</p>}
+    visualStyle="inline-start"
+    isStreaming
+    suppressEmptyState
+    containOffscreenTurnGroups={false}
+    renderWindow={maxTurnGroups ? { maxTurnGroups } : undefined}
+  />))
+}
+const group = (key: string) => container.querySelector(`[data-user="${key}"]`)?.closest('[data-chat-turn-group]')
+
+test('pending and confirmed steering messages share the background continuation display group', async () => {
+  const pending = steer()
+  await render([user, pending], [rootRun, continuation])
+  expect(group('root-user')?.textContent).toContain('STEER')
+  expect(pending.turnIndex).toBe(1)
+  expect(pending.turnId).toBe('background-turn')
+  await render([user, steer('confirmed')], [rootRun, continuation])
+  expect(group('root-user')?.textContent).toContain('STEER')
+  expect(container.querySelectorAll('[data-user="confirmed"]')).toHaveLength(1)
+})
+
+test('completion and a later user turn cannot reassign a steer through numeric index reuse', async () => {
+  const completed = { ...continuation, items: continuation.items.map(item => ({ ...item, isComplete: true })) }
+  const nextUser = { ...user, key: 'next-user', turnIndex: 1, messageIndex: 2, text: 'NEXT' }
+  const nextRun = { ...rootRun, key: 'next-run', runId: 'next-run', turnId: 'next-turn', turnIndex: 1 }
+  await render([user, steer('confirmed'), nextUser], [rootRun, completed, nextRun])
+  expect(group('root-user')?.textContent).toContain('STEER')
+  expect(group('next-user')?.textContent).not.toContain('STEER')
+})
+
+test('a foreground steer retains ordinary turn membership', async () => {
+  await render([user, { ...steer(), turnIndex: 0, turnId: 'root-turn' }], [rootRun])
+  expect(group('root-user')?.textContent).toContain('STEER')
+})
+
+test('legacy continuations without a parent stamp use the same preceding user group', async () => {
+  await render([user, steer()], [rootRun, { ...continuation, parentTurnIndex: undefined }])
+  expect(group('root-user')?.textContent).toContain('STEER')
+})
+
+test('a history window hides and restores a continuation and its steering messages together', async () => {
+  const nextUser = { ...user, key: 'next-user', turnIndex: 1, messageIndex: 2, text: 'NEXT' }
+  const nextRun = { ...rootRun, key: 'next-run', runId: 'next-run', turnId: 'next-turn', turnIndex: 1 }
+  const users = [user, steer('confirmed'), nextUser]
+  const runs = [rootRun, continuation, nextRun]
+  await render(users, runs, 1)
+  expect(container.textContent).not.toContain('STEER')
+  expect(group('next-user')).toBeTruthy()
+  await render(users, runs, 2)
+  expect(group('root-user')?.textContent).toContain('STEER')
+  expect(group('next-user')?.textContent).not.toContain('STEER')
+})
