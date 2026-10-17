@@ -104,6 +104,7 @@ test('Radius Browser updater is initialized from the main process', () => {
   const source = readSource('src/main/index.ts')
   assert.match(source, /setupBrowserShellAutoUpdater\(\{/)
   assert.match(source, /beforeInstall: prepareUpdateRestartBrowserRestore/)
+  assert.match(source, /cancelInstall: clearUpdateRestartRestoreIntent/)
   assert.doesNotMatch(source, /loadStoredWorkOSTokens\(\)/)
 })
 
@@ -597,7 +598,7 @@ test('user-initiated updates install and relaunch after the download finishes', 
   const electronSdkSource = readWorkspaceSource('release-kit/packages/desktop-updates/src/electron.ts')
   assert.match(source, /downloadBrowserShellUpdate\(\{ installAfterDownload: true \}\)/)
   assert.match(source, /releaseKitUpdates\.download\(\{ installAfterDownload: false \}\)/)
-  assert.match(source, /prepareBrowserShellUpdateInstall\(\)/)
+  assert.match(source, /prepareBrowserShellUpdateInstall\(initial\.version\)/)
   assert.match(source, /installPreparedBrowserShellUpdate\(\)/)
   assert.match(source, /armRestartWindowCloseGuard/)
   assert.match(source, /type UpdateRestartWindowCloseGuardArm = \(\) => UpdateRestartWindowCloseGuardDisarm/)
