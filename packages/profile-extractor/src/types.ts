@@ -52,6 +52,7 @@ export type RadiusBrowserProfileImportStores = {
 
 export type ProfileExtractorPermission =
   | 'automation'
+  | 'browserData'
   | 'fullDiskAccess'
   | 'keychain'
 

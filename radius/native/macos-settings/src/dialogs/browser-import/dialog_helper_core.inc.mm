@@ -2,6 +2,9 @@ static NSInteger const kBrowserImportNextResponse = 1001;
 static NSInteger const kBrowserImportBackResponse = 1002;
 static NSInteger const kBrowserImportArcSpacesResponse = 1003;
 static NSInteger const kBrowserImportSafariArchiveResponse = 1004;
+static NSInteger const kBrowserImportRediscoverResponse = 1005;
+static NSInteger const kBrowserImportChromeAccessGrantedResponse = 1006;
+static NSInteger const kBrowserImportSkipResponse = 1007;
 static const void* kBrowserImportBrowserIdKey = &kBrowserImportBrowserIdKey;
 static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwords__";
 
@@ -33,6 +36,12 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 @property(nonatomic, strong) FlippedView* sourceContent;
 @property(nonatomic, strong) FlippedView* arcSpacesContent;
 @property(nonatomic, strong) FlippedView* safariContent;
+@property(nonatomic, strong) FlippedView* chromeAccessContent;
+@property(nonatomic, assign) BOOL chromeAccessRequired;
+@property(nonatomic, strong) NSButton* chromeAccessContinueButton;
+@property(nonatomic, strong) NSTextField* chromeAccessErrorLabel;
+@property(nonatomic, strong) NSOpenPanel* chromeAccessPanel;
+@property(nonatomic, assign) NSUInteger importStepTransitionGeneration;
 @property(nonatomic, strong) FlippedView* passwordContent;
 @property(nonatomic, strong) FlippedView* importContent;
 @property(nonatomic, strong) FlippedView* currentImportStepContent;
@@ -77,6 +86,15 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
                                     targetAppName:(NSString*)targetAppName;
 - (void)refreshEmbeddedNuxNavigation;
 - (NSButton*)currentEmbeddedNuxForwardButton;
+- (void)rediscover:(id)sender;
+- (void)requestChromeAccess:(id)sender;
+- (void)requestChromeAccessAtURL:(NSURL*)directoryURL;
+- (void)installChromeAccessViewInView:(FlippedView*)parentView retry:(BOOL)retry;
+- (void)skipChromeImport:(id)sender;
+- (void)finishWithResponse:(NSModalResponse)response
+                     panel:(NSWindow*)panel
+                closePanel:(BOOL)closePanel
+           importPasswords:(BOOL)importPasswords;
 @end
 
 @implementation BrowserImportDialogHelper
@@ -126,6 +144,9 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 
 - (NSButton*)currentEmbeddedNuxForwardButton {
   if (self.importContent && self.currentImportStepContent == self.importContent) return nil;
+  if (self.chromeAccessContent && self.currentImportStepContent == self.chromeAccessContent) {
+    return self.chromeAccessContinueButton;
+  }
   if (self.currentImportStepContent) {
     NSButton* currentButton = [self primaryReturnButtonInView:self.currentImportStepContent];
     if (currentButton) return currentButton;
@@ -240,7 +261,8 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   BOOL hasSelection = NO;
   if (self.selectedBrowserIds.count > 0) {
     NSString* browserId = self.selectedBrowserIds.firstObject;
-    if ([browserId isEqualToString:kBrowserImportManualPasswordsChoiceId]) {
+    if ([browserId isEqualToString:kBrowserImportManualPasswordsChoiceId] ||
+        (self.chromeAccessRequired && [browserId isEqualToString:@"chrome"])) {
       hasSelection = YES;
     } else {
       hasSelection = [browserId isEqualToString:@"arc"]
@@ -269,6 +291,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   NSButton* button = self.browserProfileButtons[browserId];
   if (!button) return;
   button.title = [self profileButtonTitleForBrowserId:browserId];
+  button.enabled = !(self.chromeAccessRequired && [browserId isEqualToString:@"chrome"]);
   NSFont* font = button.font ?: RadiusNuxSansFont(12.5, NSFontWeightMedium);
   button.contentTintColor = BrowserImportLightSecondaryTextColor();
   button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
@@ -328,6 +351,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   if (self.sourceContent) [views addObject:self.sourceContent];
   if (self.arcSpacesContent) [views addObject:self.arcSpacesContent];
   if (self.safariContent) [views addObject:self.safariContent];
+  if (self.chromeAccessContent) [views addObject:self.chromeAccessContent];
   if (self.passwordContent) [views addObject:self.passwordContent];
   if (self.importContent) [views addObject:self.importContent];
   return views;
@@ -336,6 +360,10 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 - (void)resetImportStepLayer:(NSView*)view {
   view.alphaValue = 1.0;
   if (view.layer) {
+    for (NSString* key in @[@"browser-import-step-opacity-in", @"browser-import-step-position-in",
+                            @"browser-import-step-opacity-out", @"browser-import-step-position-out"]) {
+      [view.layer removeAnimationForKey:key];
+    }
     view.layer.opacity = 1.0;
     view.layer.transform = CATransform3DIdentity;
   }
@@ -397,7 +425,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
     [modal.layer addAnimation:modalOpacity forKey:@"browser-import-overlay-modal-opacity-in"];
   }
 
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     [self refreshEmbeddedNuxNavigation];
   });
 }
@@ -463,7 +491,10 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
     if (!view.hidden) [outgoingViews addObject:view];
   }
 
-  BOOL shouldAnimate = animated && outgoingViews.count > 0 && self.currentImportStepContent != targetView;
+  NSUInteger transitionGeneration = ++self.importStepTransitionGeneration;
+  BOOL interruptedTransition = [self.currentImportStepContent.layer animationForKey:@"browser-import-step-opacity-in"] != nil;
+  BOOL shouldAnimate = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
+    !interruptedTransition && outgoingViews.count > 0 && self.currentImportStepContent != targetView;
   self.currentImportStepContent = targetView;
   if (targetView.superview) {
     [targetView.superview addSubview:targetView positioned:NSWindowAbove relativeTo:nil];
@@ -501,7 +532,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   CGFloat sign = direction < 0.0 ? -1.0 : 1.0;
   CGFloat incomingTravel = 24.0 * sign;
   CGFloat outgoingTravel = -18.0 * sign;
-  CFTimeInterval duration = 0.3;
+  CFTimeInterval duration = RadiusInteractionDuration;
   CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:
                                                                               0.16:1.0
                                                                                   :0.3
@@ -540,7 +571,8 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
     [view.layer addAnimation:outgoingTransform forKey:@"browser-import-step-position-out"];
   }
 
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (transitionGeneration != self.importStepTransitionGeneration) return;
     for (FlippedView* view in outgoingViews) {
       if (view != self.currentImportStepContent) {
         [self setImportStepView:view visible:NO];

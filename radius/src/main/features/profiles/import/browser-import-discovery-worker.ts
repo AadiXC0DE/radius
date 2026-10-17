@@ -6,7 +6,7 @@ export type BrowserImportDiscoveryWorkerMessage =
   | { ok: true; result: DiscoverBrowserImportsResult }
   | { ok: false; error: string }
 
-// Utility-process entry: runs the synchronous browser-import discovery scan
+// Utility-process / worker-thread entry: runs the synchronous discovery scan
 // (profile-directory sweeps plus execFileSync probes into sqlite3, osascript,
 // and python) without blocking the Electron main process. Posts a single
 // message; the parent kills the process after receiving it. See
@@ -17,12 +17,12 @@ type UtilityProcessGlobal = NodeJS.Process & {
   parentPort?: { postMessage(message: unknown): void }
 }
 
-const maybeParentPort = (process as UtilityProcessGlobal).parentPort
+const maybeParentPort = threadParentPort ?? (process as UtilityProcessGlobal).parentPort
 if (!maybeParentPort) {
   // Fail fast — before the scan — so the parent's exit handler rejects
   // immediately instead of silently dropping the result and waiting out the
   // parent-side timeout.
-  console.error('[browser-import] discovery worker has no parentPort; it must be forked via utilityProcess')
+  console.error('[browser-import] discovery worker has no parentPort; start it via utilityProcess or Worker')
   process.exit(1)
 }
 const parentPort = maybeParentPort
@@ -41,3 +41,4 @@ try {
 } catch (error) {
   post({ ok: false, error: error instanceof Error ? error.message : String(error) })
 }
+import { parentPort as threadParentPort } from 'node:worker_threads'

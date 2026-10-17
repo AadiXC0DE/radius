@@ -9,6 +9,7 @@ import {
   type ProductAnalyticsNuxAction,
 } from '@shared/product-analytics/contracts'
 import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-native-module'
+import { CHROME_ACCESS_OUTCOMES, type ChromeAccessOutcome } from '@shared/observability/browser-import-flow-telemetry'
 
 type NativeBridgeModule = {
   showSettingsWindow: (
@@ -30,14 +31,19 @@ type NativeBridgeModule = {
   showDeviceCodeDialog: (code: string, url: string) => boolean
   showBrowserImportDialog: (
     dataJson: string,
+    onChromeAccessEvent?: (outcome: string, elapsedMs: number) => void,
   ) => {
     confirmed: boolean
+    rediscover?: boolean
+    chromeAccessGranted?: boolean
     importPasswords: boolean
     selectedBrowsers?: string[]
     selectedProfileIds?: string[]
     safariArchivePath?: string
   }
   showBrowserImportProgress: (dataJson: string) => boolean
+  requestChromeImportAccess?: (defaultPath: string) => boolean
+  restoreChromeImportAccess?: () => boolean
   showBrowserImportOverwriteConfirmation?: (dataJson: string) => boolean
   closeBrowserImportDialog: () => boolean
   showNuxWindow?: (
@@ -300,8 +306,13 @@ export type MacNativeSettingsBridge = {
     safariExportImagePath?: string
     targetAppName?: string
     presentationMode?: BrowserImportDialogPresentationMode
-  }) => {
+    warnings?: string[]
+    chromeAccessRequired?: boolean
+    resumeChromeImport?: boolean
+  }, onChromeAccessEvent?: (outcome: ChromeAccessOutcome, elapsedMs: number) => void) => {
     confirmed: boolean
+    rediscover?: boolean
+    chromeAccessGranted?: boolean
     importPasswords: boolean
     selectedBrowsers?: string[]
     selectedProfileIds?: string[]
@@ -310,7 +321,10 @@ export type MacNativeSettingsBridge = {
   showBrowserImportProgress: (data: {
     includeSecrets?: boolean
     importItemIds?: string[]
+    importItems?: BrowserImportDialogItem[]
   }) => boolean
+  requestChromeImportAccess: (defaultPath: string) => boolean
+  restoreChromeImportAccess: () => boolean
   showBrowserImportOverwriteConfirmation: (data: {
     profileNames: string[]
     targetAppName?: string
@@ -615,12 +629,27 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       if (!mod) return false
       return mod.showDeviceCodeDialog(code, url)
     },
-    showBrowserImportDialog(data) {
+    showBrowserImportDialog(data, onChromeAccessEvent) {
       const mod = load()
       if (!mod) {
         return { confirmed: false, importPasswords: false }
       }
-      return mod.showBrowserImportDialog(JSON.stringify(data))
+      return mod.showBrowserImportDialog(JSON.stringify(data), (outcome, elapsedMs) => {
+        if (!(CHROME_ACCESS_OUTCOMES as readonly string[]).includes(outcome)) return
+        try {
+          onChromeAccessEvent?.(outcome as ChromeAccessOutcome, Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0)
+        } catch { /* Diagnostics must not unwind the native modal loop. */ }
+      })
+    },
+    requestChromeImportAccess(defaultPath) {
+      const mod = load()
+      if (!mod || typeof mod.requestChromeImportAccess !== 'function') return false
+      return mod.requestChromeImportAccess(defaultPath)
+    },
+    restoreChromeImportAccess() {
+      const mod = load()
+      if (!mod || typeof mod.restoreChromeImportAccess !== 'function') return false
+      return mod.restoreChromeImportAccess()
     },
     showBrowserImportProgress(data) {
       const mod = load()

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createCipheriv, pbkdf2Sync } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -1294,7 +1294,68 @@ test('classifyProfileExtractorWarning marks macOS consent failures', () => {
     surface: 'diaPinnedTabs',
     browser: 'dia',
   }).permission, 'keychain')
+
+  assert.deepEqual(classifyProfileExtractorWarning({
+    code: 'discovery_failed',
+    message: 'Could not discover Chrome profiles: EPERM: operation not permitted, scandir',
+    path: '/Users/test/Library/Application Support/Google/Chrome',
+    surface: 'profiles',
+    browser: 'chrome',
+  }), {
+    code: 'macos_chrome_data_access_required',
+    permission: 'browserData',
+    requiresUserConsent: true,
+    suggestedAction: 'Choose the Chrome profile folder once, then retry discovery.',
+  })
 })
+
+test('discoverBrowserProfiles reports a stat-visible but unreadable Chrome root', () => {
+  const home = mkdtempSync(join(tmpdir(), 'profile-extractor-chrome-unreadable-home-'))
+  const chromeRoot = join(home, 'Library', 'Application Support', 'Google', 'Chrome')
+  try {
+    mkdirSync(join(chromeRoot, 'Default'), { recursive: true })
+    chmodSync(chromeRoot, 0o000)
+
+    const discovery = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
+
+    assert.deepEqual(discovery.profiles, [])
+    assert.equal(discovery.warnings.length, 1)
+    assert.equal(discovery.warnings[0]?.code, 'macos_chrome_data_access_required')
+    assert.equal(discovery.warnings[0]?.permission, 'browserData')
+    assert.equal(discovery.warnings[0]?.requiresUserConsent, true)
+    assert.match(discovery.warnings[0]?.message ?? '', /EACCES|EPERM|permission denied|operation not permitted/i)
+  } finally {
+    chmodSync(chromeRoot, 0o700)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+for (const blockedPath of ['Default', 'Local State', 'Default/History', 'Default/Login Data', 'Default/Network']) {
+  test(`Chrome discovery reports blocked ${blockedPath} even when its root is readable`, () => {
+    const home = mkdtempSync(join(tmpdir(), 'profile-extractor-chrome-store-access-'))
+    const root = join(home, 'Library', 'Application Support', 'Google', 'Chrome')
+    const blocked = join(root, blockedPath)
+    try {
+      mkdirSync(join(root, 'Default', 'Network'), { recursive: true })
+      writeFileSync(join(root, 'Local State'), '{}')
+      writeFileSync(join(root, 'Default', 'History'), '')
+      writeFileSync(join(root, 'Default', 'Login Data'), '')
+      chmodSync(blocked, 0o000)
+
+      const denied = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
+      assert.deepEqual(denied.profiles, [])
+      assert.equal(denied.warnings[0]?.code, 'macos_chrome_data_access_required')
+
+      chmodSync(blocked, 0o700)
+      const readable = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
+      assert.equal(readable.profiles.length, 1)
+      assert.equal(readable.warnings.some((warning) => warning.code === 'macos_chrome_data_access_required'), false)
+    } finally {
+      chmodSync(blocked, 0o700)
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+}
 
 test('discovery code does not touch Keychain or encrypted safe storage APIs', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../src/profile-extractor.ts'), 'utf8')

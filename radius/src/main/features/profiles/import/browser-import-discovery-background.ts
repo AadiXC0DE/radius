@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 
 import { utilityProcess } from 'electron'
 
 import type { DiscoverBrowserImportsResult } from '@shared/profiles/contracts'
+import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
 
-import { discoverBrowserImports } from './browser-import-discovery.ts'
 import type { BrowserImportDiscoveryWorkerMessage } from './browser-import-discovery-worker.ts'
 
 // Discovery's own subprocess probes are individually time-bounded, so a
@@ -14,6 +15,7 @@ import type { BrowserImportDiscoveryWorkerMessage } from './browser-import-disco
 const DISCOVERY_WORKER_TIMEOUT_MS = 60_000
 
 let inFlightDiscovery: Promise<DiscoverBrowserImportsResult> | null = null
+let inFlightGrantedDiscovery: Promise<DiscoverBrowserImportsResult> | null = null
 
 /**
  * Runs `discoverBrowserImports()` in a utility process so its synchronous
@@ -27,6 +29,17 @@ export function discoverBrowserImportsInBackground(): Promise<DiscoverBrowserImp
     inFlightDiscovery = null
   })
   inFlightDiscovery = scan
+  return scan
+}
+
+/** Keep the picker's process-wide security scope, without running on the UI thread. */
+export function discoverBrowserImportsWithGrantedAccess(): Promise<DiscoverBrowserImportsResult> {
+  if (inFlightGrantedDiscovery) return inFlightGrantedDiscovery
+  // Never reuse an unprivileged prewarm scan that started before the grant.
+  const scan = runDiscoveryWorker(true).finally(() => {
+    inFlightGrantedDiscovery = null
+  })
+  inFlightGrantedDiscovery = scan
   return scan
 }
 
@@ -44,17 +57,27 @@ function discoveryWorkerEntryPath(): string {
   return candidates[0]
 }
 
-function runDiscoveryWorker(): Promise<DiscoverBrowserImportsResult> {
-  let worker: ReturnType<typeof utilityProcess.fork>
+function runDiscoveryWorker(preserveProcessAccess = false): Promise<DiscoverBrowserImportsResult> {
+  const startedAt = Date.now()
+  const accessMode = preserveProcessAccess ? 'granted' : 'initial'
+  captureBrowserImportFlowEvent('discovery', 'started', { accessMode })
+  let worker: ReturnType<typeof utilityProcess.fork> | Worker
   try {
-    worker = utilityProcess.fork(discoveryWorkerEntryPath(), [], {
-      serviceName: 'browser-import-discovery',
-    })
+    worker = preserveProcessAccess
+      ? new Worker(discoveryWorkerEntryPath())
+      : utilityProcess.fork(discoveryWorkerEntryPath(), [], {
+          serviceName: 'browser-import-discovery',
+        })
   } catch (error) {
-    // Blocking, but correct — same behavior discovery callers had before the
-    // scan moved off the main process.
-    console.warn('[browser-import] discovery worker failed to spawn, scanning in-process:', error)
-    return Promise.resolve(discoverBrowserImports())
+    captureBrowserImportFlowEvent('discovery', 'spawn-failed', { accessMode, elapsedMs: Date.now() - startedAt }, error)
+    // Discovery must never fall back to blocking the main event loop. The
+    // caller can surface a retry when the worker is unavailable.
+    return Promise.reject(error)
+  }
+
+  const stopWorker = () => {
+    if (worker instanceof Worker) void worker.terminate().catch(() => {})
+    else worker.kill()
   }
 
   return new Promise<DiscoverBrowserImportsResult>((resolve, reject) => {
@@ -67,26 +90,53 @@ function runDiscoveryWorker(): Promise<DiscoverBrowserImportsResult> {
     }
     const timer = setTimeout(() => {
       settle(() => {
-        worker.kill()
-        reject(new Error(`Browser import discovery timed out after ${DISCOVERY_WORKER_TIMEOUT_MS}ms.`))
+        const error = new Error(`Browser import discovery timed out after ${DISCOVERY_WORKER_TIMEOUT_MS}ms.`)
+        captureBrowserImportFlowEvent('discovery', 'timed-out', { accessMode, elapsedMs: Date.now() - startedAt }, error)
+        stopWorker()
+        reject(error)
       })
     }, DISCOVERY_WORKER_TIMEOUT_MS)
 
     worker.once('message', (message: BrowserImportDiscoveryWorkerMessage) => {
       settle(() => {
-        worker.kill()
-        if (message.ok) resolve(message.result)
-        else reject(new Error(message.error))
+        stopWorker()
+        if (message.ok) {
+          captureBrowserImportFlowEvent('discovery', 'completed', {
+            accessMode, elapsedMs: Date.now() - startedAt,
+            profileCount: message.result.profiles.length,
+            warningCount: message.result.warnings.length,
+            accessRequired: message.result.warnings.some(warning => warning.startsWith('macos_chrome_data_access_required:')),
+          })
+          resolve(message.result)
+        } else {
+          const error = new Error(message.error)
+          captureBrowserImportFlowEvent('discovery', 'worker-failed', { accessMode, elapsedMs: Date.now() - startedAt }, error)
+          reject(error)
+        }
       })
     })
-    worker.once('exit', (code) => {
+    const onExit = (code: number) => {
       // A result posted just before the worker died may already be queued
       // behind this event; let it dispatch first before failing the scan.
       setImmediate(() => {
         settle(() => {
-          reject(new Error(`Browser import discovery worker exited with code ${code} before returning a result.`))
+          const error = new Error(`Browser import discovery worker exited with code ${code} before returning a result.`)
+          captureBrowserImportFlowEvent('discovery', 'exited', { accessMode, exitCode: code, elapsedMs: Date.now() - startedAt }, error)
+          reject(error)
         })
       })
-    })
+    }
+    if (worker instanceof Worker) {
+      worker.once('error', (error) => {
+        settle(() => {
+          captureBrowserImportFlowEvent('discovery', 'worker-failed', { accessMode, elapsedMs: Date.now() - startedAt }, error)
+          stopWorker()
+          reject(error)
+        })
+      })
+      worker.once('exit', onExit)
+    } else {
+      worker.once('exit', onExit)
+    }
   })
 }

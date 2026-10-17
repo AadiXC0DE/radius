@@ -17,14 +17,61 @@ static napi_value ShowDeviceCodeDialog(napi_env env, napi_callback_info info) {
   return BoolResult(env, shown);
 }
 
-static napi_value ShowBrowserImportDialog(napi_env env, napi_callback_info info) {
+static napi_value RestoreChromeImportAccess(napi_env env, napi_callback_info info) {
+  __block BOOL granted = NO;
+  void (^restoreAccess)(void) = ^{
+    NSData* bookmarkData = [[NSUserDefaults standardUserDefaults] dataForKey:kChromeImportBookmarkDefaultsKey];
+    granted = StartChromeImportAccessWithBookmark(bookmarkData);
+  };
+  if ([NSThread isMainThread]) restoreAccess();
+  else dispatch_sync(dispatch_get_main_queue(), restoreAccess);
+  return BoolResult(env, granted);
+}
+
+static napi_value RequestChromeImportAccess(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  NSString* defaultPath = argc > 0 ? GetStringArgument(env, argv[0]) : @"";
+  __block BOOL granted = NO;
+  void (^requestAccess)(void) = ^{
+    NSURL* directoryURL = defaultPath.length > 0
+      ? [NSURL fileURLWithPath:defaultPath isDirectory:YES]
+      : ChromeImportDirectoryURL();
+    NSOpenPanel* panel = ChromeImportAccessPanel(directoryURL);
+    if ([panel runModal] == NSModalResponseOK) {
+      granted = SaveChromeImportAccess(panel.URL, directoryURL) == nil;
+    }
+  };
+  if ([NSThread isMainThread]) requestAccess();
+  else dispatch_sync(dispatch_get_main_queue(), requestAccess);
+  return BoolResult(env, granted);
+}
+
+static napi_value ShowBrowserImportDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
 
   NSString* dataJson = GetStringArgument(env, argv[0]);
   NSDictionary* data = ParseSnapshotJson(dataJson);
   if (!data) return BoolResult(env, false);
+
+  napi_ref eventCallback = nullptr;
+  if (argc > 1 && ValueIsFunction(env, argv[1])) napi_create_reference(env, argv[1], 1, &eventCallback);
+  void (^previousEventCallback)(NSString*, double) = gBrowserImportEventCallback;
+  gBrowserImportEventCallback = ^(NSString* outcome, double elapsedMs) {
+    if (!eventCallback) return;
+    napi_handle_scope scope;
+    if (napi_open_handle_scope(env, &scope) != napi_ok) return;
+    napi_value callback, global, args[2], ignored;
+    napi_get_reference_value(env, eventCallback, &callback);
+    napi_get_global(env, &global);
+    napi_create_string_utf8(env, outcome.UTF8String, NAPI_AUTO_LENGTH, &args[0]);
+    napi_create_double(env, elapsedMs, &args[1]);
+    napi_call_function(env, global, callback, 2, args, &ignored);
+    napi_close_handle_scope(env, scope);
+  };
 
   __block NSDictionary* resultData = nil;
   void (^showDialog)(void) = ^{
@@ -32,10 +79,12 @@ static napi_value ShowBrowserImportDialog(napi_env env, napi_callback_info info)
       showBrowserImportDialogWithData:data];
   };
 
-  if ([NSThread isMainThread]) {
-    showDialog();
-  } else {
-    dispatch_sync(dispatch_get_main_queue(), showDialog);
+  @try {
+    if ([NSThread isMainThread]) showDialog();
+    else dispatch_sync(dispatch_get_main_queue(), showDialog);
+  } @finally {
+    gBrowserImportEventCallback = previousEventCallback;
+    if (eventCallback) napi_delete_reference(env, eventCallback);
   }
 
   napi_value result;
@@ -44,6 +93,14 @@ static napi_value ShowBrowserImportDialog(napi_env env, napi_callback_info info)
   napi_value confirmedVal;
   napi_get_boolean(env, [resultData[@"confirmed"] boolValue], &confirmedVal);
   napi_set_named_property(env, result, "confirmed", confirmedVal);
+
+  napi_value rediscoverVal;
+  napi_get_boolean(env, [resultData[@"rediscover"] boolValue], &rediscoverVal);
+  napi_set_named_property(env, result, "rediscover", rediscoverVal);
+
+  napi_value chromeAccessGrantedVal;
+  napi_get_boolean(env, [resultData[@"chromeAccessGranted"] boolValue], &chromeAccessGrantedVal);
+  napi_set_named_property(env, result, "chromeAccessGranted", chromeAccessGrantedVal);
 
   napi_value importPasswordsVal;
   napi_get_boolean(env, [resultData[@"importPasswords"] boolValue], &importPasswordsVal);

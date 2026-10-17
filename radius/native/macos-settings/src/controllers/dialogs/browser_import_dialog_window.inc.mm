@@ -16,6 +16,9 @@
   NSString* safariExportImagePath = NativeString(DictionaryValue(data, @"safariExportImagePath"), @"");
   NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Radius");
   NSString* presentationMode = NativeString(DictionaryValue(data, @"presentationMode"), @"standalone");
+  NSArray<NSString*>* discoveryWarnings = NativeArray(DictionaryValue(data, @"warnings"));
+  BOOL chromeAccessRequired = [DictionaryValue(data, @"chromeAccessRequired") boolValue];
+  BOOL resumeChromeImport = [DictionaryValue(data, @"resumeChromeImport") boolValue];
   BOOL isNuxPresentation = [presentationMode isEqualToString:@"nux"];
   BrowserImportRegisterDisplayFont();
 
@@ -27,8 +30,22 @@
   NSPanel* panel = nil;
   FlippedView* panelContent = nil;
   BOOL isEmbeddedNuxPresentation = NO;
+  BOOL reusingImportPanel = resumeChromeImport && self.browserImportPanel != nil &&
+    self.browserImportDialogHelper.chromeAccessContent.superview != nil &&
+    self.browserImportDialogHelper.embeddedInNux == isNuxPresentation;
+  dialogHelper.chromeAccessRequired = chromeAccessRequired;
+  if (reusingImportPanel) {
+    panel = self.browserImportPanel;
+    [self.browserImportDialogHelper.importFlowView stopAnimation];
+    panelContent = (FlippedView*)self.browserImportDialogHelper.chromeAccessContent.superview;
+    isEmbeddedNuxPresentation = self.browserImportDialogHelper.embeddedInNux;
+    dialogHelper.embeddedInNux = isEmbeddedNuxPresentation;
+    // Keep the original standalone window or NUX host through grant and rescan.
+    for (NSView* view in [panelContent.subviews copy]) [view removeFromSuperview];
+    panel.delegate = dialogHelper;
+  }
 
-  if (isNuxPresentation && [[RadiusNuxWindowController sharedController] isVisible]) {
+  if (!reusingImportPanel && isNuxPresentation && [[RadiusNuxWindowController sharedController] isVisible]) {
     panelContent = [[RadiusNuxWindowController sharedController] installImportContentViewWithSize:NSMakeSize(importPanelWidth, importPanelHeight)
                                                                                       delegate:dialogHelper];
     panel = [RadiusNuxWindowController sharedController].panel;
@@ -93,6 +110,13 @@
   safariContent.hidden = YES;
   [panelContent addSubview:safariContent];
 
+  FlippedView* chromeAccessContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
+  chromeAccessContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  chromeAccessContent.wantsLayer = YES;
+  chromeAccessContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  chromeAccessContent.hidden = YES;
+  [panelContent addSubview:chromeAccessContent];
+
   FlippedView* importContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   importContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   importContent.wantsLayer = YES;
@@ -103,6 +127,7 @@
   dialogHelper.sourceContent = sourceContent;
   dialogHelper.arcSpacesContent = arcSpacesContent;
   dialogHelper.safariContent = safariContent;
+  dialogHelper.chromeAccessContent = chromeAccessContent;
   dialogHelper.passwordContent = passwordContent;
   dialogHelper.importContent = importContent;
 
@@ -151,7 +176,10 @@
   sourceBody.frame = NSMakeRect(34, 89, leftWidth - 84, 46);
   [sourceContent addSubview:sourceBody];
 
-  NSScrollView* browserScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34, 154, 492, 300)];
+  BOOL hasDiscoveryWarnings = discoveryWarnings.count > 0;
+  CGFloat browserScrollY = hasDiscoveryWarnings ? 214.0 : 154.0;
+  CGFloat browserScrollHeight = hasDiscoveryWarnings ? 240.0 : 300.0;
+  NSScrollView* browserScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34, browserScrollY, 492, browserScrollHeight)];
   browserScroll.drawsBackground = NO;
   browserScroll.hasVerticalScroller = NO;
   browserScroll.autohidesScrollers = YES;
@@ -161,7 +189,7 @@
   NSMutableArray* renderedCards = [NSMutableArray array];
   if (browserCards.count > 0) {
     [renderedCards addObjectsFromArray:browserCards];
-  } else {
+  } else if (!hasDiscoveryWarnings) {
     [renderedCards addObject:@{
       @"browserName" : @"Chrome",
       @"profileCount" : @(profileCount),
@@ -185,6 +213,36 @@
   browserList.layer.backgroundColor = NSColor.clearColor.CGColor;
   browserScroll.documentView = browserList;
   NSMutableArray<NSView*>* sourceKeyViews = [NSMutableArray array];
+
+  if (hasDiscoveryWarnings) {
+    NSView* warningBanner = [[NSView alloc] initWithFrame:NSMakeRect(34, 148, 492, 50)];
+    warningBanner.wantsLayer = YES;
+    warningBanner.layer.backgroundColor = HexColor(0xFFF4E5).CGColor;
+    warningBanner.layer.cornerRadius = 10.0;
+    [sourceContent addSubview:warningBanner];
+
+    NSString* warningText = NativeString(discoveryWarnings.firstObject, @"Some browser profiles could not be read.");
+    NSTextField* warningLabel = [NSTextField wrappingLabelWithString:warningText];
+    warningLabel.font = RadiusNuxSansFont(12.5, NSFontWeightMedium);
+    warningLabel.textColor = HexColor(0x6F4A12);
+    warningLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    warningLabel.maximumNumberOfLines = 2;
+    warningLabel.frame = NSMakeRect(12, 8, 375, 34);
+    [warningBanner addSubview:warningLabel];
+
+    NSString* retryTitle = @"Try Again";
+    SEL retryAction = @selector(rediscover:);
+    NSButton* retryButton = [NSButton buttonWithTitle:retryTitle target:dialogHelper action:retryAction];
+    retryButton.bordered = NO;
+    retryButton.font = RadiusNuxSansFont(13, NSFontWeightSemibold);
+    retryButton.wantsLayer = YES;
+    retryButton.layer.cornerRadius = 7.0;
+    retryButton.layer.backgroundColor = HexColor(0xF2D19C).CGColor;
+    retryButton.contentTintColor = HexColor(0x5A3A0B);
+    retryButton.frame = NSMakeRect(398, 9, 82, 32);
+    [warningBanner addSubview:retryButton];
+    [sourceKeyViews addObject:retryButton];
+  }
 
   for (NSUInteger index = 0; index < renderedCards.count; index++) {
     NSDictionary* cardData = renderedCards[index];
@@ -253,7 +311,8 @@
       browserId = [[browserName lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@"-"];
     }
     browserCard.browserId = browserId;
-    BOOL hideProfileCount = [browserId isEqualToString:@"safari"];
+    BOOL hideProfileCount = [browserId isEqualToString:@"safari"] ||
+                            (chromeAccessRequired && [browserId isEqualToString:@"chrome"]);
     NSTextField* browserLabel = [NSTextField labelWithString:browserName];
     browserLabel.font = RadiusNuxSansFont(17, NSFontWeightSemibold);
     browserLabel.textColor = BrowserImportLightPrimaryTextColor();
@@ -416,6 +475,7 @@
     browserList.nextKeyView = sourceKeyViews.firstObject;
   }
   dialogHelper.nextButton = nextButton;
+  [dialogHelper installChromeAccessViewInView:chromeAccessContent retry:resumeChromeImport && chromeAccessRequired];
   [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:targetAppName];
   [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:targetAppName];
   [dialogHelper installSafariImportViewInView:safariContent
@@ -486,13 +546,16 @@
   [passwordContent addSubview:importButton];
 
   RadiusAgentActivateApp();
-  if (!isEmbeddedNuxPresentation) {
+  if (!isEmbeddedNuxPresentation && !reusingImportPanel) {
     [panel center];
     RadiusAgentApplyWindowPlacement(panel);
   }
   [panel makeKeyAndOrderFront:nil];
   self.browserImportPanel = panel;
   self.browserImportDialogHelper = dialogHelper;
+  if (reusingImportPanel) {
+    [dialogHelper showImportStepView:chromeAccessContent direction:1.0 animated:NO];
+  }
 
   void (^clearImportDialogState)(BOOL) = ^(BOOL notifyNuxClose) {
     self.browserImportPanel = nil;
@@ -502,19 +565,41 @@
     }
   };
 
+  if (resumeChromeImport && dialogHelper.browserCardButtons[@"chrome"]) {
+    [dialogHelper setBrowserId:@"chrome" selected:YES];
+    // A readable but empty Chrome directory returns to source selection with a warning.
+    resumeChromeImport = chromeAccessRequired || [dialogHelper.browserProfiles[@"chrome"] count] > 0;
+  } else {
+    resumeChromeImport = NO;
+  }
   BOOL shouldShowPasswordPrompt = NO;
+  BOOL chromeAccessGranted = NO;
   while (!shouldShowPasswordPrompt) {
     dialogHelper.modalResponse = NSModalResponseCancel;
-    BOOL hasActiveImportStep = dialogHelper.currentImportStepContent != nil;
-    [dialogHelper showImportStepView:sourceContent
-                           direction:-1.0
-                            animated:hasActiveImportStep];
-    [panel makeKeyAndOrderFront:nil];
-    if (sourceKeyViews.count > 0) {
-      [panel makeFirstResponder:sourceKeyViews.firstObject];
+    NSModalResponse sourceResponse = kBrowserImportNextResponse;
+    if (!resumeChromeImport) {
+      BOOL hasActiveImportStep = dialogHelper.currentImportStepContent != nil;
+      [dialogHelper showImportStepView:sourceContent
+                             direction:-1.0
+                              animated:hasActiveImportStep];
+      [panel makeKeyAndOrderFront:nil];
+      if (sourceKeyViews.count > 0) {
+        [panel makeFirstResponder:sourceKeyViews.firstObject];
+      }
+      sourceResponse = [NSApp runModalForWindow:panel];
     }
-
-    NSModalResponse sourceResponse = [NSApp runModalForWindow:panel];
+    resumeChromeImport = NO;
+    if (sourceResponse == kBrowserImportRediscoverResponse) {
+      clearImportDialogState(NO);
+      return @{
+        @"confirmed" : @NO,
+        @"rediscover" : @YES,
+        @"importPasswords" : @NO,
+        @"selectedBrowsers" : @[],
+        @"selectedProfileIds" : @[],
+        @"safariArchivePath" : @"",
+      };
+    }
     if (sourceResponse != kBrowserImportNextResponse) {
       clearImportDialogState(YES);
       return @{@"confirmed" : @NO,
@@ -531,6 +616,31 @@
         @"selectedProfileIds" : @[],
         @"safariArchivePath" : @"",
       };
+    }
+
+    if ([selectedBrowserId isEqualToString:@"chrome"] && chromeAccessRequired) {
+      EmitChromeImportAccessEvent(@"shown", 0);
+      dialogHelper.modalResponse = NSModalResponseCancel;
+      [dialogHelper showImportStepView:chromeAccessContent direction:1.0 animated:YES];
+      [panel makeFirstResponder:dialogHelper.chromeAccessContinueButton];
+      NSModalResponse accessResponse = [NSApp runModalForWindow:panel];
+      if (accessResponse == kBrowserImportChromeAccessGrantedResponse) {
+        // The folder grant is enough to advance to consent. Profile discovery
+        // runs later, under the existing import progress screen.
+        chromeAccessGranted = YES;
+        shouldShowPasswordPrompt = YES;
+        continue;
+      }
+      if (accessResponse == kBrowserImportSkipResponse) {
+        return @{
+          @"confirmed" : @YES,
+          @"importPasswords" : @NO,
+          @"selectedBrowsers" : @[],
+          @"selectedProfileIds" : @[],
+        };
+      }
+      clearImportDialogState(YES);
+      return @{@"confirmed" : @NO, @"importPasswords" : @NO, @"selectedBrowsers" : @[]};
     }
 
     if ([selectedBrowserId isEqualToString:@"arc"] && [dialogHelper arcProfiles].count > 0) {
@@ -585,6 +695,7 @@
 
   return @{
     @"confirmed" : @YES,
+    @"chromeAccessGranted" : @(chromeAccessGranted),
     @"importPasswords" : @(dialogHelper.importPasswords),
     @"selectedBrowsers" : dialogHelper.selectedBrowserIds ?: @[],
     @"selectedProfileIds" : [dialogHelper selectedProfileIdsForSelectedBrowsers] ?: @[],
