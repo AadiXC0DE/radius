@@ -8,10 +8,109 @@ import {
 import type { WebContentsHandle } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
 import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 import type { NativeActiveTabCloseCommittedPayload } from '../../src/shared/tabs/native-active-close.ts'
+import { TabCloseDiagnostics } from '../../src/renderer/features/tabs/runtime/tab-close-diagnostics.ts'
 import type {
   WorkspaceCloseOutcome,
   WorkspaceSnapshot,
 } from '../../src/renderer/features/tabs/workspace/tab-workspace-model.ts'
+
+test('close diagnostics distinguish unbound, missing-tab, missing-handle and unavailable-workspace failures', async () => {
+  const diagnostics = new TabCloseDiagnostics()
+  const service = new RendererTabCloseService(diagnostics)
+  assert.equal(await service.closeTab(2), false)
+  service.bind({}, binding({ resolveHandles: () => null }))
+  assert.equal(await service.closeTab(99), false)
+  assert.equal(await service.closeTab(2), false)
+  service.bind({}, binding())
+  assert.equal(await service.closeTab(2), false)
+  assert.deepEqual(diagnostics.snapshot().map((attempt) => attempt.status), [
+    'runtime-unbound', 'tab-not-in-workspace', 'handle-unavailable', 'workspace-close-unavailable',
+  ])
+})
+
+test('close diagnostics retain native blocked reasons, revisions, timings and the original thrown stack', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const diagnostics = new TabCloseDiagnostics()
+  const service = new RendererTabCloseService(diagnostics)
+  const runtime = binding()
+  const before = runtime.workspaceModel.getLatest()
+  const blocked = closeOutcome(before, before, [])
+  blocked.closeResult.blockedTabIds = [2]
+  blocked.closeResult.results = { 2: { closed: false, reason: 'beforeunload-cancelled' } }
+  blocked.closeResult.timing = { queueWaitMs: 12, totalMs: 400 }
+  runtime.workspaceModel.closeTabs = async () => blocked
+  service.bind({}, runtime)
+  assert.equal(await service.closeTab(2, { expectedRevision: 6 }), false)
+  const first = diagnostics.snapshot()[0]!
+  assert.equal(first.status, 'native-blocked')
+  assert.equal(first.expectedRevision, 6)
+  assert.equal(first.before?.nativeRevision, 7)
+  assert.equal(first.result?.acceptedRevision, 7)
+  assert.deepEqual(first.result?.results, [{ tabId: 2, closed: false, reason: 'beforeunload-cancelled' }])
+  assert.equal(first.result?.timing?.queueWaitMs, 12)
+  assert.deepEqual(first.handles, [{ webContentsId: 2, destroyed: false, pageKind: 'https' }])
+
+  runtime.workspaceModel.closeTabs = async () => { throw new Error('stale native revision') }
+  assert.equal(await service.closeTab(2), false)
+  const thrown = diagnostics.snapshot().at(-1)!
+  assert.equal(thrown.status, 'exception')
+  assert.equal(thrown.phase, 'native-close-tabs')
+  assert.equal(thrown.error?.message, 'stale native revision')
+  assert.match(thrown.error?.stack ?? '', /renderer-tab-close-service.test.ts/)
+  assert.equal(service.isClosing(2), false)
+})
+
+test('overlapping closes expose the in-flight reservation without changing the accepted close', async () => {
+  const diagnostics = new TabCloseDiagnostics()
+  const service = new RendererTabCloseService(diagnostics)
+  const runtime = binding()
+  const before = runtime.workspaceModel.getLatest()
+  let finish!: (outcome: WorkspaceCloseOutcome) => void
+  runtime.workspaceModel.closeTabs = () => new Promise((resolve) => { finish = resolve })
+  service.bind({}, runtime)
+  const first = service.closeTab(2)
+  assert.equal(await service.closeTab(2), false)
+  const atPopup = diagnostics.snapshot()
+  assert.equal(atPopup[0]?.status, 'pending')
+  assert.equal(atPopup[1]?.status, 'deduplicated')
+  assert.deepEqual(atPopup[1]?.closingTabIds, [2])
+  finish(closeOutcome(before, workspaceSnapshot([1, 3], 8), [2]))
+  assert.equal(await first, true)
+  assert.equal(atPopup[0]?.status, 'pending', 'previous report must not mutate after capture')
+  assert.equal(diagnostics.snapshot()[0]?.status, 'closed')
+})
+
+test('last-tab failures record beforeunload retry and release reservations', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const diagnostics = new TabCloseDiagnostics()
+  const service = new RendererTabCloseService(diagnostics)
+  const runtime = binding()
+  runtime.workspaceModel.getLatest = () => workspaceSnapshot([2], 8)
+  runtime.workspaceModel.closeActiveTab = async (options) => {
+    options?.beforeClose?.(2, { phase: 'beforeunload-retry', tabIndex: 0, orderedTabIds: [2] })
+    throw new Error('native retry failed')
+  }
+  service.bind({}, runtime)
+  assert.equal(await service.closeTab(2), false)
+  assert.equal(diagnostics.snapshot()[0]?.phase, 'beforeunload-retry')
+  assert.equal(diagnostics.snapshot()[0]?.status, 'exception')
+  assert.equal(service.isClosing(2), false)
+})
+
+test('diagnostic inspection of a disappearing native handle cannot block a successful close', async () => {
+  const diagnostics = new TabCloseDiagnostics()
+  const service = new RendererTabCloseService(diagnostics)
+  const runtime = binding()
+  const before = runtime.workspaceModel.getLatest()
+  const disappearing = handle(2)
+  Object.defineProperty(disappearing, 'url', { get: () => { throw new Error('handle disappeared') } })
+  runtime.resolveHandles = () => [disappearing]
+  runtime.prepareRecentlyClosed = () => null
+  runtime.workspaceModel.closeTabs = async () => closeOutcome(before, workspaceSnapshot([1, 3], 8), [2])
+  service.bind({}, runtime)
+  assert.equal(await service.closeTab(2), true)
+  assert.deepEqual(diagnostics.snapshot()[0]?.handles, [{ unavailable: true }])
+})
 
 function workspaceSnapshot(
   orderedTabIds: readonly number[],

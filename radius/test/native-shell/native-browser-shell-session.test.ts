@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import * as Sentry from '@sentry/react'
 
 import {
   getRendererNativeBrowserShellId,
@@ -13,6 +14,24 @@ import {
   type NativeBrowserShellIntent,
   type NativeBrowserShellState,
 } from '../../src/shared/native-shell/contracts.ts'
+import {
+  nativeTabCloseFailureEvent,
+  type NativeTabCloseFailure,
+} from '../../src/renderer/features/native-shell/native-tab-close-failure.ts'
+import {
+  rendererTabCloseDiagnostics,
+  readNativeCloseDiagnostics,
+  TabCloseDiagnostics,
+} from '../../src/renderer/features/tabs/runtime/tab-close-diagnostics.ts'
+import {
+  dispatchNativeBrowserShellIntent,
+  type NativeBrowserShellCommandActions,
+  type NativeBrowserShellIntentEffects,
+  type NativeBrowserShellIntentDispatchOutcome,
+} from '../../src/renderer/features/native-shell/native-browser-shell-intents.ts'
+import { RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_RENDERER } from '../../src/shared/observability/sentry-config.ts'
+import { projectIdForRootPath } from '../../src/renderer/features/chat/lib/chat-project-domain.ts'
+import { projectChatGroupId } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 test('renderer native shell identity is stable outside React lifecycle', () => {
   const first = getRendererNativeBrowserShellId()
@@ -114,6 +133,9 @@ async function flushPromises(): Promise<void> {
 }
 
 class FakeNativeBrowserShellTransport implements NativeBrowserShellTransport {
+  readonly closeFailures: NativeTabCloseFailure[] = []
+  acknowledgeResult = true
+  reportCloseFailure = (failure: NativeTabCloseFailure): void => { this.closeFailures.push(failure) }
   readonly acknowledgements: NativeBrowserShellCommandResult[] = []
   readonly hiddenShellIds: string[] = []
   readonly shownStates: NativeBrowserShellState[] = []
@@ -125,7 +147,7 @@ class FakeNativeBrowserShellTransport implements NativeBrowserShellTransport {
 
   acknowledgeCommand = async (result: NativeBrowserShellCommandResult): Promise<boolean> => {
     this.acknowledgements.push(result)
-    return true
+    return this.acknowledgeResult
   }
 
   hide = async (shellId: string): Promise<boolean> => {
@@ -155,6 +177,270 @@ class FakeNativeBrowserShellTransport implements NativeBrowserShellTransport {
     this.listener?.(intent)
   }
 }
+
+test('both sidebar close routes report every acknowledged rejection in one Sentry issue', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId,
+    getState: () => state,
+    onIntent: (intent) => dispatchNativeBrowserShellIntent({
+      intent, state,
+      actions: { tabs: [{ tabId: 2 }], removeTab: async () => false } as unknown as NativeBrowserShellCommandActions,
+      effects: {} as NativeBrowserShellIntentEffects,
+    }),
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+  for (let index = 0; index < 4; index++) {
+    transport.emit(index % 2 === 0
+      ? { ...makeIntent(`close-${index}`), action: 'close-tab', tabId: 2 }
+      : { ...makeIntent(`close-${index}`), action: 'tab-command', command: 'close', tabId: 2, value: null })
+    await flushPromises()
+  }
+  assert.equal(transport.closeFailures.length, 4)
+  for (const failure of transport.closeFailures) {
+    assert.equal(failure.result.message, 'The tab could not be closed.')
+    assert.equal(failure.command.tabId, 2)
+    assert.equal(failure.command.sourceNativeRevision, 2)
+  }
+  const events = transport.closeFailures.map(nativeTabCloseFailureEvent)
+  assert.equal(new Set(events.map((event) => event.message)).size, 4)
+  assert.equal(new Set(events.map((event) => event.fingerprint.join(':'))).size, 1)
+  assert.equal(events[0]?.level, 'error')
+  // Use the installed SDK with its normal dedupe integration and production
+  // ignore rules, but an in-memory transport: this never sends a test bug.
+  const sent: unknown[] = []
+  Sentry.init({
+    dsn: 'https://public@example.invalid/1',
+    ignoreErrors: [...RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_RENDERER],
+    transport: () => ({
+      send: async (envelope) => { sent.push(envelope); return { statusCode: 200 } },
+      flush: async () => true,
+    }),
+  })
+  for (const event of events) Sentry.captureEvent(event)
+  await Sentry.flush(1_000)
+  assert.equal(sent.length, 4, 'SDK must not deduplicate consecutive popup occurrences')
+  await Sentry.close()
+  const oversized: NativeTabCloseFailure = {
+    ...transport.closeFailures[0]!,
+    closeAttempts: Array.from({ length: 20 }, (_, index) => ({
+      sequence: index + 1, startedAt: Date.now(), path: 'runtime.close-tab',
+      tabIds: [2], closingTabIds: [], status: 'exception', phase: 'native-close-tabs',
+      error: { name: 'Error', message: 'm'.repeat(4_000), stack: 's'.repeat(4_000) },
+    })),
+  }
+  const bounded = nativeTabCloseFailureEvent(oversized).extra.diagnostics
+  assert.ok(bounded.length <= 64_000)
+  const parsed = JSON.parse(bounded)
+  assert.ok(parsed.omittedCloseAttempts > 0)
+  assert.equal(parsed.closeAttempts.at(-1).sequence, 20)
+  assert.equal(parsed.command.commandId, 'close-0')
+  session.stop()
+})
+
+test('failure reports freeze before/after state, overlapping close attempts and safe command history', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const pending = deferred<NativeBrowserShellIntentDispatchOutcome>()
+  const state = makeState({
+    tabs: [{ tabId: 2, active: true, pinned: false, loading: true, audible: false, muted: false,
+      title: 'secret page title', url: 'https://user:password@example.test/private?token=secret',
+      canGoBack: false, canGoForward: false, favicons: [] }],
+  })
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: () => pending.promise,
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+  transport.emit({ ...makeIntent('close-context'), action: 'close-tab', tabId: 2 })
+  const attempt = rendererTabCloseDiagnostics.begin({ path: 'runtime.close-tab', tabIds: [2], closingTabIds: [2] })
+  rendererTabCloseDiagnostics.finish(attempt, 'deduplicated')
+  state.nativeRevision = 9
+  pending.resolve({ status: 'rejected', message: 'The tab could not be closed.', acceptedRevision: null, acceptedLayoutRevision: null })
+  await flushPromises()
+  const failure = transport.closeFailures[0]!
+  assert.equal(failure.before.nativeRevision, 2)
+  assert.equal(failure.after?.nativeRevision, 9)
+  assert.ok(attempt.sequence > failure.closeAttemptSequenceAtDispatch)
+  assert.equal(failure.closeAttempts.at(-1)?.status, 'deduplicated')
+  assert.equal(failure.before.targets[0]?.pageKind, 'https')
+  const serialized = nativeTabCloseFailureEvent(failure).extra.diagnostics
+  assert.doesNotMatch(serialized, /secret|password|example.test|private\?token/)
+  state.nativeRevision = 10
+  assert.equal(failure.after?.nativeRevision, 9)
+  session.stop()
+})
+
+test('Sentry group aliases hide project paths while preserving references across the complete report', async () => {
+  const projectPaths = ['/Users/alice/Private Acme', 'C:\\Users\\bob\\Secret Beta']
+  const groupIds = projectPaths.map((path) => projectChatGroupId(projectIdForRootPath(path)))
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState({
+    tabs: [2, 3, 4].map((tabId) => ({
+      tabId, active: tabId === 2, pinned: false, loading: false, audible: false, muted: false,
+      title: '', url: 'about:blank', canGoBack: false, canGoForward: false, favicons: [],
+    })),
+    tabGroups: groupIds.map((id, index) => ({
+      id, name: '', tabIds: [index + 3], collapsed: false, pinned: true,
+      kind: 'project-chat', managed: true,
+    })),
+  })
+  const pending = deferred<NativeBrowserShellIntentDispatchOutcome>()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: (intent) => intent.commandId === 'close-project'
+      ? pending.promise
+      : Promise.resolve({ status: 'accepted', message: null, acceptedRevision: null, acceptedLayoutRevision: null }),
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+  transport.emit({ ...makeIntent('earlier-project'), action: 'group-command', command: 'toggle-collapsed', groupId: groupIds[1]!, value: null })
+  await flushPromises()
+  transport.emit({ ...makeIntent('close-project'), action: 'group-command', command: 'close-group', groupId: groupIds[0]!, value: null })
+  state.tabGroups = [...state.tabGroups].reverse()
+  pending.resolve({ status: 'rejected', message: 'One or more tabs in the group could not be closed.', acceptedRevision: null, acceptedLayoutRevision: null })
+  await flushPromises()
+
+  const failure = transport.closeFailures[0]!
+  const event = nativeTabCloseFailureEvent(failure)
+  const report = JSON.parse(event.extra.diagnostics)
+  assert.doesNotMatch(JSON.stringify(event), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  assert.match(report.command.groupId, /^group-\d+$/)
+  assert.equal(report.before.groups[0].id, report.command.groupId)
+  assert.equal(report.after.groups[1].id, report.command.groupId)
+  assert.equal(report.before.targets[0].groupIds[0], report.command.groupId)
+  assert.equal(report.after.targets[0].groupIds[0], report.command.groupId)
+  assert.equal(report.recentCommands[1].groupId, report.command.groupId)
+  assert.equal(report.recentCommands[0].groupId, report.before.groups[1].id)
+  assert.notEqual(report.before.groups[0].id, report.before.groups[1].id)
+  assert.equal(failure.command.groupId, groupIds[0], 'reporting must not mutate the command used for routing')
+
+  // A failure of an unrelated, ungrouped tab still includes the window's groups.
+  const unrelated = nativeTabCloseFailureEvent({
+    ...failure, command: { ...failure.command, action: 'close-tab', command: undefined, groupId: undefined, tabId: 2 },
+  })
+  assert.doesNotMatch(JSON.stringify(unrelated), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  // Alias allocation belongs to a report, not a persistent window-global map.
+  const next = JSON.parse(nativeTabCloseFailureEvent({
+    ...failure, command: { ...failure.command, groupId: groupIds[1] },
+  }).extra.diagnostics)
+  assert.equal(next.command.groupId, report.command.groupId)
+  session.stop()
+})
+
+test('unacknowledged or successful closes and unrelated rejections do not report close popups', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState()
+  let accepted = false
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => accepted
+      ? { status: 'accepted', acceptedRevision: null, acceptedLayoutRevision: null, message: null }
+      : { status: 'rejected', acceptedRevision: null, acceptedLayoutRevision: null, message: 'blocked' },
+    onUnavailable: () => {},
+  })
+  session.start()
+  transport.acknowledgeResult = false
+  transport.emit({ ...makeIntent('obsolete'), action: 'close-tab', tabId: 2 })
+  await flushPromises()
+  transport.acknowledgeResult = true
+  accepted = true
+  transport.emit({ ...makeIntent('closed'), action: 'close-tab', tabId: 2 })
+  await flushPromises()
+  accepted = false
+  transport.emit(makeIntent('unrelated'))
+  await flushPromises()
+  assert.equal(transport.closeFailures.length, 0)
+  session.stop()
+})
+
+test('sync and async close exceptions and future revisions get one report each', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState()
+  let sync = true
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: () => {
+      if (sync) throw new Error('close threw synchronously')
+      return Promise.reject(new Error('close rejected asynchronously'))
+    },
+    onUnavailable: () => {},
+  })
+  session.start()
+  transport.emit({ ...makeIntent('sync'), action: 'close-tab', tabId: 2 })
+  await flushPromises()
+  sync = false
+  transport.emit({ ...makeIntent('async'), action: 'close-tab', tabId: 2 })
+  await flushPromises()
+  transport.emit({ ...makeIntent('future-close', { native: 3 }), action: 'close-tab', tabId: 2 })
+  await flushPromises()
+  assert.deepEqual(transport.closeFailures.map((failure) => failure.result.status), ['failed', 'failed', 'rejected'])
+  assert.match(transport.closeFailures[0]?.error?.stack ?? '', /close threw synchronously/)
+  session.stop()
+})
+
+test('the close journal is bounded and reports remain detached', () => {
+  const journal = new TabCloseDiagnostics()
+  for (let index = 0; index < 100; index++) {
+    journal.finish(journal.begin({ path: 'test', tabIds: [index], closingTabIds: [] }), 'closed')
+  }
+  const snapshot = journal.snapshot()
+  assert.equal(snapshot.length, 20)
+  assert.equal(snapshot[0]?.sequence, 81)
+  snapshot[0]!.status = 'changed'
+  assert.equal(journal.snapshot()[0]?.status, 'closed')
+  const delayed = journal.begin({ path: 'slow-close', tabIds: [2], closingTabIds: [] })
+  for (let index = 0; index < 30; index++) {
+    journal.finish(journal.begin({ path: 'test', tabIds: [3], closingTabIds: [] }), 'closed')
+  }
+  journal.finish(delayed, 'native-blocked')
+  assert.equal(journal.snapshot().at(-1)?.sequence, delayed.sequence)
+  assert.equal(journal.snapshot().length, 20)
+})
+
+test('native failure snapshots preserve live authority and target lifecycle without page data', () => {
+  const snapshot = {
+    revision: 42, layoutRevision: 43, membershipComplete: true,
+    activeTabId: 101, ids: Array.from({ length: 120 }, (_, index) => index + 1),
+    states: [{ id: 101, browserTabId: 301, browserWindowId: 7,
+      materialized: false, discarded: true, frozen: false, groupId: 5,
+      url: 'https://private.test/?secret=token', title: 'secret title', metadata: { secret: 'value' } }],
+    layout: { slots: [], activeSlotId: null, focusedCellId: null },
+  } as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  const native = readNativeCloseDiagnostics(() => snapshot, [101])
+  assert.equal(native.revision, 42)
+  assert.equal(native.targets?.[0]?.index, 100)
+  assert.equal(native.targets?.[0]?.discarded, true)
+  assert.equal(native.targets?.[0]?.browserTabId, 301)
+  assert.equal(native.orderedTabIds?.length, 80)
+  assert.doesNotMatch(JSON.stringify(native), /secret|private.test|metadata/)
+  const unavailable = readNativeCloseDiagnostics(() => { throw new Error('native holder unavailable') }, [101])
+  assert.equal(unavailable.error?.message, 'native holder unavailable')
+})
+
+test('split/group close failures are captured, and telemetry exceptions never change the acknowledgement', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => ({ status: 'rejected', message: 'close blocked', acceptedRevision: null, acceptedLayoutRevision: null }),
+    onUnavailable: () => assert.fail('telemetry must not make the native shell unavailable'),
+  })
+  session.start()
+  transport.emit({ ...makeIntent('split-close'), action: 'close-split-cell', tabId: 2, cellId: 'cell-2' })
+  transport.emit({ ...makeIntent('group-close'), action: 'group-command', groupId: 'group-2', command: 'close-group', value: null })
+  await flushPromises()
+  assert.equal(transport.closeFailures.length, 2)
+  transport.reportCloseFailure = () => { throw new Error('reporting failed') }
+  transport.emit({ ...makeIntent('report-fails'), action: 'close-tab', tabId: 2 })
+  await flushPromises()
+  assert.equal(transport.acknowledgements.length, 3)
+  assert.equal(transport.acknowledgements[2]?.status, 'rejected')
+  session.stop()
+})
 
 test('native shell session publishes the latest authoritative snapshot after attachment', async () => {
   const transport = new FakeNativeBrowserShellTransport()

@@ -4,6 +4,25 @@ import type {
   NativeBrowserShellState,
 } from '@shared/native-shell/contracts'
 import type { NativeBrowserShellIntentDispatchOutcome } from './native-browser-shell-intents'
+import {
+  closeDiagnosticError,
+  readNativeCloseDiagnostics,
+  rendererTabCloseDiagnostics,
+  summarizeCloseShell,
+} from '../tabs/runtime/tab-close-diagnostics'
+import {
+  isNativeTabCloseIntent,
+  summarizeNativeCommand,
+  type NativeTabCloseCommandTrace,
+  type NativeTabCloseFailure,
+} from './native-tab-close-failure'
+
+type CloseCommandContext = {
+  command: NativeTabCloseCommandTrace
+  before: ReturnType<typeof summarizeCloseShell>
+  closeAttemptSequenceAtDispatch: number
+  targetTabIds: readonly number[]
+}
 
 const MAX_REMEMBERED_COMMAND_IDS = 2_048
 const COMMAND_ID_TRIM_COUNT = 1_024
@@ -29,6 +48,7 @@ export interface NativeBrowserShellTransport {
   onIntent: (listener: (intent: NativeBrowserShellIntent) => void) => () => void
   show: (state: NativeBrowserShellState) => Promise<boolean>
   update: (state: NativeBrowserShellState) => Promise<boolean>
+  reportCloseFailure?: (failure: NativeTabCloseFailure) => void
 }
 
 export interface NativeBrowserShellSessionOptions {
@@ -67,6 +87,7 @@ export class NativeBrowserShellSession {
   private submittedState: string | null = null
   private updateInFlight = false
   private unsubscribeIntent: (() => void) | null = null
+  private readonly recentCommands: NativeTabCloseCommandTrace[] = []
   private readonly handledIntentIds = {
     ordered: [] as string[],
     seen: new Set<string>(),
@@ -175,8 +196,10 @@ export class NativeBrowserShellSession {
     acceptedRevision: number | null,
     acceptedLayoutRevision: number | null,
     message: string | null,
+    closeContext?: CloseCommandContext,
+    error?: unknown,
   ): void {
-    void this.transport.acknowledgeCommand({
+    const result: NativeBrowserShellCommandResult = {
       protocolVersion: intent.protocolVersion,
       shellId: intent.shellId,
       commandId: intent.commandId,
@@ -187,28 +210,68 @@ export class NativeBrowserShellSession {
       acceptedRevision,
       acceptedLayoutRevision,
       message,
+    }
+    let failure: NativeTabCloseFailure | undefined
+    if (closeContext && status !== 'accepted') {
+      failure = {
+        schemaVersion: 1,
+        shellId: intent.shellId,
+        command: { ...closeContext.command, status },
+        result: { ...result, message: message === null ? null : closeDiagnosticError(message).message },
+        durationMs: Date.now() - closeContext.command.receivedAt,
+        before: closeContext.before,
+        after: this.active ? summarizeCloseShell(this.currentState(), closeContext.targetTabIds) : null,
+        ...(error === undefined ? {} : { error: closeDiagnosticError(error) }),
+        recentCommands: this.recentCommands.map((command) => ({ ...command })),
+        closeAttemptSequenceAtDispatch: closeContext.closeAttemptSequenceAtDispatch,
+        closeAttempts: rendererTabCloseDiagnostics.snapshot(),
+      }
+    }
+    void this.transport.acknowledgeCommand(result).then((acknowledged) => {
+      // AppKit returns false for an obsolete shell or unknown command; those
+      // acknowledgements do not display this popup and must not create events.
+      if (acknowledged && failure) this.transport.reportCloseFailure?.(failure)
+    }).catch((error: unknown) => {
+      console.warn('[native-shell] command acknowledgement/reporting failed', error)
     })
   }
 
   private handleIntent(intent: NativeBrowserShellIntent): void {
     if (!this.active || intent.shellId !== this.options.shellId) return
     const latestState = this.currentState()
+    const command: NativeTabCloseCommandTrace = {
+      ...summarizeNativeCommand(intent), receivedAt: Date.now(), status: 'pending',
+    }
+    const targetTabIds = 'tabId' in intent ? [intent.tabId] : intent.action === 'group-command'
+      ? latestState.tabGroups.find((group) => group.id === intent.groupId)?.tabIds ?? [] : []
+    const closeContext = isNativeTabCloseIntent(intent) ? {
+      command,
+      before: summarizeCloseShell(latestState, targetTabIds),
+      targetTabIds,
+      closeAttemptSequenceAtDispatch: rendererTabCloseDiagnostics.sequence,
+    } : undefined
     if (
       intent.sourceRevision > latestState.revision ||
       intent.sourceNativeRevision > latestState.nativeRevision ||
       intent.sourceNativeLayoutRevision > latestState.nativeLayoutRevision
     ) {
+      command.status = 'future-snapshot'
       this.acknowledge(
         intent,
         'rejected',
         null,
         null,
         'The native command was based on a future snapshot.',
+        closeContext,
       )
       return
     }
 
     if (this.handledIntentIds.seen.has(intent.commandId)) return
+    if (intent.action !== 'hover-tab' && intent.action !== 'leave-tab') {
+      this.recentCommands.push(command)
+      if (this.recentCommands.length > 30) this.recentCommands.shift()
+    }
     this.handledIntentIds.seen.add(intent.commandId)
     this.handledIntentIds.ordered.push(intent.commandId)
     if (this.handledIntentIds.ordered.length > MAX_REMEMBERED_COMMAND_IDS) {
@@ -217,8 +280,17 @@ export class NativeBrowserShellSession {
       }
     }
 
-    void this.options.onIntent(intent)
+    // Keep dispatch synchronous, while routing synchronous throws through the
+    // same failure acknowledgement as rejected promises.
+    let dispatch: Promise<NativeBrowserShellIntentDispatchOutcome>
+    try {
+      dispatch = this.options.onIntent(intent)
+    } catch (error) {
+      dispatch = Promise.reject(error)
+    }
+    void dispatch
       .then((outcome) => {
+        command.status = outcome.status
         publishNativeCommandResultForTests({
           action: intent.action,
           commandId: intent.commandId,
@@ -230,9 +302,11 @@ export class NativeBrowserShellSession {
           outcome.acceptedRevision,
           outcome.acceptedLayoutRevision,
           outcome.message,
+          closeContext,
         )
       })
       .catch((error: unknown) => {
+        command.status = 'failed'
         publishNativeCommandResultForTests({
           action: intent.action,
           commandId: intent.commandId,
@@ -245,6 +319,8 @@ export class NativeBrowserShellSession {
           null,
           null,
           error instanceof Error ? error.message : String(error),
+          closeContext,
+          error,
         )
       })
   }
@@ -310,6 +386,27 @@ export function getWindowNativeBrowserShellSessionController(): NativeBrowserShe
 
 export function createWindowNativeBrowserShellTransport(): NativeBrowserShellTransport {
   return {
+    reportCloseFailure: (failure) => {
+      // Read native authority only after AppKit has acknowledged the failure.
+      // It is deliberately separate from the possibly stale renderer snapshot.
+      const report: NativeTabCloseFailure = {
+        ...failure,
+        native: readNativeCloseDiagnostics(
+          () => {
+            if (!window.webContents) throw new Error('Native WebContents namespace is unavailable')
+            return window.webContents.getCurrentWindowSnapshot()
+          },
+          failure.command.tabId === undefined
+            ? failure.before.targets.map((target) => target.tabId)
+            : [failure.command.tabId],
+        ),
+      }
+      void import('@renderer/lib/observability/tab-close-failure')
+        .then(({ reportNativeTabCloseFailure }) => reportNativeTabCloseFailure(report))
+        .catch((error: unknown) => {
+          console.warn('[native-shell] could not report tab close failure', error)
+        })
+    },
     acknowledgeCommand: (result) => (
       window.browserShell.acknowledgeNativeBrowserShellCommand(result)
     ),
