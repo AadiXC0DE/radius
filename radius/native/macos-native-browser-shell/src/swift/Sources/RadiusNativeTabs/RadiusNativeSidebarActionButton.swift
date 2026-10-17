@@ -284,9 +284,13 @@ final class RadiusNativeCenteredSidebarActionButton: RadiusNativeSidebarActionBu
 }
 
 final class RadiusNativeCenteredSidebarImageCell: NSButtonCell {
+  /// Positive values move the artwork upward without moving the hit target.
+  var imageVerticalOffset: CGFloat = 0
+
   override func imageRect(forBounds bounds: NSRect) -> NSRect {
     let size = image?.size ?? .zero
-    return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+    let offset = controlView?.isFlipped == true ? -imageVerticalOffset : imageVerticalOffset
+    return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2 + offset,
       width: size.width, height: size.height)
   }
 
@@ -294,7 +298,8 @@ final class RadiusNativeCenteredSidebarImageCell: NSButtonCell {
     guard let button = controlView as? NSButton else {
       super.drawImage(image, withFrame: frame, in: controlView); return
     }
-    let tint = button.isEnabled ? (button.contentTintColor ?? .controlTextColor) : .disabledControlTextColor
+    let tint = button.isEnabled || !imageDimsWhenDisabled
+      ? (button.contentTintColor ?? .controlTextColor) : .disabledControlTextColor
     let symbol = image.withSymbolConfiguration(.init(paletteColors: [tint])) ?? image
     // Draw the complete symbol canvas; NSButtonCell otherwise reapplies its
     // baseline/alignment-rect offsets after calculating the image rectangle.
