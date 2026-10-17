@@ -3250,7 +3250,12 @@ export function discoverBrowserProfiles(options: ExtractProfilesOptions = {}): B
     try {
       profiles.push(...discoverChromiumProfiles(config))
     } catch (error) {
-      const userDataPath = config.userDataPaths.find(pathExists)
+      // Chrome has one configured root. Preserve the attempted path on denial:
+      // stat/exists may also be blocked, but the warning still needs this path
+      // to classify the failure as recoverable browser-data access.
+      const userDataPath = config.source === 'chrome' && isPermissionDeniedError(error)
+        ? config.userDataPaths[0]
+        : config.userDataPaths.find(pathExists)
       warnings.push(warning({
         code: 'discovery_failed',
         message: `Could not discover ${config.name} profiles: ${errorMessage(error)}`,

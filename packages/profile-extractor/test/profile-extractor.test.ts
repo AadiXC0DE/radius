@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createCipheriv, pbkdf2Sync } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -1307,6 +1307,37 @@ test('classifyProfileExtractorWarning marks macOS consent failures', () => {
     requiresUserConsent: true,
     suggestedAction: 'Choose the Chrome profile folder once, then retry discovery.',
   })
+})
+
+test('discoverBrowserProfiles preserves recovery for a Chrome root that cannot be statted', () => {
+  const home = mkdtempSync(join(tmpdir(), 'profile-extractor-chrome-stat-denied-'))
+  const googleRoot = join(home, 'Library', 'Application Support', 'Google')
+  const chromeRoot = join(googleRoot, 'Chrome')
+  try {
+    mkdirSync(join(chromeRoot, 'Default'), { recursive: true })
+    // Deny traversal of the parent so even stat/exists on Chrome fails.
+    chmodSync(googleRoot, 0o000)
+    assert.equal(existsSync(chromeRoot), false)
+    assert.throws(() => statSync(chromeRoot), { code: 'EACCES' })
+
+    const denied = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
+    assert.deepEqual(denied.profiles, [])
+    assert.equal(denied.warnings.length, 1)
+    assert.equal(denied.warnings[0]?.path, chromeRoot)
+    assert.equal(denied.warnings[0]?.code, 'macos_chrome_data_access_required')
+    assert.equal(denied.warnings[0]?.requiresUserConsent, true)
+
+    chmodSync(googleRoot, 0o700)
+    const recovered = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
+    assert.equal(recovered.profiles.length, 1)
+    assert.deepEqual(recovered.warnings, [])
+    rmSync(chromeRoot, { recursive: true })
+    // Truly absent Chrome is still absent, rather than a permission problem.
+    assert.deepEqual(discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] }), { profiles: [], warnings: [] })
+  } finally {
+    chmodSync(googleRoot, 0o700)
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 test('discoverBrowserProfiles reports a stat-visible but unreadable Chrome root', () => {
