@@ -16,8 +16,11 @@ export type UpdateRestartRestoreWindow = {
 }
 
 export type UpdateRestartRestoreIntent = {
-  version: 3
+  version: 4
   createdAt: number
+  sourceVersion: string
+  targetVersion: string
+  activeSpaceId: string | null
   windows: UpdateRestartRestoreWindow[]
 }
 
@@ -34,7 +37,12 @@ function nonEmptyString(value: unknown): string | null {
 function normalizeRestoreIntent(value: unknown): UpdateRestartRestoreIntent | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (record.version !== 3) return null
+  // Older intents were written before install readiness was checked and have
+  // no evidence that they belong to this launch. Use ordinary session restore.
+  if (record.version !== 4) return null
+  const sourceVersion = nonEmptyString(record.sourceVersion)
+  const targetVersion = nonEmptyString(record.targetVersion)
+  if (!sourceVersion || !targetVersion || sourceVersion === targetVersion) return null
   const createdAt = typeof record.createdAt === 'number' && Number.isFinite(record.createdAt)
     ? record.createdAt
     : 0
@@ -58,18 +66,26 @@ function normalizeRestoreIntent(value: unknown): UpdateRestartRestoreIntent | nu
 
   if (windows.length === 0) return null
   return {
-    version: 3,
+    version: 4,
     createdAt,
+    sourceVersion,
+    targetVersion,
+    activeSpaceId: nonEmptyString(record.activeSpaceId),
     windows,
   }
 }
 
 export function writeUpdateRestartRestoreIntent(
   windows: readonly UpdateRestartRestoreWindow[],
+  options: { targetVersion?: string; activeSpaceId?: string },
 ): boolean {
+  clearUpdateRestartRestoreIntent()
   const intent = normalizeRestoreIntent({
-    version: 3,
+    version: 4,
     createdAt: Date.now(),
+    sourceVersion: app.getVersion(),
+    targetVersion: options.targetVersion,
+    activeSpaceId: options.activeSpaceId,
     windows,
   })
   if (!intent) return false
@@ -79,18 +95,29 @@ export function writeUpdateRestartRestoreIntent(
   return true
 }
 
-export function consumeUpdateRestartRestoreIntent(): UpdateRestartRestoreIntent | null {
+export function clearUpdateRestartRestoreIntent(): void {
+  try {
+    unlinkSync(restoreIntentPath())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+export function consumeUpdateRestartRestoreIntent(activeSpaceId?: string): UpdateRestartRestoreIntent | null {
   const filePath = restoreIntentPath()
   if (!existsSync(filePath)) return null
   try {
     const intent = normalizeRestoreIntent(JSON.parse(readFileSync(filePath, 'utf8')))
     unlinkSync(filePath)
+    // A crashed/abandoned installer can bypass cancellation. Only the intended
+    // new version may use this snapshot, and a later Space selection wins.
+    if (intent?.targetVersion !== app.getVersion() || intent.activeSpaceId !== (activeSpaceId ?? null)) return null
     return intent
   } catch (error) {
     try {
       unlinkSync(filePath)
     } catch {
-      // Best effort cleanup; a stale intent is harmless because it is age-limited.
+      // Best effort cleanup; this launch falls back to ordinary session restore.
     }
     console.warn('[browser-shell] failed to consume update restart restore intent', error)
     return null

@@ -1074,6 +1074,7 @@ import {
   removeTabSessionWindow,
 } from '@main/features/tabs/tab-session-store'
 import {
+  clearUpdateRestartRestoreIntent,
   consumeUpdateRestartRestoreIntent,
   writeUpdateRestartRestoreIntent,
 } from '@main/features/tabs/update-restart-restore'
@@ -5372,7 +5373,7 @@ async function restoreProfileBrowserWindows(
 
 async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
   startupDebug('main:restore-update-restart:start')
-  const intent = consumeUpdateRestartRestoreIntent()
+  const intent = consumeUpdateRestartRestoreIntent(readLastActiveSpace())
   if (!intent) {
     startupDebug('main:restore-update-restart:no-intent')
     return false
@@ -5513,7 +5514,8 @@ async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean>
   })
 }
 
-async function prepareUpdateRestartBrowserRestore(): Promise<void> {
+async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promise<void> {
+  clearUpdateRestartRestoreIntent()
   const windows = BrowserWindow.getAllWindows()
     .filter((window) => !window.isDestroyed())
     .map((window) => ({
@@ -5544,7 +5546,7 @@ async function prepareUpdateRestartBrowserRestore(): Promise<void> {
       snapshot: BrowserShellTabSessionSnapshot
     } => Boolean(entry))
 
-  writeUpdateRestartRestoreIntent(restoreWindows)
+  writeUpdateRestartRestoreIntent(restoreWindows, { targetVersion, activeSpaceId: readLastActiveSpace() })
 }
 
 function armUpdateRestartWindowCloseGuard(): () => void {
@@ -6374,6 +6376,7 @@ app.whenReady().then(async () => {
   onBrowserShellUpdateStateChanged(syncApplicationUpdateMenu)
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
+    cancelInstall: clearUpdateRestartRestoreIntent,
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
   })
   onAgentAuthChanged(() => {

@@ -51,6 +51,7 @@ export type BrowserShellUpdateState = {
   policy?: DesktopUpdatePolicyResponse
   canDownload?: boolean
   canInstall?: boolean
+  installInProgress?: boolean
   dev?: {
     forceUpdateButtonVisible?: boolean
   }
