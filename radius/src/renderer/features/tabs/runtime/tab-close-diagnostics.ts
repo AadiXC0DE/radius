@@ -5,8 +5,9 @@ import type { WorkspaceSnapshot, WorkspaceCloseOutcome } from '../workspace/tab-
 const MAX_ITEMS = 80
 const MAX_ATTEMPTS = 20
 
-// Explicit projections only: never retain page titles, URLs, navigation history,
-// restore tokens, project paths, or arbitrary native metadata in this journal.
+// Explicit projections omit page titles, URLs, navigation history, restore tokens,
+// and arbitrary native metadata. Renderer group IDs can encode project paths;
+// nativeTabCloseFailureEvent replaces them with report-local aliases before sending.
 export function summarizeCloseLayout(layout: TabSlotsState) {
   let remaining = MAX_ITEMS
   const node = (value: TabSlotNode): unknown => {

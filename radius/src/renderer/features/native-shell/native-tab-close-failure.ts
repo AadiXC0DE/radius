@@ -49,11 +49,42 @@ export type NativeTabCloseFailure = {
   native?: ReturnType<typeof readNativeCloseDiagnostics>
 }
 
+function aliasFailureGroupIds(failure: NativeTabCloseFailure): NativeTabCloseFailure {
+  // Renderer group IDs may embed URI-encoded project paths. Use one local map
+  // for the entire event so comparisons survive without sending those IDs or
+  // a reversible alias dictionary. Native numeric group IDs are a separate namespace.
+  const aliases = new Map<string, string>()
+  const alias = (id: string): string => {
+    let value = aliases.get(id)
+    if (value === undefined) {
+      value = `group-${aliases.size + 1}`
+      aliases.set(id, value)
+    }
+    return value
+  }
+  const command = (value: NativeTabCloseCommandTrace): NativeTabCloseCommandTrace => ({
+    ...value,
+    groupId: typeof value.groupId === 'string' ? alias(value.groupId) : value.groupId,
+  })
+  const state = (value: NativeTabCloseFailure['before']): NativeTabCloseFailure['before'] => ({
+    ...value,
+    groups: value.groups.map((group) => ({ ...group, id: alias(group.id) })),
+    targets: value.targets.map((target) => ({ ...target, groupIds: target.groupIds.map(alias) })),
+  })
+  return {
+    ...failure,
+    command: command(failure.command),
+    before: state(failure.before),
+    after: failure.after ? state(failure.after) : null,
+    recentCommands: failure.recentCommands.map(command),
+  }
+}
+
 function serializeFailure(failure: NativeTabCloseFailure): string {
   // Stay comfortably below Sentry's event limit even for very large groups or
   // repeated long exception stacks. Preserve this command's snapshots first.
   const report = {
-    ...failure, closeAttempts: [...failure.closeAttempts],
+    ...aliasFailureGroupIds(failure), closeAttempts: [...failure.closeAttempts],
     omittedCloseAttempts: 0, structureTruncated: false,
   }
   let serialized = JSON.stringify(report)

@@ -30,6 +30,8 @@ import {
   type NativeBrowserShellIntentDispatchOutcome,
 } from '../../src/renderer/features/native-shell/native-browser-shell-intents.ts'
 import { RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_RENDERER } from '../../src/shared/observability/sentry-config.ts'
+import { projectIdForRootPath } from '../../src/renderer/features/chat/lib/chat-project-domain.ts'
+import { projectChatGroupId } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 test('renderer native shell identity is stable outside React lifecycle', () => {
   const first = getRendererNativeBrowserShellId()
@@ -268,6 +270,63 @@ test('failure reports freeze before/after state, overlapping close attempts and 
   assert.doesNotMatch(serialized, /secret|password|example.test|private\?token/)
   state.nativeRevision = 10
   assert.equal(failure.after?.nativeRevision, 9)
+  session.stop()
+})
+
+test('Sentry group aliases hide project paths while preserving references across the complete report', async () => {
+  const projectPaths = ['/Users/alice/Private Acme', 'C:\\Users\\bob\\Secret Beta']
+  const groupIds = projectPaths.map((path) => projectChatGroupId(projectIdForRootPath(path)))
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState({
+    tabs: [2, 3, 4].map((tabId) => ({
+      tabId, active: tabId === 2, pinned: false, loading: false, audible: false, muted: false,
+      title: '', url: 'about:blank', canGoBack: false, canGoForward: false, favicons: [],
+    })),
+    tabGroups: groupIds.map((id, index) => ({
+      id, name: '', tabIds: [index + 3], collapsed: false, pinned: true,
+      kind: 'project-chat', managed: true,
+    })),
+  })
+  const pending = deferred<NativeBrowserShellIntentDispatchOutcome>()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: (intent) => intent.commandId === 'close-project'
+      ? pending.promise
+      : Promise.resolve({ status: 'accepted', message: null, acceptedRevision: null, acceptedLayoutRevision: null }),
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+  transport.emit({ ...makeIntent('earlier-project'), action: 'group-command', command: 'toggle-collapsed', groupId: groupIds[1]!, value: null })
+  await flushPromises()
+  transport.emit({ ...makeIntent('close-project'), action: 'group-command', command: 'close-group', groupId: groupIds[0]!, value: null })
+  state.tabGroups = [...state.tabGroups].reverse()
+  pending.resolve({ status: 'rejected', message: 'One or more tabs in the group could not be closed.', acceptedRevision: null, acceptedLayoutRevision: null })
+  await flushPromises()
+
+  const failure = transport.closeFailures[0]!
+  const event = nativeTabCloseFailureEvent(failure)
+  const report = JSON.parse(event.extra.diagnostics)
+  assert.doesNotMatch(JSON.stringify(event), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  assert.match(report.command.groupId, /^group-\d+$/)
+  assert.equal(report.before.groups[0].id, report.command.groupId)
+  assert.equal(report.after.groups[1].id, report.command.groupId)
+  assert.equal(report.before.targets[0].groupIds[0], report.command.groupId)
+  assert.equal(report.after.targets[0].groupIds[0], report.command.groupId)
+  assert.equal(report.recentCommands[1].groupId, report.command.groupId)
+  assert.equal(report.recentCommands[0].groupId, report.before.groups[1].id)
+  assert.notEqual(report.before.groups[0].id, report.before.groups[1].id)
+  assert.equal(failure.command.groupId, groupIds[0], 'reporting must not mutate the command used for routing')
+
+  // A failure of an unrelated, ungrouped tab still includes the window's groups.
+  const unrelated = nativeTabCloseFailureEvent({
+    ...failure, command: { ...failure.command, action: 'close-tab', command: undefined, groupId: undefined, tabId: 2 },
+  })
+  assert.doesNotMatch(JSON.stringify(unrelated), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  // Alias allocation belongs to a report, not a persistent window-global map.
+  const next = JSON.parse(nativeTabCloseFailureEvent({
+    ...failure, command: { ...failure.command, groupId: groupIds[1] },
+  }).extra.diagnostics)
+  assert.equal(next.command.groupId, report.command.groupId)
   session.stop()
 })
 
