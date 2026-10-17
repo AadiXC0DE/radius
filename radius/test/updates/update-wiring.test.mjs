@@ -603,7 +603,6 @@ test('user-initiated updates install and relaunch after the download finishes', 
   assert.match(source, /armRestartWindowCloseGuard/)
   assert.match(source, /type UpdateRestartWindowCloseGuardArm = \(\) => UpdateRestartWindowCloseGuardDisarm/)
   assert.match(source, /shouldDisarmUpdateRestartWindowCloseGuard\(next: BrowserShellUpdateState\): boolean/)
-  assert.match(source, /return next\.status !== 'installing'/)
   assert.match(source, /disarmUpdateRestartWindowCloseGuard\?\.\(\)/)
   assert.match(source, /disarmUpdateRestartWindowCloseGuardIfArmed\(\)/)
   assert.match(source, /!result\.ok \|\| shouldDisarmUpdateRestartWindowCloseGuard\(result\.state\)/)

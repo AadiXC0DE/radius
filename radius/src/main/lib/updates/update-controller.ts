@@ -99,7 +99,8 @@ function cancelPreparedBrowserShellUpdate(): void {
 }
 
 function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState): boolean {
-  return next.status !== 'installing'
+  // Checks can change the display status while an accepted install is pending.
+  return next.installInProgress !== true
 }
 
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
@@ -458,7 +459,7 @@ export function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionRes
   // points can race while the session flush awaits its acknowledgement.
   updateInstallInFlight = Promise.resolve().then(async () => {
     const initial = releaseKitUpdates.getState()
-    if (initial.status === 'installing' || !updateStateCanInstall(initial)) {
+    if (initial.installInProgress || !updateStateCanInstall(initial)) {
       return toRadiusActionResult(releaseKitUpdates.install())
     }
     await prepareBrowserShellUpdateInstall(initial.version)
