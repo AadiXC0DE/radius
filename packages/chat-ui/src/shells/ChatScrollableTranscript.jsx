@@ -37,6 +37,7 @@ import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString
 import { buildChatHistoryString } from './copyChatHistory';
 import { setUserMessageEditingState } from './chatEditingStateCache';
 import { expandInterleavedWorkInArrivalOrder } from './interleavedWorkOrder';
+import { createTranscriptDisplayTurns } from './transcriptDisplayTurn';
 import { CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX, computeChatVirtualOffsets, DEFAULT_CHAT_TURN_OVERSCAN_PX, dropStaleChatVirtualMeasurements, estimateChatTurnRenderManifestHeight, estimateWrappedTextLineCount, findChatVirtualPrefetchRange, findChatVirtualVisibleRange, resolveChatVirtualAnchorScrollTop, } from './chatTurnVirtualization';
 const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1';
 const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff';
@@ -2325,6 +2326,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         }
         setRenderWindowAnchorCaptured(true);
     }, [renderWindowAnchorCaptured, requestedRenderWindowTurnCount]);
+    const displayTurns = React.useMemo(() => createTranscriptDisplayTurns(userMessageEntries, agentRunEntries), [userMessageEntries, agentRunEntries]);
     const { groupedUserMessageEntries, groupedAgentRunEntries, hiddenTurnGroupCount, hiddenTurnGroupKeys, } = React.useMemo(() => {
         if (renderWindowTurnCount === null) {
             return {
@@ -2355,14 +2357,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const renderedTopLevelEntries = topLevelUserEntries.slice(renderStartIndex);
         const renderedTurnIndexes = new Set(renderedTopLevelEntries.map((entry) => entry.turnIndex));
         return {
-            groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
-            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.origin === 'agent'
-                ? entry.parentTurnIndex ?? entry.turnIndex
-                : entry.turnIndex)),
+            groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(displayTurns.user(entry))),
+            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(displayTurns.agent(entry))),
             hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
             hiddenTurnGroupKeys: hiddenTopLevelEntries.map((entry) => entry.key),
         };
-    }, [agentRunEntries, renderWindowTurnCount, userMessageEntries]);
+    }, [agentRunEntries, displayTurns, renderWindowTurnCount, userMessageEntries]);
     const renderWindowSpacerHeight = React.useMemo(() => {
         void turnGroupMeasuredHeightVersion;
         // Foreground/infinite history must be contiguous with the first mounted
@@ -2503,9 +2503,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         for (const entry of groupedUserMessageEntries) {
             if (!isSteeringTranscriptUserEntry(entry))
                 continue;
-            const entries = intraTurnUserEntriesByTurn.get(entry.turnIndex) ?? [];
+            const displayTurnIndex = displayTurns.user(entry);
+            const entries = intraTurnUserEntriesByTurn.get(displayTurnIndex) ?? [];
             entries.push(entry);
-            intraTurnUserEntriesByTurn.set(entry.turnIndex, entries);
+            intraTurnUserEntriesByTurn.set(displayTurnIndex, entries);
         }
         for (const entries of intraTurnUserEntriesByTurn.values()) {
             entries.sort((a, b) => a.messageIndex - b.messageIndex);
@@ -2518,23 +2519,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 });
             }
             else if (item.kind === 'agent') {
-                const targetTurnIndex = item.entry.origin === 'agent'
-                    ? item.entry.parentTurnIndex
-                    : item.entry.turnIndex;
+                const targetTurnIndex = displayTurns.agent(item.entry);
                 let existingGroup;
                 if (targetTurnIndex !== undefined) {
                     for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
                         if (groups[groupIndex].userEntry.turnIndex === targetTurnIndex) {
-                            existingGroup = groups[groupIndex];
-                            break;
-                        }
-                    }
-                }
-                // Older journaled agent turns predate parentTurnIndex. They still belong
-                // to the latest user turn before their own synthetic turn index.
-                if (!existingGroup && item.entry.origin === 'agent') {
-                    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
-                        if (groups[groupIndex].userEntry.turnIndex < item.entry.turnIndex) {
                             existingGroup = groups[groupIndex];
                             break;
                         }
@@ -2546,7 +2535,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             }
         }
         return groups;
-    }, [allItems, groupedUserMessageEntries]);
+    }, [allItems, displayTurns, groupedUserMessageEntries]);
     const modelChangeEventsByUserKey = React.useMemo(() => {
         const eventsByUserKey = new Map();
         for (const event of modelChangeEvents) {
