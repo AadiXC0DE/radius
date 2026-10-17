@@ -27,7 +27,7 @@ public struct RadiusNativeUpdatePresentation: Codable, Equatable, Sendable {
 @MainActor
 final class RadiusNativeUpdateControlView: NSView {
   var onActivate: (() -> Void)?
-  let button = RadiusNativeSidebarActionButton(frame: .zero)
+  let button = RadiusNativeCenteredSidebarActionButton(frame: .zero)
   private let spinner = NSProgressIndicator(frame: .zero)
   private var presentation = RadiusNativeUpdatePresentation()
 
@@ -40,6 +40,8 @@ final class RadiusNativeUpdateControlView: NSView {
     button.focusRingType = .none
     button.setButtonType(.momentaryPushIn)
     button.imageScaling = .scaleProportionallyDown
+    // The accent surface already dims the entire button when disabled.
+    (button.cell as? NSButtonCell)?.imageDimsWhenDisabled = false
     button.target = self; button.action = #selector(activate)
     button.setAccessibilityIdentifier("radius.native-shell.update")
     addSubview(button)
@@ -82,6 +84,9 @@ final class RadiusNativeUpdateControlView: NSView {
 
   private func updateContent() {
     let animateProgress = presentation.busy && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    // The download symbol's transparent padding leaves its artwork below
+    // the canvas center. Lift only that glyph, not the progress indicator.
+    (button.cell as? RadiusNativeCenteredSidebarImageCell)?.imageVerticalOffset = presentation.busy ? 0 : 1
     // Status text belongs in the tooltip and accessibility label, never on
     // the control itself, even when the sidebar has room for a wider button.
     button.image = animateProgress ? nil : NSImage(
