@@ -7,6 +7,13 @@
                           ? [DictionaryValue(data, @"includeSecrets") boolValue]
                           : NO;
   NSArray<NSString*>* importItemIds = NativeArray(DictionaryValue(data, @"importItemIds"));
+  NSArray<NSDictionary*>* importItems = NativeArray(DictionaryValue(data, @"importItems"));
+  NSString* browserId = helper.selectedBrowserIds.firstObject;
+  if (importItems && browserId.length > 0) {
+    // The permission screen may have been built before any Chrome profiles
+    // were readable. Populate the progress details from the completed scan.
+    helper.browserImportItems[browserId] = importItems;
+  }
   [helper showImportProgressWithPasswords:includeSecrets importItemIds:importItemIds];
   [panel makeKeyAndOrderFront:nil];
   return YES;

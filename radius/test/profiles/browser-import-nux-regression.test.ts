@@ -187,6 +187,30 @@ test('browser import progress paints and yields before heavy Chrome import work'
   assert.doesNotMatch(nativeBridge, /advanceFlow:/)
 })
 
+test('browser import surfaces discovery failures and permits a real rescan', () => {
+  const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
+  const main = readBrowserShellSource('src/main/index.ts')
+  const nativeBridge = readNativeSettingsSource()
+
+  assert.match(dialog, /warnings: discovered\.warnings/)
+  assert.match(dialog, /if \(!result\.rediscover\) break/)
+  assert.match(dialog, /discovered = await \(chromeAccessActive\s*\? discoverBrowserImportsWithGrantedAccess\(\)\s*: discoverBrowserImportsInBackground\(\)\)/)
+  assert.match(main, /nativeNuxBrowserImportDiscovery\.consume\(\)/)
+  assert.match(main, /nativeNuxBrowserImportDiscovery\.reset\(\)/)
+  assert.match(nativeBridge, /import_rediscovery_requested/)
+  assert.match(nativeBridge, /kBrowserImportRediscoverResponse/)
+  assert.match(nativeBridge, /Some browser profiles could not be read\./)
+  assert.match(nativeBridge, /NSString\* retryTitle = @"Try Again"/)
+  assert.match(nativeBridge, /@"rediscover" : @YES/)
+  assert.match(nativeBridge, /@"chromeAccessGranted" : @\(chromeAccessGranted\)/)
+
+  const bridge = readBrowserShellSource('native/macos-settings/src/common/chrome_import_access.inc.mm')
+  assert.match(bridge, /RadiusChromeImportSecurityScopedBookmark/)
+  assert.match(bridge, /bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope/)
+  assert.match(bridge, /startAccessingSecurityScopedResource/)
+  assert.match(bridge, /contentsOfDirectoryAtURL/)
+})
+
 test('native NUX pins its window to light appearance', () => {
   const nativeNux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
 
@@ -200,6 +224,29 @@ test('native NUX pins its window to light appearance', () => {
     /RadiusNuxApplyLightAppearance\(self\.panel\);/,
     /RadiusAgentActivateApp\(\);/,
   ], 'NUX applies light appearance before rendering scenes')
+})
+
+test('Chrome permission recovery is conditional and retains the import host', () => {
+  const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
+  const nativeDialog = readBrowserShellSource('native/macos-settings/src/controllers/dialogs/browser_import_dialog_window.inc.mm')
+  const access = readBrowserShellSource('native/macos-settings/src/dialogs/browser-import/chrome_access.inc.mm')
+
+  assert.match(dialog, /chromeAccessRequired && !byBrowser\.has\('chrome'\)/)
+  assert.match(dialog, /if \(result\.chromeAccessGranted\)[\s\S]*?discovered = await discoverBrowserImportsWithGrantedAccess\(\)[\s\S]*?resumeChromeImport = true/)
+  assert.match(dialog, /bridge\.restoreChromeImportAccess\(\)[\s\S]*?await discoverBrowserImportsWithGrantedAccess\(\)/)
+  assert.doesNotMatch(dialog, /\bdiscoverBrowserImports\(/)
+  assert.match(dialog, /Chrome is accessible, but no profiles were found/)
+  assert.match(nativeDialog, /\[selectedBrowserId isEqualToString:@"chrome"\] && chromeAccessRequired/)
+  assert.match(nativeDialog, /BOOL reusingImportPanel = resumeChromeImport/)
+  assert.match(nativeDialog, /panel = self\.browserImportPanel/)
+  assert.match(access, /Give Radius access to Google Chrome/)
+  assert.match(access, /SettingsAssetImage\(@"settings\/browser-import\/chrome-import-access-hero\.png"\)/)
+  assert.match(access, /beginSheetModalForWindow:window/)
+  assert.match(access, /if \(response != NSModalResponseOK\) \{\s*EmitChromeImportAccessEvent\(@"cancelled",[^\n]+\);\s*return;/)
+  assert.match(access, /kBrowserImportChromeAccessGrantedResponse[\s\S]*?closePanel:NO/)
+  assert.match(access, /kBrowserImportSkipResponse[\s\S]*?closePanel:NO/)
+  assert.doesNotMatch(access, /Checking Google Chrome profiles/)
+  assert.match(nativeDialog, /accessResponse == kBrowserImportChromeAccessGrantedResponse[\s\S]*?chromeAccessGranted = YES;[\s\S]*?shouldShowPasswordPrompt = YES;[\s\S]*?continue;/)
 })
 
 test('native NUX keeps text-bearing cards on integral geometry', () => {
@@ -259,9 +306,9 @@ test('NUX import handoff keeps the existing panel in place', () => {
   const main = readBrowserShellSource('src/main/index.ts')
   const nativeBridge = readNativeSettingsSource()
 
-  assert.match(main, /scheduleNativeNuxBrowserImportDiscoveryPrewarm/)
-  assert.match(main, /const discovered = await resolveNativeNuxBrowserImportDiscovery\(\)/)
-  assert.match(main, /await importFromAnotherBrowser\(\{\s*mode: 'nux',\s*\.\.\.\(discovered \? \{ discovered \} : \{\}\),\s*\}\)/)
+  assert.match(main, /nativeNuxBrowserImportDiscovery\.prewarm/)
+  assert.match(main, /const discovered = await nativeNuxBrowserImportDiscovery\.consume\(\)/)
+  assert.match(main, /await importFromAnotherBrowser\(\{\s*mode: 'nux',\s*discovered,\s*\}\)/)
   assert.match(main, /const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses\(\)[\s\S]*?bridge\.updateNuxWindow\(\{\s*phase: 'subscription',\s*agentHarnesses: nativeNuxAgentHarnesses\(\),\s*authenticatedHarnesses,\s*assets: nativeNuxAssets\(\),\s*\}\)/)
   assert.match(nativeBridge, /- \(void\)startImport:\(id\)sender \{[\s\S]*?if \(self\.importStartRequested\) return;[\s\S]*?EmitNuxActionPayload\(@\{@"type" : @"start-import"\}\)/)
   assert.doesNotMatch(nativeBridge, /- \(void\)startImport:\(id\)sender \{[\s\S]*?\[self renderImportLoadingScene\]/)
@@ -269,7 +316,7 @@ test('NUX import handoff keeps the existing panel in place', () => {
   assert.match(nativeBridge, /closeWindow:NO/)
   assert.match(nativeBridge, /BOOL isAlreadyImportPhase = \[self\.phase isEqualToString:@"import"\] && self\.currentSceneContainer\.superview == self\.sceneView/)
   assert.match(nativeBridge, /nux-import-content-opacity-in/)
-  assert.match(nativeBridge, /if \(!isEmbeddedNuxPresentation\) \{\s*\[panel center\];\s*RadiusAgentApplyWindowPlacement\(panel\);\s*\}/)
+  assert.match(nativeBridge, /if \(!isEmbeddedNuxPresentation && !reusingImportPanel\) \{\s*\[panel center\];\s*RadiusAgentApplyWindowPlacement\(panel\);\s*\}/)
   assert.doesNotMatch(nativeBridge, /\[panel center\];\s*\[panel makeKeyAndOrderFront:nil\];/)
 })
 
@@ -750,7 +797,7 @@ test('startup NUX is the first fresh-user surface before browser windows restore
 
   assert.match(main, /const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state\.json'/)
   assert.match(main, /function shouldPlayNativeNuxOnStartup\(hasStoredProfilesBeforeBootstrap: boolean\): boolean \{[\s\S]*?if \(hasCompletedNativeNuxStartup\(state\)\) return false[\s\S]*?if \(hasStartedNativeNuxStartup\(state\)\) return true[\s\S]*?return !hasStoredProfilesBeforeBootstrap/)
-  assert.match(main, /async function playStartupNativeNux\(\): Promise<boolean> \{[\s\S]*?markNativeNuxStartupStarted\(\)[\s\S]*?startupNativeNuxInProgress = true[\s\S]*?bridge\.showNuxWindow\([\s\S]*?phase: 'splash'[\s\S]*?onClose: \(\) => \{[\s\S]*?nativeNuxAnalytics\.finish\(startupNativeNuxCloseRequestedAsCompletion\)[\s\S]*?finish\(true\)[\s\S]*?hydrateNativeNuxStamp\(bridge\)[\s\S]*?scheduleNativeNuxBrowserImportDiscoveryPrewarm\(\)/)
+  assert.match(main, /async function playStartupNativeNux\(\): Promise<boolean> \{[\s\S]*?markNativeNuxStartupStarted\(\)[\s\S]*?startupNativeNuxInProgress = true[\s\S]*?nativeNuxBrowserImportDiscovery\.prewarm\(\)[\s\S]*?bridge\.showNuxWindow\([\s\S]*?phase: 'splash'[\s\S]*?onClose: \(\) => \{[\s\S]*?nativeNuxAnalytics\.finish\(startupNativeNuxCloseRequestedAsCompletion\)[\s\S]*?finish\(true\)[\s\S]*?hydrateNativeNuxStamp\(bridge\)/)
   assert.match(main, /async function restoreStartupNuxOrInitialBrowserWindows\([\s\S]*?await playStartupNativeNux\(\)[\s\S]*?shouldSeedNativeNuxGettingStartedTabs\(\)[\s\S]*?restoreInitialBrowserWindows\(\{[\s\S]*?seedGettingStartedTabs: shouldSeedGettingStartedTabs/)
   assert.match(main, /function markNativeNuxStartupCompleted\(\): void \{[\s\S]*?gettingStartedTabsPending: true/)
   assert.match(main, /function markNativeNuxGettingStartedTabsSeeded\(\): void \{[\s\S]*?gettingStartedTabsPending: false[\s\S]*?gettingStartedTabsSeededAtMs: Date\.now\(\)/)

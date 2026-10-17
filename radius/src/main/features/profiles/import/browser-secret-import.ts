@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { session } from 'electron'
+import { app, session } from 'electron'
 import {
   extractBrowserProfiles,
   extractChromiumCookiesFromProfile,
@@ -38,6 +38,8 @@ type ImportedCookie = {
   sameSite?: CookieSameSite
   partitionKey?: CookiePartitionKey
   expiresUnixSeconds?: number
+  createdAt?: number
+  lastAccessedAt?: number
 }
 
 type CookieSameSite = 'unspecified' | 'no_restriction' | 'lax' | 'strict'
@@ -58,6 +60,8 @@ type CookieSetDetails = {
   secure?: boolean
   httpOnly?: boolean
   expirationDate?: number
+  creationDate: number
+  lastAccessDate: number
   sameSite?: CookieSameSite
   partitionKey?: CookiePartitionKey
 }
@@ -137,6 +141,9 @@ type SecretAccessResult = {
 const SECRET_IMPORT_SURFACES = ['cookies', 'passwords', 'creditCards'] as const
 const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] as const
 const PASSWORD_IMPORT_CHUNK_SIZE = 250
+// A lost network-service callback must not leave the native import wizard open
+// indefinitely. This bounds each cookie write/flush, not the whole import.
+const COOKIE_STORE_OPERATION_TIMEOUT_MS = 15_000
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
 const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
 
@@ -489,6 +496,8 @@ function importedCookieFromExtracted(cookie: ExtractedCookie): ImportedCookie {
     ...(sameSite ? { sameSite } : {}),
     ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
     expiresUnixSeconds: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+    createdAt: cookie.createdAt,
+    lastAccessedAt: cookie.lastAccessedAt,
   }
 }
 
@@ -559,6 +568,8 @@ function readSafariCookies(profilePath: string): { cookies: ImportedCookie[]; wa
       hasExpire: cookie.hasExpire === true,
       persistent: cookie.persistent === true,
       expiresUnixSeconds: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+      createdAt: cookie.createdAt,
+      lastAccessedAt: cookie.lastAccessedAt,
     })),
     warnings: result.warnings.map((warning) => warning.message),
   }
@@ -639,6 +650,12 @@ function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
 
   if (!cookie.name || !cookie.host) return null
 
+  const now = Date.now()
+  const timestamp = (milliseconds: number | undefined) =>
+    typeof milliseconds === 'number' && Number.isFinite(milliseconds) && milliseconds > 0
+      ? Math.min(milliseconds, now) / 1000
+      : now / 1000
+
   return {
     url: targetUrlForCookie({ ...cookie, secure, path }),
     name: cookie.name,
@@ -647,9 +664,41 @@ function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
     path,
     secure,
     httpOnly: cookie.httpOnly,
+    // Electron leaves omitted access times null. Once the global cookie limit
+    // is reached, Chromium's GC asserts on those null times and crashes the
+    // network service. Preserve source times and fill missing/invalid values.
+    creationDate: timestamp(cookie.createdAt),
+    lastAccessDate: timestamp(cookie.lastAccessedAt),
     ...(cookie.expiresUnixSeconds ? { expirationDate: cookie.expiresUnixSeconds } : {}),
     sameSite,
     ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
+  }
+}
+
+class CookieImportInterruptedError extends Error {}
+
+async function runCookieStoreOperation(operation: () => Promise<void>): Promise<void> {
+  let cleanup = () => {}
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onProcessGone = (_event: unknown, details: { type: string; serviceName?: string }) => {
+        if (details.type === 'Utility' && details.serviceName === 'network.mojom.NetworkService') {
+          reject(new CookieImportInterruptedError('Cookie import stopped because the browser network service exited. Please retry the import.'))
+        }
+      }
+      app.on('child-process-gone', onProcessGone)
+      const timeout = setTimeout(() => {
+        reject(new CookieImportInterruptedError('Cookie import stopped because the browser cookie store did not respond. Please retry the import.'))
+      }, COOKIE_STORE_OPERATION_TIMEOUT_MS)
+      cleanup = () => {
+        clearTimeout(timeout)
+        app.removeListener('child-process-gone', onProcessGone)
+      }
+      // Observe late completion/rejection too, after a crash or timeout wins.
+      Promise.resolve().then(operation).then(resolve, reject)
+    })
+  } finally {
+    cleanup()
   }
 }
 
@@ -668,14 +717,15 @@ async function setCookiesOnProfile(profile: BrowserShellProfileRecord, cookies: 
       continue
     }
     try {
-      await browserSession.cookies.set(details)
+      await runCookieStoreOperation(() => browserSession.cookies.set(details))
       importedCount += 1
-    } catch {
+    } catch (error) {
+      if (error instanceof CookieImportInterruptedError) throw error
       skippedCount += 1
     }
   }
 
-  await browserSession.cookies.flushStore?.()
+  await runCookieStoreOperation(async () => { await browserSession.cookies.flushStore?.() })
 
   return { importedCount, skippedCount, warnings: [] }
 }
@@ -688,7 +738,7 @@ export async function importCookiesToProfile(options: {
 }): Promise<SecretImportResult> {
   try {
     if (options.sourceBrowser === 'firefox') {
-      return setCookiesOnProfile(options.profile, readFirefoxCookies(options.cookieDbPath))
+      return await setCookiesOnProfile(options.profile, readFirefoxCookies(options.cookieDbPath))
     }
     if (options.sourceBrowser === 'safari') {
       const result = readSafariCookies(options.cookieDbPath)
@@ -701,11 +751,14 @@ export async function importCookiesToProfile(options: {
 
     const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
     const secret = deriveChromiumMacSecret(password)
-    return setCookiesOnProfile(
+    return await setCookiesOnProfile(
       options.profile,
       readChromiumCookies(options.sourceBrowser, options.sourceProfilePath, secret),
     )
   } catch (error) {
+    // Let the orchestrator mark this profile failed and close the progress
+    // screen. Retrying every remaining cookie would repeat the same timeout.
+    if (error instanceof CookieImportInterruptedError) throw error
     return {
       importedCount: 0,
       skippedCount: 0,

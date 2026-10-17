@@ -37,6 +37,7 @@
 
 @interface BrandImportHeroView : NSView
 @property(nonatomic, strong) NSImage* image;
+@property(nonatomic, strong) NSColor* backgroundColor;
 - (instancetype)initWithFrame:(NSRect)frame image:(NSImage*)image;
 @end
 
@@ -46,6 +47,7 @@
   self = [super initWithFrame:frame];
   if (!self) return nil;
   self.image = image;
+  self.backgroundColor = HexColor(0x0F1614);
   self.wantsLayer = YES;
   self.layer.masksToBounds = YES;
   self.layer.contentsScale = NSScreen.mainScreen.backingScaleFactor ?: 2.0;
@@ -59,7 +61,7 @@
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
   NSRect bounds = self.bounds;
-  [HexColor(0x0F1614) setFill];
+  [self.backgroundColor setFill];
   NSRectFill(bounds);
 
   NSGraphicsContext* context = NSGraphicsContext.currentContext;

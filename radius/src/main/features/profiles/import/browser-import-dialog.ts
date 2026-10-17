@@ -20,7 +20,10 @@ import {
 } from '@main/features/settings/native-settings-bridge'
 
 import { refreshDiaPinnedTabsForSelectedProfiles } from './browser-import-discovery'
-import { discoverBrowserImportsInBackground } from './browser-import-discovery-background.ts'
+import {
+  discoverBrowserImportsInBackground,
+  discoverBrowserImportsWithGrantedAccess,
+} from './browser-import-discovery-background.ts'
 import { runBrowserImport } from './browser-import-orchestrator'
 import { prepareBrowserSecretImportAccess } from './browser-secret-import'
 import {
@@ -32,6 +35,7 @@ import {
 } from './lib/source-favicon-maps.ts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
 
 const BROWSER_CARD_COLORS: Record<BrowserImportSource, number> = {
   arc: 0x5646E8,
@@ -58,6 +62,8 @@ const IMPORT_PROGRESS_PAINT_DELAY_MS = 50
 export type BrowserImportWizardOptions = {
   presentationMode?: BrowserImportDialogPresentationMode
   discovered?: DiscoverBrowserImportsResult
+  /** Dev menu override: show the access step once per wizard, even with a saved grant. */
+  forceChromeAccess?: boolean
 }
 
 type ImportItemDef = {
@@ -391,7 +397,10 @@ function waitForImportProgressPaint(): Promise<void> {
   })
 }
 
-function buildBrowserCards(profiles: readonly DiscoveredBrowserImportProfile[]): BrowserImportDialogCard[] {
+function buildBrowserCards(
+  profiles: readonly DiscoveredBrowserImportProfile[],
+  chromeAccessRequired: boolean,
+): BrowserImportDialogCard[] {
   const byBrowser = new Map<BrowserImportSource, DiscoveredBrowserImportProfile[]>()
   const faviconCache = new Map<string, SourceFaviconMaps>()
   const arcSidebarFaviconCache = new Map<string, Map<string, string>>()
@@ -441,6 +450,21 @@ function buildBrowserCards(profiles: readonly DiscoveredBrowserImportProfile[]):
         : {}),
     })
   }
+  // Discovery cannot enumerate protected profiles, but Chrome must remain selectable
+  // so the user can reach the conditional access step.
+  if (chromeAccessRequired && !byBrowser.has('chrome')) {
+    const logoAsset = BROWSER_LOGO_ASSETS.chrome
+    cards.unshift({
+      browser: 'chrome',
+      browserName: 'Google Chrome',
+      profileCount: 0,
+      profileNames: [],
+      profiles: [],
+      importItems: [],
+      colorHex: BROWSER_CARD_COLORS.chrome,
+      ...(logoAsset ? { iconImagePath: resolveBrowserShellAssetPath(logoAsset.path), iconSize: logoAsset.iconSize } : {}),
+    })
+  }
   return cards
 }
 
@@ -453,39 +477,128 @@ export async function runChromeBrowserImportWizard(
 export async function runBrowserImportWizard(
   options: BrowserImportWizardOptions = {},
 ): Promise<BrowserShellProfileRecord[]> {
-  const discovered = options.discovered ?? await discoverBrowserImportsInBackground()
-  if (discovered.profiles.length === 0) {
-    await dialog.showMessageBox({
-      type: 'info',
-      message: 'No browser profiles found',
-      detail: 'Radius did not find any local Chrome, Safari, Arc, Dia, Firefox, or Brave profiles available to import on this Mac.',
-    })
-    return []
+  const startedAt = Date.now()
+  const presentationMode = options.presentationMode ?? 'standalone'
+  captureBrowserImportFlowEvent('wizard', 'started', { presentationMode })
+  try {
+    return await runBrowserImportWizardFlow(options)
+  } catch (error) {
+    captureBrowserImportFlowEvent('wizard', 'failed', { presentationMode, elapsedMs: Date.now() - startedAt }, error)
+    throw error
   }
+}
 
+async function runBrowserImportWizardFlow(
+  options: BrowserImportWizardOptions,
+): Promise<BrowserShellProfileRecord[]> {
+  let discovered = options.discovered ?? await discoverBrowserImportsInBackground()
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
     throw new Error('The macOS native browser import dialog is unavailable.')
   }
 
-  const browserCards = buildBrowserCards(discovered.profiles)
   const presentationMode = options.presentationMode ?? 'standalone'
-  const result = bridge.showBrowserImportDialog({
-    profileCount: discovered.profiles.length,
-    browserCount: browserCards.length,
-    browserCards,
-    passwordPromptCount: discovered.profiles.length,
-    passwordPromptImagePath: resolveBrowserShellAssetPath(
-      'settings/browser-import/password-import-allow.png',
-    ),
-    safariExportImagePath: resolveBrowserShellAssetPath(
-      'settings/browser-import/safari-export-menu.png',
-    ),
-    targetAppName: 'Radius',
-    presentationMode,
-  })
+  let forceChromeAccess = !app.isPackaged && options.forceChromeAccess === true
+  const chromeAccessWarning = () => forceChromeAccess || discovered.warnings.some((entry) =>
+    entry.startsWith('macos_chrome_data_access_required:'),
+  )
+  let chromeAccessActive = false
+  if (!forceChromeAccess && chromeAccessWarning()) {
+    chromeAccessActive = bridge.restoreChromeImportAccess()
+    captureBrowserImportFlowEvent('chrome-access', chromeAccessActive ? 'restored' : 'restore-unavailable', { presentationMode })
+    if (chromeAccessActive) discovered = await discoverBrowserImportsWithGrantedAccess()
+  }
+  let accessAttempt = 0
+  let resumeChromeImport = false
+  let result: ReturnType<MacNativeSettingsBridge['showBrowserImportDialog']>
+  for (;;) {
+    if (discovered.profiles.length === 0 && discovered.warnings.length === 0 && !chromeAccessWarning()) {
+      captureBrowserImportFlowEvent('wizard', 'empty', { presentationMode })
+      await dialog.showMessageBox({
+        type: 'info',
+        message: 'No browser profiles found',
+        detail: 'Radius did not find any local Chrome, Safari, Arc, Dia, Firefox, or Brave profiles available to import on this Mac.',
+      })
+      return []
+    }
+
+    const browserCards = buildBrowserCards(discovered.profiles, chromeAccessWarning())
+    const forcedAccess = forceChromeAccess
+    result = bridge.showBrowserImportDialog({
+      profileCount: discovered.profiles.length,
+      browserCount: browserCards.length,
+      browserCards,
+      warnings: discovered.warnings.filter((entry) =>
+        !entry.startsWith('macos_chrome_data_access_required:'),
+      ),
+      chromeAccessRequired: chromeAccessWarning(),
+      resumeChromeImport,
+      passwordPromptCount: discovered.profiles.length,
+      passwordPromptImagePath: resolveBrowserShellAssetPath(
+        'settings/browser-import/password-import-allow.png',
+      ),
+      safariExportImagePath: resolveBrowserShellAssetPath(
+        'settings/browser-import/safari-export-menu.png',
+      ),
+      targetAppName: 'Radius',
+      presentationMode,
+    }, (outcome, elapsedMs) => {
+      if (outcome === 'requested') accessAttempt++
+      captureBrowserImportFlowEvent('chrome-access', outcome, {
+        presentationMode, elapsedMs, attempt: accessAttempt, forcedAccess,
+      })
+    })
+    if (result.chromeAccessGranted) {
+      // The override applies to the next wizard again, not to this grant's retry loop.
+      forceChromeAccess = false
+      if (!result.confirmed) {
+        captureBrowserImportFlowEvent('wizard', 'cancelled', { presentationMode })
+        return []
+      }
+      // A thread shares the native sheet's process-wide security scope while
+      // keeping the filesystem sweep off the AppKit/main event loop. Consent
+      // has already finished; show the normal loading screen before the scan.
+      chromeAccessActive = true
+      if (!bridge.showBrowserImportProgress({ includeSecrets: result.importPasswords })) {
+        bridge.closeBrowserImportDialog()
+        throw new Error('The browser import progress view is unavailable.')
+      }
+      await waitForImportProgressPaint()
+      try {
+        discovered = await discoverBrowserImportsWithGrantedAccess()
+      } catch (error) {
+        bridge.closeBrowserImportDialog()
+        throw error
+      }
+      resumeChromeImport = true
+      if (chromeAccessWarning()) {
+        captureBrowserImportFlowEvent('chrome-access', 'still-unreadable', { presentationMode, attempt: accessAttempt })
+        continue
+      }
+      const chromeProfiles = discovered.profiles.filter((profile) => profile.browser === 'chrome')
+      if (chromeProfiles.length === 0) {
+        captureBrowserImportFlowEvent('chrome-access', 'empty', { presentationMode, attempt: accessAttempt })
+        discovered = {
+          ...discovered,
+          warnings: [...discovered.warnings, 'Chrome is accessible, but no profiles were found. Open Chrome to create a profile, then try again.'],
+        }
+        continue
+      }
+      // Profiles could not be selected before permission. Match the previous
+      // post-grant default of selecting all discovered Chrome profiles.
+      result = { ...result, selectedProfileIds: chromeProfiles.map((profile) => profile.id) }
+      break
+    }
+    resumeChromeImport = false
+    if (!result.rediscover) break
+    captureBrowserImportFlowEvent('wizard', 'retry', { presentationMode })
+    discovered = await (chromeAccessActive
+      ? discoverBrowserImportsWithGrantedAccess()
+      : discoverBrowserImportsInBackground())
+  }
 
   if (!result.confirmed) {
+    captureBrowserImportFlowEvent('wizard', 'cancelled', { presentationMode })
     return []
   }
 
@@ -497,6 +610,7 @@ export async function runBrowserImportWizard(
     (!hasProfileSelection || selectedProfileIds.has(profile.id)),
   )
   if (selectedProfiles.length === 0) {
+    captureBrowserImportFlowEvent('wizard', 'skipped', { presentationMode })
     bridge.closeBrowserImportDialog()
     return []
   }
@@ -548,10 +662,15 @@ export async function runBrowserImportWizard(
       importPasswords: selectedProfiles.some((profile) => canImportPasswords(profile)),
       importCreditCards: selectedProfiles.some((profile) => canImportCreditCards(profile)),
     })
-    bridge.showBrowserImportProgress({
+    const progressShown = bridge.showBrowserImportProgress({
       includeSecrets: progressItems.some((item) => item.requiresPasswordImport === true),
       importItemIds: progressItems.map((item) => item.id),
+      importItems: progressItems,
     })
+    if (!progressShown) {
+      bridge.closeBrowserImportDialog()
+      throw new Error('The browser import progress view is unavailable.')
+    }
     await waitForImportProgressPaint()
   }
 
@@ -615,6 +734,12 @@ export async function runBrowserImportWizard(
       })
     }
     secretImportAvailableSources = new Set(secretAccess.availableSources)
+    const unavailableSourceCount = new Set(requestedSecretProfiles
+      .filter(profile => !secretImportAvailableSources?.has(profile.browser))
+      .map(profile => profile.browser)).size
+    captureBrowserImportFlowEvent('secret-access', unavailableSourceCount > 0 ? 'unavailable' : 'completed', {
+      presentationMode, unavailableSourceCount, warningCount: secretAccessWarnings.length,
+    })
   }
 
   const importInputProfiles = selectedProfiles.map((profile) => ({
@@ -639,6 +764,11 @@ export async function runBrowserImportWizard(
   const importedProfiles = importResult.profiles
     .map((entry) => entry.profile)
     .filter((profile): profile is BrowserShellProfileRecord => profile !== null)
+  captureBrowserImportFlowEvent('wizard', importResult.warnings.length > 0 || importedProfiles.length < selectedProfiles.length ? 'partial' : 'completed', {
+    presentationMode, profileCount: importedProfiles.length,
+    failedProfileCount: selectedProfiles.length - importedProfiles.length,
+    warningCount: importResult.warnings.length,
+  })
   await showBrowserImportFailureIfNeeded(importResult)
   const preferredImportedProfile = importedProfileForSource(
     importResult,

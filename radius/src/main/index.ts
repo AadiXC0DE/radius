@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { configureDevelopmentKeychain } from '@main/lib/development-keychain'
 import { electronClipboard } from '@main/lib/electron-clipboard'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
@@ -30,6 +31,9 @@ import { registerRadiusWebUiSchemeBeforeReady } from '@main/features/radius-webu
 import { startRadiusAutomationServer, stopRadiusAutomationServer } from '@main/features/automation/automation-server'
 import { localElectronDisabledBlinkFeatures } from '@main/lib/local-electron-blink-workarounds'
 
+// Before app readiness or session creation: direct dev launches must not read
+// real Keychain items created by earlier ad-hoc reproduction builds.
+configureDevelopmentKeychain(app, process.env, process.platform)
 registerRadiusWebUiSchemeBeforeReady()
 
 const execFileAsync = promisify(execFile)
@@ -1163,6 +1167,7 @@ import {
 } from '@main/features/profiles/import/create-or-import-profile'
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
+import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-import-discovery'
 import {
   type BrowserImportLaunchResult,
   runBrowserImportLaunch,
@@ -2714,6 +2719,7 @@ type NativeNuxStampImagePaths = Pick<
 >
 
 let cachedNativeNuxStampImagePaths: NativeNuxStampImagePaths | undefined
+let devForceChromeImportAccess = false
 let pendingNativeNuxStampImagePaths: Promise<NativeNuxStampImagePaths | undefined> | null = null
 
 function resolveBundledNativeNuxStampAssetPath(stampId: string, variant: BrowserShellNuxStampAsset['variant']): string {
@@ -2833,65 +2839,17 @@ async function rerollNativeNuxStamp(bridge: MacNativeSettingsBridge, excludeId?:
   if (updated) bridge.focusNuxWindow()
 }
 
-const NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS = 750
-let nativeNuxBrowserImportDiscoverySnapshot: DiscoverBrowserImportsResult | null = null
-let nativeNuxBrowserImportDiscoveryPromise: Promise<DiscoverBrowserImportsResult> | null = null
-let nativeNuxBrowserImportDiscoveryTimer: ReturnType<typeof setTimeout> | null = null
-
-function hasNativeNuxBrowserImportDiscoverySnapshot(): boolean {
-  return nativeNuxBrowserImportDiscoverySnapshot !== null
-}
-
-function startNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsResult> {
-  if (nativeNuxBrowserImportDiscoverySnapshot) {
-    return Promise.resolve(nativeNuxBrowserImportDiscoverySnapshot)
-  }
-  if (nativeNuxBrowserImportDiscoveryPromise) {
-    return nativeNuxBrowserImportDiscoveryPromise
-  }
-  if (nativeNuxBrowserImportDiscoveryTimer) {
-    clearTimeout(nativeNuxBrowserImportDiscoveryTimer)
-    nativeNuxBrowserImportDiscoveryTimer = null
-  }
-
-  nativeNuxBrowserImportDiscoveryPromise = discoverBrowserImportsInBackground()
-    .then((discovery) => {
-      nativeNuxBrowserImportDiscoverySnapshot = discovery
-      return discovery
-    })
-    .catch((error) => {
-      nativeNuxBrowserImportDiscoveryPromise = null
-      throw error
-    })
-
-  return nativeNuxBrowserImportDiscoveryPromise
-}
-
-function scheduleNativeNuxBrowserImportDiscoveryPrewarm(): void {
-  if (
-    nativeNuxBrowserImportDiscoverySnapshot ||
-    nativeNuxBrowserImportDiscoveryPromise ||
-    nativeNuxBrowserImportDiscoveryTimer
-  ) {
-    return
-  }
-
-  nativeNuxBrowserImportDiscoveryTimer = setTimeout(() => {
-    nativeNuxBrowserImportDiscoveryTimer = null
-    void startNativeNuxBrowserImportDiscovery().catch((error) => {
-      console.warn('[browser-shell:nux] browser import discovery prewarm failed:', error)
-    })
-  }, NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS)
-}
-
-async function resolveNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsResult | undefined> {
-  try {
-    return await startNativeNuxBrowserImportDiscovery()
-  } catch (error) {
-    console.warn('[browser-shell:nux] browser import discovery unavailable:', error)
-    return undefined
-  }
-}
+const nativeNuxBrowserImportDiscovery = createNuxBrowserImportDiscovery(async () => {
+  const startedAt = performance.now()
+  startupDebug('main:nux-browser-import-discovery:start')
+  const discovery = await discoverBrowserImportsInBackground()
+  startupDebug('main:nux-browser-import-discovery:ready', {
+    elapsedMs: Math.round(performance.now() - startedAt),
+    profileCount: discovery.profiles.length,
+    warningCount: discovery.warnings.length,
+  })
+  return discovery
+})
 
 function nativeNuxFirstName(session: BrowserShellWorkOSAuthSession): string {
   const displayName = getWorkOSAuthUserDisplayName(session.user).trim()
@@ -2940,7 +2898,6 @@ function showNativeNuxWelcomeAfterAuth(
   bridge: MacNativeSettingsBridge,
   session: BrowserShellWorkOSAuthSession,
 ): void {
-  scheduleNativeNuxBrowserImportDiscoveryPrewarm()
   const updated = bridge.updateNuxWindow({
     phase: 'welcome',
     firstName: nativeNuxFirstName(session),
@@ -3556,7 +3513,6 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'start-auth') {
     nativeNuxPendingEmailVerification = null
-    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: 'signup',
@@ -3591,7 +3547,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     if (nativeNuxImportInFlight) return
     nativeNuxImportInFlight = true
     try {
-      const discoveryIsReady = hasNativeNuxBrowserImportDiscoverySnapshot()
+      const discoveryIsReady = nativeNuxBrowserImportDiscovery.hasSnapshot()
       const updated = discoveryIsReady
         ? true
         : bridge.updateNuxWindow({
@@ -3603,11 +3559,11 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         console.warn('[browser-shell:nux] import skipped because the native NUX host is unavailable')
         return
       }
-      const discovered = await resolveNativeNuxBrowserImportDiscovery()
+      const discovered = await nativeNuxBrowserImportDiscovery.consume()
       try {
         const result = await importFromAnotherBrowser({
           mode: 'nux',
-          ...(discovered ? { discovered } : {}),
+          discovered,
         })
         nativeNuxAnalytics.interaction(result ? 'import_completed' : 'import_skipped')
       } catch (error) {
@@ -3700,6 +3656,8 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
 function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
   const bridge = createMacNativeSettingsBridge()
+  nativeNuxBrowserImportDiscovery.reset()
+  nativeNuxBrowserImportDiscovery.prewarm()
   const opened = bridge.showNuxWindow(
     {
       phase: section,
@@ -3720,7 +3678,6 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
   bridge.focusNuxWindow()
   if (section !== 'import') {
     hydrateNativeNuxStamp(bridge)
-    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
   }
   if (section === 'import') {
     void handleNativeNuxAction({ type: 'start-import' })
@@ -3780,12 +3737,15 @@ async function playStartupNativeNux(): Promise<boolean> {
   startupNativeNuxInProgress = true
   startupNativeNuxCloseRequestedAsCompletion = false
   nativeNuxAnalytics.start()
+  nativeNuxBrowserImportDiscovery.reset()
+  nativeNuxBrowserImportDiscovery.prewarm()
   return new Promise<boolean>((resolve) => {
     let settled = false
     const finish = (completed: boolean): void => {
       if (settled) return
       settled = true
       startupNativeNuxInProgress = false
+      nativeNuxBrowserImportDiscovery.reset()
       if (completed) markNativeNuxStartupCompleted()
       resolve(completed)
     }
@@ -3818,7 +3778,6 @@ async function playStartupNativeNux(): Promise<boolean> {
 
     bridge.focusNuxWindow()
     hydrateNativeNuxStamp(bridge)
-    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
   })
 }
 
@@ -3930,6 +3889,11 @@ function refreshApplicationMenu(): void {
       openFileViewerLab: openFileViewerLabFromDevMenu,
       unboxNux: unboxNuxFromDevMenu,
       replayNux: replayNuxFromDevMenu,
+      forceChromeImportAccess: devForceChromeImportAccess,
+      setForceChromeImportAccess: (enabled) => {
+        devForceChromeImportAccess = enabled
+        refreshApplicationMenu()
+      },
     },
   })
 }
@@ -5644,6 +5608,7 @@ async function importFromAnotherBrowser(options: {
       runBrowserImportWizard: () =>
         runChromeBrowserImportWizard({
           presentationMode: options.mode === 'nux' ? 'nux' : 'standalone',
+          forceChromeAccess: devForceChromeImportAccess,
           ...(options.discovered ? { discovered: options.discovered } : {}),
         }),
       setDefaultProfile: (profileId) => {
