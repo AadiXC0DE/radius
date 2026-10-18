@@ -37,6 +37,7 @@ export type ChatWorkBlockSegmentRenderManifest =
       kind: 'steering'
       /** Zero-based index into the turn's steering user messages. */
       steerOrdinal: number
+      steeringSource?: string
       status: ChatTextRenderManifest
     }
   | { kind: 'reconnecting'; status: ChatTextRenderManifest }
@@ -80,7 +81,7 @@ export interface ChatWorkBlockRenderSource {
 
 export type ChatWorkBlockSegmentRenderSource =
   | { kind: 'work' }
-  | { kind: 'steering'; steerOrdinal: number; status: string }
+  | { kind: 'steering'; steerOrdinal: number; steeringSource?: string; status: string }
   | { kind: 'reconnecting'; status: string }
 
 /**
@@ -508,7 +509,10 @@ function appendRunSource(
           block.itemCount += 1
           boundedPush(block.pinnedStatusBlocks, visibleStatus, MAX_TEXT_BLOCKS)
         }
-        block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: visibleStatus })
+        block.segments.push({
+          kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: visibleStatus,
+          ...(typeof item.details?.steeringSource === 'string' ? { steeringSource: item.details.steeringSource } : {}),
+        })
         state.nextSteerOrdinal += 1
       } else {
         block.itemCount += 1
@@ -576,7 +580,7 @@ function buildWorkManifest(block: ChatWorkBlockRenderSource): ChatWorkBlockRende
       if (segment.kind === 'work') return segment
       const status = buildChatTextRenderManifest(segment.status)
       return segment.kind === 'steering'
-        ? { kind: 'steering' as const, steerOrdinal: segment.steerOrdinal, status }
+        ? { ...segment, status }
         : { kind: 'reconnecting' as const, status }
     }),
   }

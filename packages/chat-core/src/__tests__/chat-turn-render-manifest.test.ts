@@ -157,7 +157,7 @@ describe('chat turn render manifest', () => {
     expect(source.finalAssistantBlocks).toEqual(['Done.\n```ts\nconst answer = 42\n```'])
     expect(source.workBlocks[0]?.segments).toEqual([
       { kind: 'work' },
-      { kind: 'steering', steerOrdinal: 0, status },
+      { kind: 'steering', steerOrdinal: 0, status, ...(steeringSource ? { steeringSource } : {}) },
     ])
     expect(manifest.version).toBe(2)
     expect(manifest.workBlocks).toHaveLength(1)
@@ -173,6 +173,7 @@ describe('chat turn render manifest', () => {
       {
         kind: 'steering',
         steerOrdinal: 0,
+        ...(steeringSource ? { steeringSource } : {}),
         status: buildChatTextRenderManifest(status),
       },
     ])

@@ -413,7 +413,10 @@ function appendRunSource(run, source, state) {
                     block.itemCount += 1;
                     boundedPush(block.pinnedStatusBlocks, visibleStatus, MAX_TEXT_BLOCKS);
                 }
-                block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: visibleStatus });
+                block.segments.push({
+                    kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: visibleStatus,
+                    ...(typeof item.details?.steeringSource === 'string' ? { steeringSource: item.details.steeringSource } : {}),
+                });
                 state.nextSteerOrdinal += 1;
             }
             else {
@@ -480,7 +483,7 @@ function buildWorkManifest(block) {
                 return segment;
             const status = buildChatTextRenderManifest(segment.status);
             return segment.kind === 'steering'
-                ? { kind: 'steering', steerOrdinal: segment.steerOrdinal, status }
+                ? { ...segment, status }
                 : { kind: 'reconnecting', status };
         }),
     };

@@ -829,6 +829,38 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(reserved).toBe(getCachedChatUserMessageHeight(userEntry('u', 0, 0), 760) + 156 + 4 + (suppressActions ? 0 : 40))
   })
 
+  it.each([true, false])('keeps legacy answer geometry stable through hydration (source retained: %s)', async (retainSource) => {
+    const run = steeringBoundaryRun('legacy-answer', 0)
+    run.items = run.items.filter((item) => item.kind === 'assistant' || (item.kind === 'system' && item.presentation === 'steering'))
+    const source = buildChatTurnRestorationSource([run])!
+    const pending: AgentRunEntry = { ...run, items: [{
+      kind: 'system', key: 'pending', level: 'info', display: 'status', message: 'Loading',
+      details: {
+        projectionPending: true,
+        projectionPendingRenderManifest: buildChatTurnRenderManifest([run]),
+        projectionPendingLayoutPlan: getCachedChatTurnLayoutPlanFromSource(source, 760),
+        ...(retainSource ? { projectionPendingRenderSource: source } : {}),
+      },
+    }] }
+    const entries = [userEntry('user', 0, 0), {
+      ...userEntry('answer', 0, 1), messageIndex: 1, text: 'Format? Markdown', delivery: 'steer',
+      questionReplies: [{ questionItemId: 'format', question: 'Format?', answer: 'Markdown' }],
+    }]
+    const render = (entry: AgentRunEntry) => <ChatScrollableTranscript
+      userMessageEntries={entries} agentRunEntries={[entry]}
+      renderUserMessage={(entry) => <div>{entry.text}</div>}
+      renderAgentItem={(item) => <SharedAgentItemRenderer item={item} />}
+      visualStyle="inline-start" virtualizeTurnGroups={{}} />
+    await act(async () => root.render(render(pending)))
+    const pendingHeight = container.querySelector<HTMLElement>('[data-chat-virtual-row]')!.style.height
+    expect(container.textContent).toContain('Format? Markdown')
+    await act(async () => root.render(render(run)))
+    expect(container.querySelector<HTMLElement>('[data-chat-virtual-row]')!.style.height).toBe(pendingHeight)
+    expect(container.textContent).toContain('Format? Markdown')
+    expect(container.textContent).not.toContain('Steered conversation')
+    expect(container.querySelector('[data-streaming-style-part="worked-disclosure"]')).toBeNull()
+  })
+
   it('uses one prepared skeleton for work, reconnects, the answer, and edited files', async () => {
     const rich = reconnectingWorkRun('restored', 0, false)
     const source = buildChatTurnRestorationSource([rich])!
