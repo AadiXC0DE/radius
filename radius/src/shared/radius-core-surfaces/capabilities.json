@@ -232,6 +232,9 @@
       "projectGitTelemetry": [
         "projectGit.reportHeightTrace"
       ],
+      "projectSettingsRead": [
+        "projectSettings.get"
+      ],
       "projectSettings": [
         "projectSettings.get",
         "projectSettings.updateLocal",
@@ -332,6 +335,7 @@
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "projectSettingsRead",
         "runtime",
         "capabilities",
         "permissions",
@@ -353,6 +357,7 @@
         "skills"
       ],
       "subscriptionGroups": [
+        "projectSettings",
         "runtime",
         "permissions",
         "tabs",

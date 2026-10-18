@@ -21,7 +21,7 @@ type TipTapEditorProps = {
   className?: string
   editorRef?: React.MutableRefObject<Editor | null>
   workspacePath?: string
-  onEditorReady?: (editor: Editor) => void
+  onEditorReady?: (editor: Editor) => void | (() => void)
   htmlValue?: string
   onFocus?: () => void
   onBlur?: () => void
@@ -188,14 +188,39 @@ export function TipTapEditor({
   })
 
   React.useEffect(() => {
-    if (!editorRef || !editor) return
-    editorRef.current = editor
-  }, [editor, editorRef])
-
-  React.useEffect(() => {
     if (!editor) return
-    onEditorReadyRef.current?.(editor)
-  }, [editor])
+    let registered = false
+    let registration = 0
+    let release: void | (() => void)
+    const unregister = () => {
+      if (!registered) return
+      registered = false
+      registration += 1
+      const cleanup = release
+      release = undefined
+      if (editorRef?.current === editor) editorRef.current = null
+      cleanup?.()
+    }
+    const register = () => {
+      if (registered || editor.isDestroyed || !editor.view.dom.isConnected) return
+      registered = true
+      const currentRegistration = ++registration
+      if (editorRef) editorRef.current = editor
+      const cleanup = onEditorReadyRef.current?.(editor)
+      if (registered && currentRegistration === registration) release = cleanup
+      else cleanup?.()
+    }
+    editor.on('mount', register)
+    editor.on('unmount', unregister)
+    editor.on('destroy', unregister)
+    register()
+    return () => {
+      editor.off('mount', register)
+      editor.off('unmount', unregister)
+      editor.off('destroy', unregister)
+      unregister()
+    }
+  }, [editor, editorRef])
 
   React.useEffect(() => {
     if (!editor) return

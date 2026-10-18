@@ -804,10 +804,186 @@ test('empty-window bootstrap rejects a missing constructor restore before creati
     offTheRecord: false,
     persistedSnapshot: {
       version: 3,
-      tabs: [{ id: 'missing', url: 'https://missing.example/' }],
+      tabs: [{ id: 'missing', url: 'https://missing.example/', title: 'Private title', metadata: { projectPath: '/private/project' } }],
       groups: [],
       activeTabId: 'missing',
     },
-  }), /native startup restore invariant failed: expected 1/)
+  }), (error: Error & { code?: string; diagnostics?: unknown }) => {
+    assert.match(error.message, /native startup restore invariant failed: expected 1/)
+    assert.equal(error.code, 'NATIVE_STARTUP_RESTORE_EMPTY')
+    assert.deepEqual(error.diagnostics, {
+      expectedTabs: 1,
+      expectedGroups: 0,
+      nativeTabs: 0,
+      nativeHandles: 0,
+      managedTabs: 0,
+      nativeRevision: 9,
+      membershipComplete: true,
+      nativeValid: true,
+    })
+    assert.doesNotMatch(error.message + JSON.stringify(error.diagnostics), /missing\.example|Private title|\/private\/project/)
+    return true
+  })
   assert.equal(openCount, 0)
+})
+
+function startupConflictHarness() {
+  const service = new RendererTabSessionRestoreService()
+  const handles = [handle(11), handle(12)]
+  let native = { ...nativeRestoreResult(handles, handles).snapshot, revision: 4, groups: [],
+    states: handles.map((candidate) => ({ id: candidate.id, groupId: -1 })),
+  } as BrowserShellElectronWebContentsCurrentWindowSnapshot
+  const persisted: BrowserShellTabSessionSnapshot = { version: 3,
+    tabs: [{ id: 'a', url: 'https://one.example/', metadata: { saved: 'a' } },
+      { id: 'b', url: 'https://two.example/', metadata: { saved: 'b' } }],
+    groups: [], activeTabId: 'a' }
+  const transactions: BrowserShellElectronWebContentsTabTransaction[] = []
+  const adopted: Array<{ id: number; seedFromNative?: boolean }> = []
+  let beforeApply = (_attempt: number) => {}
+  let published = 0
+  let reads = 0
+  let current = workspaceSnapshot()
+  service.bind({}, {
+    tabManager: {
+      adopt: (candidate, options) => adopted.push({ id: candidate.id, seedFromNative: options.seedFromNative }),
+      batch: (operation) => operation(), foldNativeSnapshotOrder: () => true,
+      list: () => handles, open: () => { throw new Error('must not create tabs') },
+      allowChromeHistory: true, allowChromeSettings: true, allowChromeWebUI: true,
+      browserName: 'Radius', browserLogo: '',
+    },
+    workspaceModel: { getLatest: () => current, restoreCommittedSnapshot: (_native, projection) => {
+      current = workspaceSnapshot({ groups: projection.groups, splits: projection.splits })
+      return true
+    },
+      publishCoherent: () => { published += 1 } },
+    getCurrentWindowSnapshot: () => { reads += 1; return native },
+    getContentViewKeybindingsPreloadPath: () => undefined, getContentWebPreferences: () => '',
+    getNewtabPresentationSeed: () => null, restoreNativeSession: () => { throw new Error('no duplicate restore') },
+    warmFavicons: () => {}, onCommitted: () => {},
+    applyNativeTransaction: (transaction) => {
+      transactions.push(transaction)
+      beforeApply(transactions.length)
+      assert.equal(transaction.expectedRevision, native.revision)
+      native = { ...native, revision: native.revision + 1, states: native.states.map((state) => {
+        const update = transaction.operations.find((op) => op.type === 'setTabMetadata' && op.tab.id === state.id)
+        return update?.type === 'setTabMetadata' ? { ...state, metadata: update.metadata } : state
+      }) }
+      return { snapshot: native, acceptedRevision: native.revision, acceptedLayoutRevision: native.layoutRevision,
+        createdTabs: {}, createdTabIds: {}, groupIds: {} }
+    },
+  })
+  return {
+    service, handles, persisted, transactions, adopted,
+    native: () => native, reads: () => reads, published: () => published,
+    setBeforeApply: (fn: typeof beforeApply) => { beforeApply = fn },
+    change: (patch: Partial<typeof native>) => { native = { ...native, ...patch } },
+    run: () => service.adoptPrecreated(handles, persisted),
+  }
+}
+
+const revisionConflict = () => Object.assign(new Error('expected revision is stale'), { code: 'REVISION_CONFLICT' })
+
+test('startup adoption rereads and rebuilds repairs after an unrelated native commit', () => {
+  const h = startupConflictHarness()
+  h.setBeforeApply((attempt) => {
+    if (attempt === 1) { h.change({ revision: 5 }); throw revisionConflict() }
+  })
+  const outcome = h.run()
+  assert.deepEqual(h.transactions.map((tx) => tx.expectedRevision), [4, 5])
+  assert.equal(h.reads(), 2)
+  assert.equal(h.published(), 1)
+  assert.equal(outcome?.nativeSnapshot.revision, 6)
+  assert.deepEqual(h.native().states.map((s) => s.metadata), [{ saved: 'a' }, { saved: 'b' }])
+})
+
+test('startup reconciliation preserves concurrent metadata and repairs only untouched tabs', () => {
+  const h = startupConflictHarness()
+  h.setBeforeApply((attempt) => {
+    if (attempt === 1) {
+      h.change({ revision: 5, states: [{ id: 11, metadata: { newer: true } }, { id: 12 }] })
+      throw revisionConflict()
+    }
+  })
+  const outcome = h.run()
+  assert.deepEqual(h.transactions[1].operations.map((op) => op.type === 'setTabMetadata' ? op.tab.id : op.type), [12])
+  assert.deepEqual(h.native().states.map((s) => s.metadata), [{ newer: true }, { saved: 'b' }])
+  assert.deepEqual(outcome?.persistedSnapshot?.tabs[0].metadata, { newer: true }, 'chat adoption must also receive current metadata')
+  assert.ok(h.adopted.every((entry) => entry.seedFromNative), 'do not re-seed persisted metadata after a conflict')
+})
+
+test('startup reconciliation does not recreate a tab removed by the competing native commit', () => {
+  const h = startupConflictHarness()
+  h.setBeforeApply((attempt) => {
+    if (attempt === 1) {
+      h.change({ revision: 5, ids: [12], handles: [h.handles[1]], states: [{ id: 12 }], activeTabId: 12 })
+      throw revisionConflict()
+    }
+  })
+  const outcome = h.run()
+  assert.deepEqual(outcome?.restoredTabIds, [12])
+  assert.equal(outcome?.activeTabId, 12)
+  assert.deepEqual(h.adopted.map((entry) => entry.id), [12])
+})
+
+test('startup reconciliation stops when another writer has already applied all repairs', () => {
+  const h = startupConflictHarness()
+  h.setBeforeApply(() => {
+    h.change({ revision: 5, states: [{ id: 11, metadata: { saved: 'a' } }, { id: 12, metadata: { saved: 'b' } }] })
+    throw revisionConflict()
+  })
+  assert.equal(h.run()?.nativeSnapshot.revision, 5)
+  assert.equal(h.transactions.length, 1)
+  assert.equal(h.published(), 1)
+})
+
+test('startup reconciliation bounds conflicts and never retries ambiguous failures', () => {
+  const h = startupConflictHarness()
+  h.setBeforeApply(() => { h.change({ revision: h.native().revision + 1 }); throw revisionConflict() })
+  assert.throws(h.run, { code: 'REVISION_CONFLICT' })
+  assert.equal(h.transactions.length, 3)
+  assert.equal(h.published(), 0)
+  const ambiguous = startupConflictHarness()
+  ambiguous.setBeforeApply(() => { throw new Error('expected revision is stale') })
+  assert.throws(ambiguous.run, /expected revision/)
+  assert.equal(ambiguous.transactions.length, 1)
+  assert.equal(ambiguous.published(), 0)
+})
+
+test('startup rebase preserves a newer native layout rather than replaying the saved split', () => {
+  const h = startupConflictHarness()
+  h.persisted.layout = {
+    slots: [{ id: 'saved', root: { kind: 'split', id: 'saved-split', axis: 'vertical',
+      children: [{ kind: 'leaf', id: 'a', tabId: 'a' }, { kind: 'leaf', id: 'b', tabId: 'b' }], sizes: [0.5, 0.5] } }],
+    activeSlotId: 'saved', focusedCellId: 'a',
+  }
+  const newerLayout = h.native().layout
+  h.setBeforeApply((attempt) => {
+    if (attempt === 1) { h.change({ revision: 5, layoutRevision: 5 }); throw revisionConflict() }
+  })
+  const outcome = h.run()
+  assert.ok(h.transactions[0].operations.some((op) => op.type === 'setLayout'))
+  assert.ok(h.transactions[1].operations.every((op) => op.type !== 'setLayout'))
+  assert.deepEqual(outcome?.nativeSnapshot.layout, newerLayout)
+})
+
+test('startup rebase preserves concurrent native grouping through workspace adoption', () => {
+  const h = startupConflictHarness()
+  h.persisted.groups = [{ id: 'saved-group', nativeGroupId: 7, name: 'Saved group',
+    collapsed: false, color: 'blue', createdAt: 20, tabIds: ['a', 'b'] }]
+  h.setBeforeApply((attempt) => {
+    if (attempt !== 1) return
+    h.change({
+      revision: 5,
+      groups: [{ id: 42, groupId: 42, index: 0, collapsed: true, color: 'red', title: 'Current group', shared: false }],
+      states: [{ id: 11, groupId: 42 }, { id: 12, groupId: 42 }],
+    })
+    throw revisionConflict()
+  })
+  const outcome = h.run()
+  assert.ok(h.transactions[0].operations.some((op) => op.type === 'groupTabs'))
+  assert.ok(h.transactions[1].operations.every((op) => op.type !== 'groupTabs'))
+  assert.equal(outcome?.snapshot.groups.length, 1)
+  assert.deepEqual(outcome?.snapshot.groups.map((group) => ({
+    nativeGroupId: group.nativeGroupId, name: group.name, collapsed: group.collapsed, tabIds: group.tabIds,
+  })), [{ nativeGroupId: 42, name: 'Current group', collapsed: true, tabIds: [11, 12] }])
 })

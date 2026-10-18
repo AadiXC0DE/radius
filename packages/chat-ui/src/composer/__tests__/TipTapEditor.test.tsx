@@ -18,6 +18,10 @@ import { TipTapEditor } from '../TipTapEditor'
   .IS_REACT_ACT_ENVIRONMENT = true
 
 const mockEditor = vi.hoisted(() => ({
+  isDestroyed: false,
+  view: { dom: { isConnected: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } },
+  on: vi.fn(),
+  off: vi.fn(),
   commands: {
     setContent: vi.fn(),
     setHardBreak: vi.fn(),

@@ -75,9 +75,15 @@ export function TerminalTabsHeader({
       return undefined
     }
     let disposed = false
+    let loadRevision = 0
     const load = () => {
+      const revision = ++loadRevision
       void window.browserShell.projectSettings.get({ projectPath: normalizedProjectPath }).then((response) => {
-        if (!disposed && response.success) setProjectScripts(response.snapshot.effective.scripts)
+        if (!disposed && revision === loadRevision) {
+          setProjectScripts(response.success ? response.snapshot.effective.scripts : null)
+        }
+      }).catch(() => {
+        if (!disposed && revision === loadRevision) setProjectScripts(null)
       })
     }
     load()

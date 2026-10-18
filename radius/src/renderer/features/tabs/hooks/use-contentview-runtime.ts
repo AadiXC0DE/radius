@@ -2613,7 +2613,8 @@ export function useContentViewRuntime(options: {
       const restoredIds = adopted.restoredTabIds
       const restoredActiveId = adopted.activeTabId
       const resolvedSnapshot = adopted.persistedSnapshot
-      const restoredChatEntries = restoredIds.map((tabId, index): RestoredTabSnapshotEntry => {
+      const restoredChatEntries = restoredIds.map((tabId): RestoredTabSnapshotEntry => {
+        const index = nativeWindowHandles.findIndex((handle) => handle.id === tabId)
         const handle = nativeWindowHandles[index]
         const observedState = handle ? manager.observedState(handle) : undefined
         const chat = chatRestoreMetadataFromNativeMetadata(

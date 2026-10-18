@@ -155,3 +155,15 @@ test('unmounted and destroyed editors do not receive focus', () => {
     assert.equal(focusPageEditor(null), false)
   } finally { page.cleanup() }
 })
+
+test('real Tiptap unmount and remount do not expose the throwing view proxy to focus', () => {
+  const page = setup()
+  try {
+    page.editor.unmount()
+    assert.equal(focusPageEditor(page.editor), false)
+    assert.doesNotThrow(() => blurPageEditor(page.editor))
+    page.editor.mount(page.document.querySelector('#editor') as HTMLElement)
+    assert.equal(focusPageEditor(page.editor), true)
+    assert.equal(page.editor.getText(), 'keep this draft')
+  } finally { page.cleanup() }
+})
