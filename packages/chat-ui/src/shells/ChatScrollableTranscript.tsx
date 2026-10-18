@@ -2622,6 +2622,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     // create a second layout that can disagree with the prepared reservation.
     const pendingItems: React.ReactNode[] = []
     const usedSteerOrdinals = new Set<number>()
+    let nextPendingSteerOrdinal = 0
     const contentHeight = Math.max(0, pendingLayoutPlan
       ? pendingLayoutPlan.height - (pendingLayoutPlan.includeAgentRunActions ? CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX : 0)
       : estimateChatTurnRenderManifestHeight(pendingManifest, 72, { includeAgentRunActions: false }) ?? 56)
@@ -2643,12 +2644,21 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         const workCount = block?.segments.filter((segment) => segment.kind === 'work').length ?? 0
         block?.segments.forEach((segment, segmentIndex) => {
           if (segment.kind === 'steering') {
+            // A pending continuation can start after hydrated parent steers.
+            // Keep their bubbles before this run's skeleton and reply instead
+            // of moving them to the unmatched-reply tail below.
+            while (nextPendingSteerOrdinal < Math.min(segment.steerOrdinal, intraTurnUserEntries.length)) {
+              const preceding = intraTurnUserEntries[nextPendingSteerOrdinal]
+              if (preceding) pendingItems.push(renderIntraTurnUserEntry(preceding))
+              usedSteerOrdinals.add(nextPendingSteerOrdinal++)
+            }
             const bubble = intraTurnUserEntries[segment.steerOrdinal]
             if (bubble && !usedSteerOrdinals.has(segment.steerOrdinal)) {
               appendSkeletonThrough(segmentTop)
               usedSteerOrdinals.add(segment.steerOrdinal)
               pendingItems.push(renderIntraTurnUserEntry(bubble))
             }
+            nextPendingSteerOrdinal = Math.max(nextPendingSteerOrdinal, segment.steerOrdinal + 1)
           }
           if (segment.kind === 'work') {
             if (block.hasError) segmentTop += (8 + (layoutBlock?.workBodyHeight ?? 0)) / Math.max(1, workCount)

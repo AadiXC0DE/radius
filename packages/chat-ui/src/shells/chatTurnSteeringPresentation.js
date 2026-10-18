@@ -4,18 +4,21 @@ import { CHAT_TURN_LAYOUT_PLAN_VERSION } from './chatTurnDeterministicLayout';
 export function isQuestionAnswerSteering(source, entry) {
     return source === 'question-answer' || (source === undefined && Boolean(entry?.questionReplies?.length));
 }
-function resolveWorkBlocks(blocks, entries, empty, hasStatus) {
+function resolveWorkBlocks(blocks, entries, empty, hasStatus, ordinalOffset) {
     const resolved = blocks.map((block) => {
         let removedCount = 0;
         const segments = block.segments.map((segment) => {
-            if (segment.kind !== 'steering'
-                || !isQuestionAnswerSteering(segment.steeringSource, entries[segment.steerOrdinal])
-                || !hasStatus(segment.status))
+            if (segment.kind !== 'steering')
                 return segment;
+            const steerOrdinal = segment.steerOrdinal + ordinalOffset;
+            const rebased = ordinalOffset ? { ...segment, steerOrdinal } : segment;
+            if (!isQuestionAnswerSteering(segment.steeringSource, entries[steerOrdinal])
+                || !hasStatus(segment.status))
+                return rebased;
             removedCount += 1;
-            return { ...segment, steeringSource: 'question-answer', status: empty };
+            return { ...rebased, steeringSource: 'question-answer', status: empty };
         });
-        if (!removedCount)
+        if (segments.every((segment, index) => segment === block.segments[index]))
             return block;
         return {
             ...block, segments, itemCount: Math.max(0, block.itemCount - removedCount),
@@ -35,7 +38,7 @@ function resolveLayoutPlan(plan, before, after) {
         const next = after.workBlocks[block.blockIndex];
         if (!previous || !next || previous === next || !block.workSegmentHeights)
             return block;
-        const workSegmentHeights = block.workSegmentHeights.map((height, index) => (previous.segments[index] !== next.segments[index] ? 0 : height));
+        const workSegmentHeights = block.workSegmentHeights.map((height, index) => (next.segments[index]?.kind === 'steering' && next.segments[index].status.proseCharacterCount === 0 ? 0 : height));
         const removedHeight = block.workSegmentHeights.reduce((sum, height, index) => sum + height - workSegmentHeights[index], 0)
             + (previous.itemCount > 0 && next.itemCount === 0 ? 40 : 0);
         return { ...block, workSegmentHeights, height: block.height - removedHeight };
@@ -44,9 +47,9 @@ function resolveLayoutPlan(plan, before, after) {
     return removedHeight ? { ...plan, blocks, height: plan.height - removedHeight } : plan;
 }
 /**
- * Resolve legacy answer markers once, after display-turn grouping has aligned
- * events with user bubbles. Both rich rendering and loading geometry consume
- * this same presentation, including manifests whose text source was evicted.
+ * Resolve legacy answers in the display turn's marker order. Pending sources
+ * use execution-turn-local ordinals, so rebase them and advance the same cursor
+ * as rich markers before associating either form with the merged reply list.
  */
 export function resolveChatTurnSteeringPresentation(run, entries) {
     let steerOrdinal = 0;
@@ -57,8 +60,21 @@ export function resolveChatTurnSteeringPresentation(run, entries) {
         if (item.details?.projectionPending === true) {
             const source = item.details.projectionPendingRenderSource;
             const manifest = item.details.projectionPendingRenderManifest;
-            const sourceBlocks = source && resolveWorkBlocks(source.workBlocks, entries, '', (status) => Boolean(status));
-            const manifestBlocks = manifest && resolveWorkBlocks(manifest.workBlocks, entries, buildChatTextRenderManifest(''), (status) => status.proseCharacterCount > 0);
+            const previousOffset = typeof item.details.projectionPendingSteerOrdinalOffset === 'number'
+                ? item.details.projectionPendingSteerOrdinalOffset : 0;
+            const pendingOffset = steerOrdinal;
+            const ordinalOffset = pendingOffset - previousOffset;
+            // Source and manifest describe the same markers; count only one. Use the
+            // largest ordinal so omitted/bounded work blocks still preserve positions.
+            for (const block of (source ?? manifest)?.workBlocks ?? []) {
+                for (const segment of block.segments) {
+                    if (segment.kind === 'steering') {
+                        steerOrdinal = Math.max(steerOrdinal, pendingOffset + segment.steerOrdinal - previousOffset + 1);
+                    }
+                }
+            }
+            const sourceBlocks = source && resolveWorkBlocks(source.workBlocks, entries, '', (status) => Boolean(status), ordinalOffset);
+            const manifestBlocks = manifest && resolveWorkBlocks(manifest.workBlocks, entries, buildChatTextRenderManifest(''), (status) => status.proseCharacterCount > 0, ordinalOffset);
             const resolvedSource = source && sourceBlocks !== source.workBlocks ? { ...source, workBlocks: sourceBlocks } : source;
             const resolvedManifest = manifest && manifestBlocks !== manifest.workBlocks ? { ...manifest, workBlocks: manifestBlocks } : manifest;
             if (resolvedSource === source && resolvedManifest === manifest)
@@ -66,6 +82,7 @@ export function resolveChatTurnSteeringPresentation(run, entries) {
             changed = true;
             return { ...item, details: {
                     ...item.details,
+                    projectionPendingSteerOrdinalOffset: pendingOffset,
                     ...(resolvedSource ? { projectionPendingRenderSource: resolvedSource } : {}),
                     ...(resolvedManifest ? {
                         projectionPendingRenderManifest: resolvedManifest,

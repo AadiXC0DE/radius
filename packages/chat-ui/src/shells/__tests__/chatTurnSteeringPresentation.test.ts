@@ -91,4 +91,49 @@ describe('legacy question-answer steering presentation', () => {
     expect(buildChatTurnLayoutPlan([run], 760).height - buildChatTurnLayoutPlan([resolved], 760).height).toBe(68)
     expect(JSON.stringify(run)).toBe(original)
   })
+
+  it.each([true, false])('aligns pending and rich runs in one reply sequence (source retained: %s)', (retainSource) => {
+    const entries = [ordinary, answer, ordinary, answer]
+    // Exercise every combination, including a rich run following a pending
+    // parent and multiple pending continuations with local ordinal zero.
+    for (let pendingMask = 0; pendingMask < 16; pendingMask += 1) {
+      const items = entries.flatMap((entry, index) => {
+        const run = fixture([undefined], true)
+        if (!(pendingMask & (1 << index))) return run.items
+        return [{ kind: 'system' as const, key: `pending-${index}`, level: 'info' as const, message: 'Loading', details: {
+          projectionPending: true,
+          projectionPendingRenderManifest: buildChatTurnRenderManifest([run]),
+          projectionPendingLayoutPlan: buildChatTurnLayoutPlan([run], 760),
+          ...(retainSource ? { projectionPendingRenderSource: buildChatTurnRestorationSource([run]) } : {}),
+        } }]
+      })
+      const merged = { ...fixture([], true), items }
+      const original = JSON.stringify(merged)
+      const resolved = resolveChatTurnSteeringPresentation(merged, entries)
+      let ordinal = 0
+      for (const item of resolved.items) {
+        if (item.kind !== 'system') continue
+        if (item.details?.projectionPending === true) {
+          const manifest = item.details.projectionPendingRenderManifest as ChatTurnRenderManifest
+          const segment = manifest.workBlocks[0].segments.find((segment) => segment.kind === 'steering')!
+          expect(segment.steerOrdinal).toBe(ordinal)
+          const tagged = fixture([entries[ordinal] === answer ? 'question-answer' : 'user'], true)
+          expect((item.details.projectionPendingLayoutPlan as ChatTurnLayoutPlan).height)
+            .toBe(buildChatTurnLayoutPlan([tagged], 760).height)
+          expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(entries[ordinal] === answer ? 0 : 1)
+          if (retainSource) {
+            const source = item.details.projectionPendingRenderSource as ChatTurnRenderSource
+            expect(buildChatTurnLayoutPlanFromSource(source, 760).height).toBe(buildChatTurnLayoutPlan([tagged], 760).height)
+            expect(source.workBlocks[0].segments.find((segment) => segment.kind === 'steering')?.steerOrdinal).toBe(ordinal)
+          }
+        } else {
+          expect(item.details?.steeringSource).toBe(entries[ordinal] === answer ? 'question-answer' : undefined)
+        }
+        ordinal += 1
+      }
+      expect(ordinal).toBe(entries.length)
+      expect(resolveChatTurnSteeringPresentation(resolved, entries)).toEqual(resolved)
+      expect(JSON.stringify(merged)).toBe(original)
+    }
+  })
 })
