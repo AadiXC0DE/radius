@@ -34,6 +34,7 @@ import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { isCompactionTool, isQuestionTool } from '../tools/helpers'
 import { useAsyncQuestionControls } from '../tools/AsyncQuestionChip'
 import { ChatEmptyState } from './ChatEmptyState'
+import { isQuestionAnswerSteering, resolveChatTurnSteeringPresentation } from './chatTurnSteeringPresentation'
 import { CopyAgentResponseButton } from './CopyAgentResponseButton'
 import { PlanningTransition } from '../agent-items/PlanningTransition'
 import {
@@ -605,7 +606,7 @@ export function agentItemMeasurementIdentity(item: AgentEventItem): string {
       const layoutIdentity = pendingLayoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION
         ? `${pendingLayoutPlan.version}:${pendingLayoutPlan.width}:${pendingLayoutPlan.height}:${pendingLayoutPlan.includeAgentRunActions ? 1 : 0}`
         : 'no-layout'
-      return `${item.kind}:${item.key}:${item.message.length}:${item.display ?? ''}:${layoutIdentity}`
+      return `${item.kind}:${item.key}:${item.message.length}:${item.display ?? ''}:${item.details?.steeringSource ?? ''}:${layoutIdentity}`
     }
     case 'error':
       return `${item.kind}:${item.key}:${item.message.length}`
@@ -2580,7 +2581,13 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: renderIntraTurnUserEntry(bubble),
           })
         }
-        // The marker orders the reply but has no visible row or divider.
+        // Question replies retain their bubble and ordering without a redundant
+        // steering label. Ordinary steering keeps its confirmation visible.
+        const steeringSource = entry.agentItem.kind === 'system' ? entry.agentItem.details?.steeringSource : undefined
+        const isQuestionAnswer = isQuestionAnswerSteering(steeringSource, bubble)
+        if (!isQuestionAnswer) {
+          pendingSegments.push({ kind: 'boundary', entry })
+        }
         continue
       }
       if (isReconnectTranscriptStatusItem(entry.agentItem)) {
@@ -3734,23 +3741,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry))
     const items: TranscriptItem<TUser>[] = [
       ...topLevelUserEntries.map((entry, order) => ({ kind: 'user' as const, entry, order })),
-      ...groupedAgentRunEntries.map((entry, order) => {
-        // Resolve the restored source once at the actual viewport width. Both
-        // virtual row reservation and the structural skeleton consume this plan.
-        const pending = entry.items.find((item) => item.kind === 'system' && item.details?.projectionPending === true)
-        const source = pending?.kind === 'system'
-          ? pending.details?.projectionPendingRenderSource as ChatTurnRenderSource | undefined
-          : undefined
-        if (!source) return { kind: 'agent' as const, entry, order }
-        const plan = getCachedChatTurnLayoutPlanFromSource(source, Math.max(320, virtualViewport.width || 760), {
-          includeAgentRunActions: !suppressAgentRunCopyButton,
-        })
-        return {
-          kind: 'agent' as const, order,
-          entry: { ...entry, items: entry.items.map((item) => item === pending && item.kind === 'system'
-            ? { ...item, details: { ...item.details, projectionPendingLayoutPlan: plan } } : item) },
-        }
-      }),
+      ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent' as const, entry, order })),
     ]
 
     items.sort((a, b) => {
@@ -3850,8 +3841,26 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       }
     }
 
+    for (const group of groups) {
+      if (!group.agentItem) continue
+      let entry = resolveChatTurnSteeringPresentation(group.agentItem.entry, group.intraTurnUserEntries)
+      // Compile after legacy answer classification, once the display turn's
+      // ordered user bubbles are available to both pending and rich rows.
+      const items = entry.items.map((item) => {
+        const source = item.kind === 'system' && item.details?.projectionPending === true
+          ? item.details.projectionPendingRenderSource as ChatTurnRenderSource | undefined
+          : undefined
+        if (!source || item.kind !== 'system') return item
+        const plan = getCachedChatTurnLayoutPlanFromSource(source, Math.max(320, virtualViewport.width || 760), {
+          includeAgentRunActions: !suppressAgentRunCopyButton,
+        })
+        return { ...item, details: { ...item.details, projectionPendingLayoutPlan: plan } }
+      })
+      if (items.some((item, index) => item !== entry.items[index])) entry = { ...entry, items }
+      group.agentItem = { ...group.agentItem, entry }
+    }
     return groups
-  }, [allItems, displayTurns, groupedUserMessageEntries])
+  }, [allItems, displayTurns, groupedUserMessageEntries, virtualViewport.width, suppressAgentRunCopyButton])
 
   const modelChangeEventsByUserKey = React.useMemo(() => {
     const eventsByUserKey = new Map<string, ChatTranscriptModelChangeEvent>()

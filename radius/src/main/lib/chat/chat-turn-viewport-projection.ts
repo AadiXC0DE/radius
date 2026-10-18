@@ -29,7 +29,11 @@ export interface ChatTurnViewportProjection {
 // Version 2 could erase structural strings when its content budget ran out.
 // Rebuild those disposable projections from the original event journal.
 // Version 4 also retains structured async questions and their resolution.
-export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 8
+// Rebuild steering projections with visible ordinary status rows and bubble-only
+// question answers. Retain explicit sources in compact geometry so legacy
+// answer-bubble fallback cannot override an ordinary steer. The divider remains
+// part of the completed Worked section.
+export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 12
 
 export function parseChatTurnViewportProjection(value: string): ChatTurnViewportProjection | null {
   try {

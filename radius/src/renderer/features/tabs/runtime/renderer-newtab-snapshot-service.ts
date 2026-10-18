@@ -50,6 +50,7 @@ interface GlobalSnapshotCache {
   agentAuthStatuses: RendererAgentAuthStatusSnapshot['statuses']
   archivedProjects: readonly ArchivedProject[]
   declaredChatDefaults: SettingsPreferencesSnapshot['declaredChatDefaults']
+  enterDuringTurn: SettingsPreferencesSnapshot['enterDuringTurn']
   agentHarnessModelCatalogs: SettingsPreferencesSnapshot['agentHarnessModelCatalogs']
   agentHarnessRuntimeCatalogs: SettingsPreferencesSnapshot['agentHarnessRuntimeCatalogs']
   piRuntimeModelOverrides: SettingsPreferencesSnapshot['piRuntimeModelOverrides']
@@ -132,6 +133,7 @@ export function buildNewtabGlobalSnapshot(
     ...(settings.declaredChatDefaults?.permissions
       ? { permissions: settings.declaredChatDefaults.permissions }
       : {}),
+    enterDuringTurn: settings.enterDuringTurn,
     piRuntimeModelOverrides: settings.piRuntimeModelOverrides,
     agentHarnessRuntimeCatalogs: settings.agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: settings.agentHarnessModelCatalogs,
@@ -282,6 +284,7 @@ export class RendererNewtabSnapshotService {
       && previous.recentProjects === recentProjects
       && previous.archivedProjects === archivedProjects
       && previous.declaredChatDefaults === settings.declaredChatDefaults
+      && previous.enterDuringTurn === settings.enterDuringTurn
       && previous.piRuntimeModelOverrides === settings.piRuntimeModelOverrides
       && previous.agentHarnessRuntimeCatalogs === settings.agentHarnessRuntimeCatalogs
       && previous.agentHarnessModelCatalogs === settings.agentHarnessModelCatalogs
@@ -293,6 +296,7 @@ export class RendererNewtabSnapshotService {
       agentAuthStatuses,
       archivedProjects,
       declaredChatDefaults: settings.declaredChatDefaults,
+      enterDuringTurn: settings.enterDuringTurn,
       agentHarnessModelCatalogs: settings.agentHarnessModelCatalogs,
       agentHarnessRuntimeCatalogs: settings.agentHarnessRuntimeCatalogs,
       piRuntimeModelOverrides: settings.piRuntimeModelOverrides,

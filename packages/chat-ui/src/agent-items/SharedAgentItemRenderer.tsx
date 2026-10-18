@@ -105,7 +105,9 @@ function SharedAgentItemRendererImpl({
     case 'tool':
       return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading} />
     case 'system':
-      if (item.display === 'status' && (item.presentation === 'steering' || item.message.trim() === 'Steered conversation')) return null
+      if (item.display === 'status'
+        && (item.presentation === 'steering' || item.message.trim() === 'Steered conversation')
+        && item.details?.steeringSource === 'question-answer') return null
       return <SystemNoticeView item={item as unknown as SharedSystemItem} isStreaming={isStreaming} />
     case 'error':
       return <SharedErrorNoticeView item={item} />

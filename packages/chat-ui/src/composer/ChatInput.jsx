@@ -293,7 +293,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, activityContent, questionContent, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, activityContent, questionContent, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, enterDuringTurn = 'queue', onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, promptHistory = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -406,9 +406,26 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
     const isDragOver = attachmentFeature?.isDragOver ?? false;
     const canSend = value.trim().length > 0 || hasSubmitAttachments;
     const canSteerQueuedMessage = Boolean(nextQueuedMessageId && queueFeature?.onSteer);
-    const actionQueuesWhileStreaming = isStreaming && canSend && typeof editor?.onQueueWithContent === 'function';
-    const actionIsStop = isStreaming && !actionQueuesWhileStreaming && typeof onStop === 'function';
+    // While streaming, the send button and plain Enter share one default action
+    // (queue or steer, per the Advanced → Chat setting); ⌘Enter is the other one.
+    const streamingDefaultHandler = enterDuringTurn === 'steer'
+        ? editor?.onSteerWithContent
+        : editor?.onQueueWithContent;
+    const actionSubmitsWhileStreaming = isStreaming && canSend && typeof streamingDefaultHandler === 'function';
+    const actionIsStop = isStreaming && !actionSubmitsWhileStreaming && typeof onStop === 'function';
     const actionDisabled = actionIsStop ? false : disabled || sendDisabled || !canSend;
+    const actionLabel = actionIsStop
+        ? 'Stop run'
+        : actionSubmitsWhileStreaming
+            ? enterDuringTurn === 'steer' ? 'Steer message' : 'Queue message'
+            : 'Send message';
+    const actionHint = actionIsStop
+        ? 'Stop run'
+        : actionSubmitsWhileStreaming
+            ? enterDuringTurn === 'steer'
+                ? 'Enter to steer now · ⌘ Enter to queue for later'
+                : 'Enter to queue for later · ⌘ Enter to steer now'
+            : 'Enter to send';
     const planProviderOption = providerOptions.find((option) => option.id === 'plan' && !option.hidden);
     const agentProviderOption = providerOptions.find((option) => option.id === 'agent' && !option.hidden);
     const canTogglePlanMode = providerPresentation === 'plan-toggle'
@@ -551,7 +568,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         if (isStreaming) {
             resetPromptHistoryNavigation();
             resetQueuedMessageEdit();
-            editor?.onQueueWithContent?.(getCurrentEditorContent());
+            streamingDefaultHandler?.(getCurrentEditorContent());
             return;
         }
         resetPromptHistoryNavigation();
@@ -759,7 +776,13 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
             if (editor?.isSendBlocked?.(editorRef.current) === true) {
                 return false;
             }
-            if (event.metaKey && !event.ctrlKey && !event.altKey) {
+            // Plain Enter performs the configured default; ⌘Enter the opposite.
+            // Ctrl/Alt-modified Enter stays untouched for the editor.
+            const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey;
+            const metaEnter = event.metaKey && !event.ctrlKey && !event.altKey;
+            const steers = enterDuringTurn === 'steer' ? plainEnter : metaEnter;
+            const queues = enterDuringTurn === 'steer' ? metaEnter : plainEnter;
+            if (steers) {
                 if (canSend && editor?.onSteerWithContent) {
                     event.preventDefault();
                     resetPromptHistoryNavigation();
@@ -774,7 +797,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
                     return true;
                 }
             }
-            if (canSend && !event.metaKey && !event.ctrlKey && !event.altKey && editor?.onQueueWithContent) {
+            if (queues && canSend && editor?.onQueueWithContent) {
                 event.preventDefault();
                 resetPromptHistoryNavigation();
                 resetQueuedMessageEdit();
@@ -953,7 +976,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
             ? { ...actions.screenshot, hidden: actions.screenshot.hidden ?? hideScreenshot }
             : undefined)}
                 {renderToolbarAction(attachmentFeature?.imagePicker)}
-                <Button size="icon" className="size-8 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] hover:bg-[var(--chat-input-send-bg-hover)] transition-none" disabled={actionDisabled} onClick={handleActionClick} aria-label={actionIsStop ? 'Stop run' : 'Send message'}>
+                <Button size="icon" className="size-8 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] hover:bg-[var(--chat-input-send-bg-hover)] transition-none" disabled={actionDisabled} onClick={handleActionClick} aria-label={actionLabel} title={actionHint}>
                   {actionIsStop ? (<span aria-hidden="true" className="block size-2.5 shrink-0 rounded-[2px] bg-current"/>) : (<ArrowUp className="size-5 stroke-[2.5]"/>)}
                 </Button>
               </div>

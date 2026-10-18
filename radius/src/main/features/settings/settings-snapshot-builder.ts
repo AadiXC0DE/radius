@@ -18,6 +18,7 @@ import {
   type NativeSettingsSnapshot,
   type NativeSettingsToolbarItemSnapshot,
   type BookmarkBarVisibilityPreference,
+  type ChatEnterDuringTurnPreference,
   type SettingsIconId,
   type SettingsSectionId,
   type SettingsWindowShowOptions,
@@ -199,6 +200,8 @@ function infoRow(
     checkboxValue?: boolean
     toggleValue?: boolean
     menuOptions?: NativeSettingsInfoRowSnapshot['menuOptions']
+    segmentOptions?: NativeSettingsInfoRowSnapshot['segmentOptions']
+    showsDescription?: boolean
     actionPayload?: NativeSettingsAction
     action?: NativeSettingsInfoRowSnapshot['action']
   } = {}
@@ -217,9 +220,31 @@ function infoRow(
     checkboxValue: options.checkboxValue,
     toggleValue: options.toggleValue,
     menuOptions: options.menuOptions,
+    segmentOptions: options.segmentOptions,
+    showsDescription: options.showsDescription,
     actionPayload: options.actionPayload,
     action: options.action,
   }
+}
+
+/**
+ * Build the Advanced → Chat follow-up behavior row. ⌘↩ applies the opposite
+ * of the selected Queue / Steer default to one message.
+ */
+function buildEnterDuringTurnRow(enterDuringTurn: ChatEnterDuringTurnPreference): NativeSettingsInfoRowSnapshot {
+  const description = 'Queue follow-ups while ChatGPT runs or steer the current run. Press ⌘↩ to do the opposite for one message'
+  const segment = (id: ChatEnterDuringTurnPreference, label: string) => ({
+    id,
+    label,
+    selected: enterDuringTurn === id,
+    actionPayload: { type: 'update-preference' as const, key: 'enterDuringTurn' as const, value: id },
+  })
+  return infoRow('enter-during-turn', 'Follow-up behavior', {
+    description,
+    showsDescription: true,
+    value: enterDuringTurn === 'steer' ? 'Steer' : 'Queue',
+    segmentOptions: [segment('queue', 'Queue'), segment('steer', 'Steer')],
+  })
 }
 
 function getPreferredEditorLabel(preferredEditor: ProjectGitOpenFileExternalApp): string {
@@ -1617,6 +1642,7 @@ export async function buildNativeSettingsSnapshot(
                   menuOptions: defaultChatEffortMenu.menuOptions,
                 })]
               : []),
+            buildEnterDuringTurnRow(preferences.enterDuringTurn),
             infoRow('hide-reasoning-events', 'Hide reasoning events', {
               description: 'Hide intermediate reasoning events from agent chats.',
               checkboxValue: preferences.hideReasoningEvents,

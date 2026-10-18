@@ -1465,6 +1465,7 @@ export interface ChatComposerController {
   setInput: ChatInputProps['onChange']
   placeholder?: string
   isStreaming: boolean
+  enterDuringTurn?: ChatInputProps['enterDuringTurn']
   onStop: NonNullable<ChatInputProps['onStop']>
   sendDisabled: boolean
   projectContext: ChatInputProps['projectContext']
@@ -1530,6 +1531,7 @@ function ShellChatComposerControllerHost({
   const hostActions = useChatHostActions()
   const settingsPreferencesSnapshot = useSettingsPreferencesSnapshot()
   const declaredChatDefaults = settingsPreferencesSnapshot.declaredChatDefaults
+  const enterDuringTurn = settingsPreferencesSnapshot.enterDuringTurn
   const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
   const defaultChatModel = React.useMemo(
     () => resolveInitialRuntimeSelection(declaredChatDefaults).model,
@@ -2529,6 +2531,7 @@ function ShellChatComposerControllerHost({
       input,
       setInput,
       isStreaming,
+      enterDuringTurn,
       onStop: session.stop,
       sendDisabled: false,
       projectContext: projectContextFeature,
@@ -2555,6 +2558,7 @@ function ShellChatComposerControllerHost({
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
+      enterDuringTurn,
       input,
       intelligenceFeature,
       isStreaming,
@@ -2594,6 +2598,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         questionContent={controller.questionContent}
         placeholder={controller.placeholder}
         isStreaming={controller.isStreaming}
+        enterDuringTurn={controller.enterDuringTurn}
         onStop={controller.onStop}
         sendDisabled={controller.sendDisabled}
         projectContext={controller.projectContext}

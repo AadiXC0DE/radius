@@ -47,6 +47,7 @@ function settings(): SettingsPreferencesSnapshot {
       model: 'test-model',
       permissions: 'manual',
     },
+    enterDuringTurn: 'queue',
     revision: 1,
     hydrated: true,
   }
@@ -78,6 +79,7 @@ test('newtab snapshot builders preserve global defaults and per-tab native ident
   )
   assert.equal(global.defaultRuntimeSelection.model, 'test-model')
   assert.equal(global.permissions, 'manual')
+  assert.equal(global.enterDuringTurn, 'queue')
   assert.equal(global.recentProjects[0]?.path, '/repo/current')
   assert.equal(global.archivedProjects[0]?.archivedAt, 2)
   assert.equal(global.agentAuthStatuses?.inspector?.connected, true)
@@ -202,6 +204,14 @@ test('newtab snapshot service drives the active surface without React', () => {
   readyListener?.({ browserTabId: 1 })
   assert.deepEqual(globalPosts.map((entry) => entry.id), [1])
   assert.deepEqual(tabPosts.map((entry) => entry.id), [1])
+
+  globalPosts.length = 0
+  settingsSource.publish({ ...settingsSource.getSnapshot(), enterDuringTurn: 'steer' })
+  assert.deepEqual(globalPosts.map((entry) => [entry.id, entry.snapshot.enterDuringTurn]), [[1, 'steer']],
+    'changing only the Enter preference updates the open chat page')
+  globalPosts.length = 0
+  settingsSource.publish({ ...settingsSource.getSnapshot(), enterDuringTurn: 'queue' })
+  assert.deepEqual(globalPosts.map((entry) => [entry.id, entry.snapshot.enterDuringTurn]), [[1, 'queue']])
 
   tabPosts.length = 0
   const chatPageContext = { chatId: 'new-chat', page: {

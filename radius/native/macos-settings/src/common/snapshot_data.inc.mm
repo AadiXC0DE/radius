@@ -72,3 +72,16 @@ static NSArray<NSDictionary*>* MenuOptionsForRow(NSDictionary* row) {
   id options = DictionaryValue(row, @"menuOptions");
   return [options isKindOfClass:[NSArray class]] ? (NSArray<NSDictionary*>*)options : @[];
 }
+
+static NSArray<NSDictionary*>* SegmentOptionsForRow(NSDictionary* row) {
+  id options = DictionaryValue(row, @"segmentOptions");
+  return [options isKindOfClass:[NSArray class]] ? (NSArray<NSDictionary*>*)options : @[];
+}
+
+// Rows opt into a label + caption layout with `showsDescription`;
+// the caption text is the row's `description`.
+static NSString* RowCaptionText(NSDictionary* row) {
+  id shows = DictionaryValue(row, @"showsDescription");
+  if (![shows respondsToSelector:@selector(boolValue)] || ![shows boolValue]) return @"";
+  return NativeString(DictionaryValue(row, @"description"), @"");
+}

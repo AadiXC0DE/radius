@@ -18,6 +18,8 @@ export interface ChatTranscriptUserEntry {
   text: string
   contentAsHTML?: boolean
   delivery?: 'steer'
+  /** Structured answers also identify question steers in older, untagged journals. */
+  questionReplies?: readonly unknown[]
   /**
    * Optional presentation metadata used by the deterministic virtual-row
    * layout contract. Concrete hosts already carry these arrays; keeping the

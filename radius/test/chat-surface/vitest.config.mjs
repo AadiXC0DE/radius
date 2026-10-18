@@ -9,6 +9,7 @@ export default {
       rootDir: `${root}/radius`, packagesDir: `${root}/packages`,
       stubsDir: `${root}/radius/src/renderer/shared/inspector-stubs`,
       prependAliases: [
+        { find: '@main', replacement: `${root}/radius/src/main` },
         // The hook needs only QuestionPrompt; avoid loading unrelated optional tools.
         { find: '@inspector/chat-ui/tools', replacement: `${root}/packages/chat-ui/src/tools/QuestionPrompt.tsx` },
         { find: 'react-dom', replacement: `${root}/radius/node_modules/react-dom` },
@@ -29,8 +30,10 @@ export default {
     'radius/test/chat-surface/model-catalog-delivery.test.tsx',
     'radius/test/chat-surface/agent-auth-model-availability.test.tsx',
     'packages/chat-ui/src/composer/__tests__/ModelSelector.test.tsx',
+    'packages/chat-ui/src/composer/__tests__/ChatInput.test.tsx',
     'packages/chat-ui/src/tools/__tests__/codex-command-output.test.tsx',
     'radius/test/chat-surface/async-question-flow.test.tsx',
+    'radius/test/chat-surface/claude-question-ui.test.tsx',
     'radius/test/chat-surface/question-steer-race.test.tsx',
     'packages/chat-ui/src/tools/__tests__/QuestionPrompt.test.tsx',
     'packages/chat-ui/src/tools/__tests__/PermissionApproval.test.tsx',
@@ -39,5 +42,6 @@ export default {
     'packages/chat-core/src/__tests__/chat-turn-render-manifest.test.ts',
     'packages/chat-core/src/__tests__/canonical-radius-events.test.ts',
     'packages/chat-ui/src/shells/__tests__/chatTurnDeterministicLayout.test.ts',
+    'packages/chat-ui/src/shells/__tests__/chatTurnSteeringPresentation.test.ts',
   ] },
 }

@@ -44,6 +44,7 @@ type NewtabRuntimeGlobalSnapshot = Pick<
   NewtabGlobalSnapshot,
   | 'defaultRuntimeSelection'
   | 'permissions'
+  | 'enterDuringTurn'
   | 'piRuntimeModelOverrides'
   | 'agentHarnessRuntimeCatalogs'
   | 'agentHarnessModelCatalogs'
@@ -56,6 +57,7 @@ export function runtimeGlobalSnapshotFromSettings(
     defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
       agentExecutionMode: 'project',
     }),
+    enterDuringTurn: settingsPreferences.enterDuringTurn,
     piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
     agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,

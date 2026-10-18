@@ -62,6 +62,11 @@ export interface NewtabGlobalSnapshot {
   defaultRuntimeSelection: BrowserShellRuntimeSelection
   /** Raw shared `[chat] permissions` setting, before provider capability clamps. */
   permissions?: string
+  /**
+   * Advanced → Chat "Follow-up behavior": whether plain Enter queues or
+   * steers during a running turn (⌘Enter does the opposite). Absent → queue.
+   */
+  enterDuringTurn?: 'queue' | 'steer'
   piRuntimeModelOverrides?: Record<string, unknown>
   agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider

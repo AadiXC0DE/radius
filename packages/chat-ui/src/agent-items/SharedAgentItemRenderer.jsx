@@ -52,7 +52,9 @@ function SharedAgentItemRendererImpl({ item, isStreaming = false, radiusRenderer
             case 'tool':
                 return <SharedToolItemView item={item} nestedInSharedHeading={nestedInSharedHeading}/>;
             case 'system':
-                if (item.display === 'status' && (item.presentation === 'steering' || item.message.trim() === 'Steered conversation'))
+                if (item.display === 'status'
+                    && (item.presentation === 'steering' || item.message.trim() === 'Steered conversation')
+                    && item.details?.steeringSource === 'question-answer')
                     return null;
                 return <SystemNoticeView item={item} isStreaming={isStreaming}/>;
             case 'error':

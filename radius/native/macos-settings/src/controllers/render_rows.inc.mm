@@ -84,8 +84,32 @@
   CGFloat sidePadding = 20.0;
   CGFloat contentWidth = width - (sidePadding * 2.0);
   CGFloat rowHeight = 36.0;
+  // Captioned rows have a label and at least one line of description.
+  CGFloat captionedRowHeight = 54.0;
   CGFloat cardPaddingH = 16.0;
   CGFloat cardCornerRadius = 10.0;
+  CGFloat innerWidth = contentWidth - (cardPaddingH * 2.0);
+  CGFloat (^segmentWidthForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    CGFloat segmentWidth = 64.0;
+    for (NSDictionary* option in SegmentOptionsForRow(row)) {
+      NSString* segmentLabel = NativeString(DictionaryValue(option, @"label"), @"");
+      CGSize size = [segmentLabel sizeWithAttributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13]}];
+      segmentWidth = MAX(segmentWidth, ceil(size.width) + 24.0);
+    }
+    return segmentWidth;
+  };
+  CGFloat (^captionHeightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    NSUInteger segmentCount = SegmentOptionsForRow(row).count;
+    if (segmentCount == 0) return 15.0;
+    CGFloat controlWidth = segmentWidthForRow(row) * (CGFloat)segmentCount + 6.0;
+    CGFloat captionWidth = MAX(1.0, innerWidth - controlWidth - 20.0);
+    NSTextField* measurement = [NSTextField wrappingLabelWithString:RowCaptionText(row)];
+    measurement.font = [NSFont systemFontOfSize:11];
+    return MAX(15.0, ceil([measurement.cell cellSizeForBounds:NSMakeRect(0, 0, captionWidth, CGFLOAT_MAX)].height));
+  };
+  CGFloat (^heightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    return RowCaptionText(row).length > 0 ? captionedRowHeight + captionHeightForRow(row) - 15.0 : rowHeight;
+  };
 
   // Group rows by section headers
   NSMutableArray<NSDictionary*>* sections = [NSMutableArray array];
@@ -132,7 +156,7 @@
     // Calculate card height
     CGFloat cardHeight = 0.0;
     for (NSUInteger i = 0; i < sectionRows.count; i++) {
-      cardHeight += rowHeight;
+      cardHeight += heightForRow(sectionRows[i]);
     }
 
     // Card background (rounded rect, Apple Settings style)
@@ -146,7 +170,6 @@
 
     // Render rows inside card
     CGFloat rowY = 0.0;
-    CGFloat innerWidth = contentWidth - (cardPaddingH * 2.0);
 
     for (NSUInteger i = 0; i < sectionRows.count; i++) {
       NSDictionary* row = sectionRows[i];
@@ -158,6 +181,9 @@
       id toggleValue = row[@"toggleValue"];
       NSDictionary* actionPayload = ActionPayloadForRow(row);
       NSArray<NSDictionary*>* menuOptions = MenuOptionsForRow(row);
+      NSArray<NSDictionary*>* segmentOptions = SegmentOptionsForRow(row);
+      NSString* caption = RowCaptionText(row);
+      CGFloat thisRowHeight = heightForRow(row);
 
       // Separator between rows
       if (i > 0) {
@@ -167,7 +193,23 @@
         [card addSubview:separator];
       }
 
-      CGFloat centerY = rowY + floor((rowHeight - 18.0) / 2.0);
+      // Controls stay vertically centred in the row. On a captioned row the
+      // label moves up to make room for the caption beneath it (the card is
+      // not flipped, so "beneath" is the smaller y).
+      CGFloat centerY = rowY + floor((thisRowHeight - 18.0) / 2.0);
+      CGFloat labelY = caption.length > 0 ? rowY + thisRowHeight - 9.0 - 18.0 : centerY;
+      NSTextField* captionField = nil;
+      if (caption.length > 0) {
+        captionField = segmentOptions.count > 0 ? [NSTextField wrappingLabelWithString:caption]
+                                                : [NSTextField labelWithString:caption];
+        captionField.font = [NSFont systemFontOfSize:11];
+        captionField.textColor = [NSColor secondaryLabelColor];
+        captionField.lineBreakMode = segmentOptions.count > 0 ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+        CGFloat captionHeight = captionHeightForRow(row);
+        // Width is set below once the row's trailing controls are placed.
+        captionField.frame = NSMakeRect(cardPaddingH, labelY - captionHeight - 1.0, innerWidth - 30.0, captionHeight);
+        [card addSubview:captionField];
+      }
 
       if (([kind isEqualToString:@"checkbox"] && [checkboxValue isKindOfClass:[NSNumber class]]) || [toggleValue isKindOfClass:[NSNumber class]]) {
         // Checkbox/toggle row: label on left, checkbox on right
@@ -176,7 +218,7 @@
                            : [toggleValue boolValue];
 
         NSTextField* labelField = [self makePrimaryLabel:label];
-        labelField.frame = NSMakeRect(cardPaddingH, centerY, innerWidth - 30.0, 18.0);
+        labelField.frame = NSMakeRect(cardPaddingH, labelY, innerWidth - 30.0, 18.0);
         [card addSubview:labelField];
 
         NSButton* checkbox = [NSButton checkboxWithTitle:@"" target:self action:@selector(performNativeCheckboxAction:)];
@@ -185,12 +227,53 @@
         checkbox.frame = NSMakeRect(contentWidth - cardPaddingH - 20.0, centerY, 20.0, 18.0);
         [card addSubview:checkbox];
       } else {
-        // Info row: label on left, value + button on right
+        // Info row: label on left, value + control on right
         NSTextField* labelField = [self makePrimaryLabel:label];
-        labelField.frame = NSMakeRect(cardPaddingH, centerY, innerWidth * 0.5, 18.0);
+        labelField.frame = NSMakeRect(cardPaddingH, labelY, innerWidth * 0.5, 18.0);
         [card addSubview:labelField];
 
         CGFloat rightEdge = contentWidth - cardPaddingH;
+
+        if (segmentOptions.count > 0) {
+          // Segmented control: a short, mutually exclusive choice (e.g.
+          // Queue | Steer) reads faster than a popup and shows every option.
+          NSMutableArray<NSString*>* segmentLabels = [NSMutableArray array];
+          NSMutableArray* segmentPayloads = [NSMutableArray array];
+          NSInteger selectedSegment = -1;
+          for (NSDictionary* option in segmentOptions) {
+            NSString* optionLabel = NativeString(DictionaryValue(option, @"label"), @"");
+            if (optionLabel.length == 0) continue;
+            [segmentLabels addObject:optionLabel];
+            [segmentPayloads addObject:ActionPayloadForRow(option) ?: @{@"type" : @"noop"}];
+            id selectedValue = DictionaryValue(option, @"selected");
+            if (selectedSegment < 0 && [selectedValue respondsToSelector:@selector(boolValue)] && [selectedValue boolValue]) {
+              selectedSegment = (NSInteger)segmentLabels.count - 1;
+            }
+          }
+          if (segmentLabels.count > 0) {
+            NSSegmentedControl* segmented =
+              [NSSegmentedControl segmentedControlWithLabels:segmentLabels
+                                                trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                      target:self
+                                                      action:@selector(settingsSegmentSelectionChanged:)];
+            segmented.segmentStyle = NSSegmentStyleRounded;
+            segmented.controlSize = NSControlSizeRegular;
+            segmented.font = [NSFont systemFontOfSize:13];
+            segmented.accessibilityLabel = label;
+            segmented.accessibilityHelp = caption;
+            segmented.toolTip = caption;
+            CGFloat segmentWidth = segmentWidthForRow(row);
+            for (NSUInteger segmentIndex = 0; segmentIndex < segmentLabels.count; segmentIndex++) {
+              [segmented setWidth:segmentWidth forSegment:(NSInteger)segmentIndex];
+            }
+            CGFloat controlWidth = segmentWidth * (CGFloat)segmentLabels.count + 6.0;
+            segmented.frame = NSMakeRect(rightEdge - controlWidth, centerY - 4.0, controlWidth, 24.0);
+            segmented.selectedSegment = selectedSegment;
+            objc_setAssociatedObject(segmented, kSegmentPayloadsKey, segmentPayloads, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [card addSubview:segmented];
+            rightEdge = rightEdge - controlWidth - 8.0;
+          }
+        }
 
         if (menuOptions.count > 0) {
           CGFloat popupWidth = MIN(210.0, MAX(132.0, innerWidth * 0.48));
@@ -255,7 +338,7 @@
           rightEdge = rightEdge - btnWidth - 8.0;
         }
 
-        if (value.length > 0 && menuOptions.count == 0) {
+        if (value.length > 0 && menuOptions.count == 0 && segmentOptions.count == 0) {
           NSTextField* valueField = [self makeSecondaryLabel:value];
           valueField.alignment = NSTextAlignmentRight;
           valueField.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -263,9 +346,16 @@
           valueField.frame = NSMakeRect(valueX, centerY, rightEdge - valueX, 18.0);
           [card addSubview:valueField];
         }
+
+        if (captionField) {
+          // Let the caption run up to the trailing controls instead of a fixed share.
+          NSRect captionFrame = captionField.frame;
+          captionFrame.size.width = MAX(0.0, rightEdge - 12.0 - cardPaddingH);
+          captionField.frame = captionFrame;
+        }
       }
 
-      rowY += rowHeight;
+      rowY += thisRowHeight;
     }
 
     y += cardHeight + 12.0;
