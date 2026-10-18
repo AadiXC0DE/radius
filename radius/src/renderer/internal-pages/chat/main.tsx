@@ -109,7 +109,7 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { ChatCommandResultWaiter } from './chat-command-result-waiter'
-import { FirstChatSubmit } from './first-chat-submit'
+import { FirstChatSubmit, matchesSubmittedChatDraft } from './first-chat-submit'
 import { FirstChatSubmitErrorBanner } from './first-chat-submit-error-banner'
 import { resolveResubmitAttachments } from './resubmit-attachments'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
@@ -2496,6 +2496,10 @@ function ChatInternalPage({
       skipStaleResumeGate?: boolean
     } = {},
   ): Promise<boolean> => {
+    const submittedDraft = {
+      text: content.text,
+      html: editorHtmlFromContent(options.htmlContent ?? content.html, content.text),
+    }
     debugChatSend('internal-page:submit-content', {
       chatId: resolvedChatId,
       isStreaming,
@@ -2647,14 +2651,15 @@ function ChatInternalPage({
             // Acceptance can arrive after a timeout or after the user types more.
             // Clear only the submitted draft and attachments, preserving new input.
             if (options.clearComposerOnSend !== false) {
-              if (draftLatestRef.current.trim() === content.text.trim()) {
+              if (matchesSubmittedChatDraft({
+                text: draftLatestRef.current,
+                html: editorHtmlFromContent(draftHtmlRef.current, draftLatestRef.current),
+              }, submittedDraft)) {
                 updateDraft('')
                 clearEditorContent(editorRef.current)
               }
               if (options.includeComposerAttachments !== false) {
-                for (const attachment of liveAttachments) {
-                  if (attachment.id) attachments.removeAttachment(attachment.id)
-                }
+                attachments.clearAttachments(liveAttachments.flatMap(attachment => attachment.id ? [attachment.id] : []))
                 const sentQuoteIds = new Set(quoteAttachmentsForSend.map(quote => quote.id))
                 setQuoteAttachments(current => current.filter(quote => !sentQuoteIds.has(quote.id)))
                 consumePageContext(mentionContexts)

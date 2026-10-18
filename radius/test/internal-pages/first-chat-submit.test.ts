@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { FirstChatSubmit } from '../../src/renderer/internal-pages/chat/first-chat-submit'
+import { FirstChatSubmit, matchesSubmittedChatDraft } from '../../src/renderer/internal-pages/chat/first-chat-submit'
 
 test('a lost first-submit request is retried with the same identity until acknowledged', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
@@ -95,4 +95,32 @@ test('retry does not start a second attempt while acceptance is already pending'
   assert.equal(outbox.retry(() => assert.fail()), null)
   outbox.dispose()
   assert.equal((await pending).ok, false)
+})
+
+test('late acceptance preserves a newer link target with unchanged visible text', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const submitted = { text: 'Read this', html: '<p><a href="https://example.com/old">Read this</a></p>' }
+  let draft = { ...submitted }
+  const outbox = new FirstChatSubmit(100, 1_000)
+  const pending = outbox.submit({ clientMessageId: 'link', prompt: submitted.text, htmlContent: submitted.html }, () => {}, reply => {
+    if (reply.ok && matchesSubmittedChatDraft(draft, submitted)) draft = { text: '', html: '' }
+  })
+  t.mock.timers.tick(1_000)
+  assert.equal((await pending).ok, false)
+  draft = { ...submitted, html: '<p><a href="https://example.com/new">Read this</a></p>' }
+  outbox.settle({ clientMessageId: 'link', ok: true, browserTabId: 1, chatId: 'chat-1' })
+  assert.equal(draft.text, submitted.text)
+  assert.match(draft.html, /example\.com\/new/)
+})
+
+test('acceptance clears the unchanged rich draft', async () => {
+  const submitted = { text: 'Read this', html: '<p><a href="https://example.com">Read this</a></p>' }
+  let draft = { ...submitted }
+  const outbox = new FirstChatSubmit()
+  const pending = outbox.submit({ clientMessageId: 'link', prompt: submitted.text, htmlContent: submitted.html }, () => {}, reply => {
+    if (reply.ok && matchesSubmittedChatDraft(draft, submitted)) draft = { text: '', html: '' }
+  })
+  outbox.settle({ clientMessageId: 'link', ok: true, browserTabId: 1, chatId: 'chat-1' })
+  assert.equal((await pending).ok, true)
+  assert.deepEqual(draft, { text: '', html: '' })
 })

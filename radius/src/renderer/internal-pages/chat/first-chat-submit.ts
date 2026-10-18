@@ -1,6 +1,15 @@
 import type { NewtabStartChatPayload, NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
 import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 
+/** Text equality alone misses rich edits, such as changing a link's target. */
+export function matchesSubmittedChatDraft(
+  current: { text: string; html: string },
+  submitted: { text: string; html: string },
+): boolean {
+  return current.text.trim() === submitted.text.trim()
+    && current.html.trim() === submitted.html.trim()
+}
+
 type Attempt = {
   payload: NewtabStartChatPayload & { clientMessageId: string }
   signature: string
