@@ -65,3 +65,34 @@ test('an unchanged retry after rejection retains the host transaction identity',
   outbox.settle({ clientMessageId: 'first', ok: true, browserTabId: 1, chatId: 'same-chat' })
   assert.equal((await retry).ok, true)
 })
+
+test('retry replays the saved payload and acceptance callback after the composer changes', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const outbox = new FirstChatSubmit(100, 1_000)
+  const outcomes: boolean[] = []
+  const original = { clientMessageId: 'original', prompt: 'submitted draft', htmlContent: '<p>submitted draft</p>',
+    imageAttachments: [{ id: 'submitted-image', originalName: 'original.png', dataUrl: 'data:image/png;base64,b3JpZ2luYWw=' }] }
+  const first = outbox.submit(original, () => {}, result => outcomes.push(result.ok))
+  t.mock.timers.tick(1_000)
+  assert.equal((await first).ok, false)
+  const changed = await outbox.submit({ clientMessageId: 'new', prompt: 'newer draft',
+    imageAttachments: [{ id: 'new-image', originalName: 'new.png', dataUrl: 'data:image/png;base64,bmV3' }] }, () => assert.fail())
+  assert.equal(changed.ok, false)
+
+  const retry = outbox.retry(payload => {
+    assert.deepEqual(payload, original)
+    outbox.settle({ clientMessageId: 'original', ok: true, browserTabId: 1, chatId: 'chat-1' })
+  })
+  assert.equal((await retry)?.ok, true)
+  assert.deepEqual(outcomes, [false, true], 'recovery retains the original composer cleanup callback')
+  assert.equal(outbox.retry(() => assert.fail()), null, 'late clicks cannot resend an accepted request')
+  t.mock.timers.tick(1_000)
+})
+
+test('retry does not start a second attempt while acceptance is already pending', async () => {
+  const outbox = new FirstChatSubmit()
+  const pending = outbox.submit({ clientMessageId: 'first', prompt: 'hello' }, () => {})
+  assert.equal(outbox.retry(() => assert.fail()), null)
+  outbox.dispose()
+  assert.equal((await pending).ok, false)
+})

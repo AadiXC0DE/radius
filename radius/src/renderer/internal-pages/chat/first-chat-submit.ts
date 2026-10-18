@@ -31,6 +31,13 @@ export class FirstChatSubmit {
     return JSON.stringify({ ...payload, clientMessageId: undefined })
   }
 
+  /** Recovery replays the outbox, independently of newer composer contents. */
+  retry(post: (payload: NewtabStartChatPayload) => void): Promise<NewtabStartChatResult> | null {
+    const attempt = this.attempt
+    if (!attempt || attempt.resolve) return null
+    return this.submit(attempt.payload, post, attempt.onResult)
+  }
+
   submit(
     payload: NewtabStartChatPayload & { clientMessageId: string },
     post: (payload: NewtabStartChatPayload) => void,

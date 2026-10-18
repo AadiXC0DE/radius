@@ -285,11 +285,14 @@ test('an enqueue failure retries the same conversation and distinct tab requests
   const h = createHarness({ enqueue: () => { if (fail) throw new Error('queue unavailable') } })
   h.service.bind({}, { getSnapshot: () => h.snapshot })
   const options = { browserTabId: 7, forceNewConversation: true,
-    initialMessage: { clientMessageId: 'same-id', text: 'same text', displayText: 'same text' } }
+    initialMessage: { clientMessageId: 'same-id', text: 'same text', displayText: 'same text',
+      imageAttachments: [{ id: 'image', originalName: 'image.png', dataUrl: 'data:image/png;base64,aW1hZ2U=' }] } }
   assert.equal((await h.service.submitInitialMessage(options)).ok, false)
   assert.equal(h.createdConversations.length, 1)
   fail = false
-  assert.equal((await h.service.submitInitialMessage(options)).ok, true)
+  const replay = structuredClone(options)
+  assert.equal((await h.service.submitInitialMessage(replay)).ok, true)
+  assert.equal(h.enqueued[1], replay.initialMessage, 'the outbox supplies retry data; the host need not retain failed payloads')
   assert.equal(h.createdConversations.length, 1, 'failure must not orphan a new conversation per retry')
   assert.equal((await h.service.submitInitialMessage({ ...options, browserTabId: 8 })).ok, true)
   assert.equal(h.createdConversations.length, 2, 'request identity includes the originating tab')

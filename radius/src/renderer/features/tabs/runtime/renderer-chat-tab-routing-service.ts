@@ -55,7 +55,6 @@ import { buildRadiusCoreChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-
 import type { NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
 
 interface InitialChatTransaction {
-  options: OpenChatInCurrentTabOptions
   identity?: ActiveConversationIdentity
   accepted?: Extract<NewtabStartChatResult, { ok: true }>
   pending?: Promise<NewtabStartChatResult>
@@ -316,7 +315,7 @@ export class RendererChatTabRoutingService {
     let transaction = requests.get(clientMessageId)
     if (!transaction) {
       recordChatDeliveryDiagnostic('host.received', { clientMessageId, browserTabId })
-      transaction = { options: { ...options, browserTabId } }
+      transaction = {}
       requests.set(clientMessageId, transaction)
     }
     if (transaction.accepted) return Promise.resolve(transaction.accepted)
@@ -330,7 +329,9 @@ export class RendererChatTabRoutingService {
           current.resolve?.({ clientMessageId, ok: false, error: 'The chat surface closed before acceptance.' })
           return
         }
-        await this.openChat(current.options, current)
+        // The page outbox owns retry payloads. Keep attachments only for this
+        // active attempt; the ledger retains just identity and acceptance.
+        await this.openChat({ ...options, browserTabId }, current)
         if (!current.accepted) recordChatDeliveryDiagnostic('host.rejected', {
           clientMessageId, browserTabId, reason: 'not-accepted',
         })
@@ -346,9 +347,8 @@ export class RendererChatTabRoutingService {
         current.resolve?.(current.accepted ?? { clientMessageId, ok: false,
           error: error instanceof Error ? error.message : 'Could not start the chat. Please try again.' })
       } finally {
-        // A replay needs only the receipt, not the submitted attachment data.
+        // Failed retries retain the conversation identity, never the payload.
         if (current.accepted) {
-          current.options = { browserTabId }
           current.identity = undefined
         }
         current.pending = undefined

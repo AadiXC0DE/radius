@@ -2831,7 +2831,20 @@ function ChatInternalPage({
 
   const handleErrorRetry = React.useCallback(() => {
     if (startSubmitError) {
-      void submitText(draftLatestRef.current, { htmlContent: draftHtmlRef.current })
+      if (startSubmitPendingRef.current) return
+      // Reserve before posting: a local bridge may acknowledge synchronously.
+      startSubmitPendingRef.current = true
+      setIsStartSubmitPending(true)
+      setStartSubmitError(null)
+      setDismissedErrorMessage(null)
+      void (async () => {
+        try {
+          await firstChatSubmit.retry(payload => post('newtab:start-chat', payload))
+        } finally {
+          startSubmitPendingRef.current = false
+          setIsStartSubmitPending(false)
+        }
+      })()
       return
     }
     const retryEntry = findErrorRetryUserMessageEntry(userMessageEntries, confirmedMessages.length)
@@ -2864,7 +2877,7 @@ function ChatInternalPage({
         messageIndex: retryEntry.messageIndex,
       },
     })
-  }, [confirmedMessages, draftLatestRef, startSubmitError, submitText, userMessageEntries])
+  }, [confirmedMessages, firstChatSubmit, post, startSubmitError, submitText, userMessageEntries])
 
   const planReplyActiveConversation = React.useMemo(() => ({
     browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
