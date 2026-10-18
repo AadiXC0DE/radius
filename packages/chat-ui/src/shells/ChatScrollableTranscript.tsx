@@ -2580,7 +2580,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
             node: renderIntraTurnUserEntry(bubble),
           })
         }
-        // The marker orders the reply but has no visible row or divider.
+        // Question replies retain their bubble and ordering without a redundant
+        // steering label. Ordinary steering keeps its confirmation visible.
+        const steeringSource = entry.agentItem.kind === 'system' ? entry.agentItem.details?.steeringSource : undefined
+        const isQuestionAnswer = steeringSource === 'question-answer'
+          || (steeringSource === undefined && Boolean(bubble?.questionReplies?.length))
+        if (!isQuestionAnswer) {
+          pendingSegments.push({ kind: 'boundary', entry })
+        }
         continue
       }
       if (isReconnectTranscriptStatusItem(entry.agentItem)) {

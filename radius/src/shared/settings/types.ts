@@ -230,6 +230,17 @@ export type NativeSettingsInfoRowSnapshot = {
   checkboxValue?: boolean
   toggleValue?: boolean
   menuOptions?: NativeSettingsMenuOptionSnapshot[]
+  /**
+   * Two-to-four mutually exclusive choices rendered as a native segmented
+   * control on the row's trailing edge (instead of a popup). Exactly one
+   * option should be `selected`; picking a segment emits its actionPayload.
+   */
+  segmentOptions?: NativeSettingsMenuOptionSnapshot[]
+  /**
+   * Render `description` as a caption under the label (the row grows to fit).
+   * Off by default: most rows keep the compact single-line layout.
+   */
+  showsDescription?: boolean
   action?: 'check-for-updates' | 'open-electron-section'
   actionPayload?: NativeSettingsAction
 }
@@ -356,6 +367,7 @@ export type NativeSettingsAction =
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
         | 'hideReasoningEvents'
+        | 'enterDuringTurn'
         | 'disableExtensionNewtabOverrides'
         | 'bookmarkBarVisibility'
         | 'arrowKeysMoveElement'
@@ -547,5 +559,12 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export type TabLayoutPreference = 'top-of-window' | 'sidebar'
 
 export type BookmarkBarVisibilityPreference = 'always' | 'newtab' | 'never'
+
+/**
+ * What plain Enter does in the composer while an agent turn is running:
+ * `queue` holds the message for the next turn (default), `steer` delivers it
+ * into the running turn. ⌘Enter always does the opposite of this setting.
+ */
+export type ChatEnterDuringTurnPreference = 'queue' | 'steer'
 
 export type PreferredEditor = ProjectGitOpenFileExternalApp

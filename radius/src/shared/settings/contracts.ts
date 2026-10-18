@@ -34,6 +34,7 @@ export type {
   ThemePreference,
   PreferredEditor,
   BookmarkBarVisibilityPreference,
+  ChatEnterDuringTurnPreference,
 } from './types'
 
 export {

@@ -11,6 +11,7 @@ import {
   type AgentPermissionSetting,
 } from '@shared/chat/agent-permission-settings'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { ChatEnterDuringTurnPreference } from '@shared/settings/contracts'
 
 const EMPTY_PREFERENCES: Record<string, unknown> = Object.freeze({})
 const EMPTY_RUNTIME_MODEL_OVERRIDES: Record<string, unknown> = Object.freeze({})
@@ -34,6 +35,8 @@ export type SettingsPreferencesSnapshot = {
   agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   declaredChatDefaults: DeclaredChatDefaults | null
+  /** Composer Enter while a turn runs (Advanced → Chat); ⌘Enter does the opposite. */
+  enterDuringTurn: ChatEnterDuringTurnPreference
   revision: number
   hydrated: boolean
 }
@@ -55,6 +58,12 @@ function declaredChatDefaultsFromPreferences(
   if (typeof raw.speed === 'string' && raw.speed) defaults.speed = raw.speed
   if (isAgentPermissionSetting(raw.permissions)) defaults.permissions = raw.permissions
   return Object.keys(defaults).length > 0 ? defaults : null
+}
+
+export function enterDuringTurnFromPreferences(
+  preferences: Record<string, unknown>,
+): ChatEnterDuringTurnPreference {
+  return preferences.enterDuringTurn === 'steer' ? 'steer' : 'queue'
 }
 
 function runtimeModelOverridesFromPreferences(
@@ -104,6 +113,7 @@ export function settingsPreferencesSnapshotFromPreferences(
     agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
     declaredChatDefaults: declaredChatDefaultsFromPreferences(normalized),
+    enterDuringTurn: enterDuringTurnFromPreferences(normalized),
     revision: (previous?.revision ?? 0) + 1,
     hydrated: true,
   }
@@ -128,6 +138,7 @@ const INITIAL_SETTINGS_PREFERENCES_SNAPSHOT: SettingsPreferencesSnapshot = {
   agentHarnessRuntimeCatalogs: {},
   agentHarnessModelCatalogs: {},
   declaredChatDefaults: null,
+  enterDuringTurn: 'queue',
   revision: 0,
   hydrated: false,
 }

@@ -56,6 +56,7 @@ import {
   buildStoppedChatStatusNoticePayload,
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
+import { parseAsyncQuestionReplies } from '@shared/chat/async-question-replies'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
 import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
 import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridge-runtime'
@@ -1406,16 +1407,17 @@ export class ChatTurnService {
       })
       return { ok: false, error: `steer-not-delivered: ${failure}` }
     }
-    // Emit the "Steered conversation" marker once the harness accepts the
-    // steer. The renderer treats it as a collapsible work item (it folds into
-    // "Worked for Xs"), while the steer user message renders top-level — the
-    // Codex steering model. Emitting only on success keeps a rejected steer
-    // from leaving a stray marker with no message behind it.
+    // Both kinds of steer retain an ordering marker after acceptance. Question
+    // replies show their answer bubble without the redundant steering label;
+    // ordinary steers show both. Persist the source so hydration keeps that UI.
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',
       message: 'Steered conversation',
       display: 'status',
       presentation: 'steering',
+      details: {
+        steeringSource: parseAsyncQuestionReplies(message) ? 'question-answer' : 'user',
+      },
     })
     logChatSendDebug('chat-turn-service:steer-turn-dispatched', {
       turnId: request.turnId,

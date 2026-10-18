@@ -580,6 +580,22 @@
   }
 }
 
+- (void)settingsSegmentSelectionChanged:(NSSegmentedControl*)sender {
+  id associated = objc_getAssociatedObject(sender, kSegmentPayloadsKey);
+  NSArray* payloads = [associated isKindOfClass:[NSArray class]] ? (NSArray*)associated : nil;
+  NSInteger selectedSegment = sender.selectedSegment;
+  if (!payloads || selectedSegment < 0 || selectedSegment >= (NSInteger)payloads.count) {
+    EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-segment-payload"});
+    return;
+  }
+  id payload = payloads[(NSUInteger)selectedSegment];
+  if ([payload isKindOfClass:[NSDictionary class]]) {
+    EmitActionPayload((NSDictionary*)payload);
+    return;
+  }
+  EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-segment-payload"});
+}
+
 - (void)performNativeCheckboxAction:(NSButton*)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {

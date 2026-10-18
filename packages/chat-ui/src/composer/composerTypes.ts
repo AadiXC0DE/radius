@@ -285,6 +285,14 @@ export type ChatInputPreSendNoticeFeature = {
   onDismiss: () => void
 }
 
+/**
+ * What plain Enter does while a turn is running: hold the message for the
+ * next turn (`queue`, the default) or deliver it into the running turn
+ * (`steer`). ⌘Enter always performs the other action, and the send button
+ * follows the default.
+ */
+export type ChatInputEnterDuringTurn = 'queue' | 'steer'
+
 export type ChatInputEditorFeature = {
   htmlValue?: string
   onContentChange?: (content: { text: string; html: string }) => void

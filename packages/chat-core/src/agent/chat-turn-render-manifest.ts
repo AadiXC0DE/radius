@@ -503,8 +503,12 @@ function appendRunSource(
       const block = workBlock()
       const status = item.message
       if (isSteeringStatus(item)) {
-        // Keep the reply position, without reserving a visible status row.
-        block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: '' })
+        const visibleStatus = item.details?.steeringSource === 'question-answer' ? '' : status
+        if (visibleStatus) {
+          block.itemCount += 1
+          boundedPush(block.pinnedStatusBlocks, visibleStatus, MAX_TEXT_BLOCKS)
+        }
+        block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: visibleStatus })
         state.nextSteerOrdinal += 1
       } else {
         block.itemCount += 1

@@ -124,6 +124,8 @@ test('config validates action identities, URL safety, duplicates and shortcut ow
   assert.throws(() => validateRadiusConfiguration({ shortcuts: { 'tabs.close': ['CommandOrControl+Shift+-'] } }), /page.zoom-out/)
   assert.throws(() => validateRadiusConfiguration({ actions: { custom: [{ id: 'custom.bad', label: 'Bad', command: 'browser.open-url', args: { url: 'javascript:alert(1)', target: 'new-tab' } }] } }), /HTTP/)
   assert.throws(() => validateRadiusConfiguration({ actions: { overrides: { 'tabs.close': { shortcuts: [] } } } }), /\[shortcuts\]/)
+  assert.throws(() => validateRadiusConfiguration({ preferences: { enter_during_turn: 'interrupt' } }), /Invalid preferences.enter_during_turn/)
+  assert.doesNotThrow(() => validateRadiusConfiguration({ preferences: { enter_during_turn: 'steer' } }))
   assert.doesNotThrow(() => validateRadiusConfiguration({ actions: { custom: [{ id: 'custom.dashboard', label: 'Dashboard', command: 'browser.open-url', args: { url: 'https://example.com', target: 'new-tab' } }] }, shortcuts: { 'custom.dashboard': ['Command+Alt+J'] } }))
 })
 

@@ -672,4 +672,174 @@ describe('ChatInput runtime controls', () => {
     })
     expect(input?.value).toBe('second prompt')
   })
+
+  describe('Enter while a turn is running', () => {
+    type StreamingHandlers = {
+      onQueueWithContent: ReturnType<typeof vi.fn>
+      onSteerWithContent: ReturnType<typeof vi.fn>
+      onQueuedSteer: ReturnType<typeof vi.fn>
+    }
+
+    async function renderStreamingComposer(options: {
+      enterDuringTurn?: 'queue' | 'steer'
+      value?: string
+      queued?: boolean
+      disabled?: boolean
+      sendDisabled?: boolean
+      sendBlocked?: boolean
+    } = {}): Promise<StreamingHandlers & { input: HTMLTextAreaElement }> {
+      const handlers: StreamingHandlers = {
+        onQueueWithContent: vi.fn(),
+        onSteerWithContent: vi.fn(),
+        onQueuedSteer: vi.fn(),
+      }
+      await act(async () => {
+        root.render(
+          <ChatInput
+            value={options.value ?? 'follow-up'}
+            onChange={() => {}}
+            isStreaming
+            disabled={options.disabled}
+            sendDisabled={options.sendDisabled}
+            onStop={() => {}}
+            enterDuringTurn={options.enterDuringTurn}
+            queue={options.queued
+              ? { messages: [{ id: 'queued-1', text: 'already queued' }], onSteer: handlers.onQueuedSteer }
+              : false}
+            editor={{
+              onQueueWithContent: handlers.onQueueWithContent,
+              onSteerWithContent: handlers.onSteerWithContent,
+              isSendBlocked: () => options.sendBlocked === true,
+            }}
+          />,
+        )
+      })
+      const input = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat input"]')
+      expect(input).not.toBeNull()
+      return { ...handlers, input: input as HTMLTextAreaElement }
+    }
+
+    async function pressEnter(input: HTMLTextAreaElement, init: KeyboardEventInit = {}) {
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        }))
+      })
+    }
+
+    it('queues on Enter and steers on ⌘Enter by default', async () => {
+      const { input, onQueueWithContent, onSteerWithContent } = await renderStreamingComposer()
+
+      await pressEnter(input)
+      expect(onQueueWithContent).toHaveBeenCalledTimes(1)
+      expect(onSteerWithContent).not.toHaveBeenCalled()
+
+      await pressEnter(input, { metaKey: true })
+      expect(onSteerWithContent).toHaveBeenCalledTimes(1)
+      expect(onQueueWithContent).toHaveBeenCalledTimes(1)
+    })
+
+    it('swaps the keys when the setting prefers steering', async () => {
+      const { input, onQueueWithContent, onSteerWithContent } = await renderStreamingComposer({
+        enterDuringTurn: 'steer',
+      })
+
+      await pressEnter(input)
+      expect(onSteerWithContent).toHaveBeenCalledTimes(1)
+      expect(onQueueWithContent).not.toHaveBeenCalled()
+
+      await pressEnter(input, { metaKey: true })
+      expect(onQueueWithContent).toHaveBeenCalledTimes(1)
+      expect(onSteerWithContent).toHaveBeenCalledTimes(1)
+    })
+
+    it('updates the same mounted composer when the preference changes', async () => {
+      const queued = await renderStreamingComposer()
+      await pressEnter(queued.input)
+      expect(queued.onQueueWithContent).toHaveBeenCalledTimes(1)
+
+      const steered = await renderStreamingComposer({ enterDuringTurn: 'steer' })
+      expect(steered.input).toBe(queued.input)
+      await pressEnter(steered.input)
+      expect(steered.onSteerWithContent).toHaveBeenCalledTimes(1)
+      expect(steered.onQueueWithContent).not.toHaveBeenCalled()
+    })
+
+    it.each(['queue', 'steer'] as const)('respects send guards in %s mode', async (enterDuringTurn) => {
+      for (const guard of ['disabled', 'sendDisabled', 'sendBlocked'] as const) {
+        const handlers = await renderStreamingComposer({ enterDuringTurn, [guard]: true })
+        await pressEnter(handlers.input)
+        await pressEnter(handlers.input, { metaKey: true })
+        expect(handlers.onQueueWithContent).not.toHaveBeenCalled()
+        expect(handlers.onSteerWithContent).not.toHaveBeenCalled()
+      }
+    })
+
+    it.each(['queue', 'steer'] as const)('leaves Shift/Ctrl/Alt-modified Enter alone in %s mode', async (enterDuringTurn) => {
+      const { input, onQueueWithContent, onSteerWithContent } = await renderStreamingComposer({
+        enterDuringTurn,
+      })
+
+      await pressEnter(input, { shiftKey: true })
+      await pressEnter(input, { shiftKey: true, metaKey: true })
+      await pressEnter(input, { ctrlKey: true })
+      await pressEnter(input, { altKey: true })
+      await pressEnter(input, { metaKey: true, ctrlKey: true })
+      await pressEnter(input, { metaKey: true, altKey: true })
+      expect(onQueueWithContent).not.toHaveBeenCalled()
+      expect(onSteerWithContent).not.toHaveBeenCalled()
+    })
+
+    it.each(['queue', 'steer'] as const)('makes the send button and its hint follow %s mode', async (enterDuringTurn) => {
+      const { onQueueWithContent, onSteerWithContent } = await renderStreamingComposer({
+        enterDuringTurn,
+      })
+
+      const label = enterDuringTurn === 'steer' ? 'Steer message' : 'Queue message'
+      const sendButton = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+      expect(sendButton).not.toBeNull()
+      expect(sendButton?.title).toBe(enterDuringTurn === 'steer'
+        ? 'Enter to steer now · ⌘ Enter to queue for later'
+        : 'Enter to queue for later · ⌘ Enter to steer now')
+      await act(async () => { sendButton?.click() })
+      expect(enterDuringTurn === 'steer' ? onSteerWithContent : onQueueWithContent).toHaveBeenCalledTimes(1)
+      expect(enterDuringTurn === 'steer' ? onQueueWithContent : onSteerWithContent).not.toHaveBeenCalled()
+    })
+
+    it.each(['queue', 'steer'] as const)('still sends an idle chat in %s mode', async (enterDuringTurn) => {
+      const onSendWithContent = vi.fn()
+      const onQueueWithContent = vi.fn()
+      const onSteerWithContent = vi.fn()
+      await act(async () => {
+        root.render(<ChatInput value="new message" onChange={() => {}} enterDuringTurn={enterDuringTurn}
+          editor={{ onSendWithContent, onQueueWithContent, onSteerWithContent }} />)
+      })
+      const input = container.querySelector<HTMLTextAreaElement>('textarea')!
+      await pressEnter(input)
+      await pressEnter(input, { metaKey: true })
+      expect(onSendWithContent).toHaveBeenCalledTimes(2)
+      expect(onQueueWithContent).not.toHaveBeenCalled()
+      expect(onSteerWithContent).not.toHaveBeenCalled()
+    })
+
+    it.each(['queue', 'steer'] as const)('keeps the stop button with an empty composer in %s mode', async (enterDuringTurn) => {
+      await renderStreamingComposer({ enterDuringTurn, value: '' })
+      expect(container.querySelector('button[aria-label="Stop run"]')).not.toBeNull()
+    })
+
+    it('steers the next queued message on the steer key when the composer is empty', async () => {
+      const steerMode = await renderStreamingComposer({ enterDuringTurn: 'steer', value: '', queued: true })
+      await pressEnter(steerMode.input)
+      expect(steerMode.onQueuedSteer).toHaveBeenCalledWith('queued-1')
+
+      const queueMode = await renderStreamingComposer({ value: '', queued: true })
+      await pressEnter(queueMode.input)
+      expect(queueMode.onQueuedSteer).not.toHaveBeenCalled()
+      await pressEnter(queueMode.input, { metaKey: true })
+      expect(queueMode.onQueuedSteer).toHaveBeenCalledWith('queued-1')
+    })
+  })
 })

@@ -3826,6 +3826,7 @@ function ChatInternalPage({
     input: draft,
     setInput: updateDraft,
     isStreaming,
+    enterDuringTurn: newtabGlobalSnapshot.enterDuringTurn,
     onStop: () => {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
@@ -3876,6 +3877,7 @@ function ChatInternalPage({
     handleStopBackgroundTask,
     modelsFeature,
     modesFeature,
+    newtabGlobalSnapshot.enterDuringTurn,
     permissionsFeature,
     planProgressState.activePlan,
     pendingPermissionSurface.pendingPermissionItem,

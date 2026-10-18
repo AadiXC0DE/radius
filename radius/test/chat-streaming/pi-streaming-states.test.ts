@@ -185,7 +185,7 @@ test('Pi steering uses the active Radius turn and emits a visible steering event
   // Steer emits the "Steered conversation" marker once the harness accepted
   // the message (steer-delivery contract); the renderer treats it as a
   // collapsible work item (Codex steering model).
-  assert.match(turnServiceSource, /appendServiceEvent\(active, 'system\.notice', \{\s*level: 'info',\s*message: 'Steered conversation',\s*display: 'status',\s*presentation: 'steering',\s*\}\)/)
+  assert.match(turnServiceSource, /appendServiceEvent\(active, 'system\.notice', \{\s*level: 'info',\s*message: 'Steered conversation',\s*display: 'status',\s*presentation: 'steering',\s*details: \{\s*steeringSource: parseAsyncQuestionReplies\(message\) \? 'question-answer' : 'user',\s*\},\s*\}\)/)
   assert.doesNotMatch(turnServiceSource, /pendingSteerPivot/)
   assert.doesNotMatch(turnServiceSource, /steer-anchor/)
   assert.doesNotMatch(turnServiceSource, /\[info\] Steered/)

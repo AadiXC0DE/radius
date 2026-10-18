@@ -17,7 +17,7 @@ import {
 
 import { SystemNoticeView } from '../../components/SystemNoticeView'
 import { UserMessage } from '../../UserMessage/UserMessage'
-import { getCachedChatTurnLayoutPlanFromSource, getCachedChatUserMessageHeight } from '../chatTurnDeterministicLayout'
+import { CHAT_TURN_LAYOUT_PLAN_VERSION, getCachedChatTurnLayoutPlanFromSource, getCachedChatUserMessageHeight } from '../chatTurnDeterministicLayout'
 import { SharedInterleavedExploreView } from '../../agent-items/SharedInterleavedExploreView'
 import { SharedAgentItemRenderer } from '../../agent-items/SharedAgentItemRenderer'
 import { AsyncQuestionProvider } from '../../tools/AsyncQuestionChip'
@@ -58,7 +58,7 @@ function assistantRun(key: string, turnIndex: number): AgentRunEntry {
   }
 }
 
-function steeringBoundaryRun(key: string, turnIndex: number): AgentRunEntry {
+function steeringBoundaryRun(key: string, turnIndex: number, steeringSource?: 'user' | 'question-answer'): AgentRunEntry {
   return {
     key,
     turnIndex,
@@ -81,6 +81,7 @@ function steeringBoundaryRun(key: string, turnIndex: number): AgentRunEntry {
         message: 'Steered conversation',
         display: 'status',
         presentation: 'steering',
+        ...(steeringSource ? { details: { steeringSource } } : {}),
       },
       {
         kind: 'interleaved-explore',
@@ -632,7 +633,7 @@ describe('ChatScrollableTranscript virtual measurement identity', () => {
           ? {}
           : {
               projectionPendingLayoutPlan: {
-                version: 2,
+                version: CHAT_TURN_LAYOUT_PLAN_VERSION,
                 width: 768,
                 includeAgentRunActions: true,
                 height,
@@ -1067,10 +1068,10 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(row?.className).toContain('pointer-events-none')
   })
 
-  it('keeps steering replies ordered without visible boundaries when Worked is collapsed or expanded', async () => {
+  it.each([undefined, 'user', 'question-answer'] as const)('keeps %s steering bubbles ordered and only hides question-answer notices when Worked is collapsed or expanded', async (steeringSource) => {
     const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
       if (item.kind === 'assistant') return <p>{item.text}</p>
-      if (item.kind === 'system') return <span>{item.message}</span>
+      if (item.kind === 'system') return <SystemNoticeView item={item} />
       return null
     }
 
@@ -1088,7 +1089,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
           ]}
           agentRunEntries={[
             assistantRun('run-before-steer', 0),
-            steeringBoundaryRun('run-1', 0),
+            steeringBoundaryRun('run-1', 0, steeringSource),
           ]}
           renderUserMessage={(entry) => <div>{entry.text}</div>}
           renderAgentItem={renderStatusAwareAgentItem}
@@ -1108,27 +1109,30 @@ describe('ChatScrollableTranscript assistant actions', () => {
       '[data-streaming-style-part="worked-disclosure-pinned"]',
     )
     expect(disclosureButton?.getAttribute('aria-expanded')).toBe('false')
-    expect(Array.from(pinnedSegments ?? []).map((segment) => segment.textContent)).toEqual([
-      'Please steer this turn',
-    ])
+    const expectedPinnedContent = steeringSource === 'question-answer'
+      ? ['Please steer this turn']
+      : ['Please steer this turn', 'Steered conversation']
+    expect(Array.from(pinnedSegments ?? []).map((segment) => segment.textContent)).toEqual(expectedPinnedContent)
     expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
-    expect(container.textContent).not.toContain('Steered conversation')
-    expect(pinnedSegments).toHaveLength(1)
+    expect(container.textContent?.includes('Steered conversation')).toBe(steeringSource !== 'question-answer')
+    expect(pinnedSegments).toHaveLength(expectedPinnedContent.length)
+    // The completed Worked section owns the footer, independently of steering.
+    expect(disclosure?.classList.contains('border-b')).toBe(true)
 
     await act(async () => {
       disclosureButton?.click()
     })
 
     expect(disclosureButton?.getAttribute('aria-expanded')).toBe('true')
+    // The same footer remains when the completed work is expanded.
+    expect(disclosure?.classList.contains('border-b')).toBe(true)
     expect(Array.from(disclosure?.querySelectorAll(
       '[data-streaming-style-part="worked-disclosure-pinned"]',
-    ) ?? []).map((segment) => segment.textContent)).toEqual([
-      'Please steer this turn',
-    ])
+    ) ?? []).map((segment) => segment.textContent)).toEqual(expectedPinnedContent)
   })
 
-  it('does not create an empty Worked disclosure or divider for steering alone', async () => {
-    const run = steeringBoundaryRun('run-only-steer', 0)
+  it('does not create an empty Worked disclosure or divider for a question answer alone', async () => {
+    const run = steeringBoundaryRun('run-only-steer', 0, 'question-answer')
     run.items = run.items.filter((item) => item.kind === 'system' || item.kind === 'assistant')
     const entries = [userEntry('user-1', 0, 1_000), {
       ...userEntry('steer-1', 0, 2_000), messageIndex: 1, text: 'Ordered reply', delivery: 'steer' as const,
@@ -1151,6 +1155,45 @@ describe('ChatScrollableTranscript assistant actions', () => {
     }] })))
     expect(container.textContent).toContain('Ordered reply')
     expect(container.querySelector('[data-streaming-style-part="worked-disclosure"]')).toBeNull()
+  })
+
+  it.each([
+    { isStreaming: true, questionSource: 'question-answer' as const },
+    { isStreaming: false, questionSource: 'question-answer' as const },
+    { isStreaming: false, questionSource: undefined },
+  ])('shows both bubbles but only the ordinary steering notice in a mixed turn ($isStreaming, $questionSource)', async ({ isStreaming, questionSource }) => {
+    const run = steeringBoundaryRun('mixed', 0, questionSource)
+    const normalSteer = steeringBoundaryRun('normal', 0, 'user').items[1]
+    run.items.splice(3, 0, normalSteer)
+    await act(async () => root.render(<ChatScrollableTranscript
+      userMessageEntries={[
+        userEntry('user', 0, 1_000),
+        { ...userEntry('answer', 0, 2_000), messageIndex: 1, text: 'Format? Markdown', delivery: 'steer',
+          questionReplies: [{ questionItemId: 'format', question: 'Format?', answer: 'Markdown' }] },
+        { ...userEntry('steer', 0, 3_000), messageIndex: 2, text: 'Also include examples', delivery: 'steer' },
+      ]}
+      agentRunEntries={[run]}
+      renderUserMessage={(entry) => <div>{entry.text}</div>}
+      renderAgentItem={(item, isLast) => <SharedAgentItemRenderer item={item} isStreaming={isLast} />}
+      isStreaming={isStreaming}
+      suppressEmptyState
+    />))
+    const pinned = Array.from(container.querySelectorAll('[data-streaming-style-part="worked-disclosure-pinned"]'))
+    expect(pinned.map((node) => node.textContent)).toEqual([
+      'Format? Markdown', 'Also include examples', 'Steered conversation',
+    ])
+    expect(container.querySelectorAll('[data-message-key="user-answer"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-message-key="user-steer"]')).toHaveLength(1)
+    expect(container.textContent?.match(/Steered conversation/g)).toHaveLength(1)
+    const disclosure = container.querySelector('[data-streaming-style-part="worked-disclosure"]')
+    expect(disclosure?.classList.contains('border-b')).toBe(!isStreaming)
+    expect(pinned.at(-1)?.querySelector('.border-b')).toBeNull()
+  })
+
+  it.each([undefined, 'user', 'question-answer'] as const)('renders standalone %s steering notices through the shared renderer', async (source) => {
+    await act(async () => root.render(<SharedAgentItemRenderer item={steeringBoundaryRun('standalone', 0, source).items[1]} />))
+    expect(container.textContent).toBe(source === 'question-answer' ? '' : 'Steered conversation')
+    expect(container.querySelector('.border-b')).toBeNull()
   })
 
   it('shows pending question activity without dimming it behind a Thinking placeholder', async () => {

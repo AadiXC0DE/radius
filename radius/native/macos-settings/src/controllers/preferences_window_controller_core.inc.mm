@@ -101,6 +101,7 @@
 - (void)clearSelectedShortcut:(id)sender;
 - (void)resetSelectedShortcut:(id)sender;
 - (void)settingsPopupSelectionChanged:(NSPopUpButton*)sender;
+- (void)settingsSegmentSelectionChanged:(NSSegmentedControl*)sender;
 - (NSImage*)settingsMenuIconImageForOption:(NSDictionary*)option label:(NSString*)label;
 - (NSImage*)settingsMenuIconImageForAgentLogo:(NSString*)agentId label:(NSString*)label;
 - (NSImage*)settingsMenuIconImageFromSourceImage:(NSImage*)sourceImage
