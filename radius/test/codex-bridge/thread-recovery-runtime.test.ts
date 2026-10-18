@@ -27,7 +27,9 @@ test('bundled app-server persists readable recovery seeds across process restart
     for await (const chunk of request) body += chunk
     requests.push(JSON.parse(body))
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    const item = { id: `message-${requests.length}`, type: 'message', role: 'assistant', status: 'completed',
+    const item = requests.length === 1
+      ? { type: 'function_call', id: 'synthetic-tool', call_id: 'synthetic-tool', name: 'history_probe', arguments: '{}' }
+      : { id: `message-${requests.length}`, type: 'message', role: 'assistant', status: 'completed',
       content: [{ type: 'output_text', text: 'Synthetic preserved answer', annotations: [] }] }
     const events = [
       { type: 'response.created', response: { id: `response-${requests.length}`, status: 'in_progress', output: [] } },
@@ -66,6 +68,7 @@ supports_websockets = false
     } })
     clients.push(client)
     client.on('error', () => {})
+    client.onServerRequest('item/tool/call', () => ({ success: true, contentItems: [{ type: 'inputText', text: 'Synthetic completed tool result' }] }))
     await client.initialize()
     return client
   }
@@ -85,12 +88,14 @@ supports_websockets = false
   }
   const first = await startClient()
   const source = await first.request<{ thread: { id: string } }>('thread/start', {
+    dynamicTools: [{ name: 'history_probe', description: 'Synthetic read-only history test', inputSchema: { type: 'object', properties: {} } }],
     cwd: root, approvalPolicy: 'never', sandbox: 'read-only',
   })
   await runTurn(first, source.thread.id, 'original-message', 'Synthetic original request')
   const history = await readCodexRecoveryHistory(first, source.thread.id)
   assert.ok(history.text.includes('Synthetic original request'))
   assert.ok(history.text.includes('Synthetic preserved answer'))
+  assert.ok(history.text.includes('Synthetic completed tool result'))
   const replacement = await first.request<{ thread: { id: string } }>('thread/start', {
     cwd: root, approvalPolicy: 'never', sandbox: 'read-only',
   })
@@ -107,5 +112,7 @@ supports_websockets = false
   assert.ok(recovered.items.some((item) => item.type === 'userMessage' && item.clientId === 'recovery-seed'),
     'the seed identity must survive restart before Radius can safely avoid replay')
   assert.ok(recovered.text.includes('Synthetic original request'))
-  assert.equal(requests.length, 2)
+  const sourceAfterRestart = await readCodexRecoveryHistory(restarted, source.thread.id)
+  assert.ok(sourceAfterRestart.text.includes('Synthetic completed tool result'), 'tool results must be readable from persisted native history')
+  assert.equal(requests.length, 3)
 })

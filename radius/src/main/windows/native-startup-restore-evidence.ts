@@ -37,15 +37,21 @@ export function inspectNativeStartupRestore(
       diagnosticInspection = 'ok'
     } catch { diagnosticInspection = 'failed' }
   }
+  // Persistent profile tabs can be merged into the restore request (or
+  // duplicate session entries folded together) before native population.
+  // Compare with that authoritative request while retaining the saved counts.
+  const expectedNativeTabs = nativeCounters.requestedTabCount ?? snapshot.tabs.length
   const outcome = tabInspection !== 'ok' ? 'inspection-unavailable'
     : nativeTabs === 0 && snapshot.tabs.length > 0 ? 'empty-native-model'
-      : nativeTabs !== snapshot.tabs.length ? 'count-mismatch'
+      : nativeTabs !== expectedNativeTabs ? 'count-mismatch'
         : (nativeCounters.skippedTabCount ?? 0) > 0 ? 'native-skipped-tabs'
           : 'matched'
   return {
     stage: 'constructor' as const,
     outcome,
     expectedTabs: snapshot.tabs.length,
+    expectedNativeTabs,
+    comparisonSource: nativeCounters.requestedTabCount == null ? 'saved-snapshot' : 'native-request',
     expectedGroups: snapshot.groups.length,
     expectedPinnedTabs: snapshot.tabs.filter((tab) => tab.pinned).length,
     expectedFrozenTabs: snapshot.tabs.filter((tab) => tab.frozen).length,

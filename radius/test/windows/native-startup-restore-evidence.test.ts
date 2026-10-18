@@ -32,3 +32,18 @@ test('projects only bounded structural counters, excluding URLs, names, IDs and 
   assert.equal(evidence.expectedFrozenTabs, 1)
   assert.doesNotMatch(JSON.stringify(evidence), /private|Private|https:|radius:|metadata/)
 })
+
+test('native request counts account for profile-tab merges and deduplication without masking missing tabs', () => {
+  for (const requested of [1, 3]) {
+    const inspect = (actual: number) => inspectNativeStartupRestore({
+      getBrowserTabs: () => Array.from({ length: actual }, () => ({})),
+      getBrowserTabSessionRestoreDiagnostics: () => ({ requestedTabCount: requested, restoredTabCount: actual, skippedTabCount: 0 }),
+    }, saved, { profilePersistentTabs: true })
+    const healthy = inspect(requested)
+    assert.equal(healthy.outcome, 'matched')
+    assert.equal(healthy.expectedTabs, 2, 'keep the saved snapshot count as separate evidence')
+    assert.equal(healthy.expectedNativeTabs, requested)
+    assert.equal(healthy.comparisonSource, 'native-request')
+    assert.equal(inspect(requested - 1).outcome, requested === 1 ? 'empty-native-model' : 'count-mismatch')
+  }
+})
