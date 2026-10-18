@@ -128,7 +128,9 @@ import { chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 import {
   checkTurnStall,
   createTurnStallState,
+  endTurnStall,
   noteTurnActivity,
+  noteTurnDiagnostic,
   type TurnStallContext,
   type TurnStallState,
 } from '@main/lib/observability/agent-turn-stall-monitor'
@@ -141,6 +143,7 @@ import {
   stampTurnOnLatestUserMessage,
   stampedActiveTurnIndex,
 } from './chat-turn-index-assignment.ts'
+import { initializeTurnStallHostHealth } from '@main/lib/observability/agent-turn-stall-host-health'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -604,6 +607,7 @@ export class ChatTurnService {
 
   constructor(journal: ChatTurnJournal = openChatTurnJournal()) {
     this.journal = journal
+    initializeTurnStallHostHealth()
   }
 
   async startTurn(
@@ -2077,6 +2081,9 @@ export class ChatTurnService {
   /** The sink a runtime-extension harness drives for one turn's lifetime. */
   private buildRuntimeExtensionSink(active: ActiveTurn, extensionId: string): RuntimeAgentTurnSink {
     return {
+      reportDiagnostic: (signal) => {
+        if (this.activeByTurnId.get(active.turnId) === active) noteTurnDiagnostic(active.stall, signal)
+      },
       emitEvent: (event, eventModelId) => {
         logChatSendDebug('chat-turn-service:run-runtime-extension-event', {
           requestId: active.requestId,
@@ -2864,7 +2871,7 @@ export class ChatTurnService {
     if (events.length === 0) return
     updateBrowserHarnessCursorEvents(active.controlLease, events)
     for (const event of events) {
-      noteTurnActivity(active.stall, event as { kind: string; seq?: number; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
+      noteTurnActivity(active.stall, event as { kind: string; seq?: number; status?: string; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
     }
     // File-back large inline image bytes ONCE here, at the single fan-out point,
     // so BOTH the journal and the live renderer stream carry small refs instead
@@ -3028,6 +3035,7 @@ export class ChatTurnService {
   }
 
   private disposeActiveTurn(active: ActiveTurn): void {
+    endTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry, 'disposed')
     logChatSendDebug('chat-turn-service:dispose-active-turn', {
       requestId: active.requestId,
       turnId: active.turnId,

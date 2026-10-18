@@ -1,4 +1,5 @@
 import type { AgentEvent, CanonicalRadiusEventInput } from '@inspector/chat-core'
+import type { TurnRuntimeDiagnostic } from '@main/lib/observability/agent-turn-diagnostics'
 import type {
   BrowserShellChatEndPayload,
   BrowserShellPermissionReplyPayload,
@@ -51,6 +52,7 @@ export interface RuntimeAgentConversationTitleUpdate {
 }
 
 export interface RuntimeAgentTurnSink {
+  reportDiagnostic?(signal: TurnRuntimeDiagnostic): void
   emitEvent(event: AgentEvent, modelId: string): void
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
   updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
