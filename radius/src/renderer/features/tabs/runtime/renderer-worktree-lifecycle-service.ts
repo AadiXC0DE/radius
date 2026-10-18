@@ -1,10 +1,12 @@
 import { projectIdForRootPath } from '@renderer/features/chat/lib/chat-project-domain'
+import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 import { browserShellMetadataWithTabExtras, browserShellTabExtrasStore } from '../state/tab-extras-store'
 import { workspaceGroupLabelForStatus } from '../lib/workspace-tab-descriptor'
 import type { BrowserShellWorkspaceRecord, BrowserShellWorktreeStatus } from '@shared/worktrees/contracts'
 import type { ProjectTabBindingPublisher } from './project-tab-binding-service'
 import type { RendererProjectCommandContext } from './renderer-project-command-service'
 import type { OpenedWorktreeWorkspaceTab } from './project-workspace-service'
+import { isNativeTabRevisionConflict } from '../workspace/native-tab-transaction-errors'
 
 /** Publishes lifecycle metadata only after the engine accepts the group update. */
 export class RendererWorktreeLifecycleService {
@@ -15,8 +17,35 @@ export class RendererWorktreeLifecycleService {
 
   async publish(result: OpenedWorktreeWorkspaceTab, workspace: BrowserShellWorkspaceRecord | null,
     status: BrowserShellWorktreeStatus, error?: string): Promise<void> {
+    const owner = {
+      workspaceId: browserShellTabExtrasStore.getExtras(result.tabId)?.workspaceId,
+      operationId: `worktree-lifecycle:${crypto.randomUUID()}`,
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.publishAttempt(result, workspace, status, error, owner)
+        return
+      } catch (failure) {
+        const retrying = isNativeTabRevisionConflict(failure) && attempt < 3
+        recordChatDeliveryDiagnostic(retrying ? 'worktree.retry' : 'worktree.failed', {
+          browserTabId: result.tabId, groupId: result.groupId, operationId: owner.operationId,
+          attempt: attempt + 1, status, retrying,
+          reason: isNativeTabRevisionConflict(failure) ? 'revision-conflict' : 'rejected',
+        })
+        if (!retrying) throw failure
+        // Let the rejected transaction's newer native snapshot reach the
+        // renderer, then rebuild and revalidate the workspace-bound intent.
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+      }
+    }
+  }
+
+  private async publishAttempt(result: OpenedWorktreeWorkspaceTab, workspace: BrowserShellWorkspaceRecord | null,
+    status: BrowserShellWorktreeStatus, error: string | undefined,
+    owner: { workspaceId: string | undefined; operationId: string }): Promise<void> {
     const context = this.context()
     if (!context?.getWebContentsById(result.tabId)) return
+    if (browserShellTabExtrasStore.getExtras(result.tabId)?.workspaceId !== owner.workspaceId) return
     const group = context.tabGroups.find((candidate) => candidate.id === result.groupId && candidate.tabIds.includes(result.tabId))
     if (!group) return
     const extras = browserShellTabExtrasStore.getSnapshot()
@@ -39,7 +68,7 @@ export class RendererWorktreeLifecycleService {
     })
     const committed = await context.commitNativeWorktreeRename({ groupId: group.id, name,
       ...(workspace ? { project: { projectId: projectIdForRootPath(workspace.rootPath), workspaceKind: workspace.kind } } : {}),
-      operationId: `worktree-lifecycle:${crypto.randomUUID()}`, tabMetadata })
+      operationId: owner.operationId, tabMetadata })
     if (!committed) throw new Error('The native worktree lifecycle update was rejected.')
     const current = this.context()
     const currentGroup = current?.tabGroups.find((candidate) => candidate.id === group.id)
@@ -50,6 +79,9 @@ export class RendererWorktreeLifecycleService {
     if (!liveTabIds.includes(result.tabId)) return
     if (workspace) this.bindings.rename(liveTabIds, workspace)
     browserShellTabExtrasStore.updateMany(liveTabIds.map((tabId) => ({ tabId, patch })))
+    recordChatDeliveryDiagnostic('worktree.settled', {
+      browserTabId: result.tabId, groupId: result.groupId, operationId: owner.operationId, status,
+    })
   }
 
   resolveFailure(browserTabId: number, workspaceId: string) {

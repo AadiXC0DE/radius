@@ -9,6 +9,7 @@ import {
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
 import type { WorkspaceGroupRenameOutcome } from '@renderer/features/tabs/workspace/tab-workspace-model'
+import { isNativeTabRevisionConflict } from '@renderer/features/tabs/workspace/native-tab-transaction-errors'
 import {
   browserShellMetadataWithTabExtras,
   browserShellTabExtrasStore,
@@ -446,6 +447,11 @@ export class RendererProjectWorkspaceService {
         project: { projectId: projectIdForRootPath(workspace.rootPath), workspaceKind: workspace.kind },
         operationId: nextWorktreeRenameOperationId(workspace.id),
         tabMetadata,
+      }).catch((error: unknown) => {
+        // The filesystem rename already succeeded. A tab revision conflict
+        // is a presentation warning, not failure of the completed rename.
+        if (isNativeTabRevisionConflict(error)) return null
+        throw error
       })
       if (!committed) {
         return {

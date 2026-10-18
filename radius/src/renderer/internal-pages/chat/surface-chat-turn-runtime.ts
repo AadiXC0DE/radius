@@ -23,6 +23,7 @@ import {
 } from '@shared/chat/contracts'
 import { scheduleCoalesced, type CoalescedSchedule } from '@renderer/features/chat/lib/coalesced-schedule'
 import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
+import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 
 import {
   isSurfaceStreaming,
@@ -653,7 +654,11 @@ export class SurfaceChatTurnRuntime {
       })) as
         | BrowserShellChatTurnHydrateResponse
         | undefined
-      if (this.isStale(token) || !response?.ok) return
+      if (this.isStale(token)) return
+      if (!response?.ok) {
+        recordChatDeliveryDiagnostic('stream.hydrate_failed', { conversationId: chatId, reason: 'rejected' })
+        return
+      }
       this.hasEarlierTurns = response.hasEarlierTurns === true
       this.hydratedTurnCount = response.turns.length
       this.oldestHydratedTurnIndex = normalizeTurnIndex(response.oldestHydratedTurnIndex)
@@ -720,6 +725,9 @@ export class SurfaceChatTurnRuntime {
         this.setEnd(latestEnd)
       }
     } catch {
+      if (!this.isStale(token)) recordChatDeliveryDiagnostic('stream.hydrate_failed', {
+        conversationId: chatId, reason: 'exception',
+      })
       // Hydration is best-effort; live subscription still recovers state.
     }
   }
@@ -1411,6 +1419,8 @@ export class SurfaceChatTurnRuntime {
   private attachTurn(turnId: string): void {
     const api = this.resolveApi()
     if (!api) return
+    const conversationId = this.chatId
+    recordChatDeliveryDiagnostic('stream.attached', { conversationId, turnId })
     const reducer = this.reducer
     const epoch = this.attachEpoch
     const live = (): boolean => this.attachEpoch === epoch
@@ -1420,21 +1430,35 @@ export class SurfaceChatTurnRuntime {
     )
     let backfillInFlight: Promise<void> | null = null
     let pendingLiveEvents: CanonicalRadiusAgentEvent[] = []
+    let firstPendingEventAt: number | null = null
     let eventFlushSchedule: CoalescedSchedule | null = null
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
     this.cancelScheduledCommit()
     this.commit()
 
+    const takePendingEvents = (): CanonicalRadiusAgentEvent[] => {
+      const events = pendingLiveEvents
+      pendingLiveEvents = []
+      const elapsedMs = firstPendingEventAt === null ? 0 : Date.now() - firstPendingEventAt
+      firstPendingEventAt = null
+      if (events.length > 0 && elapsedMs >= 5_000) {
+        recordChatDeliveryDiagnostic('stream.flush_delayed', {
+          conversationId, turnId, elapsedMs, eventCount: events.length, afterSeq: sequenceCursor.afterSeq(),
+        })
+      }
+      return events
+    }
+
     const flushPendingEvents = (publish = true): void => {
       eventFlushSchedule?.cancel()
       eventFlushSchedule = null
       if (!live() || pendingLiveEvents.length === 0) {
         pendingLiveEvents = []
+        firstPendingEventAt = null
         return
       }
-      const events = pendingLiveEvents
-      pendingLiveEvents = []
+      const events = takePendingEvents()
       const state = reducer.applyRetained(events, { isStreaming: true })
       this.updateAgentRunsFromReducer(state)
       if (publish) {
@@ -1446,11 +1470,17 @@ export class SurfaceChatTurnRuntime {
     const applyEvents = (events: CanonicalRadiusAgentEvent[]): void => {
       if (!live() || events.length === 0) return
       const hasSequenceGap = sequenceCursor.observe(events)
+      if (pendingLiveEvents.length === 0) firstPendingEventAt = Date.now()
       pendingLiveEvents.push(...events)
       if (!eventFlushSchedule) {
         eventFlushSchedule = scheduleCoalesced(flushPendingEvents)
       }
-      if (hasSequenceGap) void backfill()
+      if (hasSequenceGap) {
+        recordChatDeliveryDiagnostic('stream.sequence_gap', {
+          conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), eventCount: events.length,
+        })
+        void backfill()
+      }
     }
 
     const backfill = (): Promise<void> => {
@@ -1462,7 +1492,11 @@ export class SurfaceChatTurnRuntime {
           const response = (await api.resumeTurn({ turnId, afterSeq })) as
             | BrowserShellChatTurnResumeResponse
             | undefined
-          if (!live() || !response?.ok) return
+          if (!live()) return
+          if (!response?.ok) {
+            recordChatDeliveryDiagnostic('stream.backfill_failed', { conversationId, turnId, afterSeq, reason: 'rejected' })
+            return
+          }
           applyEvents(response.events)
           progressed = sequenceCursor.afterSeq() > afterSeq
           if (response.end) {
@@ -1470,6 +1504,9 @@ export class SurfaceChatTurnRuntime {
             this.markEnded(turnId, response.end)
           }
         } catch {
+          if (live()) recordChatDeliveryDiagnostic('stream.backfill_failed', {
+            conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason: 'exception',
+          })
           // Live subscription remains the primary path.
         } finally {
           backfillInFlight = null
@@ -1498,8 +1535,14 @@ export class SurfaceChatTurnRuntime {
         const response = (await api.resumeTurn({ turnId, afterSeq })) as
           | BrowserShellChatTurnResumeResponse
           | undefined
-        if (live() && response?.ok) applyEvents(response.events)
+        if (live()) {
+          if (response?.ok) applyEvents(response.events)
+          else recordChatDeliveryDiagnostic('stream.final_backfill_failed', { conversationId, turnId, afterSeq, reason: 'rejected' })
+        }
       } catch {
+        if (live()) recordChatDeliveryDiagnostic('stream.final_backfill_failed', {
+          conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason: 'exception',
+        })
         // Fall through to the live end payload below.
       }
       if (!live()) return
@@ -1521,8 +1564,7 @@ export class SurfaceChatTurnRuntime {
       // flush could trail receipt by up to a second, and dropping that batch is
       // how a completed reply ended up missing its last sentences on return.
       if (pendingLiveEvents.length > 0) {
-        const events = pendingLiveEvents
-        pendingLiveEvents = []
+        const events = takePendingEvents()
         const state = reducer.applyRetained(events, { isStreaming: true })
         this.updateAgentRunsFromReducer(state)
       }
@@ -1541,6 +1583,7 @@ export class SurfaceChatTurnRuntime {
    * stopped turn from re-attaching.
    */
   private markEnded(turnId: string, endPayload: BrowserShellChatEndPayload): void {
+    recordChatDeliveryDiagnostic('stream.ended', { conversationId: this.chatId, turnId })
     this.endedTurnId = turnId
     this.end = endPayload
     this.reconcileSubscription()

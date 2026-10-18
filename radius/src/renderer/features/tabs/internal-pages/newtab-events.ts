@@ -14,7 +14,7 @@ import type {
 } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
-import type { NewtabStartChatPayload } from '@shared/internal-pages/newtab-commands'
+import type { NewtabStartChatPayload, NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 
@@ -76,6 +76,8 @@ function isQuoteAttachments(value: unknown): value is ChatQuoteAttachment[] | un
 export type NewtabStartChatRequest = NewtabEventDetailWithTabId & Omit<NewtabStartChatPayload, 'runtime'> & {
   navigationMode?: NewtabNavigationMode
   runtime?: NewtabRuntimeSelectionRequest
+  /** Host-local reply; never supplied by an internal page payload. */
+  respond?: (result: NewtabStartChatResult) => void
 }
 export type NewtabAttachFilesRequest = NewtabEventDetailWithTabId
 export type NewtabAttachProjectRequest = NewtabEventDetailWithTabId
@@ -212,6 +214,11 @@ const ready = createNewtabEventBridge<NewtabReadyRequest>(
 )
 
 export const dispatchNewtabStartChat = (detail: NewtabStartChatRequest): void => {
+  if (startChatSubscribers === 0 && detail.clientMessageId) {
+    detail.respond?.({ clientMessageId: detail.clientMessageId, ok: false,
+      error: 'Chat is not ready to accept messages. Please try again.' })
+    return
+  }
   debugChatSend('newtab-event:dispatch-start-chat', {
     browserTabId: detail.browserTabId,
     promptLength: detail.prompt.length,
@@ -223,7 +230,18 @@ export const dispatchNewtabStartChat = (detail: NewtabStartChatRequest): void =>
   })
   startChat.dispatch(detail)
 }
-export const subscribeToNewtabStartChat = startChat.subscribe
+let startChatSubscribers = 0
+export const subscribeToNewtabStartChat = (handler: (request: NewtabStartChatRequest) => void): (() => void) => {
+  const unsubscribe = startChat.subscribe(handler)
+  startChatSubscribers += 1
+  let subscribed = true
+  return () => {
+    if (!subscribed) return
+    subscribed = false
+    startChatSubscribers -= 1
+    unsubscribe()
+  }
+}
 
 export const dispatchNewtabAttachProject = attachProject.dispatch
 export const subscribeToNewtabAttachProject = attachProject.subscribe

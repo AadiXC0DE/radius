@@ -170,6 +170,7 @@ export function resolveBrowserShellTabExtrasSync(
   previous: BrowserShellTabExtrasSyncSnapshot | undefined,
   current: BrowserShellTabExtrasSyncSnapshot,
   metadataHasPersistentTabIdentity: boolean,
+  metadataIsWriteEcho = false,
 ): BrowserShellTabExtrasSyncResolution {
   const metadataChanged = previous
     ? !browserShellTabExtrasEqual(previous.metadataExtras, current.metadataExtras)
@@ -179,7 +180,7 @@ export function resolveBrowserShellTabExtrasSync(
     : false
 
   const preferMetadata = previous
-    ? metadataChanged && !storedExtrasChanged
+    ? metadataChanged && !storedExtrasChanged && !metadataIsWriteEcho
     : metadataHasPersistentTabIdentity || current.storedExtras === undefined
   const effectiveExtras = preferMetadata
     ? current.metadataExtras

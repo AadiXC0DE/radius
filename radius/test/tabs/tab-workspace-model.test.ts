@@ -518,7 +518,7 @@ test('commitGroupRename writes group and tab metadata in one revision-fenced asy
   assert.equal(result.snapshot.groups[0]?.workspaceKind, 'worktree')
 })
 
-test('commitGroupRename leaves workspace state untouched when Electron rejects it', async () => {
+test('commitGroupRename leaves workspace state untouched and preserves typed revision conflicts', async () => {
   const model = new TabWorkspaceModel()
   const baseSnapshot = {
     revision: 8,
@@ -547,9 +547,10 @@ test('commitGroupRename leaves workspace state untouched when Electron rejects i
     splits: singleTabSlots([1], 1),
   })
   const before = model.getLatest()
+  let rejection: Error = new Error('stale revision')
   model.bindNativeCapabilities({
     applyTransaction: () => { throw new Error('unexpected sync transaction') },
-    applyTransactionAsync: async () => { throw new Error('stale revision') },
+    applyTransactionAsync: async () => { throw rejection },
     readNativeSnapshot: () => baseSnapshot,
     resolveLiveNativeGroupId: () => 42,
     deleteNativeGroup: () => false,
@@ -561,6 +562,11 @@ test('commitGroupRename leaves workspace state untouched when Electron rejects i
     operationId: 'rename-op-rejected',
     tabMetadata: [{ tabId: 1, metadata: { label: 'New' } }],
   }), null)
+  assert.equal(model.getLatest(), before)
+  rejection = Object.assign(new Error('Tab strip transaction expected revision is stale'), { code: 'REVISION_CONFLICT' })
+  await assert.rejects(model.commitGroupRename({ groupId: 'group-a', name: 'New',
+    operationId: 'rename-op-conflict', tabMetadata: [{ tabId: 1, metadata: { label: 'New' } }],
+  }), error => error === rejection)
   assert.equal(model.getLatest(), before)
 })
 

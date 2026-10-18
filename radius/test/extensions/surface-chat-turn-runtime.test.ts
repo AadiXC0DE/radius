@@ -1,5 +1,6 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
+import { setChatDeliveryReporter } from '../../src/shared/observability/chat-delivery-diagnostics'
 
 import type { CanonicalRadiusAgentEvent } from '@inspector/chat-core'
 import {
@@ -56,6 +57,51 @@ function event(
 }
 
 const COMPLETED_END: BrowserShellChatEndPayload = { ok: true, reason: 'completed' }
+
+test('received events waiting five seconds for publication report renderer delay and still render', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const delays: number[] = []
+  const restore = setChatDeliveryReporter((stage, context) => {
+    if (stage === 'stream.flush_delayed') delays.push(context.elapsedMs ?? 0)
+  })
+  const api = new FakeChatTurnApi()
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+  t.after(() => { runtime.endConversation(); restore() })
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs('turn-1', 'session-1')
+  await flush()
+  api.emitEvents('turn-1', [
+    event('turn-1', 1, 'turn.started'),
+    event('turn-1', 2, 'message.completed', { itemId: 'assistant-1', text: 'complete' }),
+  ])
+  t.mock.timers.tick(6_000)
+  await flushCoalescedCommit()
+  assert.deepEqual(delays, [6_000])
+  assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+})
+
+test('failed stream backfill is diagnosed while live events still complete the turn', async (t) => {
+  const stages: string[] = []
+  const restore = setChatDeliveryReporter(stage => stages.push(stage))
+  const api = new FakeChatTurnApi()
+  api.resumeTurn = async () => { throw new Error('private transport details') }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+  t.after(() => { runtime.endConversation(); restore() })
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs('turn-1', 'session-1')
+  await flush()
+  assert.ok(stages.includes('stream.backfill_failed'))
+  api.emitEvents('turn-1', [
+    event('turn-1', 1, 'turn.started'),
+    event('turn-1', 2, 'message.completed', { itemId: 'assistant-1', text: 'complete' }),
+  ])
+  api.emitEnd('turn-1', COMPLETED_END)
+  await flush()
+  assert.ok(stages.includes('stream.final_backfill_failed'))
+  assert.ok(stages.includes('stream.ended'))
+  assert.equal(runtime.getSnapshot().isStreaming, false)
+  assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+})
 
 /**
  * Let the runtime's async hydrate/resume settle. Each pass crosses a macrotask

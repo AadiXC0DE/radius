@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
+import { createChatDeliveryReporter, recordChatDeliveryDiagnostic, setChatDeliveryReporter } from '@shared/observability/chat-delivery-diagnostics'
 
 import {
   buildRadiusBrowserSentryRelease,
@@ -67,6 +68,10 @@ export function initSentryRenderer(): void {
       },
       reactInit as FrameworkInit,
     )
+    // Electron's renderer SDK ignores initialScope; set this after init.
+    Sentry.setTag('chatDeliveryRuntime', import.meta.env.DEV || __RADIUS_BROWSER_SENTRY_ENABLE_DEV__ ? 'development' : 'packaged')
+    setChatDeliveryReporter(createChatDeliveryReporter(Sentry))
+    recordChatDeliveryDiagnostic('diagnostics.ready')
     initialized = true
   } catch (error) {
     console.warn('[radius:sentry-runtime] Failed to initialize:', error)
