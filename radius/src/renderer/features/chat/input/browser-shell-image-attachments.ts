@@ -83,6 +83,8 @@ type AttachmentHistoryItem = {
 type AttachmentHistoryEntry = {
   kind: 'add' | 'remove'
   items: AttachmentHistoryItem[]
+  /** Order while the affected items were present, before any send cleanup. */
+  attachmentOrder: string[]
 }
 
 type AttachmentHistoryState = {
@@ -841,6 +843,7 @@ export function useBrowserShellImageAttachments() {
 
     recordAttachmentHistory({
       kind: 'add',
+      attachmentOrder: [...latestAttachmentsRef.current, ...nextAttachments].map(attachment => attachment.id),
       items: nextAttachments.map((attachment, index) => ({
         attachment: snapshotAttachmentForHistory(attachment),
         index: latestAttachmentsRef.current.length + index,
@@ -885,6 +888,7 @@ export function useBrowserShellImageAttachments() {
 
     recordAttachmentHistory({
       kind: 'remove',
+      attachmentOrder: latestAttachmentsRef.current.map(attachment => attachment.id),
       items: [{
         attachment: snapshotAttachmentForHistory(removed),
         index,
@@ -915,8 +919,13 @@ export function useBrowserShellImageAttachments() {
     })
     if (ids) {
       const keepUnsentItems = (entries: AttachmentHistoryEntry[]) => entries.flatMap((entry) => {
-        const items = entry.items.filter((item) => !ids.has(item.attachment.id))
-        return items.length ? [{ ...entry, items }] : []
+        const attachmentOrder = entry.attachmentOrder.filter(id => !ids.has(id))
+        const indexes = new Map(attachmentOrder.map((id, index) => [id, index]))
+        const items = entry.items.flatMap((item) => {
+          const index = indexes.get(item.attachment.id)
+          return index === undefined ? [] : [{ ...item, index }]
+        })
+        return items.length ? [{ ...entry, items, attachmentOrder }] : []
       })
       undoStackRef.current = keepUnsentItems(undoStackRef.current)
       redoStackRef.current = keepUnsentItems(redoStackRef.current)

@@ -148,3 +148,28 @@ test('acceptance retains both pending saves when an image is undone and redone b
     assert.equal(current().canRedoAttachmentChange, false)
   })
 })
+
+for (const undoBeforeAcceptance of [false, true]) {
+  test(`acceptance preserves newer attachment order in ${undoBeforeAcceptance ? 'redo' : 'undo'} history`, async () => {
+    await withAttachmentHook(false, async (current) => {
+      await act(async () => current().addFiles([new File(['sent'], 'sent.png', { type: 'image/png' })]))
+      const sentId = current().attachments[0]!.id
+      await act(async () => current().addFiles([
+        new File(['B'], 'B.png', { type: 'image/png' }),
+        new File(['C'], 'C.png', { type: 'image/png' }),
+      ]))
+      const [, b, c] = current().attachments
+      await act(async () => current().removeAttachment(b!.id))
+      if (undoBeforeAcceptance) await act(async () => { current().undoAttachmentChange() })
+      await act(async () => current().clearAttachments([sentId]))
+      if (undoBeforeAcceptance) await act(async () => { current().redoAttachmentChange() })
+      assert.deepEqual(current().attachments.map(item => item.id), [c!.id])
+      await act(async () => { current().undoAttachmentChange() })
+      assert.deepEqual(current().attachments.map(item => item.id), [b!.id, c!.id])
+      await act(async () => { current().undoAttachmentChange() })
+      assert.deepEqual(current().attachments, [])
+      await act(async () => { current().redoAttachmentChange() })
+      assert.deepEqual(current().attachments.map(item => item.id), [b!.id, c!.id])
+    })
+  })
+}
