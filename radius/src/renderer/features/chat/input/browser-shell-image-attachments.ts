@@ -83,6 +83,8 @@ type AttachmentHistoryItem = {
 type AttachmentHistoryEntry = {
   kind: 'add' | 'remove'
   items: AttachmentHistoryItem[]
+  /** Order while the affected items were present, before any send cleanup. */
+  attachmentOrder: string[]
 }
 
 type AttachmentHistoryState = {
@@ -610,6 +612,7 @@ async function restoreImageAttachment(
 
 export function useBrowserShellImageAttachments() {
   const latestAttachmentsRef = React.useRef<BrowserShellImageAttachment[]>([])
+  const pendingSavesRef = React.useRef(new Map<string, { retainStored: boolean; count: number }>())
   const undoStackRef = React.useRef<AttachmentHistoryEntry[]>([])
   const redoStackRef = React.useRef<AttachmentHistoryEntry[]>([])
   const dragDepthRef = React.useRef(0)
@@ -670,6 +673,9 @@ export function useBrowserShellImageAttachments() {
       )
       return
     }
+    const save = pendingSavesRef.current.get(attachment.id) ?? { retainStored: false, count: 0 }
+    save.count += 1
+    pendingSavesRef.current.set(attachment.id, save)
     storeImageAttachment(attachment.file, attachment.metadata)
       .then(() => {
         debugImageAttachments('stored attachment', {
@@ -680,7 +686,7 @@ export function useBrowserShellImageAttachments() {
         })
         setAttachments((current) => {
           if (!current.some((item) => item.id === attachment.id)) {
-            void deleteStoredImageAttachment(attachment.id)
+            if (!save.retainStored) void deleteStoredImageAttachment(attachment.id)
             return current
           }
           return current.map((item) =>
@@ -703,6 +709,12 @@ export function useBrowserShellImageAttachments() {
             item.id === attachment.id ? { ...item, status: 'ready' } : item,
           ),
         )
+      })
+      .finally(() => {
+        save.count -= 1
+        if (save.count === 0 && pendingSavesRef.current.get(attachment.id) === save) {
+          pendingSavesRef.current.delete(attachment.id)
+        }
       })
   }, [])
 
@@ -831,6 +843,7 @@ export function useBrowserShellImageAttachments() {
 
     recordAttachmentHistory({
       kind: 'add',
+      attachmentOrder: [...latestAttachmentsRef.current, ...nextAttachments].map(attachment => attachment.id),
       items: nextAttachments.map((attachment, index) => ({
         attachment: snapshotAttachmentForHistory(attachment),
         index: latestAttachmentsRef.current.length + index,
@@ -875,6 +888,7 @@ export function useBrowserShellImageAttachments() {
 
     recordAttachmentHistory({
       kind: 'remove',
+      attachmentOrder: latestAttachmentsRef.current.map(attachment => attachment.id),
       items: [{
         attachment: snapshotAttachmentForHistory(removed),
         index,
@@ -888,16 +902,38 @@ export function useBrowserShellImageAttachments() {
     setAttachments((current) => current.filter((attachment) => attachment.id !== id))
   }, [recordAttachmentHistory])
 
-  const clearAttachments = React.useCallback(() => {
+  // Send cleanup retains the saved data used by sent-message previews/resends.
+  // Optional IDs let a delayed acceptance leave newer composer items alone.
+  const clearAttachments = React.useCallback((attachmentIds?: readonly string[]) => {
+    const ids = attachmentIds ? new Set(attachmentIds) : null
+    for (const [id, save] of pendingSavesRef.current) {
+      if (!ids || ids.has(id)) save.retainStored = true
+    }
     setAttachments((current) => {
-      if (current.length > 0) {
-        debugImageAttachments('clearing composer attachments', { count: current.length })
+      const cleared = ids ? current.filter((attachment) => ids.has(attachment.id)) : current
+      if (cleared.length > 0) {
+        debugImageAttachments('clearing composer attachments', { count: cleared.length })
       }
-      current.forEach((attachment) => cleanupAttachmentResources(attachment))
-      return []
+      cleared.forEach((attachment) => cleanupAttachmentResources(attachment))
+      return ids ? current.filter((attachment) => !ids.has(attachment.id)) : []
     })
-    resetAttachmentHistory()
-  }, [resetAttachmentHistory])
+    if (ids) {
+      const keepUnsentItems = (entries: AttachmentHistoryEntry[]) => entries.flatMap((entry) => {
+        const attachmentOrder = entry.attachmentOrder.filter(id => !ids.has(id))
+        const indexes = new Map(attachmentOrder.map((id, index) => [id, index]))
+        const items = entry.items.flatMap((item) => {
+          const index = indexes.get(item.attachment.id)
+          return index === undefined ? [] : [{ ...item, index }]
+        })
+        return items.length ? [{ ...entry, items, attachmentOrder }] : []
+      })
+      undoStackRef.current = keepUnsentItems(undoStackRef.current)
+      redoStackRef.current = keepUnsentItems(redoStackRef.current)
+      syncHistoryState()
+    } else {
+      resetAttachmentHistory()
+    }
+  }, [resetAttachmentHistory, syncHistoryState])
 
   const restoreAttachments = React.useCallback(async (imageAttachments: ChatAttachment[]) => {
     const restoredAttachments = (

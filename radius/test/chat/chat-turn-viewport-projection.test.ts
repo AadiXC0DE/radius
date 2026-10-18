@@ -85,6 +85,6 @@ test('viewport projection preserves work, tool, steering, and assistant primitiv
     && item.isFinal
   )))
   assert.equal(projection.renderManifest.workBlocks.length, 1)
-  assert.equal(projection.renderManifest.workBlocks[0]?.pinnedStatusBlocks.length, 0)
+  assert.equal(projection.renderManifest.workBlocks[0]?.pinnedStatusBlocks.length, 1)
   assert.equal(projection.renderManifest.finalAssistantBlocks.length, 1)
 })

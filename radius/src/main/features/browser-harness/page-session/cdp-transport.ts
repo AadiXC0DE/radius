@@ -1,4 +1,6 @@
 import type { WebContents } from 'electron'
+import { beforeBrowserCursorInput } from '../cursor/activity-scope.ts'
+import { DragInput } from '../cursor/drag-input.ts'
 
 import {
   parseCdpResult,
@@ -82,6 +84,7 @@ export class CdpTransport {
   private readonly debugger: ElectronDebuggerLike
   private readonly wc: WebContents
   private readonly hooks: CdpTransportHooks
+  private readonly dragInput: DragInput
   private mainFrameId: string | null = null
   // The main frame id survives navigations; `mainFrameId` is cleared while a
   // fresh lookup is pending, so lifecycle filtering uses this remembered value.
@@ -104,6 +107,7 @@ export class CdpTransport {
     this.wc = wc
     this.hooks = hooks
     this.debugger = wc.debugger as ElectronDebuggerLike
+    this.dragInput = new DragInput(wc.id)
   }
 
   isAttached(): boolean {
@@ -135,7 +139,16 @@ export class CdpTransport {
 
   async send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> {
     await this.attach()
-    return this.debugger.sendCommand(method, params, sessionId)
+    const dispatch = async (input: Record<string, unknown>) => {
+      await beforeBrowserCursorInput(this.wc.id, method, input)
+      return this.debugger.sendCommand(method, input, sessionId)
+    }
+    return method === 'Input.dispatchMouseEvent' && !sessionId
+      ? this.dragInput.send(params, dispatch,
+        // Error cleanup only: DragInput constructs a release at its last
+        // successful point. It must work after the control lease is revoked.
+        release => this.debugger.sendCommand('Input.dispatchMouseEvent', release))
+      : dispatch(params)
   }
 
   async sendJson(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpResult> {
@@ -255,6 +268,7 @@ export class CdpTransport {
   }
 
   private resetTransportState(): void {
+    this.dragInput.reset()
     this.domainsEnabled = false
     this.networkDomainSessions.clear()
     this.mainFrameId = null
@@ -265,6 +279,7 @@ export class CdpTransport {
   }
 
   private resetPageContext(): void {
+    this.dragInput.reset()
     this.mainFrameId = null
     this.lifecycleEvents.clear()
     this.hooks.onMainFrameReset?.()

@@ -408,8 +408,15 @@ function appendRunSource(run, source, state) {
             const block = workBlock();
             const status = item.message;
             if (isSteeringStatus(item)) {
-                // Keep the reply position, without reserving a visible status row.
-                block.segments.push({ kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: '' });
+                const visibleStatus = item.details?.steeringSource === 'question-answer' ? '' : status;
+                if (visibleStatus) {
+                    block.itemCount += 1;
+                    boundedPush(block.pinnedStatusBlocks, visibleStatus, MAX_TEXT_BLOCKS);
+                }
+                block.segments.push({
+                    kind: 'steering', steerOrdinal: state.nextSteerOrdinal, status: visibleStatus,
+                    ...(typeof item.details?.steeringSource === 'string' ? { steeringSource: item.details.steeringSource } : {}),
+                });
                 state.nextSteerOrdinal += 1;
             }
             else {
@@ -476,7 +483,7 @@ function buildWorkManifest(block) {
                 return segment;
             const status = buildChatTextRenderManifest(segment.status);
             return segment.kind === 'steering'
-                ? { kind: 'steering', steerOrdinal: segment.steerOrdinal, status }
+                ? { ...segment, status }
                 : { kind: 'reconnecting', status };
         }),
     };

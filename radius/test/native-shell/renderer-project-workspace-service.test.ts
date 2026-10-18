@@ -267,31 +267,34 @@ test('worktree rename commits durable state before one native metadata transacti
   ])
 })
 
-test('worktree rename does not publish Radius binding state when the native transaction rejects', async () => {
-  const result = harness({
-    context: {
-      commitNativeWorktreeRename: async () => {
-        result.calls.push('native-rename')
-        return null
+for (const rejection of ['null', 'revision-conflict'] as const) {
+  test(`worktree rename preserves durable success when the native transaction rejects with ${rejection}`, async () => {
+    const result = harness({
+      context: {
+        commitNativeWorktreeRename: async () => {
+          result.calls.push('native-rename')
+          if (rejection === 'revision-conflict') throw Object.assign(new Error('revision moved'), { code: 'REVISION_CONFLICT' })
+          return null
+        },
       },
-    },
-    bindings: {
-      rename: () => {
-        result.calls.push('binding-rename')
+      bindings: {
+        rename: () => {
+          result.calls.push('binding-rename')
+        },
       },
-    },
-  })
+    })
 
-  assert.deepEqual(await result.service.renameGroup(group(), 'Renamed Worktree'), {
-    status: 'completed',
-    value: {
-      workspaceId: 'workspace-1',
-      groupId: 'group-1',
-      nativeCommitted: false,
-      tabIds: [7],
-    },
-    warning: 'The worktree was renamed, but its native tab group could not be updated.',
+    assert.deepEqual(await result.service.renameGroup(group(), 'Renamed Worktree'), {
+      status: 'completed',
+      value: {
+        workspaceId: 'workspace-1',
+        groupId: 'group-1',
+        nativeCommitted: false,
+        tabIds: [7],
+      },
+      warning: 'The worktree was renamed, but its native tab group could not be updated.',
+    })
+    assert.deepEqual(result.calls.slice(-2), ['durable-rename:Renamed Worktree', 'native-rename'])
+    assert.equal(result.calls.includes('binding-rename'), false)
   })
-  assert.deepEqual(result.calls.slice(-2), ['durable-rename:Renamed Worktree', 'native-rename'])
-  assert.equal(result.calls.includes('binding-rename'), false)
-})
+}

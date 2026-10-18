@@ -25,6 +25,8 @@
   },
   "accentColor": "#7c5cff",
   "dark": true,
+  "privateWindow": false,
+  "chatTextColor": "#F5F5F5",
   "sidebarCollapsed": false,
   "activeTabId": 11,
   "sidebarWidth": 248,

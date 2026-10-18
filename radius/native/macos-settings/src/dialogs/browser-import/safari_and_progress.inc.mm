@@ -313,6 +313,12 @@
   [self finishWithResponse:kBrowserImportNextResponse panel:panel closePanel:NO importPasswords:NO];
 }
 
+- (void)rediscover:(id)sender {
+  EmitNuxAnalyticsInteraction(@"import_rediscovery_requested", nil);
+  NSWindow* panel = [sender window];
+  [self finishWithResponse:kBrowserImportRediscoverResponse panel:panel closePanel:YES importPasswords:NO];
+}
+
 - (void)cancel:(id)sender {
   EmitNuxAnalyticsInteraction(@"import_cancelled", nil);
   NSWindow* panel = [sender window];

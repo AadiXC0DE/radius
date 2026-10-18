@@ -1,4 +1,6 @@
 import type { CreateSpaceInput } from '@shared/profiles/spaces'
+import { chatTextColor } from '@shared/appearance/chat-text'
+import { chatBubbleColor } from '@shared/appearance/chat-bubble'
 import {
   BrowserWindow,
   ipcMain,
@@ -110,6 +112,24 @@ function ownerForWindowId(windowId: number): NativeBrowserShellOwner | null {
 function ownerForSender(sender: WebContents): NativeBrowserShellOwner | null {
   for (const owner of owners.values()) {
     if (owner.sender === sender) return owner
+  }
+  return null
+}
+
+/** Resolve the target's owning window, which can differ from the chat's window. */
+export function getNativeBrowserShellCursorPresentation(targetWebContentsId: number) {
+  for (const owner of owners.values()) {
+    if (owner.sourceWindow.isDestroyed() || owner.sender.isDestroyed()) continue
+    if (!owner.sourceWindow.getBrowserTabs().some(tab => tab.webContents?.id === targetWebContentsId)) continue
+    return {
+      window: owner.sourceWindow,
+      sender: owner.sender,
+      accentColor: chatBubbleColor(owner.state.accentColor, owner.state.dark, owner.state.privateWindow),
+      textColor: owner.state.chatTextColor ?? chatTextColor(owner.state.dark, owner.state.privateWindow),
+      viewport: owner.sourceWindow.isVisible() && !owner.sourceWindow.isMinimized()
+        ? resolveNativeBrowserShellViewportRect(owner.state, owner.latestGeometry, targetWebContentsId, { includeUnfocused: true })
+        : null,
+    }
   }
   return null
 }
@@ -294,6 +314,7 @@ function readViewportDiagnostics(
   const topology = raw as Record<string, unknown>
   return {
     geometry: owner.latestGeometry,
+    pinnedFavicons: getNativeBrowserShellBridge().getPinnedFaviconDiagnosticsForTest(owner.state.shellId),
     mainRendererBounds: readRect(owner.sourceWindow.getMainWebContentsViewBounds?.()),
     viewportOwner: topology.viewportOwner === 'browser-window'
       || topology.viewportOwner === 'renderer-element'
@@ -648,6 +669,7 @@ export function registerNativeBrowserShellHandlers(options: {
       const previous = owner.state
       owner.state = next
       if (!bridge.update(next.shellId, next)) owner.state = previous
+      notifyPresentation(owner)
     }
   }
 }

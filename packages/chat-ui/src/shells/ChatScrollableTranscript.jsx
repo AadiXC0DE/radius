@@ -23,6 +23,7 @@ import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool, isQuestionTool } from '../tools/helpers';
 import { useAsyncQuestionControls } from '../tools/AsyncQuestionChip';
 import { ChatEmptyState } from './ChatEmptyState';
+import { isQuestionAnswerSteering, resolveChatTurnSteeringPresentation } from './chatTurnSteeringPresentation';
 import { CopyAgentResponseButton } from './CopyAgentResponseButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
 import { CHAT_FILE_SUMMARY_VISIBLE_LIMIT, getCachedChatUserMessageHeight, getCachedChatTurnLayoutPlan, getCachedChatTurnLayoutPlanFromSource, CHAT_TURN_LAYOUT_PLAN_VERSION, invalidateChatTurnLayoutCaches, } from './chatTurnDeterministicLayout';
@@ -37,6 +38,7 @@ import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString
 import { buildChatHistoryString } from './copyChatHistory';
 import { setUserMessageEditingState } from './chatEditingStateCache';
 import { expandInterleavedWorkInArrivalOrder } from './interleavedWorkOrder';
+import { createTranscriptDisplayTurns } from './transcriptDisplayTurn';
 import { CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX, computeChatVirtualOffsets, DEFAULT_CHAT_TURN_OVERSCAN_PX, dropStaleChatVirtualMeasurements, estimateChatTurnRenderManifestHeight, estimateWrappedTextLineCount, findChatVirtualPrefetchRange, findChatVirtualVisibleRange, resolveChatVirtualAnchorScrollTop, } from './chatTurnVirtualization';
 const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1';
 const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff';
@@ -268,7 +270,7 @@ export function agentItemMeasurementIdentity(item) {
             const layoutIdentity = pendingLayoutPlan?.version === CHAT_TURN_LAYOUT_PLAN_VERSION
                 ? `${pendingLayoutPlan.version}:${pendingLayoutPlan.width}:${pendingLayoutPlan.height}:${pendingLayoutPlan.includeAgentRunActions ? 1 : 0}`
                 : 'no-layout';
-            return `${item.kind}:${item.key}:${item.message.length}:${item.display ?? ''}:${layoutIdentity}`;
+            return `${item.kind}:${item.key}:${item.message.length}:${item.display ?? ''}:${item.details?.steeringSource ?? ''}:${layoutIdentity}`;
         }
         case 'error':
             return `${item.kind}:${item.key}:${item.message.length}`;
@@ -1053,21 +1055,72 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
       </div>
     </div>);
 };
+function isDocumentHidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
 const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
+    const [settledClosed, setSettledClosed] = React.useState(false);
+    const [presenceGeneration, setPresenceGeneration] = React.useState(0);
     const reducedMotion = useReducedMotion();
     const openRef = React.useRef(defaultOpen);
+    const settledClosedRef = React.useRef(false);
+    const collapsePendingRef = React.useRef(false);
+    const collapseFrameIdsRef = React.useRef([]);
     const [activeNowMs, setActiveNowMs] = React.useState(() => (isActive ? Date.now() : undefined));
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
     const beginDisclosureTransitionRef = React.useRef(virtualRowGeometry?.beginDisclosureTransition);
     beginDisclosureTransitionRef.current = virtualRowGeometry?.beginDisclosureTransition;
+    const cancelPendingCollapseFrames = React.useCallback(() => {
+        for (const frameId of collapseFrameIdsRef.current)
+            cancelAnimationFrame(frameId);
+        collapseFrameIdsRef.current = [];
+    }, []);
+    const clearSettledClosed = React.useCallback(() => {
+        if (!settledClosedRef.current)
+            return;
+        settledClosedRef.current = false;
+        setSettledClosed(false);
+    }, []);
     const setOpenForTransition = React.useCallback((nextOpen) => {
+        if (nextOpen) {
+            collapsePendingRef.current = false;
+            clearSettledClosed();
+        }
+        else if (openRef.current) {
+            collapsePendingRef.current = true;
+        }
         if (openRef.current === nextOpen)
             return;
         openRef.current = nextOpen;
         beginDisclosureTransitionRef.current?.();
         setOpen(nextOpen);
-    }, []);
+    }, [clearSettledClosed]);
+    // A hidden document runs no animation frames, so an armed or in-flight
+    // collapse would otherwise resume on the first frame after tab return.
+    // Remount AnimatePresence under a new generation for this closed state
+    // instead of merely asking Framer for a zero-duration exit: discarding
+    // the old presence makes the exiting body unmount in the same hidden
+    // render, while the fresh empty presence stays mounted so the next
+    // visible reopen is a post-mount insertion and keeps its enter animation.
+    const settleClosedNow = React.useCallback(() => {
+        cancelPendingCollapseFrames();
+        const wasCollapsePending = collapsePendingRef.current;
+        collapsePendingRef.current = false;
+        if (openRef.current) {
+            openRef.current = false;
+            beginDisclosureTransitionRef.current?.();
+            setOpen(false);
+        }
+        else if (wasCollapsePending) {
+            beginDisclosureTransitionRef.current?.();
+        }
+        setPresenceGeneration((generation) => generation + 1);
+        if (!settledClosedRef.current) {
+            settledClosedRef.current = true;
+            setSettledClosed(true);
+        }
+    }, [cancelPendingCollapseFrames]);
     // While the turn is active the work block stays expanded and cannot be
     // collapsed; once it completes it auto-collapses but remains re-expandable.
     const wasActiveRef = React.useRef(isActive);
@@ -1075,10 +1128,16 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
         const wasActive = wasActiveRef.current;
         wasActiveRef.current = isActive;
         if (isActive || hasError) {
+            cancelPendingCollapseFrames();
             setOpenForTransition(true);
             return;
         }
         if (wasActive) {
+            if (isDocumentHidden()) {
+                collapsePendingRef.current = true;
+                settleClosedNow();
+                return;
+            }
             // active -> done. The parent has, in this same render, reorganized the run
             // (the final answer is split out into its own block below this one). If we
             // collapse now, the reorg and the height animation land in the same frame
@@ -1087,18 +1146,37 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
             // reorganized-but-still-expanded layout settles, then animate the drawer
             // closed on the next frame.
             setOpenForTransition(true);
-            let secondRaf = 0;
-            const firstRaf = requestAnimationFrame(() => {
-                secondRaf = requestAnimationFrame(() => setOpenForTransition(false));
-            });
-            return () => {
-                cancelAnimationFrame(firstRaf);
-                cancelAnimationFrame(secondRaf);
+            collapsePendingRef.current = true;
+            cancelPendingCollapseFrames();
+            const forgetCollapseFrame = (frameId) => {
+                collapseFrameIdsRef.current = collapseFrameIdsRef.current.filter((candidate) => candidate !== frameId);
             };
+            const firstRaf = requestAnimationFrame(() => {
+                forgetCollapseFrame(firstRaf);
+                const secondRaf = requestAnimationFrame(() => {
+                    forgetCollapseFrame(secondRaf);
+                    setOpenForTransition(false);
+                });
+                collapseFrameIdsRef.current.push(secondRaf);
+            });
+            collapseFrameIdsRef.current.push(firstRaf);
+            return cancelPendingCollapseFrames;
         }
         setOpenForTransition(false);
         return undefined;
-    }, [hasError, isActive, setOpenForTransition]);
+    }, [cancelPendingCollapseFrames, hasError, isActive, setOpenForTransition, settleClosedNow]);
+    React.useEffect(() => {
+        if (isActive || hasError || typeof document === 'undefined')
+            return undefined;
+        const handleVisibilityChange = () => {
+            if (!isDocumentHidden())
+                return;
+            if (collapsePendingRef.current || !openRef.current)
+                settleClosedNow();
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }, [hasError, isActive, settleClosedNow]);
     React.useEffect(() => {
         if (!isActive)
             return;
@@ -1130,6 +1208,10 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
     return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-2', shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}>
       {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={(event) => {
                 const nextOpen = !open;
+                cancelPendingCollapseFrames();
+                collapsePendingRef.current = !nextOpen && openRef.current;
+                if (nextOpen)
+                    clearSettledClosed();
                 virtualRowGeometry?.syncDisclosureState(event.currentTarget.parentElement ?? event.currentTarget, nextOpen);
                 openRef.current = nextOpen;
                 setOpen(nextOpen);
@@ -1137,7 +1219,7 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
           </span>
-          <ChevronRight className={clsx('size-4 shrink-0 text-current opacity-70 transition-transform duration-200', open && 'rotate-90')} strokeWidth={1.8}/>
+          <ChevronRight className={clsx('size-4 shrink-0 text-current opacity-70', settledClosed ? 'transition-none' : 'transition-transform duration-200', open && 'rotate-90')} strokeWidth={1.8}/>
         </button>) : (<div data-streaming-style-part="worked-disclosure-status" className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-500 dark:text-neutral-500">
           <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
             {label}
@@ -1150,7 +1232,7 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
             (shared toggle); pinned reply bubbles stay visible in arrival order. */}
       {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
-          </div>) : (<AnimatePresence key={segment.key} initial={false}>
+          </div>) : (<AnimatePresence key={`${segment.key}:${presenceGeneration}`} initial={false} onExitComplete={() => { collapsePendingRef.current = false; }}>
             {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: reducedMotion ? 'auto' : 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{
                     height: reducedMotion ? 'auto' : 0,
                     opacity: 0,
@@ -1539,7 +1621,13 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
                         node: renderIntraTurnUserEntry(bubble),
                     });
                 }
-                // The marker orders the reply but has no visible row or divider.
+                // Question replies retain their bubble and ordering without a redundant
+                // steering label. Ordinary steering keeps its confirmation visible.
+                const steeringSource = entry.agentItem.kind === 'system' ? entry.agentItem.details?.steeringSource : undefined;
+                const isQuestionAnswer = isQuestionAnswerSteering(steeringSource, bubble);
+                if (!isQuestionAnswer) {
+                    pendingSegments.push({ kind: 'boundary', entry });
+                }
                 continue;
             }
             if (isReconnectTranscriptStatusItem(entry.agentItem)) {
@@ -1571,6 +1659,7 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
         // create a second layout that can disagree with the prepared reservation.
         const pendingItems = [];
         const usedSteerOrdinals = new Set();
+        let nextPendingSteerOrdinal = 0;
         const contentHeight = Math.max(0, pendingLayoutPlan
             ? pendingLayoutPlan.height - (pendingLayoutPlan.includeAgentRunActions ? CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX : 0)
             : estimateChatTurnRenderManifestHeight(pendingManifest, 72, { includeAgentRunActions: false }) ?? 56);
@@ -1591,12 +1680,22 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
                 const workCount = block?.segments.filter((segment) => segment.kind === 'work').length ?? 0;
                 block?.segments.forEach((segment, segmentIndex) => {
                     if (segment.kind === 'steering') {
+                        // A pending continuation can start after hydrated parent steers.
+                        // Keep their bubbles before this run's skeleton and reply instead
+                        // of moving them to the unmatched-reply tail below.
+                        while (nextPendingSteerOrdinal < Math.min(segment.steerOrdinal, intraTurnUserEntries.length)) {
+                            const preceding = intraTurnUserEntries[nextPendingSteerOrdinal];
+                            if (preceding)
+                                pendingItems.push(renderIntraTurnUserEntry(preceding));
+                            usedSteerOrdinals.add(nextPendingSteerOrdinal++);
+                        }
                         const bubble = intraTurnUserEntries[segment.steerOrdinal];
                         if (bubble && !usedSteerOrdinals.has(segment.steerOrdinal)) {
                             appendSkeletonThrough(segmentTop);
                             usedSteerOrdinals.add(segment.steerOrdinal);
                             pendingItems.push(renderIntraTurnUserEntry(bubble));
                         }
+                        nextPendingSteerOrdinal = Math.max(nextPendingSteerOrdinal, segment.steerOrdinal + 1);
                     }
                     if (segment.kind === 'work') {
                         if (block.hasError)
@@ -2245,6 +2344,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         }
         setRenderWindowAnchorCaptured(true);
     }, [renderWindowAnchorCaptured, requestedRenderWindowTurnCount]);
+    const displayTurns = React.useMemo(() => createTranscriptDisplayTurns(userMessageEntries, agentRunEntries), [userMessageEntries, agentRunEntries]);
     const { groupedUserMessageEntries, groupedAgentRunEntries, hiddenTurnGroupCount, hiddenTurnGroupKeys, } = React.useMemo(() => {
         if (renderWindowTurnCount === null) {
             return {
@@ -2275,14 +2375,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const renderedTopLevelEntries = topLevelUserEntries.slice(renderStartIndex);
         const renderedTurnIndexes = new Set(renderedTopLevelEntries.map((entry) => entry.turnIndex));
         return {
-            groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
-            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.origin === 'agent'
-                ? entry.parentTurnIndex ?? entry.turnIndex
-                : entry.turnIndex)),
+            groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(displayTurns.user(entry))),
+            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(displayTurns.agent(entry))),
             hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
             hiddenTurnGroupKeys: hiddenTopLevelEntries.map((entry) => entry.key),
         };
-    }, [agentRunEntries, renderWindowTurnCount, userMessageEntries]);
+    }, [agentRunEntries, displayTurns, renderWindowTurnCount, userMessageEntries]);
     const renderWindowSpacerHeight = React.useMemo(() => {
         void turnGroupMeasuredHeightVersion;
         // Foreground/infinite history must be contiguous with the first mounted
@@ -2348,24 +2446,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
         const items = [
             ...topLevelUserEntries.map((entry, order) => ({ kind: 'user', entry, order })),
-            ...groupedAgentRunEntries.map((entry, order) => {
-                // Resolve the restored source once at the actual viewport width. Both
-                // virtual row reservation and the structural skeleton consume this plan.
-                const pending = entry.items.find((item) => item.kind === 'system' && item.details?.projectionPending === true);
-                const source = pending?.kind === 'system'
-                    ? pending.details?.projectionPendingRenderSource
-                    : undefined;
-                if (!source)
-                    return { kind: 'agent', entry, order };
-                const plan = getCachedChatTurnLayoutPlanFromSource(source, Math.max(320, virtualViewport.width || 760), {
-                    includeAgentRunActions: !suppressAgentRunCopyButton,
-                });
-                return {
-                    kind: 'agent', order,
-                    entry: { ...entry, items: entry.items.map((item) => item === pending && item.kind === 'system'
-                            ? { ...item, details: { ...item.details, projectionPendingLayoutPlan: plan } } : item) },
-                };
-            }),
+            ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent', entry, order })),
         ];
         items.sort((a, b) => {
             const turnIndexA = a.entry.turnIndex;
@@ -2423,9 +2504,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         for (const entry of groupedUserMessageEntries) {
             if (!isSteeringTranscriptUserEntry(entry))
                 continue;
-            const entries = intraTurnUserEntriesByTurn.get(entry.turnIndex) ?? [];
+            const displayTurnIndex = displayTurns.user(entry);
+            const entries = intraTurnUserEntriesByTurn.get(displayTurnIndex) ?? [];
             entries.push(entry);
-            intraTurnUserEntriesByTurn.set(entry.turnIndex, entries);
+            intraTurnUserEntriesByTurn.set(displayTurnIndex, entries);
         }
         for (const entries of intraTurnUserEntriesByTurn.values()) {
             entries.sort((a, b) => a.messageIndex - b.messageIndex);
@@ -2438,23 +2520,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 });
             }
             else if (item.kind === 'agent') {
-                const targetTurnIndex = item.entry.origin === 'agent'
-                    ? item.entry.parentTurnIndex
-                    : item.entry.turnIndex;
+                const targetTurnIndex = displayTurns.agent(item.entry);
                 let existingGroup;
                 if (targetTurnIndex !== undefined) {
                     for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
                         if (groups[groupIndex].userEntry.turnIndex === targetTurnIndex) {
-                            existingGroup = groups[groupIndex];
-                            break;
-                        }
-                    }
-                }
-                // Older journaled agent turns predate parentTurnIndex. They still belong
-                // to the latest user turn before their own synthetic turn index.
-                if (!existingGroup && item.entry.origin === 'agent') {
-                    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
-                        if (groups[groupIndex].userEntry.turnIndex < item.entry.turnIndex) {
                             existingGroup = groups[groupIndex];
                             break;
                         }
@@ -2465,8 +2535,29 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 }
             }
         }
+        for (const group of groups) {
+            if (!group.agentItem)
+                continue;
+            let entry = resolveChatTurnSteeringPresentation(group.agentItem.entry, group.intraTurnUserEntries);
+            // Compile after legacy answer classification, once the display turn's
+            // ordered user bubbles are available to both pending and rich rows.
+            const items = entry.items.map((item) => {
+                const source = item.kind === 'system' && item.details?.projectionPending === true
+                    ? item.details.projectionPendingRenderSource
+                    : undefined;
+                if (!source || item.kind !== 'system')
+                    return item;
+                const plan = getCachedChatTurnLayoutPlanFromSource(source, Math.max(320, virtualViewport.width || 760), {
+                    includeAgentRunActions: !suppressAgentRunCopyButton,
+                });
+                return { ...item, details: { ...item.details, projectionPendingLayoutPlan: plan } };
+            });
+            if (items.some((item, index) => item !== entry.items[index]))
+                entry = { ...entry, items };
+            group.agentItem = { ...group.agentItem, entry };
+        }
         return groups;
-    }, [allItems, groupedUserMessageEntries]);
+    }, [allItems, displayTurns, groupedUserMessageEntries, virtualViewport.width, suppressAgentRunCopyButton]);
     const modelChangeEventsByUserKey = React.useMemo(() => {
         const eventsByUserKey = new Map();
         for (const event of modelChangeEvents) {

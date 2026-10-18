@@ -323,7 +323,7 @@ public final class RadiusNativeBrowserBinding {
     }
     // Pointer press, commands, menus and layout changes cancel pending hover
     // preparation, split dwell and the actual native panel synchronously.
-    hover.hide()
+    hover.hide(resetDelay: intent.action == .activateTab || intent.action == .focusSplitCell)
     commands[envelope.commandId] = Task { @MainActor [weak self] in
       guard let self else { return }
       defer { self.commands.removeValue(forKey: envelope.commandId) }

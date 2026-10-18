@@ -19,6 +19,8 @@ public enum RadiusNativeShellProtocol {
       "spaceCreation",
       "accentColor",
       "dark",
+      "privateWindow",
+      "chatTextColor",
       "sidebarCollapsed",
       "activeTabId",
       "sidebarWidth",

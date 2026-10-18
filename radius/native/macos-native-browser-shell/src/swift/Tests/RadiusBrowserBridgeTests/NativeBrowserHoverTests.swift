@@ -130,6 +130,27 @@ import XCTest
     await h.controller.shutdown()
   }
 
+  func testActivationDismissesImmediatelyAndResetsTheWarmDwell() async throws {
+    for alreadyHidden in [false, true] {
+      let h = try await make(); await h.show()
+      h.event("button-hover-enter", button: "split")
+      h.controller.leave(100)
+      if alreadyHidden { h.controller.hide() }
+      h.controller.hide(resetDelay: true)
+      XCTAssertFalse(h.controller.isPresented)
+      XCTAssertNil(h.controller.targetID)
+      XCTAssertEqual(h.dismissed.count, 1)
+      XCTAssertTrue(h.pending.isEmpty)
+      h.controller.enter(h.source)
+      h.advance(0.499); await h.settle()
+      XCTAssertEqual(h.shows.count, 1)
+      h.advance(0.002); await h.settle()
+      XCTAssertEqual(h.shows.count, 2)
+      XCTAssertTrue(h.actions.isEmpty, "Cancelled split dwell cannot dispatch after activation")
+      await h.controller.shutdown()
+    }
+  }
+
   func testCancelledAsyncDataCannotResurrectPanel() async throws {
     let h = try await make()
     var reply: CheckedContinuation<RadiusNativeHoverDetails,Never>?

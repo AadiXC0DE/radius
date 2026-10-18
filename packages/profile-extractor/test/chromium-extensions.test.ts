@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -206,4 +206,18 @@ test('Chromium extension import compatibility reports precise skip reasons', () 
     supported: false,
     reason: 'Chrome shared modules are not supported by Radius extension import.',
   })
+})
+
+test('Chromium extension discovery tolerates unreadable extension directories', () => {
+  const profilePath = mkdtempSync(join(tmpdir(), 'profile-extractor-extension-unreadable-'))
+  const extensionRoot = join(profilePath, 'Extensions')
+  try {
+    mkdirSync(extensionRoot)
+    chmodSync(extensionRoot, 0o000)
+    assert.deepEqual(discoverChromiumExtensions(profilePath), [])
+    assert.equal(chromiumExtensionCount(profilePath), 0)
+  } finally {
+    chmodSync(extensionRoot, 0o700)
+    rmSync(profilePath, { recursive: true, force: true })
+  }
 })

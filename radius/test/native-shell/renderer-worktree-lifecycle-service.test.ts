@@ -12,6 +12,7 @@ function fixture() {
     workspaceKind: 'worktree', workspaceId: 'old', worktreeStatus: 'failed', worktreeError: 'failure' })
   extras.updateExtras(9, { workspaceId: 'unrelated' })
   let commit!: (value: unknown) => void
+  let rejectCommit!: (error: unknown) => void
   const transactions: unknown[] = []
   const publications: unknown[] = []
   const group = { id: 'group', name: 'Old', tabIds: [7, 8, 9], kind: 'project-chat',
@@ -20,7 +21,7 @@ function fixture() {
     getWebContentsById: (id: number) => group.tabIds.includes(id) ? { id } : null,
     commitNativeWorktreeRename: (input: unknown) => {
       transactions.push(input)
-      return new Promise(resolve => { commit = resolve })
+      return new Promise((resolve, reject) => { commit = resolve; rejectCommit = reject })
     },
   } as unknown as RendererProjectCommandContext
   const workspace: BrowserShellWorkspaceRecord = { id: 'new', kind: 'worktree', rootPath: '/new', label: 'New',
@@ -29,8 +30,57 @@ function fixture() {
     attach: () => { assert.fail('retry must not clear the draft through reattachment') },
     rename: (ids, record) => { publications.push({ ids, record }) },
   })
-  return { service, workspace, transactions, publications, group, commit: (value: unknown) => commit(value) }
+  return { service, workspace, transactions, publications, group, context,
+    commit: (value: unknown) => commit(value), reject: (error: unknown) => rejectCommit(error) }
 }
+
+const revisionConflict = () => Object.assign(new Error('Tab strip transaction expected revision is stale'), { code: 'REVISION_CONFLICT' })
+const nextAttempt = () => new Promise(resolve => setTimeout(resolve, 5))
+
+test('lifecycle revision conflicts rebuild from current metadata without replacing the operation identity', async () => {
+  const f = fixture()
+  const pending = f.service.publish({ tabId: 7, groupId: 'group' }, f.workspace, 'ready')
+  const first = f.transactions[0] as { operationId: string }
+  f.context.tabs[0].metadata = { external: 'preserved' }
+  extras.updateExtras(7, { profileId: 'latest-profile' })
+  f.reject(revisionConflict())
+  await nextAttempt()
+  assert.equal(f.transactions.length, 2)
+  const retry = f.transactions[1] as { operationId: string; tabMetadata: Array<{ metadata: { external: string; radius: { tabExtras: { profileId: string } } } }> }
+  assert.equal(retry.operationId, first.operationId)
+  assert.equal(retry.tabMetadata[0].metadata.external, 'preserved')
+  assert.equal(retry.tabMetadata[0].metadata.radius.tabExtras.profileId, 'latest-profile')
+  f.commit({})
+  await pending
+  assert.equal(extras.getExtras(7)?.worktreeStatus, 'ready')
+})
+
+test('lifecycle conflict retries stop when the tab leaves its original workspace or group', async () => {
+  for (const change of ['closed', 'reattached']) {
+    const f = fixture()
+    const pending = f.service.publish({ tabId: 7, groupId: 'group' }, f.workspace, 'ready')
+    if (change === 'closed') f.group.tabIds = [8, 9]
+    else extras.updateExtras(7, { workspaceId: 'someone-else' })
+    f.reject(revisionConflict())
+    await pending
+    assert.equal(f.transactions.length, 1)
+    assert.deepEqual(f.publications, [])
+  }
+})
+
+test('lifecycle retries are bounded and do not publish after repeated conflicts', async () => {
+  const f = fixture()
+  const pending = f.service.publish({ tabId: 7, groupId: 'group' }, f.workspace, 'ready')
+  const rejected = assert.rejects(pending, /expected revision is stale/)
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    assert.equal(f.transactions.length, attempt + 1)
+    f.reject(revisionConflict())
+    await nextAttempt()
+  }
+  await rejected
+  assert.equal(extras.getExtras(7)?.worktreeStatus, 'failed')
+  assert.deepEqual(f.publications, [])
+})
 
 test('worktree replacement commits its project identity before publishing lifecycle and chat bindings', async () => {
   const f = fixture()

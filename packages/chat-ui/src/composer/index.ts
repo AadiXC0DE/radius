@@ -27,6 +27,7 @@ export type {
   ChatInputContextWindowState,
   ChatInputEditorContent,
   ChatInputEditorFeature,
+  ChatInputEnterDuringTurn,
   ChatInputIntelligenceFeature,
   ChatInputIntelligenceOption,
   ChatInputModelOption,

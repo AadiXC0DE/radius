@@ -11,6 +11,7 @@ import {
 } from '@shared/project-git/contracts'
 import type {
   BookmarkBarVisibilityPreference,
+  ChatEnterDuringTurnPreference,
   PreferredEditor,
   TabLayoutPreference,
   ThemePreference,
@@ -46,6 +47,8 @@ export type NativeSettingsPreferences = {
   /** Providers whose stale-resume warning the user dismissed with "Don't ask again". */
   staleResumeWarningDismissedProviders: string[]
   hideReasoningEvents: boolean
+  /** Composer Enter while a turn runs: queue for next turn, or steer the running one. */
+  enterDuringTurn: ChatEnterDuringTurnPreference
   disableExtensionNewtabOverrides: boolean
   bookmarkBarVisibility: BookmarkBarVisibilityPreference
   arrowKeysMoveElement: boolean
@@ -82,6 +85,10 @@ function parseTabLayoutPreference(_value: unknown): TabLayoutPreference {
 function parseBookmarkBarVisibilityPreference(value: unknown): BookmarkBarVisibilityPreference {
   if (value === 'always' || value === 'newtab' || value === 'never') return value
   return 'newtab'
+}
+
+function parseEnterDuringTurnPreference(value: unknown): ChatEnterDuringTurnPreference {
+  return value === 'steer' ? 'steer' : 'queue'
 }
 
 function parsePreferredEditor(value: unknown): PreferredEditor {
@@ -124,6 +131,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   claudeCodeDisableExperimentalBetas: false,
   staleResumeWarningDismissedProviders: [],
   hideReasoningEvents: true,
+  enterDuringTurn: 'queue',
   disableExtensionNewtabOverrides: true,
   bookmarkBarVisibility: 'newtab',
   arrowKeysMoveElement: true,
@@ -175,6 +183,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     hideReasoningEvents: typeof input?.hideReasoningEvents === 'boolean'
       ? input.hideReasoningEvents
       : legacyHideReasoningEvents ?? Boolean(next.hideReasoningEvents),
+    enterDuringTurn: parseEnterDuringTurnPreference(next.enterDuringTurn),
     disableExtensionNewtabOverrides: typeof next.disableExtensionNewtabOverrides === 'boolean'
       ? next.disableExtensionNewtabOverrides
       : true,

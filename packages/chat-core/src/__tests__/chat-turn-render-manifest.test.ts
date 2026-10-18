@@ -71,7 +71,7 @@ describe('chat turn render manifest', () => {
     })
   })
 
-  it('describes collapsed work, pinned steering, plan, compaction, final code, and files', () => {
+  it.each([undefined, 'user', 'question-answer'] as const)('describes collapsed work, %s steering, plan, compaction, final code, and files', (steeringSource) => {
     const run: AgentRunEntry = {
       key: 'run-1',
       runId: 'run-1',
@@ -103,6 +103,7 @@ describe('chat turn render manifest', () => {
           display: 'status',
           presentation: 'steering',
           message: 'Steered conversation',
+          ...(steeringSource ? { details: { steeringSource } } : {}),
         },
         {
           kind: 'assistant',
@@ -152,26 +153,28 @@ describe('chat turn render manifest', () => {
 
     const manifest = buildChatTurnRenderManifest([run])
     const source = buildChatTurnRenderSource([run])
+    const status = steeringSource === 'question-answer' ? '' : 'Steered conversation'
     expect(source.finalAssistantBlocks).toEqual(['Done.\n```ts\nconst answer = 42\n```'])
     expect(source.workBlocks[0]?.segments).toEqual([
       { kind: 'work' },
-      { kind: 'steering', steerOrdinal: 0, status: '' },
+      { kind: 'steering', steerOrdinal: 0, status, ...(steeringSource ? { steeringSource } : {}) },
     ])
     expect(manifest.version).toBe(2)
     expect(manifest.workBlocks).toHaveLength(1)
     expect(manifest.workBlocks[0]).toMatchObject({
-      itemCount: 2,
+      itemCount: status ? 3 : 2,
       toolRowCount: 1,
       hasError: false,
       durationMs: 4_000,
     })
-    expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(0)
+    expect(manifest.workBlocks[0].pinnedStatusBlocks).toHaveLength(status ? 1 : 0)
     expect(manifest.workBlocks[0].segments).toEqual([
       { kind: 'work' },
       {
         kind: 'steering',
         steerOrdinal: 0,
-        status: buildChatTextRenderManifest(''),
+        ...(steeringSource ? { steeringSource } : {}),
+        status: buildChatTextRenderManifest(status),
       },
     ])
     expect(manifest.finalAssistantBlocks[0].codeBlockLineCounts).toEqual([1])

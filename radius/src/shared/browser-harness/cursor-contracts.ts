@@ -15,6 +15,9 @@ export type BrowserHarnessCursorAction =
   | 'dom_scroll'
   | 'dom_type'
   | 'autofill_trigger'
+  | 'type'
+  | 'read'
+  | 'navigate'
 
 export type BrowserHarnessCursorPoint = {
   x: number
@@ -55,6 +58,15 @@ export type BrowserHarnessCursorNativeMoveRequest = {
   action: BrowserHarnessCursorAction
   path?: BrowserHarnessCursorPoint[]
   animationDurationMs?: number
+  /** Native-shell content bounds, in window content DIPs. */
+  viewport?: { x: number; y: number; width: number; height: number }
+  points?: Array<BrowserHarnessCursorPoint & { t: number; heading?: number }>
+  /** Stable across label/theme/input-state refreshes of the same trajectory. */
+  motionId?: number
+  accentColor?: string
+  textColor?: string
+  label?: string
+  pressed?: boolean
 }
 
 export type BrowserHarnessCursorNativeHideRequest = {

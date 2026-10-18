@@ -146,27 +146,38 @@ export function chromiumExtensionImportCompatibility(
 }
 
 function latestVersionDirectory(extensionRoot: string): ChromiumExtensionInstallation | null {
-  const versions = readdirSync(extensionRoot)
-    .map((versionDirectory) => {
-      const path = join(extensionRoot, versionDirectory)
-      const manifest = isDirectory(path) ? extensionManifest(path) : null
-      if (!manifest) return null
-      const compatibility = chromiumExtensionImportCompatibility(manifest)
-      return {
-        versionDirectory,
-        path,
-        manifest,
-        compatibility,
-        mtimeMs: statSync(path).mtimeMs,
-      }
-    })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-    .sort((left, right) => {
-      const leftVersion = typeof left.manifest.version === 'string' ? left.manifest.version : left.versionDirectory
-      const rightVersion = typeof right.manifest.version === 'string' ? right.manifest.version : right.versionDirectory
-      const versionDiff = compareVersionLike(leftVersion, rightVersion)
-      return versionDiff === 0 ? left.mtimeMs - right.mtimeMs : versionDiff
-    })
+  let versions: Array<{
+    versionDirectory: string
+    path: string
+    manifest: Record<string, unknown>
+    compatibility: ChromiumExtensionImportCompatibility
+    mtimeMs: number
+  }>
+  try {
+    versions = readdirSync(extensionRoot)
+      .map((versionDirectory) => {
+        const path = join(extensionRoot, versionDirectory)
+        const manifest = isDirectory(path) ? extensionManifest(path) : null
+        if (!manifest) return null
+        const compatibility = chromiumExtensionImportCompatibility(manifest)
+        return {
+          versionDirectory,
+          path,
+          manifest,
+          compatibility,
+          mtimeMs: statSync(path).mtimeMs,
+        }
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .sort((left, right) => {
+        const leftVersion = typeof left.manifest.version === 'string' ? left.manifest.version : left.versionDirectory
+        const rightVersion = typeof right.manifest.version === 'string' ? right.manifest.version : right.versionDirectory
+        const versionDiff = compareVersionLike(leftVersion, rightVersion)
+        return versionDiff === 0 ? left.mtimeMs - right.mtimeMs : versionDiff
+      })
+  } catch {
+    return null
+  }
 
   const latest = versions.at(-1)
   if (!latest) return null
@@ -188,7 +199,13 @@ export function discoverChromiumExtensions(profilePath: string): ChromiumExtensi
 
   const preferences = readPreferences(profilePath)
   const pinnedIds = pinnedExtensionIds(preferences)
-  return readdirSync(extensionRoot)
+  let extensionIds: string[]
+  try {
+    extensionIds = readdirSync(extensionRoot)
+  } catch {
+    return []
+  }
+  return extensionIds
     .filter((extensionId) => CHROMIUM_EXTENSION_ID_PATTERN.test(extensionId))
     .filter((extensionId) => enabledByPreferences(preferences, extensionId))
     .map((extensionId) => {

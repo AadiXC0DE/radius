@@ -246,6 +246,10 @@ export interface NativeBrowserShellState {
   spaceCreation?: NativeBrowserShellSpaceCreation
   accentColor: string
   dark: boolean
+  /** Private chat uses its own bubble surface instead of the profile tint. */
+  privateWindow?: boolean
+  /** Sent-message foreground for native overlays, including private windows. */
+  chatTextColor?: string
   sidebarCollapsed: boolean
   activeTabId: number | null
   sidebarWidth: number
@@ -366,7 +370,14 @@ export interface NativeBrowserShellGeometry {
   visibleViewportTargetWebContentsIds: number[]
 }
 
+export type NativeBrowserShellPinnedFaviconDiagnostics = Array<{
+  tabId: number
+  hasImage: boolean
+  visible: boolean
+}>
+
 export interface NativeBrowserShellViewportDiagnostics {
+  pinnedFavicons?: NativeBrowserShellPinnedFaviconDiagnostics | null
   geometry: NativeBrowserShellGeometry | null
   mainRendererBounds: NativeBrowserShellRect | null
   viewportOwner: 'browser-window' | 'renderer-element' | 'none' | null

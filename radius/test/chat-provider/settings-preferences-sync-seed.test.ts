@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
  */
 test('settings preferences store hydrates synchronously from the boot seed', async () => {
   const payload = {
+    enterDuringTurn: 'steer',
     radiusChatDefaults: {
       model: 'claude-code/fable-5',
       intelligenceLevel: 'high',
@@ -34,6 +35,7 @@ test('settings preferences store hydrates synchronously from the boot seed', asy
 
   const snapshot = settingsPreferencesStore.getSnapshot()
   assert.equal(snapshot.hydrated, true)
+  assert.equal(snapshot.enterDuringTurn, 'steer')
   assert.equal(snapshot.declaredChatDefaults?.model, 'claude-code/fable-5')
   assert.equal(snapshot.declaredChatDefaults?.intelligenceLevel, 'high')
   assert.equal(snapshot.declaredChatDefaults?.permissions, 'manual')
@@ -58,6 +60,7 @@ test('a tab creation seed outranks a stale synchronous settings snapshot until t
   )
 
   const staleSettings = settingsPreferencesSnapshotFromPreferences({
+    enterDuringTurn: 'steer',
     radiusChatDefaults: {
       model: 'codex-bridge/gpt-5.4',
       intelligenceLevel: 'high',
@@ -94,6 +97,7 @@ test('a tab creation seed outranks a stale synchronous settings snapshot until t
   })
 
   assert.equal(seededSelection.permissions, 'auto')
+  assert.equal(initialNewtabGlobalSnapshotFromSources(staleSettings, presentationSeed).enterDuringTurn, 'steer')
   assert.equal(
     initialNewtabGlobalSnapshotFromSources(staleSettings, presentationSeed)
       .defaultRuntimeSelection.permissionMode,

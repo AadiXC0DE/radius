@@ -1,4 +1,5 @@
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import { NEWTAB_START_CHAT_RESULT_CHANNEL } from '@shared/internal-pages/newtab-commands'
 import type { DefaultBrowserStatus } from '@shared/default-browser/contracts'
 import {
   WORKOS_AUTH_LOGIN_COMPLETED_EVENT,
@@ -20,6 +21,7 @@ import {
 } from '../internal-pages/newtab-events'
 import {
   postAuthCompletedToNewtabPage,
+  fanOutInternalPageMessage,
   type NewtabHostWebContents,
 } from '../internal-pages/newtab-host-bridge'
 import {
@@ -107,7 +109,6 @@ function createCommandState(): NewtabCommandHandlerState {
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
     handledDefaultBrowserRequestIds: new Set(),
-    handledStartChatClientMessageIds: new Set(),
   }
 }
 
@@ -226,7 +227,14 @@ export class RendererNewtabCommandService {
         setTerminalTabDisplayState(browserTabId, display)
       },
       onStartChat: (request) => {
-        if (this.currentBinding(owner, generation)) dispatchNewtabStartChat(request)
+        if (!this.currentBinding(owner, generation)) return
+        dispatchNewtabStartChat({
+          ...request,
+          respond: (result) => {
+            if (!this.currentBinding(owner, generation)) return
+            fanOutInternalPageMessage(activeWebContents, NEWTAB_START_CHAT_RESULT_CHANNEL, result)
+          },
+        })
       },
       onAttachFiles: (request) => {
         if (this.currentBinding(owner, generation)) dispatchNewtabAttachFiles(request)

@@ -1,0 +1,13 @@
+export { BrowserPageSession } from '../../../src/main/features/browser-harness/page-session/browser-page-session'
+export { chatTextColor } from '../../../src/shared/appearance/chat-text'
+export { chatBubbleColor } from '../../../src/shared/appearance/chat-bubble'
+export { planLiveCursor, planDragInput } from '../../../src/main/features/browser-harness/cursor/cua-motion'
+export { shouldAnimateBrowserHarnessCursorInput } from '../../../src/main/features/browser-harness/cursor/browser-harness-cursor'
+export { PROFILE_COLOR_PALETTE } from '../../../src/shared/profiles/palette'
+export { buildProfileFrameStyle } from '../../../src/renderer/features/profiles/lib/profile-frame-style'
+export { registerBrowserHarnessCursorTurn, unregisterBrowserHarnessCursorTurn, updateBrowserHarnessCursorActivity,
+  hideBrowserHarnessCursorForLease, updateBrowserHarnessCursorEvents } from '../../../src/main/features/browser-harness/cursor/browser-harness-cursor'
+export { withBrowserCursorActivity, publishBrowserCursorActivity } from '../../../src/main/features/browser-harness/cursor/activity-scope'
+export { sanitizeNativeBrowserShellState } from '../../../src/shared/native-shell/sanitize'
+export { registerNativeBrowserShellHandlers, getNativeBrowserShellCursorPresentation } from '../../../src/main/features/native-shell/native-browser-shell'
+export { NATIVE_BROWSER_SHELL_SHOW_CHANNEL, NATIVE_BROWSER_SHELL_UPDATE_CHANNEL, NATIVE_BROWSER_SHELL_HIDE_CHANNEL } from '../../../src/shared/native-shell/contracts'

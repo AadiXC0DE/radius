@@ -102,6 +102,7 @@ import {
   subscribeFaviconCache,
 } from '@renderer/shared/lib/favicon-cache'
 import type { AppearanceSnapshot } from '@shared/appearance/contracts'
+import { chatTextColor } from '@shared/appearance/chat-text'
 import type {
   NativeBrowserShellIntent,
   NativeBrowserShellExtensionAction,
@@ -563,6 +564,9 @@ export class NativeBrowserShellApplicationController {
   ): Promise<NativeBrowserShellIntentDispatchOutcome> => {
     const binding = this.currentRuntimeBinding()
     const actions: NativeBrowserShellCommandActions = binding.actions
+    if (intent.action === 'activate-tab' || intent.action === 'focus-split-cell') {
+      this.services.hoverCard.hide()
+    }
     return dispatchNativeBrowserShellIntent({
       actions,
       intent,
@@ -1308,6 +1312,8 @@ export class NativeBrowserShellApplicationController {
       spaces: projectProfileSpaces(this.environment.profiles.getSnapshot().profiles ?? [], currentProfile?.id ?? null),
       accentColor: resolveProfileColor(currentProfile).hex,
       dark: appearance.resolvedTheme === 'dark',
+      privateWindow: currentProfile?.offTheRecord === true,
+      chatTextColor: chatTextColor(appearance.resolvedTheme === 'dark', currentProfile?.offTheRecord === true),
       sidebarCollapsed: this.environment.sidebarPresentation.getSnapshot().collapsed,
       activeTabId: tabs.activeTabId,
       legacySidebarWidth: this.sidebarWidth,

@@ -151,16 +151,17 @@ final class RadiusNativeHoverController {
     }
   }
 
-  func hide() {
+  func hide(resetDelay: Bool = false) {
     generation = UUID()
     cancelShow?(); cancelShow = nil
     cancelHide?(); cancelHide = nil
     cancelSplit?(); cancelSplit = nil
     cancelPreparations()
     source = nil; due = nil; rowHovered = false; cardHovered = false
+    if resetDelay { lastVisibleAt = -TimeInterval.infinity }
     if let visible {
       self.visible = nil
-      lastVisibleAt = scheduler.now()
+      if !resetDelay { lastVisibleAt = scheduler.now() }
       dismiss(visible.id)
     }
   }

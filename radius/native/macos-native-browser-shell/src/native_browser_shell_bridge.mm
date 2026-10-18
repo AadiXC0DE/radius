@@ -65,6 +65,7 @@ bool RadiusNativeTabsShowOmnibox(void* controller,
 bool RadiusNativeTabsUpdateOmnibox(void* controller, const char* update_json);
 bool RadiusNativeTabsHideOmnibox(void* controller, const char* prompt_id);
 char* RadiusNativeTabsCopyOmniboxDiagnosticsForTest(void* controller);
+char* RadiusNativeTabsCopyPinnedFaviconDiagnosticsForTest(void* controller);
 char* RadiusNativeTabsCopyPerformanceTraceForTest(void* controller);
 bool RadiusNativeTabsReplaceOmniboxTextForTest(
   void* controller, const char* prompt_id, const char* value);
@@ -1081,6 +1082,23 @@ napi_value GetNativeBrowserShellPerformanceTraceForTest(
     env, RadiusNativeTabsCopyPerformanceTraceForTest(found->second->swift_controller));
 }
 
+napi_value GetNativeBrowserShellPinnedFaviconDiagnosticsForTest(
+  napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 1) return OwnedStringOrNullValue(env, nullptr);
+  std::string shell_id = StringArgument(env, args[0]);
+  auto found = Shells().find(shell_id);
+  if (found == Shells().end() || !found->second->swift_controller) {
+    return OwnedStringOrNullValue(env, nullptr);
+  }
+  return OwnedStringOrNullValue(
+    env,
+    RadiusNativeTabsCopyPinnedFaviconDiagnosticsForTest(
+      found->second->swift_controller));
+}
+
 napi_value GetNativeBrowserShellOmniboxDiagnosticsForTest(
   napi_env env, napi_callback_info info) {
   size_t argc = 1;
@@ -1823,6 +1841,9 @@ napi_value Init(napi_env env, napi_value exports) {
       napi_default, nullptr},
     {"hideNativeBrowserShellOmnibox", nullptr, HideNativeBrowserShellOmnibox,
       nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"getNativeBrowserShellPinnedFaviconDiagnosticsForTest", nullptr,
+      GetNativeBrowserShellPinnedFaviconDiagnosticsForTest, nullptr, nullptr, nullptr,
+      napi_default, nullptr},
     {"getNativeBrowserShellOmniboxDiagnosticsForTest", nullptr,
       GetNativeBrowserShellOmniboxDiagnosticsForTest, nullptr, nullptr, nullptr,
       napi_default, nullptr},

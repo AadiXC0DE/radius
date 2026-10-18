@@ -1,13 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { createDecipheriv, createHash, createHmac, pbkdf2Sync } from 'node:crypto'
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -423,6 +426,18 @@ export function classifyProfileExtractorWarning(
   const safariProtectedReadFailure = safariProtectedPath &&
     ['plist_read_failed', 'sqlite_read_failed', 'sqlite_schema_read_failed'].includes(input.code) &&
     !text.includes('invalid')
+  const chromeProtectedPath = Boolean(
+    input.path?.includes('/Library/Application Support/Google/Chrome'),
+  )
+
+  if (input.browser === 'chrome' && chromeProtectedPath && hasPermissionDenial) {
+    return {
+      code: 'macos_chrome_data_access_required',
+      permission: 'browserData',
+      requiresUserConsent: true,
+      suggestedAction: 'Choose the Chrome profile folder once, then retry discovery.',
+    }
+  }
 
   if (
     safariProtectedPath &&
@@ -480,6 +495,54 @@ function pathExists(path: string): boolean {
     return existsSync(path)
   } catch {
     return false
+  }
+}
+
+function pathReadable(path: string): boolean {
+  let descriptor: number | null = null
+  try {
+    const stats = statSync(path)
+    if (stats.isDirectory()) {
+      readdirSync(path)
+    } else {
+      descriptor = openSync(path, 'r')
+    }
+    return true
+  } catch {
+    return false
+  } finally {
+    if (descriptor !== null) {
+      try {
+        closeSync(descriptor)
+      } catch {
+        // The readability probe already has its answer; cleanup must not mask it.
+      }
+    }
+  }
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = 'code' in error ? String(error.code) : ''
+  return code === 'EPERM' || code === 'EACCES'
+}
+
+// A successful stat is not evidence that macOS permits opening another
+// browser's data. Preserve permission errors before availability probes turn
+// unreadable stores into unavailable surfaces.
+function assertChromeImportPathsReadable(paths: readonly string[]): void {
+  for (const path of paths) {
+    let descriptor: number | null = null
+    try {
+      const stats = statSync(path)
+      if (stats.isDirectory()) readdirSync(path)
+      else descriptor = openSync(path, 'r')
+    } catch (error) {
+      if (isPermissionDeniedError(error)) throw error
+      // Missing or invalid stores are handled by the normal availability checks.
+    } finally {
+      if (descriptor !== null) closeSync(descriptor)
+    }
   }
 }
 
@@ -849,6 +912,10 @@ function firstExistingPath(paths: readonly string[]): string | null {
   return paths.find((path) => pathExists(path)) ?? null
 }
 
+function firstReadablePath(paths: readonly string[]): string | null {
+  return paths.find((path) => pathReadable(path)) ?? null
+}
+
 function chromiumSourcePaths(profilePath: string, category: ChromiumSourceCategory): string[] {
   return resolveSourcePaths(profilePath, CHROMIUM_SOURCE_MAP[category])
 }
@@ -866,12 +933,12 @@ function safariSourcePath(profilePath: string, category: SafariSourceCategory): 
 }
 
 function chromiumCookiePath(profilePath: string): string | null {
-  return chromiumSourcePath(profilePath, 'cookies')
+  return firstReadablePath(chromiumSourcePaths(profilePath, 'cookies'))
 }
 
 function chromiumPasswordDbPaths(profilePath: string): string[] {
   return chromiumSourcePaths(profilePath, 'passwords')
-    .filter((path) => pathExists(path))
+    .filter((path) => pathReadable(path))
 }
 
 function isLockLikeFileName(fileName: string): boolean {
@@ -1711,14 +1778,14 @@ function chromiumAvailability(
   source?: ExtractableBrowser,
 ): SurfaceAvailability[] {
   const warnings: ProfileExtractorWarning[] = []
-  const historyPath = chromiumSourcePath(profilePath, 'history')
-  const webDataPath = chromiumSourcePath(profilePath, 'webData')
-  const preferencesPath = chromiumSourcePath(profilePath, 'preferences')
-  const faviconsPath = chromiumSourcePath(profilePath, 'favicons')
+  const historyPath = firstReadablePath(chromiumSourcePaths(profilePath, 'history'))
+  const webDataPath = firstReadablePath(chromiumSourcePaths(profilePath, 'webData'))
+  const preferencesPath = firstReadablePath(chromiumSourcePaths(profilePath, 'preferences'))
+  const faviconsPath = firstReadablePath(chromiumSourcePaths(profilePath, 'favicons'))
   const bookmarkPaths = chromiumSourcePaths(profilePath, 'bookmarks')
-  const hasDiaEncryptedTabsDb = source === 'dia' && pathExists(join(profilePath, 'tabs.db'))
+  const hasDiaEncryptedTabsDb = source === 'dia' && pathReadable(join(profilePath, 'tabs.db'))
   const hasSessionTabGroups = Boolean(tabsSnapshot?.groups.length)
-  const hasBookmarks = bookmarkPaths.some(pathExists)
+  const hasBookmarks = bookmarkPaths.some(pathReadable)
   return [
     { surface: 'tabs', available: Boolean(tabsSnapshot?.tabs.length) },
     {
@@ -1742,12 +1809,12 @@ function chromiumAvailability(
           }
         : {}),
     },
-    { surface: 'history', available: Boolean(historyPath && pathExists(historyPath)) },
+    { surface: 'history', available: Boolean(historyPath) },
     {
       surface: 'downloadHistory',
       available: Boolean(
         historyPath &&
-        pathExists(historyPath) &&
+        pathReadable(historyPath) &&
         sqliteCount(historyPath, 'SELECT COUNT(*) AS count FROM downloads', warnings, 'downloadHistory') > 0,
       ),
     },
@@ -1767,19 +1834,19 @@ function chromiumAvailability(
       requiresUserConsent: true,
     },
     { surface: 'autofill', available: Boolean(chromiumAutofillSummary(profilePath)) },
-    { surface: 'preferences', available: Boolean(preferencesPath && pathExists(preferencesPath)) },
-    { surface: 'favicons', available: Boolean(faviconsPath && pathExists(faviconsPath)) },
+    { surface: 'preferences', available: Boolean(preferencesPath) },
+    { surface: 'favicons', available: Boolean(faviconsPath) },
     {
       surface: 'extensions',
       available: chromiumExtensionCount(profilePath) > 0,
     },
     {
       surface: 'siteStorage',
-      available: ['Local Storage', 'IndexedDB', 'Service Worker', 'Session Storage'].some((name) => pathExists(join(profilePath, name))),
+      available: ['Local Storage', 'IndexedDB', 'Service Worker', 'Session Storage'].some((name) => pathReadable(join(profilePath, name))),
     },
     {
       surface: 'diaPinnedTabs',
-      available: pathExists(join(profilePath, 'tabs.db')),
+      available: pathReadable(join(profilePath, 'tabs.db')),
       requiresUserConsent: true,
       warning: 'Dia encrypted pinned tabs and tab groups require the Dia Safe Storage Keychain item.',
     },
@@ -2974,8 +3041,13 @@ function mergePinnedTabsByUrl(
 }
 
 function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfileCandidate[] {
+  if (config.source === 'chrome') assertChromeImportPathsReadable(config.userDataPaths)
   const userDataPath = existingDirectory(config.userDataPaths)
   if (!userDataPath) return []
+
+  if (config.source === 'chrome') {
+    assertChromeImportPathsReadable(chromiumSourcePaths(userDataPath, 'localState'))
+  }
 
   const profileState = loadChromiumProfileState(userDataPath)
   const profileInfo = profileState.infoCache
@@ -2992,7 +3064,8 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .filter((name) => name === 'Default' || /^Profile \d+$/.test(name))
-  } catch {
+  } catch (error) {
+    if (isPermissionDeniedError(error)) throw error
     entries = []
   }
   for (const entry of entries) directoryNames.add(entry)
@@ -3022,6 +3095,17 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
     if (isArcSystemProfile(config.source, directoryName)) return false
     const profilePath = join(userDataPath, directoryName)
     if (!pathExists(profilePath)) return false
+    if (config.source === 'chrome') {
+      const categories: ChromiumSourceCategory[] = [
+        'preferences', 'bookmarks', 'history', 'webData', 'favicons', 'cookies', 'passwords',
+      ]
+      assertChromeImportPathsReadable([
+        profilePath,
+        ...categories.flatMap((category) => chromiumSourcePaths(profilePath, category)),
+        ...['Network', 'Sessions', 'Extensions', 'Local Storage', 'IndexedDB', 'Service Worker', 'Session Storage']
+          .map((name) => join(profilePath, name)),
+      ])
+    }
     const metadata = profileInfo[directoryName]
     const profileName = chromiumProfileDisplayName(metadata, directoryName)
     if (isArcSystemProfile(config.source, profileName)) return false
@@ -3166,9 +3250,16 @@ export function discoverBrowserProfiles(options: ExtractProfilesOptions = {}): B
     try {
       profiles.push(...discoverChromiumProfiles(config))
     } catch (error) {
+      // Chrome has one configured root. Preserve the attempted path on denial:
+      // stat/exists may also be blocked, but the warning still needs this path
+      // to classify the failure as recoverable browser-data access.
+      const userDataPath = config.source === 'chrome' && isPermissionDeniedError(error)
+        ? config.userDataPaths[0]
+        : config.userDataPaths.find(pathExists)
       warnings.push(warning({
         code: 'discovery_failed',
         message: `Could not discover ${config.name} profiles: ${errorMessage(error)}`,
+        ...(userDataPath ? { path: userDataPath } : {}),
         browser: config.source,
         surface: 'profiles',
       }))

@@ -13,6 +13,9 @@ export async function verify(persisted: BrowserShellTabSessionSnapshot | null) {
   if (!ns) throw new Error('The native tab API is required for the restore regression')
   const native = ns.getCurrentWindowSnapshot()
   const handles = ns.getAll({ adopt: true })
+  // Native startup can populate the manager with only the active handle;
+  // dormant pins remain present in the authoritative native snapshot.
+  const startupHandles = persisted ? handles : handles.filter(handle => handle.id === native.activeTabId)
   const handlesById = new Map(handles.map(handle => [handle.id, handle]))
   let workspace = {
     workspaceRevision: 0, nativeRevision: native.revision, nativeLayoutRevision: native.layoutRevision,
@@ -26,7 +29,7 @@ export async function verify(persisted: BrowserShellTabSessionSnapshot | null) {
     // Exercise the restore service's production decision and image/cache path
     // against real native handles/snapshots, without unrelated chat observers.
     tabManager: { adopt: () => {}, batch: operation => operation(), foldNativeSnapshotOrder: () => true,
-      list: () => handles, open: () => { throw new Error('restore must not create another tab') },
+      list: () => startupHandles, open: () => { throw new Error('restore must not create another tab') },
       allowChromeHistory: true, allowChromeSettings: true, allowChromeWebUI: true,
       browserName: 'Radius', browserLogo: '' },
     workspaceModel: { getLatest: () => workspace, publishCoherent: () => {},
@@ -64,7 +67,7 @@ export async function verify(persisted: BrowserShellTabSessionSnapshot | null) {
       clearTimeout(timer); unsubscribe(); resolve()
     })
   })
-  service.adoptPrecreated(handles, persisted)
+  service.adoptPrecreated(startupHandles, persisted)
   await ready
   const state = project()
   const after = ns.getCurrentWindowSnapshot()

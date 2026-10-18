@@ -29,6 +29,8 @@ import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  NEWTAB_START_CHAT_RESULT_CHANNEL,
+  type NewtabStartChatResult,
   type NewtabArchivedProject,
   type NewtabRecentProject,
   type NewtabStartChatPayload,
@@ -60,6 +62,11 @@ export interface NewtabGlobalSnapshot {
   defaultRuntimeSelection: BrowserShellRuntimeSelection
   /** Raw shared `[chat] permissions` setting, before provider capability clamps. */
   permissions?: string
+  /**
+   * Advanced → Chat "Follow-up behavior": whether plain Enter queues or
+   * steers during a running turn (⌘Enter does the opposite). Absent → queue.
+   */
+  enterDuringTurn?: 'queue' | 'steer'
   piRuntimeModelOverrides?: Record<string, unknown>
   agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider
@@ -447,6 +454,7 @@ export const CHAT_PAGE = defineInternalPage({
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),
     [NEWTAB_TAB_SNAPSHOT_CHANNEL]: channel<NewtabTabSnapshot>(),
     [NEWTAB_AUTH_COMPLETED_CHANNEL]: channel<{ authenticated: true }>(),
+    [NEWTAB_START_CHAT_RESULT_CHANNEL]: channel<NewtabStartChatResult>(),
     'newtab:default-browser-status': channel<{
       isDefault: boolean
       canPrompt: boolean

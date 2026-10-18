@@ -49,7 +49,10 @@ const updateDebugLoggingEnabled =
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
 type UpdateRestartWindowCloseGuardDisarm = () => void
 type UpdateRestartWindowCloseGuardArm = () => UpdateRestartWindowCloseGuardDisarm
-let beforeInstallBrowserShellUpdate: (() => Promise<void> | void) | null = null
+let beforeInstallBrowserShellUpdate: ((targetVersion?: string) => Promise<void> | void) | null = null
+let cancelInstallBrowserShellUpdate: (() => void) | null = null
+let updateRestartPrepared = false
+let updateInstallInFlight: Promise<BrowserShellUpdateActionResult> | null = null
 let armUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardArm | null = null
 let disarmUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardDisarm | null = null
 
@@ -85,17 +88,28 @@ function disarmUpdateRestartWindowCloseGuardIfArmed(): void {
   disarmUpdateRestartWindowCloseGuard = null
 }
 
+function cancelPreparedBrowserShellUpdate(): void {
+  updateRestartPrepared = false
+  disarmUpdateRestartWindowCloseGuardIfArmed()
+  try {
+    cancelInstallBrowserShellUpdate?.()
+  } catch (error) {
+    console.warn('[updates] Failed to cancel browser session restore after install:', error)
+  }
+}
+
 function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState): boolean {
-  return next.status !== 'installing'
+  // Checks can change the display status while an accepted install is pending.
+  return next.installInProgress !== true
 }
 
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
   state = withRadiusUpdateState(next)
   if (
-    disarmUpdateRestartWindowCloseGuard &&
+    (updateRestartPrepared || disarmUpdateRestartWindowCloseGuard) &&
     shouldDisarmUpdateRestartWindowCloseGuard(state)
   ) {
-    disarmUpdateRestartWindowCloseGuardIfArmed()
+    cancelPreparedBrowserShellUpdate()
   }
   syncUpdateProgressWindow(state)
   broadcastState(state)
@@ -390,11 +404,13 @@ export async function setBrowserShellUpdateChannel(
   return toRadiusActionResult(await releaseKitUpdates.setChannel(channel, options))
 }
 
-async function prepareBrowserShellUpdateInstall(): Promise<void> {
+async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise<void> {
   if (!beforeInstallBrowserShellUpdate) return
   try {
-    await beforeInstallBrowserShellUpdate()
+    await beforeInstallBrowserShellUpdate(targetVersion)
+    updateRestartPrepared = true
   } catch (error) {
+    cancelPreparedBrowserShellUpdate()
     console.warn('[updates] Failed to prepare browser session restore before install:', error)
   }
 }
@@ -406,14 +422,19 @@ function updateStateCanInstall(next: ReleaseKitElectronUpdateState): boolean {
 }
 
 function installPreparedBrowserShellUpdate(): BrowserShellUpdateActionResult {
-  if (!disarmUpdateRestartWindowCloseGuard) {
-    disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
+  try {
+    if (!disarmUpdateRestartWindowCloseGuard) {
+      disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
+    }
+    const result = toRadiusActionResult(releaseKitUpdates.install())
+    if (!result.ok || shouldDisarmUpdateRestartWindowCloseGuard(result.state)) {
+      cancelPreparedBrowserShellUpdate()
+    }
+    return result
+  } catch (error) {
+    cancelPreparedBrowserShellUpdate()
+    throw error
   }
-  const result = toRadiusActionResult(releaseKitUpdates.install())
-  if (!result.ok || shouldDisarmUpdateRestartWindowCloseGuard(result.state)) {
-    disarmUpdateRestartWindowCloseGuardIfArmed()
-  }
-  return result
 }
 
 export async function downloadBrowserShellUpdate(
@@ -429,13 +450,27 @@ export async function downloadBrowserShellUpdate(
     return toRadiusActionResult(downloadResult)
   }
 
-  await prepareBrowserShellUpdateInstall()
-  return installPreparedBrowserShellUpdate()
+  return installBrowserShellUpdate()
 }
 
-export async function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
-  await prepareBrowserShellUpdateInstall()
-  return installPreparedBrowserShellUpdate()
+export function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
+  if (updateInstallInFlight) return updateInstallInFlight
+  // Set the single-flight promise before preparing: renderer and native entry
+  // points can race while the session flush awaits its acknowledgement.
+  updateInstallInFlight = Promise.resolve().then(async () => {
+    const initial = releaseKitUpdates.getState()
+    if (initial.installInProgress || !updateStateCanInstall(initial)) {
+      return toRadiusActionResult(releaseKitUpdates.install())
+    }
+    await prepareBrowserShellUpdateInstall(initial.version)
+    const latest = releaseKitUpdates.getState()
+    if (!updateStateCanInstall(latest) || latest.version !== initial.version) {
+      cancelPreparedBrowserShellUpdate()
+      return { ok: false, state: syncControllerState(latest), error: 'The update state changed. Please try again.' }
+    }
+    return installPreparedBrowserShellUpdate()
+  }).finally(() => { updateInstallInFlight = null })
+  return updateInstallInFlight
 }
 
 export function getBrowserShellUpdateState(): BrowserShellUpdateState {
@@ -543,10 +578,12 @@ function registerUpdateIpc(): void {
 }
 
 export function setupBrowserShellAutoUpdater(options: {
-  beforeInstall?: () => Promise<void> | void
+  beforeInstall?: (targetVersion?: string) => Promise<void> | void
+  cancelInstall?: () => void
   armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
 } = {}): void {
   beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
+  cancelInstallBrowserShellUpdate = options.cancelInstall ?? null
   armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
   if (registered) return
   registered = true

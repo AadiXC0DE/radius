@@ -44,10 +44,12 @@ export function planPersistedTabStatePrune(input: {
   extrasTabIds: Iterable<number>
   activeConversationTabIds: Iterable<number>
   liveTabIds: Iterable<number>
+  persistedTabIds?: Iterable<number>
   windowCount: number
 }): PersistedTabStatePrunePlan {
   const live = new Set<number>()
   for (const id of input.liveTabIds) if (Number.isSafeInteger(id)) live.add(id)
+  const retained = new Set([...live, ...(input.persistedTabIds ?? [])])
   const extras = new Set<number>()
   for (const id of input.extrasTabIds) if (Number.isSafeInteger(id)) extras.add(id)
   const active = new Set<number>()
@@ -56,7 +58,7 @@ export function planPersistedTabStatePrune(input: {
   const drop: PersistedTabStatePruneDrop[] = []
   const kept: number[] = []
   for (const id of new Set([...extras, ...active])) {
-    if (live.has(id)) {
+    if (retained.has(id)) {
       kept.push(id)
       continue
     }

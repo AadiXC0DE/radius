@@ -58,6 +58,8 @@ type ApplicationMenuDeps = {
     openFileViewerLab?: () => void
     unboxNux?: () => void
     replayNux?: (section: DevNuxReplaySection) => void
+    forceChromeImportAccess?: boolean
+    setForceChromeImportAccess?: (enabled: boolean) => void
   }
 }
 
@@ -462,6 +464,18 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
                     deps.dev?.replayNux?.(item.section)
                   },
                 })),
+              },
+            ]
+          : []),
+        ...(isMac && deps.dev?.setForceChromeImportAccess
+          ? [
+              {
+                label: 'Always Show Chrome Import Access',
+                type: 'checkbox' as const,
+                checked: deps.dev.forceChromeImportAccess === true,
+                click: (item: Electron.MenuItem) => {
+                  deps.dev?.setForceChromeImportAccess?.(item.checked)
+                },
               },
             ]
           : []),

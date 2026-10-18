@@ -1323,6 +1323,21 @@ test('advanced settings expose provider-agnostic reasoning event privacy setting
     SETTINGS_SNAPSHOT_SOURCE,
     /case 'advanced':[\s\S]*infoRow\('hide-reasoning-events', 'Hide reasoning events'[\s\S]*checkboxValue: preferences\.hideReasoningEvents[\s\S]*key: 'hideReasoningEvents'/,
   )
+  // Follow-up behavior is a native segmented row (Queue | Steer) in the
+  // Advanced → Chat card, persisted like the other preferences and mirrored by
+  // the composer (plain Enter = chosen default, ⌘Enter = the opposite).
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'advanced':[\s\S]*buildEnterDuringTurnRow\(preferences\.enterDuringTurn\)[\s\S]*infoRow\('hide-reasoning-events'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /infoRow\('enter-during-turn', 'Follow-up behavior', \{[\s\S]*showsDescription: true[\s\S]*segmentOptions: \[segment\('queue', 'Queue'\), segment\('steer', 'Steer'\)\]/,
+  )
+  assert.ok(SETTINGS_SNAPSHOT_SOURCE.includes('Queue follow-ups while ChatGPT runs or steer the current run. Press ⌘↩ to do the opposite for one message'))
+  assert.match(SETTINGS_PREFERENCES_SOURCE, /enterDuringTurn: 'queue'/)
+  assert.match(SETTINGS_TYPES_SOURCE, /'enterDuringTurn'/)
+  assert.match(SETTINGS_TYPES_SOURCE, /segmentOptions\?: NativeSettingsMenuOptionSnapshot\[\]/)
   assert.doesNotMatch(
     SETTINGS_TYPES_SOURCE,
     /settingsRows\?: NativeSettingsInfoRowSnapshot\[\]/,

@@ -80,6 +80,7 @@ function flushPromises(): Promise<void> {
 
 function makeHarness() {
   const presenterCalls: string[] = []
+  const hideOptions: Array<Parameters<NativeBrowserShellHoverCardPresenter['hide']>[0]> = []
   const presentations: Array<{
     anchorRect: TabHoverCardShowAnchorRect
     payload: TabHoverCardPayload
@@ -87,7 +88,7 @@ function makeHarness() {
   const presenter: NativeBrowserShellHoverCardPresenter = {
     start: () => presenterCalls.push('start'),
     dispose: () => presenterCalls.push('dispose'),
-    hide: () => presenterCalls.push('hide'),
+    hide: (options) => { hideOptions.push(options); presenterCalls.push('hide') },
     scheduleHide: () => presenterCalls.push('schedule-hide'),
     requestShowAtRect: (anchorRect, payload) => {
       presentations.push({ anchorRect, payload })
@@ -187,6 +188,7 @@ function makeHarness() {
   return {
     actions,
     calls,
+    hideOptions,
     presenterCalls,
     presentations,
     reportedErrors,
@@ -420,6 +422,9 @@ test('native hover-card dismissal cancels a pending split-menu hover', () => {
   harness.service.hide()
   assert.equal(harness.timers.size, 0)
   assert.deepEqual(harness.presenterCalls, ['hide'])
+  assert.deepEqual(harness.hideOptions, [{ resetDelay: true }])
+  harness.service.leave(leaveIntent(3))
+  assert.deepEqual(harness.presenterCalls, ['hide'], 'A stale row exit cannot restart the dismissed session')
   assert.deepEqual(harness.splitRequests, [])
 })
 

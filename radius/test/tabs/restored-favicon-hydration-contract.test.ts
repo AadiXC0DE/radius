@@ -28,7 +28,7 @@ test('restored tab sessions seed and warm favicon state before page load', () =>
   const startupRestoreSource = service.slice(startupRestoreStart, startupRestoreEnd)
   assert.match(
     startupRestoreSource,
-    /tabManager\.foldNativeSnapshotOrder\([\s\S]*binding\.warmFavicons\([\s\S]*snapshot\?\.tabs \?\? handles\.map/,
+    /tabManager\.foldNativeSnapshotOrder\([\s\S]*binding\.warmFavicons\([\s\S]*faviconTabsFromNativeSnapshot\(nativeSnapshot\.handles, nativeSnapshot\.states\)/,
   )
 
   assert.match(service, /binding\.warmFavicons\(snapshot\.tabs, restored\.handles\)/)

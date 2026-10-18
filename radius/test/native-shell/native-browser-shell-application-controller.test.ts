@@ -1174,6 +1174,7 @@ test('application controller owns source subscriptions, snapshot publication, an
     ],
     sizes: [0.5, 0.5],
   }
+  let checkingHoverDismissal = false
   source.publish(tabsSnapshot({
     activeTabId: 45,
     focusSplitCell: async (cellId) => {
@@ -1199,6 +1200,7 @@ test('application controller owns source subscriptions, snapshot publication, an
       return 46
     },
     setActiveTab: async (tabId, options) => {
+      if (checkingHoverDismissal) assert.equal(calls.at(-1), 'hide-hover', 'Dismiss before activation begins')
       focusedSplitTargets.push({
         cellId: options?.focusedCellId ?? '',
         tabId,
@@ -1255,6 +1257,15 @@ test('application controller owns source subscriptions, snapshot publication, an
       },
     ] as NativeBrowserShellTabsSourceSnapshot['tabs'],
   }))
+  checkingHoverDismissal = true
+  for (const action of ['activate-tab', 'focus-split-cell'] as const) {
+    const before = calls.length
+    // Include the already-active pane: it still needs to dismiss its preview.
+    const outcome = await controller.dispatch(intent(action, { tabId: 45, cellId: 'cell-45' }))
+    assert.equal(outcome.status, 'accepted')
+    assert.deepEqual(calls.splice(before), ['hide-hover'])
+  }
+  checkingHoverDismissal = false
   assert.deepEqual(bookmarkTargets.at(-1), { activeTabId: 45, tabIds: [44, 45] })
   assert.equal(findTargetWebContentsIds.at(-1), 45)
   assert.deepEqual(chooserTargetWebContentsIds.at(-1), [44, 45])

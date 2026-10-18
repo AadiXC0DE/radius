@@ -25,6 +25,8 @@ export interface NativeBrowserShellSnapshotInput {
   accentColor: string
   legacyCollapsedSectionIds: ReadonlySet<SidebarSectionId>
   dark: boolean
+  privateWindow?: boolean
+  chatTextColor?: string
   nativeLayoutRevision: number
   nativeRevision: number
   profileName: string
@@ -138,6 +140,8 @@ export function selectNativeBrowserShellState(
     spaces: input.spaces ?? [],
     accentColor: input.accentColor,
     dark: input.dark,
+    privateWindow: input.privateWindow,
+    chatTextColor: input.chatTextColor,
     sidebarCollapsed: input.sidebarCollapsed,
     activeTabId: input.activeTabId,
     sidebarWidth: input.legacySidebarWidth,

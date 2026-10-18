@@ -114,6 +114,41 @@ function makeHarness() {
 
 const PREVIEW = 'data:image/png;base64,aW1hZ2U='
 
+test('activation dismisses immediately and resets visible, warm, and pending hover to the full dwell', async () => {
+  for (const phase of ['visible', 'leave-grace', 'warm', 'pending', 'preparing'] as const) {
+    const h = makeHarness()
+    const rect = { x: 10, y: 20, width: 100, height: 30 }
+    const payload = { tabId: 7, title: 'Page', url: 'https://example.test' }
+    const favicon = deferred<string | null>()
+    const preview = deferred<string | null>()
+    if (phase === 'preparing') h.setEnsureFavicon(() => favicon.promise)
+    h.presenter.requestShowAtRect(rect, { ...payload, resolvePreviewImage: () => preview.promise })
+    if (phase !== 'pending') {
+      assert.equal(h.runOnlyTimer(), 500)
+      await flushPromises()
+    }
+    if (phase === 'leave-grace') h.presenter.scheduleHide()
+    if (phase === 'warm') h.presenter.hide()
+    const shown = h.showRequests.length
+
+    h.presenter.hide({ resetDelay: true })
+    assert.equal(h.timers.size, 0, phase)
+    assert.equal(h.hiddenPromptIds.length, shown, 'A visible card closes without waiting for leave grace')
+    favicon.resolve(null)
+    preview.resolve(PREVIEW)
+    await flushPromises()
+    assert.equal(h.showRequests.length, shown, 'Late preparation cannot reopen a dismissed card')
+    assert.deepEqual(h.updateRequests, [], 'Late preview data cannot update a dismissed card')
+
+    for (const tabId of [7, 8]) {
+      h.presenter.requestShowAtRect(rect, { ...payload, tabId })
+      assert.equal([...h.timers.values()][0].delayMs, 500, `${phase}: tab ${tabId} waits a full dwell`)
+      h.presenter.hide({ resetDelay: true })
+    }
+    h.presenter.dispose()
+  }
+})
+
 test('pinned bottom-right offset follows tile height once and survives preview updates and card entry', async () => {
   for (const height of [32, 40, 52]) {
     const h = makeHarness()

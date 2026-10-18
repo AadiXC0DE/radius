@@ -212,7 +212,7 @@ describe('deterministic chat turn layout', () => {
     expect(htmlBacked).toBe(renderedTextOnly)
   })
 
-  it('keeps completed work collapsed but reserves failed work contents', () => {
+  it.each(['user', 'question-answer'])('keeps completed work collapsed and reserves only visible %s steering status', (steeringSource) => {
     const baseRun: AgentRunEntry = {
       key: 'run',
       runId: 'run',
@@ -233,6 +233,7 @@ describe('deterministic chat turn layout', () => {
           display: 'status',
           presentation: 'steering',
           message: 'Steered conversation',
+          details: { steeringSource },
         },
       ],
     }
@@ -253,7 +254,9 @@ describe('deterministic chat turn layout', () => {
     const withoutSteering = buildChatTurnLayoutPlan([{ ...baseRun, items: baseRun.items.slice(0, 1) }], 260, {
       measurer: deterministicMeasurer, fontFamily: 'Test Sans',
     })
-    expect(collapsed.height).toBe(withoutSteering.height)
+    if (steeringSource === 'question-answer') expect(collapsed.height).toBe(withoutSteering.height)
+    else expect(collapsed.height).toBeGreaterThan(withoutSteering.height)
+    expect(collapsed.blocks[0]?.workSegmentHeights?.at(-1)).toBe(steeringSource === 'question-answer' ? 0 : 28)
     expect(failed.height).toBeGreaterThan(collapsed.height)
     expect(collapsed.blocks[0]?.workBodyHeight).toBeGreaterThan(0)
   })

@@ -7,7 +7,7 @@ import {
 
 import { normalizeCodeFences } from '../markdown/normalizeCodeFences'
 
-export const CHAT_TURN_LAYOUT_PLAN_VERSION = 2
+export const CHAT_TURN_LAYOUT_PLAN_VERSION = 5
 export const CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX = 40
 export const CHAT_INLINE_TRANSCRIPT_MAX_WIDTH_PX = 768
 export const CHAT_FILE_SUMMARY_VISIBLE_LIMIT = 3
@@ -674,8 +674,15 @@ function layoutTurnSource(
         // Reconnects are one truncated 20px line with 8px above it, including
         // the first row below the disclosure header/divider.
         if (segment.kind === 'reconnecting') return 28
-        // Steering only positions the user reply; it has no status geometry.
-        return 0
+        // Question answers only position the bubble. Ordinary steering also
+        // has a 24px status line inside a pb-1 shell.
+        if (!segment.status) return 0
+        return 4 + wrappedLineCount(
+          segment.status,
+          contentWidth,
+          `400 ${ASSISTANT_FONT_SIZE_PX}px ${options.fontFamily ?? cssFontFamily('--radius-font-sans', 'Arial, sans-serif')}`,
+          options.measurer ?? getBrowserChatTextMeasurer(),
+        ) * STATUS_LINE_HEIGHT_PX
       })
       const workBodyHeight = block.toolRowCount * 38 + block.expandedTextBlocks.reduce(
         (total, text) => total + 16 + layoutChatMarkdownHeight(text, contentWidth, options),

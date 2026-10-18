@@ -11,6 +11,8 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"showCertificatePanel", nullptr, ShowCertificatePanel, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showDeviceCodeDialog", nullptr, ShowDeviceCodeDialog, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showBrowserImportDialog", nullptr, ShowBrowserImportDialog, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"requestChromeImportAccess", nullptr, RequestChromeImportAccess, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"restoreChromeImportAccess", nullptr, RestoreChromeImportAccess, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showBrowserImportProgress", nullptr, ShowBrowserImportProgress, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showBrowserImportOverwriteConfirmation", nullptr, ShowBrowserImportOverwriteConfirmation, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"closeBrowserImportDialog", nullptr, CloseBrowserImportDialog, nullptr, nullptr, nullptr, napi_default, nullptr},

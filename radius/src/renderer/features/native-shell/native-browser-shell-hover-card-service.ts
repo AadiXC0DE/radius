@@ -191,7 +191,7 @@ export class NativeBrowserShellHoverCardService {
   hide(): void {
     this.hoveredTabId = null
     this.clearSplitMenuTimer()
-    this.presenter.hide()
+    this.presenter.hide({ resetDelay: true })
   }
 
   dispose(): void {

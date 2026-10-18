@@ -593,6 +593,22 @@ public func radiusNativeTabsCopyPerformanceTraceForTest(
   return json.withCString { strdup($0) }
 }
 
+@_cdecl("RadiusNativeTabsCopyPinnedFaviconDiagnosticsForTest")
+public func radiusNativeTabsCopyPinnedFaviconDiagnosticsForTest(
+  _ controllerPointer: UnsafeMutableRawPointer?
+) -> UnsafeMutablePointer<CChar>? {
+  guard let controllerPointer else { return nil }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>
+      .fromOpaque(controllerPointer)
+      .takeUnretainedValue()
+    guard let data = try? JSONEncoder().encode(controller.pinnedFaviconDiagnosticsForTest()),
+      let json = String(data: data, encoding: .utf8)
+    else { return nil }
+    return json.withCString { strdup($0) }
+  }
+}
+
 @_cdecl("RadiusNativeTabsCopyOmniboxDiagnosticsForTest")
 public func radiusNativeTabsCopyOmniboxDiagnosticsForTest(
   _ controllerPointer: UnsafeMutableRawPointer?

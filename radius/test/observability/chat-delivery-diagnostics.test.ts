@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  createChatDeliveryReporter,
+  recordChatDeliveryDiagnostic,
+  setChatDeliveryReporter,
+  type ChatDeliveryContext,
+} from '../../src/shared/observability/chat-delivery-diagnostics'
+import { FirstChatSubmit } from '../../src/renderer/internal-pages/chat/first-chat-submit'
+
+test('delivery issues keep correlation and stable grouping without raw message data', () => {
+  const captured: unknown[] = []
+  const reporter = createChatDeliveryReporter({
+    captureMessage: (message, context) => captured.push({ message, ...context }),
+  })
+  reporter('submit.ack_timeout', {
+    clientMessageId: 'request-1', elapsedMs: 30_000,
+    prompt: 'private message', attachments: ['private file'], url: '/private/project',
+  } as ChatDeliveryContext)
+  assert.deepEqual(captured, [{
+    message: 'chat.delivery.submit.ack_timeout', level: 'warning',
+    extra: { component: 'chat-delivery', stage: 'submit.ack_timeout', clientMessageId: 'request-1', elapsedMs: 30_000 },
+    tags: { component: 'chat-delivery', stage: 'submit.ack_timeout' },
+    fingerprint: ['chat-delivery', 'submit.ack_timeout'],
+  }])
+})
+
+test('repeated failures are rate limited without hiding other requests or their counts', () => {
+  let now = 0
+  let issues = 0
+  let metrics = 0
+  const reporter = createChatDeliveryReporter({
+    captureMessage: () => { issues += 1 },
+    metrics: { count: () => { metrics += 1 } },
+  }, () => now)
+  reporter('subscription.failed', { webContentsId: 1 })
+  reporter('subscription.failed', { webContentsId: 1 })
+  reporter('subscription.failed', { webContentsId: 2 })
+  assert.equal(issues, 2)
+  now = 60_000
+  reporter('subscription.failed', { webContentsId: 1 })
+  assert.equal(issues, 3)
+  assert.equal(metrics, 4)
+})
+
+test('normal lifecycle events are searchable logs and breadcrumbs, not issues', () => {
+  const logs: string[] = []
+  const breadcrumbs: string[] = []
+  const reporter = createChatDeliveryReporter({
+    captureMessage: () => assert.fail('successful delivery should not create an issue'),
+    addBreadcrumb: ({ message }) => breadcrumbs.push(message!),
+    logger: { info: message => logs.push(message) },
+  })
+  reporter('submit.accepted', { clientMessageId: 'request-1' })
+  reporter('worktree.retry', { operationId: 'operation-1' })
+  assert.deepEqual(logs, ['chat.delivery.submit.accepted', 'chat.delivery.worktree.retry'])
+  assert.deepEqual(breadcrumbs, logs)
+})
+
+test('outbox reports the timeout and late acceptance using the same request', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'] })
+  const events: Array<{ stage: string; context: ChatDeliveryContext }> = []
+  const restore = setChatDeliveryReporter((stage, context) => events.push({ stage, context }))
+  const outbox = new FirstChatSubmit(100, 1_000)
+  t.after(() => { outbox.dispose(); restore() })
+  const pending = outbox.submit({ clientMessageId: 'request-1', prompt: 'private' }, () => {})
+  t.mock.timers.tick(1_000)
+  assert.equal((await pending).ok, false)
+  outbox.settle({ clientMessageId: 'request-1', ok: true, browserTabId: 7, chatId: 'conversation-1' })
+  assert.deepEqual(events.map(event => event.stage), [
+    'submit.started', 'submit.retry', 'submit.ack_timeout', 'submit.accepted',
+  ])
+  assert.ok(events.every(event => event.context.clientMessageId === 'request-1'))
+  assert.equal(events[2].context.elapsedMs, 1_000)
+  assert.ok(!JSON.stringify(events).includes('private'))
+})
+
+test('a broken telemetry sink cannot interrupt delivery or settlement', async () => {
+  const restore = setChatDeliveryReporter(() => { throw new Error('telemetry unavailable') })
+  const outbox = new FirstChatSubmit()
+  try {
+    assert.doesNotThrow(() => recordChatDeliveryDiagnostic('subscription.failed'))
+    const pending = outbox.submit({ clientMessageId: 'request-1', prompt: 'hello' }, () => {})
+    outbox.settle({ clientMessageId: 'request-1', ok: true, browserTabId: 1, chatId: 'conversation-1' })
+    assert.equal((await pending).ok, true)
+  } finally { outbox.dispose(); restore() }
+})

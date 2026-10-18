@@ -123,6 +123,8 @@ export const NATIVE_BROWSER_SHELL_MODEL_FIELDS = {
     'spaceCreation',
     'accentColor',
     'dark',
+    'privateWindow',
+    'chatTextColor',
     'sidebarCollapsed',
     'activeTabId',
     'sidebarWidth',
