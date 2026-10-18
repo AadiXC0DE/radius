@@ -929,7 +929,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
                 </div>) : null}
               <TipTapEditor value={value} onChange={onChange} onContentChange={handleEditorContentChange} onLongTextPaste={editor?.onLongTextPaste} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
             editorRef.current = nextEditor;
-            editor?.onEditorReady?.(editorRef);
+            return editor?.onEditorReady?.(editorRef);
         }} htmlValue={editor?.htmlValue} onFocus={() => {
             setIsEditorFocused(true);
             editor?.onFocus?.();

@@ -125,7 +125,7 @@ import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import { NativeOmnibarPageFocusLease } from '@renderer/features/navigation/lib/native-omnibar-page-focus'
 import { usePageInputFocus } from '../shared/use-page-input-focus'
-import { blurPageEditor, focusPageEditor } from '../shared/page-editor-focus'
+import { blurPageEditor, focusPageEditor, mountedPageEditorView } from '../shared/page-editor-focus'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import {
   ChatComposerCore,
@@ -932,7 +932,7 @@ function ChatInternalPage({
     }
     cancelTerminalFocus()
     const editor = editorRef.current as BrowserShellRichEditorHandle | null
-    const editorDom = editor?.view?.dom ??
+    const editorDom = mountedPageEditorView(editor)?.dom ??
       inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ??
       null
     if (!editor && !editorDom) return false
@@ -3355,12 +3355,23 @@ function ChatInternalPage({
   }, [info, prelaunchSubmit, runtimeSelectionAuthoritative, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
-    editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+    const editor = ref.current as BrowserShellChatEditorHandle | null
+    editorRef.current = editor
     unbindPageFocusRef.current?.()
-    unbindPageFocusRef.current = pageFocus.bind(focusChatInput)
+    const unbind = pageFocus.bind(focusChatInput)
+    unbindPageFocusRef.current = unbind
     completePrelaunchComposerHandoff()
-    if (isTerminalOpen) return
-    pageFocus.flush()
+    if (!isTerminalOpen) pageFocus.flush()
+    return () => {
+      if (unbindPageFocusRef.current === unbind) {
+        unbind()
+        unbindPageFocusRef.current = null
+      }
+      if (editorRef.current === editor) {
+        editorRef.current = null
+        pendingChatInputFocusRef.current = false
+      }
+    }
   }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
 
   const handleComposerBlur = React.useCallback(() => {

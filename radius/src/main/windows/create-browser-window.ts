@@ -344,7 +344,6 @@ function syncNativeBrowserTabRestore(
     console.warn('[browser-shell] native browser tab restore diagnostics', diagnostics)
   }
   const nativeTabs = readNativeBrowserTabs(window)
-  if (nativeTabs.length === 0) return
   if (nativeTabs.length !== snapshot.tabs.length) {
     console.warn('[browser-shell] native browser tab restore count mismatch', {
       expected: snapshot.tabs.length,

@@ -6,14 +6,20 @@ export interface PageEditorFocusTarget {
   view?: Partial<Pick<EditorView, 'dom' | 'focus' | 'state' | 'dispatch'>>
 }
 
+/** Tiptap returns a throwing view proxy after unmount. Check lifetime first. */
+export function mountedPageEditorView(editor: PageEditorFocusTarget | null | undefined) {
+  if (!editor || editor.isDestroyed) return null
+  const view = editor.view
+  return view?.dom?.isConnected ? view : null
+}
+
 /** Page-local focus only. Never queue Tiptap's focus/blur commands: their
  * animation-frame callbacks can outlive a tab switch or omnibox dismissal. */
 export function focusPageEditor(
   editor: PageEditorFocusTarget | null | undefined,
   position?: 'start' | 'end' | number,
 ): boolean {
-  if (!editor || editor.isDestroyed) return false
-  const view = editor.view
+  const view = mountedPageEditorView(editor)
   if (!view) return false
   const dom = view.dom
   if (!dom?.isConnected) return false
@@ -31,8 +37,7 @@ export function focusPageEditor(
 }
 
 export function blurPageEditor(editor: PageEditorFocusTarget | null | undefined): void {
-  if (!editor || editor.isDestroyed) return
-  const dom = editor.view?.dom
+  const dom = mountedPageEditorView(editor)?.dom
   if (!dom) return
   dom.blur()
   const selection = dom.ownerDocument.getSelection()

@@ -353,3 +353,15 @@ test('chat and newtab surfaces can enumerate workspace files for @ mentions', ()
     )
   }
 })
+
+test('chat terminal settings grant reads and change subscriptions without mutation access', async () => {
+  const { isRadiusCoreHostApiPathAllowedForSurface: allowed } = await import('../../src/shared/radius-core-surfaces/capabilities.ts')
+  for (const surface of ['chat', 'newtab', 'terminal'] as const) {
+    assert.equal(allowed(surface, 'projectSettings.get', 'request'), true)
+    assert.equal(allowed(surface, 'projectSettings.onChanged', 'subscription'), true)
+  }
+  for (const path of ['projectSettings.updateLocal', 'projectSettings.resetLocal', 'projectSettings.openFile']) {
+    assert.equal(allowed('chat', path, 'request'), false)
+    assert.equal(allowed('newtab', path, 'request'), true)
+  }
+})

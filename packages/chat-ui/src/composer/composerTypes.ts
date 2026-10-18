@@ -300,7 +300,7 @@ export type ChatInputEditorFeature = {
   onSendWithContent?: (content: ChatInputEditorContent) => void
   onQueueWithContent?: (content: ChatInputEditorContent) => void
   onSteerWithContent?: (content: ChatInputEditorContent) => void
-  onEditorReady?: (editorRef: React.MutableRefObject<Editor | null>) => void
+  onEditorReady?: (editorRef: React.MutableRefObject<Editor | null>) => void | (() => void)
   workspacePath?: string
   extensions?: UseEditorOptions['extensions']
   onFocus?: () => void
