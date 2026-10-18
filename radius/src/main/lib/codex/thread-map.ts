@@ -11,6 +11,12 @@ export interface CodexBridgeThreadRecord {
   updatedAt: number
 }
 
+export interface CodexThreadRecovery {
+  sourceThreadId: string
+  replacementThreadId: string | null
+  seedMessageId: string | null
+}
+
 export class CodexBridgeThreadStore {
   private readonly db: AgentChatDatabase
 
@@ -42,6 +48,57 @@ export class CodexBridgeThreadStore {
         codex_thread_id = excluded.codex_thread_id,
         updated_at = excluded.updated_at
     `).run(conversationId, codexThreadId, now, now)
+  }
+
+  getRecovery(conversationId: string): CodexThreadRecovery | null {
+    return this.db.prepare(`
+      SELECT source_thread_id AS sourceThreadId, replacement_thread_id AS replacementThreadId,
+        seed_message_id AS seedMessageId FROM codex_bridge_thread_recoveries WHERE conversation_id = ?
+    `).get(conversationId) as CodexThreadRecovery | undefined ?? null
+  }
+
+  markRejected(conversationId: string, threadId: string): void {
+    // A late failure from an older run must not quarantine a newer mapping.
+    this.db.prepare(`
+      INSERT INTO codex_bridge_thread_recoveries (conversation_id, source_thread_id)
+      SELECT conversation_id, codex_thread_id FROM codex_bridge_threads
+      WHERE conversation_id = ? AND codex_thread_id = ?
+      ON CONFLICT(conversation_id) DO UPDATE SET source_thread_id = excluded.source_thread_id,
+        replacement_thread_id = NULL, seed_message_id = NULL
+      WHERE codex_bridge_thread_recoveries.source_thread_id != excluded.source_thread_id
+    `).run(conversationId, threadId)
+  }
+
+  stageRecovery(conversationId: string, sourceThreadId: string, replacementThreadId: string, seedMessageId: string, expectedReplacementThreadId: string | null = null): boolean {
+    const result = this.db.prepare(`
+      UPDATE codex_bridge_thread_recoveries SET replacement_thread_id = ?, seed_message_id = ?
+      WHERE conversation_id = ? AND source_thread_id = ? AND replacement_thread_id IS ?
+      AND EXISTS (SELECT 1 FROM codex_bridge_threads WHERE conversation_id = ? AND codex_thread_id = ?)
+    `).run(replacementThreadId, seedMessageId, conversationId, sourceThreadId, expectedReplacementThreadId, conversationId, sourceThreadId)
+    return Number((result as { changes: number | bigint }).changes) === 1
+  }
+
+  commitRecovery(conversationId: string, replacementThreadId: string): boolean {
+    if (this.getRecovery(conversationId)?.replacementThreadId !== replacementThreadId) return false
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = this.db.prepare(`
+        UPDATE codex_bridge_threads SET codex_thread_id = ?, updated_at = ?
+        WHERE conversation_id = ? AND codex_thread_id = (
+          SELECT source_thread_id FROM codex_bridge_thread_recoveries
+          WHERE conversation_id = ? AND replacement_thread_id = ?
+        )
+      `).run(replacementThreadId, Date.now(), conversationId, conversationId, replacementThreadId)
+      this.db.prepare(`
+        DELETE FROM codex_bridge_thread_recoveries WHERE conversation_id = ? AND replacement_thread_id = ?
+        AND EXISTS (SELECT 1 FROM codex_bridge_threads WHERE conversation_id = ? AND codex_thread_id = ?)
+      `).run(conversationId, replacementThreadId, conversationId, replacementThreadId)
+      this.db.exec('COMMIT')
+      return Number((result as { changes: number | bigint }).changes) === 1
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 }
 

@@ -1,5 +1,6 @@
 import * as electron from 'electron'
 import { promises as fs } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 
 import { SecureJsonStoreTransientCryptoError } from './secure-json-store-errors.ts'
@@ -358,7 +359,19 @@ export class SecureJsonStore<T> {
     await fs.mkdir(dirname(filePath), { recursive: true })
 
     const encrypted = await this.encrypt(plaintext)
-    await fs.writeFile(filePath, encrypted)
+    // Never truncate the last good auth/session file before a new write has
+    // completed. A partial write (notably ENOSPC) must leave it recoverable.
+    const temporaryPath = `${filePath}.${randomUUID()}.tmp`
+    const file = await fs.open(temporaryPath, 'wx', 0o600)
+    try {
+      await file.writeFile(encrypted)
+      await file.sync()
+      await file.close()
+      await fs.rename(temporaryPath, filePath)
+    } finally {
+      await file.close().catch(() => {})
+      await fs.unlink(temporaryPath).catch(() => {})
+    }
 
     this.cached = value
     this.cacheLoaded = true

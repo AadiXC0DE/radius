@@ -150,6 +150,13 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
     CREATE INDEX IF NOT EXISTS idx_agent_chat_codex_bridge_threads_updated_at
       ON codex_bridge_threads(updated_at DESC);
 
+    CREATE TABLE IF NOT EXISTS codex_bridge_thread_recoveries (
+      conversation_id TEXT PRIMARY KEY,
+      source_thread_id TEXT NOT NULL,
+      replacement_thread_id TEXT,
+      seed_message_id TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS claude_code_sessions (
       conversation_id TEXT PRIMARY KEY,
       claude_session_id TEXT NOT NULL,
