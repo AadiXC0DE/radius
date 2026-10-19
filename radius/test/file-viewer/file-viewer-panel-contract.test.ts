@@ -105,7 +105,7 @@ test('file viewer header exposes file actions and app open options', () => {
   assert.match(FILE_VIEWER_PANEL_SOURCE, /<FileViewerExternalAppIcon app=\{preferredEditor\} \/>/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /aria-label="Choose app"/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /setPreferredEditor\(option\.id\)/)
-  assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /openFileWithApp\(option\.id\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /openFileWithApp\(option\.id\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /\.\.\.\(app \? \{ app \} : \{\}\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /Open in folder/)
   assert.doesNotMatch(FILE_VIEWER_PANEL_SOURCE, /aria-label="Refresh file"/)
