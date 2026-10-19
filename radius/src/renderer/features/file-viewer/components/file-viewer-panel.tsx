@@ -293,6 +293,7 @@ function getFileViewerOpenAppOptions(): Array<{ id: ProjectGitOpenFileExternalAp
 }
 
 function getFileViewerOpenAppLabel(app: ProjectGitOpenFileExternalApp): string {
+  if (app === FILE_VIEWER_OPEN_IN_FOLDER_APP) return 'folder'
   return PROJECT_GIT_OPEN_FILE_APP_OPTIONS.find((option) => option.id === app)?.label ?? 'app'
 }
 
@@ -1183,6 +1184,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                         void setPreferredEditor(option.id).catch((error) => {
                           console.warn('[file-viewer] failed to update preferred editor', error)
                         })
+                        openFileWithApp(option.id)
                       }}
                     >
                       {option.label}
@@ -1192,6 +1194,9 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                   <FileViewerMenuItem
                     icon={<FileViewerExternalAppIcon app={FILE_VIEWER_OPEN_IN_FOLDER_APP} />}
                     onSelect={() => {
+                      void setPreferredEditor(FILE_VIEWER_OPEN_IN_FOLDER_APP).catch((error) => {
+                        console.warn('[file-viewer] failed to update preferred editor', error)
+                      })
                       openFileWithApp(FILE_VIEWER_OPEN_IN_FOLDER_APP)
                       setOpenMenuOpen(false)
                     }}
