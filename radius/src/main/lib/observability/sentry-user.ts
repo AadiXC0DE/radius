@@ -5,7 +5,7 @@ import { getWorkOSAuthSession } from '@main/lib/workos-auth'
 
 export const syncSentryUser = createSentryUserSynchronizer({
   getInstallId,
-  getWorkOSAuthSession,
+  getWorkOSAuthSession: () => getWorkOSAuthSession({ rejectIfUnavailable: true }),
   onUserChanged: setSentryDiagnosticUser,
   onSessionReadError: (error) => {
     console.warn('[radius:sentry-user] Failed to read WorkOS auth session:', error)

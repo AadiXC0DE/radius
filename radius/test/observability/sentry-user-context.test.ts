@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { BrowserShellWorkOSAuthSession } from '../../src/shared/workos-auth/contracts.ts'
 import { buildRadiusSentryUserContext } from '../../src/main/lib/observability/sentry-user-context.ts'
 import { createSentryUserSynchronizer } from '../../src/main/lib/observability/sentry-user-sync.ts'
+import { readSentryDiagnosticUser, writeSentryDiagnosticUser } from '../../src/main/lib/observability/sentry-diagnostic-state.ts'
 
 const MAIN_PROCESS_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 
@@ -65,10 +67,10 @@ test('Sentry user context keeps an anonymous fallback id for malformed sessions'
 test('Sentry user sync ignores stale WorkOS session reads', async () => {
   const sessionReads: Array<(session: BrowserShellWorkOSAuthSession) => void> = []
   const sentryUsers: unknown[] = []
-  const diagnosticUsers: Array<{ id: string; verified: boolean }> = []
+  const diagnosticUsers: string[] = []
   const syncSentryUser = createSentryUserSynchronizer({
     getInstallId: () => 'install_123',
-    onUserChanged: (user, verified) => diagnosticUsers.push({ id: user.id, verified }),
+    onUserChanged: (user) => diagnosticUsers.push(user.id),
     getWorkOSAuthSession: () => new Promise<BrowserShellWorkOSAuthSession>((resolve) => {
       sessionReads.push(resolve)
     }),
@@ -102,11 +104,7 @@ test('Sentry user sync ignores stale WorkOS session reads', async () => {
     sentryUsers.some((user) => typeof user === 'object' && user !== null && 'id' in user && user.id === 'stale_user'),
     false,
   )
-  assert.deepEqual(diagnosticUsers, [
-    { id: 'install_123', verified: false },
-    { id: 'install_123', verified: false },
-    { id: 'install_123', verified: true },
-  ])
+  assert.deepEqual(diagnosticUsers, ['install_123'])
 })
 
 test('main process resyncs Sentry user context after WorkOS auth changes', () => {
@@ -114,4 +112,79 @@ test('main process resyncs Sentry user context after WorkOS auth changes', () =>
     MAIN_PROCESS_SOURCE,
     /registerWorkOSAuthIpcHandlers\(\{\s*openAuthWindow: openWorkOSAuthPagePopup,\s*onChanged:\s*\(\) => \{[\s\S]*?void syncSentryUser\(\)[\s\S]*?\n {4}\},\s*\}\)/,
   )
+})
+
+test('unavailable auth keeps the cached diagnostic account and recovers without an auth event', async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), 'sentry-auth-recovery-'))
+  t.after(() => rmSync(userData, { recursive: true, force: true }))
+  const diagUser = { id: 'user_01TESTDIAGNOSTIC0000000000' }
+  writeSentryDiagnosticUser(userData, diagUser)
+  const retries: Array<{ callback: () => void; delayMs: number; canceled: boolean }> = []
+  const users: string[] = []
+  let available = false
+  let authSession = workOSSession(diagUser)
+  const sync = createSentryUserSynchronizer({
+    getInstallId: () => 'install_123',
+    getWorkOSAuthSession: async () => {
+      if (!available) throw new Error('Keychain unavailable')
+      return authSession
+    },
+    onUserChanged: (user) => writeSentryDiagnosticUser(userData, user),
+    withSentryMain: (fn) => fn({ setUser: (user) => users.push(user.id), setTag: () => {} }),
+    scheduleRetry: (callback, delayMs) => {
+      const retry = { callback, delayMs, canceled: false }
+      retries.push(retry)
+      return () => { retry.canceled = true }
+    },
+  })
+
+  await sync()
+  assert.deepEqual(readSentryDiagnosticUser(userData), diagUser)
+  assert.deepEqual(users, [])
+  assert.equal(retries[0].delayMs, 1_000)
+  retries[0].callback()
+  await new Promise(setImmediate)
+  assert.equal(retries[1].delayMs, 2_000)
+  available = true
+  retries[1].callback()
+  await new Promise(setImmediate)
+  assert.deepEqual(users, [diagUser.id])
+  assert.deepEqual(readSentryDiagnosticUser(userData), diagUser)
+
+  available = false
+  await sync()
+  const staleRetry = retries.at(-1)!
+  assert.equal(staleRetry.delayMs, 1_000, 'successful recovery resets backoff')
+  available = true
+  authSession = { authenticated: false, user: null, expiresAt: null, sessionId: null }
+  await sync()
+  assert.equal(staleRetry.canceled, true)
+  assert.equal(readSentryDiagnosticUser(userData), null)
+  assert.deepEqual(users, [diagUser.id, 'install_123'])
+  authSession = workOSSession(diagUser)
+  staleRetry.callback()
+  await new Promise(setImmediate)
+  assert.deepEqual(users, [diagUser.id, 'install_123'], 'canceled retry cannot re-enable after sign-out')
+})
+
+test('a stale failed auth read does not retry after a confirmed account change', async () => {
+  let rejectRead!: (error: Error) => void
+  let reads = 0
+  let retries = 0
+  const users: string[] = []
+  const sync = createSentryUserSynchronizer({
+    getInstallId: () => 'install_123',
+    getWorkOSAuthSession: () => ++reads === 1
+      ? new Promise((_resolve, reject) => { rejectRead = reject })
+      : Promise.resolve(workOSSession({ id: 'other' })),
+    onUserChanged: (user) => users.push(user.id),
+    withSentryMain: () => {},
+    scheduleRetry: () => { retries += 1; return () => {} },
+  })
+  const pending = sync()
+  await sync()
+  rejectRead(new Error('stale Keychain failure'))
+  await pending
+  assert.deepEqual(users, ['other'])
+  assert.equal(retries, 0)
 })

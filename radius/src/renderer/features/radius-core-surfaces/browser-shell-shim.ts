@@ -1,4 +1,5 @@
 import type { ChatApplicationIconRequest } from '@shared/chat/application-icons'
+import type { SentryDiagnosticBridge } from '@shared/observability/sentry-diagnostics'
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserShortcutTriggerEvent,
@@ -258,6 +259,8 @@ function coronaBridgeChannels(): Record<string, string> {
   }
 }
 
+const bridgeClients = new WeakMap<ContentViewPageLike, CoronaBridgeClient>()
+
 function installCoronaBridgeClient(): CoronaBridgeClient {
   const bridge = getBridge()
   if (!bridge) {
@@ -285,6 +288,9 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
       subscribe: () => () => {},
     }
   }
+
+  const existing = bridgeClients.get(bridge)
+  if (existing) return existing
 
   const pendingRequests = new Map<string, PendingRequest>()
   const subscriptions = new Map<string, ActiveSubscription>()
@@ -507,12 +513,26 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
     }
   }
 
-  return {
+  const client: CoronaBridgeClient = {
     ready,
     isReady: () => hostReady,
     getDiagnostics,
     request,
     subscribe,
+  }
+  bridgeClients.set(bridge, client)
+  return client
+}
+
+// Sentry initializes before the full browserShell shim. Share its transport
+// client and subscribe immediately, without exposing auth to internal pages.
+export function getRadiusCoreSentryDiagnostics(): SentryDiagnosticBridge {
+  const client = installCoronaBridgeClient()
+  return {
+    getState: () => requestOne<boolean>(client, 'runtime.getSentryDiagnosticState'),
+    onChanged: (callback) => client.subscribe('runtime.onSentryDiagnosticStateChanged', [], (payload) => {
+      if (typeof payload === 'boolean') callback(payload)
+    }),
   }
 }
 
@@ -626,6 +646,9 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
 
   const runtime = {
     ...runtimeState,
+    getSentryDiagnosticState: () => getRadiusCoreSentryDiagnostics().getState(),
+    onSentryDiagnosticStateChanged: (callback: (enabled: boolean) => void) =>
+      getRadiusCoreSentryDiagnostics().onChanged(callback),
     context: {
       apiVersion: CORONA_API_VERSION,
       surfaceName: null,

@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/electron/main'
 import { IPCMode } from '@sentry/electron/main'
-import { app, session, type Session } from 'electron'
+import { app, BrowserWindow, ipcMain, session, type Session } from 'electron'
 import { createRequire } from 'node:module'
 import { readSentryDiagnosticUser, writeSentryDiagnosticUser } from './sentry-diagnostic-state'
 
@@ -14,9 +14,12 @@ import {
   RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_MAIN,
 } from '@shared/observability/sentry-config'
 import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
+import { getInstallId } from '@main/lib/install-id'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import {
   isFullSentryDiagnosticsUser,
+  SENTRY_DIAGNOSTICS_CHANGED_EVENT,
+  SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL,
   sentryDiagnosticTraceSampleRate,
   withSentryDiagnosticFilter,
 } from '@shared/observability/sentry-diagnostics'
@@ -26,13 +29,22 @@ let enabled = false
 let fullDiagnostics = false
 let profilingSetup: Promise<void> | undefined
 
-export function setSentryDiagnosticUser(user: { id?: string } | null, verified = true): void {
+export function setSentryDiagnosticUser(user: { id?: string } | null): void {
+  const previous = fullDiagnostics
   fullDiagnostics = isFullSentryDiagnosticsUser(user)
-  if (verified) {
-    try {
-      writeSentryDiagnosticUser(app.getPath('userData'), user)
-    } catch {
-      console.warn('[radius:sentry-runtime] Could not persist diagnostic startup sampling')
+  try {
+    writeSentryDiagnosticUser(app.getPath('userData'), user)
+  } catch {
+    console.warn('[radius:sentry-runtime] Could not persist diagnostic startup sampling')
+  }
+  if (previous !== fullDiagnostics) {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) continue
+      try {
+        window.webContents.send(SENTRY_DIAGNOSTICS_CHANGED_EVENT, fullDiagnostics)
+      } catch {
+        // A window may close while diagnostic state is being broadcast.
+      }
     }
   }
   if (!enabled) return
@@ -83,6 +95,9 @@ export function getRadiusBrowserSentrySessions(): Session[] {
 export function initSentryMain(): void {
   if (initialized) return
 
+  // Renderers receive only the diagnostic flag, never the auth session.
+  ipcMain.handle(SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL, () => fullDiagnostics)
+
   const metadata = getRadiusBrowserBuildMetadata()
   const dsn = readRadiusBrowserSentryDsn(
     process.env.RADIUS_BROWSER_SENTRY_DSN,
@@ -122,7 +137,7 @@ export function initSentryMain(): void {
         fullDiagnostics, app.isPackaged ? 0.3 : 1, inheritOrSampleWith,
       ),
       profilesSampler: () => fullDiagnostics ? 1 : 0,
-      initialScope: { user: diagnosticUser ?? undefined, tags: { fullDiagnostics: String(fullDiagnostics) } },
+      initialScope: { user: diagnosticUser ?? { id: getInstallId() }, tags: { fullDiagnostics: String(fullDiagnostics) } },
       enableLogs: true,
       ipcMode: IPCMode.Both,
       integrations: (integrations) => [

@@ -1,9 +1,10 @@
 import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
+import { getRadiusCoreSentryDiagnostics } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
 import { createChatDeliveryReporter, recordChatDeliveryDiagnostic, setChatDeliveryReporter } from '@shared/observability/chat-delivery-diagnostics'
 import {
   sentryDiagnosticTraceSampleRate,
-  trackSentryDiagnosticSession,
+  trackSentryDiagnosticState,
   withSentryDiagnosticFilter,
 } from '@shared/observability/sentry-diagnostics'
 
@@ -85,11 +86,12 @@ export function initSentryRenderer(): void {
     )
     // Electron's renderer SDK ignores initialScope; set this after init.
     Sentry.setTag('chatDeliveryRuntime', import.meta.env.DEV || __RADIUS_BROWSER_SENTRY_ENABLE_DEV__ ? 'development' : 'packaged')
-    // Internal pages also initialize Sentry without the host's React/auth store.
-    // Listen directly to the shared auth bridge so their sampling follows login/logout too.
-    const auth = window.browserShell?.auth
-    if (auth) {
-      trackSentryDiagnosticSession(auth, (active) => {
+    // Main owns the verified diagnostic state, including auth-read recovery.
+    // Internal pages have a ContentView bridge before their browserShell shim.
+    const diagnostics = window.browserShell?.sentryDiagnostics
+      ?? (window.contentViewPage ? getRadiusCoreSentryDiagnostics() : undefined)
+    if (diagnostics) {
+      trackSentryDiagnosticState(diagnostics, (active) => {
         diagnosticsEnabled = active
         Sentry.setTag('fullDiagnostics', String(active))
       })

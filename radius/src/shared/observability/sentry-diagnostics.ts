@@ -1,4 +1,10 @@
-import type { BrowserShellWorkOSAuthSession } from '../workos-auth/contracts'
+export const SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL = 'browser-shell:sentry-diagnostics:get-state'
+export const SENTRY_DIAGNOSTICS_CHANGED_EVENT = 'browser-shell:sentry-diagnostics:changed'
+
+export type SentryDiagnosticBridge = {
+  getState: () => Promise<boolean>
+  onChanged: (callback: (enabled: boolean) => void) => () => void
+}
 
 // Example User: verified against the account identity on ISSUE-0 and
 // Sentry issue. Match the account ID, never a display name/email.
@@ -10,25 +16,19 @@ export function isFullSentryDiagnosticsUser(user: { id?: string } | null | undef
   return typeof user?.id === 'string' && FULL_DIAGNOSTICS_USER_IDS.has(user.id)
 }
 
-export function isFullSentryDiagnosticsSession(session: BrowserShellWorkOSAuthSession | null | undefined): boolean {
-  return session?.authenticated === true && isFullSentryDiagnosticsUser(session.user)
-}
-
-export function trackSentryDiagnosticSession(
-  api: {
-    getSession: () => Promise<BrowserShellWorkOSAuthSession>
-    onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => () => void
-  },
+export function trackSentryDiagnosticState(
+  api: SentryDiagnosticBridge,
   update: (enabled: boolean) => void,
 ): () => void {
   let revision = 0
   let disposed = false
-  const unsubscribe = api.onChanged((session) => {
+  const unsubscribe = api.onChanged((enabled) => {
+    if (disposed) return
     revision += 1
-    update(isFullSentryDiagnosticsSession(session))
+    update(enabled)
   })
-  void Promise.resolve().then(() => api.getSession()).then((session) => {
-    if (!disposed && revision === 0) update(isFullSentryDiagnosticsSession(session))
+  void Promise.resolve().then(() => api.getState()).then((enabled) => {
+    if (!disposed && revision === 0) update(enabled)
   }).catch(() => {
     if (!disposed && revision === 0) update(false)
   })
