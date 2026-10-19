@@ -10,6 +10,7 @@ type SentryUserSynchronizerRuntime = {
   getInstallId: () => string
   getWorkOSAuthSession: () => Promise<BrowserShellWorkOSAuthSession>
   onSessionReadError?: (error: unknown) => void
+  onUserChanged?: (user: RadiusSentryUserContext, verified: boolean) => void
   withSentryMain: (fn: (sentry: SentryUserSyncSink) => void) => void | undefined
 }
 
@@ -19,6 +20,7 @@ export function createSentryUserSynchronizer(runtime: SentryUserSynchronizerRunt
   return async function syncSentryUser(): Promise<void> {
     const generation = ++syncGeneration
     const installId = runtime.getInstallId()
+    runtime.onUserChanged?.(buildRadiusSentryUserContext(null, installId), false)
     runtime.withSentryMain((Sentry) => {
       Sentry.setUser(buildRadiusSentryUserContext(null, installId))
       Sentry.setTag('installId', installId)
@@ -33,8 +35,10 @@ export function createSentryUserSynchronizer(runtime: SentryUserSynchronizerRunt
       return
     }
 
+    const user = buildRadiusSentryUserContext(session, installId)
+    runtime.onUserChanged?.(user, true)
     runtime.withSentryMain((Sentry) => {
-      Sentry.setUser(buildRadiusSentryUserContext(session, installId))
+      Sentry.setUser(user)
       Sentry.setTag('installId', installId)
     })
   }

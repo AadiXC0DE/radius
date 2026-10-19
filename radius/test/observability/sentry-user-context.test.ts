@@ -65,8 +65,10 @@ test('Sentry user context keeps an anonymous fallback id for malformed sessions'
 test('Sentry user sync ignores stale WorkOS session reads', async () => {
   const sessionReads: Array<(session: BrowserShellWorkOSAuthSession) => void> = []
   const sentryUsers: unknown[] = []
+  const diagnosticUsers: Array<{ id: string; verified: boolean }> = []
   const syncSentryUser = createSentryUserSynchronizer({
     getInstallId: () => 'install_123',
+    onUserChanged: (user, verified) => diagnosticUsers.push({ id: user.id, verified }),
     getWorkOSAuthSession: () => new Promise<BrowserShellWorkOSAuthSession>((resolve) => {
       sessionReads.push(resolve)
     }),
@@ -100,11 +102,16 @@ test('Sentry user sync ignores stale WorkOS session reads', async () => {
     sentryUsers.some((user) => typeof user === 'object' && user !== null && 'id' in user && user.id === 'stale_user'),
     false,
   )
+  assert.deepEqual(diagnosticUsers, [
+    { id: 'install_123', verified: false },
+    { id: 'install_123', verified: false },
+    { id: 'install_123', verified: true },
+  ])
 })
 
 test('main process resyncs Sentry user context after WorkOS auth changes', () => {
   assert.match(
     MAIN_PROCESS_SOURCE,
-    /registerWorkOSAuthIpcHandlers\(\{\s*openAuthWindow: openWorkOSAuthPagePopup,\s*onChanged:\s*\(\) => \{[\s\S]*?void syncSentryUser\(\)[\s\S]*?\n    \},\s*\}\)/,
+    /registerWorkOSAuthIpcHandlers\(\{\s*openAuthWindow: openWorkOSAuthPagePopup,\s*onChanged:\s*\(\) => \{[\s\S]*?void syncSentryUser\(\)[\s\S]*?\n {4}\},\s*\}\)/,
   )
 })

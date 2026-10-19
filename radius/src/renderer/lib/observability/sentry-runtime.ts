@@ -1,6 +1,11 @@
 import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
 import { createChatDeliveryReporter, recordChatDeliveryDiagnostic, setChatDeliveryReporter } from '@shared/observability/chat-delivery-diagnostics'
+import {
+  sentryDiagnosticTraceSampleRate,
+  trackSentryDiagnosticSession,
+  withSentryDiagnosticFilter,
+} from '@shared/observability/sentry-diagnostics'
 
 import {
   buildRadiusBrowserSentryRelease,
@@ -15,6 +20,11 @@ type FrameworkInit = NonNullable<Parameters<typeof Sentry.init>[1]>
 
 let initialized = false
 let enabled = false
+let diagnosticsEnabled = false
+
+function fullDiagnostics(): boolean {
+  return diagnosticsEnabled
+}
 
 export function initSentryRenderer(): void {
   if (initialized) return
@@ -42,10 +52,15 @@ export function initSentryRenderer(): void {
         dsn,
         environment: getRadiusBrowserSentryEnvironment(metadata, !import.meta.env.DEV),
         release: buildRadiusBrowserSentryRelease(__RADIUS_BROWSER_VERSION__),
-        tracesSampleRate: 0.3,
+        tracesSampler: ({ inheritOrSampleWith }) => sentryDiagnosticTraceSampleRate(
+          fullDiagnostics(), 0.3, inheritOrSampleWith,
+        ),
         enableLogs: true,
         sendDefaultPii: true,
-        integrations: [Sentry.browserTracingIntegration()],
+        integrations: (integrations) => [
+          ...integrations.map((integration) => withSentryDiagnosticFilter(integration, fullDiagnostics)),
+          Sentry.browserTracingIntegration(),
+        ],
         replaysSessionSampleRate: 0,
         replaysOnErrorSampleRate: 0,
         ignoreErrors: [...RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_RENDERER],
@@ -54,7 +69,7 @@ export function initSentryRenderer(): void {
         },
         beforeSend(event) {
           const frames = event.exception?.values?.[0]?.stacktrace?.frames
-          if (
+          if (!fullDiagnostics() &&
             frames?.some(
               (frame) =>
                 frame.filename?.includes('chrome-extension://') ||
@@ -70,6 +85,15 @@ export function initSentryRenderer(): void {
     )
     // Electron's renderer SDK ignores initialScope; set this after init.
     Sentry.setTag('chatDeliveryRuntime', import.meta.env.DEV || __RADIUS_BROWSER_SENTRY_ENABLE_DEV__ ? 'development' : 'packaged')
+    // Internal pages also initialize Sentry without the host's React/auth store.
+    // Listen directly to the shared auth bridge so their sampling follows login/logout too.
+    const auth = window.browserShell?.auth
+    if (auth) {
+      trackSentryDiagnosticSession(auth, (active) => {
+        diagnosticsEnabled = active
+        Sentry.setTag('fullDiagnostics', String(active))
+      })
+    }
     setChatDeliveryReporter(createChatDeliveryReporter(Sentry))
     recordChatDeliveryDiagnostic('diagnostics.ready')
     initialized = true
