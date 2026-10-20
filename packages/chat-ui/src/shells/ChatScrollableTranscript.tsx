@@ -5177,7 +5177,12 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               ?? group.userEntry.key
                             }
                             allowOverflow={
-                              isStreaming && renderedIndex === renderedTurnGroups.length - 1
+                              // The first message travels outside its reserved row.
+                              // Keep that path open across host acceptance/cleanup;
+                              // restore clipping before any following turn appears.
+                              isLastGroup && (
+                                isStreaming || group.userEntry.key === firstUserMessageEntranceKey
+                              )
                             }
                             anchorToBottom={
                               shouldRenderVirtualTail

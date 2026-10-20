@@ -23,6 +23,8 @@ import {
   type BackgroundTaskStripEntry,
 } from '@inspector/chat-ui/agent-items'
 import React from 'react'
+import { positionFirstMessageEntrance } from './first-message-entrance'
+import { runtimeSelectionValuesEqual, useFirstSubmitRuntime } from './use-first-submit-runtime'
 import { useChatPageRouteChange } from './use-chat-page-route-change'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, LoaderCircle, Plus, X } from 'lucide-react'
@@ -397,22 +399,6 @@ function runtimeCommandSnapshot(runtime: BrowserShellRuntimeSelection): BrowserS
     ...(runtime.permissionMode ? { permissionMode: runtime.permissionMode } : {}),
     ...(typeof runtime.revision === 'number' ? { revision: runtime.revision } : {}),
   }
-}
-
-function runtimeSelectionValuesEqual(
-  left: BrowserShellRuntimeSelection,
-  right: BrowserShellRuntimeSelection,
-): boolean {
-  return (
-    left.provider === right.provider
-    && left.model === right.model
-    && left.credentialSource === right.credentialSource
-    && left.intelligenceLevel === right.intelligenceLevel
-    && left.speed === right.speed
-    && left.agentExecutionMode === right.agentExecutionMode
-    && left.permissionMode === right.permissionMode
-    && left.chatMode === right.chatMode
-  )
 }
 
 // 'unknown' until the host answers `newtab:default-browser-status-request`:
@@ -845,6 +831,7 @@ function ChatInternalPage({
   const startSubmitPendingRef = React.useRef(false)
   const draftHydratedRef = React.useRef(false)
   const startTransitionCleanupRef = React.useRef<(() => void) | null>(null)
+  const firstMessageSourceTopRef = React.useRef<number | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
@@ -1383,14 +1370,19 @@ function ChatInternalPage({
       // saved draft here would erase input typed while acceptance was pending.
       const isFirstSubmitAdoption = Boolean(firstChatSubmit.pendingClientMessageId)
         || acceptedStartChatId === chatId
+        // A snapshot can consume the pending receipt before the route changes.
+        // The submitted runtime still identifies this as the same surface.
+        || firstSubmitRuntime !== null
       if (!isFirstSubmitAdoption) {
         setStartRuntimeOverride(null)
+        setFirstSubmitRuntime(null)
         restoreStoredPageState(chatId)
       }
       return
     }
     setSnapshot(null)
     setStartRuntimeOverride(null)
+    setFirstSubmitRuntime(null)
     setShowMissingChat(false)
     setPendingUserMessages([])
     restoreStoredPageState(chatId)
@@ -1530,6 +1522,9 @@ function ChatInternalPage({
   // Host-resolved seed (last-used selection when valid, else catalog default),
   // pushed on the global snapshot so both start surfaces agree.
   const defaultRuntime = newtabGlobalSnapshot.defaultRuntimeSelection
+  const [firstSubmitRuntime, setFirstSubmitRuntime] = useFirstSubmitRuntime(
+    snapshot?.route.chatId ?? null, snapshot?.runtime,
+  )
   const [startRuntimeOverride, setStartRuntimeOverride] =
     React.useState<BrowserShellRuntimeSelection | null>(null)
   const [conversationRuntimeOverride, setConversationRuntimeOverride] =
@@ -1547,13 +1542,14 @@ function ChatInternalPage({
     // route adoption. Genuine conversation switches clear it above.
     : startRuntimeOverride
   const runtime = React.useMemo(() => {
+    if (firstSubmitRuntime) return firstSubmitRuntime
     const snapshotRuntime = snapshot?.runtime
     if (!snapshotRuntime) return localRuntimeOverride ?? defaultRuntime
     if (!localRuntimeOverride) return snapshotRuntime
     const snapshotRevision = snapshotRuntime.revision ?? -1
     const overrideRevision = localRuntimeOverride.revision ?? -1
     return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
-  }, [defaultRuntime, localRuntimeOverride, snapshot?.runtime])
+  }, [defaultRuntime, firstSubmitRuntime, localRuntimeOverride, snapshot?.runtime])
   const stageNextTabRuntimeDefaults = React.useCallback((
     patch: Partial<BrowserShellRuntimeSelection>,
   ) => {
@@ -1599,6 +1595,7 @@ function ChatInternalPage({
     patch: Partial<BrowserShellRuntimeSelection>,
     source: string,
   ) => {
+    setFirstSubmitRuntime(null)
     const base = runtime
     const revision = (base.revision ?? 0) + 1
     const nextRuntime = resolveBrowserShellRuntimeSelection({
@@ -1625,7 +1622,7 @@ function ChatInternalPage({
       return
     }
     setStartRuntimeOverride(nextRuntime)
-  }, [resolvedChatId, runtime])
+  }, [resolvedChatId, runtime, setFirstSubmitRuntime])
 
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
@@ -1796,6 +1793,16 @@ function ChatInternalPage({
       ))
     return [...entries, ...pendingEntries]
   }, [confirmedClientMessageIds, confirmedMessages.length, pendingUserMessages, userMessageEntryRecords])
+  React.useLayoutEffect(() => {
+    const sourceTop = firstMessageSourceTopRef.current
+    if (sourceTop === null) return
+    const frame = document.querySelector<HTMLElement>(
+      '.internal-chat-surface [data-first-user-message-entrance]',
+    )
+    if (!frame) return
+    positionFirstMessageEntrance(frame, sourceTop)
+    firstMessageSourceTopRef.current = null
+  }, [userMessageEntries])
   const promptHistoryEntries = React.useMemo(
     () => buildChatInputPromptHistoryEntries(userMessageEntries),
     [userMessageEntries],
@@ -2393,6 +2400,7 @@ function ChatInternalPage({
   const endStartTransition = React.useCallback(() => {
     startTransitionCleanupRef.current?.()
     startTransitionCleanupRef.current = null
+    firstMessageSourceTopRef.current = null
     setIsStartTransitioning(false)
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
   }, [])
@@ -2404,6 +2412,7 @@ function ChatInternalPage({
       endStartTransition()
       return
     }
+    firstMessageSourceTopRef.current = inputShellRef.current?.getBoundingClientRect().top ?? null
     document.documentElement.setAttribute('data-internal-chat-start-transition', 'true')
     setIsStartTransitioning(true)
 
@@ -2412,7 +2421,7 @@ function ChatInternalPage({
       if (!cancelled) endStartTransition()
     }
     // The logo owns start-screen cleanup. The first message has a separate,
-    // one-shot fade that must survive this flag being removed or host acceptance.
+    // one-shot rise/fade that survives this flag being removed or host acceptance.
     let frameId: number | null = null
     const resolveFromLogoAnimation = (retry: boolean) => {
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
@@ -2594,6 +2603,7 @@ function ChatInternalPage({
       // Preparation above awaits attachment persistence; another submit may
       // have claimed the first-message slot while it was running.
       if (startSubmitPendingRef.current) return false
+      setFirstSubmitRuntime(sendRuntime)
       if (isStartSurface) {
         beginStartTransition()
       }
@@ -2798,6 +2808,7 @@ function ChatInternalPage({
     resolvedChatId,
     runtimeForModelSelection,
     runtimeSelectionAuthoritative,
+    setFirstSubmitRuntime,
     updateDraft,
   ])
 

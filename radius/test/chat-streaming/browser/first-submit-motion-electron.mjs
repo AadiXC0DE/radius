@@ -15,26 +15,51 @@ app.whenReady().then(async () => {
   await window.loadURL(process.argv[2])
   window.webContents.debugger.attach('1.3')
   const results = []
-  for (const reduced of [false, true]) {
-    await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }],
-    })
-    for (const confirmAt of [40, 100]) {
-      const result = await window.webContents.executeJavaScript(`window.runFirstSubmitMotion(${confirmAt})`)
-      results.push(result)
-      assert.equal(result.reduced, reduced)
-      assert.deepEqual(result.timings, reduced ? [] : [{ duration: 80, delay: 0 }],
-        'Exactly one immediate 80ms entrance; none with reduced motion')
-      assert.ok(result.sameRow && result.sameBubble, 'Acceptance must preserve the mounted message')
-      assert.ok(result.sameAnimations, 'Start-screen cleanup must not restart the message entrance')
-      for (const stage of ['before', 'afterConfirmation', 'afterCleanup', 'settled', 'final']) {
-        assert.deepEqual(result[stage].transforms, ['none', 'none'], 'No compounded lift or scaled text')
-        assert.equal(result[stage].top, result.before.top, 'The message must not jump')
+  for (const height of [700, 1200]) {
+    window.setSize(900, height)
+    for (const reduced of [false, true]) {
+      await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }],
+      })
+      for (const confirmAt of [40, 100]) {
+        const result = await window.webContents.executeJavaScript(`window.runFirstSubmitMotion(${confirmAt})`)
+        results.push(result)
+        assert.equal(result.reduced, reduced)
+        assert.deepEqual(result.timings, reduced ? [] : [{ duration: 80, delay: 0 }],
+          'Exactly one immediate 80ms entrance; none with reduced motion')
+        assert.ok(result.sameRow && result.sameBubble, 'Acceptance must preserve the mounted message')
+        assert.ok(result.sameAnimations, 'Start-screen cleanup must not restart the message entrance')
+        assert.ok(result.historicalRowClips, 'Restore row clipping before another turn follows it')
+        if (!reduced) {
+          assert.ok(Math.abs(result.path[0].top - result.sourceTop) < 0.01, 'Entrance begins at the composer in page coordinates')
+          assert.ok(result.path[0].top - result.path[4].top > 360, 'Travel is not clamped to a small local offset')
+          assert.equal(result.path[0].opacity, 0)
+          for (let i = 1; i < result.path.length; i++) {
+            assert.ok(result.path[i].top < result.path[i - 1].top, 'Message rises continuously across the page')
+            assert.ok(result.path[i].opacity > result.path[i - 1].opacity, 'Message fades in during the rise')
+          }
+        }
+        for (const point of result.path) {
+          assert.ok(point.visibleAcrossPage, 'Message is not clipped to its final transcript row')
+          assert.equal(point.transforms[0], 'none', 'Do not animate both the row and the bubble')
+          assert.deepEqual(point.scale, [1, 1], 'Keep text at its natural size')
+          if (reduced) {
+            assert.equal(point.top, result.final.top)
+            assert.equal(point.opacity, 1)
+          }
+        }
+        for (const stage of ['before', 'afterConfirmation', 'afterCleanup', 'settled', 'final']) {
+          assert.equal(result[stage].transforms[0], 'none', 'No compounded lift')
+          assert.deepEqual(result[stage].scale, [1, 1], 'No scaled text')
+        }
+        assert.equal(result.afterConfirmation.top, result.before.top, 'Acceptance must not interrupt the rise')
+        assert.equal(result.afterCleanup.top, result.before.top, 'Logo cleanup must not interrupt the rise')
+        assert.equal(result.final.translationY, 0)
+        assert.equal(result.afterConfirmation.opacity, result.before.opacity)
+        assert.equal(result.afterCleanup.opacity, result.before.opacity)
+        assert.equal(result.settled.opacity, 1)
+        assert.equal(result.final.opacity, 1)
       }
-      assert.equal(result.afterConfirmation.opacity, result.before.opacity)
-      assert.equal(result.afterCleanup.opacity, result.before.opacity)
-      assert.equal(result.settled.opacity, 1)
-      assert.equal(result.final.opacity, 1)
     }
   }
   clearTimeout(timeout)

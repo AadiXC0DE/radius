@@ -2573,16 +2573,18 @@ html, body, #app {
    Changing that transition's flag must never restart a fade on this row. */
 [data-browser-shell-chat-presentation='fullscreen']
   [data-first-user-message-entrance] {
-  animation: browserShellFirstUserMessageFadeIn var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: browserShellFirstUserMessageEnter var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-@keyframes browserShellFirstUserMessageFadeIn {
+@keyframes browserShellFirstUserMessageEnter {
   0% {
     opacity: 0;
+    transform: translate3d(0, var(--chat-first-message-entrance-offset-y, 0px), 0);
   }
 
   100% {
     opacity: 1;
+    transform: none;
   }
 }
 

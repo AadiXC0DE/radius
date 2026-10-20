@@ -3602,7 +3602,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return virtualizeTurnGroupsEnabled ? (<ChatVirtualMeasuredRow key={`turn-${group.userEntry.key}`} rowKey={group.userEntry.key} reservedHeight={virtualRowHeights[renderedIndex]
                         ?? virtualRows[renderedIndex]?.estimatedHeight
                         ?? 0} projectionPlaceholderHeight={virtualRows[renderedIndex]?.projectionPlaceholderHeight} projectionPlaceholderContentHeight={virtualRows[renderedIndex]?.projectionPlaceholderContentHeight} measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity
-                        ?? group.userEntry.key} allowOverflow={isStreaming && renderedIndex === renderedTurnGroups.length - 1} anchorToBottom={shouldRenderVirtualTail
+                        ?? group.userEntry.key} allowOverflow={
+                    // The first message travels outside its reserved row.
+                    // Keep that path open across host acceptance/cleanup;
+                    // restore clipping before any following turn appears.
+                    isLastGroup && (isStreaming || group.userEntry.key === firstUserMessageEntranceKey)} anchorToBottom={shouldRenderVirtualTail
                         && virtualTotalHeight > virtualViewport.height
                         && virtualRowMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
                             ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity} onMeasure={handleVirtualRowMeasured} onDisclosureToggle={handleDisclosureToggle}>
