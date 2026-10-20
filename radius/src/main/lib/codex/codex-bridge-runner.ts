@@ -53,6 +53,7 @@ import {
 } from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
 import { getCodexBridgeThreadStore } from './thread-map.ts'
+import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
   CodexAppServerClient,
   type CodexJsonRpcMessage,
@@ -743,6 +744,7 @@ async function handleApprovalRequest(args: {
 }
 
 async function ensureCodexThread(args: {
+  clientUserMessageId: string
   client: CodexAppServerClient
   request: BrowserShellChatStartRequest
   cwd: string
@@ -752,7 +754,8 @@ async function ensureCodexThread(args: {
 }): Promise<{
   threadId: string
   modelId: string
-  sessionState: 'create' | 'resume'
+  sessionState: 'create' | 'resume' | 'recover'
+  recoveryInput?: ReturnType<typeof recoveryHistoryInput>
   thread?: CodexThreadResponse['thread']
 }> {
   const store = getCodexBridgeThreadStore()
@@ -762,7 +765,38 @@ async function ensureCodexThread(args: {
     nativeConfig: args.nativeConfig,
     extraWorkspaceRoots: args.extraWorkspaceRoots,
   }).thread
-  const existingThreadId = store.getCodexThreadId(args.request.conversationId)
+  const conversationId = args.request.conversationId
+  let existingThreadId = store.getCodexThreadId(conversationId)
+  const recovery = store.getRecovery(conversationId)
+  if (recovery && (existingThreadId === recovery.sourceThreadId || existingThreadId === recovery.replacementThreadId)) {
+    // A previous process may have died after the seed was persisted but before
+    // it could commit the mapping. Inspect that thread before replaying anything.
+    const replacementHistory = recovery.replacementThreadId
+      ? await readCodexStagedRecoveryHistory(args.client, recovery.replacementThreadId, settings)
+      : null
+    if (recovery.replacementThreadId && recovery.seedMessageId && replacementHistory?.items.some(
+      (item) => item.type === 'userMessage' && item.clientId === recovery.seedMessageId,
+    )) {
+      if (!store.commitRecovery(conversationId, recovery.replacementThreadId)) {
+        throw new Error('Codex conversation changed during recovery. Send another message to continue the current conversation.')
+      }
+      existingThreadId = recovery.replacementThreadId
+    } else {
+      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId)
+      const recoveryInput = recoveryHistoryInput(history.text)
+      const response = recovery.replacementThreadId && replacementHistory
+        ? await args.client.request<CodexThreadResponse>('thread/resume', { ...settings, threadId: recovery.replacementThreadId })
+        : await args.client.request<CodexThreadResponse>('thread/start', { ...settings, dynamicTools: args.dynamicTools })
+      const threadId = threadIdFromResponse(response)
+      if (!threadId) throw new Error('Codex did not return a recovery thread id. The original conversation is preserved.')
+      if (!store.stageRecovery(conversationId, recovery.sourceThreadId, threadId, args.clientUserMessageId, recovery.replacementThreadId)) {
+        throw new Error('Codex conversation changed during recovery. No turn was started in the replacement session.')
+      }
+      return { threadId, thread: response.thread, sessionState: 'recover', recoveryInput,
+        modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model,
+          args.request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource) ?? 'codex' }
+    }
+  }
   logFirstTurnTiming('codex-bridge', 'thread-settings', {
     conversationId: args.request.conversationId,
     existingThread: Boolean(existingThreadId),
@@ -791,6 +825,9 @@ async function ensureCodexThread(args: {
         conversationId: args.request.conversationId,
         error,
       })
+      // A failed resume is not permission to silently discard provider history.
+      if (isInvalidEncryptedContent(error)) store.markRejected(conversationId, existingThreadId)
+      throw error
     }
   }
 
@@ -899,10 +936,34 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   let sawFirstNotification = false
   let sawFirstItemStarted = false
   let sawFirstDelta = false
+  let failureStage = 'initialize'
+  let providerExitCode: number | null = null
+  let providerExitSignal: NodeJS.Signals | null = null
+  let encryptedContextRejected = false
 
   const finish = (payload: BrowserShellChatEndPayload): void => {
     if (turnFinished) return
     turnFinished = true
+    if (!payload.ok && payload.reason !== 'aborted') {
+      const category = encryptedContextRejected ? 'invalid-encrypted-content' : classifyCodexFailure(payload.message ?? '')
+      if (category === 'invalid-encrypted-content') {
+        try {
+          const store = getCodexBridgeThreadStore()
+          if (active.threadId && store.getCodexThreadId(request.conversationId) === active.threadId) {
+            store.markRejected(request.conversationId, active.threadId)
+          }
+          // Retain an uncommitted replacement: the next run must inspect its
+          // history before deciding whether its seed was accepted.
+          payload = { ...payload, message: 'Codex rejected its saved context (invalid_encrypted_content). Send another message to recover the readable conversation in a fresh session. No actions were automatically retried.' }
+        } catch (error) {
+          warnHarnessRuntime('codex:recovery-state-write-failed', { error })
+          payload = { ...payload, message: 'Codex rejected its saved context, and Radius could not record recovery state. The conversation is preserved. Check available disk space and retry.' }
+        }
+      }
+      emitHarnessDiagnostic({ source: 'codex-bridge', requestId, category: `turn.failure.${category}`,
+        level: 'error', message: 'Codex turn failed', data: { failureStage, sawFirstNotification,
+          sawFirstItemStarted, sawFirstDelta, providerExitCode, providerExitSignal } })
+    }
     sink.end(payload.message
       ? { ...payload, message: redactHarnessLogText(payload.message) }
       : payload)
@@ -982,6 +1043,14 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         // failures and interruptions both arrive as turn/completed. An
         // interruption can carry an error (for example, tooManyDenials).
         const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
+        encryptedContextRejected = isInvalidEncryptedContent(params?.turn?.error)
+        if (active.threadId) {
+          try {
+            getCodexBridgeThreadStore().commitRecovery(request.conversationId, active.threadId)
+          } catch (error) {
+            warnHarnessRuntime('codex:recovery-commit-failed', { error })
+          }
+        }
         if (params?.turn?.status === 'failed' || params?.turn?.status === 'interrupted') {
           finish({
             ok: false,
@@ -996,7 +1065,15 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         resolve()
       }
       if (method === 'turn/failed') {
+        if (active.threadId) {
+          try {
+            getCodexBridgeThreadStore().commitRecovery(request.conversationId, active.threadId)
+          } catch (error) {
+            warnHarnessRuntime('codex:recovery-commit-failed', { error })
+          }
+        }
         const params = message.params as { message?: string; error?: { message?: string } } | undefined
+        encryptedContextRejected = isInvalidEncryptedContent(params?.error ?? params?.message)
         finish({
           ok: false,
           reason: active.aborted ? 'aborted' : 'error',
@@ -1005,7 +1082,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         resolve()
       }
     })
-    client.on('exit', () => {
+    client.on('exit', (code, signal) => {
+      providerExitCode = code
+      providerExitSignal = signal
       if (!turnFinished) {
         if (turnCompleted) {
           finish({ ok: true })
@@ -1013,7 +1092,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
           finish({
             ok: false,
             reason: active.aborted ? 'aborted' : 'error',
-            message: active.aborted ? undefined : 'Codex app-server exited before the turn completed.',
+            message: active.aborted ? undefined : `Codex app-server exited before the turn completed (${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`}).`,
           })
         }
       }
@@ -1071,6 +1150,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       await client.request('skills/extraRoots/set', { extraRoots: skillExtraRoots })
     }
     mark('skills-extra-roots-set', { extraRoots: skillExtraRoots.length })
+    failureStage = 'native-config'
     const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig)
     mark('native-config-prepared', { ok: prepared.ok })
     if (!prepared.ok) {
@@ -1089,6 +1169,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       return
     }
 
+    failureStage = 'turn-input'
     const turnInput = await buildCodexTurnInput({ request })
     mark('turn-input-built', {
       inputItems: turnInput.input.length,
@@ -1105,7 +1186,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       return
     }
 
+    failureStage = 'thread-setup'
     const thread = await ensureCodexThread({
+      clientUserMessageId: `radius-${requestId}`,
       client,
       request,
       cwd,
@@ -1115,6 +1198,10 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
+    if (thread.recoveryInput) {
+      turnInput.input.unshift(thread.recoveryInput)
+      emitCanonicalEvents(sink, [normalizer.systemNotice(CODEX_RECOVERY_NOTICE, { reason: 'invalid-encrypted-content', source: 'readable-history' })], modelId)
+    }
     mark('thread-ensured', { sessionState: thread.sessionState, modelId })
     debugHarnessRuntime('codex:session-ready', {
       requestId,
@@ -1137,6 +1224,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       nativeConfig,
       extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
     })
+    failureStage = 'turn-start'
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,
       clientUserMessageId: `radius-${requestId}`,
@@ -1144,6 +1232,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       ...codexConfiguration.turn,
     })
     active.turnId = turnIdFromResponse(response) ?? active.turnId
+    failureStage = 'streaming'
     mark('turn-start-acked', { hasTurnId: Boolean(active.turnId) })
     await done
     mark('turn-done', { turnCompleted, aborted: active.aborted })
@@ -1159,6 +1248,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       finish({ ok: true })
     }
   } catch (error) {
+    encryptedContextRejected = isInvalidEncryptedContent(error)
     warnHarnessRuntime('codex:turn-failed', {
       failureStage: 'app-server-turn',
       requestId,
