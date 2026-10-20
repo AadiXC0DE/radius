@@ -685,7 +685,7 @@ function buildTabAttachments(mentionContexts: readonly MentionContextDescriptor[
 }
 
 /**
- * The start transition normally ends when the first-message lift animation
+ * The start transition normally ends when the logo exit animation
  * lands (animationend); this timer is only the safety net for a transition
  * where that animation never runs.
  */
@@ -1383,10 +1383,14 @@ function ChatInternalPage({
       // saved draft here would erase input typed while acceptance was pending.
       const isFirstSubmitAdoption = Boolean(firstChatSubmit.pendingClientMessageId)
         || acceptedStartChatId === chatId
-      if (!isFirstSubmitAdoption) restoreStoredPageState(chatId)
+      if (!isFirstSubmitAdoption) {
+        setStartRuntimeOverride(null)
+        restoreStoredPageState(chatId)
+      }
       return
     }
     setSnapshot(null)
+    setStartRuntimeOverride(null)
     setShowMissingChat(false)
     setPendingUserMessages([])
     restoreStoredPageState(chatId)
@@ -1419,7 +1423,6 @@ function ChatInternalPage({
     startTransitionCleanupRef.current?.()
     startTransitionCleanupRef.current = null
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
-    document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
   }, [])
 
   React.useEffect(() => {
@@ -1539,7 +1542,10 @@ function ChatInternalPage({
   }, [resolvedChatId])
   const localRuntimeOverride = conversationRuntimeOverride?.chatId === resolvedChatId
     ? conversationRuntimeOverride.runtime
-    : (!resolvedChatId || !snapshot?.runtime ? startRuntimeOverride : null)
+    // The first snapshot can still carry the default model. Keep this surface's
+    // selection until the host acknowledges it, including across first-submit
+    // route adoption. Genuine conversation switches clear it above.
+    : startRuntimeOverride
   const runtime = React.useMemo(() => {
     const snapshotRuntime = snapshot?.runtime
     if (!snapshotRuntime) return localRuntimeOverride ?? defaultRuntime
@@ -2384,44 +2390,40 @@ function ChatInternalPage({
     focusChatInput()
   }, [addQuoteAttachment, focusChatInput])
 
+  const endStartTransition = React.useCallback(() => {
+    startTransitionCleanupRef.current?.()
+    startTransitionCleanupRef.current = null
+    setIsStartTransitioning(false)
+    document.documentElement.removeAttribute('data-internal-chat-start-transition')
+  }, [])
+
   const beginStartTransition = React.useCallback(() => {
-    const frameRect = inputShellRef.current?.getBoundingClientRect()
-    const firstMessageOffsetY = frameRect
-      ? Math.max(120, Math.min(360, Math.round(frameRect.top - 72)))
-      : 200
-
-    document.documentElement.setAttribute('data-internal-chat-start-transition', 'true')
-    document.documentElement.style.setProperty('--internal-chat-first-message-offset-y', `${firstMessageOffsetY}px`)
-    setIsStartTransitioning(true)
-
     // Disarm any prior end triggers without ending the transition just begun.
     startTransitionCleanupRef.current?.()
-
-    const end = () => {
-      startTransitionCleanupRef.current?.()
-      startTransitionCleanupRef.current = null
-      setIsStartTransitioning(false)
-      document.documentElement.removeAttribute('data-internal-chat-start-transition')
-      document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
+    if (document.visibilityState === 'hidden' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      endStartTransition()
+      return
     }
+    document.documentElement.setAttribute('data-internal-chat-start-transition', 'true')
+    setIsStartTransitioning(true)
+
     let cancelled = false
     const finish = () => {
-      if (!cancelled) end()
+      if (!cancelled) endStartTransition()
     }
-    // Resolve the transition from the actual first-bubble CSS animation. Give
-    // the browser one additional frame to register the animation after React
-    // commits the optimistic bubble; reduced-motion mode finishes immediately.
+    // The logo owns start-screen cleanup. The first message has a separate,
+    // one-shot fade that must survive this flag being removed or host acceptance.
     let frameId: number | null = null
-    const resolveFromLiftAnimation = (retry: boolean) => {
+    const resolveFromLogoAnimation = (retry: boolean) => {
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         finish()
         return
       }
-      const lifts = document.getAnimations().filter((animation) => (
-        (animation as CSSAnimation).animationName === 'internalChatFirstUserMessageLift'
+      const exits = document.getAnimations().filter((animation) => (
+        (animation as CSSAnimation).animationName === 'internalChatStartLogoExit'
       ))
-      if (lifts.length > 0) {
-        void Promise.all(lifts.map((lift) => lift.finished.then(
+      if (exits.length > 0) {
+        void Promise.all(exits.map((exit) => exit.finished.then(
           () => true,
           () => false,
         ))).then((completionStates) => {
@@ -2430,9 +2432,8 @@ function ChatInternalPage({
             finish()
             return
           }
-          // Reconciliation can replace the optimistic bubble, cancelling its
-          // animation while a keyed host-owned bubble starts the same lift.
-          frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(true))
+          // A replaced logo can cancel the animation; check its replacement once.
+          frameId = window.requestAnimationFrame(() => resolveFromLogoAnimation(true))
         })
         return
       }
@@ -2440,16 +2441,21 @@ function ChatInternalPage({
         finish()
         return
       }
-      frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(true))
+      frameId = window.requestAnimationFrame(() => resolveFromLogoAnimation(true))
     }
-    frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(false))
-    const fallbackTimerId = window.setTimeout(end, START_TRANSITION_FALLBACK_MS)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') finish()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    frameId = window.requestAnimationFrame(() => resolveFromLogoAnimation(false))
+    const fallbackTimerId = window.setTimeout(finish, START_TRANSITION_FALLBACK_MS)
     startTransitionCleanupRef.current = () => {
       cancelled = true
       if (frameId !== null) window.cancelAnimationFrame(frameId)
       window.clearTimeout(fallbackTimerId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [])
+  }, [endStartTransition])
 
   const runtimeForModelSelection = React.useCallback((
     selection?: ChatInputModelSelection,
@@ -2670,15 +2676,13 @@ function ChatInternalPage({
           } else {
             setStartSubmitError(reply.error)
             setPendingUserMessages(current => current.filter(message => message.clientMessageId !== clientMessageId))
-            startTransitionCleanupRef.current?.()
-            setIsStartTransitioning(false)
+            endStartTransition()
           }
         })
         if (!result.ok) {
           setStartSubmitError(result.error)
           setPendingUserMessages(current => current.filter(message => message.clientMessageId !== clientMessageId))
-          startTransitionCleanupRef.current?.()
-          setIsStartTransitioning(false)
+          endStartTransition()
         }
         return result.ok
       } finally {
@@ -2784,6 +2788,7 @@ function ChatInternalPage({
     consumePageContext,
     getMentionContexts,
     beginStartTransition,
+    endStartTransition,
     isStreaming,
     isStartSurface,
     postChatCommand,

@@ -78,6 +78,18 @@ test('buildUserMessageEntries skips non-user messages and keeps text from text p
   )
 })
 
+test('accepted user messages retain the local echo key and cached entry', () => {
+  const message: ChatMessage = {
+    id: 'host-message', role: 'user', parts: [{ type: 'text', text: 'First message' }],
+    metadata: { clientMessageId: 'client-message' },
+  }
+  const initial = buildUserMessageEntryRecords([message])
+  assert.equal(initial[0].entry.key, 'client-message')
+  const accepted = buildUserMessageEntryRecords([message], initial)
+  assert.equal(accepted[0].entry, initial[0].entry)
+  assert.equal(buildUserMessageEntries([{ ...message, metadata: {} }])[0].key, 'host-message')
+})
+
 test('buildUserMessageEntries surfaces htmlContent metadata when present', () => {
   const entries = buildUserMessageEntries([
     {
@@ -216,7 +228,7 @@ test('buildUserMessageEntryRecords reconciles server echoes of injected steer me
     })),
     [
       { key: 'u1', text: 'start', turnIndex: 0, delivery: undefined },
-      { key: 'local-steer', text: 'steer this', turnIndex: 0, delivery: 'steer' },
+      { key: 'steer-client-1', text: 'steer this', turnIndex: 0, delivery: 'steer' },
       { key: 'u2', text: 'next turn', turnIndex: 1, delivery: undefined },
     ],
   )

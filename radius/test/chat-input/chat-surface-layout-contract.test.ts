@@ -979,8 +979,8 @@ test('first fullscreen chat message gets a quick one-shot fade-in', async () => 
   )
   assert.match(
     css,
-    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageFadeIn 240ms cubic-bezier\(0\.22, 1, 0\.36, 1\) 60ms backwards;[^}]*\}/s,
-    'fullscreen chat should wait for first-message layout to settle before fading the row in',
+    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageFadeIn var\(--interaction-duration\) cubic-bezier\(0\.22, 1, 0\.36, 1\) backwards;[^}]*\}/s,
+    'fullscreen chat should use the shared interaction duration without delaying the message',
   )
   assert.doesNotMatch(
     css,

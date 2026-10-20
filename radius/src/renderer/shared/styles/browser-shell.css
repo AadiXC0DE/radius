@@ -73,7 +73,8 @@
   --window-background-transition-duration: 0.3s;
   --sidebar-motion-fast-duration: var(--sidebar-interaction-duration);
   /* Short interaction feedback; matches RadiusNativeMotionConfiguration. */
-  --sidebar-interaction-duration: 80ms;
+  --interaction-duration: 80ms;
+  --sidebar-interaction-duration: var(--interaction-duration);
   --sidebar-motion-row-duration: 200ms;
   --sidebar-motion-collapse-duration: 220ms;
   --sidebar-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -2164,7 +2165,7 @@ html, body, #app {
   --internal-chat-start-input-top: calc(50vh + 34px);
   --internal-chat-start-logo-gap: 32px;
   --internal-chat-start-logo-height: clamp(50px, calc(7vw * 405 / 450), 70px);
-  --internal-chat-start-motion-duration: 325ms;
+  --internal-chat-start-motion-duration: var(--interaction-duration);
   --internal-chat-start-motion-easing: cubic-bezier(0.33, 0, 0.2, 1);
   --internal-chat-start-input-translate-y: calc(
     var(--internal-chat-start-input-top)
@@ -2176,7 +2177,7 @@ html, body, #app {
 
 [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame] {
   will-change: transform;
-  transition: bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: bottom var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-backing] {
@@ -2201,8 +2202,8 @@ html, body, #app {
   [data-browser-shell-chat-presentation='fullscreen']
   [data-chat-input-frame] {
   transition:
-    bottom 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform var(--internal-chat-start-motion-duration, 325ms)
+    bottom var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1),
+    transform var(--internal-chat-start-motion-duration)
       var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
@@ -2482,7 +2483,7 @@ html, body, #app {
 
 .internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo {
   animation:
-    internalChatStartLogoEnter var(--internal-chat-start-motion-duration, 325ms)
+    internalChatStartLogoEnter var(--internal-chat-start-motion-duration)
     var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
@@ -2497,7 +2498,7 @@ html, body, #app {
 
 .internal-chat-start-screen--exiting .internal-chat-start-logo {
   animation:
-    internalChatStartLogoExit var(--internal-chat-start-motion-duration, 325ms)
+    internalChatStartLogoExit var(--internal-chat-start-motion-duration)
     var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
@@ -2568,36 +2569,11 @@ html, body, #app {
   }
 }
 
-:root[data-internal-chat-start-transition='true']
-  [data-browser-shell-chat-presentation='fullscreen']
-  [data-message-key^='user-'],
-:root[data-internal-chat-start-transition='true']
-  [data-browser-shell-chat-presentation='fullscreen']
-  [data-first-user-message-entrance] {
-  animation:
-    internalChatFirstUserMessageLift var(--internal-chat-start-motion-duration, 325ms)
-    var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
-}
-
-@keyframes internalChatFirstUserMessageLift {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, var(--internal-chat-first-message-offset-y, 200px), 0) scale(0.985);
-  }
-
-  42% {
-    opacity: 1;
-  }
-
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
+/* The message owns one entrance, independent of the logo/composer transition.
+   Changing that transition's flag must never restart a fade on this row. */
 [data-browser-shell-chat-presentation='fullscreen']
   [data-first-user-message-entrance] {
-  animation: browserShellFirstUserMessageFadeIn 240ms cubic-bezier(0.22, 1, 0.36, 1) 60ms backwards;
+  animation: browserShellFirstUserMessageFadeIn var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes browserShellFirstUserMessageFadeIn {
@@ -2613,18 +2589,17 @@ html, body, #app {
 @media (prefers-reduced-motion: reduce) {
   .internal-chat-start-screen--exiting,
   .internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo,
-  .internal-chat-start-screen--exiting .internal-chat-start-logo,
-  :root[data-internal-chat-start-transition='true']
-    [data-browser-shell-chat-presentation='fullscreen']
-    [data-message-key^='user-'],
-  :root[data-internal-chat-start-transition='true']
-    [data-browser-shell-chat-presentation='fullscreen']
-    [data-first-user-message-entrance] {
+  .internal-chat-start-screen--exiting .internal-chat-start-logo {
     animation: none;
   }
 
   [data-browser-shell-chat-presentation='fullscreen'] [data-first-user-message-entrance] {
     animation: none;
+  }
+
+  :root[data-internal-chat-start-transition='true']
+    [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame] {
+    transition: none;
   }
 }
 
