@@ -52,6 +52,34 @@ for (const failure of ['partial-write', 'sync', 'close', 'rename'] as const) {
   })
 }
 
+test('secure store clear() issued during a pending save() leaves the file deleted', async (t) => {
+  const { store, filePath, runtime, dir } = await fixture()
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  // Pause the save just before its rename: the temporary ciphertext is fully
+  // written, but the destination has not been replaced yet.
+  const rename = fs.rename.bind(fs)
+  let releaseRename!: () => void
+  const renameReleased = new Promise<void>((resolve) => { releaseRename = resolve })
+  let renameReached!: () => void
+  const renameStarted = new Promise<void>((resolve) => { renameReached = resolve })
+  t.mock.method(fs, 'rename', async (...args: Parameters<typeof fs.rename>) => {
+    renameReached()
+    await renameReleased
+    return rename(...args)
+  }, { times: 1 })
+  const pendingSave = store.save({ session: 'new' })
+  await renameStarted
+  // Sign-out races the in-flight refresh write. clear() was issued AFTER
+  // save(), so the store must end up cleared, not re-created by the rename.
+  const pendingClear = store.clear()
+  releaseRename()
+  await Promise.all([pendingSave, pendingClear])
+  await assert.rejects(fs.stat(filePath), (error) => (error as NodeJS.ErrnoException).code === 'ENOENT')
+  assert.equal(await store.load(), null)
+  assert.equal(await new SecureJsonStore(options, runtime).load(), null)
+  assert.deepEqual(await fs.readdir(dir), [])
+})
+
 type Session = { session: string }
 const options = { fileName: 'auth.json', validate: (value: unknown): value is Session =>
   Boolean(value && typeof value === 'object' && typeof (value as Session).session === 'string') }
