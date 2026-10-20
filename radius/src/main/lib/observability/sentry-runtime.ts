@@ -1,6 +1,8 @@
 import * as Sentry from '@sentry/electron/main'
 import { IPCMode } from '@sentry/electron/main'
-import { app, session, type Session } from 'electron'
+import { app, BrowserWindow, ipcMain, session, type Session } from 'electron'
+import { createRequire } from 'node:module'
+import { readSentryDiagnosticUser, writeSentryDiagnosticUser } from './sentry-diagnostic-state'
 
 import {
   buildRadiusBrowserSentryRelease,
@@ -12,10 +14,55 @@ import {
   RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_MAIN,
 } from '@shared/observability/sentry-config'
 import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
+import { getInstallId } from '@main/lib/install-id'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import {
+  isFullSentryDiagnosticsUser,
+  SENTRY_DIAGNOSTICS_CHANGED_EVENT,
+  SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL,
+  sentryDiagnosticTraceSampleRate,
+  withSentryDiagnosticFilter,
+} from '@shared/observability/sentry-diagnostics'
 
 let initialized = false
 let enabled = false
+let fullDiagnostics = false
+let profilingSetup: Promise<void> | undefined
+
+export function setSentryDiagnosticUser(user: { id?: string } | null): void {
+  const previous = fullDiagnostics
+  fullDiagnostics = isFullSentryDiagnosticsUser(user)
+  try {
+    writeSentryDiagnosticUser(app.getPath('userData'), user)
+  } catch {
+    console.warn('[radius:sentry-runtime] Could not persist diagnostic startup sampling')
+  }
+  if (previous !== fullDiagnostics) {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) continue
+      try {
+        window.webContents.send(SENTRY_DIAGNOSTICS_CHANGED_EVENT, fullDiagnostics)
+      } catch {
+        // A window may close while diagnostic state is being broadcast.
+      }
+    }
+  }
+  if (!enabled) return
+  Sentry.setTag('fullDiagnostics', String(fullDiagnostics))
+  if (!fullDiagnostics || profilingSetup) return
+
+  // Load the native profiler only for the diagnostic account. Sampling is
+  // checked for every new profile, so signing out disables new profiles.
+  profilingSetup = import('@sentry/profiling-node')
+    .then(({ nodeProfilingIntegration }) => {
+      Sentry.addIntegration(nodeProfilingIntegration())
+      Sentry.setTag('mainProfiling', 'ready')
+    })
+    .catch((error: unknown) => {
+      Sentry.setTag('mainProfiling', 'unavailable')
+      Sentry.captureException(error, { tags: { component: 'diagnostic-profiling' } })
+    })
+}
 
 // IMPORTANT: `@sentry/electron` reads `getSessions` once per integration
 // during init time (see radius/node_modules/@sentry/electron/main/ipc.js — the
@@ -48,6 +95,9 @@ export function getRadiusBrowserSentrySessions(): Session[] {
 export function initSentryMain(): void {
   if (initialized) return
 
+  // Renderers receive only the diagnostic flag, never the auth session.
+  ipcMain.handle(SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL, () => fullDiagnostics)
+
   const metadata = getRadiusBrowserBuildMetadata()
   const dsn = readRadiusBrowserSentryDsn(
     process.env.RADIUS_BROWSER_SENTRY_DSN,
@@ -65,17 +115,36 @@ export function initSentryMain(): void {
     return
   }
 
+  const diagnosticUser = readSentryDiagnosticUser(app.getPath('userData'))
+  fullDiagnostics = isFullSentryDiagnosticsUser(diagnosticUser)
+  let startupProfiler: ReturnType<typeof import('@sentry/profiling-node').nodeProfilingIntegration> | undefined
+  let startupProfilerError: unknown
+  if (fullDiagnostics) {
+    try {
+      const { nodeProfilingIntegration } = createRequire(import.meta.url)('@sentry/profiling-node') as typeof import('@sentry/profiling-node')
+      startupProfiler = nodeProfilingIntegration()
+    } catch (error) {
+      startupProfilerError = error
+    }
+  }
+
   try {
     Sentry.init({
       dsn,
       environment: getRadiusBrowserSentryEnvironment(metadata, app.isPackaged),
       release: buildRadiusBrowserSentryRelease(app.getVersion()),
-      tracesSampleRate: app.isPackaged ? 0.3 : 1.0,
-      profilesSampleRate: app.isPackaged ? 0 : 1.0,
+      tracesSampler: ({ inheritOrSampleWith }) => sentryDiagnosticTraceSampleRate(
+        fullDiagnostics, app.isPackaged ? 0.3 : 1, inheritOrSampleWith,
+      ),
+      profilesSampler: () => fullDiagnostics ? 1 : 0,
+      initialScope: { user: diagnosticUser ?? { id: getInstallId() }, tags: { fullDiagnostics: String(fullDiagnostics) } },
       enableLogs: true,
       ipcMode: IPCMode.Both,
       integrations: (integrations) => [
-        ...integrations.filter((integration) => integration.name !== 'PreloadInjection'),
+        ...integrations
+          .filter((integration) => integration.name !== 'PreloadInjection')
+          .map((integration) => withSentryDiagnosticFilter(integration, () => fullDiagnostics)),
+        ...(startupProfiler ? [startupProfiler] : []),
         Sentry.startupTracingIntegration(),
       ],
       getSessions: getRadiusBrowserSentrySessions,
@@ -87,6 +156,13 @@ export function initSentryMain(): void {
       ignoreErrors: [...RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_MAIN],
     })
     Sentry.setTags(buildRadiusBrowserSentryTags(metadata))
+    if (startupProfiler) {
+      profilingSetup = Promise.resolve()
+      Sentry.setTag('mainProfiling', 'ready')
+    } else if (startupProfilerError) {
+      Sentry.setTag('mainProfiling', 'unavailable')
+      Sentry.captureException(startupProfilerError, { tags: { component: 'diagnostic-profiling' } })
+    }
     initialized = true
   } catch (error) {
     console.warn('[radius:sentry-runtime] Failed to initialize:', error)

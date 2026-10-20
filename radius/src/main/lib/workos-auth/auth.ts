@@ -813,12 +813,14 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
   return persistTokenResponse(refreshed)
 }
 
-export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
+export async function getSession(options: { rejectIfUnavailable?: boolean } = {}): Promise<BrowserShellWorkOSAuthSession> {
   let session: WorkOSAuthStoreSchema['session']
   try {
     session = (await loadWorkOSAuthStore()).session
   } catch (error) {
     if (error instanceof SecureJsonStoreTransientCryptoError) {
+      // Diagnostic consumers must distinguish a failed read from a sign-out.
+      if (options.rejectIfUnavailable) throw error
       // The keychain was too slow or too unhealthy to decrypt the stored
       // session (Sentry: workos-auth:store-read-timeout /
       // workos-auth:store-decrypt-blocked, reported by the store hook).

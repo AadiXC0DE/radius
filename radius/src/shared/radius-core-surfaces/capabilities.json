@@ -105,6 +105,7 @@
   "apiPathGroups": {
     "request": {
       "runtime": [
+        "runtime.getSentryDiagnosticState",
         "runtime.getContext",
         "runtime.getSurfaceState",
         "runtime.explain"
@@ -274,6 +275,7 @@
     },
     "subscription": {
       "runtime": [
+        "runtime.onSentryDiagnosticStateChanged",
         "runtime.onSurfaceStateChanged"
       ],
       "permissions": [
@@ -515,13 +517,21 @@
     },
     "file-viewer-lab": {
       "pageChannelGroups": [
+        "radiusCoreApiPage",
         "fileViewerLabPage"
       ],
       "hostChannelGroups": [
-        "baseHost"
+        "baseHost",
+        "radiusCoreApiHost"
       ],
       "requestGroups": [],
-      "subscriptionGroups": []
+      "requestPaths": [
+        "runtime.getSentryDiagnosticState"
+      ],
+      "subscriptionGroups": [],
+      "subscriptionPaths": [
+        "runtime.onSentryDiagnosticStateChanged"
+      ]
     },
     "project-settings": {
       "pageChannelGroups": [
@@ -556,10 +566,14 @@
       ],
       "requestGroups": [],
       "requestPaths": [
+        "runtime.getSentryDiagnosticState",
         "dialogPlayground.show",
         "dialogPlayground.cancel"
       ],
-      "subscriptionGroups": []
+      "subscriptionGroups": [],
+      "subscriptionPaths": [
+        "runtime.onSentryDiagnosticStateChanged"
+      ]
     }
   }
 }

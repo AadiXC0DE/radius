@@ -795,6 +795,7 @@ export async function invokeRadiusCoreBrowserShellPath(
       : browserShell.dialogPlayground.cancel({ ownerBrowserTabId })
   }
   if (runtimeMethodPaths.has(path)) {
+    if (path === 'runtime.getSentryDiagnosticState') return browserShell.sentryDiagnostics.getState()
     const context = getRuntimeContext(scope)
     if (path === 'runtime.getContext') return context
     const surfaceState = getRuntimeSurfaceState(scope)
@@ -972,6 +973,9 @@ export function subscribeRadiusCoreBrowserShellPath(
   scope?: RadiusCoreSurfaceScope,
 ): (() => void) | null {
   if (runtimeSubscriptionPaths.has(path)) {
+    if (path === 'runtime.onSentryDiagnosticStateChanged') {
+      return window.browserShell.sentryDiagnostics.onChanged(emit)
+    }
     emit(getRuntimeSurfaceState(scope))
     return () => {}
   }

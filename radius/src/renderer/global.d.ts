@@ -2118,6 +2118,7 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      sentryDiagnostics: import('@shared/observability/sentry-diagnostics').SentryDiagnosticBridge
       updateChooserDialog: (promptId: string, request: import('@shared/choosers/contracts').BrowserShellChooserDialogRequest) => Promise<boolean>
       automation: {
         onRequest: (

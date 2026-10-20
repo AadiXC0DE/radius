@@ -193,11 +193,13 @@ export const CORONA_DOMAIN_REGISTRY = {
       subscribe: 'runtime.onSurfaceStateChanged',
     },
     actions: {
+      getSentryDiagnosticState: 'runtime.getSentryDiagnosticState',
       getContext: 'runtime.getContext',
       getSurfaceState: 'runtime.getSurfaceState',
       explain: 'runtime.explain',
     },
     subscriptions: {
+      onSentryDiagnosticStateChanged: 'runtime.onSentryDiagnosticStateChanged',
       onSurfaceStateChanged: 'runtime.onSurfaceStateChanged',
     },
   },
