@@ -15,6 +15,7 @@ import {
 } from '../lib/tab-slots'
 import { recordBenchmarkEvent } from '../lib/benchmark-diagnostics'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
+import { isNativeTabRevisionConflict } from '../workspace/native-tab-transaction-errors'
 import type { TabManager, WebContentsHandle } from './tab-manager'
 import {
   faviconTabsFromNativeSnapshot,
@@ -118,6 +119,91 @@ function serializableValuesEqual(left: unknown, right: unknown): boolean {
   } catch {
     return false
   }
+}
+
+// Rebase only fields untouched since the first read. A concurrent native change
+// wins over persisted state; a rejected transaction has applied no repairs.
+function startupRestoreRepairs(
+  snapshot: BrowserShellTabSessionSnapshot | null,
+  handles: readonly WebContentsHandle[],
+  restoredTabIds: readonly number[],
+  persistedGroups: readonly TabGroup[],
+  nativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  baseline: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+): BrowserShellElectronWebContentsTabTransactionOperation[] {
+  const repairOperations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
+  const baselineStateById = new Map(baseline.states.map((state) => [state.id, state]))
+  const membershipUnchanged = serializableValuesEqual(nativeSnapshot.ids, baseline.ids)
+  const nativeStateById = new Map(nativeSnapshot.states.map((state) => [state.id, state]))
+
+  if (snapshot) {
+    for (const [index, handle] of handles.entries()) {
+      const metadata = snapshot.tabs[index]?.metadata
+      if (
+        nativeSnapshot.ids.includes(handle.id) &&
+        !handle.isDestroyed &&
+        metadata !== undefined &&
+        serializableValuesEqual(nativeStateById.get(handle.id)?.metadata, baselineStateById.get(handle.id)?.metadata) &&
+        !serializableValuesEqual(nativeStateById.get(handle.id)?.metadata, metadata)
+      ) {
+        repairOperations.push({ type: 'setTabMetadata', tab: handle, metadata })
+      }
+    }
+
+    const persistedLayout = restoreTabLayoutFromSnapshot(snapshot, restoredTabIds)
+    if (
+      membershipUnchanged &&
+      nativeSnapshot.layoutRevision === baseline.layoutRevision &&
+      persistedLayout &&
+      !tabSlotsStateEqual(nativeSnapshot.layout as TabSlotsState, persistedLayout)
+    ) {
+      repairOperations.push({
+        type: 'setLayout',
+        layout: persistedLayout as BrowserShellElectronWebContentsTabLayoutState,
+        anchor: handles[0],
+      })
+    }
+
+    const nativeGroupIdByTabId = new Map(
+      nativeSnapshot.states.map((state) => [state.id, state.groupId ?? -1]),
+    )
+    for (const [index, group] of persistedGroups.entries()) {
+      if (group.managed === true || group.tabIds.length === 0) continue
+      if (!membershipUnchanged || group.tabIds.some((id) =>
+        nativeStateById.get(id)?.groupId !== baselineStateById.get(id)?.groupId,
+      )) continue
+      if (!serializableValuesEqual(
+        nativeSnapshot.groups.find((candidate) => candidate.id === group.nativeGroupId),
+        baseline.groups.find((candidate) => candidate.id === group.nativeGroupId),
+      )) continue
+      const nativeGroupIds = new Set(
+        group.tabIds
+          .map((tabId) => nativeGroupIdByTabId.get(tabId) ?? -1)
+          .filter((groupId) => groupId > 0),
+      )
+      if (
+        nativeGroupIds.size === 1 &&
+        group.tabIds.every((tabId) => (nativeGroupIdByTabId.get(tabId) ?? -1) > 0)
+      ) {
+        continue
+      }
+      repairOperations.push({
+        type: 'groupTabs',
+        tabs: group.tabIds,
+        options: {
+          ...(typeof group.nativeGroupId === 'number' && group.nativeGroupId > 0
+            ? { groupId: group.nativeGroupId }
+            : {}),
+          collapsed: group.collapsed,
+          title: group.name,
+          metadata: nativeMetadataForGroup(group, persistedGroups),
+          ...(group.color && group.color !== 'grey' ? { color: group.color } : {}),
+        },
+        ref: `restored-group-${index}`,
+      })
+    }
+  }
+  return repairOperations
 }
 
 /**
@@ -275,81 +361,38 @@ export class RendererTabSessionRestoreService {
     const persistedGroups = snapshot
       ? restoreTabGroupsFromSnapshot(snapshot, restoredTabIds)
       : []
-    const repairOperations: BrowserShellElectronWebContentsTabTransactionOperation[] = []
-    const nativeStateById = new Map(nativeSnapshot.states.map((state) => [state.id, state]))
-
-    if (snapshot) {
-      for (const [index, handle] of handles.entries()) {
-        const metadata = snapshot.tabs[index]?.metadata
-        if (
-          metadata !== undefined &&
-          !serializableValuesEqual(nativeStateById.get(handle.id)?.metadata, metadata)
-        ) {
-          repairOperations.push({ type: 'setTabMetadata', tab: handle, metadata })
-        }
-      }
-
-      const persistedLayout = restoreTabLayoutFromSnapshot(snapshot, restoredTabIds)
-      if (
-        persistedLayout &&
-        !tabSlotsStateEqual(nativeSnapshot.layout as TabSlotsState, persistedLayout)
-      ) {
-        repairOperations.push({
-          type: 'setLayout',
-          layout: persistedLayout as BrowserShellElectronWebContentsTabLayoutState,
-          anchor: handles[0],
-        })
-      }
-
-      const nativeGroupIdByTabId = new Map(
-        nativeSnapshot.states.map((state) => [state.id, state.groupId ?? -1]),
+    const baseline = nativeSnapshot
+    let rebased = false
+    for (let attempt = 0; ; attempt += 1) {
+      const operations = startupRestoreRepairs(
+        snapshot, handles, restoredTabIds, persistedGroups, nativeSnapshot, baseline,
       )
-      for (const [index, group] of persistedGroups.entries()) {
-        if (group.managed === true || group.tabIds.length === 0) continue
-        const nativeGroupIds = new Set(
-          group.tabIds
-            .map((tabId) => nativeGroupIdByTabId.get(tabId) ?? -1)
-            .filter((groupId) => groupId > 0),
-        )
-        if (
-          nativeGroupIds.size === 1 &&
-          group.tabIds.every((tabId) => (nativeGroupIdByTabId.get(tabId) ?? -1) > 0)
-        ) {
-          continue
-        }
-        repairOperations.push({
-          type: 'groupTabs',
-          tabs: group.tabIds,
-          options: {
-            ...(typeof group.nativeGroupId === 'number' && group.nativeGroupId > 0
-              ? { groupId: group.nativeGroupId }
-              : {}),
-            collapsed: group.collapsed,
-            title: group.name,
-            metadata: nativeMetadataForGroup(group, persistedGroups),
-            ...(group.color && group.color !== 'grey' ? { color: group.color } : {}),
-          },
-          ref: `restored-group-${index}`,
-        })
+      if (operations.length === 0) break
+      try {
+        nativeSnapshot = binding.applyNativeTransaction({
+          source: 'radius',
+          expectedRevision: nativeSnapshot.revision,
+          label: 'renderer.startup.restore-reconcile',
+          operations,
+        }).snapshot
+        break
+      } catch (error) {
+        if (!isNativeTabRevisionConflict(error) || attempt >= 2) throw error
+        if (!this.currentBinding(owner)) return null
+        rebased = true
+        nativeSnapshot = binding.getCurrentWindowSnapshot()
       }
     }
+    if (!this.currentBinding(owner)) return null
 
-    if (repairOperations.length > 0) {
-      nativeSnapshot = binding.applyNativeTransaction({
-        source: 'radius',
-        expectedRevision: nativeSnapshot.revision,
-        label: 'renderer.startup.restore-reconcile',
-        operations: repairOperations,
-      }).snapshot
-    }
-
-    const restoredActiveTabId = snapshot?.tabs.length
+    const restoredActiveTabId = !rebased && snapshot?.tabs.length
       ? runtimeTabIdForPersistedActiveTab(snapshot, restoredTabIds) ?? restoredTabIds[0] ?? null
-      : nativeActiveTabId(nativeSnapshot, restoredTabIds[0] ?? null)
+      : nativeActiveTabId(nativeSnapshot, nativeSnapshot.ids[0] ?? null)
     const finalNativeStateById = new Map(nativeSnapshot.states.map((state) => [state.id, state]))
     binding.tabManager.batch(() => {
       for (const [index, handle] of handles.entries()) {
-        const tab = snapshot?.tabs[index]
+        if (!nativeSnapshot.ids.includes(handle.id) || handle.isDestroyed) continue
+        const tab = rebased ? undefined : snapshot?.tabs[index]
         binding.tabManager.adopt(handle, {
           initialObservedState: tab
             ? restoredObservedStateForTab(
@@ -410,10 +453,16 @@ export class RendererTabSessionRestoreService {
       activeTabId: restoredActiveTabId,
       createdTabId: null,
       kind: 'startup-adoption' as const,
-      restoredTabIds,
+      restoredTabIds: restoredTabIds.filter((id) => nativeSnapshot.ids.includes(id)),
       snapshot: (current ?? binding).workspaceModel.getLatest(),
       nativeSnapshot,
-      persistedSnapshot: snapshot,
+      persistedSnapshot: rebased && snapshot ? {
+        ...snapshot,
+        tabs: snapshot.tabs.map((tab, index) => ({
+          ...tab,
+          metadata: finalNativeStateById.get(handles[index]?.id)?.metadata,
+        })),
+      } : snapshot,
     }
     current?.onCommitted(outcome)
     return outcome
@@ -435,10 +484,24 @@ export class RendererTabSessionRestoreService {
         )
       : null
     if (!options.offTheRecord && persistedSnapshot?.tabs.length) {
-      throw new Error(
+      const native = binding.getCurrentWindowSnapshot()
+      const diagnostics = {
+        expectedTabs: persistedSnapshot.tabs.length,
+        expectedGroups: persistedSnapshot.groups.length,
+        nativeTabs: native.ids.length,
+        nativeHandles: native.handles.length,
+        managedTabs: binding.tabManager.list().length,
+        nativeRevision: native.revision,
+        membershipComplete: native.membershipComplete,
+        nativeValid: native.validation.valid,
+      }
+      // Counts and revision only: keep URLs, titles, project paths and metadata
+      // out of the error while preserving evidence of the constructor/adoption seam.
+      throw Object.assign(new Error(
         `[browser-shell] native startup restore invariant failed: expected ${persistedSnapshot.tabs.length} ` +
-        'constructor-precreated tabs but the authoritative native model is empty',
-      )
+        'constructor-precreated tabs but the authoritative native model is empty; ' +
+        JSON.stringify(diagnostics),
+      ), { code: 'NATIVE_STARTUP_RESTORE_EMPTY', diagnostics })
     }
 
     const created = binding.tabManager.open(options.initialUrl)

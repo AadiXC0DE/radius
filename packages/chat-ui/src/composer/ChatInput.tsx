@@ -1542,7 +1542,7 @@ export function ChatInput({
                 workspacePath={editor?.workspacePath}
                 onEditorReady={(nextEditor) => {
                   editorRef.current = nextEditor
-                  editor?.onEditorReady?.(editorRef)
+                  return editor?.onEditorReady?.(editorRef)
                 }}
                 htmlValue={editor?.htmlValue}
                 onFocus={() => {

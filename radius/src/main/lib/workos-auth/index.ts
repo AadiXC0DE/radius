@@ -291,9 +291,9 @@ export function registerWorkOSAuthProtocol(): void {
   app.setAsDefaultProtocolClient(WORKOS_AUTH_PROTOCOL)
 }
 
-export async function getWorkOSAuthSession(): Promise<BrowserShellWorkOSAuthSession> {
+export async function getWorkOSAuthSession(options: { rejectIfUnavailable?: boolean } = {}): Promise<BrowserShellWorkOSAuthSession> {
   if (AUTH_BYPASS_ENABLED) return createAuthBypassSession()
-  return getSession()
+  return getSession(options)
 }
 
 async function openWorkOSAuthorizationUrl(

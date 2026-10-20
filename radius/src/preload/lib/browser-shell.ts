@@ -1,4 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import {
+  SENTRY_DIAGNOSTICS_CHANGED_EVENT,
+  SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL,
+  type SentryDiagnosticBridge,
+} from '@shared/observability/sentry-diagnostics'
 import { LIVE_BROWSER_TAB_IDS_CHANNEL, type LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-ids'
 import { DURABLE_STATE_FLUSH_CHANNEL } from '@shared/storage/durable-state-flush'
 import {
@@ -2927,6 +2932,15 @@ export const browserShell = {
   agentTabs: agentTabsApi,
 
   profiles: profilesApi,
+
+  sentryDiagnostics: {
+    getState: () => ipcRenderer.invoke(SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL) as Promise<boolean>,
+    onChanged: (callback: (enabled: boolean) => void) => {
+      const handler = (_event: IpcRendererEvent, enabled: boolean) => callback(enabled)
+      ipcRenderer.on(SENTRY_DIAGNOSTICS_CHANGED_EVENT, handler)
+      return () => ipcRenderer.removeListener(SENTRY_DIAGNOSTICS_CHANGED_EVENT, handler)
+    },
+  } satisfies SentryDiagnosticBridge,
 
   auth: {
     getSession: () => {

@@ -105,6 +105,7 @@
   "apiPathGroups": {
     "request": {
       "runtime": [
+        "runtime.getSentryDiagnosticState",
         "runtime.getContext",
         "runtime.getSurfaceState",
         "runtime.explain"
@@ -232,6 +233,9 @@
       "projectGitTelemetry": [
         "projectGit.reportHeightTrace"
       ],
+      "projectSettingsRead": [
+        "projectSettings.get"
+      ],
       "projectSettings": [
         "projectSettings.get",
         "projectSettings.updateLocal",
@@ -271,6 +275,7 @@
     },
     "subscription": {
       "runtime": [
+        "runtime.onSentryDiagnosticStateChanged",
         "runtime.onSurfaceStateChanged"
       ],
       "permissions": [
@@ -332,6 +337,7 @@
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "projectSettingsRead",
         "runtime",
         "capabilities",
         "permissions",
@@ -353,6 +359,7 @@
         "skills"
       ],
       "subscriptionGroups": [
+        "projectSettings",
         "runtime",
         "permissions",
         "tabs",
@@ -510,13 +517,21 @@
     },
     "file-viewer-lab": {
       "pageChannelGroups": [
+        "radiusCoreApiPage",
         "fileViewerLabPage"
       ],
       "hostChannelGroups": [
-        "baseHost"
+        "baseHost",
+        "radiusCoreApiHost"
       ],
       "requestGroups": [],
-      "subscriptionGroups": []
+      "requestPaths": [
+        "runtime.getSentryDiagnosticState"
+      ],
+      "subscriptionGroups": [],
+      "subscriptionPaths": [
+        "runtime.onSentryDiagnosticStateChanged"
+      ]
     },
     "project-settings": {
       "pageChannelGroups": [
@@ -551,10 +566,14 @@
       ],
       "requestGroups": [],
       "requestPaths": [
+        "runtime.getSentryDiagnosticState",
         "dialogPlayground.show",
         "dialogPlayground.cancel"
       ],
-      "subscriptionGroups": []
+      "subscriptionGroups": [],
+      "subscriptionPaths": [
+        "runtime.onSentryDiagnosticStateChanged"
+      ]
     }
   }
 }

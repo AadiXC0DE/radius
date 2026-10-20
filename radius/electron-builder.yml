@@ -113,6 +113,7 @@ extraResources:
   - from: resources/agent-binaries.yaml
     to: agent-runtimes/manifest.yaml
 asarUnpack:
+  - 'node_modules/@sentry-internal/node-cpu-profiler/**'
   - 'node_modules/@cursor/sdk/**'
   - 'node_modules/@cursor/sdk-*/**'
   - 'node_modules/@earendil-works/pi-coding-agent/**'

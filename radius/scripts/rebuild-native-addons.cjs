@@ -86,6 +86,7 @@ const radiusNativeAddonDirs = existsSync(nativeRoot)
   : []
 const externalNativeAddonDirs = [
   path.join(appRoot, 'node_modules', 'node-pty'),
+  path.join(appRoot, 'node_modules', '@sentry-internal', 'node-cpu-profiler'),
 ].filter((addonDir) => existsSync(path.join(addonDir, 'binding.gyp')))
 const addonDirs = [...radiusNativeAddonDirs, ...externalNativeAddonDirs].sort()
 
@@ -140,6 +141,8 @@ function computeFingerprint(addonDir) {
   const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
   const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
   const inputFiles = [bindingGyp, ...walkSync(srcDir),
+    // Sentry's native implementation lives in bindings/, not src/.
+    ...(path.basename(addonDir) === 'node-cpu-profiler' ? walkSync(path.join(addonDir, 'bindings')) : []),
     ...(usesSharedDialogStyle ? sharedDialogInputs : []),
   ].sort()
   const inputs = {}

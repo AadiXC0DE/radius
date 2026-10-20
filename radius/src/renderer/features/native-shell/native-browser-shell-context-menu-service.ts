@@ -98,7 +98,11 @@ export function createWindowNativeBrowserShellContextMenuHost(): NativeBrowserSh
     },
     runWithBookmarkAnchor: runWithBookmarkPopoverAnchor,
     show: (request) => window.browserShell.showTabContextMenu(request),
-    writeClipboard: (value) => navigator.clipboard.writeText(value),
+    writeClipboard: async (value) => {
+      if (!await window.browserShell.writeClipboardText(value)) {
+        throw new Error('Could not copy the tab link to the clipboard.')
+      }
+    },
   }
 }
 

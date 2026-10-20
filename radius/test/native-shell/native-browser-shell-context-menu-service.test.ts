@@ -387,3 +387,30 @@ test('Close Project targets only the clicked section groups', async () => {
   await h.service.openSection(h.intent, h.section)
   assert.deepEqual(h.calls.slice(2), ['close:worktree', 'close:root'])
 })
+
+test('window context menu host copies through IPC even when the document is unfocused', async () => {
+  const { createWindowNativeBrowserShellContextMenuHost } = await import('../../src/renderer/features/native-shell/native-browser-shell-context-menu-service.ts')
+  const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const copied: string[] = []
+  let accepted = true
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    document: { hasFocus: () => false },
+    browserShell: { writeClipboardText: async (text: string) => { copied.push(text); return accepted } },
+  } })
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    clipboard: { writeText: () => { throw new Error('Document is not focused') } },
+  } })
+  try {
+    const host = createWindowNativeBrowserShellContextMenuHost()
+    await host.writeClipboard('https://example.test/')
+    assert.deepEqual(copied, ['https://example.test/'])
+    accepted = false
+    await assert.rejects(host.writeClipboard('second'), /Could not copy/)
+  } finally {
+    if (priorWindow) Object.defineProperty(globalThis, 'window', priorWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+    if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  }
+})

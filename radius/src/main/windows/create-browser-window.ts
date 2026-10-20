@@ -24,9 +24,11 @@ import {
 } from '@main/features/tabs/tab-session-store'
 import {
   addHostWindowClosedBreadcrumb,
+  captureHostWindowEvent,
   captureHostWindowLoadFailure,
   captureHostWindowRenderProcessGone,
 } from '@main/lib/observability/sentry-platform'
+import { inspectNativeStartupRestore } from './native-startup-restore-evidence'
 import {
   planRenderProcessRecovery,
   pruneRecoveryAttempts,
@@ -344,7 +346,6 @@ function syncNativeBrowserTabRestore(
     console.warn('[browser-shell] native browser tab restore diagnostics', diagnostics)
   }
   const nativeTabs = readNativeBrowserTabs(window)
-  if (nativeTabs.length === 0) return
   if (nativeTabs.length !== snapshot.tabs.length) {
     console.warn('[browser-shell] native browser tab restore count mismatch', {
       expected: snapshot.tabs.length,
@@ -485,6 +486,19 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     bounds: window.getBounds(),
   })
   if (initialTabSession?.tabs.length) {
+    const restoreEvidence = inspectNativeStartupRestore(window as BrowserWindowWithBrowserTabs, initialTabSession, {
+      profilePersistentTabs: windowOptions.profilePersistentTabs,
+      maxTabs: windowOptions.browserTabSessionOptions?.maxTabs,
+    })
+    captureHostWindowEvent({
+      webContents,
+      kind: restoreEvidence.outcome === 'matched' ? 'breadcrumb' : 'message',
+      category: 'native-startup-restore',
+      message: 'native-startup-restore-constructor',
+      level: restoreEvidence.outcome === 'matched' ? 'info' : 'error',
+      tags: { restoreOutcome: restoreEvidence.outcome },
+      extra: { traceId, windowId, restore: restoreEvidence },
+    })
     const nativeTabsAfterConstructorRestore = readNativeBrowserTabs(window)
     startupDebug('browser-window:native-tab-restore-snapshot', {
       traceId,

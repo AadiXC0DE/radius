@@ -27,6 +27,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import YAML from 'yaml'
+import { readMachOArchitectures } from './macho-architecture'
 
 const execFileAsync = promisify(execFile)
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000
@@ -361,9 +362,7 @@ async function verifyDarwinSignature(install: ResolvedAgentRuntimeInstall, execu
   if (team !== expectedTeam) {
     throw new Error(`Agent runtime ${install.agentId} was signed by unexpected Team Identifier ${team || 'unknown'}.`)
   }
-  const { stdout } = await execFileAsync('/usr/bin/lipo', ['-archs', executablePath])
-  const expectedArch = install.arch === 'x64' ? 'x86_64' : install.arch
-  if (!stdout.trim().split(/\s+/u).includes(expectedArch)) {
+  if (!(await readMachOArchitectures(executablePath)).includes(install.arch)) {
     throw new Error(`Agent runtime ${install.agentId} does not contain the expected ${install.arch} architecture.`)
   }
 }

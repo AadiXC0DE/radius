@@ -100,6 +100,7 @@ export function getRadiusCoreSurfaceAllowedHostChannels(
  * params against these unions makes an unknown path a compile error.
  */
 export const RADIUS_CORE_REQUEST_PATHS = [
+  'runtime.getSentryDiagnosticState',
   'runtime.getContext',
   'runtime.getSurfaceState',
   'runtime.explain',
@@ -216,6 +217,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
 ] as const
 
 export const RADIUS_CORE_SUBSCRIPTION_PATHS = [
+  'runtime.onSentryDiagnosticStateChanged',
   'runtime.onSurfaceStateChanged',
   'permissions.onChanged',
   'tabs.onChanged',

@@ -14,42 +14,64 @@ export function useProjectGitPreferredEditorPreference(): {
   setPreferredEditor: (editor: ProjectGitOpenFileExternalApp) => Promise<void>
 } {
   const [preferredEditor, setPreferredEditor] =
-    React.useState<ProjectGitOpenFileExternalApp>(DEFAULT_PREFERRED_EDITOR)
+    React.useState<ProjectGitOpenFileExternalApp>(getLegacyPreferredEditor)
+  const changeVersionRef = React.useRef(0)
+  const pendingChangeRef = React.useRef<number | null>(null)
+
+  const applyPreferredEditor = React.useCallback((editor: ProjectGitOpenFileExternalApp) => {
+    setPreferredEditor(editor)
+    try {
+      window.localStorage.setItem(PREFERRED_EDITOR_KEY, editor)
+    } catch {
+      // Native settings remain authoritative when local storage is unavailable.
+    }
+  }, [])
 
   React.useEffect(() => {
     let cancelled = false
+    const changeVersion = changeVersionRef.current
 
     void window.browserShell.getSettingsPreferences()
       .then((preferences) => {
-        if (cancelled) return
-        setPreferredEditor(getPreferredEditorFromPreferences(preferences))
+        if (cancelled || changeVersion !== changeVersionRef.current) return
+        applyPreferredEditor(getPreferredEditorFromPreferences(preferences))
       })
-      .catch(() => {
-        if (cancelled) return
-        setPreferredEditor(getLegacyPreferredEditor())
-      })
+      .catch(() => { /* Keep the cached choice if the initial read fails. */ })
 
     const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
-      setPreferredEditor(getPreferredEditorFromPreferences(preferences))
+      // An earlier write's broadcast must not replace a newer local selection.
+      if (pendingChangeRef.current !== null) return
+      changeVersionRef.current += 1
+      applyPreferredEditor(getPreferredEditorFromPreferences(preferences))
     })
 
     return () => {
       cancelled = true
       unsubscribe()
     }
-  }, [])
+  }, [applyPreferredEditor])
 
   const updatePreferredEditor = React.useCallback(async (editor: ProjectGitOpenFileExternalApp) => {
-    setPreferredEditor(editor)
+    const previousEditor = getLegacyPreferredEditor()
+    const changeVersion = ++changeVersionRef.current
+    pendingChangeRef.current = changeVersion
+    applyPreferredEditor(editor)
     try {
       const preferences = await window.browserShell.updateSettingsPreferences({ preferredEditor: editor })
-      setPreferredEditor(getPreferredEditorFromPreferences(preferences))
+      if (changeVersion !== changeVersionRef.current) return
+      applyPreferredEditor(getPreferredEditorFromPreferences(preferences))
     } catch (error) {
-      const preferences = await window.browserShell.getSettingsPreferences().catch(() => null)
-      setPreferredEditor(getPreferredEditorFromPreferences(preferences))
+      if (changeVersion === changeVersionRef.current) {
+        const preferences = await window.browserShell.getSettingsPreferences().catch(() => null)
+        if (changeVersion === changeVersionRef.current) {
+          applyPreferredEditor(preferences ? getPreferredEditorFromPreferences(preferences) : previousEditor)
+        }
+      }
       throw error
+    } finally {
+      if (pendingChangeRef.current === changeVersion) pendingChangeRef.current = null
     }
-  }, [])
+  }, [applyPreferredEditor])
 
   return React.useMemo(() => ({
     preferredEditor,
