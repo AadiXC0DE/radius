@@ -74,6 +74,7 @@
   --sidebar-motion-fast-duration: var(--sidebar-interaction-duration);
   /* Short interaction feedback; matches RadiusNativeMotionConfiguration. */
   --interaction-duration: 80ms;
+  --chat-composer-bottom-motion-duration: 180ms;
   --sidebar-interaction-duration: var(--interaction-duration);
   --sidebar-motion-row-duration: 200ms;
   --sidebar-motion-collapse-duration: 220ms;
@@ -2165,7 +2166,8 @@ html, body, #app {
   --internal-chat-start-input-top: calc(50vh + 34px);
   --internal-chat-start-logo-gap: 32px;
   --internal-chat-start-logo-height: clamp(50px, calc(7vw * 405 / 450), 70px);
-  --internal-chat-start-motion-duration: var(--interaction-duration);
+  /* Preserve the requested original pace for the full-page chat transition. */
+  --internal-chat-start-motion-duration: 325ms;
   --internal-chat-start-motion-easing: cubic-bezier(0.33, 0, 0.2, 1);
   --internal-chat-start-input-translate-y: calc(
     var(--internal-chat-start-input-top)
@@ -2177,7 +2179,7 @@ html, body, #app {
 
 [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame] {
   will-change: transform;
-  transition: bottom var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1);
+  transition: bottom var(--chat-composer-bottom-motion-duration) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-backing] {
@@ -2202,7 +2204,7 @@ html, body, #app {
   [data-browser-shell-chat-presentation='fullscreen']
   [data-chat-input-frame] {
   transition:
-    bottom var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1),
+    bottom var(--chat-composer-bottom-motion-duration) cubic-bezier(0.22, 1, 0.36, 1),
     transform var(--internal-chat-start-motion-duration)
       var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
 }
@@ -2573,7 +2575,9 @@ html, body, #app {
    Changing that transition's flag must never restart a fade on this row. */
 [data-browser-shell-chat-presentation='fullscreen']
   [data-first-user-message-entrance] {
-  animation: browserShellFirstUserMessageEnter var(--interaction-duration) cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation:
+    browserShellFirstUserMessageEnter var(--internal-chat-start-motion-duration, var(--interaction-duration))
+    var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
 }
 
 @keyframes browserShellFirstUserMessageEnter {

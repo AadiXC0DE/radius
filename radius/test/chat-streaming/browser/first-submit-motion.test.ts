@@ -74,5 +74,5 @@ test('first submitted message stays visible across acceptance and start-screen c
   assert.equal(measurements.length, 8)
   assert.deepEqual(measurements.map((measurement: { height: number; reduced: boolean; confirmAt: number }) =>
     [measurement.height, measurement.reduced, measurement.confirmAt]),
-  [700, 1200].flatMap(height => [false, true].flatMap(reduced => [40, 100].map(time => [height, reduced, time]))))
+  [700, 1200].flatMap(height => [false, true].flatMap(reduced => [100, 400].map(time => [height, reduced, time]))))
 })

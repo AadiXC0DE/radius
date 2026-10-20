@@ -979,9 +979,11 @@ test('first fullscreen chat message gets a single page-spanning rise and fade', 
   )
   assert.match(
     css,
-    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageEnter var\(--interaction-duration\) cubic-bezier\(0\.22, 1, 0\.36, 1\) backwards;[^}]*\}/s,
-    'fullscreen chat should use the shared interaction duration without delaying the message',
+    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageEnter var\(--internal-chat-start-motion-duration, var\(--interaction-duration\)\)\s*var\(--internal-chat-start-motion-easing, cubic-bezier\(0\.22, 1, 0\.36, 1\)\) backwards;[^}]*\}/s,
+    'the message should share the original page-transition timing without a delayed second fade',
   )
+  assert.match(css, /--internal-chat-start-motion-duration:\s*325ms/)
+  assert.match(css, /--chat-composer-bottom-motion-duration:\s*180ms/)
   assert.match(
     css,
     /@keyframes browserShellFirstUserMessageEnter\s*\{[^@]*translate3d\(0, var\(--chat-first-message-entrance-offset-y, 0px\), 0\)/s,

@@ -21,12 +21,12 @@ app.whenReady().then(async () => {
       await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }],
       })
-      for (const confirmAt of [40, 100]) {
+      for (const confirmAt of [100, 400]) {
         const result = await window.webContents.executeJavaScript(`window.runFirstSubmitMotion(${confirmAt})`)
         results.push(result)
         assert.equal(result.reduced, reduced)
-        assert.deepEqual(result.timings, reduced ? [] : [{ duration: 80, delay: 0 }],
-          'Exactly one immediate 80ms entrance; none with reduced motion')
+        assert.deepEqual(result.timings, reduced ? [] : [{ duration: 325, delay: 0, easing: 'cubic-bezier(0.33, 0, 0.2, 1)' }],
+          'Exactly one immediate entrance with the original 325ms pace and easing; none with reduced motion')
         assert.ok(result.sameRow && result.sameBubble, 'Acceptance must preserve the mounted message')
         assert.ok(result.sameAnimations, 'Start-screen cleanup must not restart the message entrance')
         assert.ok(result.historicalRowClips, 'Restore row clipping before another turn follows it')

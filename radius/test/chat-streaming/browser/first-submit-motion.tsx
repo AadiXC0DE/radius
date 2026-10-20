@@ -70,10 +70,11 @@ Object.assign(window, {
     const timings = animations.map((animation) => ({
       duration: animation.effect!.getTiming().duration,
       delay: animation.effect!.getTiming().delay,
+      easing: getComputedStyle(bubble).animationTimingFunction,
     }))
     for (const animation of animations) animation.pause()
     const path = []
-    for (const time of [0, 20, 40, 60, 80]) {
+    for (const time of [0, 81.25, 162.5, 243.75, 325]) {
       for (const animation of animations) animation.currentTime = time
       path.push({ time, ...styles() })
     }
