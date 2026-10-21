@@ -60,6 +60,20 @@ app.whenReady().then(async () => {
         assert.equal(result.settled.opacity, 1)
         assert.equal(result.final.opacity, 1)
       }
+      const composer = await window.webContents.executeJavaScript('window.runComposerMotion(true)')
+      assert.equal(composer.animated, !reduced)
+      assert.ok(composer.released, 'Cleanup releases animation and frozen logo geometry')
+      assert.ok(Math.abs(composer.beforeCleanup - composer.afterCleanup) < 0.01, 'No cleanup jump')
+      if (!reduced) {
+        assert.match(composer.bottomTransition, /^bottom 0\.18s/, 'Preserve the existing bottom adjustment timing')
+        for (const top of [composer.afterProjectRemoval, composer.afterDraftClear]) {
+          assert.ok(Math.abs(top - composer.sourceTop) < 0.01, 'Project removal and draft clearing must preserve the initial composer pose')
+        }
+        assert.ok(Math.abs(composer.logoAfterClear - composer.logoTop) < 0.01, 'Resize must not re-center the exiting logo')
+        assert.ok(Math.abs(composer.afterResize - composer.beforeResize) < 0.01, 'A mid-animation resize must not jump or restart the motion')
+        const baseline = await window.webContents.executeJavaScript('window.runComposerMotion(false)')
+        assert.ok(Math.abs(baseline.afterDraftClear - baseline.sourceTop) > 30, 'Fixture exposes the uncompensated layout jump')
+      }
     }
   }
   clearTimeout(timeout)

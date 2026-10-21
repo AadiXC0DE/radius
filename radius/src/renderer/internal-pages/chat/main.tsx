@@ -113,6 +113,7 @@ import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-vie
 import { ChatCommandResultWaiter } from './chat-command-result-waiter'
 import { FirstChatSubmit, matchesSubmittedChatDraft } from './first-chat-submit'
 import { FirstChatSubmitErrorBanner } from './first-chat-submit-error-banner'
+import { startComposerMotion } from './start-composer-motion'
 import { resolveResubmitAttachments } from './resubmit-attachments'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
@@ -2415,6 +2416,7 @@ function ChatInternalPage({
       return
     }
     firstMessageSourceTopRef.current = inputShellRef.current?.getBoundingClientRect().top ?? null
+    const stopComposerMotion = startComposerMotion(inputShellRef.current)
     document.documentElement.setAttribute('data-internal-chat-start-transition', 'true')
     setIsStartTransitioning(true)
 
@@ -2462,6 +2464,7 @@ function ChatInternalPage({
     const fallbackTimerId = window.setTimeout(finish, START_TRANSITION_FALLBACK_MS)
     startTransitionCleanupRef.current = () => {
       cancelled = true
+      stopComposerMotion()
       if (frameId !== null) window.cancelAnimationFrame(frameId)
       window.clearTimeout(fallbackTimerId)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
