@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -8,6 +8,10 @@ import type { CanonicalRadiusAgentEvent } from '@inspector/chat-core'
 import type { BrowserShellChatTurnStartRequest } from '../src/shared/chat/contracts.ts'
 import { openAgentChatDatabase } from '../src/main/lib/chat/chat-sqlite.ts'
 import { SqliteChatHistoryStore } from '../src/main/lib/chat/chat-history-store.ts'
+import { SqliteChatTurnJournal } from '../src/main/lib/chat/chat-turn-journal.ts'
+import { ChatVisualizationStore } from '../src/main/lib/chat/chat-visualization-store.ts'
+import { buildHistoricalMessageAgentRuns } from '../src/renderer/internal-pages/chat/historical-agent-runs.ts'
+import type { ChatMessage } from '@inspector/contracts'
 import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
@@ -171,6 +175,57 @@ test('turn history sync persists only the final visible assistant segment', asyn
       assistantTextMode: 'final-visible-segment',
     })
   })
+})
+
+test('durable historical replies retain the canonical source of their saved visualization without rich hydration', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-history-visualization-'))
+  try {
+    const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+    const history = new SqliteChatHistoryStore(db)
+    const journal = new SqliteChatTurnJournal(db, join(dir, 'blobs'))
+    const started = request([{ id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Show a visualization.' }] }])
+    const file = join(dir, 'chart.html')
+    const html = '<p>The original saved visualization</p>'
+    await writeFile(file, html)
+    const marker = '\uE200visualize\uE202' + JSON.stringify({ path: file }) + '\uE201'
+    journal.createTurn({ id: 'turn-1', conversationId: started.conversationId, requestId: started.requestId, model: 'test', createdAt: 1, status: 'running', activeTurnIndex: 0 })
+    const events = [
+      event(1, 'message.completed', { itemId: 'preamble', text: 'Preparing the preview.' }),
+      { ...event(2, 'message.completed', { itemId: 'final', text: marker }), runId: 'final-run' },
+      { ...event(3, 'message.completed', { itemId: 'withdrawn', text: 'Retracted response' }), runId: 'withdrawn-run' },
+      event(4, 'transcript.retracted', { targets: [{ kind: 'message', id: 'withdrawn' }] }),
+    ]
+    journal.appendEvents(events)
+    journal.flushAll()
+    await persistChatTurnCompletedHistory(started, events, { ok: true }, history)
+    await rm(file)
+    const loaded = await history.load(started.context.identity)
+    const runs = buildHistoricalMessageAgentRuns(loaded.messages as ChatMessage[], false)
+    assert.equal(runs[0].runId, 'final-run')
+    const item = runs[0].items[0]
+    assert.equal(item.kind, 'assistant')
+    if (item.kind !== 'assistant') return
+    assert.equal(item.runId, 'final-run')
+    const restored = new ChatVisualizationStore(db).load({ conversationId: started.conversationId, sourceId: item.runId!, path: file })
+    assert.equal(restored.html, html)
+    // Existing durable messages predate metadata.runId. Their fallback ID must
+    // still find the same immutable snapshot after the source disappears.
+    const legacyMessages = loaded.messages.map(message => ({ ...message,
+      metadata: { ...(message.metadata as Record<string, unknown>), runId: undefined },
+    })) as ChatMessage[]
+    const legacy = buildHistoricalMessageAgentRuns(legacyMessages, false)[0]
+    const visualizations = new ChatVisualizationStore(db)
+    const legacyIdentity = { conversationId: started.conversationId, sourceId: legacy.runId, path: file }
+    assert.equal(visualizations.load(legacyIdentity).artifactId, restored.artifactId)
+    assert.throws(() => visualizations.load({ ...legacyIdentity, conversationId: 'another-chat' }), /not available/)
+    assert.throws(() => visualizations.load({ ...legacyIdentity, sourceId: 'message-run-assistant-other-request' }), /not available/)
+    // Late capture is authorized by this turn's event and retains the canonical
+    // identity, rather than creating a second artifact under the fallback ID.
+    db.prepare('DELETE FROM chat_visualizations WHERE id = ?').run(restored.artifactId)
+    await writeFile(file, html)
+    assert.equal(visualizations.load(legacyIdentity).artifactId, restored.artifactId)
+    assert.equal(visualizations.load({ ...legacyIdentity, sourceId: 'final-run' }).artifactId, restored.artifactId)
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
 test('turn history sync persists local visible transcript for overwritten turns', async () => {

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { CHAT_VISUALIZATION_LOAD, CHAT_VISUALIZATION_SAVE_STATE, CHAT_VISUALIZATION_PREPARE_FRAME, CHAT_VISUALIZATION_RELEASE_FRAME, type ChatVisualizationApi } from '@shared/chat/visualization-contracts'
 import {
   SENTRY_DIAGNOSTICS_CHANGED_EVENT,
   SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL,
@@ -1526,6 +1527,12 @@ const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
 }
 
 export const browserShell = {
+  visualizations: {
+    load: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_LOAD, request),
+    saveState: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_SAVE_STATE, request),
+    prepareFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_PREPARE_FRAME, request),
+    releaseFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_RELEASE_FRAME, request),
+  } satisfies ChatVisualizationApi,
   automation: {
     onRequest: (callback: (request: RadiusAutomationRendererRequest) => void) => {
       const listener = (_event: IpcRendererEvent, request: RadiusAutomationRendererRequest) => {

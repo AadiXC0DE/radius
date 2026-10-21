@@ -1,0 +1,51 @@
+<div id="viz-test" aria-label="Test component">
+  <div class="viz-carousel" aria-label="Design alternatives">
+    <section data-variant="Pearl"><h2>Pearl</h2><button class="btn" id="increment">Count: 0</button></section>
+    <section data-variant="Iris" hidden><h2>Iris</h2><p>Second design</p></section>
+  </div>
+  <div class="viz-row">
+    <button class="btn" id="followup">Ask about selection</button>
+    <a href="https://example.com/visualization-test">Example link</a>
+    <button class="btn" id="isolation">Check isolation</button>
+  </div>
+  <output id="isolation-result" aria-live="polite"></output>
+  <output id="instance"></output>
+  <i data-lucide="sparkles" aria-label="Sparkles icon"></i>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('viz-test');
+  const counter = document.getElementById('increment');
+  document.getElementById('instance').textContent = 'Instance: ' + Math.random().toString(36).slice(2);
+  let count = window.openai.widgetState?.modelContent?.count ?? 0;
+  function render() { counter.textContent = 'Count: ' + count; }
+  render();
+  counter.onclick = async () => {
+    count++; render();
+    await window.openai.setWidgetState({ modelContent: { count }, privateContent: { marker: 'TEST_PRIVATE_DO_NOT_SEND' } });
+  };
+  window.addEventListener('openai:set_globals', event => {
+    if (event.detail.globals.widgetState) { count = event.detail.globals.widgetState.modelContent?.count ?? 0; render(); }
+  });
+  document.getElementById('followup').onclick = () => window.openai.sendFollowUpMessage({ prompt: 'Explain this selection.', title: 'Ask about selection' }).catch(() => {});
+  document.getElementById('isolation').onclick = async () => {
+    let parentBlocked = false;
+    let networkBlocked = false;
+    try { void parent.document.body; } catch { parentBlocked = true; }
+    try { await fetch('https://example.invalid/blocked'); } catch { networkBlocked = true; }
+    document.getElementById('isolation-result').textContent = JSON.stringify({ parentBlocked, networkBlocked,
+      nodeAbsent: typeof require === 'undefined' && typeof process === 'undefined', hostAbsent: typeof browserShell === 'undefined' });
+  };
+  const design = { radius: 8, accent: '#aa66bb', playing: true, density: 'Comfortable' };
+  const tweak = new Tweak({ container: root, onChange: () => {
+    root.style.borderRadius = design.radius + 'px';
+    counter.style.color = design.accent;
+    root.dataset.playing = String(design.playing);
+    root.dataset.density = design.density;
+  } });
+  tweak.addSlider(design, 'radius', { label: 'Corner radius', min: 0, max: 40, unit: 'px' });
+  tweak.addColorPicker(design, 'accent', { label: 'Accent' });
+  tweak.addToggle(design, 'playing', { label: 'Playing' });
+  tweak.addSelect(design, 'density', { label: 'Density', options: ['Comfortable', 'Compact'] });
+})();
+</script>

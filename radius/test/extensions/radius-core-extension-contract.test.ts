@@ -813,6 +813,26 @@ test('Corona credentials host path delegates refs to native and remains fill-onl
   }
 })
 
+test('visualization APIs use the bound chat conversation for storage and frame URLs', async () => {
+  const requests: unknown[] = []
+  const restoreWindow = installFakeBrowserShell({ browserShell: {
+    visualizations: {
+      load: async (request: unknown) => { requests.push(request); return { html: '<p>Saved</p>' } },
+      saveState: async (request: unknown) => { requests.push(request) },
+      prepareFrame: async (request: unknown) => { requests.push(request); return 'radius-visualization://token/preview' },
+      releaseFrame: async (request: unknown) => { requests.push(request) },
+    },
+  } })
+  try {
+    const scope = { surfaceName: 'chat' as const, chatConversationId: 'chat:bound', href: buildRadiusCoreExtensionSurfaceUrl('chat') ?? '' }
+    for (const method of ['Load', 'SaveState', 'PrepareFrame', 'ReleaseFrame']) {
+      await invokeRadiusCoreBrowserShellPath(`chat.visualization${method}`, [{ conversationId: 'chat:forged', sourceId: 'run' }], scope)
+    }
+    assert.deepEqual(requests, Array.from({ length: 4 }, () => ({ conversationId: 'chat:bound', sourceId: 'run' })))
+    await assert.rejects(() => invokeRadiusCoreBrowserShellPath('chat.visualizationLoad', [{}], { ...scope, chatConversationId: null }), /bound conversation/)
+  } finally { restoreWindow() }
+})
+
 test('Corona fs host paths delegate to the browser shell file APIs', async () => {
   const readRequests: unknown[] = []
   const listRequests: unknown[] = []

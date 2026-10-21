@@ -14,6 +14,7 @@
 
 import * as React from 'react'
 import type { Components } from 'react-markdown'
+import type { VisualizationHost } from '@inspector/chat-core/visualization'
 
 import type { AgentPermissionDecisionId, AgentPlanProposal } from '@inspector/chat-core'
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
@@ -88,6 +89,7 @@ export interface InspectorToolRenderers {
 }
 
 export interface ToolHostContextValue {
+  visualization?: VisualizationHost
   /** True while the agent is actively streaming. Drives spinner / shimmer. */
   isGlobalStreaming: boolean
   /**

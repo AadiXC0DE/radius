@@ -1,0 +1,203 @@
+(() => {
+  // This bootstrap runs before any generated code. Keep the port and intrinsics
+  // in this closure; the fragment gets only the deliberately small public API.
+  const parse = JSON.parse;
+  const stringify = JSON.stringify;
+  const apply = Reflect.apply;
+  const parentWindow = parent;
+  const postMessage = MessagePort.prototype.postMessage;
+  const addPortListener = MessagePort.prototype.addEventListener;
+  const startPort = MessagePort.prototype.start;
+  const getData = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
+  const getSource = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'source').get;
+  const getPorts = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'ports').get;
+  const stop = Event.prototype.stopImmediatePropagation;
+  const encode = TextEncoder.prototype.encode.bind(new TextEncoder());
+  const initial = document.getElementById('radius-visualization-initial');
+  const globals = parse(initial.textContent);
+  initial.remove();
+  let state = globals.widgetState;
+  let theme = globals.theme;
+  let port = null;
+  let nextRequest = 0;
+  let nextGroup = 0;
+  let annotating = false;
+  let previewOriginal = false;
+  const pending = new Map();
+  const groups = new Map();
+  const values = { ...(globals.designState?.values || {}) };
+  const outbox = [];
+  const post = (type, payload = {}) => {
+    const message = { type, ...payload };
+    if (port) apply(postMessage, port, [message]);
+    else if (outbox.length < 64) outbox.push(message);
+  };
+  const request = (type, payload) => new Promise((resolve, reject) => {
+    const id = ++nextRequest;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The chat host did not respond.')); }, 30000);
+    pending.set(id, { resolve, reject, timer });
+    post(type, { ...payload, id });
+  });
+  const dispatchGlobals = () => window.dispatchEvent(new CustomEvent('openai:set_globals', {
+    detail: { globals: { widgetState: state, theme, visualizationTheme: theme, statePersistence: 'conversation', stateModelContext: 'follow-up' } },
+  }));
+  const jsonState = next => {
+    if (!next || typeof next !== 'object' || Array.isArray(next)
+      || Object.keys(next).some(key => !['modelContent', 'privateContent'].includes(key))) throw new TypeError('Invalid widget state.');
+    const serialized = stringify({ modelContent: next.modelContent ?? null, privateContent: next.privateContent ?? null }, (_, value) => {
+      if (value === undefined || typeof value === 'function' || typeof value === 'symbol'
+        || (typeof value === 'number' && !Number.isFinite(value))) throw new TypeError('State must contain only JSON values.');
+      return value;
+    });
+    if (encode(serialized).length > 16384) throw new TypeError('Widget state must be at most 16 KiB.');
+    return parse(serialized);
+  };
+  const api = {
+    get widgetState() { return state; },
+    get theme() { return theme; },
+    get visualizationTheme() { return theme; },
+    statePersistence: 'conversation',
+    stateModelContext: 'follow-up',
+    visualizationStyleVariables: {},
+    async setWidgetState(next) {
+      state = jsonState(next);
+      dispatchGlobals();
+      await request('widget-state-write', { state });
+    },
+    openExternal({ href }) {
+      if (navigator.userActivation?.isActive) return request('open-external', { href });
+      return Promise.reject(new Error('Opening a link requires a user action.'));
+    },
+    sendFollowUpMessage({ prompt, title }) {
+      if (navigator.userActivation?.isActive) return request('follow-up', { prompt, title });
+      return Promise.reject(new Error('Sending a follow-up requires a user action.'));
+    },
+  };
+  Object.defineProperty(window, 'openai', { value: Object.freeze(api), configurable: false });
+  function applyTheme(next) {
+    theme = next === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    dispatchGlobals();
+  }
+  let heightScheduled = false;
+  function measure() {
+    if (heightScheduled) return;
+    heightScheduled = true;
+    requestAnimationFrame(() => {
+      heightScheduled = false;
+      post('height', { height: Math.ceil(Math.max(document.body.scrollHeight, document.body.getBoundingClientRect().height)) });
+    });
+  }
+  let lastGroups = '';
+  function publishGroups() {
+    const result = [...groups.values()].filter(group => group.container.isConnected).map(group => ({
+      id: group.id,
+      label: group.container.getAttribute('aria-label') || 'Design',
+      visible: !group.container.closest('[hidden]'),
+      controls: group.controls.map(({ object, property, ...control }) => ({ ...control, value: object[property] })),
+    }));
+    const json = stringify(result);
+    if (json !== lastGroups) { lastGroups = json; post('design-controls', { groups: result }); }
+  }
+  function validValue(control, value) {
+    if (control.kind === 'slider') return typeof value === 'number' && Number.isFinite(value) && value >= control.min && value <= control.max;
+    if (control.kind === 'toggle') return typeof value === 'boolean';
+    if (control.kind === 'color') return typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value);
+    return typeof value === 'string' && control.options.some(option => option.value === value);
+  }
+  class Tweak {
+    constructor({ container, onChange } = {}) {
+      if (!(container instanceof Element) || groups.size >= 32) throw new TypeError('Tweak needs a live component element.');
+      this.id = `component-${nextGroup++}`;
+      this.supported = true;
+      groups.set(this.id, { id: this.id, container, onChange: typeof onChange === 'function' ? onChange : () => {}, controls: [] });
+    }
+    add(kind, object, property, options = {}) {
+      const group = groups.get(this.id);
+      if (!group || group.controls.length >= 12) return this;
+      const id = `${this.id}:${property}`;
+      const control = { id, kind, object, property, label: String(options.label || property).slice(0, 250),
+        reference: typeof options.reference === 'string' && /^[\w./:@$#-]{1,250}$/.test(options.reference) ? options.reference : undefined,
+        initial: object[property] };
+      if (kind === 'slider') Object.assign(control, { min: options.min ?? 0, max: options.max ?? 100, step: options.step ?? 1, unit: String(options.unit || '').slice(0, 20) });
+      if (kind === 'select') control.options = (options.options || []).slice(0, 12).map(option => typeof option === 'string' ? { label: option, value: option } : { label: String(option.label), value: String(option.value) });
+      if (!validValue(control, control.initial)) throw new TypeError('Invalid initial design control value.');
+      group.controls.push(control);
+      if (Object.hasOwn(values, id) && validValue(control, values[id])) { object[property] = values[id]; group.onChange(); }
+      queueMicrotask(publishGroups);
+      return this;
+    }
+    addSlider(object, property, options) { return this.add('slider', object, property, options); }
+    addColorPicker(object, property, options) { return this.add('color', object, property, options); }
+    addToggle(object, property, options) { return this.add('toggle', object, property, options); }
+    addSelect(object, property, options) { return this.add('select', object, property, options); }
+    dispose() { groups.delete(this.id); publishGroups(); }
+  }
+  Object.defineProperty(window, 'Tweak', { value: Tweak, configurable: false });
+  function updateDesign(data) {
+    if (data.type === 'design-preview') previewOriginal = data.original === true;
+    for (const group of groups.values()) {
+      let changed = false;
+      for (const control of group.controls) {
+        if (data.type === 'design-reset') delete values[control.id];
+        if (data.type === 'design-change' && data.id === control.id && validValue(control, data.value)) values[control.id] = data.value;
+        const next = previewOriginal ? control.initial : (values[control.id] ?? control.initial);
+        if (control.object[control.property] !== next) { control.object[control.property] = next; changed = true; }
+      }
+      if (changed) group.onChange();
+    }
+    publishGroups();
+    measure();
+  }
+  window.addEventListener('message', event => {
+    const data = apply(getData, event, []);
+    const ports = apply(getPorts, event, []);
+    if (port || apply(getSource, event, []) !== parentWindow || data?.type !== 'radius-visualization-initialize' || ports.length !== 1) return;
+    apply(stop, event, []);
+    port = ports[0];
+    apply(addPortListener, port, ['message', event => {
+      const data = apply(getData, event, []);
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'result') {
+        const item = pending.get(data.id);
+        if (item) { pending.delete(data.id); clearTimeout(item.timer); data.ok ? item.resolve() : item.reject(new Error(data.error || 'The action was cancelled.')); }
+      } else if (data.type === 'theme') applyTheme(data.theme);
+      else if (data.type === 'widget-state') { state = jsonState(data.state); dispatchGlobals(); }
+      else if (data.type === 'measure') measure();
+      else if (data.type === 'annotate') { annotating = data.enabled === true; document.documentElement.classList.toggle('radius-annotating', annotating); }
+      else if (['design-change', 'design-reset', 'design-preview'].includes(data.type)) updateDesign(data);
+    }]);
+    apply(startPort, port, []);
+    for (const message of outbox.splice(0)) apply(postMessage, port, [message]);
+    post('ready');
+    publishGroups();
+    measure();
+  }, { capture: true });
+  window.addEventListener('click', event => {
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!element) return;
+    if (annotating && event.isTrusted) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      const variant = element.closest('[data-variant]')?.getAttribute('data-variant') || '';
+      const label = (element.getAttribute('aria-label') || element.textContent || element.tagName).trim().slice(0, 250);
+      let selector = element.id ? `#${CSS.escape(element.id)}` : element.tagName.toLowerCase();
+      if (!element.id && element.parentElement) selector += `:nth-child(${[...element.parentElement.children].indexOf(element) + 1})`;
+      post('annotation', { label, selector, variant });
+      return;
+    }
+    const anchor = element.closest('a[href]');
+    if (!anchor) return;
+    event.preventDefault();
+    const href = anchor.getAttribute('href');
+    if (href.startsWith('#')) {
+      try { const target = document.getElementById(decodeURIComponent(href.slice(1))); if (target) post('scroll-to', { top: target.getBoundingClientRect().top + scrollY }); } catch {}
+    } else if (event.isTrusted) void api.openExternal({ href }).catch(() => {});
+  }, { capture: true });
+  window.addEventListener('keydown', event => { if (event.key === 'Escape') post('escape'); });
+  new ResizeObserver(measure).observe(document.body);
+  new MutationObserver(() => { publishGroups(); measure(); }).observe(document.body, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
+  window.addEventListener('load', measure);
+  applyTheme(theme);
+  document.currentScript?.remove();
+})();

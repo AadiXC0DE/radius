@@ -2,6 +2,7 @@ import { app, protocol } from 'electron'
 
 import { BROWSER_SHELL_FILE_PREVIEW_SCHEME } from '@main/lib/files/file-preview-stream'
 import { RADIUS_WEBUI_PRIVILEGED_SCHEME } from '@shared/radius-webui-resource-bundles'
+import { CHAT_VISUALIZATION_SCHEME } from '@shared/chat/visualization-contracts'
 
 let registered = false
 
@@ -20,6 +21,7 @@ export function registerRadiusWebUiSchemeBeforeReady(): void {
   }
   protocol.registerSchemesAsPrivileged([
     RADIUS_WEBUI_PRIVILEGED_SCHEME,
+    { scheme: CHAT_VISUALIZATION_SCHEME, privileges: { standard: true, secure: true } },
     {
       scheme: BROWSER_SHELL_FILE_PREVIEW_SCHEME,
       privileges: {

@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@inspector/ui'
 import { normalizeCodeFences, type MarkdownMessageVariant } from './MarkdownMessage'
 import { rehypeStreamingTokens } from './rehypeStreamingTokens'
+import { VisualizationMarkdown } from '../visualization/VisualizationMarkdown'
 
 const remarkPlugins = [remarkGfm]
 // Pre-built plugin tuples avoid identity churn across renders.
@@ -17,6 +18,7 @@ const settledRehypePlugins: Array<unknown> = []
 type MemoizedMarkdownMessageProps = {
   text: string
   id: string
+  visualizationSourceId?: string
   variant?: MarkdownMessageVariant
   className?: string
   components?: Partial<Components>
@@ -27,6 +29,8 @@ type MemoizedMarkdownMessageProps = {
 export const MemoizedMarkdownMessage = React.memo(
   function MemoizedMarkdownMessage({
     text,
+    id,
+    visualizationSourceId,
     variant = 'assistant',
     className,
     components,
@@ -61,17 +65,19 @@ export const MemoizedMarkdownMessage = React.memo(
           className,
         )}
       >
-        <Streamdown
-          mode="streaming"
-          components={mergedComponents as never}
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={(isStreaming ? streamingRehypePlugins : settledRehypePlugins) as never}
-          isAnimating={isStreaming}
-          parseIncompleteMarkdown={isStreaming}
-          controls={false}
-        >
-          {normalizedText}
-        </Streamdown>
+        <VisualizationMarkdown text={normalizedText} sourceId={visualizationSourceId ?? id} isStreaming={isStreaming} enabled={variant === 'assistant'}>
+          {markdown => <Streamdown
+            mode="streaming"
+            components={mergedComponents as never}
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={(isStreaming ? streamingRehypePlugins : settledRehypePlugins) as never}
+            isAnimating={isStreaming}
+            parseIncompleteMarkdown={isStreaming}
+            controls={false}
+          >
+            {markdown}
+          </Streamdown>}
+        </VisualizationMarkdown>
       </div>
     )
   },

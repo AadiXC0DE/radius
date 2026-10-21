@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import * as visualizationModule from '../../../packages/chat-core/src/visualization.ts'
+const { splitVisualizationMarkdown, normalizeVisualizationWidgetState, visualizationExternalUrl, VISUALIZATION_START, VISUALIZATION_END } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
+import { ChatVisualizationStore, readVisualizationFragment } from '../../src/main/lib/chat/chat-visualization-store.ts'
+import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
+import { SqliteChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
+import * as documentModule from '../../../packages/chat-ui/src/visualization/visualization-document.ts'
+const { buildVisualizationDocument } = (Reflect.get(documentModule, 'default') ?? documentModule) as typeof documentModule
+
+const marker = (path: string) => `${VISUALIZATION_START}${JSON.stringify({ path, mode: 'wide' })}${VISUALIZATION_END}`
+
+test('HTML and script replacement tokens are inserted verbatim into the runtime template', () => {
+  const html = '<p>$$ $& $` $\'</p><script>const literal = "$$ $& $` $\'";</script>'
+  const assets = { css: '', kit: '<main><!--__INLINE_VISUALIZATION_FRAGMENT__--></main>', bridge: '', calendar: '', lucide: '', floatingCore: '', floatingDom: '' }
+  const result = buildVisualizationDocument({ artifactId: 'test', html, widgetState: null, designState: {} }, assets, 'light')
+  assert.ok(result.includes(`<main>${html}</main>`))
+  assert.equal(result.split(html).length, 2)
+})
+
+test('recognizes standalone markers, preserves Markdown and stable keys during streaming', () => {
+  const first = splitVisualizationMarkdown(`Before\n\n${marker('/tmp/chart.html')}\n`, true)
+  const next = splitVisualizationMarkdown(`Before\n\n${marker('/tmp/chart.html')}\nAfter`, true)
+  assert.equal(first[1].kind, 'visualization')
+  assert.equal(first[1].key, next[1].key)
+  assert.equal(next[2].kind, 'markdown')
+  assert.equal(splitVisualizationMarkdown('Before\n' + VISUALIZATION_START + '{"pa', true)[1].kind, 'pending')
+  assert.equal(splitVisualizationMarkdown(VISUALIZATION_START + '{"pa', false)[0].kind, 'markdown')
+})
+
+test('never executes quoted, inline, fenced, indented, or malformed markers', () => {
+  for (const text of [`\`${marker('/tmp/a.html')}\``, `Example ${marker('/tmp/a.html')}`, `> ${marker('/tmp/a.html')}`,
+    `    ${marker('/tmp/a.html')}`, `\t${marker('/tmp/a.html')}`, `\`\`\`text\n${marker('/tmp/a.html')}\n\`\`\``,
+    `~~~~\n${marker('/tmp/a.html')}\n~~~~`, `${VISUALIZATION_START}{bad}${VISUALIZATION_END}`, marker('/etc/passwd')]) {
+    assert.ok(splitVisualizationMarkdown(text).every(part => part.kind === 'markdown'), text)
+  }
+})
+
+test('rejects invalid state and external URL schemes; private and model fields stay distinct', () => {
+  assert.deepEqual(normalizeVisualizationWidgetState({ modelContent: { choice: 3 } }), { modelContent: { choice: 3 }, privateContent: null })
+  for (const state of [null, [], { modelContent: NaN }, { modelContent: 'x'.repeat(17000) }, { imageIds: ['x'] }]) {
+    assert.throws(() => normalizeVisualizationWidgetState(state))
+  }
+  for (const href of ['javascript:alert(1)', 'file:///etc/passwd', 'radius://settings', 'data:text/html,hi', 'https://a:b@example.com']) assert.equal(visualizationExternalUrl(href), null)
+  assert.equal(visualizationExternalUrl('https://example.com'), 'https://example.com/')
+})
+
+test('artifact snapshots survive source changes/deletion and store reconstruction, scoped by conversation and source', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'radius-viz-'))
+  const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+  try {
+    const file = join(dir, 'chart.html')
+    writeFileSync(file, '<button>First</button>')
+    const store = new ChatVisualizationStore(db)
+    const identity = { conversationId: 'chat', sourceId: 'run-1', path: file }
+    assert.throws(() => store.load(identity), /not available/)
+    const first = store.capture(identity)
+    store.saveState({ conversationId: 'chat', artifactId: first.artifactId, widgetState: { modelContent: { choice: 2 }, privateContent: { tab: 'a' } }, designState: { values: { x: 5 } } })
+    writeFileSync(file, '<button>Second</button>')
+    assert.equal(store.capture(identity).html, '<button>First</button>')
+    assert.equal(store.capture({ ...identity, sourceId: 'run-2' }).html, '<button>Second</button>')
+    rmSync(file)
+    const restored = new ChatVisualizationStore(db).load(identity)
+    assert.equal(restored.html, '<button>First</button>')
+    assert.deepEqual(restored.widgetState, { modelContent: { choice: 2 }, privateContent: { tab: 'a' } })
+    assert.deepEqual(restored.designState, { values: { x: 5 } })
+    assert.throws(() => store.saveState({ conversationId: 'other', artifactId: first.artifactId, designState: {} }), /does not belong/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('completed canonical messages capture artifacts before any renderer loads them and pruning deletes them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'radius-viz-journal-'))
+  const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+  try {
+    const file = join(dir, 'chart.html')
+    writeFileSync(file, '<div>Saved by the journal</div>')
+    const journal = new SqliteChatTurnJournal(db, join(dir, 'blobs'))
+    journal.createTurn({ id: 'turn', conversationId: 'chat', requestId: 'request', model: 'test', createdAt: 1, status: 'running', activeTurnIndex: 0 })
+    journal.appendEvents([{ protocolVersion: 1, eventId: 'message', turnId: 'turn', runId: 'run', conversationId: 'chat', seq: 1,
+      kind: 'message.completed', createdAt: 2, source: 'test', status: 'completed', payload: { text: marker(file) } } as never])
+    rmSync(file)
+    const store = new ChatVisualizationStore(db)
+    assert.equal(store.load({ conversationId: 'chat', sourceId: 'run', path: file }).html, '<div>Saved by the journal</div>')
+    journal.flushAll()
+    db.prepare('DELETE FROM turns WHERE id = ?').run('turn')
+    assert.equal((db.prepare('SELECT count(*) AS n FROM chat_visualizations').get() as { n: number }).n, 0)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('design state persists twenty full Unicode annotations while widget state remains limited to 16 KiB', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'radius-viz-design-'))
+  const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+  try {
+    const path = join(dir, 'chart.html')
+    writeFileSync(path, '<div>Design</div>')
+    const identity = { conversationId: 'chat', sourceId: 'run', path }
+    const store = new ChatVisualizationStore(db)
+    const { artifactId } = store.capture(identity)
+    const designState = { values: { accent: '#112233' }, annotations: Array.from({ length: 20 }, () => ({
+      label: '界'.repeat(250), selector: '界'.repeat(1000), variant: '界'.repeat(250), note: '界'.repeat(2000),
+    })) }
+    store.saveState({ conversationId: 'chat', artifactId, designState })
+    assert.deepEqual(new ChatVisualizationStore(db).load(identity).designState, designState)
+    assert.throws(() => store.saveState({ conversationId: 'chat', artifactId, widgetState: { modelContent: 'x'.repeat(17000) } }), /16 KiB/)
+    // Both UTF-8 encoding and JSON syntax count toward the design budget.
+    const atLimit = { text: '界'.repeat(87370), pad: '' }
+    atLimit.pad = 'x'.repeat(256 * 1024 - Buffer.byteLength(JSON.stringify(atLimit)))
+    assert.equal(Buffer.byteLength(JSON.stringify(atLimit)), 256 * 1024)
+    store.saveState({ conversationId: 'chat', artifactId, designState: atLimit })
+    assert.throws(() => store.saveState({ conversationId: 'chat', artifactId, designState: { ...atLimit, pad: atLimit.pad + 'x' } }), /256 KiB/)
+    assert.deepEqual(store.load(identity).designState, atLimit)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('file reader rejects symlinks, documents, invalid UTF-8, and oversized files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'radius-viz-files-'))
+  try {
+    const file = join(dir, 'chart.html')
+    for (const content of ['<!doctype html><p>full document</p>', '<body>body</body>', 'x'.repeat(1_000_001), Buffer.from([0xff])]) {
+      writeFileSync(file, content)
+      assert.throws(() => readVisualizationFragment(file))
+    }
+    writeFileSync(file, '<p>Valid</p>')
+    symlinkSync(file, join(dir, 'link.html'))
+    assert.throws(() => readVisualizationFragment(join(dir, 'link.html')))
+    assert.equal(readVisualizationFragment(file), '<p>Valid</p>')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
