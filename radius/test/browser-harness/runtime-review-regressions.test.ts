@@ -198,3 +198,22 @@ test('read wrappers restore correctly when the newer evaluation completes first'
     assert.equal(Object.getOwnPropertyDescriptor(dom.window.Node.prototype, 'textContent')!.get, original)
   } finally { dom.window.close() }
 })
+
+
+test('overlay recovery is never replayed after a lost acknowledgement in either frame', async () => {
+  const { HelperWorld } = await import('../../src/main/features/browser-harness/page-session/helper-world.ts')
+  for (const inFrame of [false, true]) {
+    let evaluations = 0
+    const helper = new HelperWorld({ send: async (_method: string, _params: unknown, _session: unknown, label: string) => {
+      evaluations++
+      assert.equal(label, 'locator.overlayRecovery')
+      throw new Error('Cannot find context with specified id')
+    } } as any)
+    helper.ensureMainWorldContext = async () => 1
+    helper.ensureFrameContext = async () => 2
+    const args = [{ kind: 'css', value: '#close' }, 'overlayRecovery', { kind: 'dismiss', cssPath: '#close' }]
+    await assert.rejects(inFrame ? helper.callHelperInFrame('frame-session', 'frame', 'performLocatorAction', args)
+      : helper.callHelper('performLocatorAction', args), /Cannot find context/)
+    assert.equal(evaluations, 1)
+  }
+})

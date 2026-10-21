@@ -64,7 +64,7 @@ function serializeEvaluationArgs(args: unknown[], context: string): string {
 // Retry a bounded number of times, each after the new document has (or has
 // had a chance to) reach DOMContentLoaded, so the retry binds to the real
 // document rather than the transient initial one.
-const INPUT_HELPER_ACTIONS = new Set(['focusPrepared', 'clickPrepared', 'focus', 'blur', 'selectText', 'dispatchEvent', 'selectOption', 'dragAndDrop', 'fill', 'clear', 'replaceText'])
+const INPUT_HELPER_ACTIONS = new Set(['focusPrepared', 'clickPrepared', 'focus', 'blur', 'selectText', 'dispatchEvent', 'selectOption', 'dragAndDrop', 'fill', 'clear', 'replaceText', 'overlayRecovery'])
 function helperInputLabel(method: string, args: unknown[]): string | undefined {
   if (method === 'performLocatorAction' && INPUT_HELPER_ACTIONS.has(String(args[1]))) return `locator.${String(args[1])}`
   if (method === 'selectModernControlOption') return method
