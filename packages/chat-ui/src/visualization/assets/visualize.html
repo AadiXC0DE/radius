@@ -400,21 +400,21 @@
       // https://github.com/openai/openai/blob/master/codex/codex-apps/webview/src/icons/chevron.svg
       controls.innerHTML = `
       <button type="button" class="viz-carousel-previous cursor-interaction"><i data-lucide="chevron-left" aria-hidden="true"></i></button>
-      <details class="viz-carousel-picker">
-        <summary class="cursor-interaction">
+      <div class="viz-carousel-picker">
+        <button type="button" class="viz-carousel-trigger cursor-interaction" aria-haspopup="menu" aria-expanded="false">
           <span class="viz-carousel-count tabular-nums"></span>
           <span class="viz-carousel-name"></span>
           <svg class="viz-carousel-caret" width="14" height="14" viewBox="0 0 20 21" fill="none" aria-hidden="true" focusable="false">
             <path d="M15.2793 7.71101C15.539 7.45131 15.961 7.45131 16.2207 7.71101C16.4804 7.97071 16.4804 8.39272 16.2207 8.65242L10.4707 14.4024C10.211 14.6621 9.78902 14.6621 9.52932 14.4024L3.77932 8.65242L3.69436 8.54792C3.52385 8.28979 3.55205 7.93828 3.77932 7.71101C4.00659 7.48374 4.3581 7.45554 4.61623 7.62605L4.72073 7.71101L10 12.9903L15.2793 7.71101Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" />
           </svg>
-        </summary>
-        <div class="viz-carousel-options"></div>
-      </details>
+        </button>
+        <div class="viz-carousel-options" role="menu" hidden></div>
+      </div>
       <button type="button" class="viz-carousel-next cursor-interaction"><i data-lucide="chevron-right" aria-hidden="true"></i></button>`;
       const previous = controls.querySelector(".viz-carousel-previous");
       const next = controls.querySelector(".viz-carousel-next");
       const picker = controls.querySelector(".viz-carousel-picker");
-      const summary = picker.querySelector("summary");
+      const summary = picker.querySelector(".viz-carousel-trigger");
       const count = controls.querySelector(".viz-carousel-count");
       const name = controls.querySelector(".viz-carousel-name");
       const options = controls.querySelector(".viz-carousel-options");
@@ -430,42 +430,28 @@
       next.setAttribute("aria-label", root.dataset.nextLabel ?? "Next variant");
 
       let active = 0;
-      let mousePointerId = null;
-      let summaryPointerHandled = false;
-      summary.addEventListener("pointerdown", (event) => {
-        summaryPointerHandled =
-          event.pointerType === "mouse" && event.button === 0 && !event.ctrlKey;
-        if (!summaryPointerHandled) {
-          return;
-        }
-        event.preventDefault();
-        summary.focus({ preventScroll: true });
-        picker.open = !picker.open;
-        mousePointerId = picker.open ? event.pointerId : null;
-      });
-      summary.addEventListener("click", (event) => {
-        if (summaryPointerHandled && event.detail > 0) {
-          event.preventDefault();
-        }
-      });
+      let open = false;
+      const sizePicker = () => {
+        root.style.setProperty("--viz-carousel-picker-height", `${open ? options.offsetHeight : 0}px`);
+      };
+      const setOpen = (value) => {
+        open = value;
+        options.hidden = !open;
+        summary.setAttribute("aria-expanded", String(open));
+        sizePicker();
+      };
+      // Toggle after a completed activation, not on pointerdown: expanding a
+      // short carousel can move the trigger before pointerup and lose the click.
+      summary.addEventListener("click", () => setOpen(!open));
       const choices = panels.map((panel, index) => {
         const choice = document.createElement("button");
         choice.type = "button";
+        choice.setAttribute("role", "menuitem");
         choice.className = "cursor-interaction";
         choice.textContent = panel.dataset.variant;
         choice.addEventListener("click", () => {
           select(index);
           summary.focus();
-        });
-        choice.addEventListener("pointerup", (event) => {
-          if (
-            picker.open &&
-            event.pointerType === "mouse" &&
-            event.button === 0 &&
-            event.pointerId === mousePointerId
-          ) {
-            choice.click();
-          }
         });
         options.appendChild(choice);
         return choice;
@@ -483,8 +469,7 @@
         root.dataset.activeVariant = panels[active].dataset.variant;
         count.textContent = `${active + 1} / ${panels.length}`;
         name.textContent = panels[active].dataset.variant;
-        picker.open = false;
-        mousePointerId = null;
+        setOpen(false);
         if (changed) {
           status.textContent = `${count.textContent}: ${name.textContent}`;
         }
@@ -496,10 +481,9 @@
         select((active + 1) % panels.length),
       );
       picker.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && picker.open) {
+        if (event.key === "Escape" && open) {
           event.preventDefault();
-          picker.open = false;
-          mousePointerId = null;
+          setOpen(false);
           summary.focus();
           return;
         }
@@ -512,57 +496,30 @@
           nextIndex = index < 0 ? active : (index + 1) % choices.length;
         } else if (event.key === "ArrowUp") {
           nextIndex = index < 0 ? active : (index + choices.length - 1) % choices.length;
-        } else if (picker.open && event.key === "Home") {
+        } else if (open && event.key === "Home") {
           nextIndex = 0;
-        } else if (picker.open && event.key === "End") {
+        } else if (open && event.key === "End") {
           nextIndex = choices.length - 1;
         } else {
           return;
         }
         event.preventDefault();
-        picker.open = true;
+        setOpen(true);
         choices[nextIndex].focus();
       });
-      picker.addEventListener("focusout", (event) => {
-        if (!picker.contains(event.relatedTarget)) {
-          picker.open = false;
-          mousePointerId = null;
-        }
-      });
       const dismiss = (event) => {
-        if (!summary.contains(event.target)) {
-          mousePointerId = null;
-        }
-        if (!picker.contains(event.target)) {
-          picker.open = false;
-        }
+        if (!picker.contains(event.target)) setOpen(false);
       };
-      const endPointerSelection = () => {
-        mousePointerId = null;
-      };
-      const sizePicker = () => {
-        root.style.setProperty(
-          "--viz-carousel-picker-height",
-          `${picker.open ? options.offsetHeight : 0}px`,
-        );
-      };
-      picker.addEventListener("toggle", sizePicker);
-      window.addEventListener("resize", sizePicker);
+      // focusin has an actual destination. focusout can have relatedTarget=null
+      // while an embedded frame changes focus, before a menu click is delivered.
+      document.addEventListener("focusin", dismiss);
       document.addEventListener("pointerdown", dismiss);
-      document.addEventListener("pointerup", endPointerSelection);
-      document.addEventListener("pointercancel", endPointerSelection);
-      window.addEventListener("blur", endPointerSelection);
-      window.addEventListener(
-        "pagehide",
-        () => {
-          document.removeEventListener("pointerdown", dismiss);
-          document.removeEventListener("pointerup", endPointerSelection);
-          document.removeEventListener("pointercancel", endPointerSelection);
-          window.removeEventListener("blur", endPointerSelection);
-          window.removeEventListener("resize", sizePicker);
-        },
-        { once: true },
-      );
+      window.addEventListener("resize", sizePicker);
+      window.addEventListener("pagehide", () => {
+        document.removeEventListener("focusin", dismiss);
+        document.removeEventListener("pointerdown", dismiss);
+        window.removeEventListener("resize", sizePicker);
+      }, { once: true });
       root.append(controls, status);
       select(0);
     }

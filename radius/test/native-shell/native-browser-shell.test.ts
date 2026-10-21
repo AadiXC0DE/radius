@@ -3601,3 +3601,37 @@ test('native per-pane PWA install is an AppKit control backed by Chromium instal
     /openPwaAppWindow\(request, BrowserWindow\.fromWebContents\(event\.sender\)\)/,
   )
 })
+
+
+test('agent control identity survives native projection without changing browser structure', () => {
+  const { input } = nativeShellTestState()
+  const state = sanitizeNativeBrowserShellState(selectNativeBrowserShellState({
+    ...input, agentControlIds: new Map([[3, 'request:turn']]),
+  }))
+  assert.equal(state.tabs.find(tab => tab.tabId === 3)?.agentControlId, 'request:turn')
+  assert.equal(state.tabs.find(tab => tab.tabId === 2)?.agentControlId, undefined)
+  assert.deepEqual(state.splitLayout, selectNativeBrowserShellState(input).splitLayout)
+  assert.equal(sanitizeNativeBrowserShellState({ tabs: [{ tabId: 1, agentControlId: 'x'.repeat(1001) }] }).tabs[0]?.agentControlId, undefined)
+})
+
+test('native agent buttons route the presented run identity and reject missing or dead targets', async () => {
+  const { state, tabs } = nativeShellTestState()
+  const calls: unknown[] = []
+  const actions = { tabs } as NativeBrowserShellCommandActions
+  const effects = { controlAgentTab: async (...args: unknown[]) => { calls.push(args); return true } } as unknown as NativeBrowserShellIntentEffects
+  for (const command of ['agent-take-control', 'agent-stop'] as const) {
+    const intent = parseNativeBrowserShellIntent(JSON.stringify({ protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+      shellId: state.shellId, commandId: command, sourceRevision: state.revision,
+      sourceNativeRevision: state.nativeRevision, sourceNativeLayoutRevision: state.nativeLayoutRevision,
+      action: 'tab-command', tabId: 3, command, value: 'request:turn' }))
+    assert.ok(intent)
+    assert.equal((await dispatchNativeBrowserShellIntent({ state, actions, effects, intent })).status, 'accepted')
+    assert.equal((await dispatchNativeBrowserShellIntent({ state, actions, effects,
+      intent: { ...intent, action: 'tab-command', tabId: 3, command, value: undefined },
+    })).status, 'rejected')
+    assert.equal((await dispatchNativeBrowserShellIntent({ state, actions, effects,
+      intent: { ...intent, action: 'tab-command', tabId: 999, command, value: 'request:turn' },
+    })).status, 'rejected')
+  }
+  assert.deepEqual(calls, [[3, 'request:turn', 'take-control'], [3, 'request:turn', 'stop']])
+})

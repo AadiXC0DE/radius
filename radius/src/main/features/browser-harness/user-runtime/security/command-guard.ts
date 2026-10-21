@@ -32,6 +32,7 @@
  * prompt surface that does not exist.
  */
 import { isChatSurfaceUrl } from '../../session/chat-surface-url.ts'
+import { validateBrowserCursorInput } from '../../cursor/activity-scope.ts'
 
 export type BrowserRunCommandKind = 'none' | 'targetUrl' | 'currentTab'
 
@@ -99,8 +100,10 @@ export async function ensureBrowserRunCommandAllowed(
   command: BrowserRunCommand,
   elicit?: BrowserRunCommandElicitor,
 ): Promise<void> {
+  if (command.kind !== 'none') validateBrowserCursorInput()
   const staticDecision = classifyBrowserRunCommand(command)
   const decision = elicit ? await elicit(command, staticDecision) : staticDecision
+  if (command.kind !== 'none') validateBrowserCursorInput()
   if (!decision.allowed) {
     throw new Error(decision.reason)
   }

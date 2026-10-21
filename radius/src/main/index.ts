@@ -6615,7 +6615,7 @@ app.whenReady().then(async () => {
   // recent-workspaces output but originate outside the recent-workspaces store.
   setWorktreeMetadataChangeListener(broadcastRecentWorkspacesChanged)
   registerTerminalHandlers()
-  registerBrowserHarnessFeature()
+  registerBrowserHarnessFeature((request) => chatTurnService.cancelTurn(request))
   startupDebug('main:feature-ipc-registered')
   installContentFetchIpcBridge()
   installPDFJSBackend()

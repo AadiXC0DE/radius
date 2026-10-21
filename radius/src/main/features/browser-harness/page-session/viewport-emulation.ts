@@ -77,10 +77,10 @@ export function letterboxScreenshotClip(
   return { ...region, scale: inputScale }
 }
 
-/** `INSPECTOR_AGENT_DESKTOP_VIEWPORT=0` turns the emulation off for a run. */
+/** Opt in with `INSPECTOR_AGENT_DESKTOP_VIEWPORT=1`; claims preserve the real pane by default. */
 export function isDesktopViewportEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.INSPECTOR_AGENT_DESKTOP_VIEWPORT?.trim().toLowerCase()
-  return !(raw === '0' || raw === 'off' || raw === 'false')
+  return raw === '1' || raw === 'on' || raw === 'true'
 }
 
 /** Coerces a `{ width, height }` probe result (e.g. from `window.innerWidth`) into a pane size. */

@@ -1842,6 +1842,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let sidebarPageView = RadiusNativeSpacePageView(frame: .zero)
   private(set) var isSpacePresented = true
   private var spacePageHost: RadiusNativeSpacePageHost?
+  private var agentControlViews: [Int: RadiusNativeAgentControlView] = [:]
   private var spaceOverlayRoot: RadiusNativeShellRootView?
   private var interactionRootView: NSView { spaceOverlayRoot ?? rootView }
   private var spacePageRootBounds: CGRect?
@@ -3950,6 +3951,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     paneBackingView.removeFromSuperview()
     for view in blankPageViews.values { view.removeFromSuperview() }
     blankPageViews.removeAll()
+    for view in agentControlViews.values { view.removeFromSuperview() }
+    agentControlViews.removeAll()
     windowBackdropPath = CGMutablePath(); emptyCanvasBackdropPath = nil
     pendingWindowBackdropPath = CGMutablePath()
     windowBackdropView.update(regions: [])
@@ -4242,6 +4245,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       contentFullscreen: state.contentFullscreen
     )
     updateBlankPages(geometry: browserGeometry, splitViewports: splitViewports)
+    updateAgentControls(geometry: browserGeometry, splitViewports: splitViewports)
     let cardAccent = accent.usingColorSpace(.sRGB)
       ?? NSColor(srgbRed: 67.0/255, green: 101.0/255, blue: 245.0/255, alpha: 1)
     browserCardChromeView.frame = rootView.bounds
@@ -6798,6 +6802,49 @@ final class RadiusNativeBrowserShellController: NSObject {
       browserCardChromeView.isHidden = browserCardChromePlan == nil
       for view in blankPageViews.values { view.isHidden = spaceCreationActive }
       windowBackdropView.update(path: emptyCanvasBackdropPath ?? windowBackdropPath)
+    }
+  }
+
+  private func updateAgentControls(geometry: RadiusNativeBrowserGeometryLayout,
+    splitViewports: [RadiusNativeBrowserSplitViewportGeometry]) {
+    var frames: [Int: CGRect] = [:]
+    if !state.browserContentHidden && !state.contentFullscreen && !spaceCreationActive {
+      if geometry.enabled, let id = state.activeTabId, let frame = geometry.viewportRect {
+        frames[id] = frame
+      } else {
+        for pane in splitViewports { frames[pane.tabId] = pane.viewportRect.cgRect }
+      }
+    }
+    let controlled = state.tabs.filter { $0.agentControlId != nil && frames[$0.tabId]?.isEmpty == false }
+    let ids = Set(controlled.map(\.tabId))
+    for id in Array(agentControlViews.keys) where !ids.contains(id) {
+      // Removing ownership must remove controls immediately; no delayed cleanup.
+      let removed = agentControlViews.removeValue(forKey: id)
+      removed?.onAction = nil
+      removed?.removeFromSuperview()
+    }
+    for tab in controlled {
+      guard let frame = frames[tab.tabId], let controlID = tab.agentControlId else { continue }
+      if let previous = agentControlViews[tab.tabId], previous.controlID != controlID {
+        // A press that began under an old run must never target its replacement.
+        previous.onAction = nil
+        previous.removeFromSuperview()
+        agentControlViews.removeValue(forKey: tab.tabId)
+      }
+      let view = agentControlViews[tab.tabId] ?? RadiusNativeAgentControlView(frame: frame)
+      view.controlID = controlID
+      let entering = view.superview == nil
+      if view.superview !== interactionRootView {
+        interactionRootView.addSubview(view, positioned: .below, relativeTo: commandStatusView)
+        view.layer?.zPosition = RadiusNativeChromeLayer.overlay - 1
+      }
+      view.frame = frame
+      view.update(title: tab.title, favicon: tab.favicons.first, dark: state.dark)
+      view.onAction = { [weak self] stop in
+        self?.emit(.tabCommand(tabId: tab.tabId, command: stop ? .agentStop : .agentTakeControl, value: controlID))
+      }
+      agentControlViews[tab.tabId] = view
+      if entering { view.animateEntrance() }
     }
   }
 

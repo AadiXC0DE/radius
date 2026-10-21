@@ -4,7 +4,7 @@ import type { RadiusAgentHostBrowserHarnessControlLease } from '@shared/agent-ru
 
 export const BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS = 20_000
 
-export type BrowserHarnessControlLeaseState = 'active' | 'stale'
+export type BrowserHarnessControlLeaseState = 'active' | 'stale' | 'user-takeover'
 
 type BrowserHarnessControlLeaseRecord = {
   requestId: string
@@ -76,7 +76,7 @@ export function reactivateBrowserHarnessControlLease(
   now = Date.now(),
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record) return false
+  if (!record || record.state === 'user-takeover') return false
   record.state = 'active'
   record.lastRefreshAt = now
   return true
@@ -86,8 +86,18 @@ export function deactivateBrowserHarnessControlLease(
   lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record) return false
+  if (!record || record.state === 'user-takeover') return false
   record.state = 'stale'
+  return true
+}
+
+/** Sticky until turn disposal: reconnect/refresh cannot undo a user's takeover. */
+export function takeOverBrowserHarnessControlLease(
+  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
+): boolean {
+  const record = getLeaseRecord(lease)
+  if (!record) return false
+  record.state = 'user-takeover'
   return true
 }
 
@@ -114,6 +124,9 @@ export function assertBrowserHarnessControlLeaseActive(
   now = Date.now(),
 ): void {
   if (isBrowserHarnessControlLeaseActive(lease, now)) return
+  if (getLeaseRecord(lease)?.state === 'user-takeover') {
+    throw new Error('The user took control of the browser. Browser interaction is disabled for this turn. Stop interacting with the page and wait for the user to resume the task.')
+  }
   throw new Error(
     `${method} requires an active visible chat connection. Reopen the chat so Radius can resume the turn before continuing browser actions.`,
   )

@@ -255,6 +255,7 @@ export class AgentTabsRendererService {
         const { groupId, title } = this.ensureAgentTaskGroup(tab, command.groupTitle)
         this.ownership.set(tab.tabId, {
           ownership: 'owned',
+          controlLease: command.controlLease,
           groupTitle: title,
           controlState: 'active',
         }, this.ownerId(command))
@@ -291,9 +292,9 @@ export class AgentTabsRendererService {
         const ownerId = this.ownerId(command)
         const existing = this.ownership.get(tab.tabId, ownerId)
         if (!existing) {
-          this.ownership.set(tab.tabId, { ownership: 'borrowed', controlState: 'active' }, ownerId)
+          this.ownership.set(tab.tabId, { ownership: 'borrowed', controlState: 'active', controlLease: command.controlLease }, ownerId)
         } else if (existing.controlState !== 'active') {
-          this.ownership.set(tab.tabId, { ...existing, controlState: 'active' }, ownerId)
+          this.ownership.set(tab.tabId, { ...existing, controlState: 'active', controlLease: command.controlLease }, ownerId)
         }
         return this.responseForTab(requestId, materializedTab)
       }

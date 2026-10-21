@@ -52,6 +52,7 @@ type IntentFor<Action extends NativeBrowserShellIntent['action']> = Extract<
 >
 
 export interface NativeBrowserShellIntentEffects {
+  controlAgentTab?: (tabId: number, controlId: string, action: 'take-control' | 'stop') => Promise<boolean>
   openNewTabSearch: () => Promise<boolean>
   addProject: () => Promise<ProjectWorkspaceCommandResult<unknown>>
   clearTabs: (
@@ -728,6 +729,11 @@ export async function dispatchNativeBrowserShellIntent({
       const tabIndex = actions.tabs.findIndex((tab) => tab.tabId === intent.tabId)
       if (tabIndex < 0) return rejected('The requested tab no longer exists.')
       switch (intent.command) {
+        case 'agent-take-control':
+        case 'agent-stop':
+          return intent.value && await effects.controlAgentTab?.(
+            intent.tabId, intent.value, intent.command === 'agent-stop' ? 'stop' : 'take-control',
+          ) ? accepted() : rejected('The agent no longer controls this tab.')
         case 'new-tab-right': {
           const tabId = await actions.addTabToRight(intent.tabId)
           return tabId === null ? rejected('A tab could not be created to the right.') : accepted()

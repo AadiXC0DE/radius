@@ -1,9 +1,11 @@
+import type { RadiusAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
 import type { AgentTabControlState, AgentTabOwnership } from '@shared/tabs/agent-tabs'
 
 export type AgentTabRecord = {
   ownership: AgentTabOwnership
   groupTitle?: string
   controlState?: AgentTabControlState
+  controlLease?: RadiusAgentHostBrowserHarnessControlLease
 }
 
 export class AgentTabsOwnershipStore {
@@ -39,6 +41,18 @@ export class AgentTabsOwnershipStore {
       ...(owned ?? records[0]),
       controlState: active ? 'active' : 'stale',
     }
+  }
+
+  /** The exact active owner shown by the page controls, never an aggregate record. */
+  activeControl(tabId: number): AgentTabRecord | undefined {
+    return [...(this.records.get(tabId)?.values() ?? [])].find((record) => (
+      (record.controlState ?? 'active') === 'active' && record.controlLease
+    ))
+  }
+
+  controlId(tabId: number): string | undefined {
+    const lease = this.activeControl(tabId)?.controlLease
+    return lease ? `${lease.requestId}:${lease.turnId}` : undefined
   }
 
   set(tabId: number, record: AgentTabRecord, ownerId = 'legacy'): void {

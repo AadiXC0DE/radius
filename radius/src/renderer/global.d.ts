@@ -2674,6 +2674,7 @@ declare global {
       }
 
       agentTabs: {
+        control: (request: import('@shared/tabs/agent-tabs').AgentTabUserControlRequest) => Promise<import('@shared/tabs/agent-tabs').AgentTabUserControlResponse>
         onCommand: (
           handler: (command: AgentTabsCommand) => Promise<AgentTabsResponse> | AgentTabsResponse,
         ) => () => void

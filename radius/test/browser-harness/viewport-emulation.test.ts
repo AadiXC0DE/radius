@@ -83,9 +83,11 @@ test('mouse coordinates are rescaled to widget pixels; deltas and other methods 
   assert.equal(scaleInputParams('Input.dispatchMouseEvent', untouched, 1), untouched)
 })
 
-test('INSPECTOR_AGENT_DESKTOP_VIEWPORT=0 disables the emulation', () => {
-  assert.equal(isDesktopViewportEnabled({}), true)
+test('desktop viewport emulation requires explicit opt-in', () => {
+  assert.equal(isDesktopViewportEnabled({}), false)
   assert.equal(isDesktopViewportEnabled({ INSPECTOR_AGENT_DESKTOP_VIEWPORT: '1' }), true)
   assert.equal(isDesktopViewportEnabled({ INSPECTOR_AGENT_DESKTOP_VIEWPORT: '0' }), false)
   assert.equal(isDesktopViewportEnabled({ INSPECTOR_AGENT_DESKTOP_VIEWPORT: 'off' }), false)
+  for (const value of ['', 'false', 'unexpected']) assert.equal(isDesktopViewportEnabled({ INSPECTOR_AGENT_DESKTOP_VIEWPORT: value }), false)
+  for (const value of ['true', 'on', ' ON ']) assert.equal(isDesktopViewportEnabled({ INSPECTOR_AGENT_DESKTOP_VIEWPORT: value }), true)
 })

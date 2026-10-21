@@ -737,7 +737,7 @@ a.btn {
 
 /* Keep authored mockup button styles out of the shared carousel chrome. */
 .viz-carousel-controls button,
-.viz-carousel-picker > summary {
+.viz-carousel-picker > .viz-carousel-trigger {
   display: flex !important;
   height: auto !important;
   min-height: 30px;
@@ -755,7 +755,7 @@ a.btn {
 }
 
 .viz-carousel-controls > button,
-.viz-carousel-picker > summary {
+.viz-carousel-picker > .viz-carousel-trigger {
   position: relative;
   isolation: isolate;
 }
@@ -766,7 +766,7 @@ a.btn {
   padding: 0 !important;
 }
 
-.viz-carousel-picker > summary {
+.viz-carousel-picker > .viz-carousel-trigger {
   padding-inline: 12px !important;
 }
 
@@ -786,7 +786,7 @@ a.btn {
 }
 
 .viz-carousel-controls > button::before,
-.viz-carousel-picker > summary::before {
+.viz-carousel-picker > .viz-carousel-trigger::before {
   position: absolute;
   z-index: -1;
   inset: 3px;
@@ -796,7 +796,7 @@ a.btn {
 }
 
 .viz-carousel-controls > button:hover::before,
-.viz-carousel-picker > summary:hover::before {
+.viz-carousel-picker > .viz-carousel-trigger:hover::before {
   background: var(--viz-carousel-hover);
 }
 
@@ -810,12 +810,12 @@ a.btn {
   min-width: 0;
 }
 
-.viz-carousel-picker > summary {
+.viz-carousel-picker > .viz-carousel-trigger {
   min-width: 0;
   list-style: none;
 }
 
-.viz-carousel-picker > summary::-webkit-details-marker {
+.viz-carousel-options[hidden] {
   display: none;
 }
 
@@ -1363,7 +1363,7 @@ textarea.form-control {
   .btn,
   .nav-link,
   .viz-carousel-controls button,
-  .viz-carousel-picker > summary,
+  .viz-carousel-picker > .viz-carousel-trigger,
   .form-control,
   .form-select {
     min-width: 44px;

@@ -1,6 +1,6 @@
 {
   "name": "RadiusNativeBrowserShell",
-  "protocolVersion": 52,
+  "protocolVersion": 53,
   "channels": {
     "show": "native-browser-shell:show",
     "update": "native-browser-shell:update",
@@ -31,7 +31,9 @@
       "move-right",
       "close-others",
       "close-to-right",
-      "close"
+      "close",
+      "agent-take-control",
+      "agent-stop"
     ],
     "group": [
       "toggle-collapsed",
@@ -115,7 +117,8 @@
       "canGoForward",
       "audible",
       "muted",
-      "favicons"
+      "favicons",
+      "agentControlId"
     ],
     "tabGroup": [
       "id",
@@ -320,7 +323,7 @@
     ]
   },
   "stateFixture": {
-    "protocolVersion": 52,
+    "protocolVersion": 53,
     "revision": 17,
     "nativeRevision": 13,
     "nativeLayoutRevision": 5,

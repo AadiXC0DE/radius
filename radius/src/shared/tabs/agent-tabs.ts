@@ -1,5 +1,14 @@
 import type { RadiusAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
 
+export const AGENT_TABS_USER_CONTROL_CHANNEL = 'browser-shell:agent-tabs:user-control'
+
+export type AgentTabUserControlRequest = {
+  controlLease: RadiusAgentHostBrowserHarnessControlLease
+  action: 'take-control' | 'stop'
+}
+
+export type AgentTabUserControlResponse = { ok: boolean; error?: string }
+
 export const AGENT_TABS_COMMAND_CHANNEL = 'browser-shell:agent-tabs:command'
 export const AGENT_TABS_REPLY_CHANNEL_PREFIX = 'browser-shell:agent-tabs:reply'
 export const AGENT_TABS_ERROR_UNAVAILABLE = 'agent-tabs/unavailable'

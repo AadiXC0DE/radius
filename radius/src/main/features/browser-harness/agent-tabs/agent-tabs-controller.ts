@@ -60,6 +60,11 @@ export class AgentTabsController {
   private readonly controlStateByOwner = new Map<string, AgentTabControlState | 'revoked'>()
   private readonly pendingMutationsByOwner = new Map<string, number>()
 
+  ownsRenderer(lease: RadiusAgentHostBrowserHarnessControlLease, sender: WebContents): boolean {
+    const ownerId = agentTabOwnerId(lease)
+    return Boolean(ownerId && this.liveRendererHosts(ownerId).includes(sender))
+  }
+
   private ownerMutationId(command: AgentTabsCommand): string | null {
     if (command.kind !== 'open' && command.kind !== 'commitClaim') return null
     return command.ownerId ?? null
@@ -307,7 +312,7 @@ export class AgentTabsController {
   }
 
   async releaseOwner(
-    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    context: Pick<RadiusAgentHostBrowserHarnessContext, 'controlLease'> | undefined,
   ): Promise<AgentTabsResponse[]> {
     const ownerId = agentTabOwnerId(context?.controlLease)
     if (!ownerId) return []
