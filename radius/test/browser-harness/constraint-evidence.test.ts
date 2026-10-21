@@ -254,7 +254,7 @@ test('changed or removed filters invalidate old coverage, while detail pages exp
 
 
 test('applied dimensions cannot substitute for the requested value', () => {
-  for (const [constraint, right, wrong] of [['size M', 'Size: M', 'Size: L'], ['color black', 'Color: Black', 'Color: Red'], ['brand Nike', 'Brand: Nike', 'Brand: Adidas']]) {
+  for (const [constraint, right, wrong] of [['size M', 'Size: M', 'Size: L'], ['color black', 'Color: Black', 'Color: Red'], ['brand Nike', 'Brand: Nike', 'Brand: Adidas'], ['brand New Balance', 'Brand: New Balance', 'Brand: New Look']]) {
     for (const applied of [true, false]) {
       const evidence = (value: string) => classifyConstraintEvidence(constraint, applied ? { appliedFilters: [{ label: value, kind: 'chip' }] } : { urlParams: [{ key: 'facet', value }] }).kind
       assert.equal(evidence(right), 'filter')
@@ -270,6 +270,8 @@ test('numeric chips must preserve the requested bound direction and range', () =
     ['price under $40', 'Under $40', 'filter'], ['price under $40', '$0–$40', 'filter'],
     ['price under $40', '$20–$40', 'approximate'], ['price above $40', '$40–$60', 'approximate'],
     ['rating 4 and above', '4 Stars & Up', 'filter'],
+    ['price at most $40', 'Under $40', 'filter'], ['price up to $40', 'Under $40', 'filter'],
+    ['price up to $40', '$40+', 'approximate'], ['price above $40', '$40+', 'filter'],
   ]) assert.equal(classifyConstraintEvidence(constraint, { appliedFilters: [{ label, kind: 'chip' }] }).kind, kind, `${constraint}: ${label}`)
 })
 

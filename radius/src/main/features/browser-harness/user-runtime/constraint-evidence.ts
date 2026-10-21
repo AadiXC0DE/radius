@@ -130,6 +130,10 @@ function matches(constraintTokens: string[], label: string): boolean {
   // A dimension name alone cannot prove its value (Size: L is not size M).
   const values = constraintTokens.filter(token => dimensionsOf([token]).size === 0)
   if (values.length && !overlap(values, labelTokens)) return false
+  // Explicit scalar facets need their whole value: Brand New Look must not
+  // prove Brand New Balance just because both contain New.
+  if (['size', 'color', 'brand', 'gender'].some(dimension => wantedDimensions.has(dimension))
+    && values.some(token => !labelTokens.has(token))) return false
   if (values.some(token => token.length === 1 && !labelTokens.has(token))) return false
   const matched = overlap(constraintTokens, labelTokens)
   if (!matched) return false
@@ -150,8 +154,10 @@ function numericBounds(text: string): { lower?: string; upper?: string; exact?: 
   const numbers = constraintNumbers(text)
   if (numbers.length === 2) return { lower: numbers[0], upper: numbers[1] }
   if (numbers.length !== 1) return
-  const lower = /\b(over|above|least|minimum|min|gte|more|up)\b/i.test(text)
-  const upper = /\b(under|below|most|maximum|max|lte|less)\b/i.test(text)
+  const upTo = /\bup to\b/i.test(text)
+  const lower = /\b(over|above|least|minimum|min|gte|more)\b|\d\s*\+/i.test(text)
+    || (!upTo && /\bup\b/i.test(text))
+  const upper = upTo || /\b(under|below|most|maximum|max|lte|less)\b/i.test(text)
   if (lower && !upper) return { lower: numbers[0] }
   if (upper && !lower) return { upper: numbers[0] }
   return { exact: numbers[0] }
@@ -230,7 +236,8 @@ function classifyCurrentEvidence(constraint: string, facts: PageFactsLike | null
   if (!facts) return { kind: 'unobserved' }
   const tokens = contentTokens(constraint)
   if (!tokens.length) return { kind: 'unobserved' }
-  const sorting = isSortConstraint(tokens)
+  // 'At most $40' is a numeric bound, not an ordering request.
+  const sorting = constraintNumbers(constraint).length === 0 && isSortConstraint(tokens)
   const applied = facts.appliedFilters ?? []
   const params = facts.urlParams ?? []
   // Exact ranges first: when the constraint carries numbers and an applied
