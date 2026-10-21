@@ -251,3 +251,36 @@ test('changed or removed filters invalidate old coverage, while detail pages exp
   store.observe({ url: 'https://shop.test/search/other', searchQuery: [{ source: 'search', value: 'chairs' }] })
   assert.equal(store.snapshot()!.met, 0, 'another search must establish its own filters')
 })
+
+
+test('applied dimensions cannot substitute for the requested value', () => {
+  for (const [constraint, right, wrong] of [['size M', 'Size: M', 'Size: L'], ['color black', 'Color: Black', 'Color: Red'], ['brand Nike', 'Brand: Nike', 'Brand: Adidas']]) {
+    for (const applied of [true, false]) {
+      const evidence = (value: string) => classifyConstraintEvidence(constraint, applied ? { appliedFilters: [{ label: value, kind: 'chip' }] } : { urlParams: [{ key: 'facet', value }] }).kind
+      assert.equal(evidence(right), 'filter')
+      assert.notEqual(evidence(wrong), 'filter')
+    }
+  }
+  assert.equal(classifyConstraintEvidence('size M', { appliedFilters: [{ label: 'M', kind: 'checked' }] }).kind, 'filter')
+})
+
+test('numeric chips must preserve the requested bound direction and range', () => {
+  for (const [constraint, label, kind] of [
+    ['price under $40', '$40 and up', 'approximate'], ['price over $40', 'Under $40', 'approximate'],
+    ['price under $40', 'Under $40', 'filter'], ['price under $40', '$0–$40', 'filter'],
+    ['price under $40', '$20–$40', 'approximate'], ['price above $40', '$40–$60', 'approximate'],
+    ['rating 4 and above', '4 Stars & Up', 'filter'],
+  ]) assert.equal(classifyConstraintEvidence(constraint, { appliedFilters: [{ label, kind: 'chip' }] }).kind, kind, `${constraint}: ${label}`)
+})
+
+test('sort evidence verifies both the requested field and direction', () => {
+  for (const [constraint, right, wrong] of [
+    ['cheapest first', 'price-asc', 'price-desc'], ['cheapest first', 'price-asc', 'relevance'],
+    ['highest rating', 'rating-desc', 'price-desc'], ['newest first', 'date-desc', 'date-asc'],
+  ]) {
+    assert.equal(classifyConstraintEvidence(constraint, { urlParams: [{ key: 'sort', value: right }] }).kind, 'filter')
+    assert.notEqual(classifyConstraintEvidence(constraint, { urlParams: [{ key: 'sort', value: wrong }] }).kind, 'filter')
+  }
+  assert.equal(classifyConstraintEvidence('cheapest first', { appliedFilters: [{ label: 'Price: Low to High', kind: 'chip' }] }).kind, 'filter')
+  assert.notEqual(classifyConstraintEvidence('cheapest first', { appliedFilters: [{ label: 'Price: High to Low', kind: 'chip' }] }).kind, 'filter')
+})

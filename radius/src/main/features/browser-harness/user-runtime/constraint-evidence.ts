@@ -71,6 +71,10 @@ export function contentTokens(value: string): string[] {
 // and "in", "inch", "inches" compare equal. Two labels are "about the same
 // dimension" when they share a canonical unit or any other content token.
 const DIMENSION: Array<[RegExp, string]> = [
+  [/^(size|sizes)$/, 'size'],
+  [/^(color|colour|finish)$/, 'color'],
+  [/^(brand|brands)$/, 'brand'],
+  [/^(gender|sex)$/, 'gender'],
   [/^(price|usd|dollars?|cost|budget)$/, 'price'],
   [/^(tb|gb|mb|terabytes?|gigabytes?|storage|capacity)$/, 'storage'],
   [/^(in|inch|inches|"|cm|mm|ft|feet|foot)$/, 'length'],
@@ -105,8 +109,6 @@ function tokenSet(values: string[]): Set<string> {
 function overlap(constraint: string[], labelTokens: Set<string>): number {
   let matched = 0
   for (const token of constraint) {
-    // Single-letter tokens (size "M") count only when the label is that letter.
-    if (token.length === 1 && !(labelTokens.size === 1 && labelTokens.has(token))) continue
     if (labelTokens.has(token)) matched += 1
   }
   return matched
@@ -125,6 +127,10 @@ function matches(constraintTokens: string[], label: string): boolean {
   const wantedDimensions = dimensionsOf(constraintTokens)
   const labelDimensions = dimensionsOf([...labelTokens])
   if (wantedDimensions.size && labelDimensions.size && ![...wantedDimensions].some(dim => labelDimensions.has(dim))) return false
+  // A dimension name alone cannot prove its value (Size: L is not size M).
+  const values = constraintTokens.filter(token => dimensionsOf([token]).size === 0)
+  if (values.length && !overlap(values, labelTokens)) return false
+  if (values.some(token => token.length === 1 && !labelTokens.has(token))) return false
   const matched = overlap(constraintTokens, labelTokens)
   if (!matched) return false
   const numeric = constraintTokens.some((token) => /\d/.test(token) && labelTokens.has(token))
@@ -137,6 +143,44 @@ function matches(constraintTokens: string[], label: string): boolean {
 
 function isSortConstraint(tokens: string[]): boolean {
   return tokens.some((token) => SORT_WORDS.has(token))
+}
+
+// Preserve the direction as well as the numeric value of an applied bound.
+function numericBounds(text: string): { lower?: string; upper?: string; exact?: string } | undefined {
+  const numbers = constraintNumbers(text)
+  if (numbers.length === 2) return { lower: numbers[0], upper: numbers[1] }
+  if (numbers.length !== 1) return
+  const lower = /\b(over|above|least|minimum|min|gte|more|up)\b/i.test(text)
+  const upper = /\b(under|below|most|maximum|max|lte|less)\b/i.test(text)
+  if (lower && !upper) return { lower: numbers[0] }
+  if (upper && !lower) return { upper: numbers[0] }
+  return { exact: numbers[0] }
+}
+
+function sameNumericBounds(constraint: string, label: string, price: boolean): boolean {
+  const wanted = numericBounds(constraint), actual = numericBounds(label)
+  if (!wanted || !actual) return false
+  return wanted.exact === actual.exact && wanted.upper === actual.upper
+    && (wanted.lower === actual.lower || (price && wanted.lower === undefined && wanted.upper !== undefined && actual.lower === '0'))
+}
+
+function sortMeaning(value: string): { field: string; direction: string } | undefined {
+  const text = value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[-_]+/g, ' ')
+  const field = /\b(rating|rated|ratings|stars?)\b/.test(text) ? 'rating'
+    : /\b(price|cost|cheapest|expensive)\b/.test(text) ? 'price'
+    : /\b(date|newest|latest|oldest|recent)\b/.test(text) ? 'date'
+    : /\b(popular|popularity)\b/.test(text) ? 'popularity'
+    : /\b(relevance|relevant)\b/.test(text) ? 'relevance' : undefined
+  const ascending = /\b(asc|ascending|cheapest|lowest|oldest)\b|low to high/.test(text)
+  const descending = /\b(desc|descending|highest|newest|latest|recent|expensive|popular)\b|high to low/.test(text)
+  const direction = ascending && !descending ? 'asc' : descending && !ascending ? 'desc'
+    : field === 'relevance' ? 'default' : undefined
+  return field && direction ? { field, direction } : undefined
+}
+
+function matchesSort(constraint: string, label: string): boolean {
+  const wanted = sortMeaning(constraint), actual = sortMeaning(label)
+  return Boolean(wanted && actual && wanted.field === actual.field && wanted.direction === actual.direction)
 }
 
 // A range can be encoded in separate query keys. Join only bounds belonging
@@ -186,6 +230,7 @@ function classifyCurrentEvidence(constraint: string, facts: PageFactsLike | null
   if (!facts) return { kind: 'unobserved' }
   const tokens = contentTokens(constraint)
   if (!tokens.length) return { kind: 'unobserved' }
+  const sorting = isSortConstraint(tokens)
   const applied = facts.appliedFilters ?? []
   const params = facts.urlParams ?? []
   // Exact ranges first: when the constraint carries numbers and an applied
@@ -204,25 +249,28 @@ function classifyCurrentEvidence(constraint: string, facts: PageFactsLike | null
     const labelDims = dimensionsOf(labelTokens)
     const sameDimension = [...dims].some((dim) => labelDims.has(dim)) || overlap(wordOnly, new Set(labelTokens)) > 0
     if (!sameDimension) return false
-    return !wanted.every((number) => labelNumbers.includes(number))
+    return !sameNumericBounds(constraint, stripFacetCount(label), dims.has('price'))
   }
   for (const entry of applied) {
+    if (sorting) {
+      if (matchesSort(constraint, entry.label)) return { kind: 'filter', via: `applied filter "${entry.label}"` }
+      continue
+    }
     if (approximateAgainst(entry.label)) return { kind: 'approximate', via: `applied "${entry.label}" does not match ${wanted.join('–')}` }
     if (matches(tokens, entry.label)) return { kind: 'filter', via: `applied filter "${entry.label}"` }
   }
-  const bounds = splitBoundEvidence(constraint, params)
+  const bounds = sorting ? undefined : splitBoundEvidence(constraint, params)
   if (bounds) return bounds
   for (const param of params) {
     if (SEARCH_PARAM.test(param.key)) continue
     const text = `${param.key} ${param.value}`
+    if (sorting) {
+      if (SORT_PARAM.test(param.key) && matchesSort(constraint, text)) return { kind: 'filter', via: `url ${param.key}=${param.value}` }
+      continue
+    }
+    if (SORT_PARAM.test(param.key)) continue
     if (approximateAgainst(text)) return { kind: 'approximate', via: `url ${param.key}=${param.value} does not match ${wanted.join('–')}` }
     if (matches(tokens, text)) return { kind: 'filter', via: `url ${param.key}=${param.value}` }
-  }
-  if (isSortConstraint(tokens)) {
-    const sortParam = params.find((param) => SORT_PARAM.test(param.key))
-    if (sortParam) return { kind: 'filter', via: `url ${sortParam.key}=${sortParam.value}` }
-    const sortChip = applied.find((entry) => /sort|low to high|high to low|price|newest|popular|relevan|rating|best/i.test(entry.label))
-    if (sortChip) return { kind: 'filter', via: `applied "${sortChip.label}"` }
   }
   const searchTokens = tokenSet([
     ...(facts.searchQuery ?? []).map((entry) => entry.value),
