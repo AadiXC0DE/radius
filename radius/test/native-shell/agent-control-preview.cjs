@@ -39,16 +39,21 @@ app.whenReady().then(async () => {
       extensionToolbarVisible: false, terminalActionVisible: false, diffActionVisible: false, chatActionVisible: false },
     splitPaneToolbars: [],
     tabs: [{ tabId: id, title: 'Beach essentials', url: 'https://example.test/beach', active: true, pinned: false,
-      loading: false, favicons: [], agentControlId: 'fixture:turn-one' }],
+      loading: false, favicons: [], agentControlId: null }],
     splitLayout: { slots: [{ id: 'single', root: { kind: 'leaf', id: 'page', tabId: id } }], activeSlotId: 'single', focusedCellId: 'page' },
   };
   const addon = require(join(root, 'native/macos-native-browser-shell/build/Release/native_browser_shell_bridge.node'));
+  const { NativeAgentControlFocusController } = require(process.env.AGENT_CONTROL_FOCUS_PATH);
+  const focusController = new NativeAgentControlFocusController(
+    () => [{ webContentsHandleId: id, webContents: guest.webContents }],
+    tabId => addon.focusNativeBrowserShellAgentControls(shellId, tabId));
   let geometry;
   assert(addon.showNativeBrowserShell(shellId, win.getNativeWindowHandle(), JSON.stringify(state), raw => {
     const intent = JSON.parse(raw); report.intents.push(intent);
     if (intent.action === 'tab-command' && ['agent-take-control', 'agent-stop'].includes(intent.command)) {
       state = { ...state, revision: state.revision + 1, tabs: state.tabs.map(tab => ({ ...tab, agentControlId: null })) };
       addon.updateNativeBrowserShell(shellId, JSON.stringify(state));
+      focusController.update(state);
     }
   }, raw => {
     geometry = JSON.parse(raw);
@@ -58,6 +63,16 @@ app.whenReady().then(async () => {
   win.showInactive();
   const bounds = win.getBounds();
   assert(bounds.x >= display.bounds.x && bounds.y >= display.bounds.y && bounds.x + bounds.width <= display.bounds.x + display.bounds.width && bounds.y + bounds.height <= display.bounds.y + display.bounds.height);
+  await wait(160);
+  state = { ...state, revision: state.revision + 1,
+    tabs: state.tabs.map(tab => ({ ...tab, agentControlId: 'fixture:turn-one' })) };
+  addon.updateNativeBrowserShell(shellId, JSON.stringify(state));
+  focusController.update(state);
+  // This background fixture cannot acquire foreground WebContents focus.
+  // Exercise the real native handoff directly; focused-page selection and
+  // NSWindow first-responder ownership have separate TS and Swift coverage.
+  assert.equal(addon.focusNativeBrowserShellAgentControls(shellId, id), true);
+  report.checks.push('Native controls accept keyboard focus without activating the test window');
   await wait(160);
   const viewport = geometry.viewportRect;
   report.geometry = viewport; report.electron = process.versions.electron;
@@ -83,6 +98,12 @@ app.whenReady().then(async () => {
   guest.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...pageButton });
   guest.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...pageButton });
   await until(() => guest.webContents.executeJavaScript('window.clicks===1'), 'agent input reaches covered guest');
+  await guest.webContents.executeJavaScript(`(() => { const input = document.createElement('input'); input.id = 'agent-typing'; input.style = 'position:absolute;left:-1000px'; document.body.append(input); input.focus(); })()`);
+  guest.webContents.debugger.attach('1.3');
+  await guest.webContents.debugger.sendCommand('Input.insertText', { text: 'agent input' });
+  assert.equal(await guest.webContents.executeJavaScript("document.getElementById('agent-typing').value"), 'agent input');
+  await guest.webContents.executeJavaScript("document.getElementById('agent-typing').remove()");
+  guest.webContents.debugger.detach();
   report.checks.push('Native veil covers a real WebContentsView while agent input reaches the guest');
   report.takeHit = await ax(takeX, barY, 'radius.agent-control.take-control');
   await until(() => report.intents.some(i => i.command === 'agent-take-control'), 'native takeover intent');
@@ -91,6 +112,7 @@ app.whenReady().then(async () => {
   await snapshot('native-agent-control-released');
   state = { ...state, revision: state.revision + 1, dark: true, tabs: state.tabs.map(tab => ({ ...tab, agentControlId: 'fixture:turn-two' })) };
   addon.updateNativeBrowserShell(shellId, JSON.stringify(state));
+  focusController.update(state);
   await wait(160);
   await snapshot('native-agent-control-dark');
   report.stopHit = await ax(stopX, barY, 'radius.agent-control.stop');
@@ -99,7 +121,7 @@ app.whenReady().then(async () => {
   report.checks.push('Native Stop emits the replacement run ID and releases its overlay');
   report.passed = true;
   writeFileSync(join(output, 'result.json'), JSON.stringify(report, null, 2));
-  win.destroy(); app.exit(0);
+  focusController.release(); win.destroy(); app.exit(0);
 }).catch(error => {
   report.failure = String(error.stack || error);
   writeFileSync(join(output, 'result.json'), JSON.stringify(report, null, 2));

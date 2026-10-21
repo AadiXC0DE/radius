@@ -6805,6 +6805,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  func focusAgentControls(tabID: Int) -> Bool {
+    guard let view = agentControlViews[tabID], !view.isHiddenOrHasHiddenAncestor,
+      let window = view.window else { return false }
+    return window.makeFirstResponder(view)
+  }
+
   private func updateAgentControls(geometry: RadiusNativeBrowserGeometryLayout,
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry]) {
     var frames: [Int: CGRect] = [:]

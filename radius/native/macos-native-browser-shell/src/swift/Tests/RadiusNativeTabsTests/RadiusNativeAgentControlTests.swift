@@ -48,6 +48,9 @@ final class RadiusNativeAgentControlTests: XCTestCase {
       XCTAssertEqual(controls(in: content).count, 1, "The unclaimed neighbor must have no controls")
       XCTAssertEqual(overlay.frame, try XCTUnwrap(geometry?.splitViewports.first { $0.tabId == 11 }).viewportRect.cgRect)
       let initial = overlay.frame
+      XCTAssertFalse(controller.focusAgentControls(tabID: 12), "Unclaimed panes cannot receive overlay focus")
+      XCTAssertTrue(controller.focusAgentControls(tabID: 11))
+      XCTAssertTrue(window.firstResponder === overlay, "Physical keys now route to the covering view")
       window.setContentSize(.init(width: 1250, height: 900))
       controller.update(state: state(), animated: false)
       XCTAssertEqual(overlay.frame, try XCTUnwrap(geometry?.splitViewports.first { $0.tabId == 11 }).viewportRect.cgRect)
@@ -62,6 +65,7 @@ final class RadiusNativeAgentControlTests: XCTestCase {
       controller.update(state: state(claimed: false), animated: false)
       XCTAssertNil(overlay.superview, "Release removes the control immediately")
       XCTAssertTrue(controls(in: content).isEmpty)
+      XCTAssertFalse(controller.focusAgentControls(tabID: 11), "Released controls cannot retain focus")
       controller.update(state: state(split: false, active: 12), animated: false)
       XCTAssertTrue(controls(in: content).isEmpty, "Switching to an unrelated tab hides the claimed tab's controls")
       controller.update(state: state(split: false, active: 11), animated: false)
