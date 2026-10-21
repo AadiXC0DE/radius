@@ -40,6 +40,10 @@ app.whenReady().then(async () => {
           }
         }
         for (const point of result.path) {
+          const expectedResponseVisibility = reduced || point.time >= 325 ? 'visible' : 'hidden'
+          assert.equal(point.responseVisibility, expectedResponseVisibility, 'Reveal the response only when the message reaches its destination')
+          assert.equal(point.responseChildVisibility, expectedResponseVisibility, 'The actual Thinking content inherits the reveal gate')
+          assert.match(point.responseText, /Thinking/, 'Exercise the real pending-run indicator')
           assert.ok(point.visibleAcrossPage, 'Message is not clipped to its final transcript row')
           assert.equal(point.transforms[0], 'none', 'Do not animate both the row and the bubble')
           assert.deepEqual(point.scale, [1, 1], 'Keep text at its natural size')
@@ -57,6 +61,9 @@ app.whenReady().then(async () => {
         assert.equal(result.final.translationY, 0)
         assert.equal(result.afterConfirmation.opacity, result.before.opacity)
         assert.equal(result.afterCleanup.opacity, result.before.opacity)
+        assert.equal(result.afterConfirmation.responseVisibility, result.before.responseVisibility, 'Acceptance must not restart response reveal')
+        assert.equal(result.afterCleanup.responseVisibility, result.before.responseVisibility, 'Logo cleanup must not reveal Thinking early')
+        assert.equal(result.final.responseVisibility, 'visible')
         assert.equal(result.settled.opacity, 1)
         assert.equal(result.final.opacity, 1)
       }
@@ -79,6 +86,6 @@ app.whenReady().then(async () => {
   clearTimeout(timeout)
   process.stdout.write(`FIRST_SUBMIT_MOTION=${JSON.stringify(results)}\n`, () => app.exit(0))
 }).catch((error) => {
-  console.error(error)
+  console.error(error.stack ?? String(error))
   app.exit(1)
 })

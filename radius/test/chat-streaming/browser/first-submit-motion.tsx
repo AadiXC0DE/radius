@@ -84,6 +84,8 @@ function render(entries: UserMessageEntry[], submitted: boolean) {
       <ChatScrollableTranscript
         userMessageEntries={entries}
         agentRunEntries={[]}
+        isStreaming={entries.length > 0}
+        isAwaitingAgentEvent={entries.length > 0}
         sessionLifecycle={submitted ? { phase: 'submitted', activeTurnIndex: 0 } : undefined}
         renderUserMessage={(entry) => <div data-test-user-message style={{ padding: 12 }}>{entry.text}</div>}
         renderAgentItem={() => null}
@@ -103,7 +105,11 @@ function styles() {
   const rect = bubble.getBoundingClientRect()
   const transform = new DOMMatrix(getComputedStyle(bubble).transform)
   const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  const response = row.querySelector<HTMLElement>('[data-chat-agent-response]')!
   return {
+    responseVisibility: getComputedStyle(response).visibility,
+    responseChildVisibility: response.firstElementChild ? getComputedStyle(response.firstElementChild).visibility : null,
+    responseText: response.textContent,
     opacity: Number(getComputedStyle(row).opacity) * Number(getComputedStyle(bubble).opacity),
     transforms: [getComputedStyle(row).transform, getComputedStyle(bubble).transform],
     top: rect.top,
@@ -131,15 +137,18 @@ Object.assign(window, {
     const bubble = messageFrame()
     const sourceTop = innerHeight * 0.55
     positionFirstMessageEntrance(bubble, sourceTop)
-    const animations = row.getAnimations({ subtree: true })
-    const timings = animations.map((animation) => ({
+    const responseFrame = row.querySelector<HTMLElement>('[data-chat-agent-response]')!
+    // Thinking has its own infinite shimmer; only seek the two entrance effects.
+    const entranceAnimations = () => [...bubble.getAnimations(), ...responseFrame.getAnimations()]
+    const animations = entranceAnimations()
+    const timings = bubble.getAnimations().map((animation) => ({
       duration: animation.effect!.getTiming().duration,
       delay: animation.effect!.getTiming().delay,
       easing: getComputedStyle(bubble).animationTimingFunction,
     }))
     for (const animation of animations) animation.pause()
     const path = []
-    for (const time of [0, 81.25, 162.5, 243.75, 325]) {
+    for (const time of [0, 81.25, 162.5, 243.75, 324, 325]) {
       for (const animation of animations) animation.currentTime = time
       path.push({ time, ...styles() })
     }
@@ -156,7 +165,7 @@ Object.assign(window, {
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
     render(buildUserMessageEntries([confirmed]), false)
     const afterCleanup = styles()
-    const afterAnimations = row.getAnimations({ subtree: true })
+    const afterAnimations = entranceAnimations()
     // An animation past its end time can leave getAnimations(); no new
     // animation may replace it when acceptance or cleanup commits.
     const sameAnimations = afterAnimations.every((animation) => animations.includes(animation))

@@ -2592,6 +2592,21 @@ html, body, #app {
   }
 }
 
+/* Reserve response layout immediately, but reveal Thinking (or an early
+   response) only once the first message reaches its destination. The stable
+   response frame starts alongside the message and survives host acceptance. */
+[data-browser-shell-chat-presentation='fullscreen']
+  [data-chat-turn-group]:has([data-first-user-message-entrance])
+  > [data-chat-agent-response] {
+  animation: browserShellFirstAgentResponseReveal
+    var(--internal-chat-start-motion-duration, var(--interaction-duration)) step-end;
+}
+
+@keyframes browserShellFirstAgentResponseReveal {
+  from { visibility: hidden; }
+  to { visibility: visible; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .internal-chat-start-screen--exiting,
   .internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo,
@@ -2600,6 +2615,12 @@ html, body, #app {
   }
 
   [data-browser-shell-chat-presentation='fullscreen'] [data-first-user-message-entrance] {
+    animation: none;
+  }
+
+  [data-browser-shell-chat-presentation='fullscreen']
+    [data-chat-turn-group]:has([data-first-user-message-entrance])
+    > [data-chat-agent-response] {
     animation: none;
   }
 
