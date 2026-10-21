@@ -1797,7 +1797,11 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     if (options.keyboard) {
       if (isDisabled(node)) return { ok: false, error: 'element is not enabled' }
       if (!isVisible(node) || node.closest('[inert]')) return { ok: false, error: 'element is not visible or is inert' }
-      const modal = Array.from(node.ownerDocument.querySelectorAll('dialog[open], [aria-modal="true"]')).find(el => isVisible(el) && !el.contains(node))
+      const modal = Array.from(node.ownerDocument.querySelectorAll('dialog[open], [aria-modal="true"]')).find(el => {
+        let nativeModal = false
+        try { nativeModal = el.matches(':modal') } catch { /* Older DOM fixtures lack :modal. */ }
+        return (nativeModal || el.getAttribute('aria-modal') === 'true') && isVisible(el) && !el.contains(node)
+      })
       if (modal) return { ok: false, error: 'a modal dialog blocks keyboard focus; dismiss it first' }
       const box = boxFor(node)
       return { ok: true, preparedRef: axRefFor(node), point: pointForBox(box), box, nodeId: nodeIdFor(node) }
@@ -2311,7 +2315,16 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         if (action === 'clickPrepared') (closestHitOwner(node) as HTMLElement || node).click()
         else {
           const active = node.getRootNode() as Document | ShadowRoot
-          if (active.activeElement !== node) return { ok: false, error: 'target did not receive keyboard focus' }
+          if (active.activeElement !== node && !(payload.allowDescendantFocus === true && node.contains(active.activeElement))) {
+            // A canvas/grid/container can own keyboard handlers without being
+            // in the tab order. Focus it for this operation, then restore its
+            // original tab-order attribute without leaving an extra tab stop.
+            if (payload.allowDescendantFocus === true && !node.hasAttribute('tabindex')) {
+              node.setAttribute('tabindex', '-1')
+              try { node.focus() } finally { node.removeAttribute('tabindex') }
+            }
+            if (active.activeElement !== node) return { ok: false, error: 'target did not receive keyboard focus' }
+          }
           // Focusing an element must also focus its same-origin frame chain.
           let frameWindow = node.ownerDocument.defaultView
           while (frameWindow?.frameElement) {

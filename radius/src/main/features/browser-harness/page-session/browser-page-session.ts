@@ -371,7 +371,7 @@ export class BrowserPageSession {
     }
     const commitPrepared = async (prep: Record<string, unknown>, action: 'focusPrepared' | 'clickPrepared') => {
       assertBrowserOperationActive()
-      return valueRecord(await runHelper(action, { preparedRef: prep.preparedRef }))
+      return valueRecord(await runHelper(action, { preparedRef: prep.preparedRef, allowDescendantFocus: payload.key !== undefined }))
     }
     const offsetX = target?.offsetX ?? 0
     const offsetY = target?.offsetY ?? 0
@@ -664,7 +664,7 @@ export class BrowserPageSession {
 
   private async performCheckAction(
     want: boolean,
-    runHelper: (helperAction: string) => Promise<unknown>,
+    runHelper: (helperAction: string, helperPayload?: Record<string, unknown>) => Promise<unknown>,
     offsetX: number,
     offsetY: number,
     reportPoint: (x: number, y: number) => void,
@@ -687,7 +687,11 @@ export class BrowserPageSession {
     const x = offsetX + Number(point.x)
     const y = offsetY + Number(point.y)
     reportPoint(x, y)
-    if (prep.dispatched !== true) {
+    if (prep.deferredInput === 'click') {
+      assertBrowserOperationActive()
+      const committed = valueRecord(await runHelper('clickPrepared', { preparedRef: prep.preparedRef }))
+      if (committed.ok !== true) return committed
+    } else if (prep.dispatched !== true) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         return { ...prep, ok: false, error: 'element does not have a clickable bounding box' }
       }

@@ -162,7 +162,30 @@ function createPageReadLog(): { stop: () => void; summary: () => PageReadSummary
   const queries: Array<{ selector: string; count: number }> = []
   let moreQueries = 0
   const restores: Array<() => void> = []
+  let stopped = false
   let nested = 0
+  // Evaluations overlap in the same isolated world. Unlink stopped wrappers
+  // from the restoration chain instead of restoring another evaluation's
+  // already-stopped wrapper as though it were the original prototype.
+  const wrapperKey = Symbol.for('radius.browser.read-wrapper')
+  type WrapperState = { previous: PropertyDescriptor; active: () => boolean }
+  const install = (owner: object, name: string, previous: PropertyDescriptor, next: PropertyDescriptor) => {
+    const wrapped = (next.get ?? next.value) as (...args: unknown[]) => unknown
+    Object.defineProperty(wrapped, wrapperKey, { value: { previous, active: () => !stopped } satisfies WrapperState })
+    Object.defineProperty(owner, name, next)
+    restores.push(() => {
+      const current = Object.getOwnPropertyDescriptor(owner, name)
+      if ((current?.get ?? current?.value) !== wrapped) return
+      let original = previous
+      for (;;) {
+        const fn = original.get ?? original.value
+        const state = typeof fn === 'function' ? Reflect.get(fn, wrapperKey) as WrapperState | undefined : undefined
+        if (!state || state.active()) break
+        original = state.previous
+      }
+      Object.defineProperty(owner, name, original)
+    })
+  }
 
   function note(node: unknown, kind: string): void {
     try {
@@ -214,14 +237,13 @@ function createPageReadLog(): { stop: () => void; summary: () => PageReadSummary
     const descriptor = Object.getOwnPropertyDescriptor(proto, name)
     if (!descriptor || typeof descriptor.get !== 'function' || !descriptor.configurable) return
     const original = descriptor.get
-    Object.defineProperty(proto, name, {
+    install(proto, name, descriptor, {
       ...descriptor,
       get(this: unknown) {
-        note(this, kind)
+        if (!stopped) note(this, kind)
         return original.call(this)
       },
     })
-    restores.push(() => Object.defineProperty(proto, name, descriptor))
   }
 
   function wrapMethod(owner: object | undefined, name: string, after: (self: unknown, args: unknown[], result: unknown) => void): void {
@@ -229,7 +251,7 @@ function createPageReadLog(): { stop: () => void; summary: () => PageReadSummary
     const descriptor = Object.getOwnPropertyDescriptor(owner, name)
     if (!descriptor || typeof descriptor.value !== 'function' || !descriptor.configurable) return
     const original = descriptor.value as (...args: unknown[]) => unknown
-    Object.defineProperty(owner, name, {
+    install(owner, name, descriptor, {
       ...descriptor,
       value: function (this: unknown, ...args: unknown[]) {
         // An implementation that reaches another wrapped method on its way
@@ -241,11 +263,10 @@ function createPageReadLog(): { stop: () => void; summary: () => PageReadSummary
         } finally {
           nested -= 1
         }
-        if (nested === 0) after(this, args, result)
+        if (!stopped && nested === 0) after(this, args, result)
         return result
       },
     })
-    restores.push(() => Object.defineProperty(owner, name, descriptor))
   }
 
   const view = globalThis
@@ -278,6 +299,7 @@ function createPageReadLog(): { stop: () => void; summary: () => PageReadSummary
   }
 
   function stop(): void {
+    stopped = true
     while (restores.length > 0) {
       try {
         restores.pop()?.()

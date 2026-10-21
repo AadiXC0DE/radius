@@ -304,11 +304,19 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     let chosen: WidgetTarget | undefined
     let visible: WidgetTarget[] = []
     let committed = ''
-    const navigation = (_event: unknown, _url: string, _inPlace: boolean, mainFrame: boolean) => {
-      if (mainFrame !== false) pageChanged = true
+    let sameDocumentUrl = beforeUrl
+    const route = (url: string) => { const parsed = new URL(url); return parsed.origin + parsed.pathname }
+    const changedRoute = () => route(options.wc.getURL()) !== route(sameDocumentUrl)
+    const navigation = (_event: unknown, url: string, inPlace: boolean, mainFrame: boolean) => {
+      if (mainFrame === false) return
+      if (inPlace) sameDocumentUrl = url
+      else pageChanged = true
     }
     const assertPage = () => {
-      pageChanged ||= options.wc.getURL() !== beforeUrl
+      // Query/hash updates are common while typing. The pinned control ref
+      // and document token still fence replacement; a real navigation always
+      // trips the event fence, even when its URL is unchanged.
+      pageChanged ||= changedRoute()
       if (pageChanged && phase !== 'verify_navigation') throw new Error('The page navigated during setCombobox. Observe the new page before taking another action.')
     }
     options.wc.on?.('did-start-navigation', navigation)
@@ -382,7 +390,7 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
         }
       }), timeoutMs, 'setCombobox')
     } catch (error) {
-      pageChanged ||= options.wc.getURL() !== beforeUrl
+      pageChanged ||= changedRoute()
       result = { ok: false, code: pageChanged ? 'page_changed' : 'action_failed', error: error instanceof Error ? error.message : String(error) }
     } finally {
       options.wc.removeListener?.('did-start-navigation', navigation)

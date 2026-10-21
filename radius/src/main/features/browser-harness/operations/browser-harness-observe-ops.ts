@@ -75,10 +75,15 @@ export async function captureBrowserScreenshot(
 ): Promise<Record<string, unknown>> {
   const { crop, format, quality, timeoutMs } = parseBrowserScreenshotInput(input)
   let expired = false
+  const deadline = Date.now() + timeoutMs
+  const remaining = () => Math.max(0, deadline - Date.now())
+  const assertActive = () => {
+    if (expired || remaining() <= 0) throw new Error(`${label} capture budget ended`)
+  }
   const pending = serializeScreenshotCapture(wc, async () => {
-    if (expired) throw new Error(`${label} timed out before capture started`)
-    return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions)
-  })
+    assertActive()
+    return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions, remaining, assertActive)
+  }, { queue: false })
   try {
     return await withTimeout(pending, timeoutMs, label)
   } finally {
@@ -91,8 +96,13 @@ async function captureScreenshotTransaction(
   context: RadiusAgentHostBrowserHarnessContext | undefined,
   { crop, format, quality }: Pick<ReturnType<typeof parseBrowserScreenshotInput>, 'crop' | 'format' | 'quality'>,
   observationOptions: { preserveAxBaseline?: boolean },
+  remaining: () => number,
+  assertActive: () => void,
 ): Promise<Record<string, unknown>> {
-  const viewport = await getBrowserHarnessViewportInfo(wc)
+  // Read-only stages can be abandoned safely. Never abandon the serialized
+  // mutating fallback: it owns the viewport until the actual restore settles.
+  const viewport = await withTimeout(getBrowserHarnessViewportInfo(wc), remaining(), 'Screenshot viewport')
+  assertActive()
   const session = getBrowserPageSession(wc)
   // Copy the existing surface without changing device metrics or view size.
   // CDP capture temporarily resizes the view (even for a crop), which can leak
@@ -105,18 +115,21 @@ async function captureScreenshotTransaction(
     width: letterboxClip?.width ?? viewport.width,
     height: letterboxClip?.height ?? viewport.height,
   }
-  const surfaceRect = surfaceScreenshotRect(region, session.inputScale)
+  const surfaceRect = surfaceScreenshotRect(region, session.inputScale * wc.getZoomFactor())
   let image: NativeImage
   let buffer: Buffer
   let captureMethod = 'surface'
   try {
-    image = await wc.capturePage(surfaceRect)
+    image = await withTimeout(wc.capturePage(surfaceRect), remaining(), 'Screenshot surface')
   } catch {
+    assertActive()
     image = nativeImage.createEmpty()
   }
+  assertActive()
   buffer = format === 'jpeg' ? image.toJPEG(quality) : image.toPNG()
   if (image.isEmpty() || buffer.byteLength === 0) {
     try {
+      assertActive()
       captureMethod = 'cdp'
       const cdpScreenshot = await session.captureScreenshot({
         format,
@@ -133,6 +146,7 @@ async function captureScreenshotTransaction(
   }
   if (image.isEmpty() || buffer.byteLength === 0) {
     try {
+      assertActive()
       captureMethod = 'viewport-override'
       buffer = await captureWithViewportOverride(wc, { format, quality, crop })
       image = nativeImage.createFromBuffer(buffer)
@@ -140,6 +154,7 @@ async function captureScreenshotTransaction(
       // Keep the empty capture; the payload below already reports 0x0 honestly.
     }
   }
+  assertActive()
   const size = image.getSize()
   const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png'
   const imagePayload = !image.isEmpty() && size.width > 0 && size.height > 0 && buffer.byteLength > 0
@@ -160,11 +175,11 @@ async function captureScreenshotTransaction(
     captureMethod,
     evidence: inspectScreenshotPixels(image.toBitmap()),
   }
-  const observation = await buildBrowserHarnessObservation(wc, context, {
+  const observation = await withTimeout(buildBrowserHarnessObservation(wc, context, {
     maxTextChars: BROWSER_VISIBLE_DOM_TEXT_LIMIT,
     screenshot,
     preserveAxBaseline: observationOptions.preserveAxBaseline,
-  })
+  }), remaining(), 'Screenshot observation')
   return {
     ok: true,
     tab: normalizeBrowserHarnessTab(context, wc),

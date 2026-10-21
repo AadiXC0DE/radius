@@ -216,7 +216,7 @@ function wrapLimitedLocatorFacade(wc: WebContents, facade: Record<string, unknow
         if (typeof member !== 'function' || !LOCATOR_ACTION_OPTIONS[prop]) return member
         return (...args: unknown[]) => {
           validateActionOptions(prop, args)
-          const options = args[LOCATOR_ACTION_OPTIONS[prop].arguments] as { after?: { target: unknown; state: string } } | undefined
+          const options = args[LOCATOR_ACTION_OPTIONS[prop].arguments] as { timeout?: number; timeoutMs?: number; after?: { target: unknown; state: string } } | undefined
           if (!options?.after) return Reflect.apply(member, target, args)
           const after = options.after
           const descriptor = browserRunLocatorDescriptorFromTarget(after.target, `locator.${prop} after.target`)
@@ -238,7 +238,7 @@ function wrapLimitedLocatorFacade(wc: WebContents, facade: Record<string, unknow
                 postcondition: { state, verified: true }, page: await getBrowserPageSession(wc).compactObserve() }
               await sleep(50)
             }
-          }, DEFAULT_ACTION_TIMEOUT_MS + ACTION_SETTLE_BACKSTOP_SLACK_MS, `locator.${prop} including after.${after.state} (the action may already have completed)`)
+          }, clampTimeout(options.timeoutMs ?? options.timeout, DEFAULT_ACTION_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS) + ACTION_SETTLE_BACKSTOP_SLACK_MS, `locator.${prop} including after.${after.state} (the action may already have completed)`)
         }
       }
       if (prop === 'then') return undefined
@@ -296,11 +296,16 @@ export function createBrowserRunLocator(
   // An operation that returns whatever the page says (a count, a flag, a list)
   // without the "element must exist" check of `expectNode`.
   const plain = async (action: string, payload: Record<string, unknown> = {}): Promise<unknown> => {
-    if (!trace.recordReview) return runLocatorAction(wc, descriptor, action, payload)
     let review: BrowserPageLocatorReadReview | undefined
     const startedAtMs = Date.now()
-    const result = await runLocatorAction(wc, descriptor, action, payload, { onRead: (value) => { review = value } })
-    recordOperation(action, startedAtMs, review)
+    const result = await runLocatorAction(wc, descriptor, action, payload,
+      trace.recordReview ? { onRead: (value) => { review = value } } : {})
+    // evaluateAll returns user data, which may legitimately contain ok:false.
+    // Required target reads must never turn a diagnostic object into true.
+    const failed = action !== 'evaluateAll' && result !== null && typeof result === 'object'
+      && (result as { ok?: unknown }).ok === false
+    if (trace.recordReview) recordOperation(action, startedAtMs, review, !failed)
+    if (failed) throw new Error(`locator.${action} ${String((result as { error?: unknown }).error ?? 'could not resolve a matching element')}`)
     return result
   }
   // Playwright's `{ timeout }` (or `timeoutMs`) on an action is its settle
