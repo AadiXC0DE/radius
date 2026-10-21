@@ -10,8 +10,8 @@ export const ELEMENT_TEXT_READER_SOURCE = `(node) => {
 }`
 export const readElementText = new Function(`return (${ELEMENT_TEXT_READER_SOURCE})`)() as (node: Element) => ElementText
 
-export type SourceCell = { text: string; header: boolean; scope: string; rowSpan: number; colSpan: number; placement?: LocatorSource['placement'] }
-export type SourceTable = { caption: string; rows: SourceCell[][] }
+export type SourceCell = { text: string; header: boolean; scope: string; rowSpan: number; colSpan: number; explicitHeaders?: boolean; placement?: LocatorSource['placement'] }
+export type SourceTable = { caption: string; rows: SourceCell[][]; rowGroups?: Array<{ id: number; kind: string }> }
 export type LocatorSource = {
   version: 1
   identity?: { documentToken: string; ref: string }
@@ -61,14 +61,16 @@ export const LOCATOR_SOURCE_SCRIPT = `(node) => {
   if (tables.length > 6) complete = false;
   const captured = tables.slice(0, 6).map((table) => {
     const rows = Array.from(table.rows);
+    const groups = Array.from(table.children);
+    const rowGroups = rows.slice(0, 100).map((row) => ({ id: groups.indexOf(row.parentElement), kind: row.parentElement.tagName.toLowerCase() }));
     if (rows.length > 100) complete = false;
-    return { caption: text(table.caption?.textContent), rows: rows.slice(0, 100).map((row) => {
+    return { caption: text(table.caption?.textContent), rowGroups, rows: rows.slice(0, 100).map((row) => {
       const cells = Array.from(row.cells);
       if (cells.length > 50) complete = false;
       if (cells.length > remainingCells) complete = false;
       const selected = cells.slice(0, Math.min(50, remainingCells));
       remainingCells -= selected.length;
-      return selected.map((cell) => ({ text: text(cell.textContent), header: cell.tagName === 'TH', scope: cell.getAttribute('scope') || '', rowSpan: cell.rowSpan, colSpan: cell.colSpan, placement: placement(cell) }));
+      return selected.map((cell) => ({ text: text(cell.textContent), header: cell.tagName === 'TH', scope: cell.getAttribute('scope') || '', rowSpan: cell.rowSpan, colSpan: cell.colSpan, ...(cell.hasAttribute('headers') ? { explicitHeaders: true } : {}), placement: placement(cell) }));
     }) };
   });
   const scope = closest ? (closest.closest('[role="tabpanel"],section,article') || closest.parentElement) : node;

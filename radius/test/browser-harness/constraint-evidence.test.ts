@@ -286,3 +286,48 @@ test('sort evidence verifies both the requested field and direction', () => {
   assert.equal(classifyConstraintEvidence('cheapest first', { appliedFilters: [{ label: 'Price: Low to High', kind: 'chip' }] }).kind, 'filter')
   assert.notEqual(classifyConstraintEvidence('cheapest first', { appliedFilters: [{ label: 'Price: High to Low', kind: 'chip' }] }).kind, 'filter')
 })
+
+test('numeric proof preserves units across applied labels and URL values', () => {
+  const cases: Array<[string, string, string]> = [
+    ['capacity over 2TB', '2GB and More', 'approximate'],
+    ['capacity over 2TB', '2TB and More', 'filter'],
+    ['capacity over 2TB', '2 terabytes and More', 'filter'],
+    ['capacity over 2TiB', 'Capacity over 2GiB', 'approximate'],
+    ['capacity over 2TiB', 'Capacity over 2tebibytes', 'filter'],
+    ['capacity over 2TiB', 'Capacity over 2TB', 'approximate'],
+    ['capacity 2–4TB', '2–4GB', 'approximate'],
+    ['capacity 2–4TB', '2–4 terabytes', 'filter'],
+    ['capacity over 2TB', 'Capacity over 2', 'approximate'],
+    ['screen size 33–49 inch', '33–49 cm', 'approximate'],
+    ['screen size 33–49 inch', '33–49 inches', 'filter'],
+    ['distance under 5 miles', 'Under 5 km', 'approximate'],
+    ['distance under 5 miles', 'Under 5 mi', 'filter'],
+    ['frequency over 2GHz', '2MHz and More', 'approximate'],
+    ['time under 5 hours', 'Under 5 minutes', 'approximate'],
+    ['price under $40', 'Under £40', 'approximate'],
+    ['price under $40', 'Under 40 USD', 'filter'],
+  ]
+  for (const [constraint, label, expected] of cases) {
+    for (const facts of [{ appliedFilters: [{ label, kind: 'chip' }] }, { urlParams: [{ key: 'facet', value: label }] }]) {
+      assert.equal(classifyConstraintEvidence(constraint, facts).kind, expected, `${constraint}: ${label}`)
+    }
+  }
+  const store = createConstraintStore(fakeSession() as unknown as Parameters<typeof createConstraintStore>[0], currentGuard)
+  store.declare(['capacity over 2TB'])
+  store.observe({ appliedFilters: [{ label: '2GB and More', kind: 'chip' }] })
+  assert.equal(store.snapshot()?.met, 0)
+})
+
+test('split bounds do not infer missing units or combine incompatible unit facets', () => {
+  const grade = (pairs: Array<[string, string]>, constraint = 'capacity over 2TB') => classifyConstraintEvidence(constraint, {
+    urlParams: pairs.map(([key, value]) => ({ key, value })),
+  }).kind
+  assert.equal(grade([['min_capacity_gb', '2']]), 'approximate')
+  assert.equal(grade([['min_capacity', '2']]), 'approximate')
+  assert.equal(grade([['min_capacity_tb', '2']]), 'filter')
+  assert.equal(grade([['minCapacityTerabytes', '2']]), 'filter')
+  assert.equal(grade([['min_capacity_tib', '2']], 'capacity over 2TiB'), 'filter')
+  assert.equal(grade([['capacity_gb_min', '2'], ['capacity_gb_max', '4']], 'capacity 2–4TB'), 'approximate')
+  assert.equal(grade([['capacity_tb_min', '2'], ['capacity_tb_max', '4']], 'capacity 2–4TB'), 'filter')
+  assert.equal(grade([['capacity_tb_min', '2'], ['capacity_gb_max', '4']], 'capacity 2–4TB'), 'approximate')
+})

@@ -60,9 +60,9 @@ const FACET_SYNONYMS: Array<[RegExp, RegExp]> = [
 
 export function contentTokens(value: string): string[] {
   return (value.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/[$€£]/g, ' price ').replace(/,/g, ' ').replace(/[–—]/g, '-').match(/[a-z0-9][a-z0-9'+.-]*/g) ?? [])
-    // "2tb" → "2", "tb"; "12tb" → "12", "tb"; "4.5stars" → "4.5", "stars"
-    .flatMap((token) => { const m = /^(\d+(?:\.\d+)?)([a-z]+)$/.exec(token); return m ? [m[1], m[2]] : [token] })
+    // Split ranges before attached units: "2-4tb" → "2", "4", "tb".
     .flatMap((token) => token.includes('-') && /\d/.test(token) ? token.split('-') : [token])
+    .flatMap((token) => { const m = /^(\d+(?:\.\d+)?)([a-z]+)$/.exec(token); return m ? [m[1], m[2]] : [token] })
     .map((token) => token.replace(/^'+|['+.-]+$/g, '').replace(/'s$/, ''))
     .filter((token) => token && !STOPWORDS.has(token))
 }
@@ -132,8 +132,9 @@ function matches(constraintTokens: string[], label: string): boolean {
   if (values.length && !overlap(values, labelTokens)) return false
   // Explicit scalar facets need their whole value: Brand New Look must not
   // prove Brand New Balance just because both contain New.
-  if (['size', 'color', 'brand', 'gender'].some(dimension => wantedDimensions.has(dimension))
-    && values.some(token => !labelTokens.has(token))) return false
+  const scalarFacet = ['color', 'brand', 'gender'].some(dimension => wantedDimensions.has(dimension))
+    || (wantedDimensions.has('size') && !wantedDimensions.has('length'))
+  if (scalarFacet && values.some(token => !labelTokens.has(token))) return false
   if (values.some(token => token.length === 1 && !labelTokens.has(token))) return false
   const matched = overlap(constraintTokens, labelTokens)
   if (!matched) return false
@@ -163,9 +164,43 @@ function numericBounds(text: string): { lower?: string; upper?: string; exact?: 
   return { exact: numbers[0] }
 }
 
+// Dimension identity is not unit identity: 2 GB cannot prove 2 TB. Keep
+// explicit units (including aliases) instead of guessing conversions or units
+// omitted by a numeric URL facet. Multiple units need richer parsed evidence.
+const NUMERIC_UNITS: Array<[RegExp, string]> = [
+  [/^(tb|terabytes?)$/, 'tb'], [/^(gb|gigabytes?)$/, 'gb'], [/^(mb|megabytes?)$/, 'mb'],
+  [/^(tib|tebibytes?)$/, 'tib'], [/^(gib|gibibytes?)$/, 'gib'], [/^(mib|mebibytes?)$/, 'mib'],
+  [/^(inch|inches)$/, 'in'], [/^(cm|centimeters?|centimetres?)$/, 'cm'], [/^(mm|millimeters?|millimetres?)$/, 'mm'],
+  [/^(ft|feet|foot)$/, 'ft'], [/^(mi|miles?)$/, 'mi'], [/^(km|kilometers?|kilometres?)$/, 'km'],
+  [/^(hz|hertz)$/, 'hz'], [/^(khz|kilohertz)$/, 'khz'], [/^(mhz|megahertz)$/, 'mhz'], [/^(ghz|gigahertz)$/, 'ghz'],
+  [/^(hours?|hr|hrs)$/, 'hour'], [/^(minutes?|mins)$/, 'minute'], [/^(seconds?|secs)$/, 'second'],
+  [/^(usd|dollars?|\$)$/, 'usd'], [/^(eur|euros?|€)$/, 'eur'], [/^(gbp|£)$/, 'gbp'],
+]
+const CURRENCY_UNITS = new Set(['usd', 'eur', 'gbp'])
+function numericUnits(text: string): Set<string> {
+  const units = new Set<string>()
+  // Bound-facet keys are already word-separated by splitBoundEvidence. Keep
+  // mixed-case unit names intact here: camel splitting would turn TiB into Ti B.
+  const words = text.toLowerCase().match(/[a-z]+|[$€£]/g) ?? []
+  for (const word of words) for (const [pattern, unit] of NUMERIC_UNITS) if (pattern.test(word)) units.add(unit)
+  // These abbreviations are also common words/bound names. Only interpret
+  // them as units immediately after a number (not "min capacity"/"in stock").
+  if (/\d\s*(?:in\b|["″])/i.test(text)) units.add('in')
+  if (/\d\s*min\b/i.test(text)) units.add('minute')
+  return units
+}
+function sameNumericUnits(constraint: string, label: string, price: boolean): boolean {
+  const wanted = [...numericUnits(constraint)], actual = [...numericUnits(label)]
+  if (wanted.length > 1 || actual.length > 1) return false
+  if (wanted[0] === actual[0]) return true
+  // Existing price facets often carry currency only in the request or chip.
+  // Preserve that contract, while rejecting two explicitly different currencies.
+  return price && (!wanted.length || !actual.length) && CURRENCY_UNITS.has(wanted[0] ?? actual[0])
+}
+
 function sameNumericBounds(constraint: string, label: string, price: boolean): boolean {
   const wanted = numericBounds(constraint), actual = numericBounds(label)
-  if (!wanted || !actual) return false
+  if (!wanted || !actual || !sameNumericUnits(constraint, label, price)) return false
   return wanted.exact === actual.exact && wanted.upper === actual.upper
     && (wanted.lower === actual.lower || (price && wanted.lower === undefined && wanted.upper !== undefined && actual.lower === '0'))
 }
@@ -226,7 +261,7 @@ function splitBoundEvidence(constraint: string, params: NonNullable<PageFactsLik
         ? lower.length === 1 && !upper.length && lower[0].value === wanted[0]
         : upperWanted && !lowerWanted && upper.length === 1 && (!lower.length || neutralLower) && upper[0].value === wanted[0])
     const via = `url ${entries.map(e => `${e.key}=${e.value}`).join('&')}`
-    if (!matches) return { kind: 'approximate', via: `${via} does not match requested bounds` }
+    if (!matches || !sameNumericUnits(constraint, facet, dims.has('price'))) return { kind: 'approximate', via: `${via} does not match requested bounds or units` }
     exact = { kind: 'filter', via }
   }
   return exact
@@ -264,7 +299,7 @@ function classifyCurrentEvidence(constraint: string, facts: PageFactsLike | null
       continue
     }
     if (approximateAgainst(entry.label)) return { kind: 'approximate', via: `applied "${entry.label}" does not match ${wanted.join('–')}` }
-    if (matches(tokens, entry.label)) return { kind: 'filter', via: `applied filter "${entry.label}"` }
+    if (matches(tokens, entry.label) && (!wanted.length || sameNumericUnits(constraint, entry.label, dims.has('price')))) return { kind: 'filter', via: `applied filter "${entry.label}"` }
   }
   const bounds = sorting ? undefined : splitBoundEvidence(constraint, params)
   if (bounds) return bounds
@@ -277,7 +312,7 @@ function classifyCurrentEvidence(constraint: string, facts: PageFactsLike | null
     }
     if (SORT_PARAM.test(param.key)) continue
     if (approximateAgainst(text)) return { kind: 'approximate', via: `url ${param.key}=${param.value} does not match ${wanted.join('–')}` }
-    if (matches(tokens, text)) return { kind: 'filter', via: `url ${param.key}=${param.value}` }
+    if (matches(tokens, text) && (!wanted.length || sameNumericUnits(constraint, text, dims.has('price')))) return { kind: 'filter', via: `url ${param.key}=${param.value}` }
   }
   const searchTokens = tokenSet([
     ...(facts.searchQuery ?? []).map((entry) => entry.value),
