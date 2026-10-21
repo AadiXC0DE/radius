@@ -2317,11 +2317,18 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
           const active = node.getRootNode() as Document | ShadowRoot
           if (active.activeElement !== node && !(payload.allowDescendantFocus === true && node.contains(active.activeElement))) {
             // A canvas/grid/container can own keyboard handlers without being
-            // in the tab order. Focus it for this operation, then restore its
-            // original tab-order attribute without leaving an extra tab stop.
+            // in the tab order. Chromium blurs it if tabindex is removed
+            // before input lands; restore on blur instead. -1 adds no tab stop.
             if (payload.allowDescendantFocus === true && !node.hasAttribute('tabindex')) {
               node.setAttribute('tabindex', '-1')
-              try { node.focus() } finally { node.removeAttribute('tabindex') }
+              const restore = () => {
+                // Do not overwrite a tabindex the application's handlers set.
+                if (node.getAttribute('tabindex') === '-1') node.removeAttribute('tabindex')
+                node.removeEventListener('blur', restore)
+              }
+              node.addEventListener('blur', restore, { once: true })
+              node.focus()
+              if (active.activeElement !== node) restore()
             }
             if (active.activeElement !== node) return { ok: false, error: 'target did not receive keyboard focus' }
           }

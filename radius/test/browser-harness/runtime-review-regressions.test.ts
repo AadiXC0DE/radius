@@ -180,6 +180,8 @@ test('press can focus a nonfocusable grid but real modal and inert protections r
     session.dispatchKeypress = async () => { keys++ }
     await locator('#grid').press('ArrowDown', { timeout: 100 })
     assert.equal(keys, 1)
+    assert.equal(doc.querySelector('#grid').getAttribute('tabindex'), '-1')
+    doc.querySelector('#outside').focus()
     assert.equal(doc.querySelector('#grid').hasAttribute('tabindex'), false)
   })
 })
