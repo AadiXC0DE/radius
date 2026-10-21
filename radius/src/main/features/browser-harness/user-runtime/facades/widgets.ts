@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron'
 
 import { sleep } from '../../operations/browser-harness-utils.ts'
+import { runWithBrowserOperation, withBrowserOperationTimeout } from '../../page-session/operation-scope.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 import { isRegExpLike } from '../locators/descriptors.ts'
 
@@ -34,7 +35,17 @@ type RootLocators = {
   getByPlaceholder?: (text: string | RegExp, options?: { exact?: boolean }) => LocatorLike
 }
 
+type WidgetTarget = {
+  locator: LocatorLike
+  text: string
+  ref?: string
+  role?: string
+  disabled?: boolean
+  href?: string
+}
+
 export type WidgetsFacadeOptions = {
+  snapshotLocator: (locator: LocatorLike, options: boolean) => Promise<WidgetTarget[]>
   wc: WebContents
   roots: RootLocators
   getObservation: () => Promise<Record<string, unknown>>
@@ -69,7 +80,7 @@ function matchesText(haystack: string, needle: string | RegExp, exact = false): 
   // `instanceof RegExp` is false for a RegExp created in the browser_run vm
   // realm (`choose: /Las Vegas/`), which used to fall through to the string path
   // and compare against "/las vegas/": no option ever matched.
-  if (isRegExpLike(needle)) return needle.test(hay)
+  if (isRegExpLike(needle)) return new RegExp(needle.source, needle.flags).test(hay)
   const want = normalize(needle)
   if (!want) return false
   return exact ? hay.toLowerCase() === want.toLowerCase() : hay.toLowerCase().includes(want.toLowerCase())
@@ -91,18 +102,56 @@ async function evaluateOn(locator: LocatorLike, source: (node: Element) => unkno
   return locator.evaluate(source)
 }
 
-async function readCommitted(locator: LocatorLike): Promise<string> {
+async function readCommitted(locator: LocatorLike, strict = false): Promise<string> {
   const value = await evaluateOn(locator, (node) => {
       const el = node as HTMLElement & { value?: unknown }
       if (el && typeof el.value === 'string') return el.value
       const aria = el?.getAttribute?.('aria-valuetext') || el?.getAttribute?.('value')
       if (aria) return aria
       return (el?.textContent || '').trim()
-    }).catch(() => '')
+    }).catch(error => { if (strict) throw error; return '' })
   return normalize(value)
 }
 
 const OPTION_SELECTOR = '[role="option"], [role="listbox"] li, ul[role="listbox"] li, .autocomplete-suggestion, [class*="suggestion"]'
+
+type WidgetMethod = 'setCombobox' | 'setDate' | 'setRange'
+const WIDGET_ACTIONS = { setCombobox: 'COMBOBOX', setDate: 'DATE', setRange: 'RANGE' } as const
+
+// A returned input primitive is progress, not proof of a committed value.
+// Track dispatch independently, including input sent by an operation that throws.
+function createWidgetProgress() {
+  let phase = 'resolve_control'
+  const completed = new Set<string>()
+  const dispatched = new Set<string>()
+  const errors: Array<{ phase: string; error: string }> = []
+  return {
+    set phase(value: string) { phase = value },
+    get phase() { return phase },
+    async step<T>(name: string, run: () => Promise<T>): Promise<T> {
+      phase = name
+      return runWithBrowserOperation({ assertActive: () => {}, onDispatch: () => { dispatched.add(name) } }, async () => {
+        try {
+          const result = await run()
+          completed.add(name)
+          return result
+        } catch (error) {
+          errors.push({ phase: name, error: error instanceof Error ? error.message : String(error) })
+          throw error
+        }
+      })
+    },
+    snapshot(currentPhase = phase) {
+      return {
+        phase: currentPhase,
+        inputDispatched: dispatched.size > 0,
+        completedPhases: [...completed],
+        dispatchedPhases: [...dispatched],
+        phaseErrors: errors.map(error => ({ ...error })),
+      }
+    },
+  }
+}
 
 export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<string, unknown> {
   const { roots } = options
@@ -162,10 +211,8 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     throw new Error(`${label} expects ${WIDGET_TARGET_FORMS}.`)
   }
 
-  // Collect the currently-visible suggestion option texts, bounded, for the
-  // informed-error payload and for choosing a match. When `scopeId` is set (the
-  // combobox's aria-controls/aria-owns listbox), options are scoped to that
-  // listbox so a sibling autocomplete's open portal cannot be matched instead.
+  // Inspect all choices for ambiguity; only the returned diagnostics are bounded.
+  // Owned panels stay scoped even while empty or still loading.
   const visibleCount = async (candidates: LocatorLike[]): Promise<number> => {
     let count = 0
     for (const candidate of candidates) {
@@ -174,46 +221,51 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     return count
   }
 
-  const readVisibleOptions = async (
-    limit = 12,
-    scopeId?: string,
-  ): Promise<{ options: Array<{ index: number; text: string; locator: LocatorLike }>; unattributable: boolean }> => {
-    let candidates: LocatorLike[] = []
-    let scoped = false
-    if (scopeId) {
-      const escaped = scopeId.replace(/["\\]/g, '\\$&')
-      candidates = await roots.locator(`#${escaped} [role="option"], #${escaped} li, [aria-labelledby~="${escaped}"] [role="option"]`).all().catch(() => [])
-      scoped = candidates.length > 0
+  const readVisibleOptions = async (scopeIds: string[]): Promise<{ options: WidgetTarget[]; unattributable: boolean }> => {
+    if (scopeIds.length) {
+      // Attribute selectors handle punctuation in IDs. An owned but not-yet-
+      // rendered list must not fall back to another widget's global options.
+      const selector = scopeIds.map(id => {
+        const escaped = id.replace(/["\\]/g, '\\$&')
+        return `[id="${escaped}"] [role="option"], [id="${escaped}"] li, [id="${escaped}"] .autocomplete-suggestion, [id="${escaped}"] [class*="suggestion"]`
+      }).join(', ')
+      return { options: await options.snapshotLocator(roots.locator(selector), true), unattributable: false }
     }
-    if (candidates.length === 0) {
-      candidates = await roots.getByRole('option').all().catch(() => [])
-    }
-    if (candidates.length === 0) {
-      candidates = await roots.locator(OPTION_SELECTOR).all().catch(() => [])
-    }
-    // A global (unscoped) search cannot attribute options to THIS field when
-    // more than one suggestion panel is open — clicking would gamble on a
-    // sibling widget. The caller must refuse instead of acting.
-    const unattributable = !scoped
-      && (await visibleCount(await roots.getByRole('listbox').all().catch(() => []))) > 1
-    const out: Array<{ index: number; text: string; locator: LocatorLike }> = []
-    for (let index = 0; index < candidates.length && out.length < limit; index += 1) {
-      const locator = candidates[index]
-      if (!(await locator.isVisible().catch(() => false))) continue
-      const text = normalize(await evaluateOn(locator, (node) => (node as HTMLElement).innerText || node.textContent || '').catch(() => ''))
-      if (text) out.push({ index, text, locator })
-    }
-    return { options: out, unattributable }
+    const unattributable = (await visibleCount(await roots.getByRole('listbox').all())) > 1
+    let targets = await options.snapshotLocator(roots.getByRole('option'), true)
+    if (!targets.length) targets = await options.snapshotLocator(roots.locator(OPTION_SELECTOR), true)
+    return { options: targets, unattributable }
   }
 
-  const record = async (action: string, target: string, ok: boolean, extra: Record<string, unknown> = {}) => {
+  const record = async (action: WidgetMethod, target: string, ok: boolean, extra: Record<string, unknown> = {}) => {
     await options.recordAction?.({
-      action: 'TYPE',
+      action: WIDGET_ACTIONS[action],
       source: `tab.radiuswright.${action}`,
       ok,
       target,
       ...extra,
     })
+  }
+
+  const runRecordedWidget = async (
+    method: WidgetMethod, target: string, progress: ReturnType<typeof createWidgetProgress>,
+    run: () => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> => {
+    let result: Record<string, unknown>
+    try {
+      result = await run()
+    } catch (error) {
+      await record(method, target, false, {
+        ...progress.snapshot(), code: 'action_failed', error: error instanceof Error ? error.message : String(error),
+      })
+      throw error
+    }
+    const evidence = progress.snapshot()
+    await record(method, target, result.ok === true, {
+      ...evidence, code: result.code, mode: result.mode,
+      ...(typeof result.error === 'string' ? { error: result.error } : {}),
+    })
+    return { ...result, ...evidence, observation: await options.getObservation() }
   }
 
   /**
@@ -225,77 +277,130 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
   const setCombobox = async (
     target: unknown,
     text: string,
-    setOptions: { choose?: string | RegExp; exact?: boolean; timeoutMs?: number } = {},
+    setOptions: { choose?: string | RegExp; exact?: boolean; timeoutMs?: number; expectUrl?: string | RegExp } = {},
   ): Promise<Record<string, unknown>> => {
-    const locator = await resolve(target, 'tab.radiuswright.setCombobox')
+    for (const key of Object.keys(setOptions)) {
+      if (!['choose', 'exact', 'timeoutMs', 'expectUrl'].includes(key)) {
+        throw new Error(`setCombobox received unsupported option "${key}". Supported options: choose, exact, timeoutMs, expectUrl. No action was started.`)
+      }
+    }
+    if (setOptions.expectUrl !== undefined && !isNameLike(setOptions.expectUrl)) throw new Error('setCombobox expectUrl must be a URL string or RegExp. No action was started.')
     const query = String(text ?? '')
+    const progress = createWidgetProgress()
     const choose = setOptions.choose ?? query
     const timeoutMs = Math.min(Math.max(Number(setOptions.timeoutMs) || 6_000, 1_000), 15_000)
-
-    // The listbox this combobox owns (ARIA), so options are scoped to it rather
-    // than to any open portal on the page. Read after focus, since some widgets
-    // only set aria-controls once expanded.
-    const listboxId = async (): Promise<string | undefined> => {
-      const id = normalize(await evaluateOn(locator, (node) => node.getAttribute('aria-controls') || node.getAttribute('aria-owns') || '')
-        .catch(() => ''))
-      // aria-controls may list multiple ids; scope to the first.
-      return id ? id.split(/\s+/)[0] : undefined
+    const deadline = Date.now() + timeoutMs - 150
+    const beforeUrl = options.wc.getURL()
+    const expectedUrl = setOptions.expectUrl
+    const matchesUrl = (url: string) => expectedUrl !== undefined && (isRegExpLike(expectedUrl)
+      ? new RegExp(expectedUrl.source, expectedUrl.flags).test(url)
+      : url === new URL(expectedUrl, beforeUrl).href)
+    let pageChanged = false
+    let phase = 'resolve_control'
+    let inputDispatched = false
+    let queryEntered = false
+    let selectionDispatched = false
+    let selectionAttempted = false
+    let chosen: WidgetTarget | undefined
+    let visible: WidgetTarget[] = []
+    let committed = ''
+    const navigation = (_event: unknown, _url: string, _inPlace: boolean, mainFrame: boolean) => {
+      if (mainFrame !== false) pageChanged = true
     }
-
-    const attempt = async (): Promise<{ ok: boolean; committed: string; chosen?: string; options: string[]; unattributable?: boolean }> => {
-      await locator.click().catch(() => undefined)
-      await locator.clear().catch(() => undefined)
-      await locator.type(query)
-      const scopeId = await listboxId()
-      // Wait a render cycle for the portal-rendered suggestion panel; acting in
-      // the same beat races it.
-      const deadline = Date.now() + timeoutMs
-      let visible: Array<{ text: string; locator: LocatorLike }> = []
-      for (;;) {
-        const read = await readVisibleOptions(12, scopeId)
-        visible = read.options
-        if (read.unattributable) {
-          // Multiple suggestion panels are open and nothing ties these options
-          // to THIS field — clicking would gamble on a sibling widget.
-          return { ok: false, committed: await readCommitted(locator), options: visible.map((option) => option.text), unattributable: true }
+    const assertPage = () => {
+      pageChanged ||= options.wc.getURL() !== beforeUrl
+      if (pageChanged && phase !== 'verify_navigation') throw new Error('The page navigated during setCombobox. Observe the new page before taking another action.')
+    }
+    options.wc.on?.('did-start-navigation', navigation)
+    let result: Record<string, unknown>
+    try {
+      result = await withBrowserOperationTimeout(() => runWithBrowserOperation({
+        assertActive: assertPage,
+        onDispatch: () => {
+          if (phase === 'verify_navigation') throw new Error('No further input is allowed after selection.')
+          inputDispatched = true; if (phase === 'select_option') selectionDispatched = true
+        },
+      }, async () => {
+        const controls = await progress.step('resolve_control', async () => options.snapshotLocator(await resolve(target, 'tab.radiuswright.setCombobox'), false))
+        if (controls.length !== 1) return { ok: false, code: controls.length ? 'ambiguous_control' : 'missing_control', error: `Expected one visible control; found ${controls.length}. No input was sent.` }
+        const locator = controls[0].locator
+        phase = 'enter_query'
+        await progress.step('focus_query', () => locator.click())
+        await progress.step('clear_query', () => locator.clear())
+        await progress.step('enter_query', () => locator.type(query))
+        queryEntered = true
+        const typedValue = await readCommitted(locator, true)
+        phase = 'resolve_option'
+        for (;;) {
+          assertPage()
+          if (Number(await locator.count()) !== 1) return { ok: false, code: 'control_changed', error: 'The original control was removed or its document changed. Observe the page; no selection was retried.' }
+          const scope = normalize(await evaluateOn(locator, node => node.getAttribute('aria-controls') || node.getAttribute('aria-owns') || ''))
+          const read = await readVisibleOptions(scope ? scope.split(/\s+/) : [])
+          visible = read.options
+          if (read.unattributable) return { ok: false, code: 'unattributable_options', error: 'Multiple suggestion panels are open and options cannot be attributed to this field. No suggestion was clicked.' }
+          const matches = visible.filter(option => !option.disabled && matchesText(option.text, choose, setOptions.exact))
+          if (matches.length > 1) return { ok: false, code: 'ambiguous_match', error: `The choice matches ${matches.length} concrete options. No suggestion was clicked. Use an exact label from availableOptions.` }
+          if (matches.length === 1) { chosen = matches[0]; break }
+          if (Date.now() >= deadline) return { ok: false, code: 'no_match', error: 'No selectable suggestion matched. An autocomplete is not set until an option is selected; use an exact label from availableOptions.' }
+          await sleep(100)
         }
-        const hit = visible.find((option) => matchesText(option.text, choose, setOptions.exact))
-        if (hit) {
-          await hit.locator.click().catch(() => undefined)
-          await sleep(150)
-          const committed = await readCommitted(locator)
-          // Committed iff the field now reflects the chosen suggestion (or the
-          // panel closed onto a non-empty committed value that contains it).
-          const ok = committed.length > 0 && (matchesText(committed, choose, false) || matchesText(hit.text, committed, false))
-          return { ok, committed, chosen: hit.text, options: visible.map((option) => option.text) }
+        if (chosen.href && expectedUrl === undefined) return { ok: false, code: 'navigation_option', error: 'The matching suggestion contains a navigation link. Set expectUrl to the intended URL to verify navigation, or choose a field-value option. No suggestion was clicked.' }
+        if (chosen.href && !matchesUrl(new URL(chosen.href, beforeUrl).href)) return { ok: false, code: 'unexpected_destination', error: 'The suggestion destination does not match expectUrl. No suggestion was clicked. Inspect availableChoices and select the intended destination.' }
+        phase = 'select_option'
+        assertPage()
+        selectionAttempted = true
+        try {
+          const selectedLocator = chosen.locator
+          await progress.step('select_option', () => selectedLocator.click())
+        } catch (error) {
+          // The navigation fence can end a click after it has already caused
+          // navigation. Only the explicit URL postcondition can prove success.
+          if (!(expectedUrl !== undefined && pageChanged && selectionDispatched)) throw error
         }
-        if (Date.now() >= deadline) break
-        await sleep(200)
-      }
-      return { ok: false, committed: await readCommitted(locator), options: visible.map((option) => option.text) }
+        if (expectedUrl !== undefined) {
+          phase = 'verify_navigation'
+          for (;;) {
+            const url = options.wc.getURL()
+            pageChanged ||= url !== beforeUrl
+            if (pageChanged && matchesUrl(url)) return { ok: true, code: 'navigated' }
+            if (Date.now() >= deadline) return { ok: false, code: 'navigation_not_observed', error: 'The suggestion was clicked once, but the expected URL was not observed. Observe the current page before retrying.' }
+            await sleep(100)
+          }
+        }
+        // Only reads may repeat after selection. A successful click alone is
+        // not evidence that the field committed; an unchanged query is not a value.
+        phase = 'verify_commit'
+        for (;;) {
+          assertPage()
+          if (Number(await locator.count()) !== 1) return { ok: false, code: 'control_changed', error: 'Selection removed the original control or changed its document. Observe the page before retrying; selection was not repeated.' }
+          committed = await readCommitted(locator, true)
+          const expanded = await locator.getAttribute('aria-expanded')
+          const dismissed = !(await chosen.locator.isVisible()) || expanded === 'false'
+          if (committed && matchesText(committed, chosen.text, true) && (committed !== typedValue || dismissed)) return { ok: true, code: 'committed' }
+          if (Date.now() >= deadline) return { ok: false, code: 'commit_not_observed', error: 'The suggestion was clicked once, but its exact value was not observed in the field. Observe the current state before retrying.' }
+          await sleep(100)
+        }
+      }), timeoutMs, 'setCombobox')
+    } catch (error) {
+      pageChanged ||= options.wc.getURL() !== beforeUrl
+      result = { ok: false, code: pageChanged ? 'page_changed' : 'action_failed', error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      options.wc.removeListener?.('did-start-navigation', navigation)
     }
-
-    let result = await attempt()
-    if (!result.ok) {
-      // Fail-fast: one reopen-and-retry, then yield to the model. Internal retry
-      // loops lose fights with portal panels that self-dismiss on focus changes.
-      await sleep(200)
-      result = await attempt()
-    }
-
-    await record('setCombobox', normalize(query), result.ok, { option: result.chosen })
-    if (result.ok) {
-      return { ok: true, committed: result.committed, chosen: result.chosen, observation: await options.getObservation() }
-    }
+    await record('setCombobox', normalize(query), result.ok === true, {
+      ...progress.snapshot(phase),
+      option: chosen?.text, code: result.code, phase, queryEntered,
+      inputDispatched, selectionAttempted, selectionDispatched, pageChanged,
+      ...(typeof result.error === 'string' ? { error: result.error } : {}),
+    })
     return {
-      ok: false,
-      error: result.unattributable
-        ? 'Multiple suggestion panels are open and this field exposes no aria-controls/aria-owns listbox, so the visible options cannot be attributed to it. Nothing was clicked. Close the other panel (press Escape or click elsewhere), or interact with the correct suggestion list directly.'
-        : result.options.length > 0
-          ? 'Typed text did not commit to a suggestion. An autocomplete is not set until an option is selected; pick from availableOptions (exact text) via { choose }.'
-          : 'No suggestion options appeared for the typed text. The value is not committed. Try a different query, or set the field via a URL query parameter if the site supports it.',
-      committed: result.committed,
-      availableOptions: result.options,
+      ...progress.snapshot(phase),
+      ...result, phase, committed, chosen: chosen?.text,
+      selectedTarget: chosen ? { ref: chosen.ref, text: chosen.text, role: chosen.role, href: chosen.href } : undefined,
+      inputDispatched, selectionAttempted, selectionDispatched, pageChanged,
+      beforeUrl, afterUrl: options.wc.getURL(),
+      availableOptions: visible.slice(0, 30).map(option => option.text),
+      availableChoices: visible.slice(0, 30).map(({ text, ref, role, disabled, href }) => ({ text, ref, role, disabled, href })),
       observation: await options.getObservation(),
     }
   }
@@ -310,103 +415,88 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     value: string,
     setOptions: { dayName?: string | RegExp; monthName?: string | RegExp; timeoutMs?: number; maxMonthSteps?: number } = {},
   ): Promise<Record<string, unknown>> => {
-    const locator = await resolve(target, 'tab.radiuswright.setDate')
     const wanted = String(value ?? '')
-    const maxMonthSteps = Math.min(Math.max(Number(setOptions.maxMonthSteps) || 12, 0), 24)
+    const progress = createWidgetProgress()
+    return runRecordedWidget('setDate', wanted, progress, async () => {
+      const locator = await progress.step('resolve_control', () => resolve(target, 'tab.radiuswright.setDate'))
+      const maxMonthSteps = Math.min(Math.max(Number(setOptions.maxMonthSteps) || 12, 0), 24)
 
-    // 1. Direct fill — cheapest path; works for plain <input type="date"/text>.
-    const readonly = normalize(await locator.getAttribute('readonly').catch(() => null))
-    const enabled = Boolean(await locator.isEnabled().catch(() => true))
-    if (!readonly && enabled) {
-      await locator.fill(wanted).catch(() => undefined)
-      const committed = await readCommitted(locator)
-      if (committed && matchesText(committed, wanted, false)) {
-        await record('setDate', wanted, true, { mode: 'fill' })
-        return { ok: true, mode: 'fill', committed, observation: await options.getObservation() }
-      }
-    }
-
-    // 2. Picker escalation: the input only accepts dates through the calendar UI
-    // (Angular/readonly models). Open it and navigate to the target day cell.
-    await locator.click().catch(() => undefined)
-    await sleep(250)
-
-    const dayName = setOptions.dayName ?? String(Number.parseInt(wanted.replace(/.*?(\d{1,2}).*/, '$1'), 10) || wanted)
-    const monthName = setOptions.monthName
-
-    // Dual-calendar layouts (check-in/check-out, start/end) render two visible
-    // grids. The month check, day lookup, and next-button lookup below are all
-    // page-global, so ANY action here could land in the wrong calendar —
-    // monthName steers navigation within one calendar but cannot attribute a
-    // grid to this field. Refuse unconditionally and ask for manual driving.
-    const visibleGridCount = Number(await roots.getByRole('grid').count().catch(() => 0)) || 0
-    if (visibleGridCount > 1) {
-      await record('setDate', wanted, false, { mode: 'picker', ambiguous: true })
-      return {
-        ok: false,
-        error: `The date picker shows ${visibleGridCount} calendars (e.g. start/end or check-in/check-out). setDate will not guess which one to click. Drive this calendar manually: scope locators under the grid whose header matches your target month, click the day cell there, then re-read the input's committed value.`,
-        committed: await readCommitted(locator),
-        observation: await options.getObservation(),
-      }
-    }
-
-    const gridDayCell = () => {
-      // Day cells are usually gridcell/button with the day number as the name.
-      const byRole = roots.getByRole('gridcell', { name: dayName as string })
-      return byRole
-    }
-
-    const clickDayIfPresent = async (): Promise<boolean> => {
-      for (const candidate of [gridDayCell(), roots.getByRole('button', { name: dayName as string })]) {
-        const cell = candidate.first()
-        if ((await cell.isVisible().catch(() => false)) && (await cell.isEnabled().catch(() => true))) {
-          await cell.click().catch(() => undefined)
-          return true
-        }
-      }
-      return false
-    }
-
-    const headerMatchesMonth = async (): Promise<boolean> => {
-      if (!monthName) return true
-      const observation = await options.getObservation().catch(() => ({}))
-      const headings = Array.isArray((observation as Record<string, unknown>).headings)
-        ? (observation as Record<string, unknown>).headings as Array<{ text?: unknown }>
-        : []
-      return headings.some((heading) => matchesText(String(heading.text ?? ''), monthName, false))
-    }
-
-    // Navigate months (if a monthName was given) then click the day.
-    for (let step = 0; step <= maxMonthSteps; step += 1) {
-      if (await headerMatchesMonth()) {
-        if (await clickDayIfPresent()) {
-          await sleep(150)
-          const committed = await readCommitted(locator)
-          const ok = Boolean(committed) && (matchesText(committed, wanted, false) || matchesText(committed, dayName, false))
-          await record('setDate', wanted, ok, { mode: 'picker' })
-          return {
-            ok,
-            mode: 'picker',
-            committed,
-            ...(ok ? {} : { error: 'Clicked a day cell but the committed value did not update as expected.' }),
-            observation: await options.getObservation(),
+      // Direct fill may legitimately fail on a picker-only input. Keep that
+      // receipt even when the calendar fallback later succeeds.
+      const readonly = normalize(await locator.getAttribute('readonly').catch(() => null))
+      const enabled = Boolean(await locator.isEnabled().catch(() => true))
+      if (!readonly && enabled) {
+        const filled = await progress.step('fill_date', () => locator.fill(wanted)).then(() => true, error => {
+          if (progress.snapshot().dispatchedPhases.includes('fill_date')) throw error
+          return false
+        })
+        if (filled) {
+          const committed = await progress.step('verify_fill', () => readCommitted(locator, true))
+          if (committed && matchesText(committed, wanted, false)) {
+            return { ok: true, code: 'committed', mode: 'fill', committed }
           }
         }
       }
-      if (step === maxMonthSteps) break
-      const next = roots.getByRole('button', { name: /next|forward|›|»/i }).first()
-      if (!(await next.isVisible().catch(() => false))) break
-      await next.click().catch(() => undefined)
-      await sleep(200)
-    }
 
-    await record('setDate', wanted, false, { mode: 'picker' })
-    return {
-      ok: false,
-      error: 'Could not set the date. Direct fill was rejected or reverted, and the picker day cell was not reachable. Pass { monthName, dayName } to guide navigation, or drive the calendar manually.',
-      committed: await readCommitted(locator),
-      observation: await options.getObservation(),
-    }
+      await progress.step('open_picker', () => locator.click())
+      await sleep(250)
+      const dayName = setOptions.dayName ?? String(Number.parseInt(wanted.replace(/.*?(\d{1,2}).*/, '$1'), 10) || wanted)
+      const monthName = setOptions.monthName
+      progress.phase = 'resolve_calendar'
+      // These lookups are page-global; never guess between two calendars.
+      const visibleGridCount = Number(await roots.getByRole('grid').count().catch(() => 0)) || 0
+      if (visibleGridCount > 1) {
+        return {
+          ok: false, code: 'ambiguous_calendar', mode: 'picker',
+          error: `The date picker shows ${visibleGridCount} calendars (e.g. start/end or check-in/check-out). setDate will not guess which one to click. Drive this calendar manually: scope locators under the grid whose header matches your target month, click the day cell there, then re-read the input's committed value.`,
+          committed: await readCommitted(locator),
+        }
+      }
+
+      const clickDayIfPresent = async (): Promise<boolean> => {
+        progress.phase = 'resolve_day'
+        for (const candidate of [roots.getByRole('gridcell', { name: dayName }), roots.getByRole('button', { name: dayName })]) {
+          const cell = candidate.first()
+          if ((await cell.isVisible().catch(() => false)) && (await cell.isEnabled().catch(() => true))) {
+            await progress.step('select_day', () => cell.click())
+            return true
+          }
+        }
+        return false
+      }
+
+      const headerMatchesMonth = async (): Promise<boolean> => {
+        progress.phase = 'resolve_month'
+        if (!monthName) return true
+        const observation = await options.getObservation().catch(() => ({}))
+        const headings = Array.isArray((observation as Record<string, unknown>).headings)
+          ? (observation as Record<string, unknown>).headings as Array<{ text?: unknown }>
+          : []
+        return headings.some((heading) => matchesText(String(heading.text ?? ''), monthName, false))
+      }
+
+      for (let step = 0; step <= maxMonthSteps; step += 1) {
+        if (await headerMatchesMonth() && await clickDayIfPresent()) {
+          await sleep(150)
+          const committed = await progress.step('verify_commit', () => readCommitted(locator, true))
+          const ok = Boolean(committed) && (matchesText(committed, wanted, false) || matchesText(committed, dayName, false))
+          return {
+            ok, code: ok ? 'committed' : 'commit_not_observed', mode: 'picker', committed,
+            ...(ok ? {} : { error: 'Clicked a day cell but the committed value did not update as expected.' }),
+          }
+        }
+        if (step === maxMonthSteps) break
+        const next = roots.getByRole('button', { name: /next|forward|›|»/i }).first()
+        if (!(await next.isVisible().catch(() => false))) break
+        await progress.step('navigate_month', () => next.click())
+        await sleep(200)
+      }
+      return {
+        ok: false, code: 'day_not_reachable', mode: 'picker',
+        error: 'Could not set the date. Direct fill was rejected or reverted, and the picker day cell was not reachable. Pass { monthName, dayName } to guide navigation, or drive the calendar manually.',
+        committed: await readCommitted(locator),
+      }
+    })
   }
 
   /**
@@ -424,50 +514,49 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
       verifyUrlParam?: string
     } = {},
   ): Promise<Record<string, unknown>> => {
-    const minField = setOptions.minField != null ? await resolve(setOptions.minField, 'tab.radiuswright.setRange minField') : null
-    const maxField = setOptions.maxField != null ? await resolve(setOptions.maxField, 'tab.radiuswright.setRange maxField') : null
-    if (!minField && !maxField) {
-      throw new Error('tab.radiuswright.setRange needs at least one of { minField, maxField }.')
-    }
+    const progress = createWidgetProgress()
+    return runRecordedWidget('setRange', `${setOptions.min ?? ''}-${setOptions.max ?? ''}`, progress, async () => {
+      const minField = setOptions.minField != null
+        ? await progress.step('resolve_min', () => resolve(setOptions.minField, 'tab.radiuswright.setRange minField')) : null
+      const maxField = setOptions.maxField != null
+        ? await progress.step('resolve_max', () => resolve(setOptions.maxField, 'tab.radiuswright.setRange maxField')) : null
+      if (!minField && !maxField) throw new Error('tab.radiuswright.setRange needs at least one of { minField, maxField }.')
 
-    const fillField = async (field: LocatorLike | null, value: string | number | undefined) => {
-      if (!field || value == null) return
-      await field.click().catch(() => undefined)
-      await field.fill(String(value)).catch(() => undefined)
-    }
-    await fillField(minField, setOptions.min)
-    await fillField(maxField, setOptions.max)
+      const fillField = async (name: string, field: LocatorLike | null, value: string | number | undefined) => {
+        if (!field || value == null) return
+        await progress.step(`focus_${name}`, () => field.click())
+        await progress.step(`fill_${name}`, () => field.fill(String(value)))
+      }
+      await fillField('min', minField, setOptions.min)
+      await fillField('max', maxField, setOptions.max)
 
-    // Commit: an explicit Apply button if provided, else Enter+blur on the last
-    // filled field (many sites apply on Enter; blur commits the rest).
-    if (setOptions.apply != null) {
-      await (await resolve(setOptions.apply, 'tab.radiuswright.setRange apply')).click().catch(() => undefined)
-    } else {
-      const last = maxField ?? minField
-      await last?.press('Enter').catch(() => undefined)
-      await last?.press('Tab').catch(() => undefined)
-    }
-    await sleep(400)
+      // A failed input must retain its successful prefix, not be swallowed and
+      // followed by Apply or reported as a verified range.
+      if (setOptions.apply != null) {
+        const apply = await progress.step('resolve_apply', () => resolve(setOptions.apply, 'tab.radiuswright.setRange apply'))
+        await progress.step('apply', () => apply.click())
+      } else {
+        const last = maxField ?? minField
+        if (!last) throw new Error('No range field is available to commit.')
+        await progress.step('commit_enter', () => last.press('Enter'))
+        await progress.step('commit_blur', () => last.press('Tab'))
+      }
+      await sleep(400)
 
-    const committedMin = minField ? await readCommitted(minField) : undefined
-    const committedMax = maxField ? await readCommitted(maxField) : undefined
-    const url = options.wc.getURL()
-    const urlOk = setOptions.verifyUrlParam ? url.includes(setOptions.verifyUrlParam) : undefined
-
-    const minOk = setOptions.min == null || matchesText(committedMin ?? '', String(setOptions.min), false)
-    const maxOk = setOptions.max == null || matchesText(committedMax ?? '', String(setOptions.max), false)
-    const ok = minOk && maxOk && urlOk !== false
-
-    await record('setRange', `${setOptions.min ?? ''}-${setOptions.max ?? ''}`, ok, {})
-    return {
-      ok,
-      committedMin,
-      committedMax,
-      url,
-      ...(urlOk !== undefined ? { urlParamPresent: urlOk } : {}),
-      ...(ok ? {} : { error: 'Range fields did not commit the requested values. Confirm you targeted the custom min/max inputs (not a preset bucket) and that an Apply step is needed.' }),
-      observation: await options.getObservation(),
-    }
+      const committedMin = minField ? await progress.step('verify_min', () => readCommitted(minField, true)) : undefined
+      const committedMax = maxField ? await progress.step('verify_max', () => readCommitted(maxField, true)) : undefined
+      progress.phase = 'verify_commit'
+      const url = options.wc.getURL()
+      const urlOk = setOptions.verifyUrlParam ? url.includes(setOptions.verifyUrlParam) : undefined
+      const minOk = setOptions.min == null || matchesText(committedMin ?? '', String(setOptions.min), false)
+      const maxOk = setOptions.max == null || matchesText(committedMax ?? '', String(setOptions.max), false)
+      const ok = minOk && maxOk && urlOk !== false
+      return {
+        ok, code: ok ? 'committed' : 'commit_not_observed', committedMin, committedMax, url,
+        ...(urlOk !== undefined ? { urlParamPresent: urlOk } : {}),
+        ...(ok ? {} : { error: 'Range fields did not commit the requested values. Confirm you targeted the custom min/max inputs (not a preset bucket) and that an Apply step is needed.' }),
+      }
+    })
   }
 
   return { setCombobox, setDate, setRange }

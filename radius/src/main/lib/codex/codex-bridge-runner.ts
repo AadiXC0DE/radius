@@ -52,6 +52,9 @@ import {
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
+import { captureCodexPrompt } from './prompt-capture.ts'
+import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
+import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
 import { getCodexBridgeThreadStore } from './thread-map.ts'
 import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
@@ -755,6 +758,8 @@ async function ensureCodexThread(args: {
   threadId: string
   modelId: string
   sessionState: 'create' | 'resume' | 'recover'
+  settings: Record<string, unknown>
+  dynamicToolsRegistered?: boolean
   recoveryInput?: ReturnType<typeof recoveryHistoryInput>
   thread?: CodexThreadResponse['thread']
 }> {
@@ -792,7 +797,8 @@ async function ensureCodexThread(args: {
       if (!store.stageRecovery(conversationId, recovery.sourceThreadId, threadId, args.clientUserMessageId, recovery.replacementThreadId)) {
         throw new Error('Codex conversation changed during recovery. No turn was started in the replacement session.')
       }
-      return { threadId, thread: response.thread, sessionState: 'recover', recoveryInput,
+      return { threadId, settings, thread: response.thread, sessionState: 'recover', recoveryInput,
+        dynamicToolsRegistered: !(recovery.replacementThreadId && replacementHistory),
         modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model,
           args.request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource) ?? 'codex' }
     }
@@ -810,6 +816,7 @@ async function ensureCodexThread(args: {
       })
       return {
         threadId: threadIdFromResponse(response) ?? existingThreadId,
+        settings,
         thread: response.thread,
         sessionState: 'resume',
         modelId: response.model
@@ -840,6 +847,7 @@ async function ensureCodexThread(args: {
   store.setCodexThreadId(args.request.conversationId, threadId)
   return {
     threadId,
+    settings,
     thread: response.thread,
     sessionState: 'create',
     modelId: response.model
@@ -1224,6 +1232,16 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       nativeConfig,
       extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
     })
+    if (process.env.INSPECTOR_AGENT_HARNESS_PROMPT_DIR) {
+      await captureCodexPrompt({
+        requestId, conversationId: request.conversationId,
+        threadId: thread.threadId, sessionState: thread.sessionState,
+        dynamicToolsRegistered: thread.dynamicToolsRegistered,
+        threadSettings: thread.settings, turnSettings: codexConfiguration.turn,
+        input: turnInput.input, dynamicTools,
+        browserSkillPath: resolve(getRadiusSkillsDir(), RADIUS_BROWSER_USE_SKILL_ID, 'SKILL.md'),
+      })
+    }
     failureStage = 'turn-start'
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,

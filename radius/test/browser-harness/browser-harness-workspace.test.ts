@@ -937,7 +937,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   // The CDP capture goes through the page session (held in a local so the
   // letterbox clip can read its emulation state first).
   assert.match(observeOpsSource, /const session = getBrowserPageSession\(wc\)[\s\S]*session\.captureScreenshot\(/)
-  assert.match(observeOpsSource, /wc\.capturePage\(crop\)/)
+  assert.match(observeOpsSource, /wc\.capturePage\(surfaceRect\)/)
   assert.match(observeOpsSource, /deviceScaleFactor/)
   assert.match(observeOpsSource, /buffer\.toString\('base64'\)/)
   assert.match(observeOpsSource, /buildBrowserHarnessObservation/)

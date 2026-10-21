@@ -14,7 +14,8 @@ import {
 import { parseBrowserScreenshotInput } from './browser-harness-inputs.ts'
 import { withTimeout } from './browser-harness-utils.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
-import { letterboxScreenshotClip } from '../page-session/viewport-emulation.ts'
+import { documentScreenshotClip, letterboxScreenshotClip, surfaceScreenshotRect } from '../page-session/viewport-emulation.ts'
+import { inspectScreenshotPixels, serializeScreenshotCapture } from './screenshot-evidence.ts'
 
 type BrowserHarnessDomSummary = {
   url: string
@@ -43,8 +44,6 @@ export async function getDomSummary(wc: WebContents): Promise<BrowserHarnessDomS
 async function captureWithViewportOverride(
   wc: WebContents,
   options: { format: 'png' | 'jpeg'; quality: number; crop?: { x: number; y: number; width: number; height: number } },
-  timeoutMs: number,
-  label: string,
 ): Promise<Buffer> {
   const session = getBrowserPageSession(wc)
   // Restores the harness-owned override (background or desktop letterbox)
@@ -55,17 +54,14 @@ async function captureWithViewportOverride(
     deviceScaleFactor: 1,
     mobile: false,
   }, async () => {
-    const shot = await withTimeout(
-      session.captureScreenshot({
-        format: options.format,
-        ...(options.format === 'jpeg' ? { quality: options.quality } : {}),
-        ...(options.crop ? { clip: { ...options.crop, scale: 1 } } : {}),
-        captureBeyondViewport: true,
-        fromSurface: false,
-      }),
-      timeoutMs,
-      label,
-    )
+    const viewport = await session.getViewport()
+    const shot = await session.captureScreenshot({
+      format: options.format,
+      ...(options.format === 'jpeg' ? { quality: options.quality } : {}),
+      ...(options.crop ? { clip: documentScreenshotClip(options.crop, viewport) } : {}),
+      captureBeyondViewport: true,
+      fromSurface: false,
+    })
     return Buffer.from(shot.data, 'base64')
   })
 }
@@ -78,36 +74,67 @@ export async function captureBrowserScreenshot(
   observationOptions: { preserveAxBaseline?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   const { crop, format, quality, timeoutMs } = parseBrowserScreenshotInput(input)
+  let expired = false
+  const pending = serializeScreenshotCapture(wc, async () => {
+    if (expired) throw new Error(`${label} timed out before capture started`)
+    return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions)
+  })
+  try {
+    return await withTimeout(pending, timeoutMs, label)
+  } finally {
+    expired = true
+  }
+}
+
+async function captureScreenshotTransaction(
+  wc: WebContents,
+  context: RadiusAgentHostBrowserHarnessContext | undefined,
+  { crop, format, quality }: Pick<ReturnType<typeof parseBrowserScreenshotInput>, 'crop' | 'format' | 'quality'>,
+  observationOptions: { preserveAxBaseline?: boolean },
+): Promise<Record<string, unknown>> {
   const viewport = await getBrowserHarnessViewportInfo(wc)
   const session = getBrowserPageSession(wc)
-  // A letterboxed borrowed tab is captured as a clip scaled to its pane so the
-  // capture never resizes the native view past the pane (see
-  // letterboxScreenshotClip); otherwise a crop keeps CSS-pixel scale.
-  const letterboxClip = letterboxScreenshotClip(session.viewportEmulationParams, session.inputScale, crop)
-  const clip = letterboxClip ?? (crop ? { ...crop, scale: 1 } : undefined)
+  // Copy the existing surface without changing device metrics or view size.
+  // CDP capture temporarily resizes the view (even for a crop), which can leak
+  // blank or crop-sized frames into a simultaneous screencast.
+  const letterboxClip = letterboxScreenshotClip(session.viewportEmulationParams, session.inputScale, crop, viewport)
+  const clip = letterboxClip ?? (crop ? documentScreenshotClip(crop, viewport) : undefined)
+  const region = crop ?? {
+    x: 0,
+    y: 0,
+    width: letterboxClip?.width ?? viewport.width,
+    height: letterboxClip?.height ?? viewport.height,
+  }
+  const surfaceRect = surfaceScreenshotRect(region, session.inputScale)
   let image: NativeImage
   let buffer: Buffer
+  let captureMethod = 'surface'
   try {
-    const cdpScreenshot = await withTimeout(
-      session.captureScreenshot({
+    image = await wc.capturePage(surfaceRect)
+  } catch {
+    image = nativeImage.createEmpty()
+  }
+  buffer = format === 'jpeg' ? image.toJPEG(quality) : image.toPNG()
+  if (image.isEmpty() || buffer.byteLength === 0) {
+    try {
+      captureMethod = 'cdp'
+      const cdpScreenshot = await session.captureScreenshot({
         format,
         ...(format === 'jpeg' ? { quality } : {}),
         ...(clip ? { clip } : {}),
         captureBeyondViewport: false,
         fromSurface: true,
-      }),
-      timeoutMs,
-      label,
-    )
-    buffer = Buffer.from(cdpScreenshot.data, 'base64')
-    image = nativeImage.createFromBuffer(buffer)
-  } catch {
-    image = await withTimeout(wc.capturePage(crop), timeoutMs, label) as NativeImage
-    buffer = format === 'jpeg' ? image.toJPEG(quality) : image.toPNG()
+      })
+      buffer = Buffer.from(cdpScreenshot.data, 'base64')
+      image = nativeImage.createFromBuffer(buffer)
+    } catch {
+      // A zero-sized/hidden view may need the final viewport recovery below.
+    }
   }
   if (image.isEmpty() || buffer.byteLength === 0) {
     try {
-      buffer = await captureWithViewportOverride(wc, { format, quality, crop }, timeoutMs, label)
+      captureMethod = 'viewport-override'
+      buffer = await captureWithViewportOverride(wc, { format, quality, crop })
       image = nativeImage.createFromBuffer(buffer)
     } catch {
       // Keep the empty capture; the payload below already reports 0x0 honestly.
@@ -130,6 +157,8 @@ export async function captureBrowserScreenshot(
     deviceScaleFactor: letterboxClip && size.width > 0 ? size.width / letterboxClip.width : viewport.deviceScaleFactor,
     mimeType,
     dataBytes: buffer.byteLength,
+    captureMethod,
+    evidence: inspectScreenshotPixels(image.toBitmap()),
   }
   const observation = await buildBrowserHarnessObservation(wc, context, {
     maxTextChars: BROWSER_VISIBLE_DOM_TEXT_LIMIT,

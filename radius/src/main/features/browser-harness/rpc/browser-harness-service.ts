@@ -94,6 +94,8 @@ class BrowserHarnessService {
     switch (payload.method) {
       case 'browser_active_target':
         return this.operations.activeTarget(context)
+      case 'browser_content_blocking_diagnostics':
+        return this.contentBlockingDiagnostics(context)
       case 'browser_observe':
         return this.operations.observeBrowser(context, input)
       case 'browser_state':
@@ -162,6 +164,41 @@ class BrowserHarnessService {
     userIntentText?: string,
   ): Promise<string> {
     return this.operations.buildPromptHint(context, userIntentText)
+  }
+
+  /**
+   * Effective content-blocking state for the active page's session, read back
+   * from the fork (prefs as applied, per-URL state, and the request counters).
+   * The eval runner records this at task end so "blocking was never active"
+   * and "blocking was active but no rule matched" are distinguishable per task;
+   * the harness startup log only says the prefs were requested.
+   */
+  private async contentBlockingDiagnostics(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+  ): Promise<Record<string, unknown>> {
+    const session = browserSessions.for(context)
+    const { page } = await session.ensureActivePageWithInfo(context, { allowCreate: false })
+    const url = page.wc.getURL()
+    const electronSession = page.wc.session as typeof page.wc.session & {
+      getContentBlockingPrefs?: () => unknown
+      getContentBlockingStateForURL?: (url: string) => unknown
+      getContentBlockingDiagnostics?: () => unknown
+    }
+    const read = (label: string, fn: (() => unknown) | undefined): unknown => {
+      if (typeof fn !== 'function') return { unsupported: `${label} is not available in this Electron build` }
+      try {
+        return fn()
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    return {
+      ok: true,
+      url,
+      prefs: read('getContentBlockingPrefs', electronSession.getContentBlockingPrefs?.bind(electronSession)),
+      siteState: read('getContentBlockingStateForURL', electronSession.getContentBlockingStateForURL?.bind(electronSession, url)),
+      diagnostics: read('getContentBlockingDiagnostics', electronSession.getContentBlockingDiagnostics?.bind(electronSession)),
+    }
   }
 }
 

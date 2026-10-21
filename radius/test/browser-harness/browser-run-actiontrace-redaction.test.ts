@@ -191,7 +191,7 @@ function browserRunResultWithVerificationLedger() {
         title: 'Search',
         assertions: [
           { ok: true, matcher: 'toHaveURL', target: 'page', expected: '/price_max=50/', actual: 'https://shop.example/search?price_max=50' },
-          { ok: true, matcher: 'toHaveCountGreaterThan', target: 'locator', expected: 0, actual: 42 },
+          { ok: true, matcher: 'toHaveCountGreaterThan', target: 'locator', expected: 0, actual: 42, evidence: { context: LEDGER_MARKER }, evidenceJson: JSON.stringify({ context: LEDGER_MARKER }) },
         ],
         observed: { url: 'https://shop.example/search?price_max=50', summary: LEDGER_MARKER },
         screenshot: { width: 1280, height: 720, observation: { summary: LEDGER_MARKER } },
@@ -230,4 +230,20 @@ test('model-visible tool text is capped far below the provider 10MB output limit
   assert.match(text, /tool output truncated: [\d,]+ characters omitted/)
   // The full untruncated value still reaches the artifact log via details.
   assert.equal((toolResult.details as { result: { html: string } }).result.html.length, 13_000_000)
+})
+
+test('failed browser_run preserves partial progress and review evidence while remaining a tool error', () => {
+  const value = {
+    ok: false, error: 'locator.fill: unsupported option "force"',
+    partialProgress: { operations: [{ method: 'tab.locator("#price").fill', status: 'returned' }], inputDispatch: { count: 4, completion: 'uncertain' } },
+    actionTrace: browserRunResultWithEvidence().actionTrace,
+    reviewEvidence: { operations: [{ method: 'fill', result: { value: NESTED_DOM_MARKER } }] },
+  }
+  const result = browserHarnessToolResult(value)
+  assert.equal(result.isError, true)
+  assert.equal(result.details, value)
+  const text = result.content.find(part => part.type === 'text')?.text ?? ''
+  assert.match(text, /partialProgress/)
+  assert.match(text, /unsupported option/)
+  assert.doesNotMatch(text, new RegExp(NESTED_DOM_MARKER))
 })

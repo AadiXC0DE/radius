@@ -11,7 +11,7 @@ import {
   RADIUS_HELPER_KEY,
   RADIUS_WORLD_NAME,
 } from './helper-source.ts'
-import { buildReadonlyPageEvalSource } from './page-eval-facade.ts'
+import { buildReadonlyPageEvalSource, PAGE_READS_KEY, type PageReadSummary } from './page-eval-facade.ts'
 
 export type EvaluateWorld = 'main' | 'isolated'
 
@@ -33,6 +33,11 @@ export type EvaluateWorld = 'main' | 'isolated'
 export type EvaluatePageFunctionOptions = {
   world?: EvaluateWorld
   readonly?: boolean
+  /**
+   * Told which elements the script read (isolated, read-only evaluation
+   * only). Reviewer context: the returned value is unaffected.
+   */
+  onReads?: (reads: PageReadSummary) => void
 }
 
 function serializeEvaluationArgs(args: unknown[], context: string): string {
@@ -59,6 +64,13 @@ function serializeEvaluationArgs(args: unknown[], context: string): string {
 // Retry a bounded number of times, each after the new document has (or has
 // had a chance to) reach DOMContentLoaded, so the retry binds to the real
 // document rather than the transient initial one.
+const INPUT_HELPER_ACTIONS = new Set(['focusPrepared', 'clickPrepared', 'focus', 'blur', 'selectText', 'dispatchEvent', 'selectOption', 'dragAndDrop', 'fill', 'clear', 'replaceText'])
+function helperInputLabel(method: string, args: unknown[]): string | undefined {
+  if (method === 'performLocatorAction' && INPUT_HELPER_ACTIONS.has(String(args[1]))) return `locator.${String(args[1])}`
+  if (method === 'selectModernControlOption') return method
+  return undefined
+}
+
 const STALE_CONTEXT_RETRIES = 4
 const STALE_CONTEXT_SETTLE_MS = 1500
 
@@ -159,6 +171,7 @@ export class HelperWorld {
     expression: string,
     contextId?: number,
     sessionId?: string,
+    inputLabel?: string,
   ): Promise<unknown> {
     const params: Record<string, unknown> = {
       expression,
@@ -167,7 +180,7 @@ export class HelperWorld {
     }
     if (contextId !== undefined) params.contextId = contextId
     const result = parseCdpResult(
-      await this.transport.send('Runtime.evaluate', params, sessionId),
+      await this.transport.send('Runtime.evaluate', params, sessionId, inputLabel),
     ) as RuntimeEvaluationResult
     if (result.exceptionDetails) {
       throw new Error(`Runtime.evaluate failed: ${JSON.stringify(result.exceptionDetails)}`)
@@ -229,17 +242,18 @@ export class HelperWorld {
     args: unknown[],
   ): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
+    const inputLabel = helperInputLabel(method, args)
     const key = `${sessionId}:${frameId}`
     const callInFrame = async (): Promise<unknown> => {
       const contextId = await this.ensureFrameContext(sessionId, frameId)
-      const result = await this.evaluateInContext(helperCallExpression(method, serializedArgs, false), contextId, sessionId)
+      const result = await this.evaluateInContext(helperCallExpression(method, serializedArgs, false), contextId, sessionId, inputLabel)
       if (!isHelperMissingSentinel(result)) return result
-      return await this.evaluateInContext(helperCallExpression(method, serializedArgs, true), contextId, sessionId)
+      return await this.evaluateInContext(helperCallExpression(method, serializedArgs, true), contextId, sessionId, inputLabel)
     }
     try {
       return await callInFrame()
     } catch (error) {
-      if (!isStaleContextError(error)) throw error
+      if (inputLabel || !isStaleContextError(error)) throw error
       this.frameContexts.delete(key)
       return await callInFrame()
     }
@@ -267,13 +281,25 @@ export class HelperWorld {
     const sourceText = typeof source === 'function' ? source.toString() : String(source)
     const world: EvaluateWorld = options.world ?? 'isolated'
     const useReadonly = options.readonly ?? true
+    const traceReads = Boolean(options.onReads) && useReadonly && world === 'isolated'
     const expression = useReadonly
-      ? buildReadonlyPageEvalSource({ source: sourceText, sourceKind, serializedArgs })
+      ? buildReadonlyPageEvalSource({ source: sourceText, sourceKind, serializedArgs, traceReads })
       : sourceKind === 'function'
         ? `(${sourceText})(...${serializedArgs})`
         : sourceText
     if (world !== 'isolated') return this.evaluate(expression, { world })
-    return this.evaluateIsolatedAcrossNavigation(expression)
+    const result = await this.evaluateIsolatedAcrossNavigation(expression)
+    if (!traceReads || !result || typeof result !== 'object' || !(PAGE_READS_KEY in result)) return result
+    const traced = result as { [PAGE_READS_KEY]?: PageReadSummary | null; value?: unknown }
+    const reads = traced[PAGE_READS_KEY]
+    if (reads) {
+      try {
+        options.onReads?.(reads)
+      } catch {
+        // Reviewer context only: never fail the script it describes.
+      }
+    }
+    return traced.value
   }
 
   /**
@@ -309,6 +335,15 @@ export class HelperWorld {
    */
   async callHelper(method: string, args: unknown[]): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
+    const inputLabel = helperInputLabel(method, args)
+    if (inputLabel) {
+      // A destroyed context can mean the action navigated. Never replay a
+      // mutation on the new document because its acknowledgement was lost.
+      const contextId = await this.ensureMainWorldContext()
+      const result = await this.evaluateInContext(helperCallExpression(method, serializedArgs, false), contextId, undefined, inputLabel)
+      if (!isHelperMissingSentinel(result)) return result
+      return this.evaluateInContext(helperCallExpression(method, serializedArgs, true), contextId, undefined, inputLabel)
+    }
     const result = await this.evaluateIsolatedAcrossNavigation(helperCallExpression(method, serializedArgs, false))
     if (!isHelperMissingSentinel(result)) return result
     return this.evaluateIsolatedAcrossNavigation(helperCallExpression(method, serializedArgs, true))

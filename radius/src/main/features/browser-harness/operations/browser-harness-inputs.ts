@@ -24,6 +24,8 @@ export type BrowserHarnessObserveInput = {
   visibleDom: boolean
   /** `axBaseline: 'preserve'` — this observation is not the agent's; leave its diff baseline alone. */
   preserveAxBaseline: boolean
+  /** Wait up to this long for the page to stop changing before observing (settled evidence frames); 0 = immediate. */
+  quietMs: number
   maxChars: number
   screenshotInput: Partial<BrowserHarnessScreenshotInput>
 }
@@ -256,10 +258,12 @@ export function parseBrowserObserveInput(input: unknown): BrowserHarnessObserveI
     : true
   const visibleDom = candidate.visibleDom === true || candidate.includeVisibleDom === true
   const preserveAxBaseline = candidate.axBaseline === 'preserve' || candidate.preserveAxBaseline === true
+  const quietMs = Math.max(0, Math.min(finiteNumber(candidate.quietMs) ?? 0, 5_000))
   return {
     screenshot,
     visibleDom,
     preserveAxBaseline,
+    quietMs,
     maxChars: maxChars === null
       ? BROWSER_VISIBLE_DOM_TEXT_LIMIT
       : Math.max(0, Math.min(maxChars, 20_000)),

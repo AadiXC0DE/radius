@@ -1,3 +1,4 @@
+import { assertBrowserOperationActive, noteBrowserInputDispatch } from './operation-scope.ts'
 import type { WebContents } from 'electron'
 import { beforeBrowserCursorInput } from '../cursor/activity-scope.ts'
 import { DragInput } from '../cursor/drag-input.ts'
@@ -137,10 +138,13 @@ export class CdpTransport {
     }
   }
 
-  async send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> {
+  async send(method: string, params: Record<string, unknown> = {}, sessionId?: string, inputLabel?: string, cursorParams?: Record<string, unknown>): Promise<unknown> {
+    assertBrowserOperationActive()
     await this.attach()
     const dispatch = async (input: Record<string, unknown>) => {
-      await beforeBrowserCursorInput(this.wc.id, method, input)
+      await beforeBrowserCursorInput(this.wc.id, method, cursorParams ?? input)
+      assertBrowserOperationActive()
+      if (inputLabel || method.startsWith('Input.')) noteBrowserInputDispatch(inputLabel ?? method)
       return this.debugger.sendCommand(method, input, sessionId)
     }
     return method === 'Input.dispatchMouseEvent' && !sessionId
@@ -151,8 +155,8 @@ export class CdpTransport {
       : dispatch(params)
   }
 
-  async sendJson(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpResult> {
-    return parseCdpResult(await this.send(method, params, sessionId))
+  async sendJson(method: string, params: Record<string, unknown> = {}, sessionId?: string, cursorParams?: Record<string, unknown>): Promise<CdpResult> {
+    return parseCdpResult(await this.send(method, params, sessionId, undefined, cursorParams))
   }
 
   async sendBestEffort(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpResult> {

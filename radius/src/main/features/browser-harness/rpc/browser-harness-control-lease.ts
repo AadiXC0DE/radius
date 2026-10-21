@@ -124,3 +124,18 @@ export function forgetBrowserHarnessControlLeaseForTest(
 ): void {
   leasesByKey.delete(leaseKey(lease))
 }
+
+/** True when this Radius process is an eval-harness worker (INSPECTOR_AGENT_HARNESS=1). */
+export function isAgentHarnessMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.INSPECTOR_AGENT_HARNESS === '1'
+}
+
+/**
+ * Whether a heartbeat timeout should keep the lease alive instead of expiring
+ * it. In harness mode there is no human whose closed chat the timeout would be
+ * protecting; a missed heartbeat means the renderer was starved. Holding is
+ * bounded by the host window: once it is gone, the lease expires as usual.
+ */
+export function shouldHoldBrowserControlOnHeartbeatTimeout(input: { harnessMode: boolean; hostAlive: boolean }): boolean {
+  return input.harnessMode && input.hostAlive
+}

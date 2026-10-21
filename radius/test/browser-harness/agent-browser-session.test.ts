@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { WebContents } from 'electron'
+import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import { toRadiusBrowserHarnessContext } from '../../src/main/lib/agent-runtime/browser-harness-context.ts'
 
 import {
   AgentBrowserSession,
@@ -239,6 +241,27 @@ test('destroyed active page refuses a silent replacement and demands explicit re
   assert.equal(second.isLive(), true)
   assert.equal(harness.session.lostActivePage, null)
   assert.equal(harness.session.pages.size, 1)
+})
+
+test('a destroyed claim never falls back to the still-live original context tab', async () => {
+  const harness = makeHarness()
+  const original = new FakeWebContents(41, 'https://example.com/original')
+  const claimed = new FakeWebContents(42, 'https://example.com/claimed')
+  harness.addTracked(original)
+  harness.mapBrowserTab(41, original)
+  harness.addTracked(claimed)
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '41', browserTabId: '41', title: 'Original', url: original.getURL() },
+  })
+  await harness.session.ensureActivePage(context)
+  harness.session.bindWebContents(claimed.asWebContents())
+  claimed.destroy()
+  await assert.rejects(harness.session.ensureActivePage(context), /is gone/)
+  await assert.rejects(harness.session.ensureActivePage(context), /is gone/)
+  assert.equal(harness.session.activePage, null)
+  assert.equal(harness.session.lostActivePage?.targetId, 'wc:42')
+  harness.session.bindWebContents(original.asWebContents())
+  assert.equal((await harness.session.ensureActivePage(context)).wc.id, 41)
 })
 
 test('explicit claim after a lost target clears the loss and binds the new tab', async () => {
@@ -628,12 +651,10 @@ test('a page that finishes creating after disposal is discarded, not adopted', a
   assert.deepEqual(harness.releases, [{ wcId: 100, closeOwned: true }])
 })
 
-test('seeding never guesses from the renderer handle or the chat host identity', async () => {
+test('seeding uses the canonical context tabId without a duplicate alias, never the chat host id', async () => {
   const harness = makeHarness()
-  // A context with only `tabId` (renderer handle) and `identity.browserTabId`
-  // (the chat host's own tab). Both numbers resolve to live pages that even
-  // corroborate the URL, and neither may be bound: only an explicit
-  // browserTabId is a seeding candidate.
+  // Native snapshots publish only tabId. identity.browserTabId is a different
+  // tab (the chat host), even when its URL happens to match the source page.
   const byHandle = new FakeWebContents(7, 'https://example.com/')
   harness.addTracked(byHandle)
   harness.mapBrowserTab(7, byHandle)
@@ -646,10 +667,112 @@ test('seeding never guesses from the renderer handle or the chat host identity',
     currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
   }))
 
-  assert.equal(created, true)
-  assert.equal(page.kind, 'owned')
-  assert.notEqual(page.wc.id, 7)
+  assert.equal(created, false)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(page.wc.id, 7)
   assert.notEqual(page.wc.id, 1)
+})
+
+function splitPageRequest(): BrowserShellChatStartRequest {
+  const chat = { tabId: '43', title: 'Chat', url: CHAT_SURFACE_URL }
+  const source = { tabId: '42', title: 'Source', url: 'https://example.com/source' }
+  const other = { tabId: '44', title: 'Other', url: 'https://unrelated.example/' }
+  return {
+    context: {
+      ...makeHarnessContext({ browserTabId: 43, currentBrowserTab: chat }),
+      surfaceMode: 'chat-page',
+      openBrowserTabs: [source, chat, other],
+      visibleBrowserTabs: [source, chat],
+      browserUrl: chat.url,
+    },
+    request: {
+      scopeId: 'scope-1', messages: [], currentBrowserTab: chat,
+      mentionContexts: [{ kind: 'browser-tab', path: 'browser-tab', id: 'tab:42', tabId: 'tab:42', label: source.title, url: source.url }],
+      tabAttachments: [{ kind: 'browser-tab', tabId: 'tab:42', tabIds: ['tab:42'], title: source.title, url: source.url }],
+    },
+  } as BrowserShellChatStartRequest
+}
+
+test('a split page attachment seeds the first browser call with the canonical source id and keeps the lease', async () => {
+  const harness = makeHarness()
+  for (const [id, url] of [[42, 'https://example.com/source'], [43, CHAT_SURFACE_URL], [44, 'https://unrelated.example/']] as const) {
+    const wc = new FakeWebContents(id, url)
+    harness.addTracked(wc)
+    harness.mapBrowserTab(id, wc)
+  }
+  const request = splitPageRequest()
+  const before = structuredClone(request)
+  const lease = makeHarnessContext().controlLease!
+  const context = toRadiusBrowserHarnessContext(request, lease)
+  assert.equal(context.identity.browserTabId, 43, 'conversation stays bound to the chat tab')
+  assert.equal(context.currentBrowserTab?.tabId, '42')
+  assert.equal(context.browserUrl, 'https://example.com/source')
+  assert.deepEqual(context.controlLease, lease)
+  assert.deepEqual(request, before, 'target resolution must not consume or rewrite attachments')
+  const { page, created } = await harness.session.ensureActivePageWithInfo(context, { allowCreate: false })
+  assert.equal(page.wc.id, 42)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(created, false)
+  assert.equal(harness.createdPages.length, 0)
+
+  // Subsequent UI focus and attachment changes must not redirect the session.
+  request.request.currentBrowserTab = request.context.openBrowserTabs[2]
+  request.request.mentionContexts = []
+  request.request.tabAttachments = []
+  const nextContext = toRadiusBrowserHarnessContext(request, lease)
+  assert.equal((await harness.session.ensureActivePageWithInfo(nextContext, { allowCreate: false })).page.wc.id, 42)
+  harness.tracked.get(42)!.destroy()
+  await assert.rejects(harness.session.ensureActivePageWithInfo(nextContext, { allowCreate: false }), /is gone/)
+})
+
+test('the submitted source survives a focus change before the first browser call', () => {
+  const request = splitPageRequest()
+  request.request.currentBrowserTab = request.context.openBrowserTabs[2]
+  request.context.browserUrl = request.request.currentBrowserTab.url
+  assert.equal(toRadiusBrowserHarnessContext(request).currentBrowserTab?.tabId, '42')
+})
+
+test('a single attached page card also selects the source without native duplicate id fields', () => {
+  const request = splitPageRequest()
+  request.request.mentionContexts = []
+  request.request.tabAttachments = []
+  request.request.attachedPages = [{ id: 'tab:42', tabId: 'tab:42', label: 'Source', url: 'https://example.com/source' }]
+  assert.equal(toRadiusBrowserHarnessContext(request).currentBrowserTab?.tabId, '42')
+})
+
+test('a dismissed split source does not select a visible sibling or the chat host', async () => {
+  const request = splitPageRequest()
+  request.request.mentionContexts = []
+  request.request.tabAttachments = []
+  request.request.attachedPages = []
+  const harness = makeHarness()
+  const source = new FakeWebContents(42, 'https://example.com/source')
+  harness.addTracked(source)
+  harness.mapBrowserTab(42, source)
+  await assert.rejects(harness.session.ensureActivePageWithInfo(toRadiusBrowserHarnessContext(request), { allowCreate: false }), /No browser target is selected/)
+})
+
+test('ambiguous and internal attached pages require an explicit claim, even with another page focused', () => {
+  const request = splitPageRequest()
+  request.request.currentBrowserTab = request.context.openBrowserTabs[2]
+  request.request.mentionContexts!.push({ kind: 'browser-tab', path: 'browser-tab', tabId: 'tab:44', url: 'https://unrelated.example/' })
+  assert.equal(toRadiusBrowserHarnessContext(request).currentBrowserTab, undefined)
+  request.request.mentionContexts = [{ kind: 'browser-tab', path: 'browser-tab', tabId: 'tab:43', url: CHAT_SURFACE_URL }]
+  request.request.tabAttachments = []
+  assert.equal(toRadiusBrowserHarnessContext(request).currentBrowserTab, undefined)
+})
+
+test('a source closed before the first call fails with its identity instead of selecting another page', async () => {
+  const request = splitPageRequest()
+  request.context.openBrowserTabs = request.context.openBrowserTabs.filter(tab => tab.tabId !== '42')
+  request.request.currentBrowserTab = request.context.openBrowserTabs[1]
+  const context = toRadiusBrowserHarnessContext(request)
+  assert.equal(context.currentBrowserTab?.tabId, '42')
+  const harness = makeHarness()
+  const other = new FakeWebContents(44, 'https://unrelated.example/')
+  harness.addTracked(other)
+  harness.mapBrowserTab(44, other)
+  await assert.rejects(harness.session.ensureActivePageWithInfo(context, { allowCreate: false }), /browserTabId 42/)
 })
 
 

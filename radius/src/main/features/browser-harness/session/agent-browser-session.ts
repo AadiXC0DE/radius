@@ -42,12 +42,18 @@ function sleep(ms: number): Promise<void> {
  * chat whose only "current tab" is itself keeps the CLI-policy guidance.
  */
 function contextNamesBrowserTab(context: RadiusAgentHostBrowserHarnessContext | undefined): boolean {
+  const browserTabId = contextBrowserTabId(context)
+  return browserTabId !== undefined && browserTabId !== null && !isChatSurfaceUrl(context?.currentBrowserTab?.url ?? '')
+}
+
+function contextBrowserTabId(context: RadiusAgentHostBrowserHarnessContext | undefined): string | undefined {
   const current = context?.currentBrowserTab
   const twin = current && current.browserTabId === undefined
     ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
     : undefined
-  const browserTabId = current?.browserTabId ?? twin?.browserTabId
-  return browserTabId !== undefined && browserTabId !== null && !isChatSurfaceUrl(current?.url ?? '')
+  // Native snapshots carry only the canonical tabId. Accept the older alias
+  // when present, but never use identity.browserTabId (the chat host's tab).
+  return current?.browserTabId ?? twin?.browserTabId ?? current?.tabId
 }
 
 export const NO_TARGET_SELECTED_ERROR =
@@ -68,9 +74,8 @@ export type AgentBrowserSessionDeps = {
   findWebContentsById(id: number): WebContents | null
   /**
    * Browser tab id → live WebContents. Seeding resolves only the explicit
-   * `currentBrowserTab.browserTabId` a context carries; it never guesses from
-   * `currentBrowserTab.tabId` or `identity.browserTabId`, which name the chat
-   * host's own tab.
+   * currentBrowserTab's canonical id (or its legacy browserTabId alias).
+   * identity.browserTabId belongs to the chat host and is never a candidate.
    */
   findWebContentsByBrowserTabId(id: number): WebContents | null
   /**
@@ -210,6 +215,16 @@ export class AgentBrowserSession {
     }
     this.activePage = null
 
+    // A dead explicit claim must not fall back to the still-live initial
+    // context tab. That context is a seed for a fresh session, not permission
+    // to retarget a conversation after its chosen page disappears.
+    if (this.lostActivePage && !allowCreateOnLostTarget) {
+      const lost = this.lostActivePage
+      throw new Error(
+        `The browser target this session was driving (${lost.targetId}${lost.url ? `, ${lost.url}` : ''}) is gone — the tab was closed or its renderer crashed. No replacement tab was created. Re-acquire a target explicitly: use the Radius CLI tab-opening policy for a new tab, then browser_claim_tab, or claim an existing user tab.`,
+      )
+    }
+
     let seeded = this.seedFromContext(context)
     let seedRetries = 0
     let firstMiss: { miss: SeedMiss | null; probe: Record<string, unknown> | null } | null = null
@@ -242,13 +257,6 @@ export class AgentBrowserSession {
       this.lostActivePage = null
       await this.prepareBorrowedViewport(seeded)
       return { page: seeded, created: false }
-    }
-
-    if (this.lostActivePage && !allowCreateOnLostTarget) {
-      const lost = this.lostActivePage
-      throw new Error(
-        `The browser target this session was driving (${lost.targetId}${lost.url ? `, ${lost.url}` : ''}) is gone — the tab was closed or its renderer crashed. No replacement tab was created. Re-acquire a target explicitly: use the Radius CLI tab-opening policy for a new tab, then browser_claim_tab, or claim an existing user tab.`,
-      )
     }
 
     if (!allowCreate) {
@@ -547,18 +555,13 @@ export class AgentBrowserSession {
   private seedFromContext(context: RadiusAgentHostBrowserHarnessContext | undefined): AgentPage | null {
     this.lastSeedMiss = null
     const current = context?.currentBrowserTab
+    if (!current || isChatSurfaceUrl(current.url)) return null
     // The card URL the context carries can lag the tab (redirect, uncommitted
     // start page); `browserUrl` follows the live tab. Either corroborates.
     const expectedUrls = [current?.url, context?.browserUrl]
       .map((url) => url?.trim() ?? '')
       .filter((url, index, all) => url && all.indexOf(url) === index)
-    // Some renderer paths (the displayed-card snapshot) rebuild the current
-    // tab with only its renderer handle. The visible-tab list for the same
-    // handle still carries the browser tab id, so borrow it.
-    const visibleTwin = current && current.browserTabId === undefined
-      ? (context?.visibleBrowserTabs ?? []).find((tab) => tab.tabId === current.tabId)
-      : undefined
-    const nativeBrowserTabId = current?.browserTabId ?? visibleTwin?.browserTabId
+    const nativeBrowserTabId = contextBrowserTabId(context)
     const byBrowserTab = (id: number) => this.deps.findWebContentsByBrowserTabId(id)
     // A tab the fork's browser-tab map has not registered yet can already be
     // tracked by the session layer; its fork identity names it just as
@@ -574,13 +577,8 @@ export class AgentBrowserSession {
       }
       return null
     }
-    // Only the id the context states explicitly is resolved. A tab has one id
-    // on the fork, so there is no second WebContents id to try, and
-    // `currentBrowserTab.tabId` / `identity.browserTabId` are not candidates:
-    // they are the renderer's tab handle and the chat host's own tab, and
-    // treating either as a browser tab id is how a stale or unrelated page used
-    // to get bound. Resolving the explicit id is what lets a docked side chat
-    // browse its own tab without a `browser_tabs` + `browser_claim_tab` detour.
+    // Resolve the selected page through the authoritative browser-tab registry
+    // or fork identity. Never fall back to a bare WebContents id or chat host.
     const candidates: Array<{ id: number | null; lookups: Array<(id: number) => WebContents | null> }> = [
       { id: parseWebContentsId(nativeBrowserTabId), lookups: [byBrowserTab, byIdentity] },
     ]

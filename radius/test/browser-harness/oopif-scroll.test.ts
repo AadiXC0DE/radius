@@ -1,3 +1,4 @@
+import { withBrowserCursorActivity, type BrowserCursorActivity } from '../../src/main/features/browser-harness/cursor/activity-scope.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -63,7 +64,7 @@ function makeSession() {
     id: 321,
     debugger: fakeDebugger,
     getURL: () => 'https://top.example/',
-    isDestroyed: () => false,
+    isDestroyed: () => false, getZoomFactor: () => 1,
     once: () => undefined,
   } as unknown as WebContents
   return { fakeDebugger, session: new BrowserPageSession(wc) }
@@ -176,10 +177,53 @@ test('a click inside an out-of-process iframe scrolls the frame owner into view 
     .map((command) => `${command.method}${command.sessionId ? `@${command.sessionId}` : ''}${command.params.type ? `:${command.params.type}` : ''}`)
   assert.deepEqual(order.slice(0, 2), ['DOM.scrollIntoViewIfNeeded', 'DOM.getContentQuads'], 'frame owner scrolled in the PARENT session before its quads are read')
 
-  // The dispatched point is the in-frame point offset by the post-scroll frame
-  // position (573 + 61), not the pre-scroll one (1898 + 61, outside the window).
+  // The click is dispatched on the OOPIF's own session at frame-local
+  // coordinates: under the scaled desktop-viewport emulation a page-session
+  // dispatch at top-level coordinates never reached the frame (overlay-frames
+  // replay, Oct 6 2026). The frame owner is still scrolled into view and its
+  // quads read, so the frame is on screen and the cursor/review point is right.
   const press = fakeDebugger.commands.find((command) => command.method === 'Input.dispatchMouseEvent' && command.params.type === 'mousePressed')
-  assert.deepEqual({ x: press?.params.x, y: press?.params.y }, { x: 32 + 101, y: 573 + 61 })
+  assert.equal(press?.sessionId, 's1', 'pointer input goes to the OOPIF session')
+  assert.deepEqual({ x: press?.params.x, y: press?.params.y }, { x: 101, y: 61 })
   // The in-frame helper ran in the OOPIF session.
   assert.ok(fakeDebugger.commands.some((command) => command.method === 'Runtime.evaluate' && command.sessionId === 's1' && String(command.params.expression).includes('performLocatorAction')))
+})
+
+test('RADIUS_OOPIF_INPUT_ROUTE=top keeps the legacy page-session dispatch at offset top-level coordinates', async () => {
+  const previous = process.env.RADIUS_OOPIF_INPUT_ROUTE
+  process.env.RADIUS_OOPIF_INPUT_ROUTE = 'top'
+  try {
+    const { fakeDebugger, session } = makeSession()
+    await session.ensureReady()
+    fakeDebugger.emit('message', {}, 'Target.attachedToTarget', { sessionId: 's1', targetInfo: { targetId: 't1', type: 'iframe' } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const result = await session.performLocatorAction(
+      { kind: 'css', value: '#iframe-action', frameSelectors: ['#f'] },
+      'click',
+    ) as Record<string, unknown>
+    assert.equal(result.ok, true, JSON.stringify(result))
+    const press = fakeDebugger.commands.find((command) => command.method === 'Input.dispatchMouseEvent' && command.params.type === 'mousePressed')
+    assert.equal(press?.sessionId, undefined)
+    // In-frame point offset by the post-scroll frame position (573 + 61).
+    assert.deepEqual({ x: press?.params.x, y: press?.params.y }, { x: 32 + 101, y: 573 + 61 })
+  } finally {
+    if (previous === undefined) delete process.env.RADIUS_OOPIF_INPUT_ROUTE
+    else process.env.RADIUS_OOPIF_INPUT_ROUTE = previous
+  }
+})
+
+test('OOPIF input remains frame-local while the native cursor uses scaled widget coordinates', async () => {
+  const { fakeDebugger, session } = makeSession()
+  await session.ensureReady()
+  await session.applyViewportEmulation({ width: 1024, height: 640, deviceScaleFactor: 0, mobile: false, scale: 0.5 }, 0.5)
+  fakeDebugger.emit('message', {}, 'Target.attachedToTarget', { sessionId: 's1', targetInfo: { targetId: 't1', type: 'iframe' } })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const activities: BrowserCursorActivity[] = []
+  await withBrowserCursorActivity((_id, activity) => { activities.push(activity) }, () => session.performLocatorAction(
+    { kind: 'css', value: '#iframe-action', frameSelectors: ['#f'] }, 'click',
+  ))
+  const press = fakeDebugger.commands.find(command => command.method === 'Input.dispatchMouseEvent' && command.params.type === 'mousePressed')
+  assert.equal(press?.sessionId, 's1')
+  assert.deepEqual({ x: press?.params.x, y: press?.params.y }, { x: 101, y: 61 })
+  assert.deepEqual(activities.find(activity => activity.pressed)?.point, { x: (32 + 101) * 0.5, y: (573 + 61) * 0.5 })
 })

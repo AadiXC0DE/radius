@@ -13,6 +13,7 @@ export type PrepResult = {
   ok?: boolean
   error?: unknown
   matchCount?: number
+  retryable?: boolean
   [key: string]: unknown
 }
 
@@ -30,17 +31,18 @@ export type SettleLoopOptions = {
   hiddenGraceMs?: number
 }
 
-// Causes that will never improve by waiting: no element matched, an ambiguous
+// Causes that will never improve by waiting: a stale explicit ref, an ambiguous
 // (strict-mode) selector, or a detached node. Everything else — not visible, not
 // enabled, not editable, zero box, pointer interception — is transient and worth
 // retrying until the deadline.
 export function isFatalPrepError(result: PrepResult | null | undefined): boolean {
   if (!result || typeof result !== 'object') return true
   if (result.ok === true) return false
-  if (result.matchCount === 0) return true
+  if (result.retryable === false) return true
+  if (result.matchCount === 0) return result.retryable !== true
   const error = typeof result.error === 'string' ? result.error : ''
   if (error.indexOf('strict mode violation') === 0) return true
-  if (error.indexOf('element not found') === 0) return true
+  if (error.indexOf('element not found') === 0) return result.retryable !== true
   if (error === 'element is not attached to the DOM') return true
   return false
 }

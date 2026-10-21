@@ -1,6 +1,12 @@
 import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../page-session/index.ts'
+import type {
+  BrowserRunActionReview,
+  BrowserRunReadMatch,
+  BrowserRunReadVisibility,
+  BrowserRunReviewViewport,
+} from '../user-runtime/action-trace.ts'
 
 import {
   type BrowserHarnessFindElementsInput,
@@ -15,11 +21,22 @@ type SearchMatch = {
   char_position?: number
 }
 
+// Geometry of what a query touched, computed in the page alongside the result.
+// It is handed to the action trace for reviewers and never returned to the
+// agent, so the tool result stays exactly what it was.
+type PageReadReview = {
+  viewport?: BrowserRunReviewViewport
+  counted?: number
+  counts?: Partial<Record<BrowserRunReadVisibility, number>>
+  matches?: BrowserRunReadMatch[]
+}
+
 type SearchPageData = {
   error?: string
   matches?: SearchMatch[]
   total?: number
   has_more?: boolean
+  review?: PageReadReview
 }
 
 type FoundElement = {
@@ -35,13 +52,31 @@ type FindElementsData = {
   elements?: FoundElement[]
   total?: number
   showing?: number
+  review?: PageReadReview
+}
+
+export type PageQueryOutcome = {
+  result: Record<string, unknown>
+  review: BrowserRunActionReview
+}
+
+function readReview(total: number, review: PageReadReview | undefined): BrowserRunActionReview {
+  return {
+    ...(review?.viewport ? { viewport: review.viewport } : {}),
+    read: {
+      total,
+      counted: review?.counted ?? 0,
+      counts: review?.counts ?? {},
+      matches: review?.matches ?? [],
+    },
+  }
 }
 
 export async function evaluateSearchPageInWebContents(
   wc: WebContents,
   parsed: BrowserHarnessSearchPageInput,
   label = 'tab.query.searchPage',
-): Promise<Record<string, unknown>> {
+): Promise<PageQueryOutcome> {
   const raw = await withTimeout(
     Promise.resolve(getBrowserPageSession(wc).evaluatePageFunction(searchPageInPage, [
       parsed.pattern,
@@ -57,22 +92,25 @@ export async function evaluateSearchPageInWebContents(
   const data = normalizeSearchPageData(raw)
   if (data.error) throw new Error(`${label}: ${data.error}`)
   return {
-    ok: true,
-    pattern: parsed.pattern,
-    regex: parsed.regex,
-    caseSensitive: parsed.caseSensitive,
-    cssScope: parsed.cssScope,
-    total: data.total ?? 0,
-    hasMore: data.has_more === true,
-    matches: data.matches ?? [],
-    text: formatSearchResults(data, parsed.pattern),
+    result: {
+      ok: true,
+      pattern: parsed.pattern,
+      regex: parsed.regex,
+      caseSensitive: parsed.caseSensitive,
+      cssScope: parsed.cssScope,
+      total: data.total ?? 0,
+      hasMore: data.has_more === true,
+      matches: data.matches ?? [],
+      text: formatSearchResults(data, parsed.pattern),
+    },
+    review: readReview(data.total ?? 0, data.review),
   }
 }
 
 export async function evaluateFindElementsInWebContents(
   wc: WebContents,
   parsed: BrowserHarnessFindElementsInput,
-): Promise<Record<string, unknown>> {
+): Promise<PageQueryOutcome> {
   const raw = await withTimeout(
     Promise.resolve(getBrowserPageSession(wc).evaluatePageFunction(findElementsInPage, [
       parsed.selector,
@@ -86,14 +124,17 @@ export async function evaluateFindElementsInWebContents(
   const data = normalizeFindElementsData(raw)
   if (data.error) throw new Error(`find_elements: ${data.error}`)
   return {
-    ok: true,
-    selector: parsed.selector,
-    attributes: parsed.attributes,
-    includeText: parsed.includeText,
-    total: data.total ?? 0,
-    showing: data.showing ?? 0,
-    elements: data.elements ?? [],
-    text: formatFindResults(data, parsed.selector),
+    result: {
+      ok: true,
+      selector: parsed.selector,
+      attributes: parsed.attributes,
+      includeText: parsed.includeText,
+      total: data.total ?? 0,
+      showing: data.showing ?? 0,
+      elements: data.elements ?? [],
+      text: formatFindResults(data, parsed.selector),
+    },
+    review: readReview(data.total ?? 0, data.review),
   }
 }
 
@@ -156,7 +197,8 @@ export function formatFindResults(data: FindElementsData, selector: string): str
   return lines.join('\n')
 }
 
-function searchPageInPage(
+// Exported for tests; both run serialized in the page.
+export function searchPageInPage(
   pattern: string,
   isRegex: boolean,
   caseSensitive: boolean,
@@ -199,6 +241,88 @@ function searchPageInPage(
     return parts.join(' > ')
   }
 
+  // Reviewer geometry (see PageReadReview). Bounded so a pattern with thousands
+  // of matches costs a fixed amount of layout work.
+  const REVIEW_COUNT_LIMIT = 200
+  const REVIEW_LIST_LIMIT = 12
+  type Visibility = 'visible' | 'covered' | 'offscreen' | 'hidden'
+  const reviewCounts: Partial<Record<Visibility, number>> = {}
+  const reviewMatches: NonNullable<PageReadReview['matches']> = []
+  let reviewCounted = 0
+
+  function matchRect(node: Node, start: number, length: number): DOMRect | null {
+    try {
+      const max = (node.textContent || '').length
+      const range = document.createRange()
+      range.setStart(node, Math.max(0, Math.min(max, start)))
+      range.setEnd(node, Math.max(0, Math.min(max, start + length)))
+      const rect = range.getBoundingClientRect()
+      if (rect.width > 0 || rect.height > 0) return rect
+    } catch {
+      // fall through to the element box
+    }
+    return node.parentElement ? node.parentElement.getBoundingClientRect() : null
+  }
+
+  // A hit test costs ~0.2 ms on a large document, so only the listed matches
+  // get one: beyond those, a match in the viewport counts as visible.
+  function visibilityOf(el: Element, rect: DOMRect | null, hitTest: boolean): Visibility {
+    if (!rect || (rect.width <= 0 && rect.height <= 0)) return 'hidden'
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= vh || rect.left >= vw) return 'offscreen'
+    if (!hitTest) return 'visible'
+    const x = Math.min(vw - 1, Math.max(0, rect.left + rect.width / 2))
+    const y = Math.min(vh - 1, Math.max(0, rect.top + rect.height / 2))
+    const hit = document.elementFromPoint(x, y)
+    if (!hit) return 'covered'
+    return hit === el || el.contains(hit) || hit.contains(el) ? 'visible' : 'covered'
+  }
+
+  // Never lets a geometry failure reach the query result.
+  function noteMatch(node: Node, start: number, text: string): void {
+    try {
+      const el = node.parentElement
+      if (!el || reviewCounted >= REVIEW_COUNT_LIMIT) return
+      const rect = matchRect(node, start, text.length)
+      const visibility = visibilityOf(el, rect, reviewMatches.length < REVIEW_LIST_LIMIT)
+      reviewCounted += 1
+      reviewCounts[visibility] = (reviewCounts[visibility] ?? 0) + 1
+      if (reviewMatches.length >= REVIEW_LIST_LIMIT) return
+      reviewMatches.push({
+        text: text.length > 80 ? `${text.slice(0, 80)}...` : text,
+        path: elementPath(el),
+        rect: rect && (rect.width > 0 || rect.height > 0)
+          ? { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+          : null,
+        visibility,
+      })
+    } catch {
+      // reviewer context only
+    }
+  }
+
+  function reviewData(): PageReadReview | undefined {
+    try {
+      const root = document.documentElement
+      return {
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          scrollX: Math.round(window.scrollX),
+          scrollY: Math.round(window.scrollY),
+          documentWidth: root ? root.scrollWidth : 0,
+          documentHeight: root ? root.scrollHeight : 0,
+        },
+        counted: reviewCounted,
+        counts: reviewCounts,
+        matches: reviewMatches,
+      }
+    } catch {
+      return undefined
+    }
+  }
+
   try {
     const scope = cssScope ? document.querySelector(cssScope) : document.body
     if (!scope) {
@@ -236,12 +360,15 @@ function searchPageInPage(
     while ((match = re.exec(fullText)) !== null) {
       const matchIndex = match.index
       totalFound += 1
+      const offset = totalFound <= Math.max(maxResults, REVIEW_COUNT_LIMIT)
+        ? nodeOffsets.find((candidate) => (
+          candidate.offset <= matchIndex && candidate.offset + candidate.length > matchIndex
+        ))
+        : undefined
+      if (offset) noteMatch(offset.node, matchIndex - offset.offset, match[0])
       if (matches.length < maxResults) {
         const start = Math.max(0, matchIndex - contextChars)
         const end = Math.min(fullText.length, matchIndex + match[0].length + contextChars)
-        const offset = nodeOffsets.find((candidate) => (
-          candidate.offset <= matchIndex && candidate.offset + candidate.length > matchIndex
-        ))
         matches.push({
           match_text: match[0],
           context: `${start > 0 ? '...' : ''}${fullText.slice(start, end)}${end < fullText.length ? '...' : ''}`,
@@ -251,7 +378,7 @@ function searchPageInPage(
       }
       if (match[0].length === 0) re.lastIndex += 1
     }
-    return { matches, total: totalFound, has_more: totalFound > maxResults }
+    return { matches, total: totalFound, has_more: totalFound > maxResults, review: reviewData() }
   } catch (error) {
     return {
       error: `search_page error: ${error instanceof Error ? error.message : String(error)}`,
@@ -261,7 +388,7 @@ function searchPageInPage(
   }
 }
 
-function findElementsInPage(
+export function findElementsInPage(
   selector: string,
   attributes: string[] | null,
   maxResults: number,
@@ -299,6 +426,66 @@ function findElementsInPage(
   function safeElementText(el: Element): string {
     if (isSensitiveFormControl(el)) return ''
     return (el.textContent || '').trim()
+  }
+
+  // Reviewer geometry (see PageReadReview), bounded like the text search's.
+  const REVIEW_COUNT_LIMIT = 200
+  const REVIEW_LIST_LIMIT = 12
+  type Visibility = 'visible' | 'covered' | 'offscreen' | 'hidden'
+
+  function visibilityOf(el: Element, rect: DOMRect, hitTest: boolean): Visibility {
+    if (!isVisibleForQuery(el)) return 'hidden'
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= vh || rect.left >= vw) return 'offscreen'
+    if (!hitTest) return 'visible'
+    const x = Math.min(vw - 1, Math.max(0, rect.left + rect.width / 2))
+    const y = Math.min(vh - 1, Math.max(0, rect.top + rect.height / 2))
+    const hit = document.elementFromPoint(x, y)
+    if (!hit) return 'covered'
+    return hit === el || el.contains(hit) || hit.contains(el) ? 'visible' : 'covered'
+  }
+
+  // Never lets a geometry failure reach the query result.
+  function reviewData(elements: NodeListOf<Element>): PageReadReview | undefined {
+    try {
+      const counts: Partial<Record<Visibility, number>> = {}
+      const matches: NonNullable<PageReadReview['matches']> = []
+      const counted = Math.min(elements.length, REVIEW_COUNT_LIMIT)
+      for (let i = 0; i < counted; i += 1) {
+        const el = elements[i]
+        const rect = el.getBoundingClientRect()
+        const visibility = visibilityOf(el, rect, matches.length < REVIEW_LIST_LIMIT)
+        counts[visibility] = (counts[visibility] ?? 0) + 1
+        if (matches.length >= REVIEW_LIST_LIMIT) continue
+        const text = visibility === 'hidden' ? '' : safeElementText(el).split(/\s+/).join(' ')
+        const tag = el.tagName.toLowerCase()
+        matches.push({
+          text: text.length > 80 ? `${text.slice(0, 80)}...` : text,
+          path: el.id ? `${tag}#${el.id}` : tag,
+          rect: rect.width > 0 || rect.height > 0
+            ? { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+            : null,
+          visibility,
+        })
+      }
+      const root = document.documentElement
+      return {
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          scrollX: Math.round(window.scrollX),
+          scrollY: Math.round(window.scrollY),
+          documentWidth: root ? root.scrollWidth : 0,
+          documentHeight: root ? root.scrollHeight : 0,
+        },
+        counted,
+        counts,
+        matches,
+      }
+    } catch {
+      return undefined
+    }
   }
 
   function safeAttributeValue(el: Element, attrName: string): string | null {
@@ -355,7 +542,7 @@ function findElementsInPage(
       item.children_count = el.children.length
       results.push(item)
     }
-    return { elements: results, total, showing: limit }
+    return { elements: results, total, showing: limit, review: reviewData(elements) }
   } catch (error) {
     return {
       error: `find_elements error: ${error instanceof Error ? error.message : String(error)}`,

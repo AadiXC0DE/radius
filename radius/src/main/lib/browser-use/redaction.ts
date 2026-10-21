@@ -151,6 +151,9 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       output.actionTrace = current.map(modelVisibleActionTraceEntry)
       continue
     }
+    // Reviewer-only record of reads (see BrowserRunReviewRecorder).
+    if (key === 'reviewTrace' && Array.isArray(current)) continue
+    if (key === 'reviewEvidence') continue
     if (key === 'verificationLedger' && Array.isArray(current)) {
       output.verificationLedger = current.map(modelVisibleVerificationEntry)
       continue
@@ -168,6 +171,10 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
 // Strip it from the model-visible rendering only, leaving lightweight action
 // metadata (action, target, elementHtml, url, …) intact.
 const MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS = new Set(['observation', 'screenshot', 'image'])
+// Reviewer-only context (timestamps, pointer points, read geometry). Dropped
+// without a placeholder: it exists for people replaying the run, and the model
+// view must stay byte-identical whether or not it was recorded.
+const MODEL_DROPPED_ACTION_TRACE_KEYS = new Set(['review'])
 
 function modelVisibleActionTraceEntry(entry: unknown): unknown {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -176,6 +183,7 @@ function modelVisibleActionTraceEntry(entry: unknown): unknown {
   const record = entry as Record<string, unknown>
   const output: Record<string, unknown> = {}
   for (const [key, current] of Object.entries(record)) {
+    if (MODEL_DROPPED_ACTION_TRACE_KEYS.has(key)) continue
     if (MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS.has(key) && current && typeof current === 'object') {
       output[key] = '[per-action ' + key + ' omitted from model context; retained in artifact log]'
       continue
@@ -198,6 +206,14 @@ function modelVisibleVerificationEntry(entry: unknown): unknown {
   const record = entry as Record<string, unknown>
   const output: Record<string, unknown> = {}
   for (const [key, current] of Object.entries(record)) {
+    if (key === 'assertions' && Array.isArray(current)) {
+      output[key] = current.map((assertion) => {
+        if (!assertion || typeof assertion !== 'object') return redactedBrowserHarnessValue(assertion)
+        const { evidence: _sourceEvidence, evidenceJson: _sourcePacket, ...result } = assertion
+        return redactedBrowserHarnessValue(result)
+      })
+      continue
+    }
     if (MODEL_OMITTED_VERIFICATION_KEYS.has(key) && current && typeof current === 'object') {
       output[key] = '[checkpoint ' + key + ' omitted from model context; retained in artifact log]'
       continue
@@ -286,6 +302,7 @@ export function browserHarnessToolResult(value: unknown): ToolResult {
   }
   return {
     content,
+    ...(value && typeof value === 'object' && (value as { ok?: unknown }).ok === false ? { isError: true } : {}),
     details: value,
   }
 }
