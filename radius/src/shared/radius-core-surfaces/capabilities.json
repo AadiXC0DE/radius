@@ -265,6 +265,10 @@
         "skills.get"
       ],
       "chat": [
+        "chat.visualizationLoad",
+        "chat.visualizationSaveState",
+        "chat.visualizationPrepareFrame",
+        "chat.visualizationReleaseFrame",
         "chat.resumeTurn",
         "chat.activeTurnForConversation",
         "chat.hydrateConversation",

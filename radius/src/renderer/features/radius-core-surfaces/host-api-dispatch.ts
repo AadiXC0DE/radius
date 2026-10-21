@@ -82,6 +82,10 @@ export interface RadiusCoreSurfaceScope {
 }
 
 const chatConversationScopedPaths = new Set<string>([
+  'chat.visualizationLoad',
+  'chat.visualizationSaveState',
+  'chat.visualizationPrepareFrame',
+  'chat.visualizationReleaseFrame',
   'chat.hydrateConversation',
   'chat.activeTurnForConversation',
   'chat.resumeTurn',
@@ -932,6 +936,10 @@ export async function invokeRadiusCoreBrowserShellPath(
   }
   if (chatMethodPaths.has(path)) {
     const scopedArgs = scopeChatRequestArgs(path, args, scope)
+    if (path === 'chat.visualizationLoad') return await browserShell.visualizations.load(scopedArgs[0] as Parameters<typeof browserShell.visualizations.load>[0])
+    if (path === 'chat.visualizationSaveState') return await browserShell.visualizations.saveState(scopedArgs[0] as Parameters<typeof browserShell.visualizations.saveState>[0])
+    if (path === 'chat.visualizationPrepareFrame') return await browserShell.visualizations.prepareFrame(scopedArgs[0] as Parameters<typeof browserShell.visualizations.prepareFrame>[0])
+    if (path === 'chat.visualizationReleaseFrame') return await browserShell.visualizations.releaseFrame(scopedArgs[0] as Parameters<typeof browserShell.visualizations.releaseFrame>[0])
     if (path === 'chat.resumeTurn') {
       return await browserShell.chatTurnResume(
         scopedArgs[0] as Parameters<typeof browserShell.chatTurnResume>[0],

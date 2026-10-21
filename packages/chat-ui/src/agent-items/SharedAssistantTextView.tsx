@@ -28,12 +28,14 @@ const StreamingAssistantMarkdown = React.memo(
   function StreamingAssistantMarkdown({
     text,
     segmentId,
+    visualizationSourceId,
     isStreaming,
     components,
     containerRef,
   }: {
     text: string
     segmentId: string
+    visualizationSourceId?: string
     isStreaming: boolean
     components: Partial<Components>
     containerRef?: React.RefObject<HTMLDivElement | null>
@@ -44,6 +46,7 @@ const StreamingAssistantMarkdown = React.memo(
       <MemoizedMarkdownMessage
         text={text}
         id={segmentId}
+        visualizationSourceId={visualizationSourceId}
         isStreaming={isStreaming}
         className="text-neutral-900 dark:text-neutral-100"
         components={components}
@@ -54,6 +57,7 @@ const StreamingAssistantMarkdown = React.memo(
   (prev, next) =>
     prev.text === next.text
     && prev.segmentId === next.segmentId
+    && prev.visualizationSourceId === next.visualizationSourceId
     && prev.isStreaming === next.isStreaming
     && prev.components === next.components
     && prev.containerRef === next.containerRef,
@@ -104,6 +108,7 @@ export function SharedAssistantTextView({
       <StreamingAssistantMarkdown
         text={displayText}
         segmentId={segmentKey}
+        visualizationSourceId={runId ?? segmentIdProp}
         isStreaming={!isFinal}
         components={markdownComponents}
         containerRef={containerRef}

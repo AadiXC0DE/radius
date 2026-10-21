@@ -989,6 +989,7 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { registerChatVisualizationHandlers } from '@main/lib/chat/chat-visualization-ipc'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
@@ -6575,6 +6576,7 @@ app.whenReady().then(async () => {
   })
   registerBookmarkHandlers()
   const chatDatabase = openAgentChatDatabase()
+  registerChatVisualizationHandlers(chatDatabase)
   const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)
   applicationMenuChatConversationIndex = chatConversationIndex
   // Chat history saves fire frequently during an active turn, and each one

@@ -130,7 +130,11 @@ function BrowserActivityFavicon({
   return <WebBrowserActivityFavicon target={target} tabs={tabs} className={className} />
 }
 
+import { useVisualizationHost } from './use-visualization-host'
+
 interface BrowserShellToolHostProviderProps {
+  conversationId?: string
+  onVisualizationFollowUp?: (prompt: string) => void | Promise<unknown>
   isStreaming: boolean
   browserTabs?: readonly BrowserActivityFaviconTab[]
   workspacePath?: string
@@ -140,6 +144,8 @@ interface BrowserShellToolHostProviderProps {
 }
 
 export function BrowserShellToolHostProvider({
+  conversationId,
+  onVisualizationFollowUp,
   isStreaming,
   browserTabs = EMPTY_BROWSER_ACTIVITY_TABS,
   workspacePath,
@@ -256,8 +262,11 @@ export function BrowserShellToolHostProvider({
     return openLinkHref(href)
   }, [openLinkHref])
 
+  const visualization = useVisualizationHost(conversationId, onVisualizationFollowUp, openLinkHref)
+
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
+      visualization,
       isGlobalStreaming: isStreaming,
       brandForProvider,
       shimmerStyle: shimmerTextStyles,
@@ -278,6 +287,7 @@ export function BrowserShellToolHostProvider({
       inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,
     }),
     [
+      visualization,
       isStreaming,
       fileLinkFromMarkdownHref,
       openMarkdownFileHref,

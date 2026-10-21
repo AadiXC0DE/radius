@@ -517,6 +517,8 @@ export function ChatSurfaceCore({
 
   return (
     <BrowserShellToolHostProvider
+      conversationId={controller.toolHost.conversationId}
+      onVisualizationFollowUp={controller.toolHost.onVisualizationFollowUp}
       isStreaming={controller.toolHost.isStreaming}
       browserTabs={controller.toolHost.browserTabs}
       workspacePath={controller.toolHost.workspacePath}
@@ -581,6 +583,8 @@ export interface ChatSurfaceController {
   fadeOutContent: boolean
   inputContent: React.ReactNode
   toolHost: {
+    conversationId?: string
+    onVisualizationFollowUp?: (prompt: string) => void | Promise<unknown>
     isStreaming: boolean
     browserTabs?: readonly BrowserActivityFaviconTab[]
     workspacePath?: string
@@ -1412,6 +1416,11 @@ function ShellChatSurfaceControllerHost({
               />
             ),
         toolHost: {
+          conversationId: activeConversation.conversation.id,
+          onVisualizationFollowUp: async prompt => {
+            if (isStreaming) throw new Error('Wait for the current response to finish before sending a follow-up.')
+            await session.sendMessageWithPreflight({ text: prompt })
+          },
           isStreaming,
           browserTabs: host.browserTabs,
           workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,

@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { ChatVisualizationStore } from './chat-visualization-store.ts'
 
 import type { CanonicalRadiusAgentEvent, NormalizedFilePatch } from '@inspector/chat-core'
 // Namespace import + unwrap (mirrors pi-event-normalizer): chat-core value
@@ -527,6 +528,7 @@ function stringifyEventForJournal(event: CanonicalRadiusAgentEvent, sourceEvent 
 }
 
 export class SqliteChatTurnJournal implements ChatTurnJournal {
+  private readonly visualizations: ChatVisualizationStore
   private readonly db: AgentChatDatabase
   private readonly insertTurn: StatementLike
   private readonly completeTurnStmt: StatementLike
@@ -564,6 +566,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.db = db
     this.blobStore = new ChatBlobStore(blobDir)
     ensureAgentChatSchema(this.db)
+    this.visualizations = new ChatVisualizationStore(this.db)
 
     this.insertTurn = this.db.prepare(`
       INSERT INTO turns (id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error)
@@ -753,6 +756,11 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
 
   appendEvents(events: CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
+    for (const event of events) {
+      if (event.kind === 'message.completed' && typeof event.payload.text === 'string') {
+        this.visualizations.captureMessage(event.conversationId, event.runId, event.payload.text, event.turnId)
+      }
+    }
     this.pendingEvents.push(...events)
     if (this.pendingEvents.length >= JOURNAL_MAX_BATCH_SIZE) {
       this.flushAll()

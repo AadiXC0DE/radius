@@ -4383,6 +4383,12 @@ function ChatInternalPage({
         fadeOutContent: false,
         inputContent: composerInputContent,
         toolHost: {
+          conversationId: resolvedChatId ?? undefined,
+          onVisualizationFollowUp: async prompt => {
+            if (isStreaming) throw new Error('Wait for the current response to finish before sending a follow-up.')
+            const accepted = await submitContent({ text: prompt, html: '' }, { includeComposerAttachments: false, clearComposerOnSend: false })
+            if (!accepted) throw new Error('The follow-up was not sent. Check the chat status and try again.')
+          },
           isStreaming,
           browserTabs: context?.openBrowserTabs,
           workspacePath: projectPath ?? context?.identity.cwdPath,

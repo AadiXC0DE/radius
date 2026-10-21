@@ -281,6 +281,7 @@ export function buildBrowserWindowOptions(
       ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
       contentviewTag: true,
       webviewTag: false,
     } as WebPreferences,

@@ -7,6 +7,7 @@ import type { LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-id
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
+import type { ChatVisualizationApi } from '@shared/chat/visualization-contracts'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -2697,6 +2698,7 @@ declare global {
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      visualizations: ChatVisualizationApi
       writeTextFile: (request: BrowserShellWriteTextFileRequest) => Promise<BrowserShellWriteTextFileResponse>
       listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>

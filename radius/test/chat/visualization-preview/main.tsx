@@ -1,0 +1,56 @@
+import * as React from 'react'
+import { createRoot } from 'react-dom/client'
+import { ToolHostProvider } from '../../../../packages/chat-ui/src/tools/ToolHostContext'
+import { MemoizedMarkdownMessage } from '../../../../packages/chat-ui/src/markdown/MemoizedMarkdownMessage'
+import type { VisualizationHost } from '@inspector/chat-core/visualization'
+
+async function api(route: string, body?: unknown) {
+  const url = location.protocol === 'chrome-extension:' && route === 'reference' ? './reference.json' : '/api/' + route
+  const response = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)
+  const value = await response.json()
+  if (!response.ok) throw new Error(value.error)
+  return value
+}
+
+function App() {
+  const [text, setText] = React.useState('')
+  const [streaming, setStreaming] = React.useState(false)
+  const [mounted, setMounted] = React.useState(true)
+  const [narrow, setNarrow] = React.useState(false)
+  const [actions, setActions] = React.useState<string[]>([])
+  const [dark, setDark] = React.useState(false)
+  const ref = React.useRef('')
+  React.useEffect(() => { void api('reference').then(value => { ref.current = value.marker; setText(value.marker) }) }, [])
+  const host = React.useMemo<VisualizationHost>(() => ({
+    conversationId: 'visualization-test',
+    viewportSelector: '[data-browser-shell-chat-presentation]',
+    load: (_sourceId, reference) => window.browserShell?.visualizations
+      ? window.browserShell.visualizations.load({ conversationId: 'visualization-test', sourceId: 'run', path: reference.path }) : api('load'),
+    saveWidgetState: (artifactId, widgetState) => window.browserShell?.visualizations
+      ? window.browserShell.visualizations.saveState({ conversationId: 'visualization-test', artifactId, widgetState }) : api('state', { artifactId, widgetState }),
+    saveDesignState: (artifactId, designState) => window.browserShell?.visualizations
+      ? window.browserShell.visualizations.saveState({ conversationId: 'visualization-test', artifactId, designState }) : api('state', { artifactId, designState }),
+    ...(window.browserShell?.visualizations ? {
+      prepareFrame: (artifactId: string, document: string) => window.browserShell.visualizations.prepareFrame({ conversationId: 'visualization-test', artifactId, document }),
+      releaseFrame: (url: string) => window.browserShell.visualizations.releaseFrame({ conversationId: 'visualization-test', url }),
+    } : {}),
+    openExternal: async href => { setActions(old => [...old, 'Opened: ' + href]) },
+    sendFollowUp: async prompt => { setActions(old => [...old, 'Sent: ' + prompt]) },
+  }), [])
+  return <main data-browser-shell-chat-presentation="default" style={{ maxWidth: narrow ? 320 : 736, height: 850, overflow: 'auto', margin: '24px auto', font: '14px system-ui', color: dark ? '#ddd' : '#222', background: dark ? '#202020' : '#fff' }}>
+    <h1>Visualization verification</h1>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <button onClick={() => setMounted(value => !value)}>{mounted ? 'Unmount' : 'Mount'}</button>
+      <button onClick={() => setText(value => value + '\n\nMore streamed text.')}>Append text</button>
+      <button onClick={() => { setStreaming(true); setText(ref.current.slice(0, 18)) }}>Partial marker</button>
+      <button onClick={() => { setText(ref.current); setStreaming(false) }}>Complete marker</button>
+      <button onClick={() => setNarrow(value => !value)}>Toggle narrow</button>
+      <button onClick={() => { document.documentElement.classList.toggle('dark', !dark); setDark(!dark) }}>Toggle theme</button>
+    </div>
+    <ToolHostProvider value={{ isGlobalStreaming: streaming, pendingMcpToolCalls: [], approvalMode: 'run_everything', visualization: host }}>
+      {mounted && <MemoizedMarkdownMessage id="run" text={text} isStreaming={streaming} />}
+    </ToolHostProvider>
+    <section aria-label="Confirmed actions">{actions.map((action, index) => <pre key={index} style={{ whiteSpace: 'pre-wrap' }}>{action}</pre>)}</section>
+  </main>
+}
+createRoot(document.getElementById('root')!).render(<App />)

@@ -989,6 +989,12 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     // internal pages can resolve dropped Files to absolute paths.
     getPathForFile: existingBrowserShell.getPathForFile ?? root.radiusGetPathForFile,
     readTextFile: existingBrowserShell.readTextFile ?? ((request: unknown) => requestOne(client, 'fs.read', request)),
+    visualizations: existingBrowserShell.visualizations ?? {
+      load: (request: unknown) => requestOne(client, 'chat.visualizationLoad', request),
+      saveState: (request: unknown) => requestOne(client, 'chat.visualizationSaveState', request),
+      prepareFrame: (request: unknown) => requestOne(client, 'chat.visualizationPrepareFrame', request),
+      releaseFrame: (request: unknown) => requestOne(client, 'chat.visualizationReleaseFrame', request),
+    },
     writeTextFile: existingBrowserShell.writeTextFile ?? ((request: unknown) => requestOne(client, 'fs.write', request)),
     listWorkspaceFiles: existingBrowserShell.listWorkspaceFiles ?? ((request: unknown) => requestOne(client, 'fs.list', request)),
     skills: existingBrowserShell.skills ?? skills,
