@@ -68,13 +68,18 @@ function describeOperation(operation: PartialCellOperation): string {
  * Summarise a failed cell whose earlier mutating operations completed. Returns
  * null when nothing mutating completed (the failure text already says it all).
  */
-export function describePartialCell(operations: PartialCellOperation[], failure: string): PartialCellSummary | null {
-  const completed = operations.filter((operation) => operation.status === 'returned' && MUTATING_VERBS.has(verbOf(operation.method)))
+export function isCompletedPartialAction(operation: PartialCellOperation): boolean {
+  return operation.status === 'returned' && MUTATING_VERBS.has(verbOf(operation.method))
+}
+
+export function describePartialCell(operations: PartialCellOperation[], failure: string, completedCount?: number): PartialCellSummary | null {
+  const completed = operations.filter(isCompletedPartialAction)
   if (!completed.length) return null
   const thrown = [...operations].reverse().find((operation) => operation.status === 'threw')
   const completedActions = completed.map(describeOperation)
   const listed = completedActions.slice(0, 4).join('; ') + (completedActions.length > 4 ? `; +${completedActions.length - 4} more` : '')
-  const head = `Partial cell: ${completed.length} action${completed.length === 1 ? '' : 's'} completed before the failure and must NOT be repeated (${listed}).`
+  const total = completedCount ?? completed.length
+  const head = `Partial cell: ${total} action${total === 1 ? '' : 's'} completed before the failure and must NOT be repeated (${total > completed.length ? 'recent: ' : ''}${listed}).`
   if (!thrown) return { message: head, completedActions }
   const thrownVerb = verbOf(thrown.method)
   if (READ_VERBS.has(thrownVerb)) {
