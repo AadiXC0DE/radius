@@ -18,6 +18,7 @@ test('primary-button hover reuses the shared 80 ms duration and respects Reduced
   const primary = styles.match(/\.project-settings__button--primary\s*\{([^}]+)\}/)?.[1]
   assert.ok(primary)
   assert.match(primary, /transition: background-color var\(--sidebar-interaction-duration\) ease,\s*border-color var\(--sidebar-interaction-duration\) ease/)
-  assert.match(sharedStyles, /--sidebar-interaction-duration: 80ms;/)
+  assert.match(sharedStyles, /--interaction-duration: 80ms;/)
+  assert.match(sharedStyles, /--sidebar-interaction-duration: var\(--interaction-duration\);/)
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.project-settings__button--primary\s*\{\s*transition: none;/)
 })

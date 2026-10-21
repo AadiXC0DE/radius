@@ -61,6 +61,7 @@
     "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
     "test:bookmarks": "tsx --tsconfig tsconfig.test.json --test test/bookmarks/*.test.ts",
     "test:chat-streaming": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/*.test.ts",
+    "test:first-submit-motion": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/first-submit-motion.test.ts",
     "test:reconnect-geometry": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/reconnect-geometry.test.ts",
     "test:chat-pages": "tsx --tsconfig tsconfig.test.json --test test/chat-conversations/chat-page-route-change.test.tsx test/chat-provider/thinking-level-isolation.test.ts",
     "test:chat-blobs": "tsx --tsconfig tsconfig.test.json --test test/chat-blob-store.test.ts test/chat/*.test.ts",
