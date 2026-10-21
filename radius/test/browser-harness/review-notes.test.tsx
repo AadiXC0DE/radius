@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as React from 'react'
 import { JSDOM } from 'jsdom'
-import { ReviewNotes } from '../../../tools/agent-harness/braintrust-custom-views/review-notes.tsx'
+import { ReviewNotes, ReviewNotesRefresh } from '../../../tools/agent-harness/braintrust-custom-views/review-notes.tsx'
 
 async function setup() {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://review.test' })
@@ -122,5 +122,34 @@ test('closing the view flushes pending notes immediately', async () => {
     await ui.edit('Last note before leaving')
     await React.act(async () => ui.root.render(null))
     assert.deepEqual(writes, ['Last note before leaving'])
+  } finally { await ui.close() }
+})
+
+
+test('explicit refresh updates clean notes but retains unsaved and in-flight edits', async () => {
+  const ui = await setup()
+  const writes: string[] = []
+  let finish: (() => void) | undefined
+  const save = async (text: string) => { writes.push(text); if (text === 'Unsaved C') await new Promise<void>(resolve => { finish = resolve }) }
+  const render = (text: string, version: number) => React.act(async () => ui.root.render(
+    <ReviewNotesRefresh.Provider value={version}><ReviewNotes taskKey="refresh-clean" initialValue={text} save={save} /></ReviewNotesRefresh.Provider>))
+  try {
+    await render('Initial', 0)
+    await ui.edit('Saved A'); await ui.blur()
+    await render('Stale echo', 0)
+    assert.equal(ui.textarea().value, 'Saved A')
+    await render('Remote B', 1)
+    assert.equal(ui.textarea().value, 'Remote B')
+    await ui.edit('Unsaved C')
+    await render('Remote D', 2)
+    assert.equal(ui.textarea().value, 'Unsaved C')
+    await ui.blur()
+    await render('Remote E', 3)
+    assert.equal(ui.textarea().value, 'Unsaved C')
+    await React.act(async () => finish!())
+    assert.equal(ui.textarea().value, 'Unsaved C')
+    await render('Remote F', 4)
+    assert.equal(ui.textarea().value, 'Remote F')
+    assert.deepEqual(writes, ['Saved A', 'Unsaved C'])
   } finally { await ui.close() }
 })
