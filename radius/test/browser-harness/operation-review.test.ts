@@ -52,8 +52,8 @@ test('bounded recording marks dropped, truncated and unfinished operations; seri
   assert.equal(getterCalls, 0)
   assert.equal(review.snapshot().complete, false)
   assert.equal(review.snapshot().dropped, 1)
-  assert.equal(review.snapshot().operations[1].status, 'pending')
-  assert.equal(review.snapshot().operations[0].result?.complete, false)
+  assert.equal(review.snapshot().operations[0].status, 'pending')
+  assert.equal(review.snapshot().operations[1].result?.complete, false)
 })
 
 test('review receipts survive transcript persistence and never enter the model view', () => {

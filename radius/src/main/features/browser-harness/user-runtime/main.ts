@@ -9,7 +9,7 @@ import { withTimeout } from '../operations/browser-harness-utils.ts'
 import { ExtendableCellDeadline, settleWithin } from './cell-deadline.ts'
 import { captureFailureSnapshot, type FailureSnapshotReason } from './failure-snapshot.ts'
 import { createCellGuard, guardTabLifecycleMethods, type CellGuard } from './cell-guard.ts'
-import { INSPECT_ROUTES_MIN_ROUTE_MS, inspectRouteBudget } from './inspect-routes-budget.ts'
+import { inspectRouteBudget } from './inspect-routes-budget.ts'
 import { afterActionEnabled, collectAfterActionObservation, shouldObserveAfterAction, type AfterActionObservation } from './after-action.ts'
 import { createConstraintStore } from './constraint-store.ts'
 import {
@@ -334,7 +334,7 @@ function createBrowserRuntimeApi(
       const pages: Record<string, unknown>[] = []
       const skipped: string[] = []
       let restoreError: string | undefined
-      let stoppedEarly: { reason: string; remainingMs: number } | null = null
+      let stoppedEarly: { reason: string; remainingMs: number; error?: string } | null = null
       // Several navigations in one cell must share the cell's budget. Each
       // route gets at most what the cell has left (minus a reserve for the
       // inspection and the result), and once that runs out the routes already
@@ -348,18 +348,27 @@ function createBrowserRuntimeApi(
             skipped.push(...urls.slice(index))
             break
           }
-          if (wc.getURL() !== url) {
-            await loadUrlForRuntime(url, 'tab.inspectRoutes.goto', budget.timeoutMs, routeOptions.waitUntil)
-          } else {
-            await waitForLoad(routeOptions.waitUntil, { timeoutMs: Math.min(BROWSER_RUN_WAIT_TIMEOUT_MS, budget.timeoutMs) }).catch(() => undefined)
+          try {
+            if (wc.getURL() !== url) {
+              await loadUrlForRuntime(url, 'tab.inspectRoutes.goto', budget.timeoutMs, routeOptions.waitUntil)
+            } else {
+              await waitForLoad(routeOptions.waitUntil, { timeoutMs: Math.min(BROWSER_RUN_WAIT_TIMEOUT_MS, budget.timeoutMs) }).catch(() => undefined)
+            }
+            const remaining = cellGuard?.remainingMs() ?? budget.timeoutMs
+            if (remaining <= 0) throw new Error('Cell budget exhausted before route inspection')
+            pages.push(await withTimeout(inspectBrowserRunPage(wc, routeOptions.page), Math.max(1, remaining - 100), 'Route inspection'))
+          } catch (error) {
+            stoppedEarly = { reason: 'route-failed', remainingMs: cellGuard?.remainingMs() ?? 0, error: error instanceof Error ? error.message : String(error) }
+            skipped.push(...urls.slice(index))
+            break
           }
-          pages.push(await inspectBrowserRunPage(wc, routeOptions.page))
         }
       } finally {
         if (routeOptions.restoreStartUrl && startUrl && wc.getURL() !== startUrl) {
           try {
             const restoreBudget = inspectRouteBudget(cellGuard?.remainingMs?.() ?? null, BROWSER_RUN_NAVIGATE_TIMEOUT_MS)
-            await loadUrlForRuntime(startUrl, 'tab.inspectRoutes.restore', restoreBudget.proceed ? restoreBudget.timeoutMs : INSPECT_ROUTES_MIN_ROUTE_MS, routeOptions.waitUntil)
+            if (!restoreBudget.proceed) restoreError = 'Start URL not restored: cell budget exhausted'
+            else await loadUrlForRuntime(startUrl, 'tab.inspectRoutes.restore', restoreBudget.timeoutMs, routeOptions.waitUntil)
           } catch (error) {
             restoreError = error instanceof Error ? error.message : String(error)
           }
@@ -377,7 +386,7 @@ function createBrowserRuntimeApi(
               incomplete: {
                 ...stoppedEarly,
                 skipped,
-                note: `Stopped after ${pages.length} of ${urls.length} routes: the cell budget ran low. Inspect the remaining routes in a new cell (one navigation per cell).`,
+                note: `Stopped after ${pages.length} of ${urls.length} routes: ${stoppedEarly.reason}. Inspect the remaining routes in a new cell (one navigation per cell).`,
               },
             }
           : {}),
@@ -468,12 +477,15 @@ function createBrowserRuntimeApi(
  * body with a global timeout.
  */
 /** Bounded page-facts read (never fatal, ≤1.5 s): what the page itself shows as applied. */
-async function observePageFacts(wc: WebContents): Promise<Record<string, unknown> | undefined> {
-  if (wc.isDestroyed()) return undefined
-  return Promise.race([
-    Promise.resolve().then(() => getBrowserPageSession(wc).pageFacts()).catch(() => undefined),
-    new Promise<undefined>((resolveFacts) => setTimeout(() => resolveFacts(undefined), 1_500)),
-  ])
+async function observePageFacts(wc: WebContents, remainingMs: () => number): Promise<Record<string, unknown> | undefined> {
+  const budget = Math.min(1_500, remainingMs())
+  if (wc.isDestroyed() || budget <= 0) return undefined
+  let active = true
+  try {
+    return await withTimeout(runWithBrowserOperation({
+      assertActive: () => { if (!active || remainingMs() <= 0) throw new Error('Page-facts budget ended') },
+    }, () => getBrowserPageSession(wc).pageFacts()), budget, 'Page facts')
+  } catch { return undefined } finally { active = false }
 }
 
 export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): Promise<Record<string, unknown>> {
@@ -484,6 +496,8 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   const shouldCaptureActionEvidence = actionTraceMode === 'evidence'
   const shouldSnapshotFailures = actionTraceMode === 'full' && Boolean(options.failureSnapshotDir)
   const actionTrace: BrowserRunActionTraceEntry[] = []
+  let actionTraceDropped = 0
+  let actionTraceReserved = 0
   // At most one failure snapshot per cell: the first failing action, or the
   // cell-level throw when no action recorded a failure first.
   let failureSnapshotTaken = false
@@ -509,6 +523,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       publishBrowserCursorActivity(options.wc.id, { action: 'read' })
     }
     if (!shouldRecordActionTrace) return
+    // Reserve synchronously: concurrent actions must not all pass the cap
+    // before their screenshot promises settle.
+    if (actionTraceReserved >= 200) { actionTraceDropped += 1; return }
+    actionTraceReserved += 1
     const traced: BrowserRunActionTraceEntry = {
       ...entry,
       url: entry.url ?? options.wc.getURL(),
@@ -538,7 +556,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
         traced.evidenceError = error instanceof Error ? error.message : String(error)
       }
     }
-    if (actionTrace.length < 200) actionTrace.push(traced)
+    actionTrace.push(traced)
   }
   // Bounded: a cell that loops over hundreds of elements keeps its first reads.
   const REVIEW_TRACE_LIMIT = 200
@@ -601,12 +619,12 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     onReleaseDeferred: (reason) => { releaseGateNotice = reason },
     constraintStore,
     cellGuard,
-    observePage: process.env.RADIUS_HARNESS_OBSERVED_FACTS?.trim() !== '0' ? () => observePageFacts(options.wc) : undefined,
+    observePage: process.env.RADIUS_HARNESS_OBSERVED_FACTS?.trim() !== '0' ? () => observePageFacts(options.wc, () => cellGuard.isCurrent() ? cellDeadline.remainingMs() : 0) : undefined,
   }, timers.sleep)
   Object.assign(session.sandbox, {
     ...timers.sandboxTimers,
     ...createBrowserRunWebPrimitives(),
-    ...(operationReview ? operationReview.wrap(api) : api),
+    ...operationReview.wrap(api),
     console: createBrowserRunConsole(logs),
     __browserHarness: {
       sessionKey,
@@ -633,7 +651,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       },
       onDispatch: method => { inputDispatch.count += 1; inputDispatch.lastMethod = method },
     }, () => script.runInContext(session.vmContext, { timeout: 1_000 }))
-    const cellPromise = Promise.resolve(operationReview ? operationReview.run(invokeCell) : invokeCell())
+    const cellPromise = Promise.resolve(operationReview.run(invokeCell))
     // Swallow late rejections of a promise we may stop awaiting below.
     cellPromise.catch(() => undefined)
     const TIMED_OUT = Symbol('browser_run-timed-out')
@@ -695,7 +713,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     }
     failure = thrown.message
   } finally {
-    operationReview?.close()
+    operationReview.close()
     // A cell's authority ends the moment its result is delivered, on EVERY
     // path — normal completion, grace-window late completion, or error. Without
     // this, fire-and-forget work the cell launched (un-awaited checkpoints,
@@ -724,6 +742,9 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     : undefined
 
   const staleCellEffects = session.staleCellNotices.splice(0, session.staleCellNotices.length)
+  const reviewSnapshot = operationReview.snapshot()
+  const hostIsCurrent = () => session.cellEpoch === cellGuard.epoch
+  const evidenceRemainingMs = () => hostIsCurrent() ? cellDeadline.remainingMs() : 0
 
   // Page-observed state after the cell (bounded, never fatal): what the page
   // itself shows as applied, independent of the agent's own claims.
@@ -732,8 +753,8 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   // agent's own covers. RADIUS_HARNESS_OBSERVED_FACTS=0 disables it.
   let observed: Record<string, unknown> | undefined
   if (!failure && process.env.RADIUS_HARNESS_OBSERVED_FACTS?.trim() !== '0') {
-    observed = await observePageFacts(options.wc)
-    constraintStore.observe(observed)
+    observed = await observePageFacts(options.wc, evidenceRemainingMs)
+    constraintStore.observeHost(observed)
   }
 
   // Final check without a release call: the host releases agent tabs when the
@@ -742,7 +763,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   // decisive checkpoint (the moment the agent is about to stop). One-shot per
   // turn; see release-gate.ts.
   let finalCheck: FinalCheckNotice | null = null
-  if (!failure && verificationLedger.some((entry) => entry.decisive && entry.ok)) {
+  if (!failure && hostIsCurrent() && verificationLedger.some((entry) => entry.decisive && entry.ok)) {
     finalCheck = evaluateFinalCheck({ releaseGuard, constraintStore })
   }
 
@@ -750,14 +771,15 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   // last action when the script did not read the page itself, so the model
   // does not spend its next step on a bare `tab.ax.get()`. See after-action.ts.
   let afterAction: AfterActionObservation | undefined
-  if (afterActionEnabled() && shouldObserveAfterAction(operationReview.snapshot().operations, inputDispatch.count)) {
-    afterAction = await collectAfterActionObservation(options.wc, recordReview)
+  if (afterActionEnabled() && shouldObserveAfterAction(reviewSnapshot.operations, inputDispatch.count, reviewSnapshot.progress)) {
+    afterAction = await collectAfterActionObservation(options.wc, recordReview, { remainingMs: evidenceRemainingMs, isCurrent: hostIsCurrent })
   }
 
   // Lead a failed envelope with what already completed (and the consumed-
   // control case) so the model does not redo a click because a read after it
   // threw. `ok` stays false: the cell's contract did not hold.
-  const partial = failure ? describePartialCell(operationReview.snapshot().operations, failure) : null
+  const progressOperations = [...reviewSnapshot.progress.recentActions, ...(reviewSnapshot.progress.lastFailure ? [reviewSnapshot.progress.lastFailure] : [])].sort((a, b) => a.id - b.id)
+  const partial = failure ? describePartialCell(progressOperations, failure, reviewSnapshot.progress.completedActionCount) : null
   return {
     ok: !failure,
     ...(failure ? {
@@ -766,11 +788,11 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
         message: partial ? partial.message : 'Earlier operations may have changed the page. Inspect completed operations and current state before retrying.',
         ...(partial ? { completedActions: partial.completedActions, ...(partial.consumedTarget ? { consumedTarget: partial.consumedTarget } : {}) } : {}),
         inputDispatch: { ...inputDispatch, completion: inputDispatch.count ? 'uncertain; observe before retrying' : 'no input dispatch recorded' },
-        operations: operationReview.snapshot().operations
+        operations: reviewSnapshot.operations
           .filter(op => op.result?.value !== '[API handle; see subsequent calls]')
           .slice(-20).map(op => ({ method: op.method, status: op.status, inputDispatch: op.inputDispatch ?? { count: 0 }, ...(op.error ? { error: op.error } : {}) })),
-        omittedOperations: Math.max(0, operationReview.snapshot().operations.filter(op => op.result?.value !== '[API handle; see subsequent calls]').length - 20) + operationReview.snapshot().dropped,
-        evidenceComplete: operationReview.snapshot().complete,
+        omittedOperations: Math.max(0, reviewSnapshot.operations.filter(op => op.result?.value !== '[API handle; see subsequent calls]').length - 20) + reviewSnapshot.dropped,
+        evidenceComplete: reviewSnapshot.complete,
       },
     } : { result: serializeBrowserRunResult(result) }),
     ...(lateCompletion
@@ -785,9 +807,9 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     ...(staleCellEffects.length > 0
       ? { staleCellEffects: { message: 'An earlier timed-out cell kept running and attempted the following; the runtime blocked them. Re-issue any that are still intended.', blocked: staleCellEffects } }
       : {}),
-    ...(shouldRecordActionTrace ? { actionTrace: [...actionTrace] } : {}),
+    ...(shouldRecordActionTrace ? { actionTrace: [...actionTrace], actionTraceDropped } : {}),
     ...(reviewTrace.length > 0 ? { reviewTrace: [...reviewTrace] } : {}),
-    ...((shouldRecordActionTrace || failure) ? { reviewEvidence: { ...operationReview.snapshot(), geometry: { status: 'partial', dropped: reviewTraceDropped, note: 'Geometry is sampled. A script may read properties not covered by DOM instrumentation.' } } } : {}),
+    ...((shouldRecordActionTrace || failure) ? { reviewEvidence: { ...reviewSnapshot, geometry: { status: 'partial', dropped: reviewTraceDropped, note: 'Geometry is sampled. A script may read properties not covered by DOM instrumentation.' } } } : {}),
     ...(verificationLedger.length > 0 ? { verificationLedger } : {}),
     ...(decisiveCheckpointFailed ? { decisiveCheckpointFailed } : {}),
     ...(releaseGateNotice ? { releaseGate: { released: false, message: releaseGateNotice } } : {}),

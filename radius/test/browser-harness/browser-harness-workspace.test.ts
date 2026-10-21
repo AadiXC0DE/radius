@@ -1114,7 +1114,7 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /actionTraceMode = options\.actionTraceMode \?\? 'off'/)
   assert.match(runtimeSource, /shouldRecordActionTrace = actionTraceMode !== 'off'/)
   assert.match(runtimeSource, /shouldCaptureActionEvidence = actionTraceMode === 'evidence'/)
-  assert.match(runtimeSource, /\.\.\.\(shouldRecordActionTrace \? \{ actionTrace: \[\.\.\.actionTrace\] \} : \{\}\)/)
+  assert.match(runtimeSource, /\.\.\.\(shouldRecordActionTrace \? \{ actionTrace: \[\.\.\.actionTrace\], actionTraceDropped \} : \{\}\)/)
   assert.match(runtimeSource, /safeDomSummary: \(\) => options\.getDomSummary\(\)/)
   assert.match(runtimeSource, /sleep: sleepFn/)
   // tab.url()/tab.title() are async so `.then`/`.catch` chaining works like the rest of tab.*

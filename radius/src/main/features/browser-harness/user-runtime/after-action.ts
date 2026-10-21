@@ -1,4 +1,6 @@
 import type { WebContents } from 'electron'
+import { withTimeout } from '../operations/browser-harness-utils.ts'
+import { runWithBrowserOperation } from '../page-session/operation-scope.ts'
 
 import { getBrowserPageSession } from '../page-session/index.ts'
 import type { BrowserRunReviewRecorder } from './action-trace.ts'
@@ -88,7 +90,11 @@ export function isPageObservationReceipt(method: string): boolean {
 export function shouldObserveAfterAction(
   operations: ReadonlyArray<Pick<OperationReceipt, 'method' | 'status' | 'inputDispatch'>>,
   inputDispatchCount = 0,
+  progress?: { lastActionId: number; lastObservationId: number },
 ): boolean {
+  if (progress) return progress.lastActionId >= 0
+    ? progress.lastObservationId < progress.lastActionId
+    : inputDispatchCount > 0
   let lastAction = -1
   let lastObserve = -1
   operations.forEach((op, index) => {
@@ -184,26 +190,39 @@ export async function waitForPageQuiet(
 export async function collectAfterActionObservation(
   wc: WebContents,
   recordReview?: BrowserRunReviewRecorder,
-  limits: { maxChars?: number; budgetMs?: number; quietMs?: number } = {},
+  limits: { maxChars?: number; budgetMs?: number; quietMs?: number; remainingMs?: () => number; isCurrent?: () => boolean } = {},
 ): Promise<AfterActionObservation | undefined> {
   if (wc.isDestroyed()) return undefined
   const maxChars = limits.maxChars ?? AFTER_ACTION_AX_MAX_CHARS
   const budgetMs = limits.budgetMs ?? AFTER_ACTION_AX_BUDGET_MS
   const quietMs = limits.quietMs ?? AFTER_ACTION_QUIET_MS
-  await waitForPageQuiet(wc, quietMs)
-  const take = () => Promise.race([
-    getBrowserPageSession(wc).axSnapshot({ mode: 'auto', maxChars, budgetMs }).catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), budgetMs + 1_000)),
-  ])
+  const deadline = Date.now() + quietMs + 2 * (budgetMs + 1_000) + AFTER_ACTION_NO_CHANGE_RETRY_MS
+  const remaining = () => limits.isCurrent?.() === false ? 0
+    : Math.max(0, Math.min(deadline - Date.now(), limits.remainingMs?.() ?? Infinity))
+  if (remaining() <= 0) return undefined
+  await waitForPageQuiet(wc, Math.min(quietMs, remaining()))
+  const take = async () => {
+    const available = Math.min(budgetMs, remaining())
+    if (available <= 0 || wc.isDestroyed()) return null
+    let active = true
+    try {
+      return await withTimeout(runWithBrowserOperation({
+        assertActive: () => { if (!active || remaining() <= 0) throw new Error('Post-cell evidence budget ended') },
+      }, () => getBrowserPageSession(wc).axSnapshot({ mode: 'auto', maxChars, budgetMs: available })), available, 'Post-cell AX evidence')
+    } catch { return null } finally { active = false }
+  }
+  const retryAfter = async (delay: number) => {
+    if (remaining() <= delay) return null
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    return take()
+  }
   let snapshot = await take()
   if (snapshot?.empty === true && !wc.isDestroyed()) {
-    await new Promise((resolve) => setTimeout(resolve, AFTER_ACTION_EMPTY_RETRY_MS))
-    snapshot = await take()
+    snapshot = (await retryAfter(AFTER_ACTION_EMPTY_RETRY_MS)) ?? snapshot
   } else if (snapshot && snapshot.mode === 'diff' && snapshot.changed === 0 && !wc.isDestroyed()) {
-    await new Promise((resolve) => setTimeout(resolve, AFTER_ACTION_NO_CHANGE_RETRY_MS))
-    snapshot = (await take()) ?? snapshot
+    snapshot = (await retryAfter(AFTER_ACTION_NO_CHANGE_RETRY_MS)) ?? snapshot
   }
-  if (!snapshot || wc.isDestroyed()) return undefined
+  if (!snapshot || wc.isDestroyed() || limits.isCurrent?.() === false) return undefined
   if (snapshot.empty === true) {
     return {
       observedAt: new Date().toISOString(),

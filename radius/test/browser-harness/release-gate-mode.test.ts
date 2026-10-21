@@ -137,8 +137,9 @@ test('a red decisive checkpoint still vetoes an explicit release once after a fi
   applyCheckpointToReleaseGuard(guard, { claim: 'x', ok: false, decisive: true } as never)
   const { release, calls } = gatedTabs('veto-only', guard)
   const first = await release({ tabId: 1 })
-  // The final check consumed the one-shot deferral; a later red decisive
-  // checkpoint is reported through decisiveCheckpointFailed, not a second veto.
-  assert.equal(first.released, true)
+  // The earlier weak-evidence notice did not report this new red checkpoint.
+  assert.equal(first.released, false)
+  assert.equal(calls.length, 0)
+  assert.equal((await release({ tabId: 1 })).released, true)
   assert.equal(calls.length, 1)
 })

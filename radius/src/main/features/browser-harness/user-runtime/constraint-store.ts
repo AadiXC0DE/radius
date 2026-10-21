@@ -33,8 +33,19 @@ function coverMatchesConstraint(constraintText: string, coverText: string): bool
 export function createConstraintStore(
   session: BrowserRunSession,
   cellGuard: CellGuard,
-): ConstraintStore {
+): ConstraintStore & { observeHost: (facts: unknown) => void } {
+  // This host-only writer is never exposed in the user VM. Ending user-code
+  // authority does not end the host's evidence read, but a newer cell does.
+  const applyEvidence = (facts: unknown) => {
+    if (!facts || typeof facts !== 'object' || session.taskConstraints.length === 0) return
+    for (const entry of session.taskConstraints) {
+      const next = mergeEvidence(entry.evidence, classifyConstraintEvidence(entry.text, facts as PageFactsLike))
+      if (entry.evidence?.kind === 'filter' && next.kind !== 'filter') entry.met = false
+      entry.evidence = next
+    }
+  }
   return {
+    observeHost: (facts) => { if (session.cellEpoch === cellGuard.epoch) applyEvidence(facts) },
     declare: (items: string[]) => {
       if (!cellGuard.isCurrent()) {
         cellGuard.noteStale(`Blocked tab.constraints declaration from timed-out cell #${cellGuard.epoch}.`)
@@ -63,12 +74,7 @@ export function createConstraintStore(
     },
     observe: (facts) => {
       if (!cellGuard.isCurrent()) return
-      if (!facts || typeof facts !== 'object' || session.taskConstraints.length === 0) return
-      for (const entry of session.taskConstraints) {
-        const next = mergeEvidence(entry.evidence, classifyConstraintEvidence(entry.text, facts as PageFactsLike))
-        if (entry.evidence?.kind === 'filter' && next.kind !== 'filter') entry.met = false
-        entry.evidence = next
-      }
+      applyEvidence(facts)
     },
     snapshot: () => {
       if (session.taskConstraints.length === 0) return null

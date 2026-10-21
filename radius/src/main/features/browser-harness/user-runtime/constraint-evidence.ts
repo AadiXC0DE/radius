@@ -152,8 +152,8 @@ function splitBoundEvidence(constraint: string, params: NonNullable<PageFactsLik
     const parts = /^(min|max|minimum|maximum|from|to|gte|lte) (.+)$/.exec(normalized)
     const suffix = /^(.+) (min|max|minimum|maximum|from|to|gte|lte)$/.exec(normalized)
     if ((!parts && !suffix) || !/^\d+(?:\.\d+)?$/.test(value.trim())) continue
-    const facet = parts ? parts[2] : suffix![1]
-    const direction = parts ? parts[1] : suffix![2]
+    const facet = parts ? parts[2] : (suffix?.[1] ?? '')
+    const direction = parts ? parts[1] : (suffix?.[2] ?? '')
     const facetTokens = contentTokens(facet)
     if (![...dimensionsOf(facetTokens)].some((dim) => dims.has(dim)) && !overlap(tokens.filter(t => !/^\d/.test(t)), new Set(facetTokens))) continue
     const entries = groups.get(facet) ?? []
@@ -161,16 +161,20 @@ function splitBoundEvidence(constraint: string, params: NonNullable<PageFactsLik
     groups.set(facet, entries)
   }
   let exact: ConstraintEvidence | undefined
-  for (const entries of groups.values()) {
+  for (const [facet, entries] of groups) {
     const lower = entries.filter(e => e.bound === 'min')
     const upper = entries.filter(e => e.bound === 'max')
     const lowerWanted = /\b(over|above|least|minimum|min)\b/i.test(constraint) || /\b(and|or) (more|up)\b/i.test(constraint)
     const upperWanted = /\b(under|below|most|maximum|max|less)\b/i.test(constraint)
+    // Only price has a known nonnegative domain here. An arbitrary lower
+    // bound (or a finite upper bound on an 'at least' request) is not neutral.
+    const neutralLower = lower.length === 1 && lower[0].value === '0'
+      && dimensionsOf(contentTokens(facet)).has('price')
     const matches = wanted.length === 2
       ? lower.length === 1 && upper.length === 1 && lower[0].value === wanted[0] && upper[0].value === wanted[1] && Number(wanted[0]) <= Number(wanted[1])
       : wanted.length === 1 && (lowerWanted && !upperWanted
         ? lower.length === 1 && !upper.length && lower[0].value === wanted[0]
-        : upperWanted && !lowerWanted && upper.length === 1 && !lower.length && upper[0].value === wanted[0])
+        : upperWanted && !lowerWanted && upper.length === 1 && (!lower.length || neutralLower) && upper[0].value === wanted[0])
     const via = `url ${entries.map(e => `${e.key}=${e.value}`).join('&')}`
     if (!matches) return { kind: 'approximate', via: `${via} does not match requested bounds` }
     exact = { kind: 'filter', via }
@@ -243,7 +247,7 @@ export function classifyConstraintEvidence(constraint: string, facts: PageFactsL
   if (!facts) return evidence
   try {
     const url = new URL(facts.url ?? '')
-    evidence.scope = `${url.origin}${url.pathname}${url.hash.split('?')[0]}`
+    if (url.origin !== 'null') evidence.scope = `${url.origin}${url.pathname}${url.hash.split('?')[0]}`
   } catch { /* Without a known page, absence cannot be treated as navigation. */ }
   evidence.filterPage = Boolean(facts.appliedFilters?.length || facts.availableFilters?.length || facts.searchQuery?.length
     || facts.urlParams?.some(param => SEARCH_PARAM.test(param.key)))
@@ -252,10 +256,17 @@ export function classifyConstraintEvidence(constraint: string, facts: PageFactsL
 
 /** Contradictions replace prior proof. A different detail/cart page can retain
  * explicitly historical proof, but returning to the filter page rechecks it. */
+function scopeOrigin(scope: string): string | undefined {
+  try {
+    const origin = new URL(scope).origin
+    return origin === 'null' ? undefined : origin
+  } catch { return undefined }
+}
+
 export function mergeEvidence(previous: ConstraintEvidence | undefined, next: ConstraintEvidence): ConstraintEvidence {
   if (previous?.kind === 'filter' && next.kind === 'unobserved' && !next.filterPage
     && previous.scope && next.scope && previous.scope !== next.scope
-    && new URL(previous.scope).origin === new URL(next.scope).origin) return { ...previous, historical: true }
+    && scopeOrigin(previous.scope) && scopeOrigin(previous.scope) === scopeOrigin(next.scope)) return { ...previous, historical: true }
   if (next.kind === 'unobserved' && (previous?.kind === 'filter' || previous?.invalidated)) {
     return { ...next, invalidated: true, via: 'previously applied filter is no longer observed' }
   }

@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isActionReceipt, isPageObservationReceipt } from './after-action.ts'
+import { isCompletedPartialAction } from './partial-cell.ts'
 import { runWithBrowserOperation } from '../page-session/operation-scope.ts'
 
 // Reviewer-only receipts at the public API boundary. This deliberately does
@@ -48,6 +50,10 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
   let remaining = limits.chars
   let sequence = 0
   let closed = false
+  const progress = {
+    lastActionId: -1, lastObservationId: -1, completedActionCount: 0,
+    recentActions: [] as OperationReceipt[], lastFailure: undefined as OperationReceipt | undefined,
+  }
   const cache = new WeakMap<object, unknown>()
 
   function capture(input: unknown): ReviewValue {
@@ -100,7 +106,7 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
     && Object.values(Object.getOwnPropertyDescriptors(value)).some((d) => 'value' in d && hasMethods(d.value)))
   const start = (method: string, args: unknown[]): OperationReceipt | null => {
     if (closed) return null
-    if (operations.length >= limits.calls) { dropped += 1; return null }
+    if (operations.length >= Math.max(1, limits.calls)) { operations.shift(); dropped += 1 }
     let url: string | undefined
     try { url = getUrl() } catch { /* tab may have closed */ }
     const entry: OperationReceipt = { id: ++sequence, method, startedAtMs: Date.now(), url, status: 'pending', args: capture(args) }
@@ -113,9 +119,23 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
     entry.status = failed ? 'threw' : 'returned'
     if (failed) entry.error = value instanceof Error ? value.message : String(value)
     else entry.result = capture(value)
+    if (isActionReceipt(entry.method) || (entry.inputDispatch?.count ?? 0) > 0) {
+      progress.lastActionId = Math.max(progress.lastActionId, entry.id)
+    } else if (!failed && isPageObservationReceipt(entry.method)) {
+      progress.lastObservationId = Math.max(progress.lastObservationId, entry.id)
+    }
+    if (isCompletedPartialAction(entry)) {
+      progress.completedActionCount += 1
+      progress.recentActions.push(entry)
+      if (progress.recentActions.length > 20) progress.recentActions.shift()
+    }
+    if (failed) progress.lastFailure = entry
   }
   const dispatch = (entry: OperationReceipt | null, method: string) => {
-    if (entry && !closed) entry.inputDispatch = { count: (entry.inputDispatch?.count ?? 0) + 1, lastMethod: method }
+    if (entry && !closed) {
+      entry.inputDispatch = { count: (entry.inputDispatch?.count ?? 0) + 1, lastMethod: method }
+      progress.lastActionId = Math.max(progress.lastActionId, entry.id)
+    }
   }
   function wrap<T>(value: T, path = ''): T {
     if (!value || typeof value !== 'object') return value
@@ -179,7 +199,7 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
     run<T>(fn: () => T): T { return activeReview.run({ start, finish, dispatch, wrap }, fn) },
     close() { closed = true },
     snapshot() {
-      return { version: 1, scope: 'public browser API calls; script internals are partial', operations, dropped, complete: dropped === 0 && operations.every((op) => op.status !== 'pending' && op.args.complete && (op.result?.complete ?? true)) }
+      return { version: 1, scope: 'public browser API calls; script internals are partial', operations: [...operations], dropped, progress: { ...progress, recentActions: [...progress.recentActions] }, complete: dropped === 0 && operations.every((op) => op.status !== 'pending' && op.args.complete && (op.result?.complete ?? true)) }
     },
   }
 }

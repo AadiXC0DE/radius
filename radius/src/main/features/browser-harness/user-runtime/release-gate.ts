@@ -183,7 +183,7 @@ export function installReleaseGate(args: {
     // deferral: the model has seen the reason, so an explicit release now
     // goes through instead of being vetoed twice for the same page state.
     const shouldDefer = mode === 'full' || (mode === 'veto-only' && (releaseGuard.decisiveFailed || weak.length > 0))
-    if (shouldDefer && !releaseGuard.releaseDeferred && !releaseGuard.finalCheckIssued) {
+    if (shouldDefer && !releaseGuard.releaseDeferred && (!releaseGuard.finalCheckIssued || releaseGuard.decisiveFailed)) {
       releaseGuard.releaseDeferred = true
       const reason = releaseGateReason(releaseGuard, constraintStore?.snapshot()?.unmet ?? [], weak)
       onReleaseDeferred?.(reason)
