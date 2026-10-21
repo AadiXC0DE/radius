@@ -2056,8 +2056,10 @@ function ChatInternalPage({
     resolvedChatId,
     isStartSurface,
   )
-  const shouldUseStartComposerController = isStartSurface || isStartTransitioning
-  const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
+  // Adopt the conversation's composer layout before it starts moving. Adding
+  // the branch row at logo cleanup changes its height and snaps it upward.
+  const shouldUseStartComposerController = isStartSurface
+  const shouldRenderStartComposerControls = isStartSurface
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
