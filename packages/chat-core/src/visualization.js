@@ -3,6 +3,9 @@ export const VISUALIZATION_START = '\uE200visualize\uE202';
 export const VISUALIZATION_END = '\uE201';
 export const VISUALIZATION_MAX_BYTES = 1_000_000;
 export const VISUALIZATION_STATE_MAX_BYTES = 16 * 1024;
+// Design feedback includes up to twenty 2,000-character notes plus target
+// metadata. Give it a separate budget while keeping widget state compact.
+export const VISUALIZATION_DESIGN_STATE_MAX_BYTES = 256 * 1024;
 const VISUALIZATION_CDNS = 'https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net';
 export const VISUALIZATION_CSP = [
     "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${VISUALIZATION_CDNS}`,
@@ -76,15 +79,15 @@ export function splitVisualizationMarkdown(text, streaming = false) {
     flush();
     return parts;
 }
-export function boundedVisualizationJson(value) {
+export function boundedVisualizationJson(value, maxBytes = VISUALIZATION_STATE_MAX_BYTES) {
     const json = JSON.stringify(value, (_key, entry) => {
         if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol'
             || (typeof entry === 'number' && !Number.isFinite(entry)))
             throw new Error('State must contain only JSON values.');
         return entry;
     });
-    if (!json || new TextEncoder().encode(json).byteLength > VISUALIZATION_STATE_MAX_BYTES) {
-        throw new Error('Visualization state must be at most 16 KiB.');
+    if (!json || new TextEncoder().encode(json).byteLength > maxBytes) {
+        throw new Error(`Visualization state must be at most ${maxBytes / 1024} KiB.`);
     }
     return json;
 }

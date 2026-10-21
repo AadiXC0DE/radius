@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { boundedVisualizationJson, normalizeVisualizationWidgetState, visualizationExternalUrl, } from '@inspector/chat-core/visualization';
+import { boundedVisualizationJson, normalizeVisualizationWidgetState, visualizationExternalUrl, VISUALIZATION_DESIGN_STATE_MAX_BYTES, } from '@inspector/chat-core/visualization';
 import { useToolHostContext } from '../tools/ToolHostContext';
 import { buildVisualizationDocument, VISUALIZATION_CSP } from './visualization-document';
 import { visualizationRuntimeAssets } from './runtime-assets';
@@ -177,29 +177,51 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
         window.addEventListener('resize', measure);
         return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
     }, [expanded, host?.viewportSelector, reference.mode]);
-    const saveDesign = React.useCallback(() => {
+    const saveDesign = React.useCallback((values = valuesRef.current, annotations = annotationsRef.current) => {
         const artifact = snapshotRef.current;
         const service = hostRef.current;
         if (!artifact || !service)
-            return;
+            return false;
         try {
-            const designState = JSON.parse(boundedVisualizationJson({ values: valuesRef.current, annotations: annotationsRef.current }));
+            // Validate the byte budget before accepting edits in either the panel or
+            // iframe, so an over-budget change cannot appear to have been saved.
+            const designState = JSON.parse(boundedVisualizationJson({ values, annotations }, VISUALIZATION_DESIGN_STATE_MAX_BYTES));
+            valuesRef.current = values;
+            annotationsRef.current = annotations;
+            setAnnotations(annotations);
             stateQueue.current = stateQueue.current.catch(() => { }).then(() => service.saveDesignState(artifact.artifactId, designState));
             void stateQueue.current.catch(cause => { if (alive.current)
                 setError(String(cause)); });
+            return true;
         }
         catch (cause) {
             setError(String(cause));
+            return false;
         }
     }, []);
-    const enqueueAction = React.useCallback((action) => {
+    const enqueueAction = React.useCallback((action, prepare) => {
         if (pendingRef.current) {
             if (action.id !== undefined)
                 post({ type: 'result', id: action.id, ok: false, error: 'Another action is awaiting confirmation.' });
             return;
         }
         pendingRef.current = action;
-        setPendingAction(action);
+        if (!prepare) {
+            setPendingAction(action);
+            return;
+        }
+        void prepare().then(text => {
+            if (!alive.current || pendingRef.current !== action)
+                return;
+            action.text = text;
+            setPendingAction(action);
+        }, cause => {
+            if (!alive.current || pendingRef.current !== action)
+                return;
+            pendingRef.current = null;
+            if (action.id !== undefined)
+                post({ type: 'result', id: action.id, ok: false, error: String(cause) });
+        });
     }, [post]);
     const initializeFrame = React.useCallback(() => {
         const frame = frameRef.current;
@@ -207,12 +229,14 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
             return;
         setReady(false);
         portRef.current?.close();
+        pendingRef.current = null;
+        setPendingAction(null);
         const channel = new MessageChannel();
         portRef.current = channel.port1;
         let count = 0;
         let windowStart = Date.now();
         channel.port1.onmessage = event => {
-            if (!alive.current)
+            if (!alive.current || portRef.current !== channel.port1)
                 return;
             // Bound work from a broken or adversarial fragment without trusting it to
             // cooperate. A port belongs to exactly this mounted artifact.
@@ -240,12 +264,14 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
             else if (data.type === 'widget-state-write' && Number.isSafeInteger(data.id)) {
                 try {
                     const state = normalizeVisualizationWidgetState(data.state);
-                    stateQueue.current = stateQueue.current.catch(() => { }).then(() => service.saveWidgetState(artifact.artifactId, state));
-                    void stateQueue.current.then(() => {
+                    stateQueue.current = stateQueue.current.catch(() => { }).then(async () => {
+                        await service.saveWidgetState(artifact.artifactId, state);
                         artifact.widgetState = state;
-                        if (alive.current)
+                    });
+                    void stateQueue.current.then(() => {
+                        if (alive.current && portRef.current === channel.port1)
                             post({ type: 'result', id: data.id, ok: true });
-                    }, cause => { if (alive.current) {
+                    }, cause => { if (alive.current && portRef.current === channel.port1) {
                         setError('Changes could not be saved.');
                         post({ type: 'result', id: data.id, ok: false, error: String(cause) });
                     } });
@@ -255,10 +281,14 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
                 }
             }
             else if (data.type === 'follow-up' && Number.isSafeInteger(data.id) && typeof data.prompt === 'string' && data.prompt.trim() && data.prompt.length <= 16000) {
-                // privateContent is never included in model context.
-                const context = artifact.widgetState?.modelContent;
-                const prompt = data.prompt + (context == null ? '' : `\n\nVisualization state (user-selected data):\n${JSON.stringify(context)}`);
-                enqueueAction({ kind: 'follow-up', id: data.id, text: prompt, title: typeof data.title === 'string' ? data.title.slice(0, 250) : 'Send a follow-up' });
+                // Reserve the confirmation now, then read state after all preceding
+                // writes. Failed saves reject the action; privateContent stays private.
+                const precedingWrites = stateQueue.current;
+                enqueueAction({ kind: 'follow-up', id: data.id, text: data.prompt, title: typeof data.title === 'string' ? data.title.slice(0, 250) : 'Send a follow-up' }, async () => {
+                    await precedingWrites;
+                    const context = artifact.widgetState?.modelContent;
+                    return data.prompt + (context == null ? '' : `\n\nVisualization state (user-selected data):\n${JSON.stringify(context)}`);
+                });
             }
             else if (data.type === 'open-external' && Number.isSafeInteger(data.id)) {
                 const href = visualizationExternalUrl(data.href);
@@ -271,12 +301,11 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
                 if (annotationsRef.current.length >= 20)
                     return;
                 const next = [...annotationsRef.current, { label: data.label.slice(0, 250), selector: data.selector.slice(0, 1000), variant: typeof data.variant === 'string' ? data.variant.slice(0, 250) : '', note: '' }];
-                annotationsRef.current = next;
-                setAnnotations(next);
-                setDesignOpen(true);
-                setAnnotating(false);
-                post({ type: 'annotate', enabled: false });
-                saveDesign();
+                if (saveDesign(valuesRef.current, next)) {
+                    setDesignOpen(true);
+                    setAnnotating(false);
+                    post({ type: 'annotate', enabled: false });
+                }
             }
             else if (data.type === 'escape') {
                 setExpanded(false);
@@ -343,7 +372,9 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
       {!snapshot && (!error || isStreaming) && <p role="status">Loading visualization…</p>}
       {snapshot && <iframe ref={frameRef} title={title} name={`radius-visualization-${snapshot.artifactId}`} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'" src={frameUrl ?? undefined} srcDoc={frameUrl ? undefined : docRef.current ?? ''} style={{ height }} onLoad={initializeFrame} {...{ csp: VISUALIZATION_CSP }}/>}
       {snapshot && !ready && !error && <p role="status">Starting visualization…</p>}
-      {designOpen && <VisualizationDesignPanel groups={groups} annotations={annotations} annotating={annotating} onAnnotate={() => { setAnnotating(!annotating); post({ type: 'annotate', enabled: !annotating }); }} onChange={(id, value) => { valuesRef.current = { ...valuesRef.current, [id]: value }; post({ type: 'design-change', id, value }); saveDesign(); }} onAnnotations={next => { annotationsRef.current = next; setAnnotations(next); saveDesign(); }} onReset={() => { valuesRef.current = {}; post({ type: 'design-reset' }); saveDesign(); }} onPreviewOriginal={original => post({ type: 'design-preview', original })} onSubmit={() => enqueueAction({ kind: 'follow-up', title: 'Send design feedback', text: visualizationFeedbackPrompt(reference.path, groups, annotations) })}/>}
+      {designOpen && <VisualizationDesignPanel groups={groups} annotations={annotations} annotating={annotating} onAnnotate={() => { setAnnotating(!annotating); post({ type: 'annotate', enabled: !annotating }); }} onChange={(id, value) => { if (saveDesign({ ...valuesRef.current, [id]: value }))
+            post({ type: 'design-change', id, value }); }} onAnnotations={next => { saveDesign(valuesRef.current, next); }} onReset={() => { if (saveDesign({}))
+            post({ type: 'design-reset' }); }} onPreviewOriginal={original => post({ type: 'design-preview', original })} onSubmit={() => enqueueAction({ kind: 'follow-up', title: 'Send design feedback', text: visualizationFeedbackPrompt(reference.path, groups, annotations) })}/>}
       {pendingAction && <section className="radius-viz-confirm" role="region" aria-label={pendingAction.title}>
         <strong>{pendingAction.title}</strong>
         <pre>{pendingAction.text}</pre>

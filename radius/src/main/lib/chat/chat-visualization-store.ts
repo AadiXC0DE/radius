@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import * as visualizationModule from '@inspector/chat-core/visualization'
 import type { VisualizationIdentity, VisualizationSnapshot } from '@inspector/chat-core/visualization'
 const { boundedVisualizationJson, normalizeVisualizationWidgetState, parseVisualizationReference,
-  splitVisualizationMarkdown, VISUALIZATION_MAX_BYTES } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
+  splitVisualizationMarkdown, VISUALIZATION_MAX_BYTES, VISUALIZATION_DESIGN_STATE_MAX_BYTES } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
 import { ensureAgentChatSchema, type AgentChatDatabase } from './chat-sqlite.ts'
 import type { VisualizationStateRequest } from '../../../shared/chat/visualization-contracts.ts'
 
@@ -83,17 +83,30 @@ export class ChatVisualizationStore {
     validateIdentity(identity)
     const row = this.find(identity)
     if (row) return this.snapshot(row)
+    // Older durable replies did not persist metadata.runId. Recover their
+    // snapshot via the exact request/turn, never by path alone or another chat.
+    const legacyRequestId = identity.sourceId.startsWith('message-run-assistant-')
+      ? identity.sourceId.slice('message-run-assistant-'.length) : null
+    if (legacyRequestId) {
+      const rows = this.db.prepare(`SELECT v.id, v.html, v.widget_state, v.design_state FROM chat_visualizations v
+        JOIN turns ON turns.id = v.turn_id WHERE v.conversation_id = ? AND turns.conversation_id = ?
+        AND turns.request_id = ? AND v.path = ? LIMIT 2`)
+        .all(identity.conversationId, identity.conversationId, legacyRequestId, identity.path) as ArtifactRow[]
+      if (rows.length === 1) return this.snapshot(rows[0])
+      if (rows.length > 1) throw new Error('This historical visualization has multiple sources. Open the full turn to load its preview.')
+    }
     // The renderer cannot turn this API into an arbitrary file reader. Only an
     // actual completed assistant message in this conversation can authorize a read.
-    const events = this.db.prepare(`SELECT events.payload_json, turns.id AS turn_id FROM events
+    const events = this.db.prepare(`SELECT events.payload_json, turns.id AS turn_id, turns.request_id FROM events
       JOIN turns ON turns.id = events.turn_id WHERE turns.conversation_id = ? AND events.kind = 'message.completed'
-      ORDER BY events.created_at DESC LIMIT 500`).all(identity.conversationId) as Array<{ payload_json: string; turn_id: string }>
+      AND (? IS NULL OR turns.request_id = ?)
+      ORDER BY events.created_at DESC LIMIT 500`).all(identity.conversationId, legacyRequestId, legacyRequestId) as Array<{ payload_json: string; turn_id: string; request_id: string }>
     for (const row of events) {
       const event = JSON.parse(row.payload_json)
-      if (event.runId !== identity.sourceId) continue
+      if (event.runId !== identity.sourceId && row.request_id !== legacyRequestId) continue
       if (typeof event.payload?.text === 'string' && splitVisualizationMarkdown(event.payload.text)
         .some(part => part.kind === 'visualization' && part.reference.path === identity.path)) {
-        return this.capture(identity, row.turn_id)
+        return this.capture({ ...identity, sourceId: event.runId }, row.turn_id)
       }
     }
     throw new Error('This visualization is not available yet. Wait for the response to finish, then retry.')
@@ -115,7 +128,7 @@ export class ChatVisualizationStore {
         throw new Error('Design state must be an object.')
       }
       this.db.prepare('UPDATE chat_visualizations SET design_state = ? WHERE id = ?')
-        .run(boundedVisualizationJson(request.designState), request.artifactId)
+        .run(boundedVisualizationJson(request.designState, VISUALIZATION_DESIGN_STATE_MAX_BYTES), request.artifactId)
     }
   }
 

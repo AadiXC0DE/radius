@@ -5,7 +5,7 @@ export function buildVisualizationDocument(snapshot, assets, theme, interactionD
     const initial = JSON.stringify({ widgetState: snapshot.widgetState, designState: snapshot.designState, theme }).replace(/</g, '\\u003c');
     const kit = assets.kit
         .replace(/<script\b[^>]*\bsrc="[^"]+"[^>]*><\/script>/g, '')
-        .replace('<!--__INLINE_VISUALIZATION_FRAGMENT__-->', snapshot.html);
+        .replace('<!--__INLINE_VISUALIZATION_FRAGMENT__-->', () => snapshot.html);
     return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="${VISUALIZATION_CSP}">

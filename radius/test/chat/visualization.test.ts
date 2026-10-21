@@ -8,8 +8,18 @@ const { splitVisualizationMarkdown, normalizeVisualizationWidgetState, visualiza
 import { ChatVisualizationStore, readVisualizationFragment } from '../../src/main/lib/chat/chat-visualization-store.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { SqliteChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
+import * as documentModule from '../../../packages/chat-ui/src/visualization/visualization-document.ts'
+const { buildVisualizationDocument } = (Reflect.get(documentModule, 'default') ?? documentModule) as typeof documentModule
 
 const marker = (path: string) => `${VISUALIZATION_START}${JSON.stringify({ path, mode: 'wide' })}${VISUALIZATION_END}`
+
+test('HTML and script replacement tokens are inserted verbatim into the runtime template', () => {
+  const html = '<p>$$ $& $` $\'</p><script>const literal = "$$ $& $` $\'";</script>'
+  const assets = { css: '', kit: '<main><!--__INLINE_VISUALIZATION_FRAGMENT__--></main>', bridge: '', calendar: '', lucide: '', floatingCore: '', floatingDom: '' }
+  const result = buildVisualizationDocument({ artifactId: 'test', html, widgetState: null, designState: {} }, assets, 'light')
+  assert.ok(result.includes(`<main>${html}</main>`))
+  assert.equal(result.split(html).length, 2)
+})
 
 test('recognizes standalone markers, preserves Markdown and stable keys during streaming', () => {
   const first = splitVisualizationMarkdown(`Before\n\n${marker('/tmp/chart.html')}\n`, true)
@@ -77,6 +87,31 @@ test('completed canonical messages capture artifacts before any renderer loads t
     journal.flushAll()
     db.prepare('DELETE FROM turns WHERE id = ?').run('turn')
     assert.equal((db.prepare('SELECT count(*) AS n FROM chat_visualizations').get() as { n: number }).n, 0)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('design state persists twenty full Unicode annotations while widget state remains limited to 16 KiB', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'radius-viz-design-'))
+  const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+  try {
+    const path = join(dir, 'chart.html')
+    writeFileSync(path, '<div>Design</div>')
+    const identity = { conversationId: 'chat', sourceId: 'run', path }
+    const store = new ChatVisualizationStore(db)
+    const { artifactId } = store.capture(identity)
+    const designState = { values: { accent: '#112233' }, annotations: Array.from({ length: 20 }, () => ({
+      label: '界'.repeat(250), selector: '界'.repeat(1000), variant: '界'.repeat(250), note: '界'.repeat(2000),
+    })) }
+    store.saveState({ conversationId: 'chat', artifactId, designState })
+    assert.deepEqual(new ChatVisualizationStore(db).load(identity).designState, designState)
+    assert.throws(() => store.saveState({ conversationId: 'chat', artifactId, widgetState: { modelContent: 'x'.repeat(17000) } }), /16 KiB/)
+    // Both UTF-8 encoding and JSON syntax count toward the design budget.
+    const atLimit = { text: '界'.repeat(87370), pad: '' }
+    atLimit.pad = 'x'.repeat(256 * 1024 - Buffer.byteLength(JSON.stringify(atLimit)))
+    assert.equal(Buffer.byteLength(JSON.stringify(atLimit)), 256 * 1024)
+    store.saveState({ conversationId: 'chat', artifactId, designState: atLimit })
+    assert.throws(() => store.saveState({ conversationId: 'chat', artifactId, designState: { ...atLimit, pad: atLimit.pad + 'x' } }), /256 KiB/)
+    assert.deepEqual(store.load(identity).designState, atLimit)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
