@@ -3,7 +3,8 @@ import QuartzCore
 
 /// One selection rectangle in sidebar coordinates. Pinned tiles and scrolling
 /// rows have different clip spaces, so two complementary projections paint the
-/// same piece of glass, below the labels and above the row/group backgrounds.
+/// same complete selection surface. Fill, shadow and rim travel together;
+/// stationary hover fills exclude this surface instead of fading out early.
 @MainActor
 final class RadiusNativeTabSelectionGlide {
   private final class ClipView: NSView {
@@ -33,6 +34,8 @@ final class RadiusNativeTabSelectionGlide {
   private var dark = false
   private var appearance = RadiusNativeTabAppearance.radiusDefaults
   var isAnimating: Bool { clock.contains(self) }
+  var cornerRadius: CGFloat { radius }
+  var onPresentationChanged: (() -> Void)?
 
   init(clock: RadiusRowAnimationClock? = nil) {
     self.clock = clock ?? RadiusRowAnimationClock()
@@ -136,12 +139,14 @@ final class RadiusNativeTabSelectionGlide {
       surface.configure(selected: true, dark: dark, cornerRadius: radius, appearance: appearance)
       surface.layoutSubtreeIfNeeded()
     }
+    onPresentationChanged?()
   }
 
   func clear() {
     clock.stop(self)
     selectedID = nil
     pinnedClip.isHidden = true; documentSurface.isHidden = true
+    onPresentationChanged?()
   }
 
   func detach() {

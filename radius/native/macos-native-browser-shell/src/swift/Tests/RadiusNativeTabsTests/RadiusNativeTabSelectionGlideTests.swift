@@ -36,6 +36,74 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
       animated: true, reducedMotion: reduced)
   }
 
+  func testLiveSelectionCompositeMatchesOriginalSurface() throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let displayID = environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init),
+      let output = environment["RADIUS_SELECTION_COLOR_ARTIFACTS"] else {
+      throw XCTSkip("Requires an owned virtual display and output directory")
+    }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    let window = NSWindow(contentRect: .init(x: screen.frame.minX + 60,
+      y: screen.frame.minY + 60, width: 400, height: 160), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    XCTAssertTrue(screen.frame.contains(window.frame))
+    let sidebar = Canvas(frame: .init(x: 0, y: 0, width: 400, height: 160))
+    sidebar.wantsLayer = true
+    window.contentView = sidebar
+    let scroll = NSScrollView(frame: sidebar.bounds)
+    scroll.drawsBackground = false
+    let document = Canvas(frame: sidebar.bounds)
+    document.wantsLayer = true
+    scroll.documentView = document
+    sidebar.addSubview(scroll)
+    let baseline = RadiusNativeTabSelectionSurface(frame: .init(x: 20, y: 50, width: 160, height: 40))
+    let rowFill = RadiusNativeTabSelectionSurface(frame: .init(x: 220, y: 50, width: 160, height: 40))
+    rowFill.layer?.zPosition = 0.25
+    document.addSubview(baseline)
+    document.addSubview(rowFill)
+    let glide = RadiusNativeTabSelectionGlide()
+    glide.attach(sidebar: sidebar, document: document, scrollView: scroll)
+    glide.onPresentationChanged = { [weak glide] in
+      guard let glide else { return }
+      rowFill.excludeFill(under: glide.documentSurface, cornerRadius: glide.cornerRadius)
+    }
+    defer { glide.detach() }
+    try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+    window.orderFront(nil)
+    for dark in [false, true] {
+      sidebar.layer?.backgroundColor = (dark
+        ? NSColor(srgbRed: 36.0/255, green: 36.0/255, blue: 44.0/255, alpha: 1)
+        : NSColor(srgbRed: 228.0/255, green: 228.0/255, blue: 228.0/255, alpha: 1)).cgColor
+      baseline.configure(selected: true, dark: dark, cornerRadius: 12, appearance: .radiusDefaults)
+      rowFill.configure(selected: true, dark: dark, cornerRadius: 12, appearance: .radiusDefaults, components: .fill)
+      glide.select(id: "selected", frame: rowFill.frame, pinned: false, cornerRadius: 12,
+        dark: dark, appearance: .radiusDefaults, animated: false, reducedMotion: true)
+      sidebar.layoutSubtreeIfNeeded()
+      sidebar.displayIfNeeded()
+      CATransaction.flush()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+      let path = URL(fileURLWithPath: output).appendingPathComponent(dark ? "dark.png" : "light.png")
+      let capture = Process()
+      capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+      capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), path.path]
+      try capture.run(); capture.waitUntilExit()
+      XCTAssertEqual(capture.terminationStatus, 0)
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: path)))
+      let scale = CGFloat(bitmap.pixelsWide) / sidebar.bounds.width
+      for y in [60, 70, 80] {
+        let reference = try XCTUnwrap(bitmap.colorAt(x: Int(100 * scale), y: Int(CGFloat(y) * scale))?.usingColorSpace(.sRGB))
+        let actual = try XCTUnwrap(bitmap.colorAt(x: Int(300 * scale), y: Int(CGFloat(y) * scale))?.usingColorSpace(.sRGB))
+        XCTAssertEqual(actual.redComponent, reference.redComponent, accuracy: 2.0/255)
+        XCTAssertEqual(actual.greenComponent, reference.greenComponent, accuracy: 2.0/255)
+        XCTAssertEqual(actual.blueComponent, reference.blueComponent, accuracy: 2.0/255)
+      }
+    }
+  }
+
   func testShortAndLongTripsHaveTheSameDeadlineAndProportionalSpeed() {
     for distance: CGFloat in [34, 340] {
       fixture { glide, time, clock, _, _ in
@@ -77,6 +145,40 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
     }
   }
 
+  func testHoverExclusionFollowsPartialCoverageRetargetingAndClear() throws {
+    try fixture { glide, time, clock, _, scroll in
+      let hover = RadiusNativeTabSelectionSurface(frame: .init(x: 10, y: 120, width: 280, height: 34))
+      try XCTUnwrap(scroll.documentView).addSubview(hover)
+      hover.configure(selected: true, dark: false, cornerRadius: 12,
+        appearance: .radiusDefaults, components: .fill)
+      hover.layoutSubtreeIfNeeded()
+      let fill = try XCTUnwrap(hover.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
+      glide.onPresentationChanged = { [weak glide] in
+        guard let glide else { return }
+        hover.excludeFill(under: glide.documentSurface, cornerRadius: glide.cornerRadius)
+      }
+      select(glide, "source", y: 120)
+      select(glide, "destination", y: 220)
+      XCTAssertNil(fill.mask, "The distant destination keeps its entire hover fill")
+      time.now = 0.04; clock.advance()
+      let partial = try XCTUnwrap((fill.mask as? CAShapeLayer)?.path)
+      XCTAssertFalse(partial.contains(.init(x: 140, y: 5), using: .evenOdd))
+      XCTAssertTrue(partial.contains(.init(x: 140, y: 30), using: .evenOdd),
+        "Hover remains visible below the advancing selection edge")
+      select(glide, "source", y: 120)
+      XCTAssertEqual((fill.mask as? CAShapeLayer)?.path, partial,
+        "Retargeting preserves the currently displayed footprint")
+      time.now = 0.12; clock.advance()
+      XCTAssertNil(fill.mask, "A departing selection restores the entire hover fill")
+      select(glide, "destination", y: 220, reduced: true)
+      let landed = try XCTUnwrap((fill.mask as? CAShapeLayer)?.path)
+      XCTAssertFalse(landed.contains(.init(x: 140, y: 17), using: .evenOdd),
+        "The landed selection replaces the hover without stacking translucent fills")
+      glide.clear()
+      XCTAssertNil(fill.mask, "Clearing selection must not leave a hole in hover")
+    }
+  }
+
   func testPinnedCrossingUsesComplementaryClipsAndNoHitTargets() throws {
     try fixture { glide, time, clock, sidebar, scroll in
       select(glide, "pinned", y: 54, pinned: true)
@@ -89,6 +191,10 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
       let pinnedFrame = glide.pinnedSurface.convert(glide.pinnedSurface.bounds, to: sidebar)
       let normalFrame = glide.documentSurface.convert(glide.documentSurface.bounds, to: sidebar)
       XCTAssertEqual(pinnedFrame, normalFrame, "Two clip spaces, one logical rectangle")
+      XCTAssertNotNil(glide.pinnedSurface.debugFillColors)
+      XCTAssertEqual(glide.pinnedSurface.debugFillColors, glide.documentSurface.debugFillColors,
+        "Both projections carry the complete fill throughout the crossing")
+      XCTAssertGreaterThan(try XCTUnwrap(glide.documentSurface.layer?.zPosition), 0.25)
       XCTAssertEqual(glide.pinnedSurface.superview!.frame.maxY, scroll.frame.minY)
       XCTAssertNil(glide.pinnedSurface.hitTest(.zero))
       XCTAssertNil(glide.documentSurface.hitTest(.zero))
@@ -189,7 +295,8 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
       XCTAssertTrue(background.superview === sidebar)
       XCTAssertEqual(background.frame, row.frame)
       XCTAssertEqual(background.layer?.zPosition, 0.25)
-      XCTAssertTrue(try XCTUnwrap(background.layer?.sublayers).allSatisfy(\.isHidden), "No duplicate selected glass")
+      XCTAssertEqual(try XCTUnwrap(background.layer?.sublayers).filter { !$0.isHidden }.count, 1,
+        "The row owns the hover fill; the glide owns the complete selection surface")
       XCTAssertTrue(row.isAccessibilitySelected(), "Semantic selection does not wait for animation")
       row.frame.origin.y += 40
       XCTAssertEqual(background.frame, row.frame)
@@ -208,7 +315,7 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
     }
   }
 
-  func testControllerSwitchesSelectionImmediatelyAndGlidesWithoutMovingRows() throws {
+  func testControllerPreservesHoverUntilSelectionGlidesIntoPlaceWithoutMovingRows() throws {
     let time = Time()
     let clock = RadiusRowAnimationClock(now: { time.now }, automaticallyDriven: false)
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 760),
@@ -236,16 +343,45 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
     let scene = RadiusSidebarSceneBuilder.build(state: state(10, revision: 2), style: .sidebarBrowser)
     let last = try XCTUnwrap(scene.rows.first { $0.tabIds == [10] })
     let lastFrame = controller.debugRowFrameInRoot(for: last.id)
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let lastRow = try XCTUnwrap(descendants(root).compactMap { $0 as? RadiusNativeTabRowView }
+      .first { $0.item.id == last.id })
+    let point = lastRow.convert(.init(x: 50, y: lastRow.bounds.midY), to: nil)
+    lastRow.reconcilePointerHover(at: point)
+    XCTAssertEqual(lastRow.debugBackgroundOpacity, 1)
+    let hoverColors = try XCTUnwrap(lastRow.debugBackgroundFillColors)
+    XCTAssertTrue(hoverColors.allSatisfy { $0.alpha > 0 })
+    let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
+      modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 1, clickCount: 1, pressure: 1))
+    lastRow.mouseDown(with: down)
+    XCTAssertEqual(lastRow.debugBackgroundOpacity, 1, "Clicking must retain hover until native selection arrives")
+    XCTAssertEqual(controller.state.activeTabId, 1)
     controller.update(state: state(10, revision: 2), animated: true)
     root.layoutSubtreeIfNeeded()
     XCTAssertEqual(controller.state.activeTabId, 10)
     XCTAssertEqual(controller.debugSelectionGlideFrame, original)
     XCTAssertTrue(controller.debugSelectionGlideAnimating)
+    XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors,
+      "Native selection must not clear hover before the glass arrives")
+    let selection = try XCTUnwrap(descendants(root).first {
+      $0.identifier?.rawValue == "radius.tab.selection-glide.document"
+    })
+    let destination = lastRow.selectionFrame(in: try XCTUnwrap(selection.superview))
+    XCTAssertNotEqual(selection.frame, destination)
+    XCTAssertFalse(selection.isHidden)
+    XCTAssertEqual(selection.alphaValue, 1)
     XCTAssertEqual(controller.debugRowFrameInRoot(for: last.id), lastFrame)
     time.now = 0.04; clock.advance()
     XCTAssertNotEqual(controller.debugSelectionGlideFrame, original)
+    XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors)
     time.now = 0.08; clock.advance()
     XCTAssertFalse(controller.debugSelectionGlideAnimating)
+    XCTAssertEqual(selection.frame, destination)
+    XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors,
+      "The landed selection must have exactly the hover fill")
+    XCTAssertEqual((selection as? RadiusNativeTabSelectionSurface)?.debugFillColors, hoverColors,
+      "The moving surface carries the original fill, replacing covered hover pixels")
     XCTAssertEqual(controller.debugRowFrameInRoot(for: last.id), lastFrame)
     controller.detach()
     XCTAssertEqual(clock.activeCount, 0)

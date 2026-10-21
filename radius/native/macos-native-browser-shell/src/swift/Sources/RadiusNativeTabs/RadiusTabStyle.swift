@@ -226,16 +226,16 @@ public enum RadiusNativeFaviconFallbackResolver {
     containerSize: Double,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusNativeFaviconFallbackStyle {
-    let foreground = active
-      ? appearance.activeText(dark: dark)
-      : appearance.inactiveText(dark: dark)
+    // Selection belongs to the row. Keep the translucent placeholder identical
+    // across hover/selection so its chip cannot change before the rim arrives.
+    let foreground = appearance.inactiveText(dark: dark)
     return RadiusNativeFaviconFallbackStyle(
       containerSize: containerSize,
       cornerRadius: 4,
       dotDiameter: 9.6,
       backgroundColor: dark
-        ? .white.withAlpha(active ? 0.10 : 0.08)
-        : .black.withAlpha(active ? 0.08 : 0.06),
+        ? .white.withAlpha(0.08)
+        : .black.withAlpha(0.06),
       dotColor: foreground.withAlpha(foreground.alpha * 0.30)
     )
   }
