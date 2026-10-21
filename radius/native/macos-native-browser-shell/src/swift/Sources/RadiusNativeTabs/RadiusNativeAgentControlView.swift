@@ -114,6 +114,8 @@ final class RadiusNativeAgentControlView: NSView {
   }
 
   func animateEntrance() {
+    layoutSubtreeIfNeeded()
+    wash.animateEntrance()
     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0; fade.toValue = 1
@@ -181,55 +183,103 @@ private final class RadiusNativeAgentControlButton: NSButton {
 
 private final class RadiusNativeAgentWashView: NSView {
   var dark = false { didSet { if oldValue != dark { needsDisplay = true } } }
+  private let dots = CAShapeLayer()
+  private var collapsedDots: CGPath?
+  private var dotSize = NSSize.zero
+  private let blue = NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 1)
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
+    layer?.cornerRadius = 8
+    layer?.masksToBounds = true
+    dots.fillColor = blue.withAlphaComponent(0.52).cgColor
+    layer?.addSublayer(dots)
     setAccessibilityElement(false)
     setAccessibilityHidden(true)
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); needsDisplay = true }
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    updateDots()
+    needsDisplay = true
+  }
+
+  private func updateDots() {
+    guard dotSize != bounds.size else { return }
+    dotSize = bounds.size
+    let path = CGMutablePath(), collapsed = CGMutablePath()
+    let w = bounds.width, h = bounds.height
+    // One composited halftone layer, with radius (rather than opacity) tapering
+    // smoothly to zero at the inner boundary of each corner's field.
+    for (right, bottom, secondary) in [(false, false, true), (true, false, false),
+      (false, true, false), (true, true, true)] {
+      let reachX = min(secondary ? 110 : 210, w * (secondary ? 0.16 : 0.30))
+      let reachY = min(secondary ? 85 : 180, h * (secondary ? 0.14 : 0.26))
+      guard reachX > 0, reachY > 0 else { continue }
+      for y in stride(from: CGFloat(7), to: reachY, by: 12) {
+        for x in stride(from: CGFloat(7), to: reachX, by: 12) {
+          let distance = sqrt(pow(x / reachX, 2) + pow(y / reachY, 2))
+          let t = max(0, 1 - distance)
+          let radius = 1.2 * t * t * (3 - 2 * t)
+          let point = CGPoint(x: right ? w - x : x, y: bottom ? h - y : y)
+          path.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius,
+            width: radius * 2, height: radius * 2))
+          // Matching path topology lets Core Animation grow every circle
+          // about its own center without timers or one layer per dot.
+          collapsed.addEllipse(in: CGRect(origin: point, size: .zero))
+        }
+      }
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    dots.removeAnimation(forKey: "agent-dots-entrance")
+    dots.frame = bounds
+    dots.path = path
+    collapsedDots = collapsed
+    CATransaction.commit()
+  }
+
+  func animateEntrance() {
+    updateDots()
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      let collapsedDots, let path = dots.path else { return }
+    let growth = CABasicAnimation(keyPath: "path")
+    growth.fromValue = collapsedDots
+    growth.toValue = path
+    growth.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+    growth.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    dots.add(growth, forKey: "agent-dots-entrance")
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     guard let ctx = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
     ctx.saveGState()
     let outline = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 8, cornerHeight: 8, transform: nil)
     ctx.addPath(outline); ctx.clip()
-    // Iris's continuous veil makes the entire page read as temporarily covered.
-    ctx.setFillColor(NSColor(srgbRed: 0.66, green: 0.63, blue: 0.73, alpha: dark ? 0.12 : 0.09).cgColor)
+    // A barely tinted veil keeps the page legible; the blue corners carry
+    // most of the visual indication that interaction belongs to the agent.
+    ctx.setFillColor(blue.withAlphaComponent(dark ? 0.025 : 0.015).cgColor)
     ctx.fill(bounds)
-    let blue = NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 1)
-    let lilac = NSColor(srgbRed: 0.74, green: 0.66, blue: 0.90, alpha: 1)
-    func bloom(_ x: CGFloat, _ y: CGFloat, _ color: NSColor) {
-      let colors = [color.withAlphaComponent(0.48).cgColor, color.withAlphaComponent(0).cgColor] as CFArray
+    func bloom(_ x: CGFloat, _ y: CGFloat, secondary: Bool) {
+      let opacity: CGFloat = secondary ? 0.10 : 0.20
+      let colors = [blue.withAlphaComponent(opacity).cgColor, blue.withAlphaComponent(0).cgColor] as CFArray
       guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
       ctx.saveGState(); ctx.translateBy(x: x, y: y)
-      ctx.scaleBy(x: bounds.width * 0.62, y: bounds.height * 0.48)
+      ctx.scaleBy(x: min(secondary ? 170 : 400, bounds.width * (secondary ? 0.23 : 0.48)),
+        y: min(secondary ? 135 : 280, bounds.height * (secondary ? 0.20 : 0.37)))
       ctx.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
       ctx.restoreGState()
     }
     let w = bounds.width, h = bounds.height
-    bloom(0, 0, blue); bloom(w, 0, lilac)
-    bloom(0, h, lilac); bloom(w, h, blue)
-    let reachX = min(220, w * 0.32), reachY = min(180, h * 0.32)
-    if reachX > 0 && reachY > 0 {
-      for y in stride(from: CGFloat(7), to: reachY, by: 12) {
-        for x in stride(from: CGFloat(7), to: reachX, by: 12) {
-          let alpha = max(0, 1 - pow(x / reachX, 2) - pow(y / reachY, 2)) * 0.58
-          ctx.setFillColor(NSColor.white.withAlphaComponent(alpha).cgColor)
-          for point in [CGPoint(x: x, y: y), CGPoint(x: w - x, y: y),
-            CGPoint(x: x, y: h - y), CGPoint(x: w - x, y: h - y)] {
-            ctx.fillEllipse(in: CGRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2))
-          }
-        }
-      }
-    }
+    bloom(0, 0, secondary: true); bloom(w, 0, secondary: false)
+    bloom(0, h, secondary: false); bloom(w, h, secondary: true)
     ctx.addPath(outline)
-    ctx.setStrokeColor(lilac.withAlphaComponent(0.65).cgColor)
-    ctx.setLineWidth(2); ctx.strokePath()
+    ctx.setStrokeColor(blue.withAlphaComponent(0.24).cgColor)
+    ctx.setLineWidth(1); ctx.strokePath()
     ctx.restoreGState()
   }
 }
