@@ -4,7 +4,7 @@ import XCTest
 @testable import RadiusNativeTabs
 
 final class RadiusNativeAgentDotFieldTests: XCTestCase {
-  func testShaderCoversPageAndGrowsAndShrinksAfterEntrance() throws {
+  func testShaderKeepsCenterClearWhileEdgesGrowAndShrink() throws {
     let renderer = try XCTUnwrap(RadiusNativeAgentDotRenderer(), "The shipping Metal shader must compile")
     let width = 640, height = 480
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
@@ -35,13 +35,18 @@ final class RadiusNativeAgentDotFieldTests: XCTestCase {
     let first = try render(1)
     let later = try render(3)
     var growing = 0, shrinking = 0
-    // Include the center as well as the corners: the field must cover the page.
+    // The center remains clear in every wave phase; each surrounding region
+    // still carries the agent's animated edge treatment.
     for row in 0..<3 {
       for column in 0..<3 {
         var visible = 0
         for y in (row * height / 3)..<((row + 1) * height / 3) {
           for x in (column * width / 3)..<((column + 1) * width / 3) {
             let index = (y * width + x) * 4
+            if row == 1 && column == 1 {
+              XCTAssertEqual(first[index + 3], 0)
+              XCTAssertEqual(later[index + 3], 0)
+            }
             if first[index + 3] > 5 { visible += 1 }
             if Int(later[index + 3]) - Int(first[index + 3]) > 10 { growing += 1 }
             if Int(first[index + 3]) - Int(later[index + 3]) > 10 { shrinking += 1 }
@@ -49,12 +54,20 @@ final class RadiusNativeAgentDotFieldTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(first[index + 1], first[index + 2])
           }
         }
-        XCTAssertGreaterThan(visible, 20, "Each third of the page contains visible dots")
+        if row != 1 || column != 1 {
+          XCTAssertGreaterThan(visible, 20, "The page edges retain visible dots")
+        }
       }
     }
     XCTAssertGreaterThan(growing, 500, "Dots continue growing after the entrance ends")
     XCTAssertGreaterThan(shrinking, 500, "Other dots shrink at the same time")
     XCTAssertEqual(try render(1, animated: false), try render(9, animated: false), "Reduced Motion is static")
+    let still = try render(1, animated: false)
+    for y in (height / 3)..<(height * 2 / 3) {
+      for x in (width / 3)..<(width * 2 / 3) {
+        XCTAssertEqual(still[(y * width + x) * 4 + 3], 0, "Reduced Motion keeps the same clear center")
+      }
+    }
     XCTAssertEqual(try render(0), try render(576), "Long-running phase wrapping is seamless")
 
     if let directory = ProcessInfo.processInfo.environment["RADIUS_AGENT_DOT_FRAMES"] {

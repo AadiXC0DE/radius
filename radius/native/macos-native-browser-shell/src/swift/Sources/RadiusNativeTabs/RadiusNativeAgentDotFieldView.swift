@@ -9,7 +9,7 @@ final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
   private var windowObservers: [NSObjectProtocol] = []
   private var accessibilityObserver: NSObjectProtocol?
   private var reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-  private let fallback = CAShapeLayer()
+  private let fallback = CALayer()
 
   override var isOpaque: Bool { false }
   override var isFlipped: Bool { true }
@@ -30,7 +30,6 @@ final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
     setAccessibilityElement(false)
     setAccessibilityHidden(true)
     if Self.renderer == nil {
-      fallback.fillColor = NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 0.32).cgColor
       layer?.addSublayer(fallback)
     }
     accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -69,15 +68,21 @@ final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
 
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(size)
-    if Self.renderer == nil {
-      let path = CGMutablePath()
-      for y in stride(from: CGFloat(6), to: size.height, by: 12) {
-        for x in stride(from: CGFloat(6), to: size.width, by: 12) {
-          path.addEllipse(in: CGRect(x: x - 0.65, y: y - 0.65, width: 1.3, height: 1.3))
+    if Self.renderer == nil, size.width > 0, size.height > 0 {
+      let image = NSImage(size: size, flipped: true) { _ in
+        guard let context = NSGraphicsContext.current?.cgContext else { return false }
+        for y in stride(from: CGFloat(6), to: size.height, by: 12) {
+          for x in stride(from: CGFloat(6), to: size.width, by: 12) {
+            let opacity = RadiusNativeAgentDotRenderer.edgeOpacity(at: CGPoint(x: x, y: y), size: size)
+            context.setFillColor(NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 0.32 * opacity).cgColor)
+            context.fillEllipse(in: CGRect(x: x - 0.65, y: y - 0.65, width: 1.3, height: 1.3))
+          }
         }
+        return true
       }
       CATransaction.begin(); CATransaction.setDisableActions(true)
-      fallback.frame = bounds; fallback.path = path
+      fallback.frame = bounds
+      fallback.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
       CATransaction.commit()
     }
     updatePlayback()
@@ -119,9 +124,20 @@ final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
 /// The pipeline is compiled once and shared across claimed panes. The long
 /// ambient cycle is intentionally independent of the 80 ms interaction token.
 final class RadiusNativeAgentDotRenderer {
+  // The central clear ellipse spans 68% of the pane in both dimensions.
+  // Keep the falloff stationary while the dot sizes continue shimmering.
+  private static let clearRadius = 0.68
+  private static let edgeRadius = 1.08
   let device: MTLDevice
   private let queue: MTLCommandQueue
   private let pipeline: MTLRenderPipelineState
+
+  static func edgeOpacity(at point: CGPoint, size: CGSize) -> CGFloat {
+    guard size.width > 0, size.height > 0 else { return 0 }
+    let distance = hypot(point.x / size.width * 2 - 1, point.y / size.height * 2 - 1)
+    let t = min(1, max(0, (distance - clearRadius) / (edgeRadius - clearRadius)))
+    return t * t * (3 - 2 * t)
+  }
 
   init?() {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
@@ -179,6 +195,10 @@ final class RadiusNativeAgentDotRenderer {
       float distance = length(point - center);
       float aa = max(0.25, fwidth(distance) * 0.5);
       float alpha = (1.0 - smoothstep(max(0.0, radius - aa), radius + aa, distance)) * 0.42;
+      // Feather the dots away from a broad clear center so page content stays
+      // readable. Normalized coordinates preserve the opening in split panes.
+      float centerDistance = length(point / u[0].xy * 2.0 - 1.0);
+      alpha *= smoothstep(\(clearRadius), \(edgeRadius), centerDistance);
       if (radius <= 0.0) alpha = 0.0;
       // CAMetalLayer composites premultiplied alpha over the native blue wash.
       return float4(float3(0.49, 0.69, 0.94) * alpha, alpha);
