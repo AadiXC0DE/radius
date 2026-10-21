@@ -70,7 +70,7 @@ export async function runCode(
     code,
     timeoutMs,
     wc,
-    gotoUrl: (gotoTarget, gotoTimeoutMs, label) => page.goto(gotoTarget, { timeoutMs: gotoTimeoutMs, label }),
+    gotoUrl: (gotoTarget, gotoTimeoutMs, label, waitUntil) => page.goto(gotoTarget, { timeoutMs: gotoTimeoutMs, label, waitUntil }),
     context,
     helpers,
     getDomSummary: () => getDomSummary(wc),

@@ -7,6 +7,7 @@ import { getBrowserHarnessWorkspaceKey } from '../../workspace/workspace.ts'
 
 import { createBrowserRunWebPrimitives } from './web-primitives.ts'
 import type { ReleaseGuardState } from '../release-gate.ts'
+import type { ConstraintEvidence } from '../constraint-evidence.ts'
 
 export type BrowserRunSession = {
   sandbox: Record<string, unknown>
@@ -23,7 +24,7 @@ export type BrowserRunSession = {
   guardTurnId: string | null
   // Task-constraint checklist declared by the agent (tab.constraints), marked
   // met by passing checkpoints. Turn-scoped: reset alongside the guard.
-  taskConstraints: Array<{ text: string; met: boolean }>
+  taskConstraints: Array<{ text: string; met: boolean; evidence?: ConstraintEvidence }>
   // Monotonic cell counter used to fence zombie continuations: a timed-out
   // cell's promise keeps running after the tool call has returned, holding the
   // same session objects as the next cell. State-mutating operations capture

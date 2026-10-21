@@ -1,6 +1,7 @@
 import type { ConstraintStore } from './facades/verify.ts'
 import type { BrowserRunSession } from './sandbox/session.ts'
 import type { CellGuard } from './cell-guard.ts'
+import { classifyConstraintEvidence, mergeEvidence, type PageFactsLike } from './constraint-evidence.ts'
 
 function alphanumTokens(value: string): string[] {
   return value.toLowerCase().match(/[a-z0-9]+/g) ?? []
@@ -60,10 +61,38 @@ export function createConstraintStore(
         }
       }
     },
+    observe: (facts) => {
+      if (!cellGuard.isCurrent()) return
+      if (!facts || typeof facts !== 'object' || session.taskConstraints.length === 0) return
+      for (const entry of session.taskConstraints) {
+        const next = mergeEvidence(entry.evidence, classifyConstraintEvidence(entry.text, facts as PageFactsLike))
+        if (entry.evidence?.kind === 'filter' && next.kind !== 'filter') entry.met = false
+        entry.evidence = next
+      }
+    },
     snapshot: () => {
       if (session.taskConstraints.length === 0) return null
-      const unmet = session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text)
-      return { total: session.taskConstraints.length, met: session.taskConstraints.length - unmet.length, unmet }
+      // Page-backed evidence (an applied filter / URL param) counts as met;
+      // an agent cover alone no longer does when the page contradicts it.
+      const contradicted = (entry: typeof session.taskConstraints[number]) => entry.evidence?.invalidated || entry.evidence?.kind === 'search-only' || entry.evidence?.kind === 'filter-available' || entry.evidence?.kind === 'approximate'
+      const unmet = session.taskConstraints
+        .filter((entry) => !(entry.met && !contradicted(entry)) && entry.evidence?.kind !== 'filter')
+        .map((entry) => entry.text)
+      const observed = session.taskConstraints.filter((entry) => entry.evidence)
+      const pageEvidence = observed.length
+        ? {
+            filter: observed.filter((entry) => entry.evidence?.kind === 'filter' && !entry.evidence.historical).map((entry) => entry.text),
+            historicalFilter: observed.filter((entry) => entry.evidence?.historical).map((entry) => ({ constraint: entry.text, via: entry.evidence?.via, scope: entry.evidence?.scope })),
+            searchOnly: observed.filter((entry) => entry.evidence?.kind === 'search-only').map((entry) => entry.text),
+            filterAvailable: observed.filter((entry) => entry.evidence?.kind === 'filter-available').map((entry) => entry.text),
+            approximate: observed.filter((entry) => entry.evidence?.kind === 'approximate').map((entry) => entry.text),
+            unobserved: observed.filter((entry) => entry.evidence?.kind === 'unobserved').map((entry) => entry.text),
+            weak: observed
+              .filter((entry) => contradicted(entry))
+              .map((entry) => ({ constraint: entry.text, evidence: entry.evidence?.via ? `${entry.evidence.kind} (${entry.evidence.via})` : String(entry.evidence?.kind) })),
+          }
+        : undefined
+      return { total: session.taskConstraints.length, met: session.taskConstraints.length - unmet.length, unmet, ...(pageEvidence ? { pageEvidence } : {}) }
     },
   }
 }
