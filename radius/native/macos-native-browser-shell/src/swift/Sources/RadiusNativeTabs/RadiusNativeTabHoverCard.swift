@@ -997,32 +997,22 @@ final class RadiusNativeTabHoverCardSession {
   private var panel: NSPanel?
   private var contentView: RadiusNativeTabHoverCardContentView?
   private var scrollView: NSScrollView?
-  private let motionClock: RadiusRowAnimationClock
-  private let reducedMotion: () -> Bool
   private let lastActiveTabID: ([Int]) -> Int?
-  private var fromFrame: CGRect = .zero
-  private var targetFrame: CGRect = .zero
-  private var motionElapsed: Double = 0
 
   var debugIsPresented: Bool { panel?.isVisible == true && panel?.parent != nil }
   var debugPanelFrame: CGRect? { panel?.frame }
-  var debugIsGliding: Bool { motionClock.contains(self) }
   var debugActionButtonIDs: [String] { contentView?.debugActionButtonIDs ?? [] }
 
   init(
     promptId: String,
     request: RadiusNativeTabHoverCardRequest,
     sourceView: NSView,
-    motionClock: RadiusRowAnimationClock? = nil,
-    reducedMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
     lastActiveTabID: @escaping ([Int]) -> Int? = { _ in nil },
     onEvent: @escaping (RadiusNativeTabHoverCardEvent) -> Void
   ) {
     self.promptId = promptId
     self.request = request
     self.sourceView = sourceView
-    self.motionClock = motionClock ?? RadiusRowAnimationClock()
-    self.reducedMotion = reducedMotion
     self.lastActiveTabID = lastActiveTabID
     self.onEvent = onEvent
   }
@@ -1077,9 +1067,8 @@ final class RadiusNativeTabHoverCardSession {
     let scroll = NSScrollView(frame: contentView.frame)
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
-    // Preview updates can outgrow the panel during its size glide. Autohiding
-    // still flashes a scroller in that interval, so never install one here.
-    // Keep NSScrollView's scrolling for cards taller than the available window.
+    // Keep scrolling for cards taller than the available window without
+    // flashing scrollbar chrome when preview content changes.
     scroll.hasVerticalScroller = false
     scroll.autohidesScrollers = false
     scroll.hasHorizontalScroller = false
@@ -1101,7 +1090,7 @@ final class RadiusNativeTabHoverCardSession {
     contentView.apply(update)
     panel.appearance = sourceView?.effectiveAppearance
     contentView.appearance = sourceView?.effectiveAppearance
-    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow, animated: true)
+    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
     panel.invalidateShadow()
     return true
   }
@@ -1109,7 +1098,7 @@ final class RadiusNativeTabHoverCardSession {
   func refreshSelection() {
     guard let panel, let contentView, let parentWindow = sourceView?.window,
       contentView.refreshSelection() else { return }
-    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow, animated: true)
+    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
   }
 
   func replace(with request: RadiusNativeTabHoverCardRequest,
@@ -1121,7 +1110,7 @@ final class RadiusNativeTabHoverCardSession {
     panel.appearance = sourceView?.effectiveAppearance
     contentView.appearance = sourceView?.effectiveAppearance
     scrollView?.contentView.scroll(to: .zero)
-    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow, animated: true)
+    reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
     panel.orderFront(nil)
     panel.invalidateShadow()
     return true
@@ -1129,7 +1118,6 @@ final class RadiusNativeTabHoverCardSession {
 
   @discardableResult
   func dismiss() -> Bool {
-    motionClock.stop(self)
     guard let panel else { return false }
     contentView?.prepareForRemoval()
     if let parent = panel.parent { parent.removeChildWindow(panel) }
@@ -1144,8 +1132,7 @@ final class RadiusNativeTabHoverCardSession {
   private func reposition(
     panel: NSPanel,
     contentView: RadiusNativeTabHoverCardContentView,
-    parentWindow: NSWindow,
-    animated: Bool = false
+    parentWindow: NSWindow
   ) {
     guard let sourceView else { return }
     let rawAnchor = request.anchorRect.cgRect
@@ -1184,45 +1171,8 @@ final class RadiusNativeTabHoverCardSession {
       hostWindowFrame: parentWindow.frame,
       placement: request.placement
     )
-    guard animated, panel.isVisible, !reducedMotion() else {
-      motionClock.stop(self)
-      targetFrame = frame
-      paintFrame(frame)
-      return
-    }
-    // A metadata refresh must not restart an in-flight glide to the same anchor.
-    if targetFrame == frame, motionClock.contains(self) {
-      paintFrame(panel.frame)
-      return
-    }
-    motionClock.stop(self)
-    fromFrame = panel.frame
-    targetFrame = frame
-    motionElapsed = 0
-    guard fromFrame != targetFrame,
-      motionClock.start(self, view: sourceView, tick: { [weak self] delta in
-        self?.advance(by: delta)
-      }) else { paintFrame(frame); return }
-    paintFrame(fromFrame)
-  }
-
-  private func advance(by delta: Double) {
-    motionElapsed += delta
-    let duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
-    let t = min(1, motionElapsed / duration)
-    guard !reducedMotion(), t < 1 - 0.000000001 else {
-      motionClock.stop(self)
-      paintFrame(targetFrame)
-      return
-    }
-    // Match the finite cubic ease of the sidebar's selection glide.
-    let p = CGFloat(1 - pow(1 - t, 3))
-    paintFrame(CGRect(
-      x: fromFrame.minX + (targetFrame.minX - fromFrame.minX) * p,
-      y: fromFrame.minY + (targetFrame.minY - fromFrame.minY) * p,
-      width: fromFrame.width + (targetFrame.width - fromFrame.width) * p,
-      height: fromFrame.height + (targetFrame.height - fromFrame.height) * p
-    ))
+    // Hover previews switch immediately, including size changes as images arrive.
+    paintFrame(frame)
   }
 
   private func paintFrame(_ frame: CGRect) {

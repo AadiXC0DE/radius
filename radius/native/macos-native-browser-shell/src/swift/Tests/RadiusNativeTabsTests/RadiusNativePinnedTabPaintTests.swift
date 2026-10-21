@@ -79,13 +79,19 @@ final class RadiusNativePinnedTabPaintTests: XCTestCase {
           $0.identifier?.rawValue == "radius.tab.selection-surface"
         })
         let fill = try XCTUnwrap(surface.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB))
-        let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: hover)
-        XCTAssertEqual(Double(fill.redComponent), paint.fill.red, accuracy: 0.001)
-        XCTAssertEqual(Double(fill.greenComponent), paint.fill.green, accuracy: 0.001)
-        XCTAssertEqual(Double(fill.blueComponent), paint.fill.blue, accuracy: 0.001)
-        XCTAssertEqual(Double(fill.alphaComponent), paint.fill.alpha, accuracy: 0.001)
+        if hover {
+          XCTAssertEqual(fill.alphaComponent, 0)
+          XCTAssertNotNil(row.debugBackgroundFillColors, "Hover uses the same fill as selection")
+        } else {
+          let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: false)
+          XCTAssertEqual(Double(fill.redComponent), paint.fill.red, accuracy: 0.001)
+          XCTAssertEqual(Double(fill.greenComponent), paint.fill.green, accuracy: 0.001)
+          XCTAssertEqual(Double(fill.blueComponent), paint.fill.blue, accuracy: 0.001)
+          XCTAssertEqual(Double(fill.alphaComponent), paint.fill.alpha, accuracy: 0.001)
+          XCTAssertNil(row.debugBackgroundFillColors)
+        }
         XCTAssertEqual(row.frame, originalFrame)
-        XCTAssertEqual(surface.layer?.borderWidth, 1)
+        XCTAssertEqual(surface.layer?.borderWidth, hover ? 0 : 1)
         XCTAssertEqual(row.layer?.borderWidth, 0)
       }
     } }

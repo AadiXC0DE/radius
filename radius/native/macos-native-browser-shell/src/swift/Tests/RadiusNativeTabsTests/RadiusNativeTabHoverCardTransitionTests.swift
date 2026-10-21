@@ -3,7 +3,7 @@ import XCTest
 @testable import RadiusNativeTabs
 
 @MainActor
-final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
+final class RadiusNativeTabHoverCardTransitionTests: XCTestCase {
   private func request(y: Double, title: String = "Page", count: Int = 1) throws -> RadiusNativeTabHoverCardRequest {
     try JSONDecoder().decode(RadiusNativeTabHoverCardRequest.self, from: JSONSerialization.data(withJSONObject: [
       "anchorRect": ["x": 20, "y": y, "width": 220, "height": 32],
@@ -14,21 +14,19 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
   }
 
   private func window() -> NSWindow {
-    let window = NSWindow(contentRect: .init(x: 100, y: 100, width: 900, height: 700),
+    let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 900, height: 700),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     return window
   }
 
-  func testRetargetUsesOnePanelAndGlassSurfaceAndFinishesOnSharedDuration() throws {
+  func testRetargetImmediatelyRepositionsTheSamePanelAndGlassSurface() throws {
     let host = window()
     defer { host.close() }
     let source = try XCTUnwrap(host.contentView)
-    var now = 10.0
-    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
     var oldActions = 0, latestActions = 0
-    let session = RadiusNativeTabHoverCardSession(promptId: "glide", request: try request(y: 40),
-      sourceView: source, motionClock: clock, reducedMotion: { false }, onEvent: { _ in oldActions += 1 })
+    let session = RadiusNativeTabHoverCardSession(promptId: "instant", request: try request(y: 40),
+      sourceView: source, onEvent: { _ in oldActions += 1 })
     defer { session.dismiss() }
     XCTAssertTrue(session.present())
     let panel = try XCTUnwrap(host.childWindows?.first)
@@ -37,63 +35,45 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
     let glass = try XCTUnwrap(card.subviews.first { $0 is RadiusNativeGlassEffectView })
     let initial = panel.frame
     XCTAssertTrue(session.replace(with: try request(y: 240), eventHandler: { _ in latestActions += 1 }))
-    XCTAssertEqual(panel.frame, initial, "Retargeting must begin at the current presentation")
-    XCTAssertTrue(session.debugIsGliding)
-    now += 0.02; clock.advance()
-    let intermediate = panel.frame
-    XCTAssertLessThan(intermediate.minY, initial.minY)
-    XCTAssertGreaterThan(intermediate.minY, initial.minY - 200)
+    XCTAssertEqual(panel.frame.minY, initial.minY - 200, accuracy: 0.001)
     XCTAssertTrue(host.childWindows?.first === panel)
     XCTAssertTrue(scroll.documentView === card)
     XCTAssertTrue(card.subviews.contains { $0 === glass })
 
-    // Same-target metadata must not snap to the destination or restart its duration.
+    // A metadata refresh keeps the panel at the new anchor.
+    let destination = panel.frame
     XCTAssertTrue(session.replace(with: try request(y: 240, title: "Updated page")))
-    XCTAssertEqual(panel.frame, intermediate)
-    now = 10 + RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
-    clock.advance()
-    XCTAssertEqual(panel.frame.minY, initial.minY - 200, accuracy: 0.001)
-    XCTAssertFalse(session.debugIsGliding)
-    XCTAssertEqual(clock.activeCount, 0)
+    XCTAssertEqual(panel.frame, destination)
     let button = try XCTUnwrap(card.subviews.first { $0.accessibilityIdentifier() == "radius.tab-hover-card.action.pin" })
     XCTAssertTrue(button.accessibilityPerformPress())
     XCTAssertEqual(oldActions, 0)
     XCTAssertEqual(latestActions, 1)
   }
 
-  func testRapidReversalStartsAtPresentationAndDismissCancelsMotion() throws {
+  func testRapidReversalImmediatelyRepositionsAndDismissRemovesThePanel() throws {
     let host = window()
     defer { host.close() }
-    var now = 10.0
-    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
     let session = RadiusNativeTabHoverCardSession(promptId: "reverse", request: try request(y: 40),
-      sourceView: try XCTUnwrap(host.contentView), motionClock: clock, reducedMotion: { false }, onEvent: { _ in })
+      sourceView: try XCTUnwrap(host.contentView), onEvent: { _ in })
+    defer { session.dismiss() }
     XCTAssertTrue(session.present())
     let initial = try XCTUnwrap(session.debugPanelFrame)
     XCTAssertTrue(session.replace(with: try request(y: 300)))
-    now += 0.02; clock.advance()
-    let interrupted = try XCTUnwrap(session.debugPanelFrame)
+    XCTAssertEqual(try XCTUnwrap(session.debugPanelFrame).minY, initial.minY - 260, accuracy: 0.001)
     XCTAssertTrue(session.replace(with: try request(y: 40)))
-    XCTAssertEqual(session.debugPanelFrame, interrupted)
-    now += 0.02; clock.advance()
-    XCTAssertGreaterThan(try XCTUnwrap(session.debugPanelFrame).minY, interrupted.minY)
-    now += 0.06; clock.advance()
     XCTAssertEqual(session.debugPanelFrame, initial)
     XCTAssertTrue(session.replace(with: try request(y: 200)))
+    XCTAssertEqual(try XCTUnwrap(session.debugPanelFrame).minY, initial.minY - 160, accuracy: 0.001)
     XCTAssertTrue(session.dismiss())
-    XCTAssertEqual(clock.activeCount, 0)
-    now += 1; clock.advance()
     XCTAssertNil(session.debugPanelFrame)
     XCTAssertTrue(host.childWindows?.isEmpty ?? true)
   }
 
-  func testSizeMorphKeepsGlassAndActionsInsideTheCurrentViewport() throws {
+  func testSizeChangesImmediatelyFitGlassAndActionsToTheNewViewport() throws {
     let host = window()
     defer { host.close() }
-    var now = 10.0
-    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
     let session = RadiusNativeTabHoverCardSession(promptId: "size", request: try request(y: 40, count: 3),
-      sourceView: try XCTUnwrap(host.contentView), motionClock: clock, reducedMotion: { false }, onEvent: { _ in })
+      sourceView: try XCTUnwrap(host.contentView), onEvent: { _ in })
     defer { session.dismiss() }
     XCTAssertTrue(session.present())
     let panel = try XCTUnwrap(host.childWindows?.first)
@@ -102,40 +82,14 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
     let initial = panel.frame
     XCTAssertTrue(session.replace(with: try request(y: 80)))
     XCTAssertLessThan(card.preferredSize.height, initial.height)
-    for _ in 0..<4 {
-      now += 0.02; clock.advance()
-      XCTAssertEqual(panel.frame.width, initial.width)
-      XCTAssertEqual(card.bounds.height, panel.frame.height, accuracy: 0.001)
-      let glass = try XCTUnwrap(card.subviews.first { $0 is RadiusNativeGlassEffectView })
-      XCTAssertEqual(glass.frame, card.bounds)
-      for button in card.subviews where button.accessibilityRole() == .button {
-        XCTAssertEqual(button.frame.maxY, card.bounds.maxY - 2, accuracy: 0.001)
-      }
+    XCTAssertEqual(panel.frame.width, initial.width)
+    XCTAssertEqual(card.bounds.height, panel.frame.height, accuracy: 0.001)
+    let glass = try XCTUnwrap(card.subviews.first { $0 is RadiusNativeGlassEffectView })
+    XCTAssertEqual(glass.frame, card.bounds)
+    for button in card.subviews where button.accessibilityRole() == .button {
+      XCTAssertEqual(button.frame.maxY, card.bounds.maxY - 2, accuracy: 0.001)
     }
     XCTAssertEqual(panel.frame.height, card.preferredSize.height)
-    XCTAssertFalse(session.debugIsGliding)
-  }
-
-  func testReducedMotionSnapsAndCanInterruptAnActiveGlide() throws {
-    let host = window()
-    defer { host.close() }
-    var now = 10.0, reduced = true
-    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
-    let session = RadiusNativeTabHoverCardSession(promptId: "reduced", request: try request(y: 40),
-      sourceView: try XCTUnwrap(host.contentView), motionClock: clock, reducedMotion: { reduced }, onEvent: { _ in })
-    defer { session.dismiss() }
-    XCTAssertTrue(session.present())
-    let initial = try XCTUnwrap(session.debugPanelFrame)
-    XCTAssertTrue(session.replace(with: try request(y: 200)))
-    XCTAssertEqual(try XCTUnwrap(session.debugPanelFrame).minY, initial.minY - 160, accuracy: 0.001)
-    XCTAssertEqual(clock.activeCount, 0)
-    reduced = false
-    XCTAssertTrue(session.replace(with: try request(y: 40)))
-    now += 0.02; clock.advance()
-    reduced = true
-    now += 0.01; clock.advance()
-    XCTAssertEqual(session.debugPanelFrame, initial)
-    XCTAssertEqual(clock.activeCount, 0)
   }
 
   func testOneAndTwoLineTitlesHaveStableCardSizeAndActionBaselines() throws {
@@ -149,10 +103,10 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
     XCTAssertEqual(card.subviews.filter { $0.accessibilityRole() == .button }.map(\.frame), initialActions)
   }
 
-  func testLiveDisplayLinkGlidesTheSamePanelWithoutActivation() throws {
+  func testLivePanelSwitchesImmediatelyWithoutActivation() throws {
     let environment = ProcessInfo.processInfo.environment
     guard let idText = environment["CODEX_VIRTUAL_DISPLAY_ID"], let displayID = UInt32(idText),
-      let output = environment["RADIUS_HOVER_GLIDE_ARTIFACTS"] else {
+      let output = environment["RADIUS_HOVER_TRANSITION_ARTIFACTS"] else {
       throw XCTSkip("Requires an owned virtual display and output directory")
     }
     let screen = try XCTUnwrap(NSScreen.screens.first {
@@ -166,8 +120,8 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
     let source = try XCTUnwrap(host.contentView)
     source.wantsLayer = true
     host.orderFront(nil)
-    let session = RadiusNativeTabHoverCardSession(promptId: "live-glide", request: try request(y: 40),
-      sourceView: source, reducedMotion: { false }, onEvent: { _ in })
+    let session = RadiusNativeTabHoverCardSession(promptId: "live-instant", request: try request(y: 40),
+      sourceView: source, onEvent: { _ in })
     defer { session.dismiss() }
     XCTAssertTrue(session.present())
     let panel = try XCTUnwrap(host.childWindows?.first)
@@ -180,15 +134,16 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
         let previous = panel.frame
         let started = CACurrentMediaTime()
         XCTAssertTrue(session.replace(with: try request(y: y, title: "Page \(Int(y))")))
-        XCTAssertEqual(panel.frame, previous)
-        var frames = [previous]
-        while session.debugIsGliding && CACurrentMediaTime() - started < 2 {
-          RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.003))
-          if frames.last != panel.frame { frames.append(panel.frame) }
+        let destination = panel.frame
+        XCTAssertNotEqual(destination, previous)
+        var frames = [destination]
+        // Observe beyond the former animation duration to catch delayed movement.
+        while CACurrentMediaTime() - started < 0.15 {
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+          frames.append(panel.frame)
+          XCTAssertEqual(panel.frame, destination)
           XCTAssertTrue(screen.frame.contains(panel.frame))
         }
-        XCTAssertFalse(session.debugIsGliding)
-        XCTAssertGreaterThanOrEqual(frames.count, 3, "The live panel must visit intermediate frames")
         XCTAssertTrue(host.childWindows?.first === panel)
         let card = try XCTUnwrap((panel.contentView as? NSScrollView)?.documentView)
         XCTAssertEqual(card.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), dark ? .darkAqua : .aqua)
@@ -200,7 +155,7 @@ final class RadiusNativeTabHoverCardGlideTests: XCTestCase {
       content.cacheDisplay(in: content.bounds, to: bitmap)
       try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
       try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
-        URL(fileURLWithPath: output).appendingPathComponent("glide-\(dark ? "dark" : "light").png"))
+        URL(fileURLWithPath: output).appendingPathComponent("instant-\(dark ? "dark" : "light").png"))
     }
     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmost)
     try JSONSerialization.data(withJSONObject: samples, options: [.prettyPrinted, .sortedKeys]).write(to:
