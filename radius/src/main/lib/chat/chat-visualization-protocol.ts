@@ -5,7 +5,10 @@ import * as visualizationModule from '@inspector/chat-core/visualization'
 const { VISUALIZATION_CSP } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
 
 const SCHEME = CHAT_VISUALIZATION_SCHEME
-const MAX_DOCUMENT_BYTES = 2_000_000
+// A 1 MB fragment plus 272 KiB of saved state can approach 3.4 MB after
+// six-byte JSON escaping and the bundled runtime. Keep the aggregate pool
+// bounded independently while allowing every supported snapshot to reopen.
+const MAX_DOCUMENT_BYTES = 4_000_000
 const MAX_TOTAL_BYTES = 64_000_000
 const TTL_MS = 60 * 60 * 1000
 const frames = new Map<string, { conversationId: string; document: string; bytes: number; createdAt: number }>()

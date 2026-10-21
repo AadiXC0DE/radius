@@ -212,6 +212,27 @@ app.whenReady().then(async () => {
   assert.equal(await guest('document.getElementById("viz-test").style.borderRadius'), unchangedRadius);
   assert.deepEqual(store.load(identity).designState, budgetState);
   passed('Over-budget edits preserve the saved notes and do not change the iframe controls');
+  // Seed a maximum-size immutable snapshot. Padding stays in a comment so
+  // this tests storage/document limits without introducing layout work.
+  const fragmentHtml = fs.readFileSync(fragment, 'utf8');
+  const maximumHtml = fragmentHtml + '<!--' + ' '.repeat(1_000_000 - Buffer.byteLength(fragmentHtml) - 7) + '-->';
+  db.prepare('UPDATE chat_visualizations SET html = ? WHERE id = ?').run(maximumHtml, saved.artifactId);
+  const escapedDesign = { ...budgetState, values: { padding: '<'.repeat(budgetState.values.padding.length) } };
+  const escapedWidget = { modelContent: { count: 2 }, privateContent: { padding: '' } };
+  escapedWidget.privateContent.padding = '<'.repeat(16 * 1024 - Buffer.byteLength(JSON.stringify(escapedWidget)));
+  store.saveState({ conversationId: identity.conversationId, artifactId: saved.artifactId, designState: escapedDesign, widgetState: escapedWidget });
+  await clickHost('Unmount'); await clickHost('Mount');
+  await until(async () => frame() && await host('!document.querySelector(".radius-viz-toolbar button").disabled'), 'maximum document reload');
+  const documentBytes = await host('Number(document.querySelector("main").dataset.preparedDocumentBytes)');
+  assert(documentBytes > 2_000_000 && documentBytes < 4_000_000, `Prepared document is ${documentBytes} bytes`);
+  report.maximumDocumentBytes = documentBytes;
+  assert.equal(await guest('window.openai.widgetState.privateContent.padding.length'), escapedWidget.privateContent.padding.length);
+  await clickHost('Design controls');
+  assert.equal(await host('document.querySelector(".radius-viz-note textarea").value'), 'Saved');
+  passed('A 1 MB fragment reopens with maximum design/widget state after worst-case JSON escaping');
+  const oversizeError = await host(`window.browserShell.visualizations.prepareFrame({ conversationId: 'visualization-test', artifactId: ${JSON.stringify(saved.artifactId)}, document: 'x'.repeat(4_000_001) }).then(() => 'Unexpected success', error => error.message)`);
+  assert.match(oversizeError, /Visualization document is too large/);
+  passed('The prepared-document size limit still rejects oversized IPC requests');
   // Offscreen snapshots may retain an old compositor image; report the asserted
   // live DOM and IPC results rather than treating a stale image as visual proof.
   report.finalState = { ready: await host('!document.querySelector(".radius-viz-toolbar button").disabled'),

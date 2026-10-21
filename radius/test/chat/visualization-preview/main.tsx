@@ -20,6 +20,7 @@ function App() {
   const [actions, setActions] = React.useState<string[]>([])
   const [dark, setDark] = React.useState(false)
   const [writeWaiting, setWriteWaiting] = React.useState(false)
+  const [preparedDocumentBytes, setPreparedDocumentBytes] = React.useState(0)
   const writeGate = React.useRef<{ promise: Promise<boolean>; finish: (success: boolean) => void } | null>(null)
   const ref = React.useRef('')
   React.useEffect(() => { void api('reference').then(value => { ref.current = value.marker; setText(value.marker) }) }, [])
@@ -41,13 +42,16 @@ function App() {
     saveDesignState: (artifactId, designState) => window.browserShell?.visualizations
       ? window.browserShell.visualizations.saveState({ conversationId: 'visualization-test', artifactId, designState }) : api('state', { artifactId, designState }),
     ...(window.browserShell?.visualizations ? {
-      prepareFrame: (artifactId: string, document: string) => window.browserShell.visualizations.prepareFrame({ conversationId: 'visualization-test', artifactId, document }),
+      prepareFrame: (artifactId: string, document: string) => {
+        setPreparedDocumentBytes(new TextEncoder().encode(document).byteLength)
+        return window.browserShell.visualizations.prepareFrame({ conversationId: 'visualization-test', artifactId, document })
+      },
       releaseFrame: (url: string) => window.browserShell.visualizations.releaseFrame({ conversationId: 'visualization-test', url }),
     } : {}),
     openExternal: async href => { setActions(old => [...old, 'Opened: ' + href]) },
     sendFollowUp: async prompt => { setActions(old => [...old, 'Sent: ' + prompt]) },
   }), [])
-  return <main data-browser-shell-chat-presentation="default" style={{ maxWidth: narrow ? 320 : 736, height: 850, overflow: 'auto', margin: '24px auto', font: '14px system-ui', color: dark ? '#ddd' : '#222', background: dark ? '#202020' : '#fff' }}>
+  return <main data-browser-shell-chat-presentation="default" data-prepared-document-bytes={preparedDocumentBytes} style={{ maxWidth: narrow ? 320 : 736, height: 850, overflow: 'auto', margin: '24px auto', font: '14px system-ui', color: dark ? '#ddd' : '#222', background: dark ? '#202020' : '#fff' }}>
     <h1>Visualization verification</h1>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       <button onClick={() => setMounted(value => !value)}>{mounted ? 'Unmount' : 'Mount'}</button>
