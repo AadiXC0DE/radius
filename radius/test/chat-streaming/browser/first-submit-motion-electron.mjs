@@ -21,12 +21,15 @@ app.whenReady().then(async () => {
       await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }],
       })
-      for (const confirmAt of [100, 400]) {
+      for (const confirmAt of [100, 560]) {
         const result = await window.webContents.executeJavaScript(`window.runFirstSubmitMotion(${confirmAt})`)
         results.push(result)
         assert.equal(result.reduced, reduced)
-        assert.deepEqual(result.timings, reduced ? [] : [{ duration: 325, delay: 0, easing: 'cubic-bezier(0.33, 0, 0.2, 1)' }],
-          'Exactly one immediate entrance with the original 325ms pace and easing; none with reduced motion')
+        assert.deepEqual(result.timings, reduced ? [] : [{ duration: 520, delay: 0, easing: 'cubic-bezier(0.33, 0, 0.2, 1)' }],
+          'One immediate entrance matching nightly submit-to-settle pace; none with reduced motion')
+        assert.equal(result.fadeDuration, 80, 'Use the shared interaction duration for the response fade')
+        assert.deepEqual(result.responseTimings.map(({ duration, delay }) => ({ duration, delay })),
+          reduced ? [] : [{ duration: 80, delay: result.duration }], 'Fade Thinking after the message settles')
         assert.ok(result.sameRow && result.sameBubble, 'Acceptance must preserve the mounted message')
         assert.ok(result.sameAnimations, 'Start-screen cleanup must not restart the message entrance')
         assert.ok(result.historicalRowClips, 'Restore row clipping before another turn follows it')
@@ -34,16 +37,26 @@ app.whenReady().then(async () => {
           assert.ok(Math.abs(result.path[0].top - result.sourceTop) < 0.01, 'Entrance begins at the composer in page coordinates')
           assert.ok(result.path[0].top - result.path[4].top > 360, 'Travel is not clamped to a small local offset')
           assert.equal(result.path[0].opacity, 0)
-          for (let i = 1; i < result.path.length; i++) {
+          for (let i = 1; i < result.path.length && result.path[i].time <= result.duration; i++) {
             assert.ok(result.path[i].top < result.path[i - 1].top, 'Message rises continuously across the page')
             assert.ok(result.path[i].opacity > result.path[i - 1].opacity, 'Message fades in during the rise')
           }
         }
         for (const point of result.path) {
-          const expectedResponseVisibility = reduced || point.time >= 325 ? 'visible' : 'hidden'
+          const expectedResponseVisibility = reduced || point.time > result.duration ? 'visible' : 'hidden'
           assert.equal(point.responseVisibility, expectedResponseVisibility, 'Reveal the response only when the message reaches its destination')
           assert.equal(point.responseChildVisibility, expectedResponseVisibility, 'The actual Thinking content inherits the reveal gate')
           assert.match(point.responseText, /Thinking/, 'Exercise the real pending-run indicator')
+          assert.equal(point.responseDisplay, 'block', 'Opacity must apply to a real response box')
+          assert.equal(point.responseHeight, result.path[0].responseHeight, 'Fading in must preserve reserved response layout')
+          if (reduced || point.time >= result.duration + result.fadeDuration) {
+            assert.equal(point.responseOpacity, 1)
+          } else if (point.time <= result.duration) {
+            assert.equal(point.responseOpacity, 0)
+          } else {
+            assert.ok(point.responseOpacity > 0 && point.responseOpacity < 1, 'Thinking fades in rather than switching on')
+            assert.equal(point.top, result.final.top, 'The message is stationary throughout the response fade')
+          }
           assert.ok(point.visibleAcrossPage, 'Message is not clipped to its final transcript row')
           assert.equal(point.transforms[0], 'none', 'Do not animate both the row and the bubble')
           assert.deepEqual(point.scale, [1, 1], 'Keep text at its natural size')
@@ -63,6 +76,8 @@ app.whenReady().then(async () => {
         assert.equal(result.afterCleanup.opacity, result.before.opacity)
         assert.equal(result.afterConfirmation.responseVisibility, result.before.responseVisibility, 'Acceptance must not restart response reveal')
         assert.equal(result.afterCleanup.responseVisibility, result.before.responseVisibility, 'Logo cleanup must not reveal Thinking early')
+        assert.equal(result.afterConfirmation.responseOpacity, result.before.responseOpacity, 'Acceptance must not restart the fade')
+        assert.equal(result.afterCleanup.responseOpacity, result.before.responseOpacity, 'Cleanup must not restart the fade')
         assert.equal(result.final.responseVisibility, 'visible')
         assert.equal(result.settled.opacity, 1)
         assert.equal(result.final.opacity, 1)
@@ -72,6 +87,8 @@ app.whenReady().then(async () => {
       assert.ok(composer.released, 'Cleanup releases animation and frozen logo geometry')
       assert.ok(Math.abs(composer.beforeCleanup - composer.afterCleanup) < 0.01, 'No cleanup jump')
       if (!reduced) {
+        assert.equal(composer.motionTiming.duration, 520, 'The input descent shares the slower message pace')
+        assert.equal(composer.motionTiming.easing, 'cubic-bezier(0.33, 0, 0.2, 1)')
         assert.match(composer.bottomTransition, /^bottom 0\.18s/, 'Preserve the existing bottom adjustment timing')
         for (const top of [composer.afterProjectRemoval, composer.afterDraftClear]) {
           assert.ok(Math.abs(top - composer.sourceTop) < 0.01, 'Project removal and draft clearing must preserve the initial composer pose')

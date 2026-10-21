@@ -2166,8 +2166,9 @@ html, body, #app {
   --internal-chat-start-input-top: calc(50vh + 34px);
   --internal-chat-start-logo-gap: 32px;
   --internal-chat-start-logo-height: clamp(50px, calc(7vw * 405 / 450), 70px);
-  /* Preserve the requested original pace for the full-page chat transition. */
-  --internal-chat-start-motion-duration: 325ms;
+  /* Match nightly's measured ~520ms submit-to-settle pace in one continuous
+     transition, without its message restart or late composer adjustment. */
+  --internal-chat-start-motion-duration: 520ms;
   --internal-chat-start-motion-easing: cubic-bezier(0.33, 0, 0.2, 1);
   --internal-chat-start-input-translate-y: calc(
     var(--internal-chat-start-input-top)
@@ -2592,19 +2593,23 @@ html, body, #app {
   }
 }
 
-/* Reserve response layout immediately, but reveal Thinking (or an early
+/* Reserve response layout immediately, but fade in Thinking (or an early
    response) only once the first message reaches its destination. The stable
    response frame starts alongside the message and survives host acceptance. */
 [data-browser-shell-chat-presentation='fullscreen']
   [data-chat-turn-group]:has([data-first-user-message-entrance])
   > [data-chat-agent-response] {
+  /* A real box lets opacity composite all response content together, even
+     when the pending run is replaced during the fade. */
+  display: block;
   animation: browserShellFirstAgentResponseReveal
-    var(--internal-chat-start-motion-duration, var(--interaction-duration)) step-end;
+    var(--interaction-duration) ease
+    var(--internal-chat-start-motion-duration, var(--interaction-duration)) backwards;
 }
 
 @keyframes browserShellFirstAgentResponseReveal {
-  from { visibility: hidden; }
-  to { visibility: visible; }
+  from { opacity: 0; visibility: hidden; }
+  to { opacity: 1; visibility: visible; }
 }
 
 @media (prefers-reduced-motion: reduce) {

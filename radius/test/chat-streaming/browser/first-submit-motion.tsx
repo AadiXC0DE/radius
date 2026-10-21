@@ -52,6 +52,7 @@ async function runComposerMotion(compensate: boolean) {
   const stop = compensate ? startComposerMotion(input) : () => {}
   const bottomTransition = getComputedStyle(frame).transition
   const animation = frame.getAnimations().find(item => item.id === 'internal-chat-start-composer')
+  const motionTiming = animation?.effect?.getTiming()
   animation?.pause()
   if (animation) animation.currentTime = 0
   renderStage(1)
@@ -74,7 +75,7 @@ async function runComposerMotion(compensate: boolean) {
   const released = frame.style.transition === '' && logo.style.top === ''
   renderStage(4)
   return { sourceTop, logoTop, afterProjectRemoval, afterDraftClear, logoAfterClear,
-    beforeResize, afterResize, beforeCleanup, afterCleanup, released, bottomTransition, animated: !!animation }
+    beforeResize, afterResize, beforeCleanup, afterCleanup, released, bottomTransition, motionTiming, animated: !!animation }
 }
 
 function render(entries: UserMessageEntry[], submitted: boolean) {
@@ -108,6 +109,9 @@ function styles() {
   const response = row.querySelector<HTMLElement>('[data-chat-agent-response]')!
   return {
     responseVisibility: getComputedStyle(response).visibility,
+    responseOpacity: Number(getComputedStyle(response).opacity),
+    responseDisplay: getComputedStyle(response).display,
+    responseHeight: response.getBoundingClientRect().height,
     responseChildVisibility: response.firstElementChild ? getComputedStyle(response.firstElementChild).visibility : null,
     responseText: response.textContent,
     opacity: Number(getComputedStyle(row).opacity) * Number(getComputedStyle(bubble).opacity),
@@ -146,9 +150,14 @@ Object.assign(window, {
       delay: animation.effect!.getTiming().delay,
       easing: getComputedStyle(bubble).animationTimingFunction,
     }))
+    const milliseconds = (token: string) => Number.parseFloat(token) * (token.trim().endsWith('ms') ? 1 : 1000)
+    const duration = milliseconds(getComputedStyle(bubble).getPropertyValue('--internal-chat-start-motion-duration'))
+    const fadeDuration = milliseconds(getComputedStyle(bubble).getPropertyValue('--interaction-duration'))
+    const responseTimings = responseFrame.getAnimations().map(animation => animation.effect!.getTiming())
     for (const animation of animations) animation.pause()
     const path = []
-    for (const time of [0, 81.25, 162.5, 243.75, 324, 325]) {
+    for (const time of [0, duration / 4, duration / 2, duration * 3 / 4, duration - 1, duration,
+      duration + fadeDuration / 4, duration + fadeDuration / 2, duration + fadeDuration]) {
       for (const animation of animations) animation.currentTime = time
       path.push({ time, ...styles() })
     }
@@ -185,7 +194,7 @@ Object.assign(window, {
     const result = {
       confirmAt, height: innerHeight, sourceTop, path,
       reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-      timings, sameRow, sameBubble, sameAnimations, historicalRowClips,
+      duration, fadeDuration, timings, responseTimings, sameRow, sameBubble, sameAnimations, historicalRowClips,
       before, afterConfirmation, afterCleanup, settled, final,
     }
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
