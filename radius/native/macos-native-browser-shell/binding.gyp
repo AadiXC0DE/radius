@@ -40,6 +40,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsControl.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeAppUpdateControl.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeAgentControlView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeAgentDotFieldView.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeUpdateControl.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeDownloadsPopover.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeFindInPage.swift",

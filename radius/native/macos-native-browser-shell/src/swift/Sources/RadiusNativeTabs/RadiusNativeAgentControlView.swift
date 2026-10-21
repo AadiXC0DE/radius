@@ -183,9 +183,7 @@ private final class RadiusNativeAgentControlButton: NSButton {
 
 private final class RadiusNativeAgentWashView: NSView {
   var dark = false { didSet { if oldValue != dark { needsDisplay = true } } }
-  private let dots = CAShapeLayer()
-  private var collapsedDots: CGPath?
-  private var dotSize = NSSize.zero
+  private let dots = RadiusNativeAgentDotFieldView(frame: .zero)
   private let blue = NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 1)
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
@@ -195,8 +193,7 @@ private final class RadiusNativeAgentWashView: NSView {
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     layer?.cornerRadius = 8
     layer?.masksToBounds = true
-    dots.fillColor = blue.withAlphaComponent(0.52).cgColor
-    layer?.addSublayer(dots)
+    addSubview(dots)
     setAccessibilityElement(false)
     setAccessibilityHidden(true)
   }
@@ -204,56 +201,11 @@ private final class RadiusNativeAgentWashView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
-    updateDots()
+    dots.frame = bounds
     needsDisplay = true
   }
 
-  private func updateDots() {
-    guard dotSize != bounds.size else { return }
-    dotSize = bounds.size
-    let path = CGMutablePath(), collapsed = CGMutablePath()
-    let w = bounds.width, h = bounds.height
-    // One composited halftone layer, with radius (rather than opacity) tapering
-    // smoothly to zero at the inner boundary of each corner's field.
-    for (right, bottom, secondary) in [(false, false, true), (true, false, false),
-      (false, true, false), (true, true, true)] {
-      let reachX = min(secondary ? 110 : 210, w * (secondary ? 0.16 : 0.30))
-      let reachY = min(secondary ? 85 : 180, h * (secondary ? 0.14 : 0.26))
-      guard reachX > 0, reachY > 0 else { continue }
-      for y in stride(from: CGFloat(7), to: reachY, by: 12) {
-        for x in stride(from: CGFloat(7), to: reachX, by: 12) {
-          let distance = sqrt(pow(x / reachX, 2) + pow(y / reachY, 2))
-          let t = max(0, 1 - distance)
-          let radius = 1.2 * t * t * (3 - 2 * t)
-          let point = CGPoint(x: right ? w - x : x, y: bottom ? h - y : y)
-          path.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius,
-            width: radius * 2, height: radius * 2))
-          // Matching path topology lets Core Animation grow every circle
-          // about its own center without timers or one layer per dot.
-          collapsed.addEllipse(in: CGRect(origin: point, size: .zero))
-        }
-      }
-    }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    dots.removeAnimation(forKey: "agent-dots-entrance")
-    dots.frame = bounds
-    dots.path = path
-    collapsedDots = collapsed
-    CATransaction.commit()
-  }
-
-  func animateEntrance() {
-    updateDots()
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-      let collapsedDots, let path = dots.path else { return }
-    let growth = CABasicAnimation(keyPath: "path")
-    growth.fromValue = collapsedDots
-    growth.toValue = path
-    growth.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
-    growth.timingFunction = CAMediaTimingFunction(name: .easeOut)
-    dots.add(growth, forKey: "agent-dots-entrance")
-  }
+  func animateEntrance() { dots.animateEntrance() }
 
   override func draw(_ dirtyRect: NSRect) {
     guard let ctx = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }

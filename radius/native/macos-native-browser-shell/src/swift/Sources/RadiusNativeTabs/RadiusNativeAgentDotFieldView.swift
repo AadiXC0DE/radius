@@ -1,0 +1,187 @@
+import AppKit
+import MetalKit
+
+/// One transparent native draw covers the claimed viewport. The shader changes
+/// dot radius in overlapping travelling waves, without per-dot layers or timers.
+final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
+  private static let renderer = RadiusNativeAgentDotRenderer()
+  private var startedAt: CFTimeInterval?
+  private var windowObservers: [NSObjectProtocol] = []
+  private var accessibilityObserver: NSObjectProtocol?
+  private var reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  private let fallback = CAShapeLayer()
+
+  override var isOpaque: Bool { false }
+  override var isFlipped: Bool { true }
+
+  init(frame: NSRect) {
+    super.init(frame: frame, device: Self.renderer?.device)
+    colorPixelFormat = .bgra8Unorm
+    clearColor = MTLClearColorMake(0, 0, 0, 0)
+    framebufferOnly = true
+    preferredFramesPerSecond = 30
+    isPaused = true
+    enableSetNeedsDisplay = true
+    delegate = self
+    layer?.isOpaque = false
+    (layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    layer?.cornerRadius = 8
+    layer?.masksToBounds = true
+    setAccessibilityElement(false)
+    setAccessibilityHidden(true)
+    if Self.renderer == nil {
+      fallback.fillColor = NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 0.32).cgColor
+      layer?.addSublayer(fallback)
+    }
+    accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.setReducedMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+  }
+
+  required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  deinit {
+    windowObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    windowObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    windowObservers.removeAll()
+    if let window {
+      for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+        NSWindow.didDeminiaturizeNotification] {
+        windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+          [weak self] _ in self?.updatePlayback()
+        })
+      }
+    }
+    updatePlayback()
+  }
+
+  override func viewDidHide() { super.viewDidHide(); updatePlayback() }
+  override func viewDidUnhide() { super.viewDidUnhide(); updatePlayback() }
+
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(size)
+    if Self.renderer == nil {
+      let path = CGMutablePath()
+      for y in stride(from: CGFloat(6), to: size.height, by: 12) {
+        for x in stride(from: CGFloat(6), to: size.width, by: 12) {
+          path.addEllipse(in: CGRect(x: x - 0.65, y: y - 0.65, width: 1.3, height: 1.3))
+        }
+      }
+      CATransaction.begin(); CATransaction.setDisableActions(true)
+      fallback.frame = bounds; fallback.path = path
+      CATransaction.commit()
+    }
+    updatePlayback()
+  }
+
+  func animateEntrance() {
+    startedAt = CACurrentMediaTime()
+    updatePlayback()
+  }
+
+  func setReducedMotion(_ value: Bool) {
+    reducedMotion = value
+    updatePlayback()
+  }
+
+  private func updatePlayback() {
+    let visible = window?.isVisible == true && window?.isMiniaturized == false
+      && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty
+    let running = visible && startedAt != nil && !reducedMotion && Self.renderer != nil
+    isPaused = !running
+    enableSetNeedsDisplay = !running
+    if visible && !running { needsDisplay = true }
+  }
+
+  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+    if isPaused { needsDisplay = true }
+  }
+
+  func draw(in view: MTKView) {
+    guard let renderer = Self.renderer, !bounds.isEmpty,
+      let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
+    let elapsed = startedAt.map { CACurrentMediaTime() - $0 } ?? 0
+    let entrance = reducedMotion ? 1 : min(1, elapsed / (RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000))
+    renderer.draw(pass: pass, size: bounds.size, drawableSize: drawableSize,
+      time: elapsed, entrance: entrance, animated: !reducedMotion, drawable: drawable)
+  }
+}
+
+/// The pipeline is compiled once and shared across claimed panes. The long
+/// ambient cycle is intentionally independent of the 80 ms interaction token.
+final class RadiusNativeAgentDotRenderer {
+  let device: MTLDevice
+  private let queue: MTLCommandQueue
+  private let pipeline: MTLRenderPipelineState
+
+  init?() {
+    guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+    do {
+      let library = try device.makeLibrary(source: Self.shader, options: nil)
+      let descriptor = MTLRenderPipelineDescriptor()
+      descriptor.vertexFunction = library.makeFunction(name: "agentDotVertex")
+      descriptor.fragmentFunction = library.makeFunction(name: "agentDotFragment")
+      descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+      pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+      self.device = device
+      self.queue = queue
+    } catch {
+      NSLog("Radius agent dot shader unavailable: %@", String(describing: error))
+      return nil
+    }
+  }
+
+  @discardableResult
+  func draw(pass: MTLRenderPassDescriptor, size: CGSize, drawableSize: CGSize,
+    time: Double, entrance: Double, animated: Bool, drawable: CAMetalDrawable? = nil) -> MTLCommandBuffer? {
+    guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+    // Two float4 values keep Swift/MSL layout identical, including alignment.
+    var uniforms = [SIMD4<Float>(Float(size.width), Float(size.height), Float(drawableSize.width), Float(drawableSize.height)),
+      SIMD4<Float>(Float(time.truncatingRemainder(dividingBy: 576)), Float(entrance), animated ? 1 : 0, 0)]
+    encoder.setRenderPipelineState(pipeline)
+    uniforms.withUnsafeMutableBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 0) }
+    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    encoder.endEncoding()
+    if let drawable { buffer.present(drawable) }
+    buffer.commit()
+    return buffer
+  }
+
+  private static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+    vertex float4 agentDotVertex(uint id [[vertex_id]]) {
+      float2 p = float2((id << 1) & 2, id & 2);
+      return float4(p * 2.0 - 1.0, 0, 1);
+    }
+    fragment float4 agentDotFragment(float4 position [[position]], constant float4 *u [[buffer(0)]]) {
+      float2 point = position.xy * u[0].xy / u[0].zw;
+      float2 center = (floor(point / 12.0) + 0.5) * 12.0;
+      float t = u[1].x;
+      // Broad diagonal currents cross a slower radial ripple. Neighboring dots
+      // breathe together, then separate as the three wave phases drift.
+      float diagonal = sin(dot(center, float2(0.017, 0.013)) - t * (2.0 * M_PI_F / 6.4));
+      float crosswave = sin(dot(center, float2(-0.011, 0.021)) + t * (2.0 * M_PI_F / 9.6));
+      float ripple = sin(length(center - u[0].xy * float2(0.72, 0.28)) * 0.024 - t * (2.0 * M_PI_F / 12.8));
+      float field = 0.5 + 0.25 * diagonal + 0.16 * crosswave + 0.09 * ripple;
+      float growth = smoothstep(0.10, 0.90, field);
+      float radius = mix(0.08, 1.15, growth);
+      radius = mix(0.65, radius, u[1].z) * smoothstep(0.0, 1.0, u[1].y);
+      float distance = length(point - center);
+      float aa = max(0.25, fwidth(distance) * 0.5);
+      float alpha = (1.0 - smoothstep(max(0.0, radius - aa), radius + aa, distance)) * 0.42;
+      if (radius <= 0.0) alpha = 0.0;
+      // CAMetalLayer composites premultiplied alpha over the native blue wash.
+      return float4(float3(0.49, 0.69, 0.94) * alpha, alpha);
+    }
+    """
+}
