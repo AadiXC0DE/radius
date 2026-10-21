@@ -1218,8 +1218,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       alphaValue > 0.01
     else { return nil }
     if item.kind == .groupSpacer || item.kind == .groupEmpty { return nil }
-    // The added spacing belongs to the tab body, never its close button.
-    if !bounds.contains(localPoint) { return self }
+    // Share the hover target through row spacing without extending close buttons.
+    if !bounds.contains(localPoint) { return nearestSplitSegment(at: localPoint) ?? self }
     if item.kind == .groupHeader {
       return groupHeaderView?.hitTest(localPoint) ?? self
     }
@@ -1228,7 +1228,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       for segment in splitSegmentViews.values where !segment.isHidden {
         if let hit = segment.hitTest(localPoint) { return hit }
       }
-      return self
+      return nearestSplitSegment(at: localPoint) ?? self
     }
     if !closeButton.isHidden {
       let closePoint = closeButton.convert(localPoint, from: self)
@@ -1358,14 +1358,17 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       updatePresentation(animated: false)
       if item.segments.count <= 1 { onHover?(item, self, next) }
     }
-    let segment = pointInWindow.flatMap { point in
-      splitSegmentViews.values.filter { !$0.isHidden }.min {
-        abs($0.convert(point, from: nil).x - $0.bounds.midX)
-          < abs($1.convert(point, from: nil).x - $1.bounds.midX)
-      }
-    }
+    let segment = pointInWindow.flatMap { nearestSplitSegment(at: convert($0, from: nil)) }
     for view in splitSegmentViews.values where view !== segment { view.setPointerHovered(false) }
     segment?.setPointerHovered(true)
+  }
+
+  private func nearestSplitSegment(at point: CGPoint) -> RadiusNativeSplitSegmentView? {
+    // Presentation order gives hover and clicks the same tie-break at a divider.
+    item.segments.compactMap { splitSegmentViews[$0.id] }.filter { !$0.isHidden }.min {
+      abs($0.convert(point, from: self).x - $0.bounds.midX)
+        < abs($1.convert(point, from: self).x - $1.bounds.midX)
+    }
   }
 
   func setDraggingPresentation(_ isDragging: Bool) {
