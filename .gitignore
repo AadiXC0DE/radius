@@ -45,6 +45,8 @@ Thumbs.db
 .agents/*
 !.agents/skills/
 .agents/skills/*
+!.agents/skills/attach-pr-visual-evidence/
+!.agents/skills/attach-pr-visual-evidence/**
 !.agents/skills/electron-worktree-development/
 !.agents/skills/electron-worktree-development/**
 !.agents/skills/radius-local-electron/
