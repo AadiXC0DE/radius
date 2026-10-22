@@ -1,0 +1,3 @@
+*.pem -text
+verification.properties text eol=lf
+openssl.cnf text eol=lf
