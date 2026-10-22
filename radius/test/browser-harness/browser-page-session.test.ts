@@ -197,13 +197,13 @@ class FakeDebugger extends EventEmitter {
   }
 }
 
-function makeSession() {
+function makeSession(getZoomFactor = () => 1) {
   const fakeDebugger = new FakeDebugger()
   const wc = {
     id: 123,
     debugger: fakeDebugger,
     getURL: () => 'https://example.test/path',
-    getZoomFactor: () => 1,
+    getZoomFactor,
     isDestroyed: () => false,
     once: () => undefined,
   } as unknown as WebContents
@@ -261,6 +261,54 @@ test('recording cannot trust a failed restore or a detached emulation owner', as
   await session.applyViewportEmulation(params, 0.5)
   fakeDebugger.emit('detach', {}, 'target_closed')
   assert.equal(session.recordingGeometry.updating, true)
+})
+
+test('debugger detach publishes a recording gap without reading native zoom during teardown', async () => {
+  let tearingDown = false
+  let zoomReads = 0
+  const { fakeDebugger, session } = makeSession(() => {
+    zoomReads++
+    // Electron can destroy its zoom controller before isDestroyed() becomes true.
+    assert.equal(tearingDown, false, 'native zoom is unavailable during target-closed detach')
+    return 1.5
+  })
+  await session.applyViewportEmulation({ width: 1024, height: 640, scale: 0.5, deviceScaleFactor: 0, mobile: false })
+  const before = session.recordingGeometry
+  const seen: typeof before[] = []
+  const unsubscribe = session.recordingGeometryHistory.subscribe(() => {
+    seen.push(session.recordingGeometry)
+  })
+  const safeReads = zoomReads
+  tearingDown = true
+  fakeDebugger.attached = false
+  fakeDebugger.emit('detach', {}, 'target closed')
+  const gap = session.recordingGeometry
+  assert.equal(zoomReads, safeReads)
+  assert.deepEqual(gap, { ...before, revision: before.revision + 1, changedAtMs: gap.changedAtMs, updating: true })
+  assert.deepEqual(session.recordingGeometryHistory.snapshot().at(-1), gap)
+  assert.deepEqual(seen, [gap], 'reentrant recording subscribers must remain safe')
+  await session.detach()
+  assert.equal(zoomReads, safeReads, 'releasing an already detached session must also be safe')
+  assert.equal(seen.length, 2, 'the subscriber must not be removed after a failed native read')
+  unsubscribe()
+})
+
+test('recording zoom refreshes while live and after detached viewport ownership is restored', async () => {
+  let zoom = 1.25
+  const { session } = makeSession(() => zoom)
+  assert.equal(session.recordingGeometry.zoomFactor, 1.25)
+  zoom = 1.5
+  assert.equal(session.recordingGeometry.zoomFactor, 1.5)
+  await session.attach()
+  await session.detach()
+  zoom = 2
+  assert.equal(session.recordingGeometry.zoomFactor, 1.5)
+  assert.equal(session.recordingGeometry.updating, true)
+  await session.clearViewportEmulation()
+  assert.equal(session.recordingGeometry.zoomFactor, 2)
+  assert.equal(session.recordingGeometry.updating, false)
+  zoom = 1.75
+  assert.equal(session.recordingGeometry.zoomFactor, 1.75)
 })
 
 test('owned viewport dimensions include scrollbars consistently for evidence and recording', async () => {

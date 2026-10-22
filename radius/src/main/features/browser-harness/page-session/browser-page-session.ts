@@ -128,6 +128,7 @@ export class BrowserPageSession {
   private viewportChangedAtMs = 0
   private viewportUpdatesInFlight = 0
   private viewportGeometryValid = true
+  private recordingZoomFactor = 1
   readonly recordingGeometryHistory = new RecordingGeometryHistory()
 
   constructor(wc: WebContents) {
@@ -851,13 +852,19 @@ export class BrowserPageSession {
   /** Published directly by the main process; no renderer or website evaluation. */
   get recordingGeometry(): AgentHarnessRecordingGeometry {
     const params = this.viewportEmulation?.params
+    // A target-closed debugger detach can run after Electron destroys its zoom
+    // controller but before isDestroyed() becomes true. Keep invalid geometry
+    // (including synchronous history subscribers) entirely off that native API.
+    if (this.viewportGeometryValid && !this.wc.isDestroyed()) {
+      this.recordingZoomFactor = this.wc.getZoomFactor()
+    }
     return {
       revision: this.viewportRevision,
       changedAtMs: this.viewportChangedAtMs,
       updating: this.viewportUpdatesInFlight > 0 || !this.viewportGeometryValid,
       viewport: params && params.width > 0 && params.height > 0 ? { width: params.width, height: params.height } : null,
       scale: params?.scale ?? 1,
-      zoomFactor: this.wc.isDestroyed() ? 1 : this.wc.getZoomFactor(),
+      zoomFactor: this.recordingZoomFactor,
     }
   }
 
