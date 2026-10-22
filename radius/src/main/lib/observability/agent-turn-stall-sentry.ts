@@ -1,3 +1,4 @@
+import { normalizeBrowserTelemetryTool } from '@inspector/contracts'
 import { stallPhase, type TurnStallReport } from './agent-turn-stall-monitor'
 import { withSentryMain } from './sentry-runtime'
 
@@ -6,6 +7,7 @@ import { withSentryMain } from './sentry-runtime'
 export function reportTurnStallToSentry(report: TurnStallReport): void {
   const { state, context } = report
   const phase = stallPhase(state)
+  const tool = normalizeBrowserTelemetryTool(state.pendingToolName?.replace(/^.*[./]/, ''))
   const seconds = Math.round(report.silentMs / 1000)
   const common = {
     requestId: context.requestId,
@@ -31,7 +33,7 @@ export function reportTurnStallToSentry(report: TurnStallReport): void {
     if (report.kind === 'stalled') {
       Sentry.captureMessage(`Agent turn silent for ${seconds}s (${context.provider}, ${phase})`, {
         level: 'warning',
-        tags: { component: 'agent-turn-stall', provider: context.provider, stallPhase: phase, model: context.model },
+        tags: { tool, operation: tool, error_category: 'stall', component: 'agent-turn-stall', provider: context.provider, stallPhase: phase, model: context.model },
         extra: common,
         fingerprint: ['agent-turn-stall', context.provider, phase],
       })
@@ -48,7 +50,7 @@ export function reportTurnStallToSentry(report: TurnStallReport): void {
     if (report.kind === 'ended-stalled') {
       Sentry.captureMessage(`Agent turn ended after ${seconds}s silence (${context.provider}, ${phase})`, {
         level: 'warning',
-        tags: { component: 'agent-turn-stall', provider: context.provider, stallPhase: phase, model: context.model, outcome: report.endKind },
+        tags: { tool, operation: tool, error_category: 'stall', component: 'agent-turn-stall', provider: context.provider, stallPhase: phase, model: context.model, outcome: report.endKind },
         extra: common,
         fingerprint: ['agent-turn-stall-ended', context.provider, phase],
       })

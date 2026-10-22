@@ -690,6 +690,7 @@ export class ChatTurnService {
       requestId: request.requestId,
       turnId,
       now,
+      provider: source,
     })
     const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
@@ -817,7 +818,7 @@ export class ChatTurnService {
       requestId,
       request: { ...base.request, messages: [], activeTurnIndex },
     }
-    const controlLease = createBrowserHarnessControlLease({ requestId, turnId, now })
+    const controlLease = createBrowserHarnessControlLease({ requestId, turnId, now, provider: args.source })
     const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId,

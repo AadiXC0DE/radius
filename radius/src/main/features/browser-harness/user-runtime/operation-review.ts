@@ -1,3 +1,4 @@
+import { beginBrowserAction, beginBrowserOperationMetric, recordBrowserApiError } from '../telemetry/scope.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isActionReceipt, isPageObservationReceipt } from './after-action.ts'
 import { isCompletedPartialAction } from './partial-cell.ts'
@@ -155,6 +156,17 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
           const current = activeReview.getStore() ?? { start, finish, dispatch, wrap }
           const rawArgs = args.map((arg) => arg && typeof arg === 'object' ? originals.get(arg) ?? arg : arg)
           const entry = current.start(method, args)
+          // Key is the API verb, never the path containing locator arguments.
+          const finishAction = isActionReceipt(key) ? beginBrowserAction() : undefined
+          let finishOperation: ((failed: boolean) => void) | undefined
+          const finishMetric = (failed: boolean) => {
+            finishOperation ??= beginBrowserOperationMetric()
+            finishOperation(failed)
+            finishAction?.(failed)
+          }
+          const noteApiError = (error: unknown) => {
+            if (/^(?:tab|browser|page|cdp|radiuswright|playwright)(?:[.(]|$)/.test(method)) recordBrowserApiError(error)
+          }
           try {
             const result = runWithBrowserOperation({
               assertActive: () => {},
@@ -170,8 +182,10 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
               const label = args.length ? `(${JSON.stringify(entry?.args.value ?? []).slice(0, 200)})` : '()'
               return current.wrap(result, method + label)
             }
+            finishOperation = beginBrowserOperationMetric()
             if (result && typeof result.then === 'function') {
               const wrapped = result.then((returned: unknown) => {
+                finishMetric(Boolean(returned && typeof returned === 'object' && Object.getOwnPropertyDescriptor(returned, 'ok')?.value === false))
                 current.finish(entry, returned)
                 if (Array.isArray(returned)) {
                   // Keep the verbs findLinks/search attach to their result
@@ -179,14 +193,15 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
                   return preserveOwnFunctionProps(returned, returned.map((item, index) => hasMethods(item) ? current.wrap(item, `${method}()[${index}]`) : item))
                 }
                 return hasMethods(returned) ? current.wrap(returned, method + '()') : returned
-              }, (error: unknown) => { current.finish(entry, error, true); throw error })
+              }, (error: unknown) => { finishMetric(true); noteApiError(error); current.finish(entry, error, true); throw error })
               // Lazy verb lists (`findLinks(...).all()` without awaiting first) are
               // promises with methods attached; re-attach them to the wrapped promise.
               return preserveOwnFunctionProps(result, wrapped)
             }
+            finishMetric(Boolean(result && typeof result === 'object' && Object.getOwnPropertyDescriptor(result, 'ok')?.value === false))
             current.finish(entry, result)
             return result
-          } catch (error) { current.finish(entry, error, true); throw error }
+          } catch (error) { finishMetric(true); noteApiError(error); current.finish(entry, error, true); throw error }
         }
       },
     })

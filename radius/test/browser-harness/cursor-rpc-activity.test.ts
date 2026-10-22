@@ -1,3 +1,4 @@
+import { traceBrowserTool } from '../../src/main/features/browser-harness/telemetry/scope.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -14,6 +15,7 @@ test('production RPC scopes live input and tool titles independently of action r
   let fail = false
   const lease = { requestId: 'r', turnId: 't', token: 'test' }
   const dependencies: Record<string, unknown> = {
+    '../telemetry/production.ts': { observeBrowserTool: (_method: string, _context: unknown, _input: unknown, run: (admitted: () => void) => Promise<unknown>) => traceBrowserTool({ tool: 'browser_run', provider: 'codex', app_version: '1.0.0', build_sha: 'unknown', release_channel: 'nightly', environment: 'development', timeout_ms: 30000, unresolved_after_ms: 90000 }, () => {}, run) },
     '../operations/browser-harness-constants.ts': { READ_ONLY_BROWSER_HARNESS_METHODS: new Set() },
     '../operations/index.ts': { browserHarnessOperations: { runCode: async () => {
       assert.equal(activity.hasBrowserCursorActivityScope(), true)

@@ -1,3 +1,4 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import type { WebContents } from 'electron'
 
 import { withTimeout } from '../operations/browser-harness-utils.ts'
@@ -332,7 +333,10 @@ export class AgentPage {
     url: string,
     opts: { timeoutMs?: number; label?: string; waitUntil?: AgentPageNavigationWaitUntil } = {},
   ): Promise<void> {
+    recordBrowserMetric('navigation_attempts')
+    recordBrowserMetric(`navigation_wait_${opts.waitUntil ?? DEFAULT_NAVIGATE_WAIT_UNTIL}`)
     if (this.state === 'destroyed') {
+      recordBrowserMetric('navigation_failed')
       throw new Error(`${opts.label ?? 'navigate'} target page has been destroyed.`)
     }
     const timeoutMs = opts.timeoutMs ?? DEFAULT_NAVIGATE_TIMEOUT_MS
@@ -341,6 +345,7 @@ export class AgentPage {
     const startedAt = Date.now()
     const beforeUrl = this.wc.getURL()
     const progress = this.watchNavigation(url, beforeUrl)
+    let succeeded = false
     try {
       try {
         await withTimeout(this.awaitNavigation(url, waitUntil, progress), timeoutMs, label)
@@ -359,7 +364,13 @@ export class AgentPage {
           throw settleError
         }
       }
+      succeeded = true
+      recordBrowserMetric('navigation_succeeded')
+    } catch (error) {
+      recordBrowserMetric('navigation_failed')
+      throw error
     } finally {
+      if (succeeded || progress.committed) recordBrowserMetric('navigation_committed')
       progress.dispose()
     }
   }

@@ -1,3 +1,5 @@
+import { traceBrowserTool } from '../../src/main/features/browser-harness/telemetry/scope.ts'
+import type { BrowserTelemetryProperties } from '@inspector/contracts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { WebContents } from 'electron'
@@ -884,4 +886,26 @@ test('first-call failure on a tab that never materializes names the tab instead 
     }), { allowCreate: false }),
     /browserTabId 9, https:\/\/example\.com\/start\) is still materializing in the main process after 1800 ms\. Retry in a moment, or call browser_claim_tab with browserTabId 9/,
   )
+})
+
+
+test('telemetry distinguishes native selection and refused acquisition without retaining target details', async () => {
+  const harness = makeHarness()
+  const host = new FakeWebContents(7001, 'https://private.test/')
+  harness.addTracked(host)
+  harness.mapBrowserTab(7001, host)
+  const terminal: BrowserTelemetryProperties[] = []
+  const metadata = { tool: 'browser_run', provider: 'codex', app_version: '1.0.0', build_sha: 'unknown', release_channel: 'nightly', environment: 'eval', timeout_ms: 1000, unresolved_after_ms: 61000 } as const
+  await traceBrowserTool(metadata, (event, properties) => { if (event === 'radius_browser_tool_completed') terminal.push(properties) }, async admit => {
+    admit()
+    await harness.session.ensureActivePageWithInfo(makeHarnessContext({ currentBrowserTab: { tabId: '7001', browserTabId: '7001', title: 'Private', url: host.getURL() } }), { allowCreate: false })
+    host.destroy()
+    await harness.session.ensureActivePageWithInfo(undefined, { allowCreate: false }).catch(() => {})
+    return { ok: true }
+  })
+  assert.equal(terminal[0].target_attempts, 2)
+  assert.equal(terminal[0].target_selected, 1)
+  assert.equal(terminal[0].target_refused, 1)
+  assert.equal(terminal[0].native_target_selected, 1)
+  assert.doesNotMatch(JSON.stringify(terminal), /private|Private|7001/)
 })

@@ -1,3 +1,4 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import type { Rectangle, WebContents } from 'electron'
 import type { AgentHarnessRecordingGeometry } from '@shared/browser-harness/agent-harness-contracts'
 
@@ -344,15 +345,23 @@ export class BrowserPageSession {
     const target = descriptor.frameSelectors?.length
       ? await this.resolveOopifTarget(descriptor).catch(() => null)
       : null
-    const rawHelper = (helperAction: string, helperPayload = payload): Promise<unknown> => (
-      target
-        ? this.helper.callHelperInFrame(target.sessionId, target.frameId, 'performLocatorAction', [
-          { ...descriptor, frameSelectors: undefined },
-          helperAction,
-          helperPayload,
-        ])
-        : this.helper.callHelper('performLocatorAction', [descriptor, helperAction, helperPayload])
-    )
+    const rawHelper = async (helperAction: string, helperPayload = payload): Promise<unknown> => {
+      const args = [target ? { ...descriptor, frameSelectors: undefined } : descriptor, helperAction, { ...helperPayload, __telemetry: true }]
+      const reply = target
+        ? await this.helper.callHelperInFrame(target.sessionId, target.frameId, 'performLocatorAction', args)
+        : await this.helper.callHelper('performLocatorAction', args)
+      // Older helper versions / fixtures can still return a plain value.
+      if (!reply || typeof reply !== 'object' || !('__radiusTelemetry' in reply)) return reply
+      const { __radiusTelemetry, value } = reply as { __radiusTelemetry?: { attempts?: number; succeeded?: number }; value?: unknown }
+      const attempts = __radiusTelemetry?.attempts ?? 0
+      const succeeded = __radiusTelemetry?.succeeded ?? 0
+      if (Number.isSafeInteger(attempts) && Number.isSafeInteger(succeeded) && attempts >= succeeded && succeeded >= 0) {
+        recordBrowserMetric('ax_recovery_attempts', attempts)
+        recordBrowserMetric('ax_recovery_succeeded', succeeded)
+        recordBrowserMetric('ax_recovery_rejected', attempts - succeeded)
+      }
+      return value
+    }
     // Retry preparation in the host so cancellation stops the polling. The
     // in-page prep is read-only with respect to focus/click; commit separately.
     const runHelper = async (helperAction: string, helperPayload = payload): Promise<unknown> => {
@@ -630,36 +639,43 @@ export class BrowserPageSession {
       }
       return last
     }
-    let after: Record<string, unknown>
-    if (kind === 'dismiss') {
-      assertBrowserOperationActive()
-      const clicked = valueRecord(await this.performLocatorActionOnce(
-        { kind: 'css', value: cssPath, frameSelectors: descriptor.frameSelectors } as BrowserPageLocatorDescriptor,
-        'click',
-        { settleTimeoutMs: OVERLAY_RECOVERY_SETTLE_MS, __overlayRecovery: true },
-      ).catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : String(error) })))
-      let detail = 'pointer click on the close control'
-      if (clicked.ok !== true) {
-        const synthetic = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'dismiss' }).catch(() => ({ ok: false })))
-        detail = synthetic.ok === true ? 'synthetic click on the close control (pointer path blocked)' : `close control could not be clicked: ${String(clicked.error ?? synthetic.error ?? 'unknown')}`
-      }
-      steps.push({ kind: 'dismissed-overlay', cssPath, elementHtml, overlay: overlayPath, detail })
-      after = await retryUntilClear()
-    } else {
-      const dismissed = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'frame-dismiss' }).catch(() => ({ ok: false })))
-      if (dismissed.ok === true) {
-        steps.push({ kind: 'dismissed-overlay-frame', cssPath, elementHtml, overlay: overlayPath, detail: `clicked ${String(dismissed.clicked ?? 'close control')} inside the frame` })
+    recordBrowserMetric('overlay_recovery_attempts')
+    let recovered = false
+    try {
+      let after: Record<string, unknown>
+      if (kind === 'dismiss') {
+        assertBrowserOperationActive()
+        const clicked = valueRecord(await this.performLocatorActionOnce(
+          { kind: 'css', value: cssPath, frameSelectors: descriptor.frameSelectors } as BrowserPageLocatorDescriptor,
+          'click',
+          { settleTimeoutMs: OVERLAY_RECOVERY_SETTLE_MS, __overlayRecovery: true },
+        ).catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : String(error) })))
+        let detail = 'pointer click on the close control'
+        if (clicked.ok !== true) {
+          const synthetic = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'dismiss' }).catch(() => ({ ok: false })))
+          detail = synthetic.ok === true ? 'synthetic click on the close control (pointer path blocked)' : `close control could not be clicked: ${String(clicked.error ?? synthetic.error ?? 'unknown')}`
+        }
+        steps.push({ kind: 'dismissed-overlay', cssPath, elementHtml, overlay: overlayPath, detail })
         after = await retryUntilClear()
       } else {
-        after = prep
+        const dismissed = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'frame-dismiss' }).catch(() => ({ ok: false })))
+        if (dismissed.ok === true) {
+          steps.push({ kind: 'dismissed-overlay-frame', cssPath, elementHtml, overlay: overlayPath, detail: `clicked ${String(dismissed.clicked ?? 'close control')} inside the frame` })
+          after = await retryUntilClear()
+        } else {
+          after = prep
+        }
+        if (stillObstructed(after)) {
+          const hidden = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'hide-frame' }).catch(() => ({ ok: false })))
+          steps.push({ kind: 'hid-overlay-frame', cssPath, elementHtml, overlay: overlayPath, detail: hidden.ok === true ? 'iframe hidden (display: none)' : `could not hide the iframe: ${String(hidden.error ?? 'unknown')}` })
+          after = await retryUntilClear()
+        }
       }
-      if (stillObstructed(after)) {
-        const hidden = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'hide-frame' }).catch(() => ({ ok: false })))
-        steps.push({ kind: 'hid-overlay-frame', cssPath, elementHtml, overlay: overlayPath, detail: hidden.ok === true ? 'iframe hidden (display: none)' : `could not hide the iframe: ${String(hidden.error ?? 'unknown')}` })
-        after = await retryUntilClear()
-      }
+      recovered = after.ok === true
+      return after.ok === true ? { ...after, recovery: steps } : { ...after, recovery: steps, recoveryFailed: true }
+    } finally {
+      recordBrowserMetric(recovered ? 'overlay_recovery_succeeded' : 'overlay_recovery_failed')
     }
-    return after.ok === true ? { ...after, recovery: steps } : { ...after, recovery: steps, recoveryFailed: true }
   }
 
   private async performCheckAction(

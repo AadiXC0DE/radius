@@ -1,3 +1,4 @@
+import { observeBrowserTool } from '../telemetry/production.ts'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
 import { READ_ONLY_BROWSER_HARNESS_METHODS } from '../operations/browser-harness-constants.ts'
@@ -31,29 +32,32 @@ class BrowserHarnessService {
     const context = payload.params?.context
     const input = payload.params?.input
     const method = payload.method ?? ''
-    if (!READ_ONLY_BROWSER_HARNESS_METHODS.has(method)) {
-      assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
-    }
-    try {
-      const title = input && typeof input === 'object' && 'title' in input && typeof input.title === 'string'
-        ? input.title : undefined
-      // Nested browser calls may supply a more descriptive title than the
-      // outer tool event. Only the start changes it, never input or completion.
-      if (title?.trim()) setBrowserHarnessCursorLabel(context?.controlLease, title)
-      return await withBrowserCursorActivity((targetId, activity) => {
-        return updateBrowserHarnessCursorActivity(context?.controlLease, targetId, activity, title)
-      }, async () => {
-        const page = browserSessions.peek(context)?.activePage
-        if (page?.isLive()) updateBrowserHarnessCursorActivity(context?.controlLease, page.wc.id, {
-          action: method === 'browser_navigate' ? 'navigate' : 'read',
-        }, title)
-        return await this.dispatch(payload, context, input)
-      }, () => assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness'),
-      shouldAnimateBrowserHarnessCursorInput)
-    } catch (error) {
-      await this.snapshotRpcFailure(method, context, error)
-      throw error
-    }
+    return observeBrowserTool(method, context, input, async (admitted) => {
+      if (!READ_ONLY_BROWSER_HARNESS_METHODS.has(method)) {
+        assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
+      }
+      admitted()
+      try {
+        const title = input && typeof input === 'object' && 'title' in input && typeof input.title === 'string'
+          ? input.title : undefined
+        // Nested browser calls may supply a more descriptive title than the
+        // outer tool event. Only the start changes it, never input or completion.
+        if (title?.trim()) setBrowserHarnessCursorLabel(context?.controlLease, title)
+        return await withBrowserCursorActivity((targetId, activity) => {
+          return updateBrowserHarnessCursorActivity(context?.controlLease, targetId, activity, title)
+        }, async () => {
+          const page = browserSessions.peek(context)?.activePage
+          if (page?.isLive()) updateBrowserHarnessCursorActivity(context?.controlLease, page.wc.id, {
+            action: method === 'browser_navigate' ? 'navigate' : 'read',
+          }, title)
+          return await this.dispatch(payload, context, input)
+        }, () => assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness'),
+        shouldAnimateBrowserHarnessCursorInput)
+      } catch (error) {
+        await this.snapshotRpcFailure(method, context, error)
+        throw error
+      }
+    })
   }
 
   // `full` action-trace mode only: record the bound page at the moment a

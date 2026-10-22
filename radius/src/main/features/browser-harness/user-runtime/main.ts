@@ -1,3 +1,4 @@
+import { recordBrowserCellFailure, recordBrowserLateCompletion, recordBrowserMetric } from '../telemetry/scope.ts'
 import type { WebContents } from 'electron'
 import { Script } from 'node:vm'
 
@@ -607,6 +608,8 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       cellGuard.noteStale(`Blocked checkpoint "${entry.claim}" recorded by timed-out cell #${cellGuard.epoch}.`)
       return
     }
+    recordBrowserMetric(entry.ok ? 'checkpoint_passed' : 'checkpoint_failed')
+    if (entry.decisive && !entry.ok) recordBrowserMetric('decisive_checkpoint_failed')
     verificationLedger.push(entry)
     applyCheckpointToReleaseGuard(releaseGuard, entry)
   }
@@ -661,6 +664,12 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     ])
     if (raced !== TIMED_OUT) {
       result = raced
+      // A busy event loop can resolve the cell's promise before the expired
+      // deadline timer gets its turn. Record elapsed-deadline completion too.
+      if (cellDeadline.remainingMs() <= 0) {
+        lateCompletion = 'after-deadline'
+        recordBrowserLateCompletion(lateCompletion)
+      }
     } else {
       // Grace 1 — natural settle: a deliberate tail (a release, a click commit)
       // usually lands within moments of the deadline. Effects that complete
@@ -669,6 +678,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       if (natural.settled === 'resolved') {
         result = natural.value
         lateCompletion = 'after-deadline'
+        recordBrowserLateCompletion(lateCompletion)
       } else if (natural.settled === 'rejected') {
         // A real cell error that lost the race by a hair — surface it as such.
         throw natural.error
@@ -686,6 +696,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
         if (afterAbort.settled === 'resolved') {
           result = afterAbort.value
           lateCompletion = 'after-abort'
+          recordBrowserLateCompletion(lateCompletion)
         } else {
           // A rejection here is almost always the abort unwinding, not new
           // information — report the timeout. The epoch fence owns the rest.
@@ -711,6 +722,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       const reason: FailureSnapshotReason = /^browser_run timed out after/.test(thrown.message) ? 'cell-timeout' : 'cell-error'
       await snapshotFailure(reason, thrown.message).catch(() => null)
     }
+    recordBrowserCellFailure(thrown)
     failure = thrown.message
   } finally {
     operationReview.close()
@@ -820,6 +832,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     // the model's working memory (which demonstrably drops entries under load).
     ...((() => {
       const snapshot = constraintStore.snapshot()
+      if (snapshot) {
+        recordBrowserMetric('constraint_total', snapshot.total)
+        recordBrowserMetric('constraint_unmet', snapshot.unmet.length)
+      }
       return snapshot ? { taskConstraints: snapshot } : {}
     })()),
     session: {

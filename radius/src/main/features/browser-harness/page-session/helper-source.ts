@@ -2149,10 +2149,17 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     action: string,
     payload: Record<string, unknown> = {},
   ) => {
-    const nodes = resolve(document, descriptor)
-    if (payload.__review !== true) return dispatchLocatorAction(descriptor, action, payload, nodes)
-    const review = describeReviewTargets(nodes)
-    return { __radiusReview: review, value: await dispatchLocatorAction(descriptor, action, payload, nodes) }
+    const probe = { attempts: 0, succeeded: 0 }
+    const previousProbe = axRecoveryProbe
+    let nodes: Element[]
+    try {
+      axRecoveryProbe = probe
+      nodes = resolve(document, descriptor)
+    } finally { axRecoveryProbe = previousProbe }
+    const value = payload.__review !== true
+      ? await dispatchLocatorAction(descriptor, action, payload, nodes)
+      : { __radiusReview: describeReviewTargets(nodes), value: await dispatchLocatorAction(descriptor, action, payload, nodes) }
+    return payload.__telemetry === true ? { __radiusTelemetry: probe, value } : value
   }
   const dispatchLocatorAction = async (
     descriptor: LocatorDescriptor,
@@ -2865,7 +2872,9 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     axRefByNode.set(node, ref)
     axNodeByRef.set(ref, new WeakRef(node))
   }
+  let axRecoveryProbe: { attempts: number; succeeded: number } | undefined
   const reanchorAxRef = (rawRef: unknown): { node: Element; info: AxRefReanchor } | null => {
+    if (axRecoveryProbe) axRecoveryProbe.attempts += 1
     const ref = normalizeAxRef(rawRef)
     const meta = axRefMeta.get(ref)
     if (!meta || meta.doc !== documentTokenFor(document)) return null
@@ -2905,6 +2914,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       }
     }
     if (!candidate) return null
+    if (axRecoveryProbe) axRecoveryProbe.succeeded += 1
     rebindAxRef(ref, candidate)
     const info: AxRefReanchor = { ref, by, role: meta.role, name: meta.name, cssPath: cssPathFor(candidate) }
     axRefMeta.set(ref, { ...meta, cssPath: info.cssPath })

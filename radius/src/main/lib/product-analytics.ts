@@ -1,3 +1,7 @@
+import { isBrowserTelemetryEvent, normalizeBrowserTelemetryProperties, type BrowserTelemetryEvent, type BrowserTelemetryProperties } from '@inspector/contracts'
+import { createBrowserTelemetryDelivery, type BrowserTelemetryDeliveryResult } from './browser-telemetry-delivery'
+import { withSentryMain } from './observability/sentry-runtime'
+
 import { app, BrowserWindow, ipcMain, net, powerMonitor } from 'electron'
 
 import { getInstallId } from '@main/lib/install-id'
@@ -67,6 +71,55 @@ async function sendProductAnalyticsEvent(
   } catch {
     return false
   }
+}
+
+// The browser RPC is the producer. Renderer IPC cannot invent tool starts.
+const browserDelivery = createBrowserTelemetryDelivery({
+  send: async ({ event, properties }) => {
+    const baseUrl = getBackendBaseUrl()
+    if (!baseUrl) return 'rejected'
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race<BrowserTelemetryDeliveryResult>([
+        (async () => {
+          const token = await getWorkOSAuthAccessToken().catch(() => null)
+          if (controller.signal.aborted) return 'retry'
+          if (!token) return 'unauthenticated'
+          const response = await net.fetch(new URL(ANALYTICS_ENDPOINT_PATH, `${baseUrl}/`).toString(), {
+            method: 'POST', signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ event, properties }),
+          })
+          if (response.ok) return 'sent'
+          return response.status === 408 || response.status === 429 || response.status >= 500 ? 'retry' : 'rejected'
+        })(),
+        new Promise<BrowserTelemetryDeliveryResult>(resolve => {
+          timer = setTimeout(() => { controller.abort(); resolve('retry') }, 5_000)
+          timer.unref?.()
+        }),
+      ])
+    } catch { return 'retry' }
+    finally { if (timer) clearTimeout(timer) }
+  },
+  health: (health) => {
+    // No payloads/credentials. Aggregate losses so an outage cannot flood Sentry.
+    browserDeliveryDropped += health.dropped
+    if (Date.now() - lastBrowserDeliveryHealthAt < 30_000) return
+    lastBrowserDeliveryHealthAt = Date.now()
+    withSentryMain(Sentry => Sentry.logger.warn('browser.telemetry.delivery_loss', {
+      ...health, dropped: browserDeliveryDropped, component: 'browser-telemetry',
+    }))
+    browserDeliveryDropped = 0
+  },
+})
+let browserDeliveryDropped = 0
+let lastBrowserDeliveryHealthAt = 0
+
+export function captureBrowserProductAnalyticsEvent(event: BrowserTelemetryEvent, raw: BrowserTelemetryProperties): void {
+  if (!isBrowserTelemetryEvent(event)) return
+  const properties = normalizeBrowserTelemetryProperties(event, raw)
+  if (properties) browserDelivery.enqueue({ event, properties })
 }
 
 export function captureNuxProductAnalyticsEvent(

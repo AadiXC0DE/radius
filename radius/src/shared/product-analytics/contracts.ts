@@ -1,3 +1,5 @@
+import { isBrowserTelemetryEvent, normalizeBrowserTelemetryProperties, type BrowserTelemetryEvent, type BrowserTelemetryProperties } from '@inspector/contracts'
+
 export const PRODUCT_ANALYTICS_CAPTURE_CHANNEL = 'browser-shell:product-analytics:capture'
 
 export const PRODUCT_ANALYTICS_NUX_EVENTS = [
@@ -101,6 +103,7 @@ export type ProductAnalyticsEvent =
   | 'radius_message_sent'
   | 'radius_omnibox_search'
   | ProductAnalyticsNuxEvent
+  | BrowserTelemetryEvent
 
 export const PRODUCT_ANALYTICS_DIMENSION_MAX_LENGTH = 200
 
@@ -177,7 +180,8 @@ function normalizeNuxAction(value: unknown): ProductAnalyticsNuxAction | undefin
 export function normalizeProductAnalyticsProperties(
   event: ProductAnalyticsEvent,
   value: unknown,
-): ProductAnalyticsProperties | ProductAnalyticsNuxProperties | undefined {
+): ProductAnalyticsProperties | ProductAnalyticsNuxProperties | BrowserTelemetryProperties | undefined {
+  if (isBrowserTelemetryEvent(event)) return normalizeBrowserTelemetryProperties(event, value)
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined
   }

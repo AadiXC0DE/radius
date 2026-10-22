@@ -1,3 +1,4 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** Authority follows async continuations, including locators saved between cells. */
@@ -5,11 +6,18 @@ type OperationScope = { assertActive: () => void; onDispatch?: (method: string) 
 const activeOperation = new AsyncLocalStorage<OperationScope>()
 
 export function assertBrowserOperationActive(): void {
-  activeOperation.getStore()?.assertActive()
+  try { activeOperation.getStore()?.assertActive() } catch (error) {
+    recordBrowserMetric('late_effects_blocked')
+    throw error
+  }
 }
 
 export function noteBrowserInputDispatch(method: string): void {
-  assertBrowserOperationActive()
+  try { assertBrowserOperationActive() } catch (error) {
+    recordBrowserMetric('late_input_blocked')
+    throw error
+  }
+  recordBrowserMetric('input_dispatches')
   activeOperation.getStore()?.onDispatch?.(method)
 }
 

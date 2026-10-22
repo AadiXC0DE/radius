@@ -1,3 +1,4 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import type { WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
@@ -194,6 +195,24 @@ export class AgentBrowserSession {
       allowCreateOnLostTarget?: boolean
     } = {},
   ): Promise<{ page: AgentPage; created: boolean }> {
+    recordBrowserMetric('target_attempts')
+    try {
+      const result = await this.resolveActivePageWithInfo(context, options)
+      recordBrowserMetric('target_selected')
+      return result
+    } catch (error) {
+      recordBrowserMetric('target_refused')
+      throw error
+    }
+  }
+
+  private async resolveActivePageWithInfo(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions & {
+      allowCreate?: boolean
+      allowCreateOnLostTarget?: boolean
+    } = {},
+  ): Promise<{ page: AgentPage; created: boolean }> {
     const { allowCreate = true, allowCreateOnLostTarget, ...createOptions } = options
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
@@ -358,6 +377,26 @@ export class AgentBrowserSession {
    * active target behind. The renderer claim is rolled back by the caller.
    */
   async bindWebContentsForControl(
+    wc: WebContents,
+    options: {
+      rendererManaged?: boolean
+      context?: RadiusAgentHostBrowserHarnessContext
+      expectedUrl?: string
+      emulateBackground?: boolean
+    } = {},
+  ): Promise<AgentPage> {
+    recordBrowserMetric('target_attempts')
+    try {
+      const page = await this.prepareWebContentsForControl(wc, options)
+      recordBrowserMetric('target_selected')
+      return page
+    } catch (error) {
+      recordBrowserMetric('target_refused')
+      throw error
+    }
+  }
+
+  private async prepareWebContentsForControl(
     wc: WebContents,
     options: {
       rendererManaged?: boolean
@@ -587,9 +626,10 @@ export class AgentBrowserSession {
       let miss: SeedMiss = { reason: 'lookup-miss', browserTabId: id }
       for (const lookup of lookups) {
         const wc = lookup(id)
-        if (!wc) continue
+        if (!wc) { recordBrowserMetric('native_target_lookup_miss'); continue }
         const liveUrl = safeUrl(wc)
         if (isChatSurfaceUrl(liveUrl)) {
+          recordBrowserMetric('native_target_refused')
           miss = { reason: 'chat-surface', browserTabId: id, liveUrl }
           continue
         }
@@ -605,13 +645,16 @@ export class AgentBrowserSession {
         // durably binding the wrong tab.
         const identity = browserTabIdentityOf(wc)
         if (identity !== null && identity !== id) {
+          recordBrowserMetric('native_target_refused')
           miss = { reason: 'wrong-tab', browserTabId: id, liveUrl }
           continue
         }
         if (identity !== id && expectedUrls.length > 0 && !expectedUrls.some((expected) => urlCorroborates(liveUrl, expected))) {
+          recordBrowserMetric('native_target_refused')
           miss = { reason: 'url-mismatch', browserTabId: id, liveUrl }
           continue
         }
+        recordBrowserMetric('native_target_selected')
         return this.bindWebContents(wc, { context })
       }
       this.lastSeedMiss = miss
