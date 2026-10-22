@@ -136,7 +136,7 @@
     "release:dry-run": "pnpm build:mac:unsigned"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.286",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.308",
     "@anthropic-ai/sdk": "^0.93.0",
     "@contextcompany/api": "^1.0.2",
     "@contextcompany/custom": "^1.0.1",
