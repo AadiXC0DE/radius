@@ -23,6 +23,7 @@ export const BrowserObserveParams: JsonSchema = {
     format: { type: 'string', enum: ['png', 'jpeg'] },
     quality: { type: 'number', description: 'JPEG quality from 1 to 100.' },
     timeoutMs: { type: 'number', description: 'Optional timeout from 100 to 10000 milliseconds.' },
+    quietMs: { type: 'number', description: 'Wait up to this many milliseconds for stable page signals before observing. 0 (default) observes immediately; maximum 5000.' },
   },
 }
 

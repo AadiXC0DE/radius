@@ -1,3 +1,29 @@
+type BrowserPageReviewRect = { x: number; y: number; width: number; height: number }
+
+/**
+ * Where the elements a locator resolved to sat when it was used, as measured by
+ * the in-page helper (`describeReviewTargets`). Reviewer context only.
+ */
+export type BrowserPageLocatorReadReview = {
+  viewport?: { width: number; height: number; scrollX?: number; scrollY?: number; documentWidth?: number; documentHeight?: number }
+  read: {
+    total: number
+    counted: number
+    counts: Partial<Record<'visible' | 'covered' | 'offscreen' | 'hidden', number>>
+    matches: Array<{ text?: string; path?: string; rect: BrowserPageReviewRect | null; visibility: 'visible' | 'covered' | 'offscreen' | 'hidden' }>
+  }
+}
+
+export type BrowserPageLocatorHooks = {
+  /**
+   * The top-level viewport point an action is about to act on (its pointer
+   * input, or the element a keyboard action targets).
+   */
+  onPoint?: (point: BrowserPagePoint) => void
+  /** Where the resolved elements sat, for operations that are not pointer actions. */
+  onRead?: (review: BrowserPageLocatorReadReview) => void
+}
+
 export type BrowserPagePoint = {
   x: number
   y: number
@@ -47,9 +73,18 @@ export type BrowserPageAxSnapshot = {
   mode: 'full' | 'diff'
   /** Changed line count for diff mode; null for a full tree. */
   changed: number | null
+  /** True when the walk stopped at its wall-clock budget and the tree is partial. */
+  budgetExceeded: boolean
+  /** Wall-clock time the in-page walk took. */
+  elapsedMs: number
+  /** True when the walk emitted no element lines (document mid-replacement / nothing visible); text carries the marker. */
+  empty?: boolean
 }
 
 export type BrowserPageLocatorDescriptor = {
+  /** Internal snapshot guards: never rebind a widget choice after replacement. */
+  documentToken?: string
+  expectedText?: string
   kind: BrowserPageLocatorKind
   value: string
   valuePattern?: string

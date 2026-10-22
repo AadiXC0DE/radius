@@ -23,6 +23,9 @@ import {
 import {
   AGENT_HARNESS_CREATE_SESSION_CHANNEL,
   AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+  AGENT_HARNESS_RECORDING_GEOMETRY_CHANNEL,
+  AGENT_HARNESS_RECORDING_TRANSPORT_CHANNEL,
+  type AgentHarnessRecordingGeometry,
   BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL,
   type AgentHarnessCreateSessionRequest,
   type AgentHarnessCreateSessionResponse,
@@ -81,6 +84,10 @@ export const browserHarnessSyntheticInputApi = {
 }
 
 export const agentHarnessApi = {
+  getRecordingTransport: () => ipcRenderer.invoke(AGENT_HARNESS_RECORDING_TRANSPORT_CHANNEL) as Promise<{ url: string; token: string }>,
+  getRecordingGeometry: (targetId: string) => ipcRenderer.invoke(
+    AGENT_HARNESS_RECORDING_GEOMETRY_CHANNEL, targetId,
+  ) as Promise<AgentHarnessRecordingGeometry | null>,
   createBrowserHarnessSession: (request: AgentHarnessCreateSessionRequest = {}) => {
     return ipcRenderer.invoke(
       AGENT_HARNESS_CREATE_SESSION_CHANNEL,

@@ -1,4 +1,11 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import type { Rectangle, WebContents } from 'electron'
+import type { AgentHarnessRecordingGeometry } from '@shared/browser-harness/agent-harness-contracts'
+
+import { RecordingGeometryHistory } from './recording-geometry-history.ts'
+import { assertBrowserOperationActive } from './operation-scope.ts'
+import { runSettleLoop } from './settle-loop.ts'
+
 
 import { CdpTransport } from './cdp-transport.ts'
 import {
@@ -31,6 +38,8 @@ import type {
   BrowserPageKeypressInput,
   BrowserPageLocatorDescriptor,
   BrowserPageMouseButton,
+  BrowserPageLocatorHooks,
+  BrowserPageLocatorReadReview,
   BrowserPagePoint,
   BrowserPageScreenshotOptions,
   BrowserPageScreenshotResult,
@@ -41,11 +50,19 @@ import type {
 /** How long check()/uncheck() waits for the control's state to flip after the click. */
 const CHECK_STATE_SETTLE_MS = 500
 const CHECK_STATE_POLL_MS = 50
+// Obstructed-action recovery: after dismissing (or hiding) the overlay the
+// engine waits this long for the original target to become hittable again.
+const OVERLAY_RECOVERY_SETTLE_MS = 1_500
+const OVERLAY_RECOVERY_MIN_SETTLE_MS = 250
+const OVERLAY_RECOVERY_POLL_MS = 100
 /** How long a frame action waits for an out-of-process frame's session to register after attach. */
 const OOPIF_ATTACH_WAIT_MS = 3_000
 /** Frame-scoped misses on a still-loading / not-yet-attached frame are retried within this budget. */
 const FRAME_SETTLE_DEFAULT_MS = 5_000
 const FRAME_SETTLE_POLL_MS = 150
+// Longest a single attempt may spend in the in-page settle loop for a
+// frame-scoped locator; the outer loop re-resolves the frame chain between attempts.
+const FRAME_ATTEMPT_SETTLE_MS = 600
 
 /**
  * Every device-metrics override this session sends keeps the native view at
@@ -59,6 +76,21 @@ const FRAME_SETTLE_POLL_MS = 150
  */
 function withViewportOverrideDefaults(params: ViewportEmulationParams): ViewportEmulationParams {
   return { dontSetVisibleSize: true, ...params }
+}
+
+// A cross-origin frame's helper measures in that frame's own coordinates: move
+// the boxes to the top-level viewport and drop the frame's viewport, which is
+// not the one the recording shows.
+function frameReadReview(review: BrowserPageLocatorReadReview, offsetX: number, offsetY: number): BrowserPageLocatorReadReview {
+  return {
+    read: {
+      ...review.read,
+      matches: review.read.matches.map((match) => ({
+        ...match,
+        rect: match.rect ? { ...match.rect, x: match.rect.x + offsetX, y: match.rect.y + offsetY } : null,
+      })),
+    },
+  }
 }
 
 function isFrameScopedMiss(result: unknown): boolean {
@@ -92,6 +124,11 @@ export class BrowserPageSession {
    * so input dispatch knows the CSS→widget scale.
    */
   private viewportEmulation: { params: ViewportEmulationParams; inputScale: number } | null = null
+  private viewportRevision = 0
+  private viewportChangedAtMs = 0
+  private viewportUpdatesInFlight = 0
+  private viewportGeometryValid = true
+  readonly recordingGeometryHistory = new RecordingGeometryHistory()
 
   constructor(wc: WebContents) {
     this.wc = wc
@@ -101,12 +138,22 @@ export class BrowserPageSession {
     this.transport = new CdpTransport(wc, {
       onMainFrameReset: () => this.helper?.onMainFrameReset(),
       onMainExecutionContextDestroyed: () => this.helper?.onMainExecutionContextDestroyed(),
-      onDetach: () => this.helper?.onDetach(),
+      onDetach: () => {
+        this.helper?.onDetach()
+        // Chromium may discard emulation when this debugger session detaches.
+        // Do not keep advertising the old transform to a concurrent recorder.
+        this.viewportGeometryValid = false
+        this.viewportRevision++
+        this.viewportChangedAtMs = Date.now()
+        this.recordingGeometryHistory.record(this.recordingGeometry)
+      },
       onAttachedTarget: (sessionId) => this.helper
         ? this.helper.ensureHelperInstalled(sessionId)
         : Promise.resolve(),
     })
     this.helper = new HelperWorld(this.transport)
+    this.viewportChangedAtMs = Date.now()
+    this.recordingGeometryHistory.record(this.recordingGeometry)
   }
 
   async send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> {
@@ -183,7 +230,7 @@ export class BrowserPageSession {
   }
 
   /** Accessibility-tree snapshot with `[ref=eN]` handles; `root` scopes to one ref. */
-  async axSnapshot(options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto' } = {}): Promise<BrowserPageAxSnapshot> {
+  async axSnapshot(options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto'; budgetMs?: number } = {}): Promise<BrowserPageAxSnapshot> {
     const record = valueRecord(await this.helper.callHelper('axSnapshot', [options]))
     return {
       text: typeof record.text === 'string' ? record.text : '',
@@ -194,12 +241,20 @@ export class BrowserPageSession {
       maxChars: Number(record.maxChars) || 0,
       mode: record.mode === 'diff' ? 'diff' : 'full',
       changed: typeof record.changed === 'number' ? record.changed : null,
+      budgetExceeded: record.budgetExceeded === true,
+      elapsedMs: Number(record.elapsedMs) || 0,
+      empty: record.empty === true,
     }
   }
 
   /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */
   async compactObserve(): Promise<Record<string, unknown>> {
     return valueRecord(await this.helper.callHelper('compactObserve', []))
+  }
+
+  /** Page-observed state: URL params, applied filters, result count (see helper pageFacts). */
+  async pageFacts(): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('pageFacts', []))
   }
 
   /** Visible links matching text/href substrings, with locators. */
@@ -223,12 +278,18 @@ export class BrowserPageSession {
     return valueRecord(await this.helper.callHelper('inspectPage', [options]))
   }
 
+  /**
+   * `hooks` are notifications for people watching or reviewing the run; the
+   * action never waits on them and its result is unaffected. A frame-scoped
+   * retry may report more than once.
+   */
   async performLocatorAction(
     descriptor: BrowserPageLocatorDescriptor,
     action: string,
     payload: Record<string, unknown> = {},
+    hooks: BrowserPageLocatorHooks = {},
   ): Promise<unknown> {
-    if (!descriptor.frameSelectors?.length) return this.performLocatorActionOnce(descriptor, action, payload)
+    if (!descriptor.frameSelectors?.length) return this.performLocatorActionOnce(descriptor, action, payload, hooks)
     // Frame-scoped locators: a miss while the frame's document is still the
     // initial about:blank / loading, or while its cross-site document has not
     // yet attached as an out-of-process session, is not final. Re-resolve the
@@ -236,8 +297,19 @@ export class BrowserPageSession {
     // settled frame still fails fast.
     const budgetMs = Math.max(0, Number(payload.settleTimeoutMs) || 0) || FRAME_SETTLE_DEFAULT_MS
     const deadline = Date.now() + budgetMs
+    const hasSettleBudget = Math.max(0, Number(payload.settleTimeoutMs) || 0) > 0
     while (true) {
-      const result = await this.performLocatorActionOnce(descriptor, action, payload)
+      // Each attempt resolves the frame chain anew (same-process placeholder →
+      // out-of-process session once the cross-site document commits), so the
+      // in-page settle loop must not swallow the whole budget on one attempt:
+      // a frame-scoped miss inside the first attempt would otherwise poll the
+      // placeholder for 5 s and leave this loop nothing to retry with
+      // (H9-iframe-below-fold-cross-site, 5/5 failures before this cap).
+      const remainingMs = Math.max(0, deadline - Date.now())
+      const attemptPayload = hasSettleBudget
+        ? { ...payload, settleTimeoutMs: Math.min(remainingMs, FRAME_ATTEMPT_SETTLE_MS) }
+        : payload
+      const result = await this.performLocatorActionOnce(descriptor, action, attemptPayload, hooks)
       if (!isFrameScopedMiss(result) || Date.now() >= deadline) return result
       // `frameScopeState` is an action of the in-page performLocatorAction
       // dispatcher (same entry point as the locator actions), not a top-level
@@ -258,7 +330,12 @@ export class BrowserPageSession {
     descriptor: BrowserPageLocatorDescriptor,
     action: string,
     payload: Record<string, unknown> = {},
+    hooks: BrowserPageLocatorHooks = {},
   ): Promise<unknown> {
+    assertBrowserOperationActive()
+    const { onPoint, onRead } = hooks
+    const settleBudget = Math.max(0, Number(payload.settleTimeoutMs) || 0)
+    const deadline = Date.now() + settleBudget
     // A cross-origin iframe's DOM lives in its own CDP session, invisible to the
     // main isolated world. When the locator crosses such a boundary, resolve the
     // frame chain over CDP and run the in-page helper inside the deepest frame's
@@ -268,30 +345,124 @@ export class BrowserPageSession {
     const target = descriptor.frameSelectors?.length
       ? await this.resolveOopifTarget(descriptor).catch(() => null)
       : null
-    const runHelper = (helperAction: string): Promise<unknown> => (
-      target
-        ? this.helper.callHelperInFrame(target.sessionId, target.frameId, 'performLocatorAction', [
-          { ...descriptor, frameSelectors: undefined },
-          helperAction,
-          payload,
-        ])
-        : this.helper.callHelper('performLocatorAction', [descriptor, helperAction, payload])
-    )
+    const rawHelper = async (helperAction: string, helperPayload = payload): Promise<unknown> => {
+      const args = [target ? { ...descriptor, frameSelectors: undefined } : descriptor, helperAction, { ...helperPayload, __telemetry: true }]
+      const reply = target
+        ? await this.helper.callHelperInFrame(target.sessionId, target.frameId, 'performLocatorAction', args)
+        : await this.helper.callHelper('performLocatorAction', args)
+      // Older helper versions / fixtures can still return a plain value.
+      if (!reply || typeof reply !== 'object' || !('__radiusTelemetry' in reply)) return reply
+      const { __radiusTelemetry, value } = reply as { __radiusTelemetry?: { attempts?: number; succeeded?: number }; value?: unknown }
+      const attempts = __radiusTelemetry?.attempts ?? 0
+      const succeeded = __radiusTelemetry?.succeeded ?? 0
+      if (Number.isSafeInteger(attempts) && Number.isSafeInteger(succeeded) && attempts >= succeeded && succeeded >= 0) {
+        recordBrowserMetric('ax_recovery_attempts', attempts)
+        recordBrowserMetric('ax_recovery_succeeded', succeeded)
+        recordBrowserMetric('ax_recovery_rejected', attempts - succeeded)
+      }
+      return value
+    }
+    // Retry preparation in the host so cancellation stops the polling. The
+    // in-page prep is read-only with respect to focus/click; commit separately.
+    const runHelper = async (helperAction: string, helperPayload = payload): Promise<unknown> => {
+      assertBrowserOperationActive()
+      if (!helperAction.endsWith('Prep') && helperAction !== 'checkedStateInfo') return rawHelper(helperAction, helperPayload)
+      return runSettleLoop({
+        probe: async () => {
+          assertBrowserOperationActive()
+          const result = valueRecord(await rawHelper(helperAction, { ...helperPayload, settleTimeoutMs: 0, deferInput: true }))
+          assertBrowserOperationActive()
+          return result
+        },
+        timeoutMs: settleBudget ? Math.max(0, deadline - Date.now()) : 0, pollMs: 50,
+        now: Date.now, wait: ms => new Promise(resolve => setTimeout(resolve, ms)), hiddenGraceMs: 2_500,
+      })
+    }
+    const commitPrepared = async (prep: Record<string, unknown>, action: 'focusPrepared' | 'clickPrepared') => {
+      assertBrowserOperationActive()
+      return valueRecord(await runHelper(action, { preparedRef: prep.preparedRef, allowDescendantFocus: payload.key !== undefined }))
+    }
     const offsetX = target?.offsetX ?? 0
     const offsetY = target?.offsetY ?? 0
+    // Pointer route for a target inside an out-of-process iframe. `child`
+    // (default): Input.* on the OOPIF's own CDP session with frame-local
+    // coordinates. `top`: the page session at top-level coordinates scaled for
+    // viewport emulation, which Chromium is supposed to route to the child.
+    // Under a scaled device-metrics override (the docked-chat desktop viewport
+    // every fleet task runs with) the `top` route never reached the frame: the
+    // speedo/backcountry Attentive overlay and the Trader Joe's store-locator
+    // frame took ok clicks/fills with no effect (arm B, Oct 2026), and the
+    // overlay-frames replay cases record zero click events inside the frame
+    // for `top` and the right target for `child` (Tart VM, Oct 6 2026).
+    // RADIUS_OOPIF_INPUT_ROUTE=top|child-scaled|top-unscaled remain as
+    // diagnostics.
+    const oopifRoute = target ? (process.env.RADIUS_OOPIF_INPUT_ROUTE?.trim() || 'child') : 'top'
+    const framePoint = (px: number, py: number): { x: number; y: number } => (
+      oopifRoute.startsWith('child') ? { x: px, y: py } : { x: offsetX + px, y: offsetY + py }
+    )
+    const frameInputSend = (method: string, params?: Record<string, unknown>): Promise<CdpResult> => {
+      if (oopifRoute === 'top-unscaled' || !target) return this.transport.sendJson(method, params ?? {})
+      const input = params ?? {}
+      // The child CDP session consumes frame-local coordinates, while the
+      // native cursor lives over the top-level widget. Keep both transforms.
+      const cursorParams = Number.isFinite(Number(input.x)) && Number.isFinite(Number(input.y))
+        ? scaleInputParams(method, { ...input, x: offsetX + Number(input.x), y: offsetY + Number(input.y) }, this.inputScale)
+        : input
+      const childInput = oopifRoute === 'child-scaled' ? scaleInputParams(method, input, this.inputScale) : input
+      return this.transport.sendJson(method, childInput, target.sessionId, cursorParams)
+    }
+    const pointerClick = (px: number, py: number): Promise<void> => (
+      oopifRoute === 'top' ? this.dispatchMouseClick(framePoint(px, py)) : dispatchMouseClick(frameInputSend, framePoint(px, py))
+    )
+    const pointerDoubleClick = (px: number, py: number): Promise<void> => (
+      oopifRoute === 'top' ? this.dispatchDoubleClick(framePoint(px, py)) : dispatchDoubleClick(frameInputSend, framePoint(px, py))
+    )
+    const pointerMove = (px: number, py: number): Promise<void> => (
+      oopifRoute === 'top' ? this.dispatchMouseMove(framePoint(px, py)) : dispatchMouseMove(frameInputSend, framePoint(px, py))
+    )
+    // Keyboard stays on the page session: Chromium routes key/IME input to the
+    // browser-level focused frame, and an in-frame `element.focus()` moves that
+    // focus (the Trader Joe's `type()` cell reached the frame input this way).
+    // A pointer click delivered to the OOPIF widget does NOT move it (OV5: the
+    // click landed on the input, then Meta+A selected the whole top document),
+    // and keys sent on the child session are dropped, so a fill into an OOPIF
+    // commits the prepared focus explicitly after its click.
+    const oopifTarget = Boolean(target) && oopifRoute !== 'top'
+    const reportPoint = (x: number, y: number): void => {
+      if (!onPoint || !Number.isFinite(x) || !Number.isFinite(y)) return
+      try {
+        onPoint({ x, y })
+      } catch {
+        // The cursor is cosmetic; it must not fail the action.
+      }
+    }
 
+    // Obstruction recovery shared by the pointer actions: a dismissable overlay
+    // (or an overlay iframe) that intercepts the hit test is cleared inside this
+    // same operation and the target retried once, instead of handing the agent
+    // an error hint that costs a model round trip to act on.
+    const recover = (prep: Record<string, unknown>, prepAction: string) => this.recoverObstructedPrep(prep, {
+      descriptor, payload, prepAction, rawHelper, runHelper, deadline, settleBudget,
+    })
     if (action === 'check' || action === 'uncheck') {
-      return this.performCheckAction(action === 'check', runHelper, offsetX, offsetY)
+      return this.performCheckAction(action === 'check', runHelper, offsetX, offsetY, reportPoint, settleBudget ? deadline : Date.now() + CHECK_STATE_SETTLE_MS, recover, pointerClick)
     }
     if (action === 'click' || action === 'dblclick' || action === 'hover') {
-      const prep = valueRecord(await runHelper(action === 'dblclick' ? 'dblclickPrep' : action === 'hover' ? 'hoverPrep' : 'clickPrep'))
+      const prepAction = action === 'dblclick' ? 'dblclickPrep' : action === 'hover' ? 'hoverPrep' : 'clickPrep'
+      let prep = valueRecord(await runHelper(prepAction))
+      if (prep.ok !== true && action !== 'hover') prep = await recover(prep, prepAction)
       if (prep.ok !== true) return prep
-      // `{ force: true }` on a covered/hidden target already acted in-page
-      // (element.click()); a real click here would only hit the cover.
+      // Commit a forced click only after checking the operation is still live.
+      // A native click at this point would hit the covering element.
+      if (prep.deferredInput === 'click') {
+        const committed = await commitPrepared(prep, 'clickPrepared')
+        return committed.ok === true ? prep : committed
+      }
       if (prep.dispatched === true) return prep
       const point = valueRecord(prep.point)
       const x = offsetX + Number(point.x)
       const y = offsetY + Number(point.y)
+      reportPoint(x, y)
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         return {
           ...prep,
@@ -301,21 +472,24 @@ export class BrowserPageSession {
             : 'element does not have a clickable bounding box',
         }
       }
+      assertBrowserOperationActive()
       if (action === 'dblclick') {
-        await this.dispatchDoubleClick({ x, y })
+        await pointerDoubleClick(Number(point.x), Number(point.y))
       } else if (action === 'hover') {
-        await this.dispatchMouseMove({ x, y })
+        await pointerMove(Number(point.x), Number(point.y))
       } else {
-        await this.dispatchMouseClick({ x, y })
+        await pointerClick(Number(point.x), Number(point.y))
       }
       return prep
     }
     if (action === 'fill' || action === 'clear' || action === 'replaceText') {
-      const prep = valueRecord(await runHelper('fillPrep'))
+      let prep = valueRecord(await runHelper('fillPrep'))
+      if (prep.ok !== true) prep = await recover(prep, 'fillPrep')
       if (prep.ok !== true) return prep
       const point = valueRecord(prep.point)
       const x = offsetX + Number(point.x)
       const y = offsetY + Number(point.y)
+      reportPoint(x, y)
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         return {
           ...prep,
@@ -328,8 +502,25 @@ export class BrowserPageSession {
       // Use native input for replacement so Slate/ProseMirror/Discord-style
       // editors observe real focus, selection, beforeinput/input, and text
       // insertion instead of an unsafe DOM textContent/value assignment.
-      // (A forced prep on a covered field already focused it in-page.)
-      if (prep.dispatched !== true) await this.dispatchMouseClick({ x, y })
+      assertBrowserOperationActive()
+      if (prep.deferredInput === 'focus') {
+        const focused = await commitPrepared(prep, 'focusPrepared')
+        if (focused.ok !== true) return focused
+      } else if (prep.dispatched !== true) {
+        await pointerClick(Number(point.x), Number(point.y))
+      }
+      if (oopifTarget) {
+        // Page-session keyboard does not reach an out-of-process frame under
+        // viewport emulation (OV5: after the click landed in the frame, Meta+A
+        // still selected the top document; keys on the child session were
+        // dropped; an in-frame focus() did not move the browser's focused
+        // frame either). Set the value in-frame with input/change events after
+        // the real click and say so in the trace.
+        const filled = valueRecord(await rawHelper(action))
+        if (filled.ok !== true) return filled
+        const previous = Array.isArray(prep.recovery) ? prep.recovery : []
+        return { ...prep, recovery: [...previous, { kind: 'oopif-programmatic-fill', detail: 'cross-origin frame: value set in-frame with input/change events after the pointer click (page-session keyboard cannot reach an out-of-process frame under viewport emulation)' }] }
+      }
       await this.dispatchKeypress({
         key: 'A',
         modifiers: [process.platform === 'darwin' ? 'meta' : 'control'],
@@ -343,16 +534,15 @@ export class BrowserPageSession {
       return prep
     }
     if (action === 'type' || action === 'press') {
-      const prep = valueRecord(await runHelper('clickPrep'))
+      const prep = valueRecord(await runHelper('keyboardPrep'))
       if (prep.ok !== true) return prep
-      // Cross-origin input must be focused via a real top-level click first;
-      // `insertText`/keypress dispatch to whatever frame currently holds focus.
-      if (target && prep.dispatched !== true) {
-        const point = valueRecord(prep.point)
-        const x = offsetX + Number(point.x)
-        const y = offsetY + Number(point.y)
-        if (Number.isFinite(x) && Number.isFinite(y)) await this.dispatchMouseClick({ x, y })
-      }
+      const point = valueRecord(prep.point)
+      const x = offsetX + Number(point.x)
+      const y = offsetY + Number(point.y)
+      reportPoint(x, y)
+      const focused = await commitPrepared(prep, 'focusPrepared')
+      if (focused.ok !== true) return focused
+      assertBrowserOperationActive()
       if (action === 'type') {
         await this.insertText(String(payload.value ?? ''))
       } else {
@@ -371,7 +561,20 @@ export class BrowserPageSession {
       }
       return prep
     }
-    return runHelper(action)
+    if (!onRead) return runHelper(action)
+    // The helper measures where the resolved elements sat and returns it on
+    // this same reply, so reviewing a read costs no extra round trip.
+    const reply = await runHelper(action, { ...payload, __review: true })
+    if (!reply || typeof reply !== 'object' || !('__radiusReview' in reply)) return reply
+    const { __radiusReview: review, value } = reply as { __radiusReview?: BrowserPageLocatorReadReview | null; value?: unknown }
+    if (review) {
+      try {
+        onRead(target ? frameReadReview(review, offsetX, offsetY) : review)
+      } catch {
+        // Reviewer context only.
+      }
+    }
+    return value
   }
 
   /**
@@ -383,11 +586,107 @@ export class BrowserPageSession {
    * in-page synthetic `click()` re-read synchronously and reported "element
    * is not checked" on widgets that had in fact toggled.
    */
+  /**
+   * One bounded recovery for a pointer action whose hit test landed on an
+   * overlay. `dismiss`: click the overlay's close control (real pointer path;
+   * synthetic click if that path is itself blocked) and wait for the target to
+   * become hittable. `frame`: click a close control inside a same-origin
+   * overlay iframe; if the frame still intercepts, hide it. Never applied to
+   * `clickThrough`/`force` (those would change what gets clicked), to forced
+   * actions, or to the recovery click itself. Every step is returned as
+   * `recovery` so the action trace shows what the engine did.
+   */
+  private async recoverObstructedPrep(
+    prep: Record<string, unknown>,
+    input: {
+      descriptor: BrowserPageLocatorDescriptor
+      payload: Record<string, unknown>
+      prepAction: string
+      rawHelper: (helperAction: string, helperPayload?: Record<string, unknown>) => Promise<unknown>
+      runHelper: (helperAction: string, helperPayload?: Record<string, unknown>) => Promise<unknown>
+      deadline: number
+      settleBudget: number
+    },
+  ): Promise<Record<string, unknown>> {
+    const { descriptor, payload, prepAction, rawHelper, runHelper } = input
+    if (payload.__overlayRecovery === true || payload.force === true) return prep
+    const hit = valueRecord(prep.hitTarget)
+    const recovery = valueRecord(hit.recovery)
+    const kind = typeof recovery.kind === 'string' ? recovery.kind : ''
+    const cssPath = typeof recovery.cssPath === 'string' ? recovery.cssPath : ''
+    if ((kind !== 'dismiss' && kind !== 'frame') || !cssPath) return prep
+    const overlayPath = typeof hit.cssPath === 'string' ? hit.cssPath : undefined
+    const elementHtml = typeof recovery.elementHtml === 'string' ? recovery.elementHtml : undefined
+    const steps: Array<{ kind: string; cssPath?: string; elementHtml?: string; overlay?: string; detail?: string }> = []
+    const stillObstructed = (result: Record<string, unknown>): boolean => {
+      if (result.ok === true) return false
+      const error = typeof result.error === 'string' ? result.error : ''
+      return Boolean(result.hitTarget) || error.includes('does not receive pointer events')
+    }
+    const retryBudgetMs = (): number => {
+      const remaining = input.settleBudget > 0 ? input.deadline - Date.now() : OVERLAY_RECOVERY_SETTLE_MS
+      return Math.max(OVERLAY_RECOVERY_MIN_SETTLE_MS, Math.min(OVERLAY_RECOVERY_SETTLE_MS, remaining))
+    }
+    // Retry the original prep until the overlay no longer intercepts or the
+    // small recovery budget runs out. This is the "wait for it to go away".
+    const retryUntilClear = async (): Promise<Record<string, unknown>> => {
+      const until = Date.now() + retryBudgetMs()
+      let last = valueRecord(await runHelper(prepAction, payload))
+      while (stillObstructed(last) && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, OVERLAY_RECOVERY_POLL_MS))
+        assertBrowserOperationActive()
+        last = valueRecord(await runHelper(prepAction, payload))
+      }
+      return last
+    }
+    recordBrowserMetric('overlay_recovery_attempts')
+    let recovered = false
+    try {
+      let after: Record<string, unknown>
+      if (kind === 'dismiss') {
+        assertBrowserOperationActive()
+        const clicked = valueRecord(await this.performLocatorActionOnce(
+          { kind: 'css', value: cssPath, frameSelectors: descriptor.frameSelectors } as BrowserPageLocatorDescriptor,
+          'click',
+          { settleTimeoutMs: OVERLAY_RECOVERY_SETTLE_MS, __overlayRecovery: true },
+        ).catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : String(error) })))
+        let detail = 'pointer click on the close control'
+        if (clicked.ok !== true) {
+          const synthetic = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'dismiss' }).catch(() => ({ ok: false })))
+          detail = synthetic.ok === true ? 'synthetic click on the close control (pointer path blocked)' : `close control could not be clicked: ${String(clicked.error ?? synthetic.error ?? 'unknown')}`
+        }
+        steps.push({ kind: 'dismissed-overlay', cssPath, elementHtml, overlay: overlayPath, detail })
+        after = await retryUntilClear()
+      } else {
+        const dismissed = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'frame-dismiss' }).catch(() => ({ ok: false })))
+        if (dismissed.ok === true) {
+          steps.push({ kind: 'dismissed-overlay-frame', cssPath, elementHtml, overlay: overlayPath, detail: `clicked ${String(dismissed.clicked ?? 'close control')} inside the frame` })
+          after = await retryUntilClear()
+        } else {
+          after = prep
+        }
+        if (stillObstructed(after)) {
+          const hidden = valueRecord(await rawHelper('overlayRecovery', { cssPath, kind: 'hide-frame' }).catch(() => ({ ok: false })))
+          steps.push({ kind: 'hid-overlay-frame', cssPath, elementHtml, overlay: overlayPath, detail: hidden.ok === true ? 'iframe hidden (display: none)' : `could not hide the iframe: ${String(hidden.error ?? 'unknown')}` })
+          after = await retryUntilClear()
+        }
+      }
+      recovered = after.ok === true
+      return after.ok === true ? { ...after, recovery: steps } : { ...after, recovery: steps, recoveryFailed: true }
+    } finally {
+      recordBrowserMetric(recovered ? 'overlay_recovery_succeeded' : 'overlay_recovery_failed')
+    }
+  }
+
   private async performCheckAction(
     want: boolean,
-    runHelper: (helperAction: string) => Promise<unknown>,
+    runHelper: (helperAction: string, helperPayload?: Record<string, unknown>) => Promise<unknown>,
     offsetX: number,
     offsetY: number,
+    reportPoint: (x: number, y: number) => void,
+    deadline: number,
+    recover?: (prep: Record<string, unknown>, prepAction: string) => Promise<Record<string, unknown>>,
+    pointerClick?: (px: number, py: number) => Promise<void>,
   ): Promise<unknown> {
     const wanted = want ? 'checked' : 'unchecked'
     const before = valueRecord(await runHelper('checkedStateInfo'))
@@ -396,24 +695,55 @@ export class BrowserPageSession {
     if (!want && before.isRadio === true) {
       return { ok: false, error: 'Cannot uncheck radio button. Radio buttons can only be unchecked by selecting another radio button in the same group.' }
     }
-    const prep = valueRecord(await runHelper('clickPrep'))
+    const urlBefore = this.wc.isDestroyed() ? '' : this.wc.getURL()
+    let prep = valueRecord(await runHelper('clickPrep'))
+    if (prep.ok !== true && recover) prep = await recover(prep, 'clickPrep')
     if (prep.ok !== true) return prep
-    if (prep.dispatched !== true) {
-      const point = valueRecord(prep.point)
-      const x = offsetX + Number(point.x)
-      const y = offsetY + Number(point.y)
+    const point = valueRecord(prep.point)
+    const x = offsetX + Number(point.x)
+    const y = offsetY + Number(point.y)
+    reportPoint(x, y)
+    if (prep.deferredInput === 'click') {
+      assertBrowserOperationActive()
+      const committed = valueRecord(await runHelper('clickPrepared', { preparedRef: prep.preparedRef }))
+      if (committed.ok !== true) return committed
+    } else if (prep.dispatched !== true) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         return { ...prep, ok: false, error: 'element does not have a clickable bounding box' }
       }
-      await this.dispatchMouseClick({ x, y })
+      assertBrowserOperationActive()
+      if (pointerClick) await pointerClick(Number(point.x), Number(point.y))
+      else await this.dispatchMouseClick({ x, y })
     }
-    const deadline = Date.now() + CHECK_STATE_SETTLE_MS
+    // The click happened. What follows is verification, and it must not turn a
+    // successful toggle into a failure: in fleet-50-1006-b-fixes-r1 every
+    // "element is not checked" had in fact applied its filter (the page
+    // re-rendered or navigated and the old node could no longer be read, or
+    // the widget keeps its state where no reader can see it). Report what was
+    // verified instead; a model told "not checked" clicks again and toggles
+    // the filter back off.
+    const unverified = (reason: string, extra: Record<string, unknown> = {}) => ({
+      ...prep,
+      postcondition: { state: wanted, verified: false, reason, ...extra },
+    })
+    if (before.state === 'unknown') {
+      return unverified('state is not readable on this widget', { via: before.via ?? 'none' })
+    }
+    let sawTargetGone = false
     while (true) {
+      const urlNow = this.wc.isDestroyed() ? '' : this.wc.getURL()
+      if (urlNow !== urlBefore) return unverified('the page navigated after the click', { url: urlNow })
       const after = valueRecord(await runHelper('checkedStateInfo'))
-      // 'error' = the widget exposes no checked state to verify; trust the click.
-      if (after.state === wanted || after.state === 'error') return prep
+      if (after.ok === true && after.state === wanted) {
+        return { ...prep, postcondition: { state: wanted, verified: true, ...(after.via && after.via !== 'element' ? { via: after.via } : {}), ...(after.reanchored ? { reanchored: after.reanchored } : {}) } }
+      }
+      if (after.ok === true && after.state === 'unknown') return unverified('the control re-rendered into a widget whose state is not readable', { via: after.via ?? 'none' })
+      if (after.ok !== true) sawTargetGone = true
       if (Date.now() >= deadline) {
-        return { ...prep, ok: false, error: want ? 'element is not checked' : 'element is still checked' }
+        if (sawTargetGone || after.ok !== true) {
+          return unverified('the element was replaced after the click and could not be re-found', { lastError: typeof after.error === 'string' ? after.error : undefined })
+        }
+        return { ...prep, ok: false, error: want ? 'element is not checked' : 'element is still checked', postcondition: { state: wanted, verified: false, reason: `state still reads ${String(after.state)} after the click`, via: after.via ?? 'element' } }
       }
       await new Promise((resolve) => setTimeout(resolve, CHECK_STATE_POLL_MS))
     }
@@ -518,17 +848,57 @@ export class BrowserPageSession {
     return this.viewportEmulation?.params ?? null
   }
 
+  /** Published directly by the main process; no renderer or website evaluation. */
+  get recordingGeometry(): AgentHarnessRecordingGeometry {
+    const params = this.viewportEmulation?.params
+    return {
+      revision: this.viewportRevision,
+      changedAtMs: this.viewportChangedAtMs,
+      updating: this.viewportUpdatesInFlight > 0 || !this.viewportGeometryValid,
+      viewport: params && params.width > 0 && params.height > 0 ? { width: params.width, height: params.height } : null,
+      scale: params?.scale ?? 1,
+      zoomFactor: this.wc.isDestroyed() ? 1 : this.wc.getZoomFactor(),
+    }
+  }
+
+  private beginViewportUpdate(): () => void {
+    this.viewportUpdatesInFlight++
+    this.viewportRevision++
+    this.viewportChangedAtMs = Date.now()
+    this.recordingGeometryHistory.record(this.recordingGeometry)
+    return () => {
+      this.viewportUpdatesInFlight--
+      this.viewportRevision++
+      this.viewportChangedAtMs = Date.now()
+      this.recordingGeometryHistory.record(this.recordingGeometry)
+    }
+  }
+
   /** Applies and remembers a device-metrics override owned by the harness. */
   async applyViewportEmulation(params: ViewportEmulationParams, inputScale = 1): Promise<void> {
     const sent = withViewportOverrideDefaults(params)
-    await this.transport.sendJson('Emulation.setDeviceMetricsOverride', sent)
-    this.viewportEmulation = { params: sent, inputScale }
+    const finish = this.beginViewportUpdate()
+    try {
+      await this.transport.sendJson('Emulation.setDeviceMetricsOverride', sent)
+      this.viewportEmulation = { params: sent, inputScale }
+      this.viewportGeometryValid = true
+    } catch (error) {
+      this.viewportGeometryValid = false
+      throw error
+    } finally { finish() }
   }
 
   /** Drops the harness-owned override and restores the page's real layout. */
   async clearViewportEmulation(): Promise<void> {
-    this.viewportEmulation = null
-    await this.transport.sendJson('Emulation.clearDeviceMetricsOverride', {})
+    const finish = this.beginViewportUpdate()
+    try {
+      await this.transport.sendJson('Emulation.clearDeviceMetricsOverride', {})
+      this.viewportEmulation = null
+      this.viewportGeometryValid = true
+    } catch (error) {
+      this.viewportGeometryValid = false
+      throw error
+    } finally { finish() }
   }
 
   /**
@@ -538,18 +908,19 @@ export class BrowserPageSession {
    * desktop-letterbox emulation for the rest of the turn.
    */
   async withTemporaryViewportOverride<T>(params: ViewportEmulationParams, fn: () => Promise<T>): Promise<T> {
-    await this.transport.sendJson('Emulation.setDeviceMetricsOverride', withViewportOverrideDefaults(params))
+    const finish = this.beginViewportUpdate()
     try {
+      await this.transport.sendJson('Emulation.setDeviceMetricsOverride', withViewportOverrideDefaults(params))
       return await fn()
     } finally {
-      const owned = this.viewportEmulation
-      if (owned) {
-        await this.transport
-          .sendJson('Emulation.setDeviceMetricsOverride', owned.params)
-          .catch(() => undefined)
-      } else {
-        await this.transport.sendJson('Emulation.clearDeviceMetricsOverride', {}).catch(() => undefined)
-      }
+      try {
+        const owned = this.viewportEmulation
+        if (owned) await this.transport.sendJson('Emulation.setDeviceMetricsOverride', owned.params)
+        else await this.transport.sendJson('Emulation.clearDeviceMetricsOverride', {})
+        this.viewportGeometryValid = true
+      } catch {
+        this.viewportGeometryValid = false
+      } finally { finish() }
     }
   }
 
@@ -568,8 +939,13 @@ export class BrowserPageSession {
     const cssVisual = valueRecord(result.cssVisualViewport)
     const visual = valueRecord(result.visualViewport)
     const cssViewport = Object.keys(cssVisual).length ? cssVisual : visual
-    const width = Number(cssViewport.clientWidth)
-    const height = Number(cssViewport.clientHeight)
+    // clientWidth/Height exclude classic scrollbars; the owned emulation and
+    // helper-world innerWidth/Height include them. Keep observation/screenshot
+    // coordinates on the same viewport contract as input and recording.
+    const owned = this.viewportUpdatesInFlight === 0 && this.viewportGeometryValid
+      && Number(cssViewport.scale ?? 1) === 1 ? this.viewportEmulation?.params : null
+    const width = Number(owned?.width || cssViewport.clientWidth)
+    const height = Number(owned?.height || cssViewport.clientHeight)
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
     const scrollX = Number(cssViewport.pageX ?? cssViewport.offsetX ?? 0) || 0
     const scrollY = Number(cssViewport.pageY ?? cssViewport.offsetY ?? 0) || 0

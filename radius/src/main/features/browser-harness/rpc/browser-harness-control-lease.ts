@@ -12,6 +12,7 @@ type BrowserHarnessControlLeaseRecord = {
   token: string
   lastRefreshAt: number
   state: BrowserHarnessControlLeaseState
+  provider?: string
 }
 
 // A stale lease remains addressable while its turn is active so an authorized
@@ -40,6 +41,7 @@ export function createBrowserHarnessControlLease(input: {
   requestId: string
   turnId: string
   now?: number
+  provider?: string
 }): RadiusAgentHostBrowserHarnessControlLease {
   const now = input.now ?? Date.now()
   const lease: RadiusAgentHostBrowserHarnessControlLease = {
@@ -51,6 +53,7 @@ export function createBrowserHarnessControlLease(input: {
     ...lease,
     lastRefreshAt: now,
     state: 'active',
+    provider: input.provider,
   })
   return lease
 }
@@ -123,4 +126,24 @@ export function forgetBrowserHarnessControlLeaseForTest(
   lease: RadiusAgentHostBrowserHarnessControlLease,
 ): void {
   leasesByKey.delete(leaseKey(lease))
+}
+
+/** True when this Radius process is an eval-harness worker (INSPECTOR_AGENT_HARNESS=1). */
+export function isAgentHarnessMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.INSPECTOR_AGENT_HARNESS === '1'
+}
+
+/**
+ * Whether a heartbeat timeout should keep the lease alive instead of expiring
+ * it. In harness mode there is no human whose closed chat the timeout would be
+ * protecting; a missed heartbeat means the renderer was starved. Holding is
+ * bounded by the host window: once it is gone, the lease expires as usual.
+ */
+export function shouldHoldBrowserControlOnHeartbeatTimeout(input: { harnessMode: boolean; hostAlive: boolean }): boolean {
+  return input.harnessMode && input.hostAlive
+}
+
+/** Read trusted host metadata, never an agent-supplied provider field. */
+export function browserHarnessLeaseProvider(lease: RadiusAgentHostBrowserHarnessControlLease | undefined): string | undefined {
+  return getLeaseRecord(lease)?.provider
 }

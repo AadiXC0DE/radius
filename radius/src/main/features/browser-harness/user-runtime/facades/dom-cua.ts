@@ -1,7 +1,7 @@
 import type { Rectangle, WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
-import { withTimeout, withInputTimeout } from '../../operations/browser-harness-utils.ts'
+import { withInputTimeout } from '../../operations/browser-harness-utils.ts'
 import {
   BROWSER_RUN_INPUT_TIMEOUT_MS,
   BROWSER_RUN_VISIBLE_DOM_LIMIT,
@@ -32,7 +32,7 @@ export type DomCuaFacadeOptions = {
 }
 
 async function resolveNodeCenter(wc: WebContents, nodeId: string, label: string): Promise<{ x: number; y: number; rect: Rectangle }> {
-  const rect = await withInputTimeout(getBrowserPageSession(wc).resolveDomNodeRect(nodeId), BROWSER_RUN_INPUT_TIMEOUT_MS, label) as Rectangle | null
+  const rect = await withInputTimeout(() => getBrowserPageSession(wc).resolveDomNodeRect(nodeId), BROWSER_RUN_INPUT_TIMEOUT_MS, label) as Rectangle | null
   if (!rect) throw new Error(`${label} could not resolve visible node_id ${nodeId}.`)
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, rect }
 }
@@ -83,7 +83,7 @@ export function createDomCuaFacade(options: DomCuaFacadeOptions): Record<string,
     scroll: async (input: unknown) => {
       const parsed = parseBrowserRunDomScrollInput(input)
       if (parsed.nodeId) {
-        const ok = await withTimeout((async () => {
+        const ok = await withInputTimeout(async () => {
           const rect = await getBrowserPageSession(wc).resolveDomNodeRect(parsed.nodeId ?? '').catch(() => null) as Rectangle | null
           if (rect) {
             await showBrowserRunCursor(options.cursor?.move, {
@@ -93,7 +93,7 @@ export function createDomCuaFacade(options: DomCuaFacadeOptions): Record<string,
             })
           }
           return getBrowserPageSession(wc).scrollDomNode(parsed.nodeId ?? '', parsed.deltaX, parsed.deltaY)
-        })(), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.dom_cua.scroll')
+        }, BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.dom_cua.scroll')
         if (!ok) throw new Error(`tab.dom_cua.scroll could not resolve scrollable node_id ${parsed.nodeId}.`)
         await options.recordAction?.({
           action: 'SCROLL',

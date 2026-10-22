@@ -242,6 +242,13 @@ async function bootstrapRenderer(): Promise<void> {
     })
     startupDebug('renderer:native-shell-initialized')
 
+    if (window.browserShell.isAgentHarnessEnabled) {
+      const { installRendererAgentHarnessBridge } = await import(
+        '@renderer/features/browser-harness/renderer-agent-harness-bridge'
+      )
+      installRendererAgentHarnessBridge()
+    }
+
     const appElement = document.getElementById('app')
     if (!appElement) {
       startupDebug('renderer:missing-app-root')

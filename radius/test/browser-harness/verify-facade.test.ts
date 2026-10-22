@@ -160,6 +160,19 @@ test('non-decisive checkpoint never captures a screenshot', async () => {
   assert.equal(captureCalls, 0)
 })
 
+test('passing page checks report missing or suspect visual evidence independently', async () => {
+  for (const capture of [
+    async () => { throw new Error('capture timed out') },
+    async () => ({ screenshot: { evidence: { status: 'suspect', reason: 'uniform-image' } }, image: { data: 'blank' } }),
+  ]) {
+    const { facade, ledger } = makeFacade('https://example.test', capture)
+    const result = await facade.checkpoint({ claim: 'Text found', assert: [{ ok: true, matcher: 'toContainText', target: 'table' }], decisive: true })
+    assert.equal(result.ok, true)
+    assert.ok(['missing', 'suspect'].includes(result.visualEvidence!.status))
+    assert.deepEqual(result.visualEvidence, ledger[0].visualEvidence)
+  }
+})
+
 test('matchers auto-retry transient state and pass once it settles', async () => {
   const { facade } = makeFacade('https://shop.example/x')
   // A locator that reports hidden on the first two reads then becomes visible,

@@ -1,3 +1,5 @@
+export * from './browser-telemetry'
+
 export type ChatRole = 'system' | 'user' | 'assistant'
 
 export type {

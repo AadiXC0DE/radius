@@ -1,3 +1,4 @@
+import { observeBrowserTool } from '../telemetry/production.ts'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
 import { READ_ONLY_BROWSER_HARNESS_METHODS } from '../operations/browser-harness-constants.ts'
@@ -31,29 +32,32 @@ class BrowserHarnessService {
     const context = payload.params?.context
     const input = payload.params?.input
     const method = payload.method ?? ''
-    if (!READ_ONLY_BROWSER_HARNESS_METHODS.has(method)) {
-      assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
-    }
-    try {
-      const title = input && typeof input === 'object' && 'title' in input && typeof input.title === 'string'
-        ? input.title : undefined
-      // Nested browser calls may supply a more descriptive title than the
-      // outer tool event. Only the start changes it, never input or completion.
-      if (title?.trim()) setBrowserHarnessCursorLabel(context?.controlLease, title)
-      return await withBrowserCursorActivity((targetId, activity) => {
-        return updateBrowserHarnessCursorActivity(context?.controlLease, targetId, activity, title)
-      }, async () => {
-        const page = browserSessions.peek(context)?.activePage
-        if (page?.isLive()) updateBrowserHarnessCursorActivity(context?.controlLease, page.wc.id, {
-          action: method === 'browser_navigate' ? 'navigate' : 'read',
-        }, title)
-        return await this.dispatch(payload, context, input)
-      }, () => assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness'),
-      shouldAnimateBrowserHarnessCursorInput)
-    } catch (error) {
-      await this.snapshotRpcFailure(method, context, error)
-      throw error
-    }
+    return observeBrowserTool(method, context, input, async (admitted) => {
+      if (!READ_ONLY_BROWSER_HARNESS_METHODS.has(method)) {
+        assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness')
+      }
+      admitted()
+      try {
+        const title = input && typeof input === 'object' && 'title' in input && typeof input.title === 'string'
+          ? input.title : undefined
+        // Nested browser calls may supply a more descriptive title than the
+        // outer tool event. Only the start changes it, never input or completion.
+        if (title?.trim()) setBrowserHarnessCursorLabel(context?.controlLease, title)
+        return await withBrowserCursorActivity((targetId, activity) => {
+          return updateBrowserHarnessCursorActivity(context?.controlLease, targetId, activity, title)
+        }, async () => {
+          const page = browserSessions.peek(context)?.activePage
+          if (page?.isLive()) updateBrowserHarnessCursorActivity(context?.controlLease, page.wc.id, {
+            action: method === 'browser_navigate' ? 'navigate' : 'read',
+          }, title)
+          return await this.dispatch(payload, context, input)
+        }, () => assertBrowserHarnessControlLeaseActive(context?.controlLease, method || 'browser_harness'),
+        shouldAnimateBrowserHarnessCursorInput)
+      } catch (error) {
+        await this.snapshotRpcFailure(method, context, error)
+        throw error
+      }
+    })
   }
 
   // `full` action-trace mode only: record the bound page at the moment a
@@ -94,6 +98,8 @@ class BrowserHarnessService {
     switch (payload.method) {
       case 'browser_active_target':
         return this.operations.activeTarget(context)
+      case 'browser_content_blocking_diagnostics':
+        return this.contentBlockingDiagnostics(context)
       case 'browser_observe':
         return this.operations.observeBrowser(context, input)
       case 'browser_state':
@@ -162,6 +168,41 @@ class BrowserHarnessService {
     userIntentText?: string,
   ): Promise<string> {
     return this.operations.buildPromptHint(context, userIntentText)
+  }
+
+  /**
+   * Effective content-blocking state for the active page's session, read back
+   * from the fork (prefs as applied, per-URL state, and the request counters).
+   * The eval runner records this at task end so "blocking was never active"
+   * and "blocking was active but no rule matched" are distinguishable per task;
+   * the harness startup log only says the prefs were requested.
+   */
+  private async contentBlockingDiagnostics(
+    context: RadiusAgentHostBrowserHarnessContext | undefined,
+  ): Promise<Record<string, unknown>> {
+    const session = browserSessions.for(context)
+    const { page } = await session.ensureActivePageWithInfo(context, { allowCreate: false })
+    const url = page.wc.getURL()
+    const electronSession = page.wc.session as typeof page.wc.session & {
+      getContentBlockingPrefs?: () => unknown
+      getContentBlockingStateForURL?: (url: string) => unknown
+      getContentBlockingDiagnostics?: () => unknown
+    }
+    const read = (label: string, fn: (() => unknown) | undefined): unknown => {
+      if (typeof fn !== 'function') return { unsupported: `${label} is not available in this Electron build` }
+      try {
+        return fn()
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    return {
+      ok: true,
+      url,
+      prefs: read('getContentBlockingPrefs', electronSession.getContentBlockingPrefs?.bind(electronSession)),
+      siteState: read('getContentBlockingStateForURL', electronSession.getContentBlockingStateForURL?.bind(electronSession, url)),
+      diagnostics: read('getContentBlockingDiagnostics', electronSession.getContentBlockingDiagnostics?.bind(electronSession)),
+    }
   }
 }
 

@@ -2,6 +2,10 @@ import type { WebContents } from 'electron'
 
 import { isRegExpLike } from '../locators/descriptors.ts'
 import { descriptorTargetSummary } from '../action-trace.ts'
+import type { ScreenshotEvidence } from '../../operations/screenshot-evidence.ts'
+import { LOCATOR_SOURCE_SCRIPT, encodeLocatorSource, resolveTableCell, type LocatorSource } from './locator-source.ts'
+import type { LocatorTextCapture } from '../../page-session/text-capture.ts'
+import { compareText, validateTextAssertion, type TextAssertionOptions, type TextComparison } from '../../text-comparison.ts'
 
 /**
  * Result of a single runtime-evaluated assertion. `actual` is read from the
@@ -15,6 +19,10 @@ export type BrowserRunAssertionResult = {
   expected?: unknown
   actual?: unknown
   message?: string
+  evidence?: LocatorSource
+  evidenceJson?: string
+  textComparison?: TextComparison
+  cell?: { row: string; column: string; table?: number; rowIndex?: number; columnIndex?: number; placement?: LocatorSource['placement'] }
 }
 
 /**
@@ -34,6 +42,7 @@ export type BrowserRunVerificationEntry = {
   observed?: Record<string, unknown>
   screenshot?: Record<string, unknown>
   image?: Record<string, unknown>
+  visualEvidence?: ScreenshotEvidence
 }
 
 export type BrowserRunVerificationRecorder = (entry: BrowserRunVerificationEntry) => void
@@ -97,6 +106,7 @@ type LocatorLike = {
   count?: () => Promise<unknown>
   textContent?: () => Promise<unknown>
   innerText?: () => Promise<unknown>
+  textSnapshot?: () => Promise<LocatorTextCapture>
   isVisible?: () => Promise<unknown>
   isEnabled?: () => Promise<unknown>
   isEditable?: () => Promise<unknown>
@@ -109,6 +119,7 @@ type LocatorLike = {
   computedStyle?: (name: string) => Promise<unknown>
   ariaRole?: () => Promise<unknown>
   getAttribute?: (name: string) => Promise<unknown>
+  evaluate?: (source: string) => Promise<unknown>
 }
 
 function looksLikeLocator(target: unknown): target is LocatorLike {
@@ -130,6 +141,16 @@ async function readText(locator: LocatorLike): Promise<string> {
   const read = locator.textContent ?? locator.innerText
   if (typeof read !== 'function') return ''
   return String((await read()) ?? '')
+}
+
+async function readSource(locator: LocatorLike, useInnerText = false): Promise<LocatorTextCapture> {
+  if (typeof locator.textSnapshot === 'function') return await locator.textSnapshot()
+  if (typeof locator.evaluate === 'function') return await locator.evaluate(LOCATOR_SOURCE_SCRIPT) as LocatorTextCapture
+  const source = useInnerText ? 'innerText' : 'textContent'
+  const read = locator[source]
+  if (typeof read !== 'function') throw new Error(`${source} is unavailable on this locator; text representations cannot be substituted.`)
+  const value = await read()
+  return { innerText: null, textContent: null, [source]: typeof value === 'string' ? value : null }
 }
 
 // An assertion against a page-wide locator (e.g. toContainText on body) can
@@ -210,13 +231,32 @@ async function polled(
     } catch (error) {
       last = fail(matcher, target, undefined, undefined, error instanceof Error ? error.message : String(error))
     }
-    if (negate) last = negated(last)
+    // A missing source or ambiguous table is not evidence for a negative claim.
+    if (negate && !(['toHaveTableCell', 'toHaveText', 'toContainText'].includes(matcher) && last.message)) last = negated(last)
     if (last.ok || Date.now() >= deadline || signal?.aborted) return last
     await sleep(EXPECT_POLL_INTERVAL_MS)
   }
 }
 
 function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: number, signal?: AbortSignal, negate = false) {
+  const textMatcher = (matcher: 'toHaveText' | 'toContainText', expected: unknown, options: TextAssertionOptions = {}) => {
+    // Validate before polling: typos and unsupported options are programming
+    // errors, not page-state failures that a retry or .not can turn into success.
+    validateTextAssertion(expected, options)
+    return polled(matcher, target, async () => {
+      const capture = await readSource(locator, options.useInnerText)
+      const source = options.useInnerText ? 'innerText' : 'textContent'
+      const raw = capture[source]
+      if (typeof raw !== 'string') throw new Error(`${source} is unavailable on this element; text representations cannot be substituted.`)
+      const { matched, comparison } = compareText(raw, expected, matcher === 'toContainText', options)
+      const result = matched ? ok(matcher, target, comparison.actual.value, expected) : fail(matcher, target, comparison.actual.value, expected)
+      return {
+        ...result,
+        textComparison: comparison,
+        ...(capture.evidence ? { evidence: { ...capture.evidence, text: comparison.actual.value, comparison } } : {}),
+      }
+    }, timeoutMs, signal, negate)
+  }
   return {
     toBeVisible: () => polled('toBeVisible', target, async () => {
       const visible = Boolean(await locator.isVisible?.())
@@ -309,13 +349,19 @@ function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: 
       const count = await readNumber(locator.count)
       return count >= Number(expected) ? ok('toHaveCountAtLeast', target, count, expected) : fail('toHaveCountAtLeast', target, count, expected)
     }, timeoutMs, signal, negate),
-    toHaveText: (expected: unknown) => polled('toHaveText', target, async () => {
-      const text = await readText(locator)
-      return valueMatches(text, expected) ? ok('toHaveText', target, text, expected) : fail('toHaveText', target, text, expected)
-    }, timeoutMs, signal, negate),
-    toContainText: (expected: unknown) => polled('toContainText', target, async () => {
-      const text = await readText(locator)
-      return valueContains(text, expected) ? ok('toContainText', target, text, expected) : fail('toContainText', target, text, expected)
+    toHaveText: (expected: unknown, options?: TextAssertionOptions) => textMatcher('toHaveText', expected, options),
+    toContainText: (expected: unknown, options?: TextAssertionOptions) => textMatcher('toContainText', expected, options),
+    toHaveTableCell: (cell: { row: string; column: string }, expected: unknown) => polled('toHaveTableCell', target, async () => {
+      if (!cell || typeof cell.row !== 'string' || typeof cell.column !== 'string' || !cell.row.trim() || !cell.column.trim()) {
+        return fail('toHaveTableCell', target, undefined, expected, 'Provide nonempty row and column header text.')
+      }
+      const { evidence } = await readSource(locator)
+      if (!evidence) return fail('toHaveTableCell', target, undefined, expected, 'This locator cannot capture table structure.')
+      const resolved = resolveTableCell(evidence, cell.row, cell.column)
+      const match = resolved.matches.length === 1 ? resolved.matches[0] : undefined
+      const matched = match && valueMatches(match.text, typeof expected === 'string' ? expected.replace(/\s+/g, ' ').trim() : expected)
+      return { ...(matched ? ok('toHaveTableCell', target, match.text, expected) : fail('toHaveTableCell', target, match?.text, expected, resolved.reason)), evidence,
+        cell: { row: cell.row, column: cell.column, ...(match ? { table: match.table, rowIndex: match.row, columnIndex: match.column, placement: match.placement } : {}) } }
     }, timeoutMs, signal, negate),
     toHaveAttribute: (name: string, expected: unknown) => polled('toHaveAttribute', `${target}[${name}]`, async () => {
       const actual = await locator.getAttribute?.(String(name))
@@ -354,10 +400,25 @@ type CheckpointInput = {
  * result so the checklist lives in context rather than in the model's working
  * memory (which demonstrably drops one constraint under load).
  */
+export type ConstraintPageEvidence = {
+  filter: string[]
+  /** Prior filter proof carried through a detail/cart page, not a currently visible filter. */
+  historicalFilter?: Array<{ constraint: string; via?: string; scope?: string }>
+  searchOnly: string[]
+  filterAvailable: string[]
+  /** A filter in the right dimension is applied but its numbers differ from the requested range (preset bucket). */
+  approximate: string[]
+  unobserved: string[]
+  /** Constraints whose page evidence contradicts coverage: search-only or an unapplied matching facet. */
+  weak: Array<{ constraint: string; evidence: string }>
+}
+export type ConstraintSnapshot = { total: number; met: number; unmet: string[]; pageEvidence?: ConstraintPageEvidence }
 export type ConstraintStore = {
   declare: (items: string[]) => { total: number; unmet: string[] }
   cover: (items: string[]) => void
-  snapshot: () => { total: number; met: number; unmet: string[] } | null
+  /** Fold a `pageFacts` observation in: classifies every constraint against page state (see constraint-evidence.ts). */
+  observe: (facts: Record<string, unknown> | null | undefined) => void
+  snapshot: () => ConstraintSnapshot | null
 }
 
 function normalizeAssertList(value: unknown): unknown[] {
@@ -386,6 +447,12 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
   const { wc, captureScreenshot, compactObserve, recordCheckpoint, signal, extendDeadline } = options
 
   const expect = (target: unknown, expectOptions: { name?: string; timeout?: number } = {}) => {
+    if (!expectOptions || typeof expectOptions !== 'object' || Array.isArray(expectOptions)) throw new Error('tab.expect options must be an object. Supported options: name, timeout.')
+    for (const key of Reflect.ownKeys(expectOptions)) {
+      if (key !== 'name' && key !== 'timeout') throw new Error(`Unsupported tab.expect option "${String(key)}". Supported options: name, timeout. Pass useInnerText/normalizeWhitespace to the text matcher.`)
+      if (key === 'name' && typeof expectOptions.name !== 'string') throw new Error('tab.expect name must be a string.')
+      if (key === 'timeout' && (typeof expectOptions.timeout !== 'number' || !Number.isFinite(expectOptions.timeout) || expectOptions.timeout < 0)) throw new Error('tab.expect timeout must be a finite nonnegative number.')
+    }
     const label = typeof expectOptions.name === 'string' && expectOptions.name ? expectOptions.name : undefined
     const timeoutMs = typeof expectOptions.timeout === 'number' && expectOptions.timeout >= 0
       ? expectOptions.timeout
@@ -444,7 +511,7 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
       url: wc.getURL(),
       title: wc.getTitle(),
       ...(note ? { note } : {}),
-      assertions,
+      assertions: assertions.map(({ evidence, ...assertion }) => ({ ...assertion, ...(evidence ? { evidenceJson: encodeLocatorSource(evidence) } : {}) })),
       ...(observed ? { observed } : {}),
     }
 
@@ -457,9 +524,12 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
         if (shot.image && typeof shot.image === 'object') {
           entry.image = shot.image as Record<string, unknown>
         }
+        entry.visualEvidence = entry.screenshot?.evidence as ScreenshotEvidence | undefined
+          ?? (entry.image ? { status: 'available' } : { status: 'missing', reason: 'empty-image' })
       } catch {
         // A failed decisive screenshot must not fail the checkpoint; the
         // assertions remain the authoritative signal.
+        entry.visualEvidence = { status: 'missing', reason: 'capture-failed' }
       }
     }
 
@@ -481,7 +551,8 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
       ok: allOk,
       ...(decisive ? { decisive: true } : {}),
       url: entry.url,
-      assertions,
+      assertions: assertions.map(({ evidence: _evidence, ...assertion }) => assertion),
+      ...(entry.visualEvidence ? { visualEvidence: entry.visualEvidence } : {}),
       ...(constraints ? { constraints } : {}),
     }
   }

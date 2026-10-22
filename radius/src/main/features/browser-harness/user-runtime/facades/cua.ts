@@ -38,7 +38,7 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
   return {
     click: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunClickInput(input, ...rest)
-      await withInputTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.click')
+      await withInputTimeout(() => sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.click')
       await options.recordAction?.({
         action: 'CLICK',
         source: 'tab.cua.click',
@@ -53,7 +53,7 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     doubleClick: async (input: unknown, ...rest: unknown[]) => {
       const parsed = { ...parseBrowserRunClickInput(input, ...rest), clickCount: 2 }
-      await withInputTimeout(sendDoubleClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.doubleClick')
+      await withInputTimeout(() => sendDoubleClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.doubleClick')
       await options.recordAction?.({
         action: 'DOUBLE_CLICK',
         source: 'tab.cua.doubleClick',
@@ -68,10 +68,10 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     move: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunMoveInput(input, ...rest)
-      await withInputTimeout((async () => {
+      await withInputTimeout(async () => {
         await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
         await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y })
-      })(), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.move')
+      }, BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.move')
       await options.recordAction?.({
         action: 'MOVE',
         source: 'tab.cua.move',
@@ -84,7 +84,7 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     drag: async (input: unknown) => {
       const parsed = parseBrowserRunDragInput(input)
-      await withInputTimeout(sendDragToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.drag')
+      await withInputTimeout(() => sendDragToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.drag')
       await options.recordAction?.({
         action: 'DRAG',
         source: 'tab.cua.drag',
@@ -103,7 +103,7 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     type: async (input: string | BrowserRunTypeInput) => {
       const parsed = parseBrowserRunTypeInput(input)
-      await withInputTimeout(getBrowserPageSession(wc).insertText(parsed.text), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.type')
+      await withInputTimeout(() => getBrowserPageSession(wc).insertText(parsed.text), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.type')
       await options.recordAction?.({
         action: 'TYPE',
         source: 'tab.cua.type',
@@ -115,7 +115,7 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     keypress: async (input: unknown) => {
       const parsed = parseBrowserRunKeypressInput(input)
-      await withInputTimeout(getBrowserPageSession(wc).dispatchKeypress(parsed), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.keypress')
+      await withInputTimeout(() => getBrowserPageSession(wc).dispatchKeypress(parsed), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.keypress')
       await options.recordAction?.({
         action: 'KEYPRESS',
         source: 'tab.cua.keypress',
@@ -127,7 +127,7 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     scroll: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunScrollInput(input, ...rest)
-      const scrolled = await withInputTimeout(sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.scroll')
+      const scrolled = await withInputTimeout(() => sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.scroll')
       await options.recordAction?.({
         action: 'SCROLL',
         source: 'tab.cua.scroll',

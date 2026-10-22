@@ -12,6 +12,7 @@ export type BrowserHarnessRpcPayload = {
 }
 
 export type BrowserHarnessRpcHandler = (payload: BrowserHarnessRpcPayload) => Promise<unknown>
+export type RecordingGeometrySubscription = (targetId: string, send: (value: unknown) => void) => () => void
 
 type JsonRpcRequest = {
   jsonrpc?: '2.0'
@@ -47,9 +48,12 @@ export class BrowserHarnessRpcServer {
   private config: BrowserHarnessRpcConfig | null = null
   private starting: Promise<BrowserHarnessRpcConfig> | null = null
   private readonly handleRpc: BrowserHarnessRpcHandler
+  private readonly streams = new Set<ServerResponse>()
+  private readonly subscribeGeometry?: RecordingGeometrySubscription
 
-  constructor(handleRpc: BrowserHarnessRpcHandler) {
+  constructor(handleRpc: BrowserHarnessRpcHandler, subscribeGeometry?: RecordingGeometrySubscription) {
     this.handleRpc = handleRpc
+    this.subscribeGeometry = subscribeGeometry
   }
 
   async ensureStarted(): Promise<BrowserHarnessRpcConfig> {
@@ -84,7 +88,9 @@ export class BrowserHarnessRpcServer {
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> {
     try {
-      if (req.method !== 'POST' || req.url !== '/rpc') {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const geometryRequest = req.method === 'GET' && url.pathname === '/recording-geometry' && this.subscribeGeometry
+      if (!geometryRequest && (req.method !== 'POST' || req.url !== '/rpc')) {
         sendJson(res, 404, { error: 'not_found' })
         return
       }
@@ -97,6 +103,33 @@ export class BrowserHarnessRpcServer {
           id: null,
           error: { code: -32001, message: 'Unauthorized browser harness RPC request.' },
         })
+        return
+      }
+
+      if (geometryRequest && this.subscribeGeometry) {
+        const targetId = url.searchParams.get('targetId')
+        if (!targetId || targetId.length > 256) throw new Error('Invalid recording target ID.')
+        let dispose: (() => void) | undefined
+        const cleanup = () => { dispose?.(); this.streams.delete(res) }
+        res.once('close', cleanup)
+        this.streams.add(res)
+        res.setHeader('content-type', 'application/x-ndjson')
+        res.setHeader('cache-control', 'no-store')
+        try {
+          dispose = this.subscribeGeometry(targetId, value => {
+            // A disconnected/slow recorder must not accumulate memory in Radius.
+            // One initial history batch can legitimately exceed the stream's
+            // high-water mark. Bound queued bytes instead of rejecting it.
+            if (!res.destroyed) {
+              res.write(`${JSON.stringify(value)}\n`)
+              if (res.writableLength > 1_000_000) res.destroy()
+            }
+          })
+          if (res.destroyed) cleanup()
+        } catch (error) {
+          cleanup()
+          throw error
+        }
         return
       }
 
@@ -124,6 +157,8 @@ export class BrowserHarnessRpcServer {
   }
 
   close(): void {
+    for (const stream of this.streams) stream.destroy()
+    this.streams.clear()
     this.server?.close()
     this.server = null
     this.config = null

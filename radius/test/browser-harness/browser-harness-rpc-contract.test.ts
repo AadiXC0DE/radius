@@ -120,3 +120,53 @@ test('Pi browser harness RPC client delegates to the shared transport with env e
   assert.match(source, /from '\.\.\/\.\.\/\.\.\/browser-use\/rpc\.ts'/)
   assert.match(source, /readBrowserHarnessContext\(\)/)
 })
+
+test('geometry subscriptions require auth and release listeners on disconnect and server shutdown', async () => {
+  let calls = 0, disposed = 0
+  const server = new BrowserHarnessRpcServer(async () => null, (targetId, send) => {
+    calls++
+    assert.equal(targetId, 'target-1')
+    send({ revisions: [], throughMs: 123 })
+    return () => { disposed++ }
+  })
+  try {
+    const config = await server.ensureStarted()
+    const url = new URL('/recording-geometry?targetId=target-1', config.url)
+    assert.equal((await fetch(url)).status, 401)
+    assert.equal(calls, 0)
+    const controller = new AbortController()
+    const response = await fetch(url, { headers: { authorization: `Bearer ${config.token}` }, signal: controller.signal })
+    assert.match(response.headers.get('content-type')!, /ndjson/)
+    const reader = response.body!.getReader()
+    assert.deepEqual(JSON.parse(new TextDecoder().decode((await reader.read()).value)), { revisions: [], throughMs: 123 })
+    controller.abort()
+    for (let i = 0; i < 50 && disposed === 0; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(disposed, 1)
+    const second = await fetch(url, { headers: { authorization: `Bearer ${config.token}` } })
+    server.close()
+    await second.body!.cancel()
+    for (let i = 0; i < 50 && disposed < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(disposed, 2)
+  } finally { server.close() }
+})
+
+test('an initial geometry history larger than the HTTP high-water mark remains readable', async () => {
+  const history = { revisions: Array.from({ length: 512 }, (_, revision) => ({ revision, changedAtMs: revision,
+    updating: false, viewport: { width: 1024, height: 640 }, scale: 0.5, zoomFactor: 1 })), throughMs: 999 }
+  const server = new BrowserHarnessRpcServer(async () => null, (_, send) => { send(history); return () => {} })
+  const controller = new AbortController()
+  try {
+    const config = await server.ensureStarted()
+    const response = await fetch(new URL('/recording-geometry?targetId=A', config.url), {
+      headers: { authorization: `Bearer ${config.token}` }, signal: controller.signal,
+    })
+    const reader = response.body!.getReader()
+    let text = ''
+    while (!text.includes('\n')) {
+      const chunk = await reader.read()
+      assert.equal(chunk.done, false)
+      text += new TextDecoder().decode(chunk.value)
+    }
+    assert.deepEqual(JSON.parse(text), history)
+  } finally { controller.abort(); server.close() }
+})

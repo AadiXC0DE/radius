@@ -1,3 +1,4 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import type { BrowserRunSession } from './sandbox/session.ts'
 import type { ExtendableCellDeadline } from './cell-deadline.ts'
 
@@ -48,6 +49,7 @@ export function createCellGuard(
     isCurrent: () => session.cellEpoch === guard.epoch && !signal.aborted,
     signal,
     noteStale: (message) => {
+      recordBrowserMetric('late_effects_blocked')
       session.staleCellNotices.push(message)
     },
     extendDeadline: (ms) => {
