@@ -4826,71 +4826,7 @@ html, body, #app {
     padding 180ms var(--sidebar-motion-ease);
 }
 
-.tabs-sidebar__tab::after,
-.tabs-sidebar__pinned-tab::after,
-.tabs-sidebar__group-row--header::after,
-.tab::after,
-.horizontal-pinned-tab::after,
-.tab-group-run::after {
-  content: '';
-  position: absolute;
-  inset: var(--agent-tab-claimed-inset, 0);
-  z-index: 6;
-  border-radius: var(--agent-tab-claimed-radius, inherit);
-  border: 1px solid transparent;
-  box-shadow:
-    0 0 0 1px rgba(47, 125, 255, 0),
-    0 0 0 rgba(47, 125, 255, 0);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    border-color 260ms ease-out,
-    box-shadow 260ms ease-out,
-    opacity 260ms ease-out;
-}
-
-.tabs-sidebar__tab[data-agent-claimed='true']::after,
-.tabs-sidebar__pinned-tab[data-agent-claimed='true']::after,
-.tabs-sidebar__group-row--header[data-collapsed='true'][data-agent-claimed='true']::after,
-.tab[data-agent-claimed='true']::after,
-.horizontal-pinned-tab[data-agent-claimed='true']::after,
-.tab-group-run[data-collapsed='true'][data-agent-claimed='true']::after {
-  border-color: var(--agent-tab-claimed-border-color, rgba(47, 125, 255, 0.24));
-  box-shadow:
-    0 0 0 1px rgba(47, 125, 255, 0.035),
-    0 0 6px var(--agent-tab-claimed-glow-color, rgba(47, 125, 255, 0.1));
-  opacity: 0.52;
-  animation: agent-tab-claimed-glow-pulse 3.2s ease-in-out infinite;
-}
-
-@keyframes agent-tab-claimed-glow-pulse {
-  0%,
-  100% {
-    opacity: 0.36;
-    box-shadow:
-      0 0 0 1px rgba(47, 125, 255, 0.025),
-      0 0 3px rgba(47, 125, 255, 0.06);
-  }
-
-  50% {
-    opacity: 0.64;
-    box-shadow:
-      0 0 0 1px rgba(47, 125, 255, 0.05),
-      0 0 8px rgba(47, 125, 255, 0.14);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tabs-sidebar__tab[data-agent-claimed='true']::after,
-  .tabs-sidebar__pinned-tab[data-agent-claimed='true']::after,
-  .tabs-sidebar__group-row--header[data-collapsed='true'][data-agent-claimed='true']::after,
-  .tab[data-agent-claimed='true']::after,
-  .horizontal-pinned-tab[data-agent-claimed='true']::after,
-  .tab-group-run[data-collapsed='true'][data-agent-claimed='true']::after {
-    animation: none;
-    opacity: 0.48;
-  }
-}
+/* Agent ownership is shown over the page; tab indicators are intentionally hidden. */
 
 .tabs-sidebar__tab[data-in-group='true'] {
   height: var(--sidebar-grouped-row-height);

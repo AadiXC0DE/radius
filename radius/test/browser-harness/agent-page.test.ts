@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
@@ -443,7 +443,36 @@ function makeNarrowPanePage(options: { onPaneResize?: (listener: PaneResizeListe
   return { wc, cdp, page }
 }
 
-test('ensureDesktopViewport letterboxes a narrow borrowed pane and rescales input', async () => {
+test('a narrow claimed tab keeps its viewport and never subscribes to resizing by default', async () => {
+  const previous = process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+  delete process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+  try {
+    let subscriptions = 0
+    const { cdp, page } = makeNarrowPanePage({ onPaneResize: () => { subscriptions++; return () => {} } })
+    let probes = 0
+    cdp.evaluatePageFunctionImpl = async () => { probes++; return { width: 320, height: 778 } }
+    assert.equal(await page.ensureDesktopViewport(), false)
+    assert.equal(page.hasDesktopViewport(), false)
+    assert.equal(probes, 0)
+    assert.equal(subscriptions, 0)
+    assert.deepEqual(cdp.sent, [])
+  } finally {
+    if (previous === undefined) delete process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+    else process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT = previous
+  }
+})
+
+function enableDesktopViewport(t: TestContext): void {
+  const viewportFlag = process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+  process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT = '1'
+  t.after(() => {
+    if (viewportFlag === undefined) delete process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT
+    else process.env.INSPECTOR_AGENT_DESKTOP_VIEWPORT = viewportFlag
+  })
+}
+
+test('ensureDesktopViewport letterboxes a narrow borrowed pane and rescales input', async (t) => {
+  enableDesktopViewport(t)
   const { cdp, page } = makeNarrowPanePage()
   assert.equal(await page.ensureDesktopViewport(), true)
   assert.equal(page.hasDesktopViewport(), true)
@@ -476,7 +505,8 @@ test('ensureDesktopViewport letterboxes a narrow borrowed pane and rescales inpu
   assert.equal(cdp.sent.length, 2)
 })
 
-test('ensureDesktopViewport leaves a desktop-width pane alone and stops probing', async () => {
+test('ensureDesktopViewport leaves a desktop-width pane alone and stops probing', async (t) => {
+  enableDesktopViewport(t)
   const { cdp, page } = makeNarrowPanePage()
   let probes = 0
   cdp.evaluatePageFunctionImpl = async () => {
@@ -489,7 +519,8 @@ test('ensureDesktopViewport leaves a desktop-width pane alone and stops probing'
   assert.deepEqual(cdp.sent, [])
 })
 
-test('ensureDesktopViewport retries while the pane cannot be measured', async () => {
+test('ensureDesktopViewport retries while the pane cannot be measured', async (t) => {
+  enableDesktopViewport(t)
   const { cdp, page } = makeNarrowPanePage()
   let probes = 0
   cdp.evaluatePageFunctionImpl = async () => {
@@ -501,7 +532,8 @@ test('ensureDesktopViewport retries while the pane cannot be measured', async ()
   assert.equal(probes, 2)
 })
 
-test('ensureDesktopViewport yields to background emulation and to the kill switch', async () => {
+test('ensureDesktopViewport yields to background emulation and to the kill switch', async (t) => {
+  enableDesktopViewport(t)
   const background = makeNarrowPanePage()
   await background.page.applyBackgroundEmulation()
   assert.equal(await background.page.ensureDesktopViewport(), false)
@@ -519,7 +551,8 @@ test('ensureDesktopViewport yields to background emulation and to the kill switc
   }
 })
 
-test('a pane resize re-measures the letterbox and drops it once the pane is wide', async () => {
+test('a pane resize re-measures the letterbox and drops it once the pane is wide', async (t) => {
+  enableDesktopViewport(t)
   let resize: (() => void) | null = null
   let unsubscribed = 0
   const { cdp, page } = makeNarrowPanePage({
@@ -555,7 +588,8 @@ test('a pane resize re-measures the letterbox and drops it once the pane is wide
 // Docked chat toggled or a split divider dragged: the shell reports the pane's
 // new size (the page cannot see it under the override), so the letterbox is
 // re-planned in place — one override update, no clear, no phone-layout flash.
-test('a shell-reported pane size re-plans the letterbox in place and drops it once wide', async () => {
+test('a shell-reported pane size re-plans the letterbox in place and drops it once wide', async (t) => {
+  enableDesktopViewport(t)
   let resize: PaneResizeListener | null = null
   const { cdp, page } = makeNarrowPanePage({
     onPaneResize: (listener) => {
@@ -599,7 +633,8 @@ test('a shell-reported pane size re-plans the letterbox in place and drops it on
 
 // A wide-pane report racing a slow apply (first claim still applying when the
 // user closes the docked chat): the late apply must not re-letterbox the pane.
-test('a wide pane reported during an in-flight apply ends with no override', async () => {
+test('a wide pane reported during an in-flight apply ends with no override', async (t) => {
+  enableDesktopViewport(t)
   let resize: PaneResizeListener | null = null
   const { cdp, page } = makeNarrowPanePage({
     onPaneResize: (listener) => {
@@ -633,7 +668,8 @@ test('a wide pane reported during an in-flight apply ends with no override', asy
 // Two sized refreshes whose applies overlap (divider dragged twice while the
 // override is slow to apply): the later plan must win on the page AND in the
 // recorded state; the earlier apply must never clear the newer override.
-test('overlapping sized refreshes leave the latest plan applied and recorded', async () => {
+test('overlapping sized refreshes leave the latest plan applied and recorded', async (t) => {
+  enableDesktopViewport(t)
   let resize: PaneResizeListener | null = null
   const { cdp, page } = makeNarrowPanePage({
     onPaneResize: (listener) => {
@@ -668,7 +704,8 @@ test('overlapping sized refreshes leave the latest plan applied and recorded', a
 // Two sized reports arrive while the FIRST apply is still in flight: both
 // refreshes queue behind it, the first one plans from the latest size, the
 // second finds nothing to do. Exactly one re-plan, recorded and applied.
-test('sized refreshes queued behind a slow first apply coalesce to the latest pane', async () => {
+test('sized refreshes queued behind a slow first apply coalesce to the latest pane', async (t) => {
+  enableDesktopViewport(t)
   let resize: PaneResizeListener | null = null
   const { cdp, page } = makeNarrowPanePage({
     onPaneResize: (listener) => {
@@ -702,7 +739,8 @@ test('sized refreshes queued behind a slow first apply coalesce to the latest pa
 // A sized refresh is queued behind a slow apply when the tab is released: the
 // release disarms the listener, so the refresh no-ops when its turn comes and
 // the queued clear leaves the tab with no override.
-test('release while a sized refresh is queued ends with no override', async () => {
+test('release while a sized refresh is queued ends with no override', async (t) => {
+  enableDesktopViewport(t)
   let resize: PaneResizeListener | null = null
   const { cdp, page } = makeNarrowPanePage({
     onPaneResize: (listener) => {
@@ -731,7 +769,8 @@ test('release while a sized refresh is queued ends with no override', async () =
 })
 
 // Release racing a slow apply: the user's tab must not stay letterboxed.
-test('clearDesktopViewport during an in-flight apply undoes the override', async () => {
+test('clearDesktopViewport during an in-flight apply undoes the override', async (t) => {
+  enableDesktopViewport(t)
   const { cdp, page } = makeNarrowPanePage()
   const apply = cdp.applyViewportEmulation.bind(cdp)
   cdp.applyViewportEmulation = async (params, inputScale) => {

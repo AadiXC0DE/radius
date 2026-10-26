@@ -347,6 +347,15 @@ public func radiusNativeTabsTransitionSpace(
   }
 }
 
+@_cdecl("RadiusNativeTabsFocusAgentControls")
+public func radiusNativeTabsFocusAgentControls(_ pointer: UnsafeMutableRawPointer?, _ tabID: Int64) -> Bool {
+  guard let pointer else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .focusAgentControls(tabID: Int(tabID))
+  }
+}
+
 @_cdecl("RadiusNativeTabsRequestSplitMenu")
 public func radiusNativeTabsRequestSplitMenu(
   _ controllerPointer: UnsafeMutableRawPointer?

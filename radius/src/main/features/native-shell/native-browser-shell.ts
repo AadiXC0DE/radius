@@ -9,6 +9,7 @@ import {
 } from 'electron'
 
 import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
+import { NativeAgentControlFocusController } from './agent-control-focus'
 import { NativeShellReadiness } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
 import { NativeUpdateCommandRouter } from './native-update-command-router'
@@ -75,6 +76,7 @@ type NativeBrowserShellOwner = {
   mainRendererGeometry: NativeBrowserShellMainRendererGeometryController
   viewportGeometry: NativeBrowserShellViewportGeometryController
   viewportFocus: NativeBrowserShellViewportFocusController
+  agentControlFocus: NativeAgentControlFocusController
   geometryRetryTimer: ReturnType<typeof setTimeout> | null
   geometryRetryAttempts: number
   latestGeometry: NativeBrowserShellGeometry | null
@@ -94,6 +96,9 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  if (!owner.sourceWindow.isDestroyed()) {
+    owner.agentControlFocus.update(owner.state)
+  }
   for (const listener of presentationListeners.get(owner.sender.id) ?? []) {
     try { listener() } catch (error) { console.warn('[native-shell] presentation listener failed', error) }
   }
@@ -459,6 +464,7 @@ export function registerNativeBrowserShellHandlers(options: {
       shellReadiness.markDetached(owner.sender)
       clearGeometryRetry(owner)
       owner.viewportFocus.release()
+      owner.agentControlFocus.release()
       owner.mainRendererGeometry.release()
       owner.viewportGeometry.release()
       owner.sender.removeListener('destroyed', owner.onDestroyed)
@@ -516,6 +522,10 @@ export function registerNativeBrowserShellHandlers(options: {
         mainRendererGeometry,
         viewportGeometry,
         viewportFocus,
+        agentControlFocus: new NativeAgentControlFocusController(
+          () => nativeSourceWindow.isDestroyed() ? [] : nativeSourceWindow.getBrowserTabs(),
+          tabId => bridge.focusAgentControls(state.shellId, tabId),
+        ),
         geometryRetryTimer: null,
         geometryRetryAttempts: 0,
         latestGeometry: null,

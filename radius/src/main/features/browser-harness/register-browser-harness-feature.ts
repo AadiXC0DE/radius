@@ -1,8 +1,10 @@
+import { registerAgentTabUserControl } from './agent-tabs/agent-tab-user-control'
 import { registerBrowserHarnessCursorHandlers } from './cursor/browser-harness-cursor.ts'
 import { registerAgentHarnessIpcHandlers } from './rpc/agent-harness-ipc.ts'
 import { registerBrowserHarnessPaneResizeHandlers } from './session/pane-resize-events.ts'
 
-export function registerBrowserHarnessFeature(): void {
+export function registerBrowserHarnessFeature(cancelTurn: (request: { requestId: string; turnId: string }) => void): void {
+  registerAgentTabUserControl(cancelTurn)
   registerAgentHarnessIpcHandlers()
   registerBrowserHarnessCursorHandlers()
   registerBrowserHarnessPaneResizeHandlers()

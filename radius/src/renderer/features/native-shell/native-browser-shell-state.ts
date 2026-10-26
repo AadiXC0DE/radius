@@ -21,6 +21,7 @@ import {
 } from '@shared/native-shell/contracts'
 
 export interface NativeBrowserShellSnapshotInput {
+  agentControlIds?: ReadonlyMap<number, string>
   activeTabId: number | null
   accentColor: string
   legacyCollapsedSectionIds: ReadonlySet<SidebarSectionId>
@@ -172,6 +173,7 @@ export function selectNativeBrowserShellState(
     tabs: input.tabs.map((tab) => ({
       tabId: tab.tabId,
       title: getBrowserTabChromeTitle(tab),
+      agentControlId: input.agentControlIds?.get(tab.tabId),
       url: tab.url,
       active: tab.tabId === input.activeTabId,
       pinned: tab.pinned,

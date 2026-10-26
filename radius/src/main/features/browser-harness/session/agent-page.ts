@@ -696,7 +696,7 @@ export class AgentPage {
    * boxes while the user still sees the page being driven. No-op when the
    * pane already has desktop width, when background emulation owns the
    * viewport, when the pane cannot be measured yet (retried on the next call),
-   * or when `INSPECTOR_AGENT_DESKTOP_VIEWPORT=0`. Idempotent and best-effort.
+   * or unless `INSPECTOR_AGENT_DESKTOP_VIEWPORT=1`. Idempotent and best-effort.
    */
   async ensureDesktopViewport(): Promise<boolean> {
     if (this.state === 'destroyed' || !isDesktopViewportEnabled()) return false
@@ -788,6 +788,9 @@ export class AgentPage {
   async clearDesktopViewport(): Promise<void> {
     this.unsubscribePaneResize()
     await this.runViewportOp(async () => {
+      // A pane probe already in flight can subscribe after the synchronous
+      // teardown above. Disarm that listener too, once the apply has finished.
+      this.unsubscribePaneResize()
       this.desktopViewportChecked = false
       if (!this.desktopViewport) return
       this.desktopViewport = null

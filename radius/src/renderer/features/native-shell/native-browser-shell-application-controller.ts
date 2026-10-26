@@ -1,3 +1,5 @@
+import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
+import { controlAgentTab } from '@renderer/features/tabs/agent-tabs/agent-tab-user-control'
 import { rendererOmniboxFocusedSessionService } from '@renderer/features/navigation/services/renderer-omnibox-focused-session-service'
 import { captureSplitPlaceholderCancellation } from '@renderer/features/tabs/runtime/renderer-split-placeholder'
 import {
@@ -572,6 +574,7 @@ export class NativeBrowserShellApplicationController {
       intent,
       state: binding.state,
       effects: {
+        controlAgentTab,
         addProject: () => this.services.project.addProject(),
         clearTabs: binding.actions.handleClearTabs,
         createWorktreeInSection: (section) => (
@@ -807,6 +810,7 @@ export class NativeBrowserShellApplicationController {
     this.unsubscribeShared.push(
       this.environment.profiles.subscribe(this.refreshTabsAndPublish),
       this.environment.appearance.subscribe(this.publish),
+      agentTabsOwnershipStore.subscribe(this.publish),
       this.environment.bookmarks.subscribe(this.refreshTabsAndPublish),
       this.environment.bookmarkBar.subscribe(this.refreshTabsAndPublish),
       this.environment.permissions.subscribe(this.refreshTabsAndPublish),
@@ -1304,6 +1308,10 @@ export class NativeBrowserShellApplicationController {
       : tabs.tabs.find((tab) => tab.tabId === toolbarTargetWebContentsId) ?? null
     const paneSurfacePresentation = this.environment.paneSurfaces.getPresentation(toolbarTarget)
     const state = selectNativeBrowserShellState({
+      agentControlIds: new Map(tabs.tabs.flatMap((tab) => {
+        const id = agentTabsOwnershipStore.controlId(tab.tabId)
+        return id ? [[tab.tabId, id] as const] : []
+      })),
       workspaceRevision: tabs.workspaceRevision,
       nativeRevision: tabs.nativeRevision,
       nativeLayoutRevision: tabs.nativeLayoutRevision,

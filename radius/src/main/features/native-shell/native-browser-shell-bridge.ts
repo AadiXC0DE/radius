@@ -120,6 +120,7 @@ interface NativeBrowserShellModule {
     onGeometry: (geometryJson: string) => void,
   ) => boolean
   updateNativeBrowserShell: (shellId: string, payloadJson: string) => boolean
+  focusNativeBrowserShellAgentControls?: (shellId: string, tabId: number) => boolean
   updateNativeBrowserShellAppUpdate?: (shellId: string, payloadJson: string) => boolean
   updateNativeBrowserShellTearOutTarget?: (
     shellId: string,
@@ -283,6 +284,7 @@ export interface NativeBrowserShellBridge {
   requestSidebarToggle: (shellId: string) => boolean
   transitionSpace: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestSplitMenu: (shellId: string) => boolean
+  focusAgentControls: (shellId: string, tabId: number) => boolean
   acknowledgeCommand: (shellId: string, result: NativeBrowserShellCommandResult) => boolean
   hide: (shellId: string) => boolean
   isOmniboxAvailable: () => boolean
@@ -689,6 +691,9 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         return false
       }
     },
+    focusAgentControls: (shellId, tabId) => (
+      moduleRef?.focusNativeBrowserShellAgentControls?.(shellId, tabId) ?? false
+    ),
     requestSplitMenu: (shellId) => {
       try {
         return moduleRef?.requestNativeBrowserShellSplitMenu?.(shellId) ?? false

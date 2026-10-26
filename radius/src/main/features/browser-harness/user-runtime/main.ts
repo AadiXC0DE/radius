@@ -47,6 +47,7 @@ import { createCuaFacade } from './facades/cua.ts'
 import { publishBrowserCursorActivity } from '../cursor/activity-scope.ts'
 import { createDomCuaFacade } from './facades/dom-cua.ts'
 import { createBrowserRunPageFetch } from './facades/fetch.ts'
+import { createBrowserRunHistoryFacade } from './facades/history.ts'
 import { createNetworkFacade } from './facades/network.ts'
 import { createPageFacade } from './facades/page.ts'
 import { createPlaywrightFacade } from './facades/playwright.ts'
@@ -245,40 +246,6 @@ function createBrowserRuntimeApi(
     })
     return { ok: true, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
   }
-  const navigateHistory = async (direction: 'back' | 'forward', timeoutMs: number) => {
-    // Adapter for both the modern `navigationHistory` API and legacy WebContents
-    // history methods; all members optional so WebContents assigns structurally.
-    const historyAdapter: {
-      navigationHistory?: {
-        canGoBack?: () => boolean
-        canGoForward?: () => boolean
-        goBack?: () => void
-        goForward?: () => void
-      }
-      canGoBack?: () => boolean
-      canGoForward?: () => boolean
-      goBack?: () => void
-      goForward?: () => void
-    } = wc
-    const api = historyAdapter.navigationHistory ?? historyAdapter
-    const canGo = direction === 'back' ? api.canGoBack?.() : api.canGoForward?.()
-    if (canGo === false) {
-      return { ok: false, reason: `no ${direction} history`, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
-    }
-    const go = direction === 'back' ? api.goBack : api.goForward
-    if (typeof go !== 'function') {
-      return { ok: false, reason: `history.${direction} unavailable`, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
-    }
-    go.call(api)
-    await waitForLoad('load', { timeoutMs }).catch(() => undefined)
-    await options.recordAction?.({
-      action: 'NAVIGATE',
-      source: `tab.go${direction === 'back' ? 'Back' : 'Forward'}`,
-      ok: true,
-      target: wc.getURL(),
-    })
-    return { ok: true, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
-  }
   const legacyPage = createPageFacade({
     wc,
     playwrightFacade: playwright,
@@ -307,21 +274,7 @@ function createBrowserRuntimeApi(
         ? gotoOptions.waitUntil
         : 'domcontentloaded',
     ),
-    reload: async (reloadOptions: { timeout?: number; timeoutMs?: number } = {}) => {
-      wc.reload()
-      await waitForLoad('load', {
-        timeoutMs: clampTimeout(reloadOptions.timeoutMs ?? reloadOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS),
-      }).catch(() => undefined)
-      return { ok: true, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
-    },
-    goBack: async (historyOptions: { timeout?: number; timeoutMs?: number } = {}) => navigateHistory(
-      'back',
-      clampTimeout(historyOptions.timeoutMs ?? historyOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS),
-    ),
-    goForward: async (historyOptions: { timeout?: number; timeoutMs?: number } = {}) => navigateHistory(
-      'forward',
-      clampTimeout(historyOptions.timeoutMs ?? historyOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS),
-    ),
+    ...createBrowserRunHistoryFacade(wc, (timeoutMs) => waitForLoad('load', { timeoutMs }), options.recordAction),
     inspect: (inspectOptions: unknown = {}) => inspectBrowserRunPage(wc, inspectOptions),
     inspectRoutes: async (inspectOptions: unknown = {}) => {
       const routeOptions = normalizeBrowserRunInspectRoutesOptions(inspectOptions)

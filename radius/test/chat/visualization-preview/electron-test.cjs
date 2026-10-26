@@ -1,5 +1,5 @@
 /* Isolated Electron integration test. Never loads the user's profile or starts an agent. */
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, session, screen } = require('electron');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -32,12 +32,15 @@ app.whenReady().then(async () => {
   const extension = process.env.VISUALIZATION_TEST_EXTENSION
     ? await session.fromPartition(partition).extensions.loadExtension(process.env.VISUALIZATION_TEST_EXTENSION) : null;
   // Exercise a separate session as well as the default one used by production.
-  win = new BrowserWindow({ show: false, width: 1100, height: 1000, webPreferences: {
+  const display = process.env.CODEX_VIRTUAL_DISPLAY_ID ? screen.getAllDisplays().find(display => String(display.id) === process.env.CODEX_VIRTUAL_DISPLAY_ID) : null;
+  if (process.env.CODEX_VIRTUAL_DISPLAY_ID) assert(display, 'The leased display must exist');
+  win = new BrowserWindow({ show: false, ...(display ? { x: display.bounds.x + 20, y: display.bounds.y + 20 } : {}), width: 1100, height: 1000, webPreferences: {
     preload: path.join(output, 'preload.cjs'), partition,
-    nodeIntegration: false, contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: false, backgroundThrottling: false, offscreen: true,
+    nodeIntegration: false, contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: false, backgroundThrottling: false, offscreen: !display,
   } });
   win.webContents.on('console-message', (_event, level, message) => { if (level >= 2) report.errors.push(message); });
   await win.loadURL(extension ? `chrome-extension://${extension.id}/index.html` : 'http://127.0.0.1:58534');
+  if (display) win.showInactive();
   report.host = extension ? 'Manifest V3 extension with default CSP' : 'Localhost development page';
   await until(async () => frame() && await guest('Boolean(document.getElementById("increment"))'), 'isolated artifact');
   assert.match(frame().url, /^radius-visualization:/); passed('Dedicated preview origin loads under a separate Electron session');
@@ -61,6 +64,53 @@ app.whenReady().then(async () => {
   assert.equal(await guest('document.querySelector("[data-variant=Iris]").hidden'), false);
   await guest('document.querySelector(".viz-carousel-previous").click()'); passed('Bundled carousel and icons run without fetching runtime assets');
   assert(await guest('Boolean(document.querySelector("svg.lucide"))'));
+  if (display) {
+    // Exercise actual pointer targeting: DOM .click() bypasses hit testing.
+    win.webContents.debugger.attach('1.3');
+    const targets = await win.webContents.debugger.sendCommand('Target.getTargets');
+    const carouselTarget = targets.targetInfos.find(target => target.type === 'iframe' && target.url === frame().url);
+    const carouselSession = (await win.webContents.debugger.sendCommand('Target.attachToTarget', { targetId: carouselTarget.targetId, flatten: true })).sessionId;
+    const pointerClick = async selector => {
+      await win.webContents.capturePage();
+      const point = await guest(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, carouselSession);
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }, carouselSession);
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 }, carouselSession);
+    };
+    for (const [index, name] of [[1, 'Iris'], [2, 'Graphite'], [3, 'Corner glow'], [4, 'Edge dock'], [0, 'Pearl']]) {
+      await pointerClick('.viz-carousel-trigger');
+      await until(() => guest('!document.querySelector(".viz-carousel-options").hidden'), 'theme picker opens');
+      // A frame may temporarily lose focus without a new in-document target.
+      await guest('document.activeElement.blur()');
+      await pointerClick(`.viz-carousel-options button:nth-child(${index + 1})`);
+      assert.equal(await guest('document.querySelector(".viz-carousel").dataset.activeVariant'), name);
+      assert.equal(await guest('document.querySelector(".viz-carousel-trigger").getAttribute("aria-expanded")'), 'false');
+    }
+    // Keyboard selection and dismissals share the same state as pointer selection.
+    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }, carouselSession);
+    const key = async (key, code, windowsVirtualKeyCode) => {
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, ...(key === 'Enter' ? { text: '\r' } : {}) }, carouselSession);
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }, carouselSession);
+    };
+    await key('ArrowDown', 'ArrowDown', 40);
+    await key('End', 'End', 35);
+    await key('Enter', 'Enter', 13);
+    assert.equal(await guest('document.querySelector(".viz-carousel").dataset.activeVariant'), 'Edge dock', await guest('document.activeElement.outerHTML'));
+    await key('ArrowDown', 'ArrowDown', 40);
+    await key('Home', 'Home', 36);
+    await key('Enter', 'Enter', 13);
+    assert.equal(await guest('document.querySelector(".viz-carousel").dataset.activeVariant'), 'Pearl');
+    await pointerClick('.viz-carousel-trigger');
+    await key('Escape', 'Escape', 27);
+    assert.equal(await guest('document.querySelector(".viz-carousel-options").hidden'), true);
+    await pointerClick('.viz-carousel-trigger');
+    await pointerClick('#instance');
+    assert.equal(await guest('document.querySelector(".viz-carousel-options").hidden'), true);
+    win.webContents.debugger.detach();
+    passed('All five dropdown choices, keyboard selection, Escape, and outside dismissal work with trusted input');
+  } else {
+    report.skipped = ['Trusted dropdown pointer and keyboard checks require a virtual display'];
+  }
   await clickHost('Design controls');
   await host(`const range=document.querySelector('input[type=range]'); const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; setter.call(range,'22'); range.dispatchEvent(new Event('input',{bubbles:true}));`);
   await until(async () => await guest('document.getElementById("viz-test").style.borderRadius') === '22px', 'Tweak slider');
