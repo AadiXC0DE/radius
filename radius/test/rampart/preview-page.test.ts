@@ -37,6 +37,46 @@ test('preview groups inline context, restores text, and never reads form values'
   })
 })
 
+test('whitespace-only blocks do not spend the model budget or shift inline spans', async () => {
+  await withPage(`${'<div> </div>'.repeat(150)}<p id="private">My landlord <b>Hope</b> <i>Lane</i> is here.</p><div>\n\t </div><p id="public">Public update</p>`, page => {
+    const original = page.window.document.body.innerHTML
+    const preview = createRampartPreview()
+    try {
+      const snapshot = preview.read()!
+      assert.deepEqual(snapshot.texts, ['My landlord Hope Lane is here.', 'Public update'])
+      assert(preview.apply(snapshot.revision, [{ spans: [{ start: 12, end: 21 }] }, { spans: [] }]))
+      assert.equal(page.window.document.querySelector('#private')!.textContent, 'My landlord [Protected] is here.')
+      assert.equal(page.window.document.querySelector('#public')!.textContent, 'Public update')
+      assert.notEqual(page.window.getComputedStyle(page.window.document.querySelector('#public')!).visibility, 'hidden')
+    } finally { preview.dispose() }
+    assert.equal(page.window.document.body.innerHTML, original)
+  })
+})
+
+test('the model budget accepts 150 nonempty blocks with blank blocks between them', async () => {
+  const texts = Array.from({ length: 150 }, (_, index) => `Public update ${index}`)
+  await withPage(texts.map(text => `<p>${text}</p>`).join('<div> </div>'), page => {
+    const preview = createRampartPreview()
+    try {
+      const snapshot = preview.read()!
+      assert.deepEqual(snapshot.texts, texts)
+      assert(preview.apply(snapshot.revision, texts.map(() => ({ spans: [] }))))
+      assert.notEqual(page.window.getComputedStyle(page.window.document.querySelector('p:last-of-type')!).visibility, 'hidden')
+    } finally { preview.dispose() }
+  })
+})
+
+test('151 nonempty blocks still exceed the model budget and stay concealed', async () => {
+  await withPage('<p>Public update</p>'.repeat(151), page => {
+    const preview = createRampartPreview()
+    try {
+      assert.throws(() => preview.read(), /too large/)
+      preview.fail()
+      assert.equal(page.window.getComputedStyle(page.window.document.querySelector('p:last-of-type')!).visibility, 'hidden')
+    } finally { preview.dispose() }
+  })
+})
+
 test('new content is concealed before a stale response can reveal it', async () => {
   await withPage('<p id="text">Elena Marquez</p>', async page => {
     const preview = createRampartPreview()

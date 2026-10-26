@@ -64,16 +64,18 @@ export function createRampartPreview() {
         texts[group] += textNode.data
         entries.push({ node: textNode, text: textNode.data, group, start, end: texts[group].length })
         units += textNode.data.length
-        if (entries.length > 2000 || texts.length > 150 || texts[group].length > 8000 || units > 32000) {
+        if (entries.length > 2000 || texts[group].length > 8000 || units > 32000) {
           throw Error('This page is too large for the experimental preview.')
         }
       }
       // Inline whitespace is part of a name/address's context. Only discard
-      // entire whitespace-only blocks, not spaces between styled text nodes.
+      // entire whitespace-only blocks before applying the model block budget,
+      // not spaces between styled text nodes.
       const indexes = new Map<number, number>(), nonempty: string[] = []
       texts.forEach((text, index) => {
         if (text.trim()) { indexes.set(index, nonempty.length); nonempty.push(text) }
       })
+      if (nonempty.length > 150) throw Error('This page is too large for the experimental preview.')
       entries = entries.flatMap(entry => {
         const group = indexes.get(entry.group)
         return group === undefined ? [] : [{ ...entry, group }]
