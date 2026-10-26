@@ -7,7 +7,6 @@ import type { ToolItem } from '@inspector/chat-core'
 import { PermissionApprovalCard } from '../PermissionApproval'
 import { ToolHostProvider } from '../ToolHostContext'
 import { McpTool } from '../Mcp/Container'
-import { QuestionPrompt } from '../QuestionPrompt'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -60,7 +59,7 @@ function renderMcp(reply?: ReturnType<typeof vi.fn>, initial = mcpItem()) {
   }
 }
 
-it('renders native MCP context with working Run/Skip and no unrelated approval-mode dropdown', async () => {
+it('renders Codex-style MCP context with visible argument rows and Approve/Cancel', async () => {
   const reply = vi.fn().mockResolvedValue({ ok: true })
   const { container, button } = renderMcp(reply)
   expect(container.querySelector('[data-permission-approval-card]')).not.toBeNull()
@@ -68,87 +67,81 @@ it('renders native MCP context with working Run/Skip and no unrelated approval-m
   expect(container.textContent).toContain('fixture')
   expect(container.textContent).toContain('search_notes')
   expect(container.textContent).toContain('Search your notes')
-  expect(container.querySelector('[aria-label="MCP tool arguments"]')?.textContent).toContain('"query": "synthetic"')
-  const details = document.getElementById(button('Details').getAttribute('aria-controls')!)!
-  expect(details.hidden).toBe(true)
-  expect(button('Details').getAttribute('aria-expanded')).toBe('false')
-  await act(async () => button('Details').click())
-  expect(details.hidden).toBe(false)
-  expect(button('Details').getAttribute('aria-expanded')).toBe('true')
-  expect(reply).not.toHaveBeenCalled()
+  const argumentsList = container.querySelector('dl[aria-label="MCP tool arguments"]')!
+  expect([...argumentsList.querySelectorAll('dt')].map(entry => entry.textContent)).toEqual(['Query', 'Limit'])
+  expect([...argumentsList.querySelectorAll('dd')].map(entry => entry.textContent)).toEqual(['synthetic', '3'])
+  expect(container.querySelector('[aria-expanded]')).toBeNull()
   expect(container.textContent).not.toContain('Run Everything')
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   expect(reply).not.toHaveBeenCalled()
-  await act(async () => button('Run').click())
+  await act(async () => button('Approve').click())
   expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'allow_once' })
-  expect(button('Skip').disabled).toBe(true)
+  expect(button('Cancel').disabled).toBe(true)
   expect(button('Sending…').disabled).toBe(true)
 })
 
-it('Skip sends denial and does not run the MCP tool', async () => {
+it('Cancel sends denial and does not run the MCP tool', async () => {
   const reply = vi.fn().mockResolvedValue({ ok: true })
   const { button } = renderMcp(reply)
-  await act(async () => button('Skip').click())
+  await act(async () => button('Cancel').click())
   expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
 })
 
-it('the question-style close button skips the tool request', async () => {
-  const reply = vi.fn().mockResolvedValue({ ok: true })
-  const { container } = renderMcp(reply)
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Skip tool request"]')!.click())
-  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
-})
-
-it('shares the question card surface and neutral pill actions without stealing composer focus', () => {
+it('does not take focus from the composer or approve from a global keypress', () => {
   const composer = document.createElement('textarea')
   document.body.append(composer)
   composer.focus()
   cleanups.push(() => composer.remove())
-  const { container, button } = renderMcp(vi.fn())
+  const reply = vi.fn()
+  renderMcp(reply)
   expect(document.activeElement).toBe(composer)
+  act(() => composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(reply).not.toHaveBeenCalled()
+})
 
-  const reference = document.createElement('div')
-  document.body.append(reference)
-  const root = createRoot(reference)
-  cleanups.push(() => { act(() => root.unmount()); reference.remove() })
-  act(() => root.render(<QuestionPrompt promptId="reference" autoFocus={false} questions={[{ question: 'Which notes?', header: 'Notes', options: [{ label: 'Obsidian' }] }]} />))
-  expect(container.querySelector('[data-permission-approval-card]')?.className)
-    .toBe(reference.querySelector('[data-question-prompt-card]')?.className)
-  const referenceButtons = [...reference.querySelectorAll('button')]
-  expect(button('Run').className).toBe(referenceButtons.find((entry) => entry.textContent === 'Send')?.className)
-  expect(button('Skip').className).toBe(referenceButtons.find((entry) => entry.textContent === 'Skip')?.className)
-  expect(document.activeElement).toBe(composer)
+it('keeps structured and empty arguments readable without hiding approval controls', () => {
+  const item = mcpItem()
+  item.permissionRequest!.details!.mcp!.arguments = { file_path: '/notes/meeting.md', options: { limit: 3, archived: false }, tags: ['project'] }
+  const { container, button, render } = renderMcp(vi.fn(), item)
+  expect(container.querySelector('dl')?.textContent).toContain('File path/notes/meeting.md')
+  expect(container.querySelector('dl')?.textContent).toContain('"archived": false')
+  expect(button('Approve').disabled).toBe(false)
+  const empty = mcpItem('empty')
+  empty.permissionRequest!.details!.mcp!.arguments = {}
+  render(empty)
+  expect(container.querySelector('dl')).toBeNull()
+  expect(button('Cancel').disabled).toBe(false)
 })
 
 it('MCP approval controls are disabled when the host has no permission reply transport', () => {
   const { button } = renderMcp()
-  expect(button('Run').disabled).toBe(true)
-  expect(button('Skip').disabled).toBe(true)
+  expect(button('Approve').disabled).toBe(true)
+  expect(button('Cancel').disabled).toBe(true)
 })
 
 it('MCP reply delivery blocks duplicate clicks and surfaces a retryable failure', async () => {
   let finish!: (value: { ok: boolean; error?: string }) => void
   const reply = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve })).mockResolvedValue({ ok: true })
   const { container, button } = renderMcp(reply)
-  act(() => { button('Run').click(); button('Run').click(); button('Skip').click() })
+  act(() => { button('Approve').click(); button('Approve').click(); button('Cancel').click() })
   expect(reply).toHaveBeenCalledTimes(1)
   await act(async () => finish({ ok: false, error: 'Worker disconnected. Try again.' }))
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Worker disconnected')
-  expect(button('Run').disabled).toBe(false)
-  await act(async () => button('Run').click())
+  expect(button('Approve').disabled).toBe(false)
+  await act(async () => button('Approve').click())
   expect(reply).toHaveBeenCalledTimes(2)
 })
 
 it('rejected MCP reply promises permit retry and a different pending prompt resets submission state', async () => {
   const reply = vi.fn().mockRejectedValueOnce(new Error('Delivery failed')).mockResolvedValue({ ok: true })
   const { container, button, render } = renderMcp(reply)
-  await act(async () => button('Run').click())
+  await act(async () => button('Approve').click())
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('Delivery failed')
-  await act(async () => button('Run').click())
+  await act(async () => button('Approve').click())
   render(mcpItem('second-permission'))
-  expect(button('Run').disabled).toBe(false)
+  expect(button('Approve').disabled).toBe(false)
   expect(container.querySelector('[role="alert"]')).toBeNull()
-  await act(async () => button('Skip').click())
+  await act(async () => button('Cancel').click())
   expect(reply).toHaveBeenLastCalledWith({ permissionId: 'second-permission', requestId: 'request', decision: 'deny' })
 })
 

@@ -1,15 +1,11 @@
 import * as React from 'react';
-import { ChevronDown, Plug } from 'lucide-react';
-import { composerPromptTitleClassName, composerPromptPrimaryButtonClassName, composerPromptSecondaryButtonClassName, composerPromptSurfaceClassName, } from '../../components/composerPromptStyles';
-import { ComposerPromptHeader } from '../../components/ComposerPromptHeader';
+import { Waypoints } from 'lucide-react';
 import { useToolHostContext } from '../ToolHostContext';
 /** Native MCP confirmation in the same composer-anchored surface as other approvals. */
 export function McpPermissionApprovalCard({ item }) {
     const { onPermissionReply } = useToolHostContext();
     const [pending, setPending] = React.useState(false);
     const [error, setError] = React.useState(null);
-    const [detailsOpen, setDetailsOpen] = React.useState(false);
-    const detailsId = React.useId();
     const submitting = React.useRef(false);
     const request = item.permissionRequest;
     const mcp = request?.details?.mcp;
@@ -40,34 +36,37 @@ export function McpPermissionApprovalCard({ item }) {
     const remember = request.decisions.find((decision) => decision.id === 'allow_always');
     const disabled = pending || !onPermissionReply;
     const reason = request.details?.reason;
-    return (<div className={composerPromptSurfaceClassName} data-permission-approval-card="" data-provider={request.provider} aria-busy={pending || undefined} role="group" aria-label={`Tool approval: ${request.summary}`}>
-      <ComposerPromptHeader icon={<Plug aria-hidden="true" className="size-4"/>} label="Tool approval" dismissLabel="Skip tool request" onDismiss={() => { void submit('deny'); }} disabled={disabled || !offered.has('deny')}/>
-      <div className="px-2 pb-3 pt-2">
-        <div className={composerPromptTitleClassName}>{request.summary}</div>
-        {reason && reason !== request.summary ? (<p className="mt-1 text-xs leading-4 text-neutral-500 dark:text-neutral-400 [overflow-wrap:anywhere]">{reason}</p>) : null}
-      </div>
-      <div id={detailsId} hidden={!detailsOpen} className="mx-2 mb-2 space-y-2 text-xs text-neutral-500 dark:text-neutral-400">
-        <div className="break-words">Server: <span className="font-mono">{mcp.serverName}</span></div>
-        {mcp.arguments && Object.keys(mcp.arguments).length > 0 ? (<pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-black/[0.025] p-2 font-mono text-xs dark:bg-white/[0.035]" aria-label="MCP tool arguments">
-            {JSON.stringify(mcp.arguments, null, 2)}
-          </pre>) : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
-        <button type="button" className="inline-flex h-7 items-center gap-1 rounded-full text-sm text-neutral-500 transition-colors duration-(--interaction-duration) motion-reduce:transition-none hover:text-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-neutral-400 dark:hover:text-neutral-200" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}>
-          Details <ChevronDown aria-hidden="true" className={`size-3 ${detailsOpen ? 'rotate-180' : ''}`}/>
-        </button>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {remember ? (<button type="button" disabled={disabled} onClick={() => { void submit('allow_always'); }} className={composerPromptSecondaryButtonClassName}>
-              {remember.label}
-            </button>) : null}
-          <button type="button" disabled={disabled || !offered.has('deny')} onClick={() => { void submit('deny'); }} className={composerPromptSecondaryButtonClassName}>
-            Skip
-          </button>
-          <button type="button" disabled={disabled || !offered.has('allow_once')} onClick={() => { void submit('allow_once'); }} className={composerPromptPrimaryButtonClassName}>
-            {pending ? 'Sending…' : 'Run'}
-          </button>
+    return (<div className="pointer-events-auto my-2 min-w-0 overflow-hidden rounded-[20px] border border-neutral-200 bg-white text-sm text-neutral-900 dark:border-white/[0.08] dark:bg-[#1f1f1f] dark:text-[#ececec]" data-permission-approval-card="" data-provider={request.provider} aria-busy={pending || undefined} role="group" aria-label={`Tool approval: ${request.summary}`}>
+      <div className="p-4 pb-5">
+        <div className="mb-4 flex min-w-0 items-center gap-2 text-neutral-500 dark:text-[#aaa]">
+          <Waypoints aria-hidden="true" className="size-4 shrink-0"/>
+          <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{mcp.serverName}</span>
         </div>
+        <p className="font-semibold leading-[1.25] [overflow-wrap:anywhere]">
+          {request.summary}{reason && reason !== request.summary ? ` ${reason}` : ''}
+        </p>
+        {mcp.arguments && Object.keys(mcp.arguments).length > 0 ? (<dl className="mt-4 max-h-64 space-y-3 overflow-auto" aria-label="MCP tool arguments">
+            {Object.entries(mcp.arguments).map(([name, value]) => (<div key={name} className="grid grid-cols-[minmax(0,18%)_minmax(0,1fr)] items-start gap-4">
+                <dt className="text-neutral-500 dark:text-[#aaa] [overflow-wrap:anywhere]">
+                  {name.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase())}
+                </dt>
+                <dd className="min-w-0 whitespace-pre-wrap leading-5 [overflow-wrap:anywhere]">
+                  {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
+                </dd>
+              </div>))}
+          </dl>) : null}
       </div>
-      {error ? <p role="alert" className="px-2 pt-2 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
+      {error ? <p role="alert" className="px-4 pb-3 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-200/60 p-3 dark:border-white/[0.04]">
+        {remember ? (<button type="button" disabled={disabled} onClick={() => { void submit('allow_always'); }} className="min-h-8 rounded-[10px] border border-neutral-200 px-3 text-sm transition-colors duration-(--interaction-duration) motion-reduce:transition-none hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
+            {remember.label}
+          </button>) : null}
+        <button type="button" disabled={disabled || !offered.has('deny')} onClick={() => { void submit('deny'); }} className="h-8 rounded-[10px] border border-neutral-200 px-4 text-sm transition-colors duration-(--interaction-duration) motion-reduce:transition-none hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
+          Cancel
+        </button>
+        <button type="button" disabled={disabled || !offered.has('allow_once')} onClick={() => { void submit('allow_once'); }} className="h-8 rounded-[10px] bg-neutral-900 px-4 text-sm font-medium text-white transition-colors duration-(--interaction-duration) motion-reduce:transition-none hover:bg-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#e3e3e3] dark:text-[#171717] dark:hover:bg-white">
+          {pending ? 'Sending…' : 'Approve'}
+        </button>
+      </div>
     </div>);
 }
