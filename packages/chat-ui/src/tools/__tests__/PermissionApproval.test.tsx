@@ -7,6 +7,7 @@ import type { ToolItem } from '@inspector/chat-core'
 import { PermissionApprovalCard } from '../PermissionApproval'
 import { ToolHostProvider } from '../ToolHostContext'
 import { McpTool } from '../Mcp/Container'
+import { QuestionPrompt } from '../QuestionPrompt'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -89,6 +90,34 @@ it('Skip sends denial and does not run the MCP tool', async () => {
   const { button } = renderMcp(reply)
   await act(async () => button('Skip').click())
   expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
+})
+
+it('the question-style close button skips the tool request', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container } = renderMcp(reply)
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Skip tool request"]')!.click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
+})
+
+it('shares the question card surface and neutral pill actions without stealing composer focus', () => {
+  const composer = document.createElement('textarea')
+  document.body.append(composer)
+  composer.focus()
+  cleanups.push(() => composer.remove())
+  const { container, button } = renderMcp(vi.fn())
+  expect(document.activeElement).toBe(composer)
+
+  const reference = document.createElement('div')
+  document.body.append(reference)
+  const root = createRoot(reference)
+  cleanups.push(() => { act(() => root.unmount()); reference.remove() })
+  act(() => root.render(<QuestionPrompt promptId="reference" autoFocus={false} questions={[{ question: 'Which notes?', header: 'Notes', options: [{ label: 'Obsidian' }] }]} />))
+  expect(container.querySelector('[data-permission-approval-card]')?.className)
+    .toBe(reference.querySelector('[data-question-prompt-card]')?.className)
+  const referenceButtons = [...reference.querySelectorAll('button')]
+  expect(button('Run').className).toBe(referenceButtons.find((entry) => entry.textContent === 'Send')?.className)
+  expect(button('Skip').className).toBe(referenceButtons.find((entry) => entry.textContent === 'Skip')?.className)
+  expect(document.activeElement).toBe(composer)
 })
 
 it('MCP approval controls are disabled when the host has no permission reply transport', () => {

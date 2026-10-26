@@ -1342,7 +1342,7 @@ function ShellChatSurfaceControllerHost({
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
+        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question' && !pendingPermissionSurface.pendingPermissionItem.permissionRequest?.details?.mcp
           ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
           : null,
         authFallbackBanner: (
@@ -1387,7 +1387,9 @@ function ShellChatSurfaceControllerHost({
                 activityContent={composerActivityContent}
                 questionContent={pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
                   ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-                  : asyncQuestion.content}
+                  : pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.details?.mcp
+                    ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+                    : asyncQuestion.content}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}

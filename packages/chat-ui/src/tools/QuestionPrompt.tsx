@@ -5,11 +5,18 @@
  */
 
 import * as React from 'react'
-import { ArrowRight, Check, MessageCircleQuestion, Pencil, X } from 'lucide-react'
+import { ArrowRight, Check, MessageCircleQuestion, Pencil } from 'lucide-react'
 
 import type { AgentQuestion, ToolItem } from '@inspector/chat-core'
 
 import { useToolHostContext } from './ToolHostContext'
+import { ComposerPromptHeader } from '../components/ComposerPromptHeader'
+import {
+  composerPromptSurfaceClassName,
+  composerPromptTitleClassName,
+  composerPromptPrimaryButtonClassName,
+  composerPromptSecondaryButtonClassName,
+} from '../components/composerPromptStyles'
 
 export interface QuestionPromptCardProps {
   item: ToolItem
@@ -164,7 +171,7 @@ function QuestionPanel({
   return (
     <div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
       <div className="px-2 pb-3 pt-2">
-        <div className="text-sm leading-5 text-neutral-800 dark:text-neutral-200 [overflow-wrap:anywhere]">
+        <div className={composerPromptTitleClassName}>
           {question.question}
         </div>
         {question.multiSelect ? (
@@ -515,7 +522,7 @@ export function QuestionPrompt({ promptId, questions, onReply, autoFocus = true,
   return (
     <div
       ref={cardRef}
-      className="pointer-events-auto my-2 min-w-0 rounded-[22px] border border-black/10 bg-white p-2 shadow-sm focus:outline-none dark:border-white/10 dark:bg-[#2d2d2d]"
+      className={composerPromptSurfaceClassName}
       data-question-prompt-card=""
       onPointerEnter={onPointerEnter}
       onPointerDownCapture={onInteract}
@@ -525,10 +532,7 @@ export function QuestionPrompt({ promptId, questions, onReply, autoFocus = true,
       aria-label={`Question: ${question.question}`}
       tabIndex={-1}
     >
-      <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1.5 text-sm text-neutral-500 dark:text-neutral-400">
-        <span className="flex items-center gap-2"><MessageCircleQuestion aria-hidden="true" className="size-4" />Question</span>
-        <button type="button" onClick={chatInstead} disabled={disabled} aria-label="Dismiss question" className="flex size-6 items-center justify-center rounded-full hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:hover:bg-white/5 disabled:opacity-50"><X className="size-4" /></button>
-      </div>
+      <ComposerPromptHeader icon={<MessageCircleQuestion aria-hidden="true" className="size-4" />} label="Question" dismissLabel="Dismiss question" onDismiss={chatInstead} disabled={disabled} />
       {questions.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1 px-1 pb-2.5">
           {questions.map((entry, index) => {
@@ -581,8 +585,8 @@ export function QuestionPrompt({ promptId, questions, onReply, autoFocus = true,
             onOtherTextChange={setOtherText}
             actions={(
               <>
-                <button type="button" onClick={chatInstead} disabled={disabled} className="h-7 rounded-full border border-black/10 px-2.5 text-sm text-neutral-700 hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-white/10 dark:text-neutral-200 dark:hover:bg-white/5 disabled:opacity-50">Skip</button>
-                <button type="button" onClick={submit} disabled={disabled || submitBlocked} title={submitBlocked ? 'Answer every question to send' : undefined} className="h-7 rounded-full bg-neutral-900 px-2.5 text-sm text-white hover:bg-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40 dark:bg-neutral-200 dark:text-neutral-900 dark:hover:bg-white">{submitLabel}</button>
+                <button type="button" onClick={chatInstead} disabled={disabled} className={composerPromptSecondaryButtonClassName}>Skip</button>
+                <button type="button" onClick={submit} disabled={disabled || submitBlocked} title={submitBlocked ? 'Answer every question to send' : undefined} className={composerPromptPrimaryButtonClassName}>{submitLabel}</button>
               </>
             )}
             registerOtherInput={(element) => {

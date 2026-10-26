@@ -1,12 +1,13 @@
 import * as React from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Plug } from 'lucide-react'
 import type { AgentPermissionDecisionId, ToolItem } from '@inspector/chat-core'
 import {
-  actionCardHeadingClassName,
-  actionCardPrimaryButtonClassName,
-  actionCardSecondaryButtonClassName,
-  actionCardSurfaceClassName,
-} from '../../components/actionCardStyles'
+  composerPromptTitleClassName,
+  composerPromptPrimaryButtonClassName,
+  composerPromptSecondaryButtonClassName,
+  composerPromptSurfaceClassName,
+} from '../../components/composerPromptStyles'
+import { ComposerPromptHeader } from '../../components/ComposerPromptHeader'
 import { useToolHostContext } from '../ToolHostContext'
 
 /** Native MCP confirmation in the same composer-anchored surface as other approvals. */
@@ -45,50 +46,59 @@ export function McpPermissionApprovalCard({ item }: { item: ToolItem }) {
   const reason = request.details?.reason
   return (
     <div
-      className={`pointer-events-auto my-1.5 ${actionCardSurfaceClassName}`}
+      className={composerPromptSurfaceClassName}
       data-permission-approval-card=""
       data-provider={request.provider}
       aria-busy={pending || undefined}
+      role="group"
+      aria-label={`Tool approval: ${request.summary}`}
     >
-      <div className="px-1 pb-1.5">
-        <div className={`${actionCardHeadingClassName} break-words`}>{request.summary}</div>
+      <ComposerPromptHeader
+        icon={<Plug aria-hidden="true" className="size-4" />}
+        label="Tool approval"
+        dismissLabel="Skip tool request"
+        onDismiss={() => { void submit('deny') }}
+        disabled={disabled || !offered.has('deny')}
+      />
+      <div className="px-2 pb-3 pt-2">
+        <div className={composerPromptTitleClassName}>{request.summary}</div>
         {reason && reason !== request.summary ? (
-          <p className="mt-1 break-words text-xs leading-5 text-neutral-500 dark:text-neutral-400">{reason}</p>
+          <p className="mt-1 text-xs leading-4 text-neutral-500 dark:text-neutral-400 [overflow-wrap:anywhere]">{reason}</p>
         ) : null}
       </div>
-      <div id={detailsId} hidden={!detailsOpen} className="mx-1 mb-2 space-y-2 text-xs text-neutral-500 dark:text-neutral-400">
+      <div id={detailsId} hidden={!detailsOpen} className="mx-2 mb-2 space-y-2 text-xs text-neutral-500 dark:text-neutral-400">
         <div className="break-words">Server: <span className="font-mono">{mcp.serverName}</span></div>
         {mcp.arguments && Object.keys(mcp.arguments).length > 0 ? (
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-neutral-50 p-2 font-mono text-xs dark:bg-neutral-900" aria-label="MCP tool arguments">
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-black/[0.025] p-2 font-mono text-xs dark:bg-white/[0.035]" aria-label="MCP tool arguments">
             {JSON.stringify(mcp.arguments, null, 2)}
           </pre>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
         <button
           type="button"
-          className={`inline-flex items-center gap-1 ${actionCardSecondaryButtonClassName}`}
+          className="inline-flex h-7 items-center gap-1 rounded-full text-sm text-neutral-500 transition-colors duration-(--interaction-duration) motion-reduce:transition-none hover:text-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-neutral-400 dark:hover:text-neutral-200"
           aria-expanded={detailsOpen}
           aria-controls={detailsId}
           onClick={() => setDetailsOpen(!detailsOpen)}
         >
           Details <ChevronDown aria-hidden="true" className={`size-3 ${detailsOpen ? 'rotate-180' : ''}`} />
         </button>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {remember ? (
-            <button type="button" disabled={disabled} onClick={() => { void submit('allow_always') }} className={actionCardSecondaryButtonClassName}>
+            <button type="button" disabled={disabled} onClick={() => { void submit('allow_always') }} className={composerPromptSecondaryButtonClassName}>
               {remember.label}
             </button>
           ) : null}
-          <button type="button" disabled={disabled || !offered.has('deny')} onClick={() => { void submit('deny') }} className={actionCardSecondaryButtonClassName}>
+          <button type="button" disabled={disabled || !offered.has('deny')} onClick={() => { void submit('deny') }} className={composerPromptSecondaryButtonClassName}>
             Skip
           </button>
-          <button type="button" disabled={disabled || !offered.has('allow_once')} onClick={() => { void submit('allow_once') }} className={actionCardPrimaryButtonClassName}>
+          <button type="button" disabled={disabled || !offered.has('allow_once')} onClick={() => { void submit('allow_once') }} className={composerPromptPrimaryButtonClassName}>
             {pending ? 'Sending…' : 'Run'}
           </button>
         </div>
       </div>
-      {error ? <p role="alert" className="mt-2 px-1 text-xs text-red-600 dark:text-red-400">{error}</p> : null}
+      {error ? <p role="alert" className="px-2 pt-2 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
     </div>
   )
 }
