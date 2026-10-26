@@ -77,6 +77,14 @@ async function run() {
   assert.equal(contents.id, first.webContents.id, 'shortcut handle resolves the actual native page')
   await until(() => !contents.isLoading() && !second.webContents.isLoading(), 'fixture load')
   stage('fixtures-loaded')
+  // Hosted macOS runners can have Reduce Motion enabled. Pin the animated
+  // path for the whole run; only the Reduced Motion case opts in below.
+  const attachDebugger = () => { if (!contents.debugger.isAttached()) contents.debugger.attach('1.3') }
+  const pinMotion = async () => {
+    attachDebugger()
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+  }
+  await pinMotion()
   const text = selector => evaluate(contents, `document.querySelector(${JSON.stringify(selector)})?.textContent`)
   const badge = () => evaluate(contents, 'document.querySelector("[data-radius-rampart]")?.shadowRoot.querySelector("[role=status]").textContent')
   const masked = selector => evaluate(contents, `Array.from(CSS.highlights).filter(([name]) => name.startsWith('radius-rampart-') && !name.includes('-reveal-')).flatMap(([,highlight]) => Array.from(highlight)).filter(range => document.querySelector(${JSON.stringify(selector)})?.contains(range.startContainer)).map(range => range.toString()).join('')`, 12345)
@@ -334,7 +342,7 @@ async function run() {
   assert.equal(redPixels(await capture('geometry-selected')), 0)
   result.cases.push('clipped ranges follow nested/document scroll, transforms and native viewport resize; selection does not expose colored glyphs')
 
-  contents.debugger.attach('1.3')
+  attachDebugger()
   try {
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'dark' }] })
     const inkState = () => evaluate(contents, `(() => { const root = document.querySelector('[data-radius-rampart]').shadowRoot; const ink = root.querySelector('canvas'); return {motion:ink.dataset.motion,particles:Number(ink.dataset.particles),source:ink.dataset.source,license:ink.dataset.license,color:getComputedStyle(root.host).getPropertyValue('--particle-color'),pixels:ink.toDataURL()} })()`)
@@ -361,7 +369,7 @@ async function run() {
     const animated = await inkState()
     await delay(100)
     assert((await inkState()).pixels !== animated.pixels, 'Pablo particle drift changes the rendered canvas')
-  } finally { contents.debugger.detach() }
+  } finally { await pinMotion() }
   await service.toggle(contents)
   assert.equal(await evaluate(contents, 'document.querySelector("#retained").getAttribute("inert")'), 'site-owned')
   assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").hasAttribute("inert")'), false)
@@ -524,11 +532,11 @@ async function run() {
     assert(!covered.crop(dialogRect).toBitmap().equals(withoutInk.crop(dialogRect).toBitmap()), 'particles actually composite above the modal, even with transform and overflow clipping')
     await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas').style.visibility=''`)
     const fieldPoint = await centerOf('#firstField')
-    contents.debugger.attach('1.3')
+    attachDebugger()
     try {
       await contents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[fieldPoint]})
       await contents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-    } finally { contents.debugger.detach() }
+    } finally { await pinMotion() }
     await until(async () => !(await evaluate(contents,'document.querySelector("#firstField").inert')), 'touch reveals modal field')
     const focused = await evaluate(contents, `(() => {
       const r=document.querySelector('#firstSecret').getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]').shadowRoot;
