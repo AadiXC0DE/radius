@@ -4,7 +4,7 @@ import { RADIUS_INTERACTION_DURATION_MS, RADIUS_INVISIBLE_INK_REVEAL_MS } from '
 // Serialized into the preview's isolated world; the timing token is supplied.
 export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_DURATION_MS, createInk = createInvisibleInk, revealDuration = RADIUS_INVISIBLE_INK_REVEAL_MS) {
   type Region = { key: object; ranges: Range[]; reveal?: () => void }
-  type Surface = { path: SVGPathElement; reveal?: () => void; text: Range[] }
+  type Surface = { path: SVGPathElement; reveal?: () => void; text: Range[]; active?: boolean }
   const name = `radius-rampart-${Math.random().toString(36).slice(2)}`
   if (!globalThis.CSS?.highlights || typeof Highlight !== 'function') throw Error('Text masking unavailable')
   const highlight = new Highlight()
@@ -54,6 +54,37 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   let glyphs = new Map<object, Range[]>()
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   const inert = new Map<Element, string | null>()
+  type PointerSample = { x: number; y: number; at: number }
+  let pointer: PointerSample | undefined, previousPointer: PointerSample | undefined
+  function trackPointer(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return
+    if (pointer?.x === event.clientX && pointer.y === event.clientY) return
+    previousPointer = pointer; pointer = { x: event.clientX, y: event.clientY, at: performance.now() }
+  }
+  function resetPointer() { pointer = previousPointer = undefined }
+  function approach(event: MouseEvent, path: SVGPathElement) {
+    // pointerenter can precede pointermove at the new position. Include that
+    // position without waiting for another event or delaying the reveal.
+    const now = performance.now()
+    const samples = [pointer, previousPointer]
+    for (const sample of samples) {
+      if (!sample || now - sample.at > 200) continue
+      const dx = event.clientX - sample.x, dy = event.clientY - sample.y, length = Math.hypot(dx, dy)
+      if (length >= 2) return { x: dx / length, y: dy / length }
+    }
+    // If the first observed event is entry, use the incoming edge of that
+    // fragment. A stationary activation in the interior remains radial.
+    if (event.type !== 'pointerenter') return undefined
+    const bounds = path.getBoundingClientRect(), x = event.clientX, y = event.clientY
+    const edges = [
+      { distance: Math.abs(x - bounds.left), x: 1, y: 0 }, { distance: Math.abs(x - bounds.right), x: -1, y: 0 },
+      { distance: Math.abs(y - bounds.top), x: 0, y: 1 }, { distance: Math.abs(y - bounds.bottom), x: 0, y: -1 },
+    ].sort((a, b) => a.distance - b.distance)
+    return edges[0].distance <= 4 ? { x: edges[0].x, y: edges[0].y } : undefined
+  }
+  window.addEventListener('pointermove', trackPointer, { capture: true, passive: true })
+  window.addEventListener('blur', resetPointer)
+  document.addEventListener('visibilitychange', resetPointer)
   const resize = new ResizeObserver(() => schedule())
   const owned = (node: Node) => node === style || node === fallback || node === host || host.contains(node)
   const rect = (left: number, top: number, right: number, bottom: number) => {
@@ -158,13 +189,20 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
         const activate = (event: Event) => {
           event.preventDefault(); event.stopPropagation()
           const current = surfaces.get(key)
-          if (!current?.reveal) return
-          // Consume this click before exposing an underlying link or control.
+          if (!current?.reveal || current.active) return
+          current.active = true
+          // Hover starts the same reveal as touch/keyboard activation. The
+          // movement is sampled before this surface disappears.
           const fade = fadeText(current.text)
-          const point = event instanceof MouseEvent && event.detail > 0 ? { x: event.clientX, y: event.clientY } : undefined
-          ink.reveal(key, point, fade.progress, fade.finish)
+          const mouse = event instanceof MouseEvent && (event.type === 'pointerenter' || event.detail > 0) ? event : undefined
+          const point = mouse ? { x: mouse.clientX, y: mouse.clientY } : undefined
+          const direction = mouse ? approach(mouse, path) : undefined
+          ink.reveal(key, point, direction, fade.progress, fade.finish)
           current.reveal()
         }
+        path.addEventListener('pointerenter', event => {
+          if (event.pointerType === 'mouse' && event.buttons === 0) activate(event)
+        })
         path.addEventListener('click', activate)
         path.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') { if (!event.repeat) activate(event); else event.preventDefault() }
@@ -241,7 +279,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   function geometryChanged() {
     // Stop the short decorative tail when its viewport geometry is invalidated;
     // never leave a departing cloud at an old scroll/resize position.
-    ink.cancelReveals(); schedule()
+    resetPointer(); ink.cancelReveals(); schedule()
   }
   const events = ['scroll', 'resize', 'load', 'animationstart', 'transitionrun']
   for (const event of events) window.addEventListener(event, geometryChanged, true)
@@ -286,10 +324,14 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   }
   function status(next: string) {
     message = next
-    badge.textContent = `Rampart preview · ${message}${fieldsRevealed ? ` · ${fieldsRevealed} fields revealed` : ''} · Click particles to reveal`
+    badge.textContent = `Rampart preview · ${message}${fieldsRevealed ? ` · ${fieldsRevealed} fields revealed` : ''} · Hover to reveal`
   }
   function dispose() {
     disposed = true; cancelAnimationFrame(frame); resize.disconnect()
+    window.removeEventListener('pointermove', trackPointer, true)
+    window.removeEventListener('blur', resetPointer)
+    document.removeEventListener('visibilitychange', resetPointer)
+    resetPointer()
     for (const event of events) window.removeEventListener(event, geometryChanged, true)
     document.fonts.removeEventListener('loadingdone', geometryChanged)
     CSS.highlights.delete(name)

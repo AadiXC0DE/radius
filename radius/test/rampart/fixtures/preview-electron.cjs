@@ -55,7 +55,9 @@ async function run() {
   server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     if (request.url.startsWith('/slow')) { slowResponse = response; onSlowRequest?.(); return }
-    response.end(fixtureHtml)
+    response.end(request.url.startsWith('/directional') ? `<!doctype html><meta charset="utf-8"><title>Directional hover fixture</title>
+      <style>body{margin:0;background:white}#target{position:absolute;left:180px;top:200px;font:40px/1 monospace;color:#d00038}#neighbor{position:absolute;left:180px;top:410px;font:24px monospace;color:#d00038}</style>
+      <a id="target" href="#activated">MMMMMMMMMM</a><p id="neighbor">NEIGHBOR</p>` : fixtureHtml)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${server.address().port}/`
@@ -137,7 +139,8 @@ async function run() {
     for (let index = 0; index < bytes.length; index += 4) total += Math.max(0, bytes[index + 2] - Math.max(bytes[index], bytes[index + 1]))
     return total
   }
-  clickAt(namePoint.x, namePoint.y)
+  contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x - 30, y: namePoint.y })
+  contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x + 2, y: namePoint.y })
   await until(async () => await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing') === '1', 'particle departure starts')
   await delay(100)
   const middle = await capture('ink-reveal-middle')
@@ -149,17 +152,17 @@ async function run() {
   if (process.env.RAMPART_RECORD_DEMO) {
     for (let index = 0; index < 16; index++) { await capture(`ink-reveal-${String(index).padStart(3,'0')}`); await delay(20) }
   }
-  await until(async () => await masked('#customer') === '', 'native click reveals one detail')
+  await until(async () => await masked('#customer') === '', 'native hover reveals one detail')
   assert.equal(await evaluate(contents, 'document.adoptedStyleSheets.length'), adoptedBefore, 'completed text fade releases its stylesheet')
   assert.match(await masked('#email'), /elena\.marquez@example\.net/, 'neighbor remains masked')
   assert.deepEqual(await layout(), baseline, 'revealing text preserves native line geometry')
-  assert(redPixels(await capture('ink-revealed')) > 50, 'clicked detail really renders its original glyphs')
+  assert(redPixels(await capture('ink-revealed')) > 50, 'hovered detail really renders its original glyphs')
   const emailPoint = await centerOf('#email span')
   await evaluate(contents, `Array.from(document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('.mask')).find(path => path.isPointInFill(new DOMPoint(${emailPoint.x},${emailPoint.y}))).focus()`)
   contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
   await until(async () => await masked('#email') === '', 'keyboard reveal')
-  result.cases.push('native click and keyboard reveal individual details; rendered glyph fade and longer particle tail; neighboring coverage and DOM geometry preserved; temporary styles released')
+  result.cases.push('native hover and keyboard reveal individual details; rendered glyph fade and longer particle tail; neighboring coverage and DOM geometry preserved; temporary styles released')
 
   await evaluate(contents, 'document.querySelector("#new").textContent="Customer: Daniel Okafor. Email: daniel.okafor@example.net"')
   await until(async () => (await masked('#new')).includes('daniel.okafor'), 'dynamic coverage')
@@ -318,6 +321,61 @@ async function run() {
   assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0)
   assert.equal(await badge(), undefined)
   result.cases.push('Reduced Motion stops particle drift; click reveals a field without reading or changing its value; source attribution survives serialization; dark palette adapts; toggle removes highlights and restores prior field interactivity')
+
+  // Same target approached from different edges: verify actual canvas movement
+  // and glyph opacity, not just a reported direction vector or a fired event.
+  await contents.loadURL(url + 'directional')
+  service = new RampartPreviewService({ classify: async texts => texts.map(text => ({spans:[{start:0,end:text.length}]})), stop() {} })
+  const directionCases = [
+    {name:'left', from:{x:130,y:220}, to:{x:184,y:220}, axis:'x', sign:1, glyph:true},
+    {name:'right', from:{x:470,y:220}, to:{x:416,y:220}, axis:'x', sign:-1, glyph:true},
+    {name:'above', from:{x:300,y:150}, to:{x:300,y:204}, axis:'y', sign:1},
+    {name:'below', from:{x:300,y:290}, to:{x:300,y:236}, axis:'y', sign:-1},
+    {name:'diagonal', from:{x:140,y:160}, to:{x:184,y:204}, axis:'y', sign:1},
+  ]
+  for (const direction of directionCases) {
+    contents.sendInputEvent({type:'mouseMove', ...direction.from})
+    await service.toggle(contents)
+    await delay(100)
+    // Supply a fresh approach sample after the mask has installed its listener.
+    // This exercises pointer history, including oblique entry, rather than only
+    // the first-observed-event edge fallback.
+    contents.sendInputEvent({type:'mouseMove', x:direction.from.x+1, y:direction.from.y})
+    const sample = () => evaluate(contents, `(() => {
+      const canvas=document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas'),ratio=canvas.width/innerWidth;
+      const box={x:100,y:130,width:420,height:200},pixels=canvas.getContext('2d').getImageData(box.x*ratio,box.y*ratio,box.width*ratio,box.height*ratio).data;
+      let mass=0,x=0,y=0;const width=Math.round(box.width*ratio);
+      for(let i=3;i<pixels.length;i+=4){const a=pixels[i];mass+=a;x+=(Math.floor(i/4)%width/ratio+box.x)*a;y+=(Math.floor(Math.floor(i/4)/width)/ratio+box.y)*a}
+      const fades=[...CSS.highlights].filter(([id])=>id.includes('-reveal-')).flatMap(([id,highlight])=>[...highlight].map(range=>({x:range.getBoundingClientRect().x,color:getComputedStyle(range.startContainer.parentElement,'::highlight('+id+')').color})));
+      return {x:x/mass,y:y/mass,mass,fades,remaining:canvas.dataset.revealing,href:location.href};
+    })()`,12345)
+    const beforeHover = await sample()
+    contents.sendInputEvent({type:'mouseMove', ...direction.to})
+    await until(async () => (await sample()).remaining === '1', direction.name + ' hover starts without a click')
+    await delay(120)
+    const duringHover = await sample()
+    // Horizontal wave timing temporarily weights the un-revealed far end. A
+    // vertical approach on this single text line isolates particle transport.
+    if (!direction.glyph) assert((duringHover[direction.axis]-beforeHover[direction.axis])*direction.sign > 2, JSON.stringify({direction:direction.name,beforeHover,duringHover}))
+    if (direction.glyph) {
+      const opacity = color => {
+        const match=color.match(/(?:rgba|color\([^ ]+)\([^)]*,\s*([.\d]+)\)|\/\s*([.\d]+)\)/)
+        if (color.startsWith('rgba(')) return Number(color.slice(color.lastIndexOf(',')+1,-1))
+        return match ? Number(match[1]??match[2]) : 1
+      }
+      const ordered=duringHover.fades.sort((a,b)=>a.x-b.x)
+      assert(ordered.length>=2,'hover produces glyph opacity bands')
+      const first=opacity(ordered[0].color),last=opacity(ordered.at(-1).color)
+      assert((first-last)*direction.sign>.15, JSON.stringify({direction:direction.name,first,last,ordered}))
+    }
+    assert.equal(duringHover.href, url+'directional','hover never follows the protected link')
+    assert.match(await masked('#neighbor'), /NEIGHBOR/, 'hover preserves neighboring coverage')
+    await until(async () => (await sample()).remaining === '0', direction.name + ' departure settles')
+    assert.equal(await masked('#target'),'')
+    await service.toggle(contents)
+    assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0)
+  }
+  result.cases.push('native hover reveals without clicks; left/right glyph waves reverse; vertical and diagonal particle transport follows pointer approach; protected links are not activated')
 
   const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
   cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })

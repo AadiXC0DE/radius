@@ -1,7 +1,7 @@
 // Canvas port of Pablo Giraud-Carrier's textfx Invisible Ink.
 // Source: https://github.com/pablogdcr/textfx/blob/3856689d5ed3cdebcabdd75159c84d430ba6f38b/src/effects/invisibleInk.tsx
 // Particle placement, drift, sprite sizing and reveal displacement follow that
-// implementation. Radius supplies DOM geometry and explicit click reveal.
+// implementation. Radius supplies DOM geometry and directional hover reveal.
 // Self-contained because the factory is serialized into an isolated world.
 export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuration: number, revealDuration: number) {
   // Keep the notice in the shipped/serialized renderer, including minified builds.
@@ -14,7 +14,8 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
   type Area = { key: object; rects: Rect[]; clip: string; releaseClip: string }
   type Particle = { char: number; fx: number; fy: number; scatX: number; scatY: number; driftPhase: number; driftFreq: number; driftR: number; blowAngle: number; size: number; alpha: number }
   type Cloud = Area & { particles: Particle[]; clipping: Path2D; started: number }
-  type Departure = { cloud: Cloud; started: number; delays: number[]; progress: (levels: number[]) => boolean; finish: () => void }
+  type Point = { x: number; y: number }
+  type Departure = { cloud: Cloud; started: number; delays: number[]; direction?: Point; progress: (levels: number[]) => boolean; finish: () => void }
   const context = canvas.getContext('2d')
   if (!context) throw Error('Particle rendering unavailable')
   const ctx = context
@@ -57,15 +58,21 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
     invalid = true
   }
 
-  function reveal(key: object, point: { x: number; y: number } | undefined, progress: Departure['progress'], finish: () => void) {
+  function reveal(key: object, point: Point | undefined, direction: Point | undefined, progress: Departure['progress'], finish: () => void) {
     const cloud = clouds.get(key)
     if (cloud?.rects.length && !reduced.matches) {
       const xs = cloud.rects.map(r => r.x + r.width / 2), ys = cloud.rects.map(r => r.y + r.height / 2)
       const origin = point ?? { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
-      const distances = cloud.rects.map(r => Math.hypot(r.x + r.width / 2 - origin.x, r.y + r.height / 2 - origin.y))
+      // A moving pointer sweeps a front from its incoming edge. Keyboard or
+      // stationary activation keeps the centered radial fallback.
+      const projections = cloud.rects.map(r => direction ?
+        (r.x + r.width / 2 - origin.x) * direction.x + (r.y + r.height / 2 - origin.y) * direction.y :
+        Math.hypot(r.x + r.width / 2 - origin.x, r.y + r.height / 2 - origin.y))
+      const first = direction ? Math.min(...projections) : 0
+      const distances = projections.map(value => value - first)
       const farthest = Math.max(1, ...distances)
       const delays = distances.map(distance => distance / farthest * revealDuration * .35)
-      departures.push({ cloud: { ...cloud, clipping: new Path2D(cloud.releaseClip) }, started: performance.now(), delays, progress, finish })
+      departures.push({ cloud: { ...cloud, clipping: new Path2D(cloud.releaseClip) }, started: performance.now(), delays, direction, progress, finish })
       progress(delays.map(() => 0))
     } else finish()
     clouds.delete(key)
@@ -109,7 +116,7 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
     const time = still ? 0 : now / 1000
     const currentSprite = sprite
     if (!currentSprite) return
-    function draw(cloud: Cloud, levels?: number[]) {
+    function draw(cloud: Cloud, levels?: number[], direction?: Point) {
       // Materialization keeps the normal interaction timing. The reveal uses a
       // separate content-motion token, shared with the glyph opacity wave.
       const progress = still ? 1 : Math.min(1, Math.max(0, (now - cloud.started) / interactionDuration))
@@ -124,8 +131,12 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
         const driftY = Math.cos(time * pt.driftFreq * 1.3 + pt.driftPhase) * pt.driftR +
           Math.cos(time * pt.driftFreq * .7 + pt.driftPhase * 1.7) * pt.driftR * .6
         const blow = level * (26 + pt.driftR * 6)
-        const px = rect.x + pt.fx * rect.width + pt.scatX * (1 - mat) + driftX + Math.cos(pt.blowAngle) * blow
-        const py = rect.y + pt.fy * rect.height + pt.scatY * (1 - mat) + driftY + Math.sin(pt.blowAngle) * blow
+        // Keep a little individual drift, but carry the cloud with the pointer
+        // instead of spraying it equally in every direction.
+        const flowX = direction ? direction.x * .85 + Math.cos(pt.blowAngle) * .3 : Math.cos(pt.blowAngle)
+        const flowY = direction ? direction.y * .85 + Math.sin(pt.blowAngle) * .3 : Math.sin(pt.blowAngle)
+        const px = rect.x + pt.fx * rect.width + pt.scatX * (1 - mat) + driftX + flowX * blow
+        const py = rect.y + pt.fy * rect.height + pt.scatY * (1 - mat) + driftY + flowY * blow
         const size = SPRITE * pt.size * mat * (1 - level)
         if (size <= 0) continue
         ctx.globalAlpha = pt.alpha * (1 - level)
@@ -143,7 +154,7 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
       })
       if (elapsed >= revealDuration || !departure.progress(levels)) {
         departure.finish(); departures.splice(i, 1)
-      } else draw(departure.cloud, levels)
+      } else draw(departure.cloud, levels, departure.direction)
     }
     canvas.dataset.revealing = String(departures.length)
   }
