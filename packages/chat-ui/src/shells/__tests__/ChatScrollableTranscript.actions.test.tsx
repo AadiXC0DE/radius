@@ -1391,6 +1391,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
     it.each([
       { name: 'completed commentary', changes: { phase: 'commentary', isFinal: true } },
+      { name: 'completed partial answer', changes: { phase: 'partial_answer', isFinal: true } },
       { name: 'untagged completed text', changes: { phase: undefined, isFinal: true } },
       { name: 'async delivery', changes: { delivery: 'async', isFinal: true } },
       { name: 'async question', changes: { asyncQuestions: [{ question: 'Which?', header: 'Choice', options: [] }] } },
@@ -1400,6 +1401,19 @@ describe('ChatScrollableTranscript assistant actions', () => {
       await act(async () => { vi.advanceTimersByTime(2_000) })
       expect(container.textContent).toContain('Working for 6m 16s')
       expect(container.querySelector('[data-streaming-style-part="worked-disclosure-button"]')).toBeNull()
+    })
+
+    it('preserves a partial answer followed by tools inside expandable work', async () => {
+      const partial: AgentEventItem = { ...answer, key: 'partial', segmentId: 'partial',
+        phase: 'partial_answer', isFinal: true, text: 'An earlier stable answer.' }
+      const laterTool: AgentEventItem = { ...work, key: 'later-work', callId: 'later-work',
+        startedAtMs: answerAtMs + 1, completedAtMs: answerAtMs + 2 }
+      await render([work, partial, laterTool, answer], false)
+      expect(container.textContent).toContain('Here is the answer.')
+      expect(container.textContent).not.toContain('An earlier stable answer.')
+      const button = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')!
+      await act(async () => button.click())
+      expect(container.textContent).toContain('An earlier stable answer.')
     })
 
     it('keeps a live tool active past the answer and settles at its actual completion', async () => {

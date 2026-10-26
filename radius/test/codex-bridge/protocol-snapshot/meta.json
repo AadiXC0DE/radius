@@ -1,3 +1,4 @@
 {
-  "codexVersion": "0.164.0"
+  "codexVersion": "0.164.0",
+  "experimentalApi": true
 }

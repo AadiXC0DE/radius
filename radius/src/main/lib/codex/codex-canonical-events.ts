@@ -1628,8 +1628,11 @@ export class CodexCanonicalEventNormalizer {
     message: string,
     originalRaw: unknown = raw,
   ): RuntimeAgentCanonicalEventInput {
-    const reconnectProgress = reconnectProgressFromMessage(message)
-    if (reconnectProgress) return this.reconnectNotice(raw, message, reconnectProgress)
+    // ErrorNotification carries an authoritative retry flag. Keep the wording
+    // fallback only for legacy/item errors that do not have that contract.
+    const willRetry = raw.method === 'error' ? recordField(raw.params)?.willRetry : undefined
+    const reconnectProgress = willRetry === false ? null : reconnectProgressFromMessage(message)
+    if (willRetry === true || reconnectProgress) return this.reconnectNotice(raw, message, reconnectProgress ?? {})
 
     return {
       kind: 'turn.error',
