@@ -996,6 +996,7 @@ import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerWebAuthnAccountSelectionForAllProfiles } from '@main/features/profiles/session/webauthn-accounts'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
+import { toggleRampartPreview } from '@main/features/rampart/preview-service'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
   registerExtensionActionHandlers,
@@ -7077,6 +7078,13 @@ app.whenReady().then(async () => {
   registerTooltipHandlers()
   registerBrowserShortcuts({
     mainHandlers: {
+      'dev-tools.toggle-rampart-preview': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window || isBrowserTabShortcutTerminalFocused(window.id)) return
+        const active = nativeActiveTabForClose(nativeTabsForCloseShortcut(window as BrowserWindowWithNativeTabs))
+        const contents = active ? webContentsModule.fromId(nativeTabHandleId(active)) : undefined
+        if (contents && !contents.isDestroyed()) void toggleRampartPreview(contents)
+      },
       ...createProfileSpaceShortcutHandlers({
         resolveWindow: options => options.targetWindow
           ?? (options.source === 'menu' ? focusedBrowserShellWindowForShortcut(options) : null),

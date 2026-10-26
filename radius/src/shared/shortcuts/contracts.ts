@@ -137,6 +137,7 @@ export type BrowserShortcutId =
   | 'history.open'
   // DevTools
   | 'dev-tools.toggle'
+  | 'dev-tools.toggle-rampart-preview'
   // Theme
   | 'theme.toggle'
   // Profile-backed Spaces
@@ -567,6 +568,15 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Open or close developer tools for the active page.',
     category: 'developer',
     menu: { menuId: 'developer', order: 10 },
+  },
+  {
+    id: 'dev-tools.toggle-rampart-preview',
+    accelerator: 'Alt+Shift+CommandOrControl+P',
+    target: 'main',
+    label: 'Toggle Rampart Redaction Preview',
+    description: 'Experimentally mask sensitive text on the active website. Toggle again to restore; navigation ends the preview.',
+    category: 'developer',
+    menu: { menuId: 'developer', order: 20 },
   },
   {
     id: 'theme.toggle',

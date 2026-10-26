@@ -96,6 +96,25 @@ test('release packaging lint rejects dev icons, unpacked SDKs, excluded runtime 
   assert.match(message, /asarUnpack must include node_modules\/@earendil-works\/pi-coding-agent/)
 })
 
+test('release packaging lint distinguishes optional provider pruning from excluding a runtime package', () => {
+  for (const [pattern, excluded] of [
+    ['!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)', false],
+    ['!node_modules/onnxruntime-web/lib/**', false],
+    ['!node_modules/onnxruntime-web/**', true],
+    ['!**/node_modules/onnxruntime-web/**/*', true],
+  ]) {
+    const fixture = createFixture({
+      packageJson: { name: 'fixture-app', version: '1.0.0', dependencies: { 'onnxruntime-web': '1.30.0' } },
+      builderConfig: ['files:', '  - out/**', "  - '!out/internal-pages/**'", `  - '${pattern}'`,
+        'mac:', '  icon: resources/build/icons/radius-prod.icns', ''].join('\n'),
+      mainSource: "import 'onnxruntime-web'\n",
+      iconName: 'radius-prod.icns',
+    })
+    const errors = validateReleasePackaging(fixture).errors.filter(message => message.includes('excluded by electron-builder'))
+    assert.equal(errors.length > 0, excluded, pattern)
+  }
+})
+
 test('release packaging lint rejects runtime packages that expose raw TypeScript entrypoints', () => {
   const fixture = createFixture({
     packageJson: {
