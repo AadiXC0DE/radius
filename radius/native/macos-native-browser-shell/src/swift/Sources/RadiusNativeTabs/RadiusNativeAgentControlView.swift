@@ -9,11 +9,10 @@ final class RadiusNativeAgentControlView: NSView {
   private let wash = RadiusNativeAgentWashView(frame: .zero)
   private let bar = RadiusNativeAgentControlBar(frame: .zero)
   private let icon = NSImageView(frame: .zero)
-  private let titleLabel = NSTextField(labelWithString: "")
   private let statusLabel = NSTextField(labelWithString: "Agent is browsing")
-  private let takeControl = RadiusNativeAgentControlButton(title: "Take control")
-  private let stop = RadiusNativeAgentControlButton(title: "Stop")
-  private var favicon: String?
+  private let separator = NSBox(frame: .zero)
+  private let takeControl = RadiusNativeAgentControlButton(title: "Take over", target: nil, action: nil)
+  private let stop = RadiusNativeAgentControlButton(title: "Stop", target: nil, action: nil)
 
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
@@ -23,31 +22,47 @@ final class RadiusNativeAgentControlView: NSView {
     wantsLayer = true
     setAccessibilityElement(false)
     addSubview(wash)
-    bar.wantsLayer = true
-    bar.layer?.cornerRadius = 24
-    bar.layer?.borderWidth = 0.5
-    bar.layer?.shadowColor = NSColor.black.cgColor
-    bar.layer?.shadowOpacity = 0.20
-    bar.layer?.shadowRadius = 10
-    bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
     bar.setAccessibilityElement(true)
-    bar.setAccessibilityRole(.group)
+    bar.setAccessibilityRole(.toolbar)
     bar.setAccessibilityLabel("Agent is controlling this page")
     bar.setAccessibilityIdentifier("radius.agent-control")
     addSubview(bar)
     icon.imageScaling = .scaleProportionallyUpOrDown
+    icon.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 24, weight: .regular))
+    icon.contentTintColor = .secondaryLabelColor
     icon.setAccessibilityElement(false)
-    titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    statusLabel.font = .systemFont(ofSize: 10.5)
-    for label in [titleLabel, statusLabel] {
-      label.lineBreakMode = .byTruncatingTail
-      label.maximumNumberOfLines = 1
-      label.isSelectable = false
+    statusLabel.lineBreakMode = .byTruncatingTail
+    statusLabel.maximumNumberOfLines = 1
+    statusLabel.isSelectable = false
+    separator.boxType = .separator
+    separator.setAccessibilityElement(false)
+    for view in [icon, statusLabel, separator, takeControl, stop] { bar.controls.addSubview(view) }
+    // Keep AppKit's bezel, text, hover, pressed, and focus rendering intact.
+    // A custom background/attributed title here suppresses the system styling.
+    takeControl.bezelStyle = .texturedRounded
+    takeControl.controlSize = .large
+    takeControl.isBordered = false
+    takeControl.font = .systemFont(ofSize: 13)
+    stop.bezelStyle = .rounded
+    stop.controlSize = .large
+    if #available(macOS 26.0, *) {
+      stop.bezelStyle = .glass
+      // Match Screenshot's rounded glass metrics in a 36pt action.
+      stop.controlSize = .extraLarge
+      stop.font = .systemFont(ofSize: 13)
+      stop.borderShape = .roundedRectangle
+      stop.tintProminence = .primary
     }
-    for view in [icon, titleLabel, statusLabel, takeControl, stop] { bar.addSubview(view) }
+    stop.bezelColor = .controlAccentColor
     takeControl.target = self; takeControl.action = #selector(takeOver)
+    takeControl.toolTip = "Take control of this tab"
+    takeControl.setAccessibilityHelp("Return this tab to your control without stopping the agent run")
     takeControl.setAccessibilityIdentifier("radius.agent-control.take-control")
     stop.target = self; stop.action = #selector(stopRun)
+    stop.toolTip = "Stop agent run"
+    stop.setAccessibilityLabel("Stop agent run")
+    stop.setAccessibilityHelp("Stop the agent run controlling this tab")
     stop.setAccessibilityIdentifier("radius.agent-control.stop")
     updatePaint(dark: false)
   }
@@ -55,46 +70,38 @@ final class RadiusNativeAgentControlView: NSView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func update(title: String, favicon: String?, dark: Bool = false) {
-    titleLabel.stringValue = title.isEmpty ? "This page" : title
-    titleLabel.toolTip = titleLabel.stringValue
-    if self.favicon != favicon || icon.image == nil {
-      self.favicon = favicon
-      icon.image = Self.decodeIcon(favicon) ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-    }
+    bar.setAccessibilityLabel("Agent is controlling \(title.isEmpty ? "this page" : title)")
     updatePaint(dark: dark)
     needsLayout = true
   }
 
   private func updatePaint(dark: Bool) {
     appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    bar.layer?.backgroundColor = NSColor(white: dark ? 0.22 : 0.91, alpha: 1).cgColor
-    let foreground = RadiusNativeGroupHeaderPalette.primary(dark: dark)
-    bar.layer?.borderColor = foreground.withAlpha(0.12).chromeCGColor
-    icon.contentTintColor = NSColor(cgColor: foreground.chromeCGColor)
-    titleLabel.textColor = NSColor(cgColor: foreground.chromeCGColor)
-    statusLabel.textColor = NSColor(cgColor: RadiusNativeGroupHeaderPalette.muted(dark: dark).chromeCGColor)
-    takeControl.update(dark: dark)
-    stop.update(dark: dark)
     wash.dark = dark
   }
 
   override func layout() {
     super.layout()
     wash.frame = bounds
-    let width = min(440, max(0, bounds.width - 24))
-    bar.frame = CGRect(x: (bounds.width - width) / 2, y: max(0, bounds.height - 62), width: width, height: 48)
-    // Keep both actions reachable in narrow split panes before allocating title space.
-    let compact = width < 280
-    let takeWidth = min(104, max(0, (width - 20) * 0.66))
-    let stopWidth = min(54, max(0, width - takeWidth - 20))
-    stop.frame = CGRect(x: width - 8 - stopWidth, y: 8, width: stopWidth, height: 32)
-    takeControl.frame = CGRect(x: stop.frame.minX - 4 - takeWidth, y: 8, width: takeWidth, height: 32)
-    icon.isHidden = compact; titleLabel.isHidden = compact; statusLabel.isHidden = compact
-    icon.frame = CGRect(x: 14, y: 16, width: 16, height: 16)
-    let labelWidth = max(0, takeControl.frame.minX - 50)
-    titleLabel.frame = CGRect(x: 38, y: 8, width: labelWidth, height: 16)
-    statusLabel.frame = CGRect(x: 38, y: 25, width: labelWidth, height: 14)
-    bar.layer?.shadowPath = CGPath(roundedRect: bar.bounds, cornerWidth: 24, cornerHeight: 24, transform: nil)
+    let width = min(352, max(0, bounds.width - 24))
+    // Measured against the system recording popup: 52pt glass, 8pt inset,
+    // 36pt primary action, 24pt symbols, and 24pt separators.
+    bar.frame = CGRect(x: (bounds.width - width) / 2, y: max(0, bounds.height - 68), width: width, height: 52)
+    let inset = min(8, width / 4)
+    let available = max(0, width - 2 * inset)
+    let gap = min(8, available / 12)
+    let stopWidth = min(72, (available - gap) / 2)
+    let takeWidth = min(80, max(0, available - stopWidth - gap))
+    stop.frame = CGRect(x: width - inset - stopWidth, y: 8, width: stopWidth, height: 36)
+    takeControl.frame = CGRect(x: stop.frame.minX - gap - takeWidth, y: 8, width: takeWidth, height: 36)
+    separator.frame = CGRect(x: takeControl.frame.minX - 12, y: 14, width: 1, height: 24)
+    icon.frame = CGRect(x: inset + 6, y: 14, width: 24, height: 24)
+    statusLabel.frame = CGRect(x: icon.frame.maxX + 12, y: 17,
+      width: max(0, separator.frame.minX - icon.frame.maxX - 22), height: 18)
+    // Preserve both text actions in narrow panes before the activity details.
+    icon.isHidden = separator.frame.minX < icon.frame.maxX + 12
+    statusLabel.isHidden = statusLabel.frame.width < statusLabel.intrinsicContentSize.width
+    separator.isHidden = icon.isHidden
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -126,59 +133,59 @@ final class RadiusNativeAgentControlView: NSView {
   @objc private func takeOver() { onAction?(false) }
   @objc private func stopRun() { onAction?(true) }
 
-  private static func decodeIcon(_ value: String?) -> NSImage? {
-    guard let value, value.utf8.count <= 32_768,
-      value.lowercased().hasPrefix("data:image/"), let comma = value.firstIndex(of: ","),
-      value[..<comma].lowercased().contains(";base64"),
-      let data = Data(base64Encoded: String(value[value.index(after: comma)...])) else { return nil }
-    return NSImage(data: data)
-  }
 }
 
 private final class RadiusNativeAgentControlBar: NSView {
+  let controls = RadiusNativeAgentToolbarContent(frame: .zero)
+  private let surface: NSView
+  override var isFlipped: Bool { true }
+
+  override init(frame: NSRect) {
+    if #available(macOS 26.0, *) {
+      let glass = NSGlassEffectView(frame: .zero)
+      glass.style = .regular
+      glass.cornerRadius = 16
+      #if compiler(>=6.4)
+      if #available(macOS 27.0, *) { glass.effectIsInteractive = true }
+      #endif
+      surface = glass
+    } else {
+      let material = NSVisualEffectView(frame: .zero)
+      material.material = .popover
+      material.blendingMode = .withinWindow
+      material.state = .active
+      material.wantsLayer = true
+      material.layer?.cornerRadius = 12
+      material.layer?.masksToBounds = true
+      surface = material
+    }
+    super.init(frame: frame)
+    controls.setAccessibilityElement(false)
+    surface.setAccessibilityElement(false)
+    if #available(macOS 26.0, *), let glass = surface as? NSGlassEffectView {
+      // Glass owns the material, edge highlight, shadow, and accessibility
+      // adaptations. Content must use contentView to remain above the effect.
+      glass.contentView = controls
+    } else {
+      surface.addSubview(controls)
+    }
+    addSubview(surface)
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override func layout() {
+    super.layout()
+    surface.frame = bounds
+    controls.frame = bounds
+  }
+}
+
+private final class RadiusNativeAgentToolbarContent: NSView {
   override var isFlipped: Bool { true }
 }
 
 private final class RadiusNativeAgentControlButton: NSButton {
-  private var dark = false
-  private var hovered = false
-  private var tracking: NSTrackingArea?
-
-  init(title: String) {
-    super.init(frame: .zero)
-    self.title = title
-    isBordered = false
-    wantsLayer = true
-    layer?.cornerRadius = 16
-    font = .systemFont(ofSize: 12, weight: .medium)
-    setButtonType(.momentaryChange)
-    (cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
-    updatePaint()
-  }
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var acceptsFirstResponder: Bool { true }
-  override var isHighlighted: Bool { didSet { updatePaint() } }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  func update(dark: Bool) { self.dark = dark; updatePaint() }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-    addTrackingArea(area); tracking = area
-  }
-  override func mouseEntered(with event: NSEvent) { hovered = true; updatePaint() }
-  override func mouseExited(with event: NSEvent) { hovered = false; updatePaint() }
-  private func updatePaint() {
-    let ink = RadiusNativeGroupHeaderPalette.primary(dark: dark)
-    CATransaction.begin()
-    CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      ? 0 : RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
-    layer?.backgroundColor = ink.withAlpha(hovered || isHighlighted ? 0.16 : 0.08).chromeCGColor
-    CATransaction.commit()
-    attributedTitle = NSAttributedString(string: title, attributes: [
-      .font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(cgColor: ink.chromeCGColor) ?? NSColor.labelColor,
-    ])
-  }
 }
 
 private final class RadiusNativeAgentWashView: NSView {

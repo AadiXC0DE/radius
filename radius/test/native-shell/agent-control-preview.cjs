@@ -85,11 +85,11 @@ app.whenReady().then(async () => {
     return JSON.parse(result.stdout);
   };
   await snapshot('native-agent-control-light');
-  const barWidth = Math.min(440, viewport.width - 24);
+  const barWidth = Math.min(352, viewport.width - 24);
   const barLeft = viewport.x + (viewport.width - barWidth) / 2;
-  const barY = viewport.y + viewport.height - 38;
-  const takeX = barLeft + barWidth - 118;
-  const stopX = barLeft + barWidth - 35;
+  const barY = viewport.y + viewport.height - 42;
+  const takeX = barLeft + barWidth - 128;
+  const stopX = barLeft + barWidth - 44;
   report.coveredPageHit = await ax(viewport.x + viewport.width / 2, viewport.y + 200);
   assert.notEqual(report.coveredPageHit.role, 'AXWebArea');
   assert.notEqual(report.coveredPageHit.role, 'AXButton');

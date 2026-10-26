@@ -2,7 +2,7 @@ import AppKit
 import MetalKit
 
 /// One transparent native draw covers the claimed viewport. The shader changes
-/// dot radius in overlapping travelling waves, without per-dot layers or timers.
+/// dot radius in a narrow travelling crest, without per-dot layers or timers.
 final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
   private static let renderer = RadiusNativeAgentDotRenderer()
   private var startedAt: CFTimeInterval?
@@ -74,8 +74,14 @@ final class RadiusNativeAgentDotFieldView: MTKView, MTKViewDelegate {
         for y in stride(from: CGFloat(6), to: size.height, by: 12) {
           for x in stride(from: CGFloat(6), to: size.width, by: 12) {
             let opacity = RadiusNativeAgentDotRenderer.edgeOpacity(at: CGPoint(x: x, y: y), size: size)
-            context.setFillColor(NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 0.32 * opacity).cgColor)
-            context.fillEllipse(in: CGRect(x: x - 0.65, y: y - 0.65, width: 1.3, height: 1.3))
+            let angle = x * 0.009 + y * 0.007 - .pi
+            let distance = abs(atan2(sin(angle), cos(angle)))
+            let progress = min(1, max(0, (distance - 0.04) / (0.55 - 0.04)))
+            let envelope = 1 - progress * progress * (3 - 2 * progress)
+            let radius = 1.15 * sqrt(envelope)
+            guard radius > 0 else { continue }
+            context.setFillColor(NSColor(srgbRed: 0.49, green: 0.69, blue: 0.94, alpha: 0.42 * opacity * envelope).cgColor)
+            context.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
           }
         }
         return true
@@ -183,18 +189,16 @@ final class RadiusNativeAgentDotRenderer {
       float2 point = position.xy * u[0].xy / u[0].zw;
       float2 center = (floor(point / 12.0) + 0.5) * 12.0;
       float t = u[1].x;
-      // Broad diagonal currents cross a slower radial ripple. Neighboring dots
-      // breathe together, then separate as the three wave phases drift.
-      float diagonal = sin(dot(center, float2(0.017, 0.013)) - t * (2.0 * M_PI_F / 6.4));
-      float crosswave = sin(dot(center, float2(-0.011, 0.021)) + t * (2.0 * M_PI_F / 9.6));
-      float ripple = sin(length(center - u[0].xy * float2(0.72, 0.28)) * 0.024 - t * (2.0 * M_PI_F / 12.8));
-      float field = 0.5 + 0.25 * diagonal + 0.16 * crosswave + 0.09 * ripple;
-      float growth = smoothstep(0.10, 0.90, field);
-      float radius = mix(0.08, 1.15, growth);
-      radius = mix(0.65, radius, u[1].z) * smoothstep(0.0, 1.0, u[1].y);
+      // Match the selected Narrow crest preview: a 9.6-second diagonal wave,
+      // with zero radius and opacity outside its narrow active envelope.
+      // Reduced Motion freezes the same sparse pattern at its initial phase.
+      float phase = 2.4 + t * u[1].z;
+      float angle = dot(center, float2(0.009, 0.007)) - phase * (2.0 * M_PI_F / 9.6) - M_PI_F / 2.0;
+      float envelope = 1.0 - smoothstep(0.04, 0.55, abs(atan2(sin(angle), cos(angle))));
+      float radius = 1.15 * sqrt(envelope) * smoothstep(0.0, 1.0, u[1].y);
       float distance = length(point - center);
       float aa = max(0.25, fwidth(distance) * 0.5);
-      float alpha = (1.0 - smoothstep(max(0.0, radius - aa), radius + aa, distance)) * 0.42;
+      float alpha = (1.0 - smoothstep(max(0.0, radius - aa), radius + aa, distance)) * 0.42 * envelope;
       // Feather the dots away from a broad clear center so page content stays
       // readable. Normalized coordinates preserve the opening in split panes.
       float centerDistance = length(point / u[0].xy * 2.0 - 1.0);

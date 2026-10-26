@@ -51,6 +51,7 @@ import {
   resolvePermissionReply,
 } from '../../src/main/lib/agent-runtime/permission-router.ts'
 import {
+  abortCodexBridgeRun,
   buildCodexTurnInput,
   codexSkillExtraRoots,
   handleCodexUserInputRequest,
@@ -2676,6 +2677,73 @@ test(`codex bridge reports ${status} turns (${reason}) from turn/completed`, asy
   }
 })
 }
+
+test('codex stop interrupts the active app-server turn and finishes as aborted', { timeout: 10_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-codex-stop-'))
+  const receiptPath = join(dir, 'interrupt.json')
+  const codexHomePath = join(dir, 'codex-home')
+  await mkdir(codexHomePath, { recursive: true })
+  const runtime = await writeFakeBundledCodex(dir, `
+    import readline from 'node:readline'
+    import { writeFileSync } from 'node:fs'
+    const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
+    readline.createInterface({ input: process.stdin }).on('line', line => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') send({ id: message.id, result: {} })
+      if (message.method === 'thread/start') send({ id: message.id, result: { thread: { id: 'thread-stop' } } })
+      if (message.method === 'turn/start') {
+        send({ id: message.id, result: { turn: { id: 'turn-stop', status: 'running' } } })
+        send({ method: 'turn/started', params: { threadId: 'thread-stop', turnId: 'turn-stop' } })
+        send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-stop', turnId: 'turn-stop', itemId: 'message-stop', delta: 'Working' } })
+      }
+      if (message.method === 'turn/interrupt') {
+        writeFileSync(${JSON.stringify(receiptPath)}, JSON.stringify(message.params))
+        send({ id: message.id, result: {} })
+        send({ method: 'turn/completed', params: { threadId: 'thread-stop', turn: { id: 'turn-stop', status: 'interrupted', items: [], error: null } } })
+      }
+    })
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(runtime.resourcesPath)
+  const requestId = 'request-native-stop'
+  const endPayloads: unknown[] = []
+  let stopped = false
+  try {
+    await runCodexBridgeChat({
+      requestId, chatId: 'chat-native-stop', cwd: dir,
+      environment: { CODEX_HOME: codexHomePath },
+      request: {
+        requestId, conversationId: `conversation-native-stop-${Date.now()}`, sessionId: 'chat-native-stop',
+        context: {
+          identity: { browserTabId: 1, conversationId: 'conversation-native-stop', sessionId: 'chat-native-stop',
+            scopeId: 'scope-native-stop', projectPath: dir, persistenceRootPath: join(dir, 'persist') },
+          runtime: { provider: 'codex-bridge', model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+            intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'ask' },
+          openBrowserTabs: [],
+        },
+        request: { scopeId: 'scope-native-stop', messages: [
+          { id: 'user-stop', role: 'user', parts: [{ type: 'text', text: 'Wait until stopped.' }] },
+        ] },
+      },
+      sink: {
+        emitCanonicalEvents: events => {
+          if (!stopped && events.some(event => event.kind === 'message.delta')) {
+            stopped = true
+            abortCodexBridgeRun(requestId)
+          }
+        },
+        authFallback: message => assert.fail(message),
+        end: payload => { endPayloads.push(payload) },
+      },
+    })
+    assert.equal(stopped, true, 'Stop must be exercised while the run is streaming')
+    assert.deepEqual(JSON.parse(await readFile(receiptPath, 'utf8')), { threadId: 'thread-stop', turnId: 'turn-stop' })
+    assert.deepEqual(endPayloads, [{ ok: false, reason: 'aborted', message: undefined }])
+  } finally {
+    abortCodexBridgeRun(requestId)
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.

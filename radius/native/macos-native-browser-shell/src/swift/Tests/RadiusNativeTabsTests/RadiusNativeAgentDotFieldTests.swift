@@ -35,8 +35,23 @@ final class RadiusNativeAgentDotFieldTests: XCTestCase {
     let first = try render(1)
     let later = try render(3)
     var growing = 0, shrinking = 0
-    // The center remains clear in every wave phase; each surrounding region
-    // still carries the agent's animated edge treatment.
+    let cycle = try stride(from: 0.0, to: 9.6, by: 0.8).map { try render($0) }
+    // The crest visits every edge during its cycle while most dots stay fully
+    // absent at any one time. The central page remains readable throughout.
+    for pixels in cycle {
+      var visibleDots = 0, eligibleDots = 0
+      for y in stride(from: 6, to: height, by: 12) {
+        for x in stride(from: 6, to: width, by: 12) {
+          let opacity = RadiusNativeAgentDotRenderer.edgeOpacity(at: .init(x: x, y: y), size: .init(width: width, height: height))
+          if opacity > 0.15 {
+            eligibleDots += 1
+            if pixels[(y * width + x) * 4 + 3] > 5 { visibleDots += 1 }
+          }
+        }
+      }
+      XCTAssertLessThan(Double(visibleDots) / Double(eligibleDots), 0.30,
+        "The selected crest must never turn into a dense field of visible dots")
+    }
     for row in 0..<3 {
       for column in 0..<3 {
         var visible = 0
@@ -47,7 +62,7 @@ final class RadiusNativeAgentDotFieldTests: XCTestCase {
               XCTAssertEqual(first[index + 3], 0)
               XCTAssertEqual(later[index + 3], 0)
             }
-            if first[index + 3] > 5 { visible += 1 }
+            if cycle.contains(where: { $0[index + 3] > 5 }) { visible += 1 }
             if Int(later[index + 3]) - Int(first[index + 3]) > 10 { growing += 1 }
             if Int(first[index + 3]) - Int(later[index + 3]) > 10 { shrinking += 1 }
             XCTAssertGreaterThanOrEqual(first[index], first[index + 1], "The dot color stays blue")
@@ -55,12 +70,12 @@ final class RadiusNativeAgentDotFieldTests: XCTestCase {
           }
         }
         if row != 1 || column != 1 {
-          XCTAssertGreaterThan(visible, 20, "The page edges retain visible dots")
+          XCTAssertGreaterThan(visible, 20, "The crest reaches every edge during its cycle")
         }
       }
     }
-    XCTAssertGreaterThan(growing, 500, "Dots continue growing after the entrance ends")
-    XCTAssertGreaterThan(shrinking, 500, "Other dots shrink at the same time")
+    XCTAssertGreaterThan(growing, 100, "Dots continue growing after the entrance ends")
+    XCTAssertGreaterThan(shrinking, 100, "Other dots shrink at the same time")
     XCTAssertEqual(try render(1, animated: false), try render(9, animated: false), "Reduced Motion is static")
     let still = try render(1, animated: false)
     for y in (height / 3)..<(height * 2 / 3) {

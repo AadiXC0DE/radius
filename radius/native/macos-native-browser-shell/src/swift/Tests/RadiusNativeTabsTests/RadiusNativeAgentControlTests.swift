@@ -3,6 +3,10 @@ import XCTest
 @testable import RadiusNativeTabs
 
 final class RadiusNativeAgentControlTests: XCTestCase {
+  @MainActor private func buttons(in view: NSView) -> [NSButton] {
+    (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+  }
+
   @MainActor private func controls(in view: NSView) -> [RadiusNativeAgentControlView] {
     (view as? RadiusNativeAgentControlView).map { [$0] }
       ?? view.subviews.flatMap { controls(in: $0) }
@@ -93,8 +97,12 @@ final class RadiusNativeAgentControlTests: XCTestCase {
     view.layoutSubtreeIfNeeded()
     XCTAssertTrue(view.hitTest(view.convert(.init(x: 400, y: 200), to: host)) === view)
     XCTAssertNil(view.hitTest(.init(x: 0, y: 0)))
-    let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
-    XCTAssertEqual(buttons.map(\.title), ["Take control", "Stop"])
+    let buttons = buttons(in: view)
+    XCTAssertEqual(buttons.map(\.title), ["Take over", "Stop"])
+    XCTAssertEqual(buttons.map { $0.accessibilityIdentifier() }, [
+      "radius.agent-control.take-control", "radius.agent-control.stop",
+    ])
+    XCTAssertEqual(buttons.last?.accessibilityLabel(), "Stop agent run")
     var actions: [Bool] = []
     view.onAction = { actions.append($0) }
     for button in buttons {
@@ -110,12 +118,15 @@ final class RadiusNativeAgentControlTests: XCTestCase {
     let view = RadiusNativeAgentControlView(frame: .init(x: 0, y: 0, width: 210, height: 350))
     view.update(title: String(repeating: "title", count: 500), favicon: nil)
     view.layoutSubtreeIfNeeded()
-    let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
+    let buttons = buttons(in: view)
     for button in buttons {
       let rect = button.convert(button.bounds, to: view)
       XCTAssertTrue(view.bounds.contains(rect), "Both actions must fit in a narrow split")
-      XCTAssertGreaterThan(rect.width, 40)
+      XCTAssertGreaterThanOrEqual(rect.width, 64)
     }
+    XCTAssertEqual(buttons.count, 2)
+    XCTAssertLessThanOrEqual(buttons[0].frame.maxX, buttons[1].frame.minX,
+      "Take over must stay to the left of Stop without overlapping")
     let before = buttons.map(\.frame)
     view.update(title: "New task", favicon: nil)
     view.layoutSubtreeIfNeeded()
