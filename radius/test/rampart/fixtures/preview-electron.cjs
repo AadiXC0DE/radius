@@ -152,7 +152,7 @@ async function run() {
   // Hold only the preview world's animation clock. Native input, rendering and
   // screenshot capture still run normally, but a slow CI screenshot cannot
   // accidentally sample the end of the fade instead of its middle.
-  await evaluate(contents, `(() => {
+  const holdPreviewClock = () => evaluate(contents, `(() => {
     const now = performance.now.bind(performance), raf = requestAnimationFrame;
     globalThis.previewFrameTime = now();
     Object.defineProperty(performance, 'now', { configurable: true, value: () => globalThis.previewFrameTime });
@@ -162,18 +162,21 @@ async function run() {
       delete globalThis.previewFrameTime; delete globalThis.restorePreviewClock;
     };
   })()`, 12345)
+  const restorePreviewClock = () => evaluate(contents, 'globalThis.restorePreviewClock()', 12345)
+  const advancePreviewClock = ms => evaluate(contents, `globalThis.previewFrameTime += ${ms}; new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))`, 12345)
+  await holdPreviewClock()
   try {
     contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x - 30, y: namePoint.y })
     contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x + 2, y: namePoint.y })
     await until(async () => await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing') === '1', 'particle departure starts')
-    await evaluate(contents, 'globalThis.previewFrameTime += 100', 12345)
+    await advancePreviewClock(100)
     const middle = await capture('ink-reveal-middle')
     const middleStrength = redStrength(middle.crop(nameRect))
     const fullStrength = redStrength(before.crop(nameRect))
     assert(middleStrength > fullStrength * .01 && middleStrength < fullStrength * .95,
       `text fades in rather than popping on: ${middleStrength}/${fullStrength}`)
     assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing'), '1', 'particle tail outlives normal 80ms control feedback')
-  } finally { await evaluate(contents, 'globalThis.restorePreviewClock()', 12345) }
+  } finally { await restorePreviewClock() }
   if (process.env.RAMPART_RECORD_DEMO) {
     for (let index = 0; index < 16; index++) { await capture(`ink-reveal-${String(index).padStart(3,'0')}`); await delay(20) }
   }
@@ -439,29 +442,32 @@ async function run() {
       return {x:x/mass,y:y/mass,mass,fades,remaining:canvas.dataset.revealing,href:location.href};
     })()`,12345)
     const beforeHover = await sample()
-    contents.sendInputEvent({type:'mouseMove', ...direction.to})
-    await until(async () => (await sample()).remaining === '1', direction.name + ' hover starts without a click')
-    // Sample glyph ordering early, but transport nearer the middle of the
-    // departure. Early centroid shifts include random particle loss as the
-    // wave crosses the wider cloud and can outweigh its initial displacement.
-    await delay(direction.glyph ? 120 : 200)
-    const duringHover = await sample()
-    // Horizontal wave timing temporarily weights the un-revealed far end. A
-    // vertical approach on this single text line isolates particle transport.
-    if (!direction.glyph) assert((duringHover[direction.axis]-beforeHover[direction.axis])*direction.sign > 2, JSON.stringify({direction:direction.name,beforeHover,duringHover}))
-    if (direction.glyph) {
-      const opacity = color => {
-        const match=color.match(/(?:rgba|color\([^ ]+)\([^)]*,\s*([.\d]+)\)|\/\s*([.\d]+)\)/)
-        if (color.startsWith('rgba(')) return Number(color.slice(color.lastIndexOf(',')+1,-1))
-        return match ? Number(match[1]??match[2]) : 1
+    await holdPreviewClock()
+    try {
+      contents.sendInputEvent({type:'mouseMove', ...direction.to})
+      await until(async () => (await sample()).remaining === '1', direction.name + ' hover starts without a click')
+      // Sample glyph ordering early, but transport nearer the middle of the
+      // departure. Early centroid shifts include random particle loss as the
+      // wave crosses the wider cloud and can outweigh its initial displacement.
+      await advancePreviewClock(direction.glyph ? 120 : 200)
+      const duringHover = await sample()
+      // Horizontal wave timing temporarily weights the un-revealed far end. A
+      // vertical approach on this single text line isolates particle transport.
+      if (!direction.glyph) assert((duringHover[direction.axis]-beforeHover[direction.axis])*direction.sign > 2, JSON.stringify({direction:direction.name,beforeHover,duringHover}))
+      if (direction.glyph) {
+        const opacity = color => {
+          const match=color.match(/(?:rgba|color\([^ ]+)\([^)]*,\s*([.\d]+)\)|\/\s*([.\d]+)\)/)
+          if (color.startsWith('rgba(')) return Number(color.slice(color.lastIndexOf(',')+1,-1))
+          return match ? Number(match[1]??match[2]) : 1
+        }
+        const ordered=duringHover.fades.sort((a,b)=>a.x-b.x)
+        assert(ordered.length>=2,'hover produces glyph opacity bands')
+        const first=opacity(ordered[0].color),last=opacity(ordered.at(-1).color)
+        assert((first-last)*direction.sign>.15, JSON.stringify({direction:direction.name,first,last,ordered}))
       }
-      const ordered=duringHover.fades.sort((a,b)=>a.x-b.x)
-      assert(ordered.length>=2,'hover produces glyph opacity bands')
-      const first=opacity(ordered[0].color),last=opacity(ordered.at(-1).color)
-      assert((first-last)*direction.sign>.15, JSON.stringify({direction:direction.name,first,last,ordered}))
-    }
-    assert.equal(duringHover.href, url+'directional','hover never follows the protected link')
-    assert.match(await masked('#neighbor'), /NEIGHBOR/, 'hover preserves neighboring coverage')
+      assert.equal(duringHover.href, url+'directional','hover never follows the protected link')
+      assert.match(await masked('#neighbor'), /NEIGHBOR/, 'hover preserves neighboring coverage')
+    } finally { await restorePreviewClock() }
     await until(async () => (await sample()).remaining === '0', direction.name + ' departure settles')
     assert.equal(await masked('#target'),'')
     await service.toggle(contents)
@@ -480,40 +486,44 @@ async function run() {
     await delay(25) // Deliver the exit before Chromium coalesces the next move.
     contents.sendInputEvent({type:'mouseMove',x:184,y:220})
     await until(async () => (await badge()).includes('1 revealed'), 'temporary hover reveal begins')
-    return Date.now()
   }
   contents.sendInputEvent({type:'mouseMove',x:130,y:220})
   await service.toggle(contents)
-  const started = await startCycle()
-  for (const [ms,expected] of [[600,1],[4800,1],[6000,.89],[6500,.75],[7200,.46],[8150,0]]) {
-    await delay(Math.max(0, started+ms-Date.now()))
-    const image = await capture('cycle-'+ms), strength = redStrength(image.crop(targetRect))/controlStrength
-    timeline.push({ms:Date.now()-started,strength})
-    assert(Math.abs(strength-expected)<.11, `Messages hold/fade timing at ${ms}ms: ${strength} vs ${expected}`)
-  }
-  assert.equal(await masked('#target'),'MMMMMMMMMM','re-cover happens while the pointer stays still')
-  assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0,'completed return releases the fade stylesheet')
-  assert.equal(redPixels((await capture('cycle-covered')).crop(targetRect)),0,'the returned cloud conceals actual glyph pixels')
-  result.cycleTimeline = timeline
+  await holdPreviewClock()
+  try {
+    await startCycle()
+    let elapsed = 0
+    for (const [ms,expected] of [[600,1],[4800,1],[6000,.89],[6500,.75],[7200,.46],[8150,0]]) {
+      await advancePreviewClock(ms - elapsed)
+      elapsed = ms
+      const image = await capture('cycle-'+ms), strength = redStrength(image.crop(targetRect))/controlStrength
+      timeline.push({ms,strength})
+      assert(Math.abs(strength-expected)<.11, `Messages hold/fade timing at ${ms}ms: ${strength} vs ${expected}`)
+    }
+    assert.equal(await masked('#target'),'MMMMMMMMMM','re-cover happens while the pointer stays still')
+    assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0,'completed return releases the fade stylesheet')
+    assert.equal(redPixels((await capture('cycle-covered')).crop(targetRect)),0,'the returned cloud conceals actual glyph pixels')
+    result.cycleTimeline = timeline
 
-  // Re-entering during the return reverses from the current opacity. The old
-  // deadline cannot conceal the new reveal, and replacement content stays safe.
-  const restarted = await startCycle()
-  await delay(Math.max(0,restarted+6600-Date.now()))
-  const fadingStrength = redStrength((await capture('cycle-reentry-before')).crop(targetRect))/controlStrength
-  await startCycle()
-  const retargetStrength = redStrength((await capture('cycle-reentry-after')).crop(targetRect))/controlStrength
-  assert(retargetStrength>=fadingStrength-.08,'re-entry never snaps readable text back to transparent')
-  await delay(1800)
-  assert(redStrength((await capture('cycle-old-deadline')).crop(targetRect))/controlStrength>.95,'the previous deadline cannot cancel a fresh hover')
-  await evaluate(contents,'document.querySelector("#target").style.transform="translateY(1600px)"')
-  await capture('cycle-offscreen')
-  await evaluate(contents,'document.querySelector("#target").style.transform=""')
-  await capture('cycle-back')
-  assert.equal(await masked('#target'),'MMMMMMMMMM','leaving the viewport cannot strand an indefinitely revealed detail')
-  await service.toggle(contents)
-  assert.equal(await evaluate(contents,'CSS.highlights.size',12345),0)
-  assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0)
+    // Re-entering during the return reverses from the current opacity. The old
+    // deadline cannot conceal the new reveal, and replacement content stays safe.
+    await startCycle()
+    await advancePreviewClock(6600)
+    const fadingStrength = redStrength((await capture('cycle-reentry-before')).crop(targetRect))/controlStrength
+    await startCycle()
+    const retargetStrength = redStrength((await capture('cycle-reentry-after')).crop(targetRect))/controlStrength
+    assert(retargetStrength>=fadingStrength-.08,'re-entry never snaps readable text back to transparent')
+    await advancePreviewClock(1800)
+    assert(redStrength((await capture('cycle-old-deadline')).crop(targetRect))/controlStrength>.95,'the previous deadline cannot cancel a fresh hover')
+    await evaluate(contents,'document.querySelector("#target").style.transform="translateY(1600px)"')
+    await capture('cycle-offscreen')
+    await evaluate(contents,'document.querySelector("#target").style.transform=""')
+    await capture('cycle-back')
+    assert.equal(await masked('#target'),'MMMMMMMMMM','leaving the viewport cannot strand an indefinitely revealed detail')
+    await service.toggle(contents)
+    assert.equal(await evaluate(contents,'CSS.highlights.size',12345),0)
+    assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0)
+  } finally { await restorePreviewClock() }
   result.cases.push('rendered five-second hold and three-second quadratic return; stationary hover does not retrigger; fading re-entry reverses without a flash; stale deadlines and offscreen cleanup preserve coverage')
 
   // Exercise real top-layer compositing and native input, including a dialog
