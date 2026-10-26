@@ -8,6 +8,7 @@ import { agentTabsController } from './agent-tabs-controller'
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry'
 import { takeOverBrowserHarnessControlLease } from '../rpc/browser-harness-control-lease'
 import { unregisterBrowserHarnessCursorTurn } from '../cursor/browser-harness-cursor'
+import { browserSessions } from '../session/index'
 
 export function registerAgentTabUserControl(
   cancelTurn: (request: { requestId: string; turnId: string }) => void,
@@ -22,8 +23,13 @@ export function registerAgentTabUserControl(
     // arrival must fail its final lease check. Chat reconnection cannot revive it.
     if (!takeOverBrowserHarnessControlLease(lease)) return { ok: false }
     unregisterBrowserHarnessCursorTurn(lease)
+    const restoringViewports = browserSessions.clearDesktopViewportsForOwner(lease)
     if (request.action === 'stop') cancelTurn(lease)
-    await agentTabsController.releaseOwner({ controlLease: lease })
+    try {
+      await restoringViewports
+    } finally {
+      await agentTabsController.releaseOwner({ controlLease: lease })
+    }
     return { ok: true }
   })
 }

@@ -788,6 +788,9 @@ export class AgentPage {
   async clearDesktopViewport(): Promise<void> {
     this.unsubscribePaneResize()
     await this.runViewportOp(async () => {
+      // A pane probe already in flight can subscribe after the synchronous
+      // teardown above. Disarm that listener too, once the apply has finished.
+      this.unsubscribePaneResize()
       this.desktopViewportChecked = false
       if (!this.desktopViewport) return
       this.desktopViewport = null

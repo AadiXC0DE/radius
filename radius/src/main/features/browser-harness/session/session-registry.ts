@@ -1,4 +1,8 @@
-import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import type {
+  RadiusAgentHostBrowserHarnessContext,
+  RadiusAgentHostBrowserHarnessControlLease,
+} from '@shared/agent-runtime/agent-host-contracts'
+import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import {
   AgentBrowserSession,
@@ -87,6 +91,18 @@ export class AgentBrowserSessionRegistry {
     const entry = this.entries.get(key)
     if (!entry || entry.session.isDisposed()) return null
     return entry.session
+  }
+
+  /** Restore only this owner's pages without closing tabs or creating a session. */
+  async clearDesktopViewportsForOwner(lease: RadiusAgentHostBrowserHarnessControlLease): Promise<void> {
+    const ownerId = agentTabOwnerId(lease)
+    if (!ownerId) return
+    const pages = [...this.entries.values()].flatMap(({ session }) => session.listPages()).filter(page => (
+      page.rendererManaged && page.rendererOwnerId === ownerId
+    ))
+    // Start every clear before awaiting: each synchronously disarms its resize
+    // listener, then waits for any in-flight viewport operation to finish.
+    await Promise.all(pages.map(page => page.clearDesktopViewport()))
   }
 
   async disposeByConversation(
