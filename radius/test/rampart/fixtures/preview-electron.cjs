@@ -408,6 +408,19 @@ async function run() {
     {name:'below', from:{x:300,y:290}, to:{x:300,y:236}, axis:'y', sign:-1},
     {name:'diagonal', from:{x:140,y:160}, to:{x:184,y:204}, axis:'y', sign:1},
   ]
+  const movePointer = async point => {
+    // Wait for actual event delivery so Chromium cannot coalesce the approach
+    // with the entry while a translated renderer is busy sampling pixels.
+    await evaluate(contents, `globalThis.fixturePointerMove = new Promise(resolve => {
+      const moved = event => {
+        if (event.clientX !== ${point.x} || event.clientY !== ${point.y}) return;
+        window.removeEventListener('pointermove', moved, true); resolve();
+      };
+      window.addEventListener('pointermove', moved, true);
+    }); undefined`)
+    contents.sendInputEvent({type:'mouseMove', ...point})
+    await evaluate(contents, 'globalThis.fixturePointerMove.then(() => { delete globalThis.fixturePointerMove })')
+  }
   for (const direction of directionCases) {
     contents.sendInputEvent({type:'mouseMove', ...direction.from})
     await service.toggle(contents)
@@ -442,7 +455,7 @@ async function run() {
     })()`,12345)
     await holdPreviewClock()
     try {
-      contents.sendInputEvent({type:'mouseMove', x:direction.from.x+1, y:direction.from.y})
+      await movePointer({x:direction.from.x+1, y:direction.from.y})
       const beforeHover = await sample()
       contents.sendInputEvent({type:'mouseMove', ...direction.to})
       await until(async () => (await sample()).remaining === '1', direction.name + ' hover starts without a click')
