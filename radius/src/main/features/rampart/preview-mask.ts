@@ -1,5 +1,10 @@
-// Serialized into the preview's isolated world. No runtime imports here.
-export function createRampartMaskLayer() {
+import { createInvisibleInk } from './invisible-ink'
+import { RADIUS_INTERACTION_DURATION_MS } from '../../../shared/ui-motion'
+
+// Serialized into the preview's isolated world; the timing token is supplied.
+export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_DURATION_MS, createInk = createInvisibleInk) {
+  type Region = { key: object; ranges: Range[]; reveal?: () => void }
+  type Surface = { path: SVGPathElement; reveal?: () => void }
   const name = `radius-rampart-${Math.random().toString(36).slice(2)}`
   if (!globalThis.CSS?.highlights || typeof Highlight !== 'function') throw Error('Text masking unavailable')
   const highlight = new Highlight()
@@ -11,41 +16,43 @@ export function createRampartMaskLayer() {
   host.dataset.radiusRampart = name
   host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;pointer-events:none!important;display:block!important;visibility:visible!important;'
   const shadow = host.attachShadow({ mode: 'open' })
-  // The glass is decorative. Glyphs are suppressed by the highlight, not blur.
-  // The shimmer is a continuous 2.8s effect, not an interaction transition.
+  // The Canvas draws Pablo's particle effect; highlights conceal glyphs.
   shadow.innerHTML = `<style>
-    :host { color-scheme:light dark;--glass-top:#f4f7fb;--glass-mid:#d8e2ee;--glass-bottom:#e9eff7 }
-    svg { position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;forced-color-adjust:none }
-    .sheen { animation:shimmer 2.8s linear infinite;transform-box:fill-box;opacity:.3 }
-    @keyframes shimmer { from { transform:translateX(-100%) } to { transform:translateX(100%) } }
-    @media(prefers-reduced-motion:reduce) { .sheen { animation:none;opacity:0 } }
-    [role=status] { position:absolute;bottom:16px;right:16px;max-width:330px;padding:9px 13px;border:1px solid #ffffff70;border-radius:12px;background:#eef2f7f2;color:#36445a;box-shadow:0 2px 12px #10182814;font:12px/1.45 system-ui;-webkit-text-fill-color:currentColor }
-    @media(prefers-color-scheme:dark) { :host { --glass-top:#4e5a70;--glass-mid:#303b50;--glass-bottom:#404d64 } [role=status] { background:#253044f5;color:#e6edf8;border-color:#ffffff26 } }
-  </style><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop style="stop-color:var(--glass-top)"/><stop offset=".5" style="stop-color:var(--glass-mid)"/><stop offset="1" style="stop-color:var(--glass-bottom)"/></linearGradient>
-      <linearGradient id="light"><stop stop-color="white" stop-opacity="0"/><stop offset=".5" stop-color="white" stop-opacity=".8"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
-      <clipPath id="clip"><path/></clipPath>
-    </defs>
-    <path class="glass" fill="url(#glass)" fill-opacity=".88" stroke="#ffffffaa" stroke-width="1"/>
-    <g clip-path="url(#clip)"><rect class="sheen" width="100%" height="100%" fill="url(#light)"/></g>
+    :host { color-scheme:light dark;--particle-color:#65758d }
+    canvas,svg { position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;forced-color-adjust:none }
+    .mask { fill:transparent;pointer-events:all;cursor:pointer;outline:none }
+    .mask:focus-visible { stroke:var(--particle-color);stroke-width:1;stroke-dasharray:2 3 }
+    [role=status] { position:absolute;bottom:16px;right:16px;max-width:380px;padding:9px 13px;border:1px solid #ffffff70;border-radius:12px;background:#eef2f7f2;color:#36445a;box-shadow:0 2px 12px #10182814;font:12px/1.45 system-ui;-webkit-text-fill-color:currentColor }
+    @media(prefers-color-scheme:dark) { :host { --particle-color:#ebedff } [role=status] { background:#253044f5;color:#e6edf8;border-color:#ffffff26 } }
+  </style><canvas aria-hidden="true"></canvas><svg xmlns="http://www.w3.org/2000/svg">
+    <path class="coverage" fill="none" aria-hidden="true"/><g class="masks"/>
   </svg><div role="status" aria-live="polite"></div>`
   function requiredElement(selector: string) {
     const element = shadow.querySelector(selector)
     if (!element) { CSS.highlights.delete(name); throw Error('Mask surface unavailable') }
     return element
   }
-  const path = requiredElement('.glass')
-  const clip = requiredElement('clipPath path')
+  const coverage = requiredElement('.coverage')
+  const masks = requiredElement('.masks')
+  let ink: ReturnType<typeof createInvisibleInk>
+  try { ink = createInk(requiredElement('canvas') as HTMLCanvasElement, interactionDuration) }
+  catch (error) { CSS.highlights.delete(name); throw error }
   const badge = requiredElement('[role=status]')
   const fieldsSelector = 'input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]'
+  const revealedAttribute = `data-${name}-revealed`
+  const concealedFields = `:is(${fieldsSelector}):not([${revealedAttribute}])`
   style.textContent = `::highlight(${name}){color:transparent!important;-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration:none!important}
     ::selection{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}
-    :is(${fieldsSelector}),[contenteditable] *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;caret-color:transparent!important;background-color:#dfe6ef!important}
-    :is(${fieldsSelector})::placeholder{color:transparent!important;-webkit-text-fill-color:transparent!important}
+    ${concealedFields},[contenteditable]:not([${revealedAttribute}]) *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;caret-color:transparent!important;}
+    ${concealedFields}::placeholder{color:transparent!important;-webkit-text-fill-color:transparent!important}
     ::view-transition{display:none!important}`
   document.documentElement.append(style, fallback, host)
-  let ranges: Range[] = [], fields: Element[] = [], frame = 0, disposed = false, needsDraw = true, wasMoving = false
+  let ranges: Range[] = [], fields: Element[] = [], regions: Region[] = [], frame = 0, disposed = false, needsDraw = true, wasMoving = false
+  let message = '', fieldsRevealed = 0
+  const revealedFields = new Set<Element>()
+  const surfaces = new Map<object, Surface>()
+  let glyphs = new Map<object, Range[]>()
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   const inert = new Map<Element, string | null>()
   const resize = new ResizeObserver(() => schedule())
   const owned = (node: Node) => node === style || node === fallback || node === host || host.contains(node)
@@ -75,7 +82,9 @@ export function createRampartMaskLayer() {
       bounds.set(parent, box); return box
     }
     const shapes: string[] = []
-    function cover(parent: Element, rectangles: DOMRectList | DOMRect[]) {
+    type Box = { x: number; y: number; width: number; height: number }
+    const inkAreas: { key: object; rects: Box[]; clip: string }[] = []
+    function cover(parent: Element, rectangles: DOMRectList | DOMRect[], shapes: string[], boxes?: Box[]) {
       const limit = visibleBounds(parent)
       if (!limit) return
       for (const r of Array.from(rectangles)) {
@@ -83,27 +92,93 @@ export function createRampartMaskLayer() {
         const right = Math.min(limit.right, r.right), bottom = Math.min(limit.bottom, r.bottom)
         if (right <= left || bottom <= top) continue
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
-        if (hit && !parent.contains(hit) && !hit.contains(parent)) continue
+        if (hit && hit !== host && !parent.contains(hit) && !hit.contains(parent)) continue
         shapes.push(rect(left, top, right, bottom))
+        boxes?.push({ x: left, y: top, width: right - left, height: bottom - top })
       }
     }
-    for (const range of ranges) {
-      const parent = range.startContainer.parentElement
-      if (parent?.isConnected) cover(parent, range.getClientRects())
+    const live = new Set<object>()
+    function surface(key: object, geometry: string[], boxes: Box[], reveal?: () => void, field = false) {
+      const d = geometry.join('')
+      if (!d) return
+      live.add(key); shapes.push(d)
+      inkAreas.push({ key, rects: boxes, clip: d })
+      let item = surfaces.get(key)
+      if (!item) {
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+        path.setAttribute('class', 'mask')
+        path.addEventListener('pointerdown', event => { event.preventDefault(); event.stopPropagation() })
+        const activate = (event: Event) => {
+          event.preventDefault(); event.stopPropagation()
+          const current = surfaces.get(key)
+          if (!current?.reveal) return
+          // Consume this click before exposing an underlying link or control.
+          ink.reveal(key)
+          current.reveal()
+        }
+        path.addEventListener('click', activate)
+        path.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { if (!event.repeat) activate(event); else event.preventDefault() }
+        })
+        masks.append(path); item = { path }; surfaces.set(key, item)
+      }
+      item.reveal = reveal
+      if (item.path.getAttribute('d') !== d) item.path.setAttribute('d', d)
+      if (reveal) {
+        item.path.setAttribute('role', 'button'); item.path.setAttribute('tabindex', '0')
+        item.path.setAttribute('aria-label', field ? 'Reveal protected field' : 'Reveal protected detail')
+      } else { item.path.removeAttribute('role'); item.path.removeAttribute('tabindex'); item.path.removeAttribute('aria-label') }
     }
-    for (const field of fields) if (field.isConnected) cover(field, [field.getBoundingClientRect()])
+    for (const region of regions) {
+      const geometry: string[] = []
+      for (const range of region.ranges) {
+        const parent = range.startContainer.parentElement
+        if (parent?.isConnected) cover(parent, range.getClientRects(), geometry)
+      }
+      if (!geometry.length) continue
+      const boxes: Box[] = []
+      for (const range of glyphs.get(region.key) ?? []) {
+        const parent = range.startContainer.parentElement
+        if (parent?.isConnected) cover(parent, range.getClientRects(), [], boxes)
+      }
+      surface(region.key, geometry, boxes, region.reveal)
+    }
+    for (const field of fields) if (field.isConnected) {
+      const geometry: string[] = []
+      const fieldBoxes: Box[] = [], boxes: Box[] = []
+      cover(field, [field.getBoundingClientRect()], geometry, fieldBoxes)
+      // Field values stay unread. Feed uniformly sized cells to the same
+      // particle renderer while covering the field's entire visible area.
+      for (const box of fieldBoxes) {
+        for (let y = box.y; y < box.y + box.height; y += 16) {
+          for (let x = box.x; x < box.x + box.width; x += 10) boxes.push({
+            x, y, width: Math.min(10, box.x + box.width - x), height: Math.min(16, box.y + box.height - y),
+          })
+        }
+      }
+      surface(field, geometry, boxes, () => {
+        revealedFields.add(field); fieldsRevealed++
+        field.setAttribute(revealedAttribute, '')
+        restoreField(field); fields = fields.filter(item => item !== field)
+        draw(); status(message)
+      }, true)
+    }
+    for (const [key, item] of surfaces) if (!live.has(key)) { item.path.remove(); surfaces.delete(key) }
     const d = shapes.join('')
-    if (path.getAttribute('d') !== d) { path.setAttribute('d', d); clip.setAttribute('d', d) }
+    if (coverage.getAttribute('d') !== d) coverage.setAttribute('d', d)
+    ink.update(inkAreas)
   }
-  function tick() {
+
+  function tick(now: number) {
     if (disposed) return
     // Web Animations can start without a DOM mutation or animationstart event.
     // Poll animation state, but only read range geometry when something moves.
-    // Ignore our own shadow-root shimmer so idle pages need no geometry reads.
+    // Our Canvas particles do not trigger geometry reads on idle pages.
     const moving = document.getAnimations().some(animation => animation.playState === 'running' &&
       (animation.effect as KeyframeEffect | null)?.target?.getRootNode() === document)
     if (needsDraw || moving || wasMoving) { needsDraw = false; draw() }
     wasMoving = moving
+    ink.paint(now)
     frame = requestAnimationFrame(tick)
   }
   function schedule() {
@@ -114,39 +189,57 @@ export function createRampartMaskLayer() {
   const events = ['scroll', 'resize', 'load', 'animationstart', 'transitionrun']
   for (const event of events) window.addEventListener(event, schedule, true)
   document.fonts.addEventListener('loadingdone', schedule)
-  function update(next: Range[], overflow: boolean) {
-    ranges = next; highlight.clear()
+  function restoreField(field: Element) {
+    if (!inert.has(field)) return
+    const previous = inert.get(field)
+    if (field.getAttribute('inert') === '') { if (previous == null) field.removeAttribute('inert'); else field.setAttribute('inert', previous) }
+    inert.delete(field)
+  }
+  function update(next: Range[], overflow: boolean, nextRegions: Region[]) {
+    ranges = next; regions = nextRegions; highlight.clear()
+    glyphs = new Map(regions.map(region => {
+      const pieces: Range[] = []
+      for (const range of region.ranges) {
+        if (range.startContainer !== range.endContainer || range.startContainer.nodeType !== 3) { pieces.push(range); continue }
+        const text = (range.startContainer as Text).data.slice(range.startOffset, range.endOffset)
+        for (const part of segmenter.segment(text)) {
+          const glyph = document.createRange()
+          glyph.setStart(range.startContainer, range.startOffset + part.index)
+          glyph.setEnd(range.startContainer, range.startOffset + part.index + part.segment.length)
+          pieces.push(glyph)
+        }
+      }
+      return [region.key, pieces]
+    }))
     for (const range of ranges) highlight.add(range)
     // On a scan-limit failure, retain the page's boxes and backgrounds. The
-    // broader frost also covers text beyond the bounded traversal.
-    fallback.textContent = overflow ? 'body,body *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;background-image:linear-gradient(115deg,#edf1f7,#dce4ee)!important}' : ''
-    fields = Array.from(document.querySelectorAll(fieldsSelector))
+    // broader mask also covers text beyond the bounded traversal.
+    fallback.textContent = overflow ? 'body,body *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;background-image:radial-gradient(#8290a5 1px,transparent 1px)!important;background-size:4px 4px!important}' : ''
+    fields = Array.from(document.querySelectorAll(fieldsSelector)).filter(field => !revealedFields.has(field))
     const currentFields = new Set(fields)
     for (const field of fields) {
       if (!inert.has(field)) inert.set(field, field.getAttribute('inert'))
       field.setAttribute('inert', '')
     }
-    for (const [field, previous] of inert) {
-      if (currentFields.has(field)) continue
-      if (field.getAttribute('inert') === '') { if (previous === null) field.removeAttribute('inert'); else field.setAttribute('inert', previous) }
-      inert.delete(field)
-    }
+    for (const field of inert.keys()) if (!currentFields.has(field)) restoreField(field)
     resize.disconnect(); resize.observe(document.documentElement)
     const parents = new Set<Element>([...ranges.map(range => range.startContainer.parentElement).filter((element): element is HTMLElement => !!element), ...fields])
     for (const parent of parents) resize.observe(parent)
     draw(); schedule()
   }
-  function status(message: string) { badge.textContent = `Rampart preview · ${message} · Toggle shortcut to restore` }
+  function status(next: string) {
+    message = next
+    badge.textContent = `Rampart preview · ${message}${fieldsRevealed ? ` · ${fieldsRevealed} fields revealed` : ''} · Click particles to reveal`
+  }
   function dispose() {
     disposed = true; cancelAnimationFrame(frame); resize.disconnect()
     for (const event of events) window.removeEventListener(event, schedule, true)
     document.fonts.removeEventListener('loadingdone', schedule)
     CSS.highlights.delete(name)
-    for (const [field, previous] of inert) {
-      if (field.getAttribute('inert') !== '') continue
-      if (previous === null) field.removeAttribute('inert'); else field.setAttribute('inert', previous)
-    }
-    inert.clear(); style.remove(); fallback.remove(); host.remove(); ranges = []; fields = []
+    for (const field of inert.keys()) restoreField(field)
+    for (const field of revealedFields) field.removeAttribute(revealedAttribute)
+    ink.dispose(); glyphs.clear(); surfaces.clear(); revealedFields.clear()
+    inert.clear(); style.remove(); fallback.remove(); host.remove(); ranges = []; fields = []; regions = []
   }
   return { update, status, schedule, owned, dispose }
 }

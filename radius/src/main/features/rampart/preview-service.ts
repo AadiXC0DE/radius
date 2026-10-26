@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createRampartPreview } from './preview-page'
 import { createRampartMaskLayer } from './preview-mask'
+import { createInvisibleInk } from './invisible-ink'
 import { RampartModelService } from './model-service'
+import { RADIUS_INTERACTION_DURATION_MS } from '../../../shared/ui-motion'
 
 export const RAMPART_PREVIEW_WORLD = 12345
 const STATE = 'globalThis.__radiusRampartPreview'
@@ -56,7 +58,7 @@ export class RampartPreviewService {
     contents.once('destroyed', preview.onDestroyed)
     contents.once('render-process-gone', preview.onDestroyed)
     try {
-      await this.evaluate(preview, `${STATE}?.dispose(); ${STATE}=Object.assign((${createRampartPreview.toString()})(((${createRampartMaskLayer.toString()})())), { token: ${JSON.stringify(preview.token)} }); undefined`)
+      await this.evaluate(preview, `${STATE}?.dispose(); ${STATE}=Object.assign((${createRampartPreview.toString()})(((${createRampartMaskLayer.toString()})(${RADIUS_INTERACTION_DURATION_MS}, ${createInvisibleInk.toString()}))), { token: ${JSON.stringify(preview.token)} }); undefined`)
       if (this.previews.get(contents.id) === preview) await this.scan(preview)
       else await this.restore(preview)
     } catch {

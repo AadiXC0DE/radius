@@ -5,7 +5,7 @@ import { createRampartMaskLayer } from './preview-mask'
 export function createRampartPreview(layer = createRampartMaskLayer()) {
   type Span = { start: number; end: number }
   type Entry = { node: Text; start: number; end: number }
-  type Group = { text: string; entries: Entry[]; spans?: Span[] }
+  type Group = { text: string; entries: Entry[]; spans?: Span[]; revealed: Set<string>; keys: Map<string, object> }
   let groups = new Map<Element, Group>(), pending: Group[] = []
   let revision = 0, dirty = true, stopped = false, overflow = false, failed = false
   const ignored = 'script,style,noscript,template,textarea,input,select,[contenteditable]'
@@ -18,23 +18,37 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   }
   function paint() {
     const ranges: Range[] = []
-    let count = 0, unchecked = 0
-    for (const group of groups.values()) {
+    const regions: { key: object; ranges: Range[]; reveal?: () => void }[] = []
+    let count = 0, unchecked = 0, revealed = 0
+    for (const [block, group] of groups) {
       const spans = group.spans ?? [{ start: 0, end: group.text.length }]
       if (!group.spans) unchecked++
-      else count += spans.length
-      for (const entry of group.entries) for (const span of spans) {
-        const start = Math.max(entry.start, span.start), end = Math.min(entry.end, span.end)
-        if (end <= start) continue
-        const range = document.createRange()
-        range.setStart(entry.node, start - entry.start); range.setEnd(entry.node, end - entry.start)
-        ranges.push(range)
+      for (const span of spans) {
+        const id = `${span.start}:${span.end}`
+        if (group.revealed.has(id)) { revealed++; continue }
+        if (group.spans) count++
+        const covered: Range[] = []
+        for (const entry of group.entries) {
+          const start = Math.max(entry.start, span.start), end = Math.min(entry.end, span.end)
+          if (end <= start) continue
+          const range = document.createRange()
+          range.setStart(entry.node, start - entry.start); range.setEnd(entry.node, end - entry.start)
+          covered.push(range); ranges.push(range)
+        }
+        let key = group.keys.get(id)
+        if (!key) { key = {}; group.keys.set(id, key) }
+        regions.push({ key, ranges: covered, reveal: overflow ? undefined : () => {
+          changed(observer.takeRecords())
+          const current = groups.get(block)
+          if (stopped || !current || current.text !== group.text) return
+          current.revealed.add(id); paint()
+        } })
       }
     }
     ownChange(() => {
-      layer.update(ranges, overflow)
+      layer.update(ranges, overflow, regions)
       layer.status(overflow ? 'Page exceeds scan limits; text covered' : failed ? 'Check unavailable; unchecked text covered' :
-        unchecked ? 'Checking text…' : `${count} details covered · Fields covered`)
+        unchecked ? 'Checking text…' : `${count} details covered${revealed ? ` · ${revealed} revealed` : ''}`)
     })
   }
   function collect() {
@@ -47,7 +61,7 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
       if (!parent || !textNode.data || layer.owned(textNode) || parent.closest(ignored)) continue
       const block = parent.closest(blocks) ?? parent
       let group = next.get(block)
-      if (!group) { group = { text: '', entries: [] }; next.set(block, group) }
+      if (!group) { group = { text: '', entries: [], revealed: new Set(), keys: new Map() }; next.set(block, group) }
       const start = group.text.length
       group.text += textNode.data
       group.entries.push({ node: textNode, start, end: group.text.length })
@@ -56,7 +70,12 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     }
     for (const [block, group] of next) {
       if (!group.text.trim()) next.delete(block)
-      else if (groups.get(block)?.text === group.text) group.spans = groups.get(block)?.spans
+      else {
+        const previous = groups.get(block)
+        if (previous?.text === group.text) {
+          group.spans = previous.spans; group.revealed = previous.revealed; group.keys = previous.keys
+        }
+      }
     }
     if (next.size > 150) overflow = true
     if (overflow) for (const group of next.values()) delete group.spans
