@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Isolated Electron runtime fixture. */
-const { app, BrowserWindow, webContents } = require('electron')
+/* global require, process, setTimeout, clearTimeout */
+const { app, BrowserWindow, webContents, nativeTheme } = require('electron')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const { join } = require('node:path')
@@ -15,11 +16,11 @@ let server, window, service
 let slowResponse, onSlowRequest
 const result = { passed: false, electron: process.versions.electron, arch: process.arch, workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR, cases: [] }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function evaluate(target, code) {
+async function evaluate(target, code, world = 12346) {
   let timer
   try {
     return await Promise.race([
-      target.executeJavaScriptInIsolatedWorld(12346, [{ code }]),
+      target.executeJavaScriptInIsolatedWorld(world, [{ code }]),
       new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Fixture evaluation timed out')), 3000) }),
     ])
   } finally { clearTimeout(timer) }
@@ -31,7 +32,26 @@ async function until(check, label) {
 async function run() {
   stage('app-ready')
   app.setActivationPolicy('accessory')
-  const fixtureHtml = '<title>Owned Rampart fixture</title><p id="customer">Customer: Elena Marquez</p><p id="email">Email: elena.marquez@example.net</p><p id="public">Our engineering team shipped the new dashboard on Tuesday.</p><p id="new"></p><input id="field" value="fictional@example.net"><select id="dropdown"><option>Elena Marquez</option></select>'
+  nativeTheme.themeSource = 'light'
+  const fixtureHtml = `<!doctype html><meta charset="utf-8"><title>Owned Rampart fixture</title>
+    <style>
+      *{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#243147;font:15px/1.6 system-ui}
+      aside{position:fixed;inset:0 auto 0 0;width:164px;padding:26px 20px;background:#e8edf5;border-right:1px solid #d9e1ec}
+      aside h3{font-size:17px;letter-spacing:-.5px;margin:0 0 36px}aside p{font-size:13px;color:#68758a;margin:18px 0}
+      aside p:first-of-type{color:#374aca;font-weight:600}main{margin-left:164px;padding:32px;max-width:840px}
+      h1{font-size:28px;letter-spacing:-1px;line-height:1.2;margin:10px 0}h2{font-size:15px;margin:0 0 22px}
+      .eyebrow{font-size:11px;letter-spacing:1.5px;color:#7b879b;text-transform:uppercase}
+      .subtitle{color:#7b879b;font-size:13px;margin:0 0 26px}.card{background:white;padding:24px;border:1px solid #e0e5ed;border-radius:16px;margin-bottom:18px;box-shadow:0 5px 20px #27365304}
+      .card p{margin:12px 0}.private{-webkit-text-fill-color:rgb(208,0,56);color:rgb(208,0,56)}
+      label{display:block;color:#7b879b;font-size:12px;margin:18px 0 6px}input,select{font:inherit;width:100%;height:40px;border:1px solid #dce2eb;border-radius:8px;padding:6px 10px;background:#f9fafc;color:#52617b}
+      .tag{display:inline-block;background:#e6f5ed;color:#398160;padding:3px 10px;border-radius:20px;font-size:11px}
+    </style>
+    <aside><h3>◉ orbit</h3><p>Overview</p><p>Customers</p><p>Projects</p><p>Settings</p></aside>
+    <main><div class="eyebrow">Workspace / customers</div><h1>Customer overview</h1><p class="subtitle">Account details and the latest project update.</p>
+    <section class="card"><h2>Contact information</h2><p id="customer">Customer: <b class="private">Elena Marquez</b></p><p id="email">Email: <span class="private">elena.marquez@example.net</span></p>
+    <label for="field">Contact email</label><input id="field" value="fictional@example.net"><label for="dropdown">Account owner</label><select id="dropdown"><option>Elena Marquez</option></select></section>
+    <section class="card"><span class="tag">On track</span><p id="public">Our engineering team shipped the new dashboard on Tuesday.</p><p id="new"></p></section></main>`
+
   server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     if (request.url.startsWith('/slow')) { slowResponse = response; onSlowRequest?.(); return }
@@ -40,13 +60,13 @@ async function run() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${server.address().port}/`
   stage('creating-window')
-  window = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  window = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
     browserTabSessionWindow: { version: 3, tabs: [{ id: 'one', url }, { id: 'two', url }], groups: [], activeTabId: 'one' },
     browserTabSessionOptions: { maxTabs: 2 } })
   await window.loadURL('data:text/html,<title>Owned preview host</title>')
   const [first, second] = window.getBrowserTabs()
   assert(window.setBrowserTabViewports([first, second].map((tab, index) => ({
-    webContentsHandleId: tab.webContentsHandleId, bounds: { x: index * 400, y: 0, width: 400, height: 600 }, visible: true,
+    webContentsHandleId: tab.webContentsHandleId, bounds: { x: index * 800, y: 0, width: index ? 400 : 800, height: 760 }, visible: true,
   }))))
   first.webContents.setBackgroundThrottling(false)
   second.webContents.setBackgroundThrottling(false)
@@ -56,25 +76,61 @@ async function run() {
   await until(() => !contents.isLoading() && !second.webContents.isLoading(), 'fixture load')
   stage('fixtures-loaded')
   const text = selector => evaluate(contents, `document.querySelector(${JSON.stringify(selector)})?.textContent`)
-  assert.equal(await text('#customer'), 'Customer: Elena Marquez', 'baseline original is readable')
+  const badge = () => evaluate(contents, 'document.querySelector("[data-radius-rampart]")?.shadowRoot.querySelector("[role=status]").textContent')
+  const masked = selector => evaluate(contents, `Array.from(CSS.highlights).filter(([name]) => name.startsWith('radius-rampart-')).flatMap(([,highlight]) => Array.from(highlight)).filter(range => document.querySelector(${JSON.stringify(selector)})?.contains(range.startContainer)).map(range => range.toString()).join('')`, 12345)
+  const layout = () => evaluate(contents, `Array.from(document.querySelectorAll('main,aside,.card,p,input,select')).map(element => {
+    const range = document.createRange(); range.selectNodeContents(element);
+    return {tag:element.tagName, box:element.getBoundingClientRect().toJSON(), lines:Array.from(range.getClientRects(), rect => rect.toJSON())}
+  })`)
+  const capture = async name => {
+    await evaluate(contents, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))')
+    const image = await contents.capturePage()
+    writeFileSync(join(dir, name + '.png'), image.toPNG())
+    return image
+  }
+  const redPixels = image => {
+    const bytes = image.toBitmap(); let count = 0
+    for (let index = 0; index < bytes.length; index += 4) if (bytes[index + 2] > 130 && bytes[index + 1] < 80 && bytes[index] < 120) count++
+    return count
+  }
+  const baseline = await layout()
+  const publicRect = await evaluate(contents, `(() => { const r = document.querySelector('#public').getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()`)
+  const before = await capture('glass-before')
+  assert(redPixels(before) > 100, 'pixel control contains actual colored private glyphs')
+  assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   service = new RampartPreviewService(new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR }))
   await service.toggle(contents)
   stage('first-toggle-finished')
-  assert.match(await text('#customer'), /\[Protected\]/)
-  assert.doesNotMatch(await text('#email'), /elena\.marquez/)
-  assert.equal(await text('#public'), 'Our engineering team shipped the new dashboard on Tuesday.')
-  assert.match(await evaluate(second.webContents, 'document.body.textContent'), /Elena Marquez/)
-  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#field")).webkitTextSecurity'), 'disc')
-  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#dropdown")).visibility'), 'hidden')
-  result.cases.push('real-model native-tab masking; other tab unchanged; public text retained; field visually masked')
+  assert.match(await masked('#customer'), /Elena Marquez/)
+  assert.match(await masked('#email'), /elena\.marquez@example\.net/)
+  assert.equal(await masked('#public'), '')
+  assert.equal(await text('#customer'), 'Customer: Elena Marquez', 'original DOM text remains untouched')
+  assert.deepEqual(await layout(), baseline, 'masks preserve exact box and line geometry')
+  assert.equal(await evaluate(second.webContents, 'document.querySelector("[data-radius-rampart]")'), null)
+  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#field")).webkitTextFillColor'), 'rgba(0, 0, 0, 0)')
+  assert.equal(await evaluate(contents, 'document.querySelector("#dropdown").inert'), true)
+  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#dropdown")).visibility'), 'visible')
+  const ready = await capture('glass-ready')
+  assert.equal(redPixels(ready), 0, 'no private glyph pixels remain in the rendered fixture')
+  assert.deepEqual(ready.crop(publicRect).toBitmap(), before.crop(publicRect).toBitmap(), 'public paragraph renders identically after classification')
+  if (process.env.RAMPART_RECORD_DEMO) {
+    for (let index = 0; index < 30; index++) {
+      await capture(`glass-motion-${String(index).padStart(3, '0')}`)
+      await delay(75)
+    }
+  }
+  result.cases.push('real model glass masks; original DOM and line geometry retained; private glyph pixels absent; fields inert; other tab unchanged')
   await evaluate(contents, 'document.querySelector("#new").textContent="Customer: Daniel Okafor. Email: daniel.okafor@example.net"')
-  await until(async () => (await text('#new')).includes('[Protected]'), 'dynamic redaction')
-  assert.doesNotMatch(await text('#new'), /daniel\.okafor/)
+  await until(async () => (await masked('#new')).includes('daniel.okafor'), 'dynamic coverage')
+  await until(async () => (await badge()).includes('details covered'), 'dynamic classification')
+  assert.equal(await masked('#public'), '')
   await service.toggle(contents)
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   assert.match(await text('#new'), /Daniel Okafor/)
   assert.equal(await evaluate(contents, 'document.querySelector("#field").value'), 'fictional@example.net')
-  result.cases.push('live text reclassified; originals and form values restored')
+  assert.equal(await evaluate(contents, 'document.querySelector("#dropdown").inert'), false)
+  assert.equal(await badge(), undefined)
+  result.cases.push('live text reclassified; unchanged public blocks remain visible; original form values and interactivity preserved')
 
   let resolveInference
   let inferenceStarted = false
@@ -82,17 +138,19 @@ async function run() {
   service = new RampartPreviewService({ classify: () => { inferenceStarted = true; return delayed }, stop() {} })
   const activating = service.toggle(contents)
   await until(() => inferenceStarted, 'pending inference')
+  assert.equal(await masked('#customer'), 'Customer: Elena Marquez', 'pending text is covered without removing layout')
+  await capture('glass-checking')
   await service.toggle(contents)
   resolveInference([{ spans: [{ start: 0, end: 10 }] }])
   await activating
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
-  assert.equal(await text('[role=status]'), undefined)
+  assert.equal(await badge(), undefined)
   result.cases.push('late inference cannot reapply after toggle off')
 
   service = new RampartPreviewService({ classify: async () => { throw Error('Owned test failure') }, stop() {} })
   await service.toggle(contents)
-  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#customer")).visibility'), 'hidden')
-  assert.match(await text('[role=status]'), /Could not classify/)
+  assert.equal(await masked('#customer'), 'Customer: Elena Marquez')
+  assert.match(await badge(), /Check unavailable/)
   await service.toggle(contents)
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   result.cases.push('inference failure stays concealed; shortcut restores')
@@ -101,7 +159,7 @@ async function run() {
   await service.toggle(contents)
   await contents.loadURL(url + '?new-document')
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
-  assert.equal(await text('[role=status]'), undefined)
+  assert.equal(await badge(), undefined)
   result.cases.push('navigation ends only that document preview')
 
   for (const cancel of [false, true]) {
@@ -116,7 +174,7 @@ async function run() {
     await delay(20)
     slowResponse.end(fixtureHtml)
     await Promise.all([navigation, enabling, disabling])
-    assert.equal(await text('[role=status]'), undefined, 'queued injection must not survive navigation/cancellation')
+    assert.equal(await badge(), undefined, 'queued injection must not survive navigation/cancellation')
     assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#customer")).visibility'), 'visible')
     assert.equal(calls, 0, 'cancelled preview must not classify the new document')
     service.stop()
@@ -128,7 +186,7 @@ async function run() {
     const node = document.querySelector('#public'); node.style.transform = 'translateX(' + Math.random() + 'px)';
   }, 5); undefined`)
   await service.toggle(contents)
-  await until(async () => (await text('#customer')).includes('[Protected]'), 'real inference during animation')
+  await until(async () => (await masked('#customer')).includes('Elena Marquez') && (await badge()).includes('details covered'), 'real inference during animation')
   await evaluate(contents, 'clearInterval(globalThis.animation)')
   assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#customer")).visibility'), 'visible')
   result.cases.push('real model completes while style animation is running')
@@ -136,10 +194,69 @@ async function run() {
   await evaluate(contents, 'globalThis.cachedRow = document.querySelector("#customer"); globalThis.cachedRow.remove()')
   await until(async () => await evaluate(contents, 'globalThis.cachedRow.textContent === "Customer: Elena Marquez"'), 'detached row restoration')
   await evaluate(contents, 'document.body.append(globalThis.cachedRow)')
-  await until(async () => (await text('#customer')).includes('[Protected]'), 'reinserted row classification')
+  await until(async () => (await masked('#customer')).includes('Elena Marquez') && (await badge()).includes('details covered'), 'reinserted row classification')
   await service.toggle(contents)
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
-  result.cases.push('cached row restores after removal, reinsertion, and disabling')
+  result.cases.push('cached row retains original DOM through removal, reinsertion, and disabling')
+
+  // Geometry and motion use a deterministic full-cover model so failures are
+  // renderer regressions, independent of changes to model classification.
+  await contents.loadURL(url + '?geometry')
+  await evaluate(contents, `document.body.innerHTML = '<style>body{padding:40px;min-height:2000px;background:white}#clip{width:180px;height:32px;overflow:hidden}#moving{width:max-content;white-space:nowrap;line-height:32px;margin:0;font-size:20px;color:rgb(208,0,56);-webkit-text-fill-color:rgb(208,0,56)}input{width:200px;display:block;margin-top:20px}</style><div id="clip"><p id="moving">Fictional private content extending beyond its container</p></div><input id="retained" inert="site-owned" value="untouched"><input id="ordinary" value="untouched">'; undefined`)
+  let geometryCalls = 0
+  service = new RampartPreviewService({ classify: async texts => { geometryCalls++; return texts.map(text => ({ spans: [{ start: 0, end: text.length }] })) }, stop() {} })
+  await service.toggle(contents)
+  const pointCovered = (x, y) => evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('.glass').isPointInFill(new DOMPoint(${x},${y}))`)
+  const movingRect = () => evaluate(contents, `(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#moving')); return range.getBoundingClientRect().toJSON() })()`)
+  let r = await movingRect()
+  assert.equal(await pointCovered(r.left + 8, r.top + r.height / 2), true)
+  assert.equal(await pointCovered(230, r.top + r.height / 2), false, 'glass clips at the scroll-container edge')
+  const geometryBaseline = await capture('geometry-baseline')
+  assert.equal(redPixels(geometryBaseline), 0)
+  await evaluate(contents, 'document.querySelector("#clip").scrollLeft = 90')
+  await until(async () => (await movingRect()).left < 0, 'nested scroll')
+  await capture('geometry-scroll')
+  assert.equal(await pointCovered(48, r.top + r.height / 2), true)
+  assert.equal(await pointCovered(32, r.top + r.height / 2), false, 'nested scroll does not draw outside the clip')
+  await evaluate(contents, 'document.querySelector("#clip").style.transform="translateY(90px)"')
+  await until(async () => { r = await movingRect(); return await pointCovered(48, r.top + r.height / 2) }, 'mask follows transform')
+  await evaluate(contents, 'window.scrollTo(0,60)')
+  await until(async () => { r = await movingRect(); return await pointCovered(48, r.top + r.height / 2) }, 'mask follows document scroll')
+  assert.equal(geometryCalls, 1, 'scroll and style changes do not reclassify text')
+  assert(window.setBrowserTabViewports([{ webContentsHandleId: first.webContentsHandleId, bounds: { x: 0, y: 0, width: 680, height: 760 }, visible: true }]))
+  await until(async () => await evaluate(contents, 'innerWidth === 680'), 'native viewport resize')
+  await capture('geometry-resize')
+  r = await movingRect()
+  assert.equal(await pointCovered(48, r.top + r.height / 2), true, 'mask survives native viewport resize')
+  await evaluate(contents, `globalThis.movement = document.querySelector('#clip').animate([{transform:'translateY(90px)'},{transform:'translateY(190px)'}], {duration:160,fill:'forwards'}); undefined`)
+  await evaluate(contents, 'globalThis.movement.finished.then(() => undefined)')
+  await capture('geometry-animation')
+  r = await movingRect()
+  assert.equal(await pointCovered(48, r.top + r.height / 2), true, 'Web Animations without mutations move the mask')
+  assert.equal(await pointCovered(48, r.top + r.height / 2 - 100), false, 'completed animation does not leave a stale glass rectangle')
+  // Selection styles must not paint the hidden glyphs over the custom highlight.
+  await evaluate(contents, 'getSelection().selectAllChildren(document.querySelector("#moving"))')
+  assert.equal(redPixels(await capture('geometry-selected')), 0)
+  result.cases.push('clipped ranges follow nested/document scroll, transforms and native viewport resize; selection does not expose colored glyphs')
+
+  contents.debugger.attach('1.3')
+  try {
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'dark' }] })
+    const reduced = await evaluate(contents, `(() => { const root = document.querySelector('[data-radius-rampart]').shadowRoot; return { animation:getComputedStyle(root.querySelector('.sheen')).animationName, top:getComputedStyle(root.host).getPropertyValue('--glass-top') } })()`)
+    assert.equal(reduced.animation, 'none')
+    assert.equal(reduced.top.trim(), '#4e5a70')
+    await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+    const animated = await evaluate(contents, `(() => { const animation = document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('.sheen').getAnimations()[0]; return { running:animation.playState, duration:animation.effect.getTiming().duration, transforms:animation.effect.getKeyframes().map(frame => frame.transform) } })()`)
+    assert.equal(animated.running, 'running')
+    assert.equal(animated.duration, 2800)
+    assert.equal(animated.transforms.length, 2)
+  } finally { contents.debugger.detach() }
+  await service.toggle(contents)
+  assert.equal(await evaluate(contents, 'document.querySelector("#retained").getAttribute("inert")'), 'site-owned')
+  assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").hasAttribute("inert")'), false)
+  assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0)
+  assert.equal(await badge(), undefined)
+  result.cases.push('Reduced Motion stops shimmer; dark palette adapts; toggle removes highlights and restores prior field interactivity')
 
   const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
   cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })

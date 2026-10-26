@@ -2,6 +2,7 @@ import { app, dialog, type WebContents, type WebFrameMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createRampartPreview } from './preview-page'
+import { createRampartMaskLayer } from './preview-mask'
 import { RampartModelService } from './model-service'
 
 export const RAMPART_PREVIEW_WORLD = 12345
@@ -55,7 +56,7 @@ export class RampartPreviewService {
     contents.once('destroyed', preview.onDestroyed)
     contents.once('render-process-gone', preview.onDestroyed)
     try {
-      await this.evaluate(preview, `${STATE}?.dispose(); ${STATE}=Object.assign((${createRampartPreview.toString()})(), { token: ${JSON.stringify(preview.token)} }); undefined`)
+      await this.evaluate(preview, `${STATE}?.dispose(); ${STATE}=Object.assign((${createRampartPreview.toString()})(((${createRampartMaskLayer.toString()})())), { token: ${JSON.stringify(preview.token)} }); undefined`)
       if (this.previews.get(contents.id) === preview) await this.scan(preview)
       else await this.restore(preview)
     } catch {
@@ -70,16 +71,18 @@ export class RampartPreviewService {
   private async scan(preview: Preview): Promise<void> {
     if (this.previews.get(preview.contents.id) !== preview || preview.busy) return
     preview.busy = true
+    let revision: number | undefined
     try {
       const snapshot = await this.evaluate(preview, this.owned(preview, `${STATE}.read()`)) as { revision: number; texts: string[] } | null
       if (snapshot && this.previews.get(preview.contents.id) === preview) {
+        revision = snapshot.revision
         const results = await this.model.classify(snapshot.texts)
         if (this.previews.get(preview.contents.id) !== preview) return
         await this.evaluate(preview, this.owned(preview, `${STATE}.apply(${snapshot.revision}, ${JSON.stringify(results)})`))
       }
     } catch {
       if (this.previews.get(preview.contents.id) === preview) {
-        await this.evaluate(preview, this.owned(preview, `${STATE}.fail()`)).catch(() => {})
+        await this.evaluate(preview, this.owned(preview, `${STATE}.fail(${revision})`)).catch(() => {})
       }
     } finally {
       preview.busy = false

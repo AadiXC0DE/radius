@@ -20,101 +20,129 @@ async function withPage(html: string, run: (page: JSDOM) => Promise<void> | void
   }
 }
 
-test('preview groups inline context, restores text, and never reads form values', async () => {
+// Unit tests exercise grouping and async ownership; the native suite verifies
+// that this layer really conceals glyphs, follows geometry, and restores fields.
+function masks() {
+  let ranges: Range[] = [], overflow = false, status = '', scheduled = 0, disposed = false
+  return {
+    update(next: Range[], exceeded: boolean) { ranges = next; overflow = exceeded },
+    status(message: string) { status = message },
+    schedule() { scheduled++ },
+    owned() { return false },
+    dispose() { ranges = []; disposed = true },
+    get text() { return ranges.map(range => range.toString()).join('') },
+    get ranges() { return ranges },
+    get overflow() { return overflow },
+    get message() { return status },
+    get scheduled() { return scheduled },
+    get disposed() { return disposed },
+  }
+}
+
+test('inline spans are covered without replacing text nodes or reading field values', async () => {
   await withPage('<p id="private">My landlord <b>Hope</b> <i>Lane</i> is here.</p><p id="public">Engineering is on track.</p><input type="password">', page => {
-    const input = page.window.document.querySelector('input')!
-    Object.defineProperty(input, 'value', { get() { throw Error('Must not read credentials') } })
-    const preview = createRampartPreview()
+    const document = page.window.document, original = document.body.innerHTML
+    const name = document.querySelector('b')!.firstChild
+    Object.defineProperty(document.querySelector('input')!, 'value', { get() { throw Error('Must not read credentials') } })
+    const layer = masks(), preview = createRampartPreview(layer)
+    assert.equal(layer.text, 'My landlord Hope Lane is here.Engineering is on track.')
     const snapshot = preview.read()!
     assert.deepEqual(snapshot.texts, ['My landlord Hope Lane is here.', 'Engineering is on track.'])
     assert(preview.apply(snapshot.revision, [{ spans: [{ start: 12, end: 21 }] }, { spans: [] }]))
-    assert.equal(page.window.document.querySelector('#private')!.textContent, 'My landlord [Protected] is here.')
-    assert.equal(page.window.document.querySelector('#public')!.textContent, 'Engineering is on track.')
-    assert.equal(preview.read(), null, 'approved unchanged content does not trigger repeated inference')
+    assert.equal(layer.text, 'Hope Lane')
+    assert.equal(document.body.innerHTML, original)
+    assert.equal(document.querySelector('b')!.firstChild, name)
+    assert.equal(preview.read(), null)
     preview.dispose()
-    assert.equal(page.window.document.querySelector('#private')!.textContent, 'My landlord Hope Lane is here.')
-    assert.equal(page.window.document.querySelectorAll('style,[role=status]').length, 0)
+    assert(layer.disposed)
+    assert.equal(document.body.innerHTML, original)
   })
 })
 
 test('whitespace-only blocks do not spend the model budget or shift inline spans', async () => {
-  await withPage(`${'<div> </div>'.repeat(150)}<p id="private">My landlord <b>Hope</b> <i>Lane</i> is here.</p><div>\n\t </div><p id="public">Public update</p>`, page => {
-    const original = page.window.document.body.innerHTML
-    const preview = createRampartPreview()
-    try {
-      const snapshot = preview.read()!
-      assert.deepEqual(snapshot.texts, ['My landlord Hope Lane is here.', 'Public update'])
-      assert(preview.apply(snapshot.revision, [{ spans: [{ start: 12, end: 21 }] }, { spans: [] }]))
-      assert.equal(page.window.document.querySelector('#private')!.textContent, 'My landlord [Protected] is here.')
-      assert.equal(page.window.document.querySelector('#public')!.textContent, 'Public update')
-      assert.notEqual(page.window.getComputedStyle(page.window.document.querySelector('#public')!).visibility, 'hidden')
-    } finally { preview.dispose() }
-    assert.equal(page.window.document.body.innerHTML, original)
+  await withPage(`${'<div> </div>'.repeat(150)}<p>My landlord <b>Hope</b> <i>Lane</i> is here.</p><div>\n\t </div><p>Public update</p>`, () => {
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
+    assert.deepEqual(snapshot.texts, ['My landlord Hope Lane is here.', 'Public update'])
+    assert(preview.apply(snapshot.revision, [{ spans: [{ start: 12, end: 21 }] }, { spans: [] }]))
+    assert.equal(layer.text, 'Hope Lane')
+    assert.equal(layer.overflow, false)
+    preview.dispose()
   })
 })
 
 test('the model budget accepts 150 nonempty blocks with blank blocks between them', async () => {
   const texts = Array.from({ length: 150 }, (_, index) => `Public update ${index}`)
-  await withPage(texts.map(text => `<p>${text}</p>`).join('<div> </div>'), page => {
-    const preview = createRampartPreview()
-    try {
-      const snapshot = preview.read()!
-      assert.deepEqual(snapshot.texts, texts)
-      assert(preview.apply(snapshot.revision, texts.map(() => ({ spans: [] }))))
-      assert.notEqual(page.window.getComputedStyle(page.window.document.querySelector('p:last-of-type')!).visibility, 'hidden')
-    } finally { preview.dispose() }
+  await withPage(texts.map(text => `<p>${text}</p>`).join('<div> </div>'), () => {
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
+    assert.deepEqual(snapshot.texts, texts)
+    assert(preview.apply(snapshot.revision, texts.map(() => ({ spans: [] }))))
+    assert.equal(layer.text, '')
+    assert.equal(layer.overflow, false)
+    preview.dispose()
   })
 })
 
-test('151 nonempty blocks still exceed the model budget and stay concealed', async () => {
-  await withPage('<p>Public update</p>'.repeat(151), page => {
-    const preview = createRampartPreview()
-    try {
+test('151 blocks and bounded traversal overflow activate the broader frost', async () => {
+  for (const html of ['<p>Public update</p>'.repeat(151), `<p>${'a'.repeat(8001)}</p>`, '<p>a</p>'.repeat(2001), `<p>${'a'.repeat(7000)}</p>`.repeat(5)]) {
+    await withPage(html, page => {
+      const original = page.window.document.body.innerHTML, layer = masks(), preview = createRampartPreview(layer)
       assert.throws(() => preview.read(), /too large/)
       preview.fail()
-      assert.equal(page.window.getComputedStyle(page.window.document.querySelector('p:last-of-type')!).visibility, 'hidden')
-    } finally { preview.dispose() }
-  })
+      assert(layer.overflow)
+      assert.match(layer.message, /exceeds scan limits/)
+      preview.dispose()
+      assert.equal(page.window.document.body.innerHTML, original)
+    })
+  }
 })
 
-test('new content is concealed before a stale response can reveal it', async () => {
-  await withPage('<p id="text">Elena Marquez</p>', async page => {
-    const preview = createRampartPreview()
-    const old = preview.read()!
-    const paragraph = page.window.document.querySelector('#text')!
+test('new content is covered before a stale response can reveal it', async () => {
+  await withPage('<p>Elena Marquez</p>', async page => {
+    const layer = masks(), preview = createRampartPreview(layer), old = preview.read()!
+    const paragraph = page.window.document.querySelector('p')!
     paragraph.textContent = 'daniel.okafor@example.net'
-    // Even before the MutationObserver callback runs, its pending records must invalidate inference.
     assert.equal(preview.apply(old.revision, [{ spans: [{ start: 0, end: 13 }] }]), false)
-    assert.equal(page.window.getComputedStyle(paragraph).visibility, 'hidden')
+    assert.equal(layer.text, paragraph.textContent)
     const current = preview.read()!
     assert.deepEqual(current.texts, ['daniel.okafor@example.net'])
     assert(preview.apply(current.revision, [{ spans: [{ start: 0, end: current.texts[0].length }] }]))
-    assert.equal(paragraph.textContent, '[Protected]')
     paragraph.firstChild!.textContent = 'Updated public label'
     await Promise.resolve()
     preview.dispose()
-    assert.equal(paragraph.textContent, 'Updated public label', 'restoration must not overwrite website edits')
+    assert.equal(paragraph.textContent, 'Updated public label')
   })
 })
 
-test('dropdowns are concealed without inspecting their values', async () => {
-  await withPage('<select><option>Elena Marquez</option></select><p>Public update</p>', page => {
+test('only changed blocks are covered and submitted again; public neighbors remain readable', async () => {
+  await withPage('<p id="private">Elena Marquez</p><p id="public">Public update</p>', page => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    assert(preview.apply(first.revision, [{ spans: [{ start: 0, end: 13 }] }, { spans: [] }]))
+    page.window.document.querySelector('#private')!.textContent = 'New private value'
+    const next = preview.read()!
+    assert.deepEqual(next.texts, ['New private value'])
+    assert.equal(layer.text, 'New private value')
+    assert(preview.apply(next.revision, [{ spans: [] }]))
+    assert.equal(layer.text, '')
+    preview.dispose()
+  })
+})
+
+test('dropdown and editable contents are excluded without inspecting values', async () => {
+  await withPage('<select><option>Elena Marquez</option></select><textarea>Fictional secret</textarea><div contenteditable>Secret</div><p>Public update</p>', page => {
     const select = page.window.document.querySelector('select')!
     Object.defineProperty(select, 'value', { get() { throw Error('Must not inspect fields') } })
-    const preview = createRampartPreview(), snapshot = preview.read()!
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
     assert.deepEqual(snapshot.texts, ['Public update'])
     assert(preview.apply(snapshot.revision, [{ spans: [] }]))
-    assert.equal(page.window.getComputedStyle(select).visibility, 'hidden')
+    assert.equal(layer.text, '')
     preview.dispose()
-    assert.notEqual(page.window.getComputedStyle(select).visibility, 'hidden')
     assert.equal(select.textContent, 'Elena Marquez')
   })
 })
 
-test('style and class animation preserves pending results and does not repeat inference', async () => {
+test('style and class animation preserves results and schedules geometry without inference', async () => {
   await withPage('<p>Elena Marquez</p>', async page => {
-    const paragraph = page.window.document.querySelector('p')!
-    const preview = createRampartPreview(), snapshot = preview.read()!
+    const paragraph = page.window.document.querySelector('p')!, layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
     for (let frame = 0; frame < 8; frame++) {
       paragraph.style.transform = `translateX(${frame}px)`
       paragraph.className = `frame-${frame}`
@@ -124,15 +152,15 @@ test('style and class animation preserves pending results and does not repeat in
     paragraph.style.opacity = '0.9'
     await Promise.resolve()
     assert.equal(preview.read(), null)
-    assert.equal(paragraph.textContent, '[Protected]')
-    assert.notEqual(page.window.getComputedStyle(paragraph).visibility, 'hidden')
+    assert.equal(layer.text, 'Elena Marquez')
+    assert(layer.scheduled >= 8)
     preview.dispose()
   })
 })
 
-test('changing editable scope still invalidates classification', async () => {
-  await withPage('<p>Public update</p><div contenteditable>Elena Marquez</div>', async page => {
-    const preview = createRampartPreview(), before = preview.read()!
+test('changing editable scope invalidates classification', async () => {
+  await withPage('<p>Public update</p><div contenteditable>Elena Marquez</div>', page => {
+    const layer = masks(), preview = createRampartPreview(layer), before = preview.read()!
     assert.deepEqual(before.texts, ['Public update'])
     page.window.document.querySelector('div')!.removeAttribute('contenteditable')
     assert.equal(preview.apply(before.revision, [{ spans: [] }]), false)
@@ -141,17 +169,17 @@ test('changing editable scope still invalidates classification', async () => {
   })
 })
 
-test('detached rows restore before their records are discarded and preserve later site edits', async () => {
+test('detached and reinserted rows retain node identity and later site edits', async () => {
   await withPage('<p>Elena Marquez</p>', async page => {
-    const row = page.window.document.querySelector('p')!
-    const preview = createRampartPreview(), snapshot = preview.read()!
+    const row = page.window.document.querySelector('p')!, node = row.firstChild
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
     assert(preview.apply(snapshot.revision, [{ spans: [{ start: 0, end: 13 }] }]))
     row.remove()
     await Promise.resolve()
-    preview.read()
-    assert.equal(row.textContent, 'Elena Marquez')
+    assert.equal(preview.read(), null)
+    assert.equal(layer.text, '')
+    assert.equal(row.firstChild, node)
     page.window.document.body.append(row)
-    await Promise.resolve()
     const next = preview.read()!
     assert(preview.apply(next.revision, [{ spans: [{ start: 0, end: 13 }] }]))
     row.remove()
@@ -162,20 +190,30 @@ test('detached rows restore before their records are discarded and preserve late
   })
 })
 
-test('invalid inference and scan limits leave content concealed and allow restoration', async () => {
-  await withPage('<p>Fictional private text</p>', page => {
-    const preview = createRampartPreview(), snapshot = preview.read()!
-    assert.throws(() => preview.apply(snapshot.revision, [{ spans: [{ start: -1, end: 9 }] }]))
-    preview.fail()
-    assert.equal(page.window.getComputedStyle(page.window.document.querySelector('p')!).visibility, 'hidden')
+test('invalid results never partially reveal a batch and failure preserves masks', async () => {
+  await withPage('<p>Fictional private text</p><p>Another secret</p>', () => {
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
+    for (const spans of [[{ start: -1, end: 9 }], [{ start: 0, end: 100 }], [{ start: 0, end: 3 }, { start: 2, end: 5 }], [{ start: 0.5, end: 2 }]]) {
+      assert.throws(() => preview.apply(snapshot.revision, [{ spans: [] }, { spans }]))
+      assert.equal(layer.text, snapshot.texts.join(''))
+    }
+    preview.fail(snapshot.revision)
+    assert.equal(layer.text, snapshot.texts.join(''))
+    assert.match(layer.message, /unavailable/)
     preview.dispose()
-    assert.equal(page.window.document.querySelector('p')!.textContent, 'Fictional private text')
   })
-  await withPage(`<p>${'a'.repeat(8001)}</p>`, page => {
-    const preview = createRampartPreview()
-    assert.throws(() => preview.read(), /too large/)
-    preview.fail()
-    assert.equal(page.window.getComputedStyle(page.window.document.querySelector('p')!).visibility, 'hidden')
+})
+
+test('failure of an old inference does not consume a newer pending update', async () => {
+  await withPage('<p>Original</p>', page => {
+    const layer = masks(), preview = createRampartPreview(layer), old = preview.read()!
+    page.window.document.querySelector('p')!.textContent = 'Latest content'
+    preview.fail(old.revision)
+    assert.equal(layer.text, 'Latest content')
+    const next = preview.read()!
+    assert.deepEqual(next.texts, ['Latest content'])
+    assert(preview.apply(next.revision, [{ spans: [] }]))
+    assert.equal(layer.text, '')
     preview.dispose()
   })
 })
