@@ -3,7 +3,7 @@ const { app, BrowserWindow, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const { join } = require('node:path')
-const { writeFileSync } = require('node:fs')
+const { writeFileSync, mkdtempSync, cpSync, renameSync } = require('node:fs')
 const dir = process.env.RAMPART_TEST_DIR
 const workerPath = process.env.RAMPART_TEST_WORKER_PATH || join(dir, 'model.cjs')
 const stage = name => writeFileSync(join(dir, 'stage.json'), JSON.stringify({ name, at: new Date().toISOString() }))
@@ -12,7 +12,8 @@ const { RampartPreviewService, RampartModelService } = require(join(dir, 'contro
 app.setPath('userData', join(dir, 'profile'))
 app.on('window-all-closed', () => {})
 let server, window, service
-const result = { passed: false, electron: process.versions.electron, cases: [] }
+let slowResponse, onSlowRequest
+const result = { passed: false, electron: process.versions.electron, arch: process.arch, workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR, cases: [] }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function evaluate(target, code) {
   let timer
@@ -30,9 +31,11 @@ async function until(check, label) {
 async function run() {
   stage('app-ready')
   app.setActivationPolicy('accessory')
-  server = http.createServer((_request, response) => {
+  const fixtureHtml = '<title>Owned Rampart fixture</title><p id="customer">Customer: Elena Marquez</p><p id="email">Email: elena.marquez@example.net</p><p id="public">Our engineering team shipped the new dashboard on Tuesday.</p><p id="new"></p><input id="field" value="fictional@example.net"><select id="dropdown"><option>Elena Marquez</option></select>'
+  server = http.createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' })
-    response.end('<title>Owned Rampart fixture</title><p id="customer">Customer: Elena Marquez</p><p id="email">Email: elena.marquez@example.net</p><p id="public">Our engineering team shipped the new dashboard on Tuesday.</p><p id="new"></p><input id="field" value="fictional@example.net">')
+    if (request.url.startsWith('/slow')) { slowResponse = response; onSlowRequest?.(); return }
+    response.end(fixtureHtml)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${server.address().port}/`
@@ -62,6 +65,7 @@ async function run() {
   assert.equal(await text('#public'), 'Our engineering team shipped the new dashboard on Tuesday.')
   assert.match(await evaluate(second.webContents, 'document.body.textContent'), /Elena Marquez/)
   assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#field")).webkitTextSecurity'), 'disc')
+  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#dropdown")).visibility'), 'hidden')
   result.cases.push('real-model native-tab masking; other tab unchanged; public text retained; field visually masked')
   await evaluate(contents, 'document.querySelector("#new").textContent="Customer: Daniel Okafor. Email: daniel.okafor@example.net"')
   await until(async () => (await text('#new')).includes('[Protected]'), 'dynamic redaction')
@@ -99,6 +103,62 @@ async function run() {
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   assert.equal(await text('[role=status]'), undefined)
   result.cases.push('navigation ends only that document preview')
+
+  for (const cancel of [false, true]) {
+    let calls = 0
+    service = new RampartPreviewService({ classify: async texts => { calls++; return texts.map(() => ({ spans: [] })) }, stop() {} })
+    const request = new Promise(resolve => { onSlowRequest = resolve })
+    const navigation = contents.loadURL(url + 'slow?cancel=' + cancel)
+    await request
+    assert(contents.isLoadingMainFrame())
+    const enabling = service.toggle(contents)
+    const disabling = cancel ? service.toggle(contents) : Promise.resolve()
+    await delay(20)
+    slowResponse.end(fixtureHtml)
+    await Promise.all([navigation, enabling, disabling])
+    assert.equal(await text('[role=status]'), undefined, 'queued injection must not survive navigation/cancellation')
+    assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#customer")).visibility'), 'visible')
+    assert.equal(calls, 0, 'cancelled preview must not classify the new document')
+    service.stop()
+  }
+  result.cases.push('toggle during navigation and cancellation do not conceal the next document')
+
+  service = new RampartPreviewService(new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR }))
+  await evaluate(contents, `globalThis.animation = setInterval(() => {
+    const node = document.querySelector('#public'); node.style.transform = 'translateX(' + Math.random() + 'px)';
+  }, 5); undefined`)
+  await service.toggle(contents)
+  await until(async () => (await text('#customer')).includes('[Protected]'), 'real inference during animation')
+  await evaluate(contents, 'clearInterval(globalThis.animation)')
+  assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#customer")).visibility'), 'visible')
+  result.cases.push('real model completes while style animation is running')
+
+  await evaluate(contents, 'globalThis.cachedRow = document.querySelector("#customer"); globalThis.cachedRow.remove()')
+  await until(async () => await evaluate(contents, 'globalThis.cachedRow.textContent === "Customer: Elena Marquez"'), 'detached row restoration')
+  await evaluate(contents, 'document.body.append(globalThis.cachedRow)')
+  await until(async () => (await text('#customer')).includes('[Protected]'), 'reinserted row classification')
+  await service.toggle(contents)
+  assert.equal(await text('#customer'), 'Customer: Elena Marquez')
+  result.cases.push('cached row restores after removal, reinsertion, and disabling')
+
+  const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
+  cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })
+  writeFileSync(join(corrupt, 'vocab.txt'), 'corrupt fixture vocabulary')
+  const badModel = new RampartModelService({ workerPath, modelDirectory: corrupt })
+  try { await assert.rejects(badModel.classify(['Customer: Elena Marquez']), /Model unavailable/) }
+  finally { badModel.stop() }
+  const missingModel = new RampartModelService({ workerPath, modelDirectory: join(dir, 'missing-model') })
+  try { await assert.rejects(missingModel.classify(['Customer: Elena Marquez']), /Model unavailable/) }
+  finally { missingModel.stop() }
+  result.cases.push('corrupt and missing packaged model assets reject inference')
+  if (process.env.RAMPART_PACKAGED_RESOURCES) {
+    const wasm = join(dir, 'packaged/app.asar.unpacked/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm')
+    const unavailableRuntime = new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR })
+    renameSync(wasm, wasm + '.test-hidden')
+    try { await assert.rejects(unavailableRuntime.classify(['Customer: Elena Marquez']), /Model unavailable/) }
+    finally { unavailableRuntime.stop(); renameSync(wasm + '.test-hidden', wasm) }
+    result.cases.push('missing packaged WASM fails without workspace or network fallback')
+  }
   result.passed = true
 }
 app.whenReady().then(run).catch(error => { result.error = error.stack }).finally(async () => {

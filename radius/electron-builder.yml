@@ -52,6 +52,11 @@ files:
   - '!internal-pages.vite.config.{js,ts,mjs,cjs}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
+  # The preview uses ONNX's Node entry and standard WASM provider. Shipping the
+  # other browser/GPU builds would exceed the existing unpacked-size budget.
+  - '!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)'
+  - '!node_modules/onnxruntime-web/lib/**'
+  - '!node_modules/onnxruntime-web/types/**'
 extraResources:
   - from: resources/rampart
     to: rampart

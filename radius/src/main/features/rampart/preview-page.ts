@@ -16,13 +16,15 @@ export function createRampartPreview() {
   document.documentElement.append(style, badge)
   // This is an explicit visual preview, not a hostile-page/capture boundary.
   // Fields are masked without reading or changing their values.
-  const masks = 'input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable]{-webkit-text-security:disc!important}::view-transition{display:none!important}'
+  const masks = 'input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable]{-webkit-text-security:disc!important}select{visibility:hidden!important;pointer-events:none!important}::view-transition{display:none!important}'
   const observer = new MutationObserver(changes => {
     if (changes.every(change => badge.contains(change.target) || style.contains(change.target))) return
     revision++; dirty = true
     hide('Page changed — checking new text…')
   })
-  const observe = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+  // Hidden text is classified too, so style/class animation does not change the
+  // covered text. Editable scope does; observe that attribute explicitly.
+  const observe = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributeFilter: ['contenteditable'] })
   function ownChange(change: () => void) {
     const pending = observer.takeRecords()
     if (pending.length) { revision++; dirty = true }
@@ -37,11 +39,11 @@ export function createRampartPreview() {
   }
   function restoreText() {
     for (const record of originalRecords.values()) {
-      if (record.node.isConnected && record.node.data === record.applied) record.node.data = record.original
+      if (record.node.data === record.applied) record.node.data = record.original
     }
     originalRecords.clear()
   }
-  function read() {
+  function read(): { revision: number; texts: string[] } | null {
     if (stopped || !dirty) return null
     let result: { revision: number; texts: string[] } | null = null
     ownChange(() => {

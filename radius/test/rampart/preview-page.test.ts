@@ -57,6 +57,71 @@ test('new content is concealed before a stale response can reveal it', async () 
   })
 })
 
+test('dropdowns are concealed without inspecting their values', async () => {
+  await withPage('<select><option>Elena Marquez</option></select><p>Public update</p>', page => {
+    const select = page.window.document.querySelector('select')!
+    Object.defineProperty(select, 'value', { get() { throw Error('Must not inspect fields') } })
+    const preview = createRampartPreview(), snapshot = preview.read()!
+    assert.deepEqual(snapshot.texts, ['Public update'])
+    assert(preview.apply(snapshot.revision, [{ spans: [] }]))
+    assert.equal(page.window.getComputedStyle(select).visibility, 'hidden')
+    preview.dispose()
+    assert.notEqual(page.window.getComputedStyle(select).visibility, 'hidden')
+    assert.equal(select.textContent, 'Elena Marquez')
+  })
+})
+
+test('style and class animation preserves pending results and does not repeat inference', async () => {
+  await withPage('<p>Elena Marquez</p>', async page => {
+    const paragraph = page.window.document.querySelector('p')!
+    const preview = createRampartPreview(), snapshot = preview.read()!
+    for (let frame = 0; frame < 8; frame++) {
+      paragraph.style.transform = `translateX(${frame}px)`
+      paragraph.className = `frame-${frame}`
+      await Promise.resolve()
+    }
+    assert(preview.apply(snapshot.revision, [{ spans: [{ start: 0, end: 13 }] }]))
+    paragraph.style.opacity = '0.9'
+    await Promise.resolve()
+    assert.equal(preview.read(), null)
+    assert.equal(paragraph.textContent, '[Protected]')
+    assert.notEqual(page.window.getComputedStyle(paragraph).visibility, 'hidden')
+    preview.dispose()
+  })
+})
+
+test('changing editable scope still invalidates classification', async () => {
+  await withPage('<p>Public update</p><div contenteditable>Elena Marquez</div>', async page => {
+    const preview = createRampartPreview(), before = preview.read()!
+    assert.deepEqual(before.texts, ['Public update'])
+    page.window.document.querySelector('div')!.removeAttribute('contenteditable')
+    assert.equal(preview.apply(before.revision, [{ spans: [] }]), false)
+    assert.deepEqual(preview.read()!.texts, ['Public update', 'Elena Marquez'])
+    preview.dispose()
+  })
+})
+
+test('detached rows restore before their records are discarded and preserve later site edits', async () => {
+  await withPage('<p>Elena Marquez</p>', async page => {
+    const row = page.window.document.querySelector('p')!
+    const preview = createRampartPreview(), snapshot = preview.read()!
+    assert(preview.apply(snapshot.revision, [{ spans: [{ start: 0, end: 13 }] }]))
+    row.remove()
+    await Promise.resolve()
+    preview.read()
+    assert.equal(row.textContent, 'Elena Marquez')
+    page.window.document.body.append(row)
+    await Promise.resolve()
+    const next = preview.read()!
+    assert(preview.apply(next.revision, [{ spans: [{ start: 0, end: 13 }] }]))
+    row.remove()
+    row.firstChild!.textContent = 'Updated by site while detached'
+    preview.dispose()
+    page.window.document.body.append(row)
+    assert.equal(row.textContent, 'Updated by site while detached')
+  })
+})
+
 test('invalid inference and scan limits leave content concealed and allow restoration', async () => {
   await withPage('<p>Fictional private text</p>', page => {
     const preview = createRampartPreview(), snapshot = preview.read()!
