@@ -4,10 +4,12 @@ import assert from 'node:assert/strict'
 import {
   AGENT_DESKTOP_VIEWPORT,
   computeDesktopViewportPlan,
+  documentScreenshotClip,
   isDesktopViewportEnabled,
   letterboxScreenshotClip,
   paneSizeFrom,
   scaleInputParams,
+  surfaceScreenshotRect,
 } from '../../src/main/features/browser-harness/page-session/viewport-emulation.ts'
 
 test('a docked-chat pane (616x778) gets a 1024x640 letterbox scaled to the pane width', () => {
@@ -47,6 +49,37 @@ test('letterbox screenshots are clipped to the emulated viewport and scaled to t
 test('a pane that is already desktop width is left alone', () => {
   assert.equal(computeDesktopViewportPlan({ width: 1024, height: 700 }), null)
   assert.equal(computeDesktopViewportPlan({ width: 1440, height: 900 }), null)
+})
+
+test('scrolled screenshots use document coordinates for full letterbox and viewport crops', () => {
+  const plan = computeDesktopViewportPlan({ width: 616, height: 778 })!
+  const scroll = { scrollX: 45.5, scrollY: 1036.25 }
+  assert.deepEqual(letterboxScreenshotClip(plan.params, plan.inputScale, undefined, scroll), {
+    x: 45.5, y: 1036.25, width: 1024, height: 640, scale: 616 / 1024,
+  })
+  const crop = { x: 100, y: 50, width: 400, height: 300 }
+  assert.deepEqual(letterboxScreenshotClip(plan.params, plan.inputScale, crop, scroll), {
+    x: 145.5, y: 1086.25, width: 400, height: 300, scale: 616 / 1024,
+  })
+  assert.deepEqual(documentScreenshotClip(crop, scroll), {
+    x: 145.5, y: 1086.25, width: 400, height: 300, scale: 1,
+  })
+})
+
+test('surface copies stay viewport-relative and scale both crop edges to widget DIPs', () => {
+  const scale = 616 / 1024
+  assert.deepEqual(surfaceScreenshotRect({ x: 0, y: 0, width: 1024, height: 640 }, scale), {
+    x: 0, y: 0, width: 616, height: 385,
+  })
+  assert.deepEqual(surfaceScreenshotRect({ x: 579, y: 262, width: 100, height: 100 }, scale), {
+    x: 348, y: 158, width: 60, height: 60,
+  })
+  assert.deepEqual(surfaceScreenshotRect({ x: 23, y: 45, width: 100, height: 80 }, 1), {
+    x: 23, y: 45, width: 100, height: 80,
+  })
+  assert.deepEqual(surfaceScreenshotRect({ x: 1.1, y: 1.1, width: 0.1, height: 0.1 }, 0.5), {
+    x: 1, y: 1, width: 1, height: 1,
+  })
 })
 
 test('a short pane fits by height instead of width', () => {

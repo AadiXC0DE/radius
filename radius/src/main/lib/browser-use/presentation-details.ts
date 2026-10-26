@@ -88,6 +88,15 @@ export function browserEvalDetails(value: unknown): Record<string, unknown> | un
   if (Array.isArray(details.actionTrace) && details.actionTrace.length > 0) {
     output.actionTrace = details.actionTrace
   }
+  if (Array.isArray(details.reviewTrace) && details.reviewTrace.length > 0) {
+    output.reviewTrace = details.reviewTrace
+  }
+  if (details.partialProgress && typeof details.partialProgress === 'object') {
+    output.partialProgress = details.partialProgress
+  }
+  if (details.reviewEvidence && typeof details.reviewEvidence === 'object') {
+    output.reviewEvidence = details.reviewEvidence
+  }
   if (details.decisiveCheckpointFailed && typeof details.decisiveCheckpointFailed === 'object') {
     output.decisiveCheckpointFailed = details.decisiveCheckpointFailed
   }

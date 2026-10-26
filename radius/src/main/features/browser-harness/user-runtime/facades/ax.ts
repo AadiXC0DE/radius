@@ -1,15 +1,21 @@
 import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
-import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
+import type { BrowserRunActionTraceRecorder, BrowserRunReviewRecorder } from '../action-trace.ts'
 import { createBrowserRunLocator } from '../locators/builder.ts'
+import type { BrowserRunCursorMove } from '../native-input.ts'
 
 type AxFacadeOptions = {
   wc: WebContents
+  cursor?: { move: BrowserRunCursorMove }
   recordAction?: BrowserRunActionTraceRecorder
+  recordReview?: BrowserRunReviewRecorder
 }
 
 type LocatorMethods = Record<string, (...args: unknown[]) => Promise<unknown>>
+
+// Settle before re-reading an empty tree once (document replacement after a click).
+const AX_EMPTY_TREE_RETRY_MS = 350
 
 /** Accepts "e12", "[ref=e12]", 12, or { ref: "e12" }. */
 export function normalizeAxRef(input: unknown, label: string): string {
@@ -36,19 +42,48 @@ export function createAxFacade(options: AxFacadeOptions): Record<string, unknown
     createBrowserRunLocator(wc, { kind: 'ref', value: normalizeAxRef(ref, label) }, {
       source: 'tab.ax',
       recordAction: options.recordAction,
+      recordReview: options.recordReview,
+      cursor: options.cursor,
     }) as LocatorMethods
   )
-  type SnapshotOptions = { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; full?: boolean }
+  type SnapshotOptions = { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; full?: boolean; budgetMs?: number }
   const snapshot = async (snapshotOptions: SnapshotOptions = {}, defaultMode: 'full' | 'auto' = 'auto') => {
     const root = snapshotOptions.root === undefined || snapshotOptions.root === null || snapshotOptions.root === ''
       ? undefined
       : normalizeAxRef(snapshotOptions.root, 'tab.ax.get({ root })')
     const mode = snapshotOptions.full === true ? 'full' : (snapshotOptions.mode ?? defaultMode)
-    return getBrowserPageSession(wc).axSnapshot({
+    const take = () => getBrowserPageSession(wc).axSnapshot({
       ...(typeof snapshotOptions.maxChars === 'number' ? { maxChars: snapshotOptions.maxChars } : {}),
+      ...(typeof snapshotOptions.budgetMs === 'number' ? { budgetMs: snapshotOptions.budgetMs } : {}),
       ...(root ? { root } : {}),
       mode,
     })
+    let result = await take()
+    // An empty walk right after an action usually means the document is mid-
+    // replacement. One short settle and a re-read turns most of these into the
+    // real tree; the rest come back as the explicit `[empty tree: …]` marker.
+    if (result.empty === true && !root) {
+      await new Promise<void>((settle) => setTimeout(settle, AX_EMPTY_TREE_RETRY_MS))
+      result = await take()
+    }
+    options.recordReview?.({
+      action: 'READ',
+      source: 'tab.ax.get',
+      ok: true,
+      target: root ? `ref "${root}"` : 'page',
+      review: {
+        tree: {
+          mode: result.mode,
+          nodeCount: result.nodeCount,
+          chars: result.text.length,
+          truncated: result.truncated,
+          changed: result.changed,
+          budgetExceeded: result.budgetExceeded,
+          elapsedMs: result.elapsedMs,
+        },
+      },
+    })
+    return result
   }
   return {
     /**
@@ -64,19 +99,19 @@ export function createAxFacade(options: AxFacadeOptions): Record<string, unknown
     locator: (ref: unknown) => locatorFor(ref, 'tab.ax.locator'),
     /** Alias of locator(ref): models write `tab.ax.ref("e12")` to get a locator for a ref. */
     ref: (ref: unknown) => locatorFor(ref, 'tab.ax.ref'),
-    click: (ref: unknown, clickOptions?: unknown) => locatorFor(ref, 'tab.ax.click').click(clickOptions),
-    dblclick: (ref: unknown, clickOptions?: unknown) => locatorFor(ref, 'tab.ax.dblclick').dblclick(clickOptions),
-    hover: (ref: unknown) => locatorFor(ref, 'tab.ax.hover').hover(),
-    fill: (ref: unknown, value: unknown) => locatorFor(ref, 'tab.ax.fill').fill(value),
-    clear: (ref: unknown) => locatorFor(ref, 'tab.ax.clear').clear(),
-    replaceText: (ref: unknown, value: unknown) => locatorFor(ref, 'tab.ax.replaceText').replaceText(value),
-    type: (ref: unknown, value: unknown) => locatorFor(ref, 'tab.ax.type').type(value),
-    press: (ref: unknown, key: unknown) => locatorFor(ref, 'tab.ax.press').press(key),
-    check: (ref: unknown) => locatorFor(ref, 'tab.ax.check').check(),
-    uncheck: (ref: unknown) => locatorFor(ref, 'tab.ax.uncheck').uncheck(),
-    selectOption: (ref: unknown, values: unknown) => locatorFor(ref, 'tab.ax.selectOption').selectOption(values),
-    scrollIntoView: (ref: unknown) => locatorFor(ref, 'tab.ax.scrollIntoView').scrollIntoViewIfNeeded(),
-    focus: (ref: unknown) => locatorFor(ref, 'tab.ax.focus').focus(),
+    click: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.click').click(...args),
+    dblclick: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.dblclick').dblclick(...args),
+    hover: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.hover').hover(...args),
+    fill: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.fill').fill(...args),
+    clear: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.clear').clear(...args),
+    replaceText: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.replaceText').replaceText(...args),
+    type: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.type').type(...args),
+    press: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.press').press(...args),
+    check: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.check').check(...args),
+    uncheck: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.uncheck').uncheck(...args),
+    selectOption: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.selectOption').selectOption(...args),
+    scrollIntoView: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.scrollIntoView').scrollIntoViewIfNeeded(...args),
+    focus: (ref: unknown, ...args: unknown[]) => locatorFor(ref, 'tab.ax.focus').focus(...args),
     innerText: (ref: unknown) => locatorFor(ref, 'tab.ax.innerText').innerText(),
     textContent: (ref: unknown) => locatorFor(ref, 'tab.ax.textContent').textContent(),
     getAttribute: (ref: unknown, name: unknown) => locatorFor(ref, 'tab.ax.getAttribute').getAttribute(name),

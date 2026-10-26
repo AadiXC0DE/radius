@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.93-nightly.10",
+  "version": "0.1.93-nightly.18",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -61,6 +61,7 @@
     "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
     "test:bookmarks": "tsx --tsconfig tsconfig.test.json --test test/bookmarks/*.test.ts",
     "test:chat-streaming": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/*.test.ts",
+    "test:first-submit-motion": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/first-submit-motion.test.ts",
     "test:reconnect-geometry": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/reconnect-geometry.test.ts",
     "test:chat-pages": "tsx --tsconfig tsconfig.test.json --test test/chat-conversations/chat-page-route-change.test.tsx test/chat-provider/thinking-level-isolation.test.ts",
     "test:chat-blobs": "tsx --tsconfig tsconfig.test.json --test test/chat-blob-store.test.ts test/chat/*.test.ts",
@@ -135,7 +136,7 @@
     "release:dry-run": "pnpm build:mac:unsigned"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.286",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.308",
     "@anthropic-ai/sdk": "^0.93.0",
     "@contextcompany/api": "^1.0.2",
     "@contextcompany/custom": "^1.0.1",
@@ -216,7 +217,7 @@
     "@openai/codex": "0.159.2",
     "@sandbox-technologies/release-kit": "workspace:*",
     "@sandbox-technologies/radius-cli": "workspace:0.1.63",
-    "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.18",
+    "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.22",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
     "@tailwindcss/vite": "^4.0.0",
@@ -226,7 +227,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.18",
+    "electron": "npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.22",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.4",

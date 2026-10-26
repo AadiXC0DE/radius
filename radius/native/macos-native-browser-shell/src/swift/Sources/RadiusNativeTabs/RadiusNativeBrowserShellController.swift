@@ -952,6 +952,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   var selectionManagedExternally = false {
     didSet {
       guard selectionManagedExternally != oldValue else { return }
+      if !selectionManagedExternally { backgroundView.excludeFill(under: nil) }
       placeBackground()
       invalidatePresentation()
     }
@@ -960,8 +961,33 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   private var selectionSurfaceBounds: CGRect = .zero
   private var backgroundOpacity: CGFloat = 0
   var debugBackgroundOpacity: CGFloat { backgroundView.alphaValue }
+  var debugBackgroundFillColors: [CGColor]? { backgroundView.debugFillColors }
+  var debugIsPointerHovered: Bool { hovered }
+
+  /// Adjacent tabs share the spacing at its midpoint. Keep the painted surface
+  /// unchanged while hover and clicks use the same continuous hit region.
+  var pointerHitRect: CGRect {
+    switch item.kind {
+    case .tab:
+      return bounds.insetBy(dx: 0, dy: -CGFloat(metrics.rowSpacing) / 2)
+    case .pinnedTab:
+      let halfSpacing = CGFloat(metrics.pinnedTileSpacing) / 2
+      return bounds.insetBy(dx: -halfSpacing, dy: -halfSpacing)
+    default:
+      return bounds
+    }
+  }
+
+  var visiblePointerHitRect: CGRect {
+    guard let superview else { return pointerHitRect }
+    return pointerHitRect.intersection(convert(superview.visibleRect, from: superview))
+  }
 
   func selectionFrame(in view: NSView) -> CGRect { convert(selectionSurfaceBounds, to: view) }
+
+  func excludeSelectionFill(under surface: NSView?, cornerRadius: CGFloat = 0) {
+    backgroundView.excludeFill(under: surface, cornerRadius: cornerRadius)
+  }
 
   override var frame: NSRect {
     didSet { placeBackground(); onSelectionGeometryChanged?() }
@@ -1187,11 +1213,13 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let localPoint = superview.map { convert(point, from: $0) } ?? point
     guard hitTestingEnabled,
-      bounds.contains(localPoint),
+      visiblePointerHitRect.contains(localPoint),
       !isHidden,
       alphaValue > 0.01
     else { return nil }
     if item.kind == .groupSpacer || item.kind == .groupEmpty { return nil }
+    // Share the hover target through row spacing without extending close buttons.
+    if !bounds.contains(localPoint) { return nearestSplitSegment(at: localPoint) ?? self }
     if item.kind == .groupHeader {
       return groupHeaderView?.hitTest(localPoint) ?? self
     }
@@ -1200,7 +1228,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       for segment in splitSegmentViews.values where !segment.isHidden {
         if let hit = segment.hitTest(localPoint) { return hit }
       }
-      return self
+      return nearestSplitSegment(at: localPoint) ?? self
     }
     if !closeButton.isHidden {
       let closePoint = closeButton.convert(localPoint, from: self)
@@ -1246,10 +1274,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
 
   override func updateTrackingAreas() {
     if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
-    let hoverRect = bounds.intersection(visibleRect)
+    let hoverRect = visiblePointerHitRect
     let area = NSTrackingArea(
-      // Non-clipping rows let glass shadows overflow. Their visibleRect can
-      // cover the entire clip view; .inVisibleRect would hover every row.
+      // Include only this row's half of the spacing, clipped to the viewport.
+      // .inVisibleRect would include the overflow used for glass shadows.
       rect: hoverRect.isEmpty ? .zero : hoverRect,
       options: [.mouseEnteredAndExited, .activeInKeyWindow],
       owner: self,
@@ -1327,16 +1355,20 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     let next = pointInWindow != nil
     if hovered != next {
       hovered = next
-      updatePresentation()
+      updatePresentation(animated: false)
       if item.segments.count <= 1 { onHover?(item, self, next) }
     }
-    let segment = pointInWindow.flatMap { point in
-      splitSegmentViews.values.first {
-        !$0.isHidden && $0.bounds.intersection($0.visibleRect).contains($0.convert(point, from: nil))
-      }
-    }
+    let segment = pointInWindow.flatMap { nearestSplitSegment(at: convert($0, from: nil)) }
     for view in splitSegmentViews.values where view !== segment { view.setPointerHovered(false) }
     segment?.setPointerHovered(true)
+  }
+
+  private func nearestSplitSegment(at point: CGPoint) -> RadiusNativeSplitSegmentView? {
+    // Presentation order gives hover and clicks the same tie-break at a divider.
+    item.segments.compactMap { splitSegmentViews[$0.id] }.filter { !$0.isHidden }.min {
+      abs($0.convert(point, from: self).x - $0.bounds.midX)
+        < abs($1.convert(point, from: self).x - $1.bounds.midX)
+    }
   }
 
   func setDraggingPresentation(_ isDragging: Bool) {
@@ -1509,7 +1541,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       reducedMotion: motionConfiguration.reducedMotion, appearance: visualStyle, metrics: metrics)
   }
 
-  private func updatePresentation() {
+  private func updatePresentation(animated: Bool = true) {
     guard !isUpdatingPresentation else { return }
     isUpdatingPresentation = true
     defer { isUpdatingPresentation = false }
@@ -1611,9 +1643,20 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     statusView.isHidden =
       titleLabel.isEditing || isHeader || isPinnedTile || isSplit || !(tab?.audible == true || tab?.muted == true)
 
-    backgroundView.configure(selected: !selectionManagedExternally && item.active && (item.kind == .tab || isPinnedTile),
+    updateBackground(animated: animated)
+  }
+
+  private func updateBackground(animated: Bool) {
+    let isHeader = item.kind == .groupHeader
+    let isPinnedTile = item.kind == .pinnedTab
+    let isSpacer = item.kind == .groupSpacer
+    let isEmpty = item.kind == .groupEmpty
+    // Keep hover filled until the complete moving selection covers it. The
+    // selection's rounded footprint masks just the covered pixels below it.
+    let showsFill = (item.active || hovered) && (item.kind == .tab || isPinnedTile)
+    backgroundView.configure(selected: showsFill,
       dark: dark, cornerRadius: CGFloat(isPinnedTile ? metrics.pinnedTileCornerRadius : metrics.rowCornerRadius),
-      appearance: visualStyle)
+      appearance: visualStyle, components: selectionManagedExternally || !item.active ? .fill : .all)
     layer?.borderWidth = 0
     layer?.borderColor = nil
     backgroundView.layer?.borderWidth = 0
@@ -1629,28 +1672,21 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       // hover is transparent; do not paint a second colored pill here.
       backgroundOpacity = 0
       layer?.shadowOpacity = 0
+    } else if showsFill {
+      backgroundOpacity = 1
     } else if isPinnedTile {
-      let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: hovered)
-      backgroundColor = item.active ? .clear : paint.fill.nsColor
+      let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: false)
+      backgroundColor = paint.fill.nsColor
       backgroundOpacity = 1
       // The row is a rectangular hit target above the shared selection glass.
       // Paint the rim with the rounded fill, never on that square outer layer.
-      backgroundView.layer?.borderWidth = item.active ? 0 : 1
-      backgroundView.layer?.borderColor = item.active ? nil : paint.border.nsColor.cgColor
-    } else if item.active {
-      // The raised surface supplies the only selected fill, preserving the
-      // sidebar's live material and theme hint beneath it.
-      backgroundColor = .clear
-      backgroundOpacity = 1
-    } else if hovered {
-      backgroundColor = visualState.backgroundColor.nsColor
-      backgroundOpacity = 1
-      layer?.shadowOpacity = 0
+      backgroundView.layer?.borderWidth = 1
+      backgroundView.layer?.borderColor = paint.border.nsColor.cgColor
     } else {
       layer?.shadowOpacity = 0
     }
     backgroundView.layer?.backgroundColor = backgroundColor.cgColor
-    guard window != nil, !motionConfiguration.reducedMotion else {
+    guard animated, window != nil, !motionConfiguration.reducedMotion else {
       backgroundOpacitySpring?.stop()
       self.backgroundOpacity = backgroundOpacity
       backgroundView.alphaValue = backgroundOpacity * (selectionManagedExternally ? alphaValue : 1)
@@ -1895,6 +1931,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let motionCoordinator: RadiusTabMotionCoordinator
   private let selectionGlide: RadiusNativeTabSelectionGlide
   private weak var selectionRow: RadiusNativeTabRowView?
+  private var selectionOccludedRows: [RadiusNativeTabRowView] = []
   private var reconcilingSelectionGeometry = false
   private lazy var rowTransitions = RadiusTabRowTransitions(driver: motionCoordinator)
   private lazy var chromeTransitions = RadiusTabRowTransitions(driver: motionCoordinator)
@@ -3127,6 +3164,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     sidebarPageView.addSubview(tabScrollView)
     selectionGlide.attach(sidebar: sidebarPageView, document: tabDocumentView, scrollView: tabScrollView)
+    selectionGlide.onPresentationChanged = { [weak self] in self?.refreshSelectionFillOcclusion() }
 
     sidebarResizeHandle.onResize = { [weak self] width in
       guard let self else { return }
@@ -3779,8 +3817,10 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   /// Local dispatch only: leave page clicks intact and never synthesize input.
   func handleSidebarOverlayEvent(_ event: NSEvent) -> NSEvent? {
-    guard isAttached, isSpacePresented, sidebarCollapsed, event.window === parentWindow,
+    guard isAttached, isSpacePresented, event.window === parentWindow,
       !state.contentFullscreen else { return event }
+    if event.type == .mouseMoved { reconcileTabPointerHover() }
+    guard sidebarCollapsed else { return event }
     let point = rootView.convert(event.locationInWindow, from: nil)
     guard point.x.isFinite, point.y.isFinite else { return event }
     if (event.type == .mouseMoved || event.type == .mouseEntered), !collapsedSidebarOverlayVisible,
@@ -6415,7 +6455,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       promptId: promptId,
       request: request,
       sourceView: rootView,
-      reducedMotion: { [weak self] in self?.reducedMotion ?? true },
       lastActiveTabID: { [weak self] in self?.hoverCardSelection.lastActive(in: $0) },
       onEvent: eventHandler
     )
@@ -7298,10 +7337,30 @@ final class RadiusNativeBrowserShellController: NSObject {
     selectionGlide.track(frame: row.selectionFrame(in: sidebarView))
   }
 
+  private func refreshSelectionFillOcclusion() {
+    var next: [RadiusNativeTabRowView] = []
+    if selectionGlide.selectedID != nil {
+      for case let row? in [selectionRow, pointerHoveredRow]
+        where row.selectionManagedExternally && !next.contains(where: { $0 === row }) {
+        next.append(row)
+      }
+    }
+    for row in selectionOccludedRows where !next.contains(where: { $0 === row }) {
+      row.excludeSelectionFill(under: nil)
+    }
+    for row in next {
+      row.excludeSelectionFill(under: row.item.kind == .pinnedTab
+        ? selectionGlide.pinnedSurface : selectionGlide.documentSurface,
+        cornerRadius: selectionGlide.cornerRadius)
+    }
+    selectionOccludedRows = next
+  }
+
   private func clearTabPointerHover() {
     let previous = pointerHoveredRow
     pointerHoveredRow = nil
     previous?.reconcilePointerHover(at: nil)
+    refreshSelectionFillOcclusion()
   }
 
   private func reconcileTabPointerHover() {
@@ -7319,7 +7378,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       guard rowViews[row.item.id] === row, row.hitTestingEnabled,
         row.item.kind == .tab || row.item.kind == .pinnedTab,
         !row.isHiddenOrHasHiddenAncestor, row.alphaValue > 0.01,
-        row.bounds.intersection(row.visibleRect).contains(row.convert(point, from: nil))
+        row.visiblePointerHitRect.contains(row.convert(point, from: nil))
       else { return nil }
       return row
     }
@@ -7328,6 +7387,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       pointerHoveredRow = row
     }
     row?.reconcilePointerHover(at: point)
+    refreshSelectionFillOcclusion()
   }
 
   private func activate(_ item: RadiusTabPresentationItem) {

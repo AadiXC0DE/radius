@@ -1058,6 +1058,10 @@ export class CodexCanonicalEventNormalizer {
           ...(finiteNumber(last?.inputTokens) !== undefined ? { inputTokens: finiteNumber(last?.inputTokens) } : {}),
           ...(finiteNumber(last?.outputTokens) !== undefined ? { outputTokens: finiteNumber(last?.outputTokens) } : {}),
           ...(cached !== undefined ? { cachedTokens: cached } : {}),
+          // Keep the provider receipt intact for billing: cache reads and
+          // writes have different prices, and cumulative totals deduplicate
+          // repeated notifications. Occupancy above remains per-call.
+          providerUsage: { threadId: stringField(params.threadId), last, total: recordField(usage.total) },
         },
         raw,
       }]
@@ -1583,7 +1587,7 @@ export class CodexCanonicalEventNormalizer {
         : itemArgs,
       result: isCompleted
         ? (isFailed
-            ? { error: outputText || 'Tool call failed.' }
+            ? { error: outputText || 'Tool call failed.', ...(capturedDetails !== undefined ? { details: capturedDetails } : {}) }
             : { success: { output: outputText, ...(capturedDetails !== undefined ? { details: capturedDetails } : {}) } })
         : undefined,
       tool: genericCodexToolMetadata(toolName),

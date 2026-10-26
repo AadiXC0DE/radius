@@ -305,7 +305,7 @@ function shouldReuseUserMessageEntry(
   const pageReferences = getMessagePageReferences(message)
 
   if (
-    previousEntry.key !== message.id
+    previousEntry.key !== (getClientMessageId(message) ?? message.id)
     || previousEntry.turnIndex !== turnIndex
     || previousEntry.turnId !== turnId
     || previousEntry.messageIndex !== messageIndex
@@ -338,7 +338,9 @@ function createUserMessageEntry(
   const text = getMessageDisplayText(message, quoteAttachments)
 
   return {
-    key: message.id,
+    // Keep the local echo's React identity when the host accepts the message.
+    // A new key remounts the row and replays its entrance animation.
+    key: getClientMessageId(message) ?? message.id,
     turnIndex,
     ...(turnId ? { turnId } : {}),
     messageIndex,

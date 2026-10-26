@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -102,6 +102,26 @@ test('Sentry debug file uploader UUID-validates the packaged Framework before up
   assert.match(sentryCalls, /debug-files check .*Electron Framework\.dSYM/)
   assert.match(sentryCalls, /debug-files upload/)
   assert.match(sentryCalls, /Electron Framework\.dSYM/)
+  const trustCalls = readFileSync(fixture.sentryTrustLog, 'utf8').trim().split('\n').map((line) => line.split('\t'))
+  assert.deepEqual(trustCalls.map(([command]) => command), ['check', 'upload'])
+  for (const [, caFile, caDirectory, propertiesFile] of trustCalls) {
+    assert.equal(caFile, path.join(projectRoot, 'build/sentry-trust/cacert-2026-10-20.pem'))
+    assert.equal(caDirectory, path.join(projectRoot, 'build/sentry-trust/empty-certs'))
+    assert.equal(readFileSync(propertiesFile, 'utf8'), 'http.verify_ssl=true\n')
+  }
+})
+
+test('Sentry debug file uploader rejects custom trust before checking or uploading symbols', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], { ...fixture.env, SSL_CERT_DIR: '/unreviewed-system-certs' })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /cannot safely preserve SSL_CERT_DIR/)
+  assert.equal(existsSync(fixture.sentryLog), false)
 })
 
 test('Sentry debug file uploader rejects a Framework dSYM UUID mismatch', () => {
@@ -181,9 +201,11 @@ function createNativeDebugFixture({ matchingUuid, sentryHasDebug = true }) {
     ? '#!/bin/sh\necho "UUID: AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA (arm64) $2"\n'
     : '#!/bin/sh\ncase "$2" in *dSYM*) uuid="BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB" ;; *) uuid="AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA" ;; esac\necho "UUID: $uuid (arm64) $2"\n')
   const sentryLog = path.join(fixture.root, 'sentry-cli.log')
+  const sentryTrustLog = path.join(fixture.root, 'sentry-trust.log')
   const debugInformation = sentryHasDebug ? 'symtab, debug' : 'symtab'
   const sentryCli = createExecutable(fixture.root, 'sentry-cli', `#!/bin/sh
 printf "%s\\n" "$*" >> "$SENTRY_CLI_LOG"
+printf "%s\\t%s\\t%s\\t%s\\n" "$2" "$SSL_CERT_FILE" "$SSL_CERT_DIR" "$SENTRY_PROPERTIES" >> "$SENTRY_TRUST_LOG"
 if [ "$2" = "check" ]; then
   printf "Debug Info File Check\\n  Contained debug information:\\n    > ${debugInformation}\\n  Usable: yes\\n"
 fi
@@ -193,6 +215,7 @@ fi
     ...fixture,
     debugFilesDir,
     sentryLog,
+    sentryTrustLog,
     env: {
       DWARFDUMP_BIN: dwarfdump,
       RADIUS_ELECTRON_VERSION: '43.0.0-test',
@@ -200,6 +223,7 @@ fi
       SENTRY_AUTH_TOKEN: 'test-token',
       SENTRY_CLI_BIN: sentryCli,
       SENTRY_CLI_LOG: sentryLog,
+      SENTRY_TRUST_LOG: sentryTrustLog,
     },
   }
 }

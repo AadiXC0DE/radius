@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   AGENT_PAGE_VIEWPORT,
   AgentPage,
+  AgentPageNavigationTimeoutError,
   isSupersededNavigationAbort,
   isUsableClaimDocumentUrl,
 } from '../../src/main/features/browser-harness/session/agent-page.ts'
@@ -50,7 +51,28 @@ test('goto navigates and resolves on success', async () => {
   assert.equal(wc.getURL(), 'https://example.com/')
 })
 
-test('goto tolerates a superseded-load abort and waits for the real load', async () => {
+test('goto tolerates a superseded-load abort and waits for the real document', async () => {
+  const { wc, cdp, page } = makePage()
+  page.markReady()
+  wc.loadUrlImpl = async () => {
+    throw loadError(-3, 'ERR_ABORTED', 'radius://chat/')
+  }
+  // The superseding navigation proceeds: it commits, then its document is ready.
+  let waited: { state?: string; timeoutMs?: number } | null = null
+  cdp.waitForLoadStateImpl = async (state, timeoutMs) => {
+    waited = { state, timeoutMs }
+    await new Promise(() => undefined)
+  }
+  setTimeout(() => {
+    wc.url = 'https://example.com/'
+    wc.emit('did-navigate')
+    wc.emit('dom-ready')
+  }, 10)
+  await page.goto('https://example.com/', { timeoutMs: 250 })
+  assert.equal((waited as { state?: string } | null)?.state, 'domcontentloaded')
+})
+
+test('goto waits for the full load only when asked', async () => {
   const { wc, cdp, page } = makePage()
   page.markReady()
   wc.loadUrlImpl = async () => {
@@ -60,8 +82,111 @@ test('goto tolerates a superseded-load abort and waits for the real load', async
   cdp.waitForLoadStateImpl = async (state, timeoutMs) => {
     waited = { state, timeoutMs }
   }
-  await page.goto('https://example.com/', { timeoutMs: 250 })
-  assert.deepEqual(waited, { state: 'load', timeoutMs: 250 })
+  setTimeout(() => {
+    wc.url = 'https://example.com/'
+    wc.emit('did-navigate', {}, 'https://example.com/')
+  }, 5)
+  await page.goto('https://example.com/', { timeoutMs: 250, waitUntil: 'load' })
+  assert.equal((waited as { state?: string } | null)?.state, 'load')
+})
+
+test('goto ignores same-document navigations and dom-ready of the page being left', async () => {
+  const { wc, cdp, page } = makePage()
+  page.markReady()
+  wc.url = 'https://www.imdb.com/'
+  cdp.waitForLoadStateImpl = () => new Promise(() => undefined)
+  wc.loadUrlImpl = () => new Promise(() => undefined)
+  // IMDb-style pushState churn and a stray dom-ready on the old document.
+  setTimeout(() => {
+    wc.emit('did-navigate-in-page', {}, 'https://www.imdb.com/?ref_=nv_home', true)
+    wc.emit('dom-ready')
+  }, 5)
+  let resolved = false
+  const navigation = page.goto('https://www.rottentomatoes.com/', { timeoutMs: 400 }).then(() => { resolved = true })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(resolved, false, 'old-page events must not complete the new navigation')
+  // The real commit and its DOMContentLoaded arrive.
+  wc.url = 'https://www.rottentomatoes.com/'
+  wc.emit('did-navigate', {}, 'https://www.rottentomatoes.com/')
+  wc.emit('dom-ready')
+  await navigation
+  assert.equal(resolved, true)
+})
+
+test('goto accepts a redirect commit that lands on a different URL', async () => {
+  const { wc, cdp, page } = makePage()
+  page.markReady()
+  wc.url = 'https://start.example/'
+  cdp.waitForLoadStateImpl = () => new Promise(() => undefined)
+  wc.loadUrlImpl = () => new Promise(() => undefined)
+  setTimeout(() => {
+    wc.url = 'https://www.target.example/home'
+    wc.emit('did-navigate', {}, 'https://www.target.example/home')
+    wc.emit('dom-ready')
+  }, 5)
+  await page.goto('https://target.example/', { timeoutMs: 400 })
+})
+
+test('goto resolves at dom-ready while the load event is still pending', async () => {
+  const { wc, page } = makePage()
+  page.markReady()
+  // Load never finishes (ads, trackers), but the document commits and is readable.
+  wc.loadUrlImpl = () => new Promise(() => undefined)
+  setTimeout(() => {
+    wc.url = 'https://heavy.example/'
+    wc.emit('did-navigate')
+    wc.emit('dom-ready')
+  }, 10)
+  const startedAt = Date.now()
+  await page.goto('https://heavy.example/', { timeoutMs: 500 })
+  assert.ok(Date.now() - startedAt < 400, 'resolved before the timeout')
+})
+
+test('goto reports a committed navigation on timeout instead of a bare failure', async () => {
+  const { wc, cdp, page } = makePage()
+  page.markReady()
+  // The document commits but neither dom-ready nor the CDP lifecycle arrives.
+  cdp.waitForLoadStateImpl = () => new Promise(() => undefined)
+  wc.loadUrlImpl = () => new Promise(() => undefined)
+  setTimeout(() => {
+    wc.url = 'https://heavy.example/landed'
+    wc.emit('did-navigate')
+  }, 5)
+  await assert.rejects(
+    page.goto('https://heavy.example/landed', { timeoutMs: 60, label: 'tab.goto' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AgentPageNavigationTimeoutError)
+      assert.equal(error.navigationCommitted, true)
+      assert.equal(error.currentUrl, 'https://heavy.example/landed')
+      assert.match(error.message, /already committed/)
+      assert.match(error.message, /Current page URL: https:\/\/heavy\.example\/landed/)
+      assert.match(error.message, /Do not navigate again/)
+      return true
+    },
+  )
+})
+
+test('goto reports an uncommitted navigation on timeout', async () => {
+  const { wc, page } = makePage()
+  page.markReady()
+  wc.loadUrlImpl = () => new Promise(() => undefined)
+  await assert.rejects(
+    page.goto('https://slow.example/', { timeoutMs: 25, label: 'browser_navigate' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AgentPageNavigationTimeoutError)
+      assert.equal(error.navigationCommitted, false)
+      assert.match(error.message, /browser_navigate timed out after 25ms; the navigation to https:\/\/slow\.example\/ has not committed/)
+      return true
+    },
+  )
+})
+
+test('goto removes its navigation listeners when it settles', async () => {
+  const { wc, page } = makePage()
+  page.markReady()
+  await page.goto('https://example.com/', { timeoutMs: 100 })
+  assert.equal(wc.listenerCount('did-navigate'), 0)
+  assert.equal(wc.listenerCount('dom-ready'), 0)
 })
 
 test('goto throws when the abort names the target URL itself', async () => {

@@ -48,48 +48,40 @@ final class RadiusNativeTabHoverScrollbarTests: XCTestCase {
   func testPreviewArrivalRetargetAndReversalNeverCreateScrollbars() throws {
     for style in [NSScroller.Style.legacy, .overlay] {
       for dark in [false, true] {
-        for reduced in [false, true] {
-          let host = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 900, height: 700),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-          host.isReleasedWhenClosed = false
-          defer { host.close() }
-          XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(host.frame) })
-          host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-          let source = try XCTUnwrap(host.contentView)
-          var now = 10.0
-          let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
-          let session = RadiusNativeTabHoverCardSession(promptId: "no-scrollbar", request: try request(),
-            sourceView: source, motionClock: clock, reducedMotion: { reduced }, onEvent: { _ in })
-          defer { session.dismiss() }
-          XCTAssertTrue(session.present())
-          let panel = try XCTUnwrap(host.childWindows?.first)
-          XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(panel.frame) })
-          let scroll = try XCTUnwrap(panel.contentView as? NSScrollView)
-          scroll.scrollerStyle = style
-          assertNoScrollbars(scroll)
-          let initialHeight = panel.frame.height
-          XCTAssertTrue(session.update(try previewUpdate()))
-          let card = try XCTUnwrap(scroll.documentView as? RadiusNativeTabHoverCardContentView)
-          XCTAssertGreaterThan(card.preferredSize.height, initialHeight)
-          if !reduced { XCTAssertGreaterThan(card.bounds.height, scroll.contentSize.height) }
-          let step = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000 / 8
-          for tick in 0..<8 {
-            // Exact overflow window caused by an image arriving before the
-            // panel has grown. Also exercise interruption/reversal mid-glide.
-            assertNoScrollbars(scroll)
-            if tick == 3 { XCTAssertTrue(session.replace(with: try request(count: 1))) }
-            if tick == 4 { XCTAssertTrue(session.update(try previewUpdate())) }
-            now += step; clock.advance()
-          }
-          now += 1; clock.advance()
-          assertNoScrollbars(scroll)
-          XCTAssertFalse(session.debugIsGliding)
-          XCTAssertEqual(card.debugActionButtonIDs, ["pin", "bookmark", "split"])
-          XCTAssertTrue(session.replace(with: try request()))
-          now += 1; clock.advance()
-          assertNoScrollbars(scroll)
-          XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(host.frame) || $0.frame.intersects(panel.frame) })
-        }
+        let host = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 900, height: 700),
+          styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(host.frame) })
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let source = try XCTUnwrap(host.contentView)
+        let session = RadiusNativeTabHoverCardSession(promptId: "no-scrollbar", request: try request(),
+          sourceView: source, onEvent: { _ in })
+        defer { session.dismiss() }
+        XCTAssertTrue(session.present())
+        let panel = try XCTUnwrap(host.childWindows?.first)
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(panel.frame) })
+        let scroll = try XCTUnwrap(panel.contentView as? NSScrollView)
+        scroll.scrollerStyle = style
+        assertNoScrollbars(scroll)
+        let initialHeight = panel.frame.height
+        XCTAssertTrue(session.update(try previewUpdate()))
+        let card = try XCTUnwrap(scroll.documentView as? RadiusNativeTabHoverCardContentView)
+        XCTAssertGreaterThan(card.preferredSize.height, initialHeight)
+        // The offscreen window rounds fractional image heights up to whole points.
+        XCTAssertEqual(panel.frame.height, ceil(card.preferredSize.height))
+        XCTAssertEqual(card.bounds.height, scroll.contentSize.height)
+        assertNoScrollbars(scroll)
+        XCTAssertTrue(session.replace(with: try request(count: 1)))
+        XCTAssertEqual(panel.frame.height, ceil(card.preferredSize.height))
+        assertNoScrollbars(scroll)
+        XCTAssertTrue(session.update(try previewUpdate()))
+        XCTAssertEqual(panel.frame.height, ceil(card.preferredSize.height))
+        assertNoScrollbars(scroll)
+        XCTAssertEqual(card.debugActionButtonIDs, ["pin", "bookmark", "split"])
+        XCTAssertTrue(session.replace(with: try request()))
+        assertNoScrollbars(scroll)
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(host.frame) || $0.frame.intersects(panel.frame) })
       }
     }
   }
@@ -101,7 +93,7 @@ final class RadiusNativeTabHoverScrollbarTests: XCTestCase {
     defer { host.close() }
     XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(host.frame) })
     let session = RadiusNativeTabHoverCardSession(promptId: "overflow", request: try request(count: 32),
-      sourceView: try XCTUnwrap(host.contentView), reducedMotion: { true }, onEvent: { _ in })
+      sourceView: try XCTUnwrap(host.contentView), onEvent: { _ in })
     defer { session.dismiss() }
     XCTAssertTrue(session.present())
     let panel = try XCTUnwrap(host.childWindows?.first)

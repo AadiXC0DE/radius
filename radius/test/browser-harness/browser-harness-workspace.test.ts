@@ -811,7 +811,7 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   // fork, no second open path; user-code navigation shares goto.
   assert.match(runSource, /ensureActivePageWithInfo\(context, \{[\s\S]*allowCreate: false,[\s\S]*groupTitle/)
   assert.doesNotMatch(runSource, /isBrowserHarnessDisallowedTargetUrl/)
-  assert.match(runSource, /gotoUrl: \(gotoTarget, gotoTimeoutMs, label\) => page\.goto\(/)
+  assert.match(runSource, /gotoUrl: \(gotoTarget, gotoTimeoutMs, label, waitUntil\) => page\.goto\(/)
   assert.match(sessionTabsSource, /export function normalizedOpenedPage/)
   assert.match(runtimeExtensionAggregate, /export const BrowserNavigateParams: JsonSchema = \{/)
   assert.match(runtimeExtensionAggregate, /groupTitle[\s\S]*?only if this call must open a new agent-owned tab/)
@@ -937,7 +937,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   // The CDP capture goes through the page session (held in a local so the
   // letterbox clip can read its emulation state first).
   assert.match(observeOpsSource, /const session = getBrowserPageSession\(wc\)[\s\S]*session\.captureScreenshot\(/)
-  assert.match(observeOpsSource, /wc\.capturePage\(crop\)/)
+  assert.match(observeOpsSource, /wc\.capturePage\(surfaceRect\)/)
   assert.match(observeOpsSource, /deviceScaleFactor/)
   assert.match(observeOpsSource, /buffer\.toString\('base64'\)/)
   assert.match(observeOpsSource, /buildBrowserHarnessObservation/)
@@ -1066,7 +1066,7 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(browserHarnessPrompt, /Do not rename, regroup, or move an existing group/)
   assert.match(browserHarnessPrompt, /preserve its current tab and group layout/)
   assert.match(runtimeExtensionAggregate, /BrowserRunParams[\s\S]*?groupTitle/)
-  assert.match(browserHarnessPrompt, /Always release each tab under agent control at the end of every turn/)
+  assert.match(browserHarnessPrompt, /Tabs under agent control are released automatically when your turn ends/)
   assert.match(browserHarnessPrompt, /including newly opened task-group tabs/)
   assert.match(chatTurnServiceSource, /releaseAgentControlledTabsAtTurnEnd\(active\)/)
   assert.match(chatTurnServiceSource, /releaseAgentControlledTabsAtTurnEnd\(context\)/)
@@ -1114,7 +1114,7 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /actionTraceMode = options\.actionTraceMode \?\? 'off'/)
   assert.match(runtimeSource, /shouldRecordActionTrace = actionTraceMode !== 'off'/)
   assert.match(runtimeSource, /shouldCaptureActionEvidence = actionTraceMode === 'evidence'/)
-  assert.match(runtimeSource, /\.\.\.\(shouldRecordActionTrace \? \{ actionTrace \} : \{\}\)/)
+  assert.match(runtimeSource, /\.\.\.\(shouldRecordActionTrace \? \{ actionTrace: \[\.\.\.actionTrace\], actionTraceDropped \} : \{\}\)/)
   assert.match(runtimeSource, /safeDomSummary: \(\) => options\.getDomSummary\(\)/)
   assert.match(runtimeSource, /sleep: sleepFn/)
   // tab.url()/tab.title() are async so `.then`/`.catch` chaining works like the rest of tab.*

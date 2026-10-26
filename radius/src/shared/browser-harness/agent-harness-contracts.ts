@@ -6,6 +6,18 @@ import type {
 
 export const AGENT_HARNESS_CREATE_SESSION_CHANNEL = 'browser-shell:agent-harness:create-session'
 export const AGENT_HARNESS_RELEASE_SESSION_CHANNEL = 'browser-shell:agent-harness:release-session'
+export const AGENT_HARNESS_RECORDING_GEOMETRY_CHANNEL = 'browser-shell:agent-harness:recording-geometry'
+export const AGENT_HARNESS_RECORDING_TRANSPORT_CHANNEL = 'browser-shell:agent-harness:recording-transport'
+
+/** Main-process viewport ownership, independent of website execution contexts. */
+export type AgentHarnessRecordingGeometry = {
+  revision: number
+  changedAtMs: number
+  updating: boolean
+  viewport: { width: number; height: number } | null
+  scale: number
+  zoomFactor: number
+}
 
 export type AgentHarnessCreateSessionRequest = {
   requestId?: string

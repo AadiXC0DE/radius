@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import type { PluginOption } from 'vite'
+import { initializeSentryBuildTrust } from './sentry-build-trust.mjs'
 
 import { readRadiusBrowserBuildMetadata } from './radius-build-metadata.ts'
 import {
@@ -50,6 +51,8 @@ export function buildMainSentryDefines(): Record<string, string> {
 
 export function createSentrySourceMapPlugin(packageVersion: string): PluginOption | null {
   if (!process.env.SENTRY_AUTH_TOKEN) return null
+
+  initializeSentryBuildTrust()
 
   const { sentryVitePlugin } = require('@sentry/vite-plugin') as {
     sentryVitePlugin: (options: Record<string, unknown>) => PluginOption

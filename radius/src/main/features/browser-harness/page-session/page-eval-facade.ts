@@ -36,6 +36,37 @@ export type PageEvalFacadeOptions = {
   source: string
   /** `function` => `(source)(...args)`; `expression` => `(source)`. */
   sourceKind: PageEvalSourceKind
+  /**
+   * Record which elements the script reads (see `createPageReadLog`) and
+   * return `{ [PAGE_READS_KEY]: summary, value }` instead of the bare value.
+   */
+  traceReads?: boolean
+}
+
+export const PAGE_READS_KEY = '__radiusPageReads'
+
+type PageReadVisibility = 'visible' | 'covered' | 'offscreen' | 'hidden' | 'unverified'
+
+/** What a script read while it ran, as the page saw it when the script finished. */
+export type PageReadSummary = {
+  viewport: { width: number; height: number; scrollX: number; scrollY: number; documentWidth: number; documentHeight: number }
+  /** Distinct elements, other than <html>/<body>, whose content, attributes, box or style the script read. */
+  nodes: number
+  /** The script read the text or HTML of <body>/<html>: the whole document. */
+  wholePage: boolean
+  /** Distinct elements per kind of read: text, html, value, attribute, box, style. */
+  kinds: Record<string, number>
+  queries: Array<{ selector: string; count: number }>
+  moreQueries: number
+  /** Elements classified (the first ones read); `counts` covers these. */
+  counted: number
+  counts: Partial<Record<PageReadVisibility, number>>
+  matches: Array<{
+    text: string
+    path: string
+    rect: { x: number; y: number; width: number; height: number } | null
+    visibility: PageReadVisibility
+  }>
 }
 
 /**
@@ -51,6 +82,7 @@ const DYNAMIC_IMPORT_PATTERN = /(^|[^\w$.])import\s*\(/
 // because `with` is invalid in this ES module but required for global lookup
 // interception inside the evaluated page script.
 const READONLY_SCOPE_FACTORY_SOURCE = `(${createReadonlyPageEvalScope.toString()})`
+const PAGE_READ_LOG_FACTORY_SOURCE = `(${createPageReadLog.toString()})`
 
 export function buildReadonlyPageEvalSource(options: PageEvalFacadeOptions): string {
   if (DYNAMIC_IMPORT_PATTERN.test(options.source)) {
@@ -61,7 +93,8 @@ export function buildReadonlyPageEvalSource(options: PageEvalFacadeOptions): str
   const invocation = options.sourceKind === 'function'
     ? `(${options.source})(...__radiusArgs)`
     : `(${options.source})`
-  return `(async () => {
+  if (!options.traceReads) {
+    return `(async () => {
     const __name = (target) => target;
     const { __radiusScope } = (${READONLY_SCOPE_FACTORY_SOURCE})();
     const __radiusArgs = ${options.serializedArgs};
@@ -71,6 +104,295 @@ export function buildReadonlyPageEvalSource(options: PageEvalFacadeOptions): str
       }
     })();
   })()`
+  }
+  // The read log is live only while the script runs, and its summary rides
+  // back on the script's own reply. A top-level value that JSON would not
+  // carry faithfully inside an object (NaN, ±Infinity, -0, bigint, …) is
+  // returned bare, exactly as without tracing, and goes unsummarised.
+  return `(async () => {
+    const __name = (target) => target;
+    const { __radiusScope } = (${READONLY_SCOPE_FACTORY_SOURCE})();
+    const __radiusArgs = ${options.serializedArgs};
+    const __radiusReads = (${PAGE_READ_LOG_FACTORY_SOURCE})();
+    let __radiusValue;
+    try {
+      __radiusValue = await (async function () {
+        with (__radiusScope) {
+          return await ${invocation};
+        }
+      })();
+    } finally {
+      __radiusReads.stop();
+    }
+    const __radiusType = typeof __radiusValue;
+    const __radiusFaithful = __radiusType === 'number'
+      ? Number.isFinite(__radiusValue) && !Object.is(__radiusValue, -0)
+      : __radiusType !== 'bigint' && __radiusType !== 'symbol' && __radiusType !== 'function';
+    if (!__radiusFaithful) return __radiusValue;
+    return { ${PAGE_READS_KEY}: __radiusReads.summary(), value: __radiusValue };
+  })()`
+}
+
+/**
+ * Records which elements a page script reads, for people reviewing the run.
+ *
+ * The script runs in the RadiusBrowserHarness isolated world, which has its
+ * own copies of the DOM prototypes. Wrapping the read accessors there
+ * (`innerText`, `textContent`, `innerHTML`, `value`, `getAttribute`,
+ * `getBoundingClientRect`, `getComputedStyle`, `querySelector*`) sees every
+ * read however the script is written, and the page's own JavaScript — which
+ * uses the main world's prototypes — cannot observe it. The wrappers are
+ * installed when this is called and removed by `stop()`, so nothing outside
+ * the script's lifetime pays for them.
+ *
+ * Not seen: reads through reflected properties (`el.href`, `el.id`,
+ * `el.className`) and tree traversal that never touches content.
+ */
+function createPageReadLog(): { stop: () => void; summary: () => PageReadSummary | null } {
+  const MAX_NODES = 20_000
+  const MAX_QUERIES = 20
+  const COUNT_LIMIT = 200
+  const LIST_LIMIT = 12
+  type Visibility = 'visible' | 'covered' | 'offscreen' | 'hidden' | 'unverified'
+
+  const touched = new Map<Element, Set<string>>()
+  const kindCounts: Record<string, number> = {}
+  let wholePage = false
+  let untracked = 0
+  const queries: Array<{ selector: string; count: number }> = []
+  let moreQueries = 0
+  const restores: Array<() => void> = []
+  let stopped = false
+  let nested = 0
+  // Evaluations overlap in the same isolated world. Unlink stopped wrappers
+  // from the restoration chain instead of restoring another evaluation's
+  // already-stopped wrapper as though it were the original prototype.
+  const wrapperKey = Symbol.for('radius.browser.read-wrapper')
+  type WrapperState = { previous: PropertyDescriptor; active: () => boolean }
+  const install = (owner: object, name: string, previous: PropertyDescriptor, next: PropertyDescriptor) => {
+    const wrapped = (next.get ?? next.value) as (...args: unknown[]) => unknown
+    Object.defineProperty(wrapped, wrapperKey, { value: { previous, active: () => !stopped } satisfies WrapperState })
+    Object.defineProperty(owner, name, next)
+    restores.push(() => {
+      const current = Object.getOwnPropertyDescriptor(owner, name)
+      if ((current?.get ?? current?.value) !== wrapped) return
+      let original = previous
+      for (;;) {
+        const fn = original.get ?? original.value
+        const state = typeof fn === 'function' ? Reflect.get(fn, wrapperKey) as WrapperState | undefined : undefined
+        if (!state || state.active()) break
+        original = state.previous
+      }
+      Object.defineProperty(owner, name, original)
+    })
+  }
+
+  function note(node: unknown, kind: string): void {
+    try {
+      const candidate = node as Node | null
+      if (!candidate) return
+      const el = candidate.nodeType === 1
+        ? candidate as Element
+        : candidate.nodeType === 9
+          ? (candidate as Document).documentElement
+          : candidate.parentElement
+      if (!el) return
+      let kinds = touched.get(el)
+      if (!kinds) {
+        if (touched.size >= MAX_NODES) {
+          untracked += 1
+          return
+        }
+        kinds = new Set()
+        touched.set(el, kinds)
+      }
+      if (kinds.has(kind)) return
+      kinds.add(kind)
+      kindCounts[kind] = (kindCounts[kind] ?? 0) + 1
+      if ((kind === 'text' || kind === 'html') && (el === document.body || el === document.documentElement)) wholePage = true
+    } catch {
+      // reviewer context only
+    }
+  }
+
+  function noteQuery(selector: unknown, result: unknown): void {
+    try {
+      if (queries.length >= MAX_QUERIES) {
+        moreQueries += 1
+        return
+      }
+      const count = result === null || result === undefined
+        ? 0
+        : typeof (result as { length?: unknown }).length === 'number'
+          ? (result as { length: number }).length
+          : 1
+      queries.push({ selector: String(selector).slice(0, 120), count })
+    } catch {
+      // reviewer context only
+    }
+  }
+
+  function wrapGetter(proto: object | undefined, name: string, kind: string): void {
+    if (!proto) return
+    const descriptor = Object.getOwnPropertyDescriptor(proto, name)
+    if (!descriptor || typeof descriptor.get !== 'function' || !descriptor.configurable) return
+    const original = descriptor.get
+    install(proto, name, descriptor, {
+      ...descriptor,
+      get(this: unknown) {
+        if (!stopped) note(this, kind)
+        return original.call(this)
+      },
+    })
+  }
+
+  function wrapMethod(owner: object | undefined, name: string, after: (self: unknown, args: unknown[], result: unknown) => void): void {
+    if (!owner) return
+    const descriptor = Object.getOwnPropertyDescriptor(owner, name)
+    if (!descriptor || typeof descriptor.value !== 'function' || !descriptor.configurable) return
+    const original = descriptor.value as (...args: unknown[]) => unknown
+    install(owner, name, descriptor, {
+      ...descriptor,
+      value: function (this: unknown, ...args: unknown[]) {
+        // An implementation that reaches another wrapped method on its way
+        // (a DOM written in JavaScript does) is one read, not two.
+        nested += 1
+        let result: unknown
+        try {
+          result = original.apply(this, args)
+        } finally {
+          nested -= 1
+        }
+        if (!stopped && nested === 0) after(this, args, result)
+        return result
+      },
+    })
+  }
+
+  const view = globalThis
+  const protoOf = (name: string): object | undefined => {
+    const constructor: unknown = Reflect.get(view, name)
+    return typeof constructor === 'function' ? constructor.prototype as object : undefined
+  }
+  try {
+    wrapGetter(protoOf('HTMLElement'), 'innerText', 'text')
+    wrapGetter(protoOf('HTMLElement'), 'outerText', 'text')
+    wrapGetter(protoOf('Node'), 'textContent', 'text')
+    wrapGetter(protoOf('Node'), 'nodeValue', 'text')
+    wrapGetter(protoOf('CharacterData'), 'data', 'text')
+    wrapGetter(protoOf('Element'), 'innerHTML', 'html')
+    wrapGetter(protoOf('Element'), 'outerHTML', 'html')
+    for (const field of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement']) {
+      wrapGetter(protoOf(field), 'value', 'value')
+    }
+    wrapMethod(protoOf('Element'), 'getAttribute', (self) => note(self, 'attribute'))
+    wrapMethod(protoOf('Element'), 'getBoundingClientRect', (self) => note(self, 'box'))
+    wrapMethod(protoOf('Element'), 'getClientRects', (self) => note(self, 'box'))
+    wrapMethod(view, 'getComputedStyle', (_self, args) => note(args[0], 'style'))
+    for (const owner of ['Document', 'Element', 'DocumentFragment']) {
+      wrapMethod(protoOf(owner), 'querySelector', (_self, args, result) => noteQuery(args[0], result))
+      wrapMethod(protoOf(owner), 'querySelectorAll', (_self, args, result) => noteQuery(args[0], result))
+    }
+    wrapMethod(protoOf('Document'), 'getElementById', (_self, args, result) => noteQuery(`#${String(args[0])}`, result))
+  } catch {
+    // A page with unusual prototypes just goes untraced.
+  }
+
+  function stop(): void {
+    stopped = true
+    while (restores.length > 0) {
+      try {
+        restores.pop()?.()
+      } catch {
+        // keep restoring the rest
+      }
+    }
+  }
+
+  function previewOf(el: Element): string {
+    const walker = el.ownerDocument.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */)
+    let text = ''
+    for (let visited = 0; visited < 60 && text.length < 80 && walker.nextNode(); visited += 1) {
+      const piece = (walker.currentNode.nodeValue || '').replace(/\s+/g, ' ').trim()
+      if (piece) text += (text ? ' ' : '') + piece
+    }
+    return text.length > 80 ? `${text.slice(0, 80)}...` : text
+  }
+
+  function pathOf(el: Element): string {
+    const tag = el.tagName.toLowerCase()
+    if (el.id) return `${tag}#${el.id}`
+    const classes = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : []
+    return classes.length ? `${tag}.${classes.join('.')}` : tag
+  }
+
+  // A hit test costs ~0.2 ms on a large document where the box and style
+  // lookups cost microseconds, so only the listed elements get one: beyond
+  // those, an element in the viewport counts as visible without the check.
+  function visibilityOf(el: Element, rect: DOMRect, hitTest: boolean): Visibility {
+    if (rect.width <= 0 && rect.height <= 0) return 'hidden'
+    const style = getComputedStyle(el)
+    if (style.visibility === 'hidden' || style.visibility === 'collapse') return 'hidden'
+    const vw = innerWidth
+    const vh = innerHeight
+    if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= vh || rect.left >= vw) return 'offscreen'
+    if (!hitTest) return 'unverified'
+    const x = Math.min(vw - 1, Math.max(0, rect.left + rect.width / 2))
+    const y = Math.min(vh - 1, Math.max(0, rect.top + rect.height / 2))
+    const hit = document.elementFromPoint(x, y)
+    if (!hit) return 'covered'
+    return hit === el || el.contains(hit) || hit.contains(el) ? 'visible' : 'covered'
+  }
+
+  // Call after stop(): the geometry below must not log itself.
+  function summary(): PageReadSummary | null {
+    try {
+      if (touched.size === 0 && queries.length === 0) return null
+      const root = document.documentElement
+      const counts: Partial<Record<Visibility, number>> = {}
+      const matches: PageReadSummary['matches'] = []
+      let counted = 0
+      for (const el of touched.keys()) {
+        if (el === root || el === document.body) continue
+        if (counted >= COUNT_LIMIT) break
+        counted += 1
+        const rect = el.getBoundingClientRect()
+        const visibility = visibilityOf(el, rect, matches.length < LIST_LIMIT)
+        counts[visibility] = (counts[visibility] ?? 0) + 1
+        if (matches.length >= LIST_LIMIT) continue
+        matches.push({
+          text: previewOf(el),
+          path: pathOf(el),
+          rect: rect.width > 0 || rect.height > 0
+            ? { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+            : null,
+          visibility,
+        })
+      }
+      return {
+        viewport: {
+          width: innerWidth,
+          height: innerHeight,
+          scrollX: Math.round(scrollX),
+          scrollY: Math.round(scrollY),
+          documentWidth: root ? root.scrollWidth : 0,
+          documentHeight: root ? root.scrollHeight : 0,
+        },
+        nodes: touched.size + untracked - (touched.has(root) ? 1 : 0) - (document.body && touched.has(document.body) ? 1 : 0),
+        wholePage,
+        kinds: kindCounts,
+        queries,
+        moreQueries,
+        counted,
+        counts,
+        matches,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  return { stop, summary }
 }
 
 function createReadonlyPageEvalScope(): { __radiusScope: object } {

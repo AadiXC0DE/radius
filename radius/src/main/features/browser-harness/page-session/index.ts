@@ -29,6 +29,8 @@ export type {
   BrowserPageLocatorDescriptor,
   BrowserPageLocatorKind,
   BrowserPageMouseButton,
+  BrowserPageLocatorHooks,
+  BrowserPageLocatorReadReview,
   BrowserPagePoint,
   BrowserPageScreenshotOptions,
   BrowserPageScreenshotResult,

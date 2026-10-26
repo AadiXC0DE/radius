@@ -1,3 +1,4 @@
+import { recordBrowserMetric } from '../telemetry/scope.ts'
 import type { WebContents } from 'electron'
 
 import { withTimeout } from '../operations/browser-harness-utils.ts'
@@ -46,6 +47,55 @@ export type AgentPageCdp = {
 export const AGENT_PAGE_VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
 
 const DEFAULT_NAVIGATE_TIMEOUT_MS = 30_000
+/** Document state a navigation resolves at. `commit` = main-frame navigation committed. */
+export type AgentPageNavigationWaitUntil = 'commit' | 'domcontentloaded' | 'load'
+export const DEFAULT_NAVIGATE_WAIT_UNTIL: AgentPageNavigationWaitUntil = 'domcontentloaded'
+
+type NavigationProgress = {
+  committed: boolean
+  domReady: boolean
+  waiters: Set<() => void>
+  dispose: () => void
+}
+
+/**
+ * A navigation that did not reach the requested state within its budget. The
+ * message tells the model whether the navigation committed (so it reads the
+ * page instead of re-navigating) and the fields carry the same facts for
+ * callers that build structured results.
+ */
+export class AgentPageNavigationTimeoutError extends Error {
+  readonly navigationCommitted: boolean
+  readonly currentUrl: string
+  readonly targetUrl: string
+  readonly waitUntil: AgentPageNavigationWaitUntil
+
+  constructor(input: {
+    url: string
+    label: string
+    timeoutMs: number
+    waitUntil: AgentPageNavigationWaitUntil
+    committed: boolean
+    currentUrl: string
+  }) {
+    const where = input.currentUrl ? ` Current page URL: ${input.currentUrl}.` : ''
+    super(input.committed
+      ? `${input.label} timed out after ${input.timeoutMs}ms waiting for ${input.waitUntil}; the navigation to ${input.url} already committed and the document is still loading.${where} Do not navigate again: read the page or wait for the element you need.`
+      : `${input.label} timed out after ${input.timeoutMs}ms; the navigation to ${input.url} has not committed.${where} The request may still complete; observe the page before retrying.`)
+    this.name = 'AgentPageNavigationTimeoutError'
+    this.navigationCommitted = input.committed
+    this.currentUrl = input.currentUrl
+    this.targetUrl = input.url
+    this.waitUntil = input.waitUntil
+  }
+}
+
+function isNavigationTimeout(error: unknown, label: string): boolean {
+  if (error instanceof AgentPageNavigationTimeoutError) return true
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return message.startsWith(`${label} timed out after `)
+}
+
 export const AGENT_PAGE_CLAIM_READY_TIMEOUT_MS = 10_000
 const AGENT_PAGE_CLAIM_READY_POLL_MS = 50
 const AGENT_PAGE_CLAIM_PROBE_TIMEOUT_MS = 500
@@ -270,18 +320,195 @@ export class AgentPage {
    * failures (ERR_NAME_NOT_RESOLVED, ERR_CONNECTION_REFUSED, a -3 naming the
    * target URL itself, timeouts) always throw to the caller.
    */
-  async goto(url: string, opts: { timeoutMs?: number; label?: string } = {}): Promise<void> {
+  /**
+   * Navigate and resolve once the new document reaches `waitUntil`
+   * (default `domcontentloaded`), not the full load event: ad- and
+   * tracker-heavy pages commit in a second or two and then load subresources
+   * for far longer, and a timeout raced against `loadURL` used to report a
+   * navigation that had already landed as a failure. On timeout the thrown
+   * `AgentPageNavigationTimeoutError` says whether the navigation committed
+   * and what the page URL is, so the caller does not re-navigate blindly.
+   */
+  async goto(
+    url: string,
+    opts: { timeoutMs?: number; label?: string; waitUntil?: AgentPageNavigationWaitUntil } = {},
+  ): Promise<void> {
+    recordBrowserMetric('navigation_attempts')
+    recordBrowserMetric(`navigation_wait_${opts.waitUntil ?? DEFAULT_NAVIGATE_WAIT_UNTIL}`)
     if (this.state === 'destroyed') {
+      recordBrowserMetric('navigation_failed')
       throw new Error(`${opts.label ?? 'navigate'} target page has been destroyed.`)
     }
     const timeoutMs = opts.timeoutMs ?? DEFAULT_NAVIGATE_TIMEOUT_MS
     const label = opts.label ?? 'navigate'
+    const waitUntil = opts.waitUntil ?? DEFAULT_NAVIGATE_WAIT_UNTIL
+    const startedAt = Date.now()
+    const beforeUrl = this.wc.getURL()
+    const progress = this.watchNavigation(url, beforeUrl)
+    let succeeded = false
     try {
-      await withTimeout(this.wc.loadURL(url), timeoutMs, label)
+      try {
+        await withTimeout(this.awaitNavigation(url, waitUntil, progress), timeoutMs, label)
+      } catch (error) {
+        if (isNavigationTimeout(error, label)) throw this.navigationTimeoutError({ url, label, timeoutMs, waitUntil, beforeUrl, progress })
+        if (!isSupersededNavigationAbort(error, url)) throw error
+        // Our navigation superseded a stale in-flight load; it is still
+        // proceeding, so wait for the requested state within the budget left.
+        const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt))
+        try {
+          await withTimeout(this.awaitReadiness(url, waitUntil, remainingMs, progress), remainingMs, label)
+        } catch (settleError) {
+          if (isNavigationTimeout(settleError, label) || /timed out/.test(String((settleError as Error)?.message ?? ''))) {
+            throw this.navigationTimeoutError({ url, label, timeoutMs, waitUntil, beforeUrl, progress })
+          }
+          throw settleError
+        }
+      }
+      succeeded = true
+      recordBrowserMetric('navigation_succeeded')
     } catch (error) {
-      if (!isSupersededNavigationAbort(error, url)) throw error
-      await this.cdp.waitForLoadState('load', timeoutMs)
+      recordBrowserMetric('navigation_failed')
+      throw error
+    } finally {
+      if (succeeded || progress.committed) recordBrowserMetric('navigation_committed')
+      progress.dispose()
     }
+  }
+
+  /**
+   * Main-frame navigation progress observed through WebContents events.
+   * `committed` flips on the first main-frame commit after the call started;
+   * `domReady` only counts a `dom-ready` that arrives for that new document.
+   */
+  private watchNavigation(url: string, beforeUrl: string): NavigationProgress {
+    const progress: NavigationProgress = {
+      committed: false,
+      domReady: false,
+      waiters: new Set(),
+      dispose: () => undefined,
+    }
+    const notify = (): void => {
+      for (const waiter of Array.from(progress.waiters)) waiter()
+    }
+    const target = normalizedUrl(url)
+    const previous = normalizedUrl(beforeUrl)
+    // A cross-document commit counts unless it is the previous document
+    // re-committing itself (its own reload) while our target is elsewhere.
+    // Redirect targets differ from `previous`, so they count.
+    const onNavigate = (_event: unknown, navigatedUrl?: unknown): void => {
+      const now = normalizedUrl(typeof navigatedUrl === 'string' && navigatedUrl ? navigatedUrl : this.wc.getURL())
+      if (now === previous && now !== target) return
+      progress.committed = true
+      notify()
+    }
+    // Same-document navigations (pushState, hash) on the page we are leaving
+    // are not our commit; only a same-document move onto the target URL is.
+    const onInPage = (_event: unknown, navigatedUrl?: unknown, isMainFrame?: boolean): void => {
+      if (isMainFrame === false) return
+      if (normalizedUrl(typeof navigatedUrl === 'string' ? navigatedUrl : this.wc.getURL()) !== target) return
+      progress.committed = true
+      notify()
+    }
+    // DOMContentLoaded always follows the commit of its document, so a
+    // dom-ready before our commit belongs to the old page.
+    const onDomReady = (): void => {
+      if (!progress.committed) return
+      progress.domReady = true
+      notify()
+    }
+    this.wc.on('did-navigate', onNavigate)
+    this.wc.on('did-navigate-in-page', onInPage)
+    this.wc.on('dom-ready', onDomReady)
+    progress.dispose = () => {
+      this.wc.removeListener('did-navigate', onNavigate)
+      this.wc.removeListener('did-navigate-in-page', onInPage)
+      this.wc.removeListener('dom-ready', onDomReady)
+      progress.waiters.clear()
+    }
+    return progress
+  }
+
+  /** Resolves when `loadURL` finishes, or earlier once the document reaches `waitUntil`. */
+  private async awaitNavigation(url: string, waitUntil: AgentPageNavigationWaitUntil, progress: NavigationProgress): Promise<void> {
+    const loadPromise = this.wc.loadURL(url)
+    if (waitUntil === 'load') {
+      await loadPromise
+      return
+    }
+    const readiness = this.awaitReadiness(url, waitUntil, Number.POSITIVE_INFINITY, progress)
+    readiness.catch(() => undefined)
+    await new Promise<void>((resolve, reject) => {
+      let settled = false
+      loadPromise.then(
+        () => { if (!settled) { settled = true; resolve() } },
+        (error) => { if (!settled) { settled = true; reject(error) } },
+      )
+      readiness.then(() => { if (!settled) { settled = true; resolve() } }, () => undefined)
+    })
+  }
+
+  /**
+   * Wait for the main document to reach `waitUntil`. The commit is observed
+   * through WebContents events; readiness beyond commit also accepts the CDP
+   * lifecycle state, which the transport tracks per main document, so a stale
+   * `document.readyState` from the previous page cannot satisfy it.
+   */
+  private async awaitReadiness(
+    url: string,
+    waitUntil: AgentPageNavigationWaitUntil,
+    timeoutMs: number,
+    progress: NavigationProgress,
+  ): Promise<void> {
+    const isReady = (): boolean => {
+      if (waitUntil === 'commit') return progress.committed || normalizedUrl(this.wc.getURL()) === normalizedUrl(url)
+      if (waitUntil === 'domcontentloaded') return progress.domReady
+      // `load` has no WebContents-event shortcut here: loadURL itself or the
+      // CDP lifecycle (after commit) decides.
+      return false
+    }
+    if (isReady()) return
+    const eventWait = new Promise<void>((resolve) => {
+      const waiter = (): void => {
+        if (!isReady()) return
+        progress.waiters.delete(waiter)
+        resolve()
+      }
+      progress.waiters.add(waiter)
+    })
+    if (waitUntil === 'commit') {
+      await eventWait
+      return
+    }
+    const cdpWait = (async () => {
+      // Only trust the CDP lifecycle once this navigation has committed.
+      await new Promise<void>((resolve) => {
+        if (progress.committed) return resolve()
+        const waiter = (): void => {
+          if (!progress.committed) return
+          progress.waiters.delete(waiter)
+          resolve()
+        }
+        progress.waiters.add(waiter)
+      })
+      await this.cdp.waitForLoadState(waitUntil, Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_NAVIGATE_TIMEOUT_MS)
+    })()
+    cdpWait.catch(() => undefined)
+    await Promise.race([eventWait, cdpWait.then(() => undefined, () => eventWait)])
+  }
+
+  private navigationTimeoutError(input: {
+    url: string
+    label: string
+    timeoutMs: number
+    waitUntil: AgentPageNavigationWaitUntil
+    beforeUrl: string
+    progress: NavigationProgress
+  }): AgentPageNavigationTimeoutError {
+    const currentUrl = this.wc.isDestroyed() ? '' : this.wc.getURL()
+    const committed = input.progress.committed
+      || (normalizedUrl(currentUrl) === normalizedUrl(input.url))
+      || (Boolean(currentUrl) && currentUrl !== input.beforeUrl && !isPlaceholderDocumentUrl(currentUrl))
+    return new AgentPageNavigationTimeoutError({ ...input, committed, currentUrl })
   }
 
   /**

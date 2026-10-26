@@ -5,6 +5,11 @@ enum RadiusNativeRaisedSurfaceStyle {
   case floatingPanel
 }
 
+enum RadiusNativeTabSurfaceComponents {
+  case all
+  case fill
+}
+
 /// A light-catching surface over the sidebar's existing live glass. Deliberately
 /// not another backdrop filter per tab: translucency retains the profile hint,
 /// while a hairline rim and two small shadows give selection a raised shape.
@@ -56,6 +61,9 @@ struct RadiusNativeTabSelectionPaint: Equatable {
 @MainActor
 final class RadiusNativeTabSelectionSurface: NSView {
   private let fill = CAGradientLayer()
+  private let fillExclusionMask = CAShapeLayer()
+  private var fillExclusionFrame: CGRect?
+  private var fillExclusionRadius: CGFloat = 0
   private let rim = CAGradientLayer()
   private let rimMask = CAShapeLayer()
   private let shadows = [CALayer(), CALayer()]
@@ -66,6 +74,35 @@ final class RadiusNativeTabSelectionSurface: NSView {
   private var surfaceStyle = RadiusNativeRaisedSurfaceStyle.tab
   private var radius: CGFloat = 12
   private var currentPaint: RadiusNativeTabSelectionPaint?
+  private var components = RadiusNativeTabSurfaceComponents.all
+  private var paintedComponents: RadiusNativeTabSurfaceComponents?
+  var debugFillColors: [CGColor]? { fill.isHidden ? nil : fill.colors as? [CGColor] }
+
+  /// Replace only the pixels already covered by the moving selection. Keep
+  /// every uncovered hover pixel at full opacity, including transparent icons.
+  func excludeFill(under surface: NSView?, cornerRadius: CGFloat = 0) {
+    let frame = surface.flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : convert($0.bounds, from: $0) }
+    guard frame != fillExclusionFrame || cornerRadius != fillExclusionRadius else { return }
+    fillExclusionFrame = frame
+    fillExclusionRadius = cornerRadius
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    updateFillExclusion()
+    CATransaction.commit()
+  }
+
+  private func updateFillExclusion() {
+    guard let frame = fillExclusionFrame, frame.intersects(bounds) else {
+      fill.mask = nil
+      return
+    }
+    let path = CGMutablePath()
+    path.addRect(bounds)
+    path.addRoundedRect(in: frame, cornerWidth: fillExclusionRadius, cornerHeight: fillExclusionRadius)
+    fillExclusionMask.frame = bounds
+    fillExclusionMask.fillRule = .evenOdd
+    fillExclusionMask.path = path
+    fill.mask = fillExclusionMask
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -104,8 +141,10 @@ final class RadiusNativeTabSelectionSurface: NSView {
   override func isAccessibilityElement() -> Bool { false }
 
   func configure(selected: Bool, dark: Bool, cornerRadius: CGFloat,
-    appearance: RadiusNativeTabAppearance, style: RadiusNativeRaisedSurfaceStyle = .tab) {
+    appearance: RadiusNativeTabAppearance, style: RadiusNativeRaisedSurfaceStyle = .tab,
+    components: RadiusNativeTabSurfaceComponents = .all) {
     self.selected = selected
+    self.components = components
     self.dark = dark
     visualStyle = appearance
     if surfaceStyle != style { surfaceStyle = style; needsLayout = true }
@@ -123,13 +162,16 @@ final class RadiusNativeTabSelectionSurface: NSView {
     let paint = selected ? RadiusNativeTabSelectionPaint.resolve(dark: dark,
       reduceTransparency: reduceTransparency, increaseContrast: increaseContrast,
       appearance: visualStyle, style: surfaceStyle) : nil
-    guard paint != currentPaint else { return }
+    guard paint != currentPaint || components != paintedComponents else { return }
     currentPaint = paint
+    paintedComponents = components
     // The row's existing 80 ms opacity animation owns motion, including its
     // interruption and Reduced Motion path. Never start per-layer animations.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for child in layer?.sublayers ?? [] { child.isHidden = paint == nil }
+    fill.isHidden = paint == nil
+    rim.isHidden = paint == nil || components == .fill
+    for shadow in shadows { shadow.isHidden = paint == nil || components == .fill }
     if let paint {
       fill.colors = paint.fill.map(\.chromeCGColor)
       rim.colors = paint.rim.map(\.chromeCGColor)
@@ -154,7 +196,7 @@ final class RadiusNativeTabSelectionSurface: NSView {
         layer.shadowOffset = .init(width: shadow.offsetX, height: shadow.offsetY)
       }
     }
-    bevel?.isHidden = paint?.bevel == nil
+    bevel?.isHidden = paint?.bevel == nil || components == .fill
     CATransaction.commit()
   }
 
@@ -166,6 +208,7 @@ final class RadiusNativeTabSelectionSurface: NSView {
     layer?.cornerRadius = radius
     fill.frame = bounds
     fill.cornerRadius = radius
+    updateFillExclusion()
     rim.frame = bounds
     rimMask.frame = bounds
     let inset = rimMask.lineWidth / 2

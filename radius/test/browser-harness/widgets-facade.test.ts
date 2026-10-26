@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createWidgetsFacade } from '../../src/main/features/browser-harness/user-runtime/facades/widgets.ts'
+import { noteBrowserInputDispatch } from '../../src/main/features/browser-harness/page-session/operation-scope.ts'
 
 // A scriptable locator stand-in. `value` is the committed value evaluate() reads;
 // actions mutate it the way the corresponding real primitive would.
@@ -9,11 +10,11 @@ function makeInput(initial = '') {
   const state = { value: initial, readonly: null as string | null, enabled: true, clicks: 0 }
   const locator = {
     state,
-    click: async () => { state.clicks += 1 },
-    fill: async (value: string) => { if (state.enabled && state.readonly == null) state.value = value },
-    clear: async () => { state.value = '' },
-    type: async (value: string) => { /* typing alone never commits a combobox */ void value },
-    press: async () => {},
+    click: async () => { noteBrowserInputDispatch('Input.dispatchMouseEvent'); state.clicks += 1 },
+    fill: async (value: string) => { if (state.enabled && state.readonly == null) { noteBrowserInputDispatch('Input.insertText'); state.value = value } },
+    clear: async () => { noteBrowserInputDispatch('Input.dispatchKeyEvent'); state.value = '' },
+    type: async (value: string) => { noteBrowserInputDispatch('Input.insertText'); /* typing alone never commits a combobox */ void value },
+    press: async () => { noteBrowserInputDispatch('Input.dispatchKeyEvent') },
     isVisible: async () => true,
     isEnabled: async () => state.enabled,
     count: async () => 1,
@@ -27,7 +28,7 @@ function makeInput(initial = '') {
 
 function makeOption(text: string, onClick: () => void) {
   const locator = {
-    click: async () => onClick(),
+    click: async () => { noteBrowserInputDispatch('Input.dispatchMouseEvent'); onClick() },
     fill: async () => {},
     clear: async () => {},
     type: async () => {},
@@ -48,6 +49,9 @@ function facadeWith(roots: Record<string, unknown>, wcUrl = 'https://site.test/'
   const facade = createWidgetsFacade({
     wc: { getURL: () => wcUrl } as never,
     roots: roots as never,
+    snapshotLocator: async (locator) => Promise.all((await locator.all()).map(async locator => ({
+      locator, text: String(await locator.evaluate(node => (node as HTMLElement).innerText || node.textContent || '')),
+    }))),
     getObservation: async () => ({ url: wcUrl }),
     recordAction: async (entry) => { actions.push(entry) },
   })
@@ -373,4 +377,141 @@ test('setCombobox matches the chosen option with a RegExp created in another rea
   assert.deepEqual(chosen, ['Las Vegas (LAS)'])
   assert.equal(result.ok, true)
   assert.equal(result.committed, 'Las Vegas (LAS)')
+})
+
+function dateFixture({ grids = 1, onDay }: { grids?: number; onDay?: () => void } = {}) {
+  const field = makeInput('')
+  field.state.readonly = 'true'
+  const day = makeOption('15', onDay ?? (() => { field.state.value = '2026-03-15' }))
+  const roots = {
+    locator: () => field,
+    getByText: () => field,
+    getByRole: (role: string, options?: { name?: unknown }) => {
+      if (role === 'grid') return { count: async () => grids }
+      if (role === 'gridcell' || options?.name === '15') return day
+      return { first: () => ({ isVisible: async () => false }) }
+    },
+  }
+  const { facade, actions } = facadeWith(roots)
+  return { field, actions, setDate: facade.setDate as (target: unknown, value: string, options?: unknown) => Promise<Record<string, unknown>> }
+}
+
+test('date progress distinguishes a successful direct fill from picker fallback with a retained fill error', async () => {
+  const direct = makeInput()
+  const { facade, actions } = facadeWith({ locator: () => direct, getByRole: () => direct, getByText: () => direct })
+  const result = await (facade.setDate as (t: unknown, v: string) => Promise<Record<string, unknown>>)(direct, '2026-03-15')
+  assert.equal(result.phase, 'verify_fill')
+  assert.equal(result.inputDispatched, true)
+  assert.deepEqual(result.completedPhases, ['resolve_control', 'fill_date', 'verify_fill'])
+  assert.equal(actions.at(-1)?.action, 'DATE')
+  assert.equal(actions.at(-1)?.code, 'committed')
+
+  const picker = dateFixture()
+  picker.field.state.readonly = null
+  picker.field.fill = async () => { throw new Error('picker-only field') }
+  const fallback = await picker.setDate(picker.field, '2026-03-15', { dayName: '15' })
+  assert.equal(fallback.ok, true)
+  assert.equal(fallback.phase, 'verify_commit')
+  assert.deepEqual(fallback.phaseErrors, [{ phase: 'fill_date', error: 'picker-only field' }])
+  assert.deepEqual(fallback.dispatchedPhases, ['open_picker', 'select_day'])
+  assert.deepEqual(picker.actions.at(-1)?.phaseErrors, fallback.phaseErrors)
+})
+
+test('date calendar ambiguity preserves opening progress without claiming a day was selected', async () => {
+  const { field, setDate, actions } = dateFixture({ grids: 2 })
+  const result = await setDate(field, '2026-03-15')
+  assert.equal(result.code, 'ambiguous_calendar')
+  assert.equal(result.phase, 'resolve_calendar')
+  assert.deepEqual(result.completedPhases, ['resolve_control', 'open_picker'])
+  assert.deepEqual(result.dispatchedPhases, ['open_picker'])
+  assert.equal(actions.at(-1)?.ok, false)
+})
+
+test('date selection that throws after dispatch is recorded as uncertain and never verified', async () => {
+  const { field, setDate, actions } = dateFixture({ onDay: () => { throw new Error('navigation interrupted day click') } })
+  await assert.rejects(setDate(field, '2026-03-15', { dayName: '15' }), /navigation interrupted/)
+  const trace = actions.at(-1)!
+  assert.equal(trace.phase, 'select_day')
+  assert.equal(trace.inputDispatched, true)
+  assert.deepEqual(trace.dispatchedPhases, ['open_picker', 'select_day'])
+  assert.deepEqual(trace.completedPhases, ['resolve_control', 'open_picker'])
+  assert.equal(trace.error, 'navigation interrupted day click')
+})
+
+test('date selection returning without a changed value reports commit verification failure', async () => {
+  const { field, setDate, actions } = dateFixture({ onDay: () => {} })
+  const result = await setDate(field, '2026-03-15', { dayName: '15' })
+  assert.equal(result.code, 'commit_not_observed')
+  assert.equal(result.phase, 'verify_commit')
+  assert.ok((result.completedPhases as string[]).includes('select_day'))
+  assert.equal(actions.at(-1)?.ok, false)
+})
+
+test('widget preparation failure records the error without inventing input dispatch', async () => {
+  const { setDate, actions } = dateFixture()
+  await assert.rejects(setDate(42, '2026-03-15'), /expects a locator/)
+  assert.equal(actions.at(-1)?.phase, 'resolve_control')
+  assert.equal(actions.at(-1)?.inputDispatched, false)
+  assert.deepEqual(actions.at(-1)?.completedPhases, [])
+})
+
+test('range maximum-fill failure preserves the minimum and does not continue to Apply', async () => {
+  for (const dispatchBeforeError of [false, true]) {
+    const min = makeInput()
+    const max = makeInput()
+    max.fill = async () => {
+      if (dispatchBeforeError) noteBrowserInputDispatch('Input.insertText')
+      throw new Error('maximum fill interrupted')
+    }
+    let applies = 0
+    const apply = makeOption('Apply', () => { applies++ })
+    const { facade, actions } = facadeWith({ locator: () => min, getByRole: () => min, getByText: () => min })
+    await assert.rejects((facade.setRange as (o: unknown) => Promise<unknown>)({ minField: min, maxField: max, min: 25, max: 200, apply }), /maximum fill interrupted/)
+    assert.equal(min.state.value, '25')
+    assert.equal(applies, 0)
+    const trace = actions.at(-1)!
+    assert.equal(trace.action, 'RANGE')
+    assert.equal(trace.phase, 'fill_max')
+    assert.equal(trace.inputDispatched, true)
+    assert.ok((trace.completedPhases as string[]).includes('fill_min'))
+    assert.equal((trace.dispatchedPhases as string[]).includes('fill_max'), dispatchBeforeError)
+    assert.deepEqual(trace.phaseErrors, [{ phase: 'fill_max', error: 'maximum fill interrupted' }])
+  }
+})
+
+test('range Apply failure cannot be reported as success just because both fields match', async () => {
+  const min = makeInput()
+  const max = makeInput()
+  const apply = makeOption('Apply', () => { throw new Error('Apply completion uncertain') })
+  const { facade, actions } = facadeWith({ locator: () => min, getByRole: () => min, getByText: () => min })
+  await assert.rejects((facade.setRange as (o: unknown) => Promise<unknown>)({ minField: min, maxField: max, min: 25, max: 200, apply }), /Apply completion uncertain/)
+  const trace = actions.at(-1)!
+  assert.equal(trace.phase, 'apply')
+  assert.equal(trace.ok, false)
+  assert.ok((trace.completedPhases as string[]).includes('fill_max'))
+  assert.ok((trace.dispatchedPhases as string[]).includes('apply'))
+  assert.ok(!(trace.completedPhases as string[]).includes('verify_min'))
+})
+
+test('range reporting distinguishes successful commit from URL postcondition failure', async () => {
+  for (const verifyUrlParam of [undefined, 'price=25']) {
+    const min = makeInput()
+    const { facade, actions } = facadeWith({ locator: () => min, getByRole: () => min, getByText: () => min })
+    const result = await (facade.setRange as (o: unknown) => Promise<Record<string, unknown>>)({ minField: min, min: 25, verifyUrlParam })
+    assert.equal(result.ok, verifyUrlParam === undefined)
+    assert.equal(result.code, verifyUrlParam === undefined ? 'committed' : 'commit_not_observed')
+    assert.equal(result.phase, 'verify_commit')
+    assert.deepEqual(result.completedPhases, ['resolve_min', 'focus_min', 'fill_min', 'commit_enter', 'commit_blur', 'verify_min'])
+    assert.deepEqual(actions.at(-1)?.dispatchedPhases, ['focus_min', 'fill_min', 'commit_enter', 'commit_blur'])
+  }
+})
+
+test('date fill that throws after dispatch does not silently escalate to another input action', async () => {
+  const { field, setDate, actions } = dateFixture()
+  field.state.readonly = null
+  field.fill = async () => { noteBrowserInputDispatch('Input.insertText'); throw new Error('fill completion uncertain') }
+  await assert.rejects(setDate(field, '2026-03-15', { dayName: '15' }), /fill completion uncertain/)
+  assert.equal(field.state.clicks, 0)
+  assert.equal(actions.at(-1)?.phase, 'fill_date')
+  assert.deepEqual(actions.at(-1)?.dispatchedPhases, ['fill_date'])
 })

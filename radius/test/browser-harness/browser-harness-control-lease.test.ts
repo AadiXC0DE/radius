@@ -201,3 +201,15 @@ test('takeover rejects navigation and DOM effects within an already running brow
     }, () => assertBrowserHarnessControlLeaseActive(lease, 'browser_run'))
   } finally { releaseBrowserHarnessControlLease(lease) }
 })
+
+test('a heartbeat timeout holds the lease only for a harness run whose host window is alive', async () => {
+  const { isAgentHarnessMode, shouldHoldBrowserControlOnHeartbeatTimeout } = await import('../../src/main/features/browser-harness/rpc/browser-harness-control-lease.ts')
+  // thumbtack in fleet-50-1004-gate-ablation-b: the renderer missed one 15 s
+  // heartbeat past the 20 s grace under host starvation and every later
+  // browser call was refused for the rest of the turn.
+  assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: true, hostAlive: true }), true)
+  assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: true, hostAlive: false }), false)
+  assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: false, hostAlive: true }), false)
+  assert.equal(isAgentHarnessMode({ INSPECTOR_AGENT_HARNESS: '1' }), true)
+  assert.equal(isAgentHarnessMode({}), false)
+})

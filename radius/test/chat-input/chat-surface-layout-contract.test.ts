@@ -951,7 +951,7 @@ test('internal start-chat composer opens provider menu downward and model menu u
   )
 })
 
-test('first fullscreen chat message gets a quick one-shot fade-in', async () => {
+test('first fullscreen chat message gets a single page-spanning rise and fade', async () => {
   const [css, transcriptSource] = await Promise.all([
     readFile(browserShellCssPath, 'utf8'),
     readFile(scrollableTranscriptPath, 'utf8'),
@@ -979,12 +979,14 @@ test('first fullscreen chat message gets a quick one-shot fade-in', async () => 
   )
   assert.match(
     css,
-    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageFadeIn 240ms cubic-bezier\(0\.22, 1, 0\.36, 1\) 60ms backwards;[^}]*\}/s,
-    'fullscreen chat should wait for first-message layout to settle before fading the row in',
+    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageEnter var\(--internal-chat-start-motion-duration, var\(--interaction-duration\)\)\s*var\(--internal-chat-start-motion-easing, cubic-bezier\(0\.22, 1, 0\.36, 1\)\) backwards;[^}]*\}/s,
+    'the message should share the page-transition timing without a delayed second fade',
   )
-  assert.doesNotMatch(
+  assert.match(css, /--internal-chat-start-motion-duration:\s*520ms/)
+  assert.match(css, /--chat-composer-bottom-motion-duration:\s*180ms/)
+  assert.match(
     css,
-    /@keyframes browserShellFirstUserMessageFadeIn\s*\{[^@]*transform:/s,
-    'first message entrance should not transform the bubble because that makes intermediate frames look mispositioned',
+    /@keyframes browserShellFirstUserMessageEnter\s*\{[^@]*translate3d\(0, var\(--chat-first-message-entrance-offset-y, 0px\), 0\)/s,
+    'the single bubble frame should travel the measured full distance from the composer',
   )
 })
