@@ -112,7 +112,9 @@ async function run() {
   assert(redPixels(before) > 100, 'pixel control contains actual colored private glyphs')
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   service = new RampartPreviewService(new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR }))
+  const firstScanStarted = Date.now()
   await service.toggle(contents)
+  result.firstScan = { durationMs: Date.now() - firstScanStarted, status: await badge() }
   stage('first-toggle-finished')
   assert.match(await masked('#customer'), /Elena Marquez/)
   assert.match(await masked('#email'), /elena\.marquez@example\.net/)
