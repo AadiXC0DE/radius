@@ -267,6 +267,21 @@ async function run() {
   assert.equal(await pointCovered(230, r.top + r.height / 2), false, 'mask clips at the scroll-container edge')
   const geometryBaseline = await capture('geometry-baseline')
   assert.equal(redPixels(geometryBaseline), 0)
+  const clippedCloud = await evaluate(contents, `(() => {
+    const canvas=document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas'),ratio=canvas.width/innerWidth;
+    const r=document.querySelector('#clip').getBoundingClientRect(),left=Math.floor(r.left)-12,top=Math.floor(r.top)-12;
+    const width=Math.round((r.width+24)*ratio),height=Math.round((r.height+24)*ratio);
+    const pixels=canvas.getContext('2d').getImageData(left*ratio,top*ratio,width,height).data;
+    let inside=0,outside=0;
+    for(let i=3;i<pixels.length;i+=4){
+      const x=left+(Math.floor(i/4)%width+.5)/ratio,y=top+(Math.floor(Math.floor(i/4)/width)+.5)/ratio;
+      if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom)inside+=pixels[i];
+      else if(x<r.left-.5||x>r.right+.5||y<r.top-.5||y>r.bottom+.5)outside+=pixels[i];
+    }
+    return {inside,outside};
+  })()`)
+  assert(clippedCloud.inside > 100, 'clipping control contains rendered particles')
+  assert.equal(clippedCloud.outside, 0, 'soft cloud pixels stay inside the actual overflow container')
   await evaluate(contents, 'document.querySelector("#clip").scrollLeft = 90')
   await until(async () => (await movingRect()).left < 0, 'nested scroll')
   await capture('geometry-scroll')
@@ -343,6 +358,23 @@ async function run() {
     contents.sendInputEvent({type:'mouseMove', ...direction.from})
     await service.toggle(contents)
     await delay(100)
+    if (direction.name === 'left') {
+      const cloudEdge = await evaluate(contents, `(() => {
+        const canvas=document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas'),ratio=canvas.width/innerWidth;
+        const range=document.createRange();range.selectNodeContents(document.querySelector('#target'));
+        const r=range.getBoundingClientRect(),x=Math.ceil(r.left+r.width*.15),width=Math.floor(r.width*.7);
+        const density=y=>{
+          const pixels=canvas.getContext('2d').getImageData(x*ratio,Math.floor(y)*ratio,width*ratio,4*ratio).data;
+          let alpha=0;for(let i=3;i<pixels.length;i+=4)alpha+=pixels[i];
+          return alpha/(pixels.length/4);
+        };
+        return {center:density(r.top+r.height/2-2),fringe:density(r.top-6),outside:density(r.top-24)};
+      })()`)
+      assert(cloudEdge.fringe > .1, 'ambient particles extend beyond the old rectangular glyph cutout')
+      assert(cloudEdge.center > cloudEdge.fringe * 1.4, 'particle density thins toward the cloud fringe: '+JSON.stringify(cloudEdge))
+      assert(cloudEdge.outside < cloudEdge.fringe * .1, 'the outer cloud fades away: '+JSON.stringify(cloudEdge))
+      result.cases.push('rendered cloud extends beyond glyph bounds with tapering density; actual overflow clips particle pixels')
+    }
     // Supply a fresh approach sample after the mask has installed its listener.
     // This exercises pointer history, including oblique entry, rather than only
     // the first-observed-event edge fallback.
@@ -358,7 +390,10 @@ async function run() {
     const beforeHover = await sample()
     contents.sendInputEvent({type:'mouseMove', ...direction.to})
     await until(async () => (await sample()).remaining === '1', direction.name + ' hover starts without a click')
-    await delay(120)
+    // Sample glyph ordering early, but transport nearer the middle of the
+    // departure. Early centroid shifts include random particle loss as the
+    // wave crosses the wider cloud and can outweigh its initial displacement.
+    await delay(direction.glyph ? 120 : 200)
     const duringHover = await sample()
     // Horizontal wave timing temporarily weights the un-revealed far end. A
     // vertical approach on this single text line isolates particle transport.

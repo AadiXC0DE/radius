@@ -1,7 +1,8 @@
 // Canvas port of Pablo Giraud-Carrier's textfx Invisible Ink.
 // Source: https://github.com/pablogdcr/textfx/blob/3856689d5ed3cdebcabdd75159c84d430ba6f38b/src/effects/invisibleInk.tsx
-// Particle placement, drift, sprite sizing and reveal displacement follow that
-// implementation. Radius supplies DOM geometry and directional hover reveal.
+// Particle placement, drift, sprite sizing and reveal displacement are based on
+// that implementation. Radius supplies DOM geometry, soft cloud envelopes and
+// directional hover reveal.
 // Self-contained because the factory is serialized into an isolated world.
 export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuration: number, revealDuration: number, holdDuration: number, concealDuration: number) {
   // Keep the notice in the shipped/serialized renderer, including minified builds.
@@ -11,9 +12,9 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
     'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.'
   canvas.dataset.source = 'pablogdcr/textfx@3856689d5ed3cdebcabdd75159c84d430ba6f38b'
   type Rect = { x: number; y: number; width: number; height: number }
-  type Area = { key: object; rects: Rect[]; clip: string; releaseClip: string; revealed?: boolean }
+  type Area = { key: object; rects: Rect[]; envelopes: Rect[]; releaseClip: string; revealed?: boolean }
   type Particle = { char: number; fx: number; fy: number; scatX: number; scatY: number; driftPhase: number; driftFreq: number; driftR: number; blowAngle: number; size: number; alpha: number }
-  type Cloud = Area & { particles: Particle[]; clipping: Path2D; releaseClipping: Path2D; started: number }
+  type Cloud = Area & { particles: Particle[]; bounds: Rect[]; clipping: Path2D; started: number }
   type Point = { x: number; y: number }
   type Cycle = { started: number; delays: number[]; direction?: Point; initialText: number[]; initialParticles: number[]; settled: boolean; progress: (levels: number[]) => boolean; finish: () => void; conceal: () => void }
   const context = canvas.getContext('2d')
@@ -44,14 +45,30 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
         particles = Array.from({ length: amount }, (_, i) => ({
           // Distribute budget over the whole area, including its last glyph.
           char: Math.floor(i * area.rects.length / Math.max(1, amount)),
-          fx: (Math.random() + Math.random()) / 2, fy: (Math.random() + Math.random()) / 2,
+          fx: (Math.random() + Math.random()) * .7 - .2,
+          fy: (Math.random() + Math.random() + Math.random() - 1.5) * .7 + .5,
           scatX: (Math.random() - .5) * 110, scatY: (Math.random() - .5) * 110,
           driftPhase: Math.random() * Math.PI * 2, driftFreq: .6 + Math.random() * 1.6,
           driftR: 2 + Math.random() * 4, blowAngle: Math.random() * Math.PI * 2,
           size: .35 + Math.random() * .6, alpha: .35 + Math.random() * .65,
         }))
       }
-      clouds.set(area.key, { ...area, particles, clipping: new Path2D(area.clip), releaseClipping: new Path2D(area.releaseClip), started: previous?.started ?? performance.now() })
+      // Merge adjacent inline fragments into one cloud per line. Feathering
+      // each glyph or <b>/<span> separately would leave visible internal seams.
+      const envelopes: Rect[] = []
+      for (const r of [...area.envelopes].sort((a, b) => a.y - b.y || a.x - b.x)) {
+        const line = envelopes.find(b => Math.abs(b.y + b.height / 2 - r.y - r.height / 2) < Math.max(b.height, r.height) * .3 &&
+          r.x <= b.x + b.width + 2 && r.x + r.width >= b.x - 2)
+        if (!line) envelopes.push({ ...r })
+        else {
+          const right = Math.max(line.x + line.width, r.x + r.width), bottom = Math.max(line.y + line.height, r.y + r.height)
+          line.x = Math.min(line.x, r.x); line.y = Math.min(line.y, r.y)
+          line.width = right - line.x; line.height = bottom - line.y
+        }
+      }
+      const bounds = area.rects.map(r => envelopes.find(b => r.x + r.width / 2 >= b.x && r.x + r.width / 2 <= b.x + b.width &&
+        r.y + r.height / 2 >= b.y && r.y + r.height / 2 <= b.y + b.height) ?? r)
+      clouds.set(area.key, { ...area, particles, bounds, clipping: new Path2D(area.releaseClip), started: previous?.started ?? performance.now() })
     }
     for (const key of clouds.keys()) if (!live.has(key)) {
       const cycle = cycles.get(key)
@@ -152,7 +169,9 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
       // separate content-motion token, shared with the glyph opacity wave.
       const progress = still ? 1 : Math.min(1, Math.max(0, (now - cloud.started) / interactionDuration))
       const mat = 1 - (1 - progress) ** 3
-      ctx.save(); ctx.clip(levels && !returning ? cloud.releaseClipping : cloud.clipping)
+      // Only real viewport/ancestor limits clip the decoration. Text geometry
+      // supplies a soft density envelope, never a rectangular particle cutout.
+      ctx.save(); ctx.clip(cloud.clipping)
       for (const pt of cloud.particles) {
         const level = levels?.[pt.char] ?? 0
         const rect = cloud.rects[pt.char]
@@ -166,11 +185,18 @@ export function createInvisibleInk(canvas: HTMLCanvasElement, interactionDuratio
         // instead of spraying it equally in every direction.
         const flowX = direction ? direction.x * .85 + Math.cos(pt.blowAngle) * .3 : Math.cos(pt.blowAngle)
         const flowY = direction ? direction.y * .85 + Math.sin(pt.blowAngle) * .3 : Math.sin(pt.blowAngle)
-        const px = rect.x + pt.fx * rect.width + pt.scatX * (1 - mat) + driftX + flowX * blow
-        const py = rect.y + pt.fy * rect.height + pt.scatY * (1 - mat) + driftY + flowY * blow
+        const restingX = rect.x + pt.fx * rect.width + driftX, restingY = rect.y + pt.fy * rect.height + driftY
+        const b = cloud.bounds[pt.char], radius = Math.min(b.width, b.height) / 2
+        const dx = Math.abs(restingX - b.x - b.width / 2) - (b.width / 2 - radius)
+        const dy = Math.abs(restingY - b.y - b.height / 2) - (b.height / 2 - radius)
+        const distance = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - radius
+        const feather = Math.max(6, Math.min(14, b.height * .4))
+        const density = 1 - smooth((distance + feather * .5) / (feather * 1.5))
+        const px = restingX + pt.scatX * (1 - mat) + flowX * blow
+        const py = restingY + pt.scatY * (1 - mat) + flowY * blow
         const size = SPRITE * pt.size * mat * (returning ? 1 : 1 - level)
         if (size <= 0) continue
-        ctx.globalAlpha = pt.alpha * (1 - level)
+        ctx.globalAlpha = pt.alpha * (1 - level) * density
         ctx.drawImage(currentSprite, px - size / 2, py - size / 2, size, size)
       }
       ctx.restore()

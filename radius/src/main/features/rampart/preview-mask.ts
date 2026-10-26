@@ -190,7 +190,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     }
     const shapes: string[] = []
     type Box = { x: number; y: number; width: number; height: number }
-    const inkAreas: { key: object; rects: Box[]; clip: string; releaseClip: string; revealed?: boolean }[] = []
+    const inkAreas: { key: object; rects: Box[]; envelopes: Box[]; releaseClip: string; revealed?: boolean }[] = []
     function cover(parent: Element, rectangles: DOMRectList | DOMRect[], shapes: string[], boxes?: Box[], releaseShapes?: string[]) {
       const limit = visibleBounds(parent)
       if (!limit) return
@@ -201,18 +201,18 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
         if (hit && hit !== host && !parent.contains(hit) && !hit.contains(parent)) continue
         shapes.push(rect(left, top, right, bottom))
-        // Let departing particles travel beyond the glyph box, while still
-        // respecting the viewport and any actual scrolling/clipping ancestor.
+        // Ambient wisps and departing particles extend beyond the hit target,
+        // while actual scrolling/clipping ancestors still constrain decoration.
         releaseShapes?.push(rect(Math.max(limit.left, left - 64), Math.max(limit.top, top - 64), Math.min(limit.right, right + 64), Math.min(limit.bottom, bottom + 64)))
         boxes?.push({ x: left, y: top, width: right - left, height: bottom - top })
       }
     }
     const live = new Set<object>()
-    function surface(key: object, geometry: string[], boxes: Box[], release: string[], text: Range[], reveal?: (visible?: boolean) => void, revealed = false, field?: Element) {
+    function surface(key: object, geometry: string[], boxes: Box[], envelopes: Box[], release: string[], text: Range[], reveal?: (visible?: boolean) => void, revealed = false, field?: Element) {
       const d = geometry.join('')
       if (!d) return
       live.add(key); shapes.push(d)
-      inkAreas.push({ key, rects: boxes, clip: d, releaseClip: release.join('') || d, revealed })
+      inkAreas.push({ key, rects: boxes, envelopes, releaseClip: release.join('') || d, revealed })
       let item = surfaces.get(key)
       if (!item) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
@@ -248,10 +248,10 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
       } else { item.path.removeAttribute('role'); item.path.removeAttribute('tabindex'); item.path.removeAttribute('aria-label') }
     }
     for (const region of regions) {
-      const geometry: string[] = [], release: string[] = []
+      const geometry: string[] = [], release: string[] = [], envelopes: Box[] = []
       for (const range of region.ranges) {
         const parent = range.startContainer.parentElement
-        if (parent?.isConnected) cover(parent, range.getClientRects(), geometry, undefined, release)
+        if (parent?.isConnected) cover(parent, range.getClientRects(), geometry, envelopes, release)
       }
       if (!geometry.length) continue
       const boxes: Box[] = [], text: Range[] = []
@@ -262,7 +262,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
           while (text.length < boxes.length) text.push(range)
         }
       }
-      surface(region.key, geometry, boxes, release, text, region.reveal, region.revealed)
+      surface(region.key, geometry, boxes, envelopes, release, text, region.reveal, region.revealed)
     }
     for (const field of fields) if (field.isConnected) {
       const geometry: string[] = [], release: string[] = []
@@ -277,7 +277,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
           })
         }
       }
-      surface(field, geometry, boxes, release, [], (show = true) => {
+      surface(field, geometry, boxes, fieldBoxes, release, [], (show = true) => {
         if (show) {
           revealedFields.add(field)
           field.setAttribute(revealedAttribute, '')
