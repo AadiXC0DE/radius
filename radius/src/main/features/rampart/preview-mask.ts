@@ -14,13 +14,16 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   const fallback = document.createElement('style')
   const host = document.createElement('div')
   host.dataset.radiusRampart = name
+  host.popover = 'manual'
   host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;pointer-events:none!important;display:block!important;visibility:visible!important;'
   const shadow = host.attachShadow({ mode: 'open' })
   // The Canvas draws Pablo's particle effect; highlights conceal glyphs.
   shadow.innerHTML = `<style>
     :host { color-scheme:light dark;--particle-color:#222222 }
     canvas,svg { position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;forced-color-adjust:none }
-    .mask { fill:transparent;pointer-events:all;cursor:pointer;outline:none }
+    :host::backdrop { background:transparent;pointer-events:none }
+    .mask { fill:transparent;pointer-events:all;cursor:default;outline:none }
+    .mask[role=button] { cursor:pointer }
     .mask:focus-visible { stroke:var(--particle-color);stroke-width:1;stroke-dasharray:2 3 }
     [role=status] { position:absolute;bottom:16px;right:16px;max-width:380px;padding:9px 13px;border:1px solid #ffffff70;border-radius:12px;background:#eef2f7f2;color:#36445a;box-shadow:0 2px 12px #10182814;font:12px/1.45 system-ui;-webkit-text-fill-color:currentColor }
     @media(prefers-color-scheme:dark) { :host { --particle-color:#f5f5f5 } [role=status] { background:#253044f5;color:#e6edf8;border-color:#ffffff26 } }
@@ -54,6 +57,31 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   let glyphs = new Map<object, Range[]>()
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   const inert = new Map<Element, string | null>()
+  let modalOrder: HTMLDialogElement[] = []
+  function positionHost() {
+    const open = Array.from(document.querySelectorAll<HTMLDialogElement>('dialog:modal'))
+    modalOrder = modalOrder.filter(dialog => open.includes(dialog))
+    for (const dialog of open) if (!modalOrder.includes(dialog)) modalOrder.push(dialog)
+    // showModal focuses the blocking dialog. This also identifies the topmost
+    // dialog when several were already open before the preview was enabled.
+    const focused = document.activeElement?.closest<HTMLDialogElement>('dialog:modal')
+    if (focused && open.includes(focused)) modalOrder = [...modalOrder.filter(dialog => dialog !== focused), focused]
+    const parent = modalOrder.at(-1) ?? document.documentElement
+    if (host.parentElement !== parent) {
+      if (host.matches(':popover-open')) host.hidePopover()
+      parent.append(host)
+    }
+    // A root-level popover alone would still be inert during showModal. It
+    // must be a descendant of the blocking dialog as well as in the top layer.
+    if (!host.matches(':popover-open')) host.showPopover()
+  }
+  function dialogChanged(event: Event) {
+    if (!(event.target instanceof HTMLDialogElement)) return
+    if (event.target.matches(':modal')) modalOrder = [...modalOrder.filter(dialog => dialog !== event.target), event.target]
+    schedule()
+  }
+  window.addEventListener('toggle', dialogChanged, true)
+  window.addEventListener('close', dialogChanged, true)
   type PointerSample = { x: number; y: number; at: number }
   let pointer: PointerSample | undefined, previousPointer: PointerSample | undefined
   function trackPointer(event: PointerEvent) {
@@ -171,8 +199,13 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   }
   function draw() {
     if (disposed) return
+    positionHost()
     const bounds = new Map<Element, { left: number; top: number; right: number; bottom: number } | null>()
     function visibleBounds(parent: Element) {
+      // Moving the portal into a modal must not make background-page reveal
+      // targets interactive through the dialog's otherwise inert backdrop.
+      const modal = modalOrder.at(-1)
+      if (modal && !modal.contains(parent)) return null
       const cached = bounds.get(parent)
       if (cached !== undefined) return cached
       const box = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
@@ -329,6 +362,8 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     inert.delete(field)
   }
   function update(next: Range[], overflow: boolean, nextRegions: Region[]) {
+    // Remember the focused modal before concealing its fields makes them inert.
+    positionHost()
     ranges = next; regions = nextRegions; highlight.clear()
     glyphs = new Map(regions.map(region => {
       const pieces: Range[] = []
@@ -370,6 +405,8 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     disposed = true; cancelAnimationFrame(frame); resize.disconnect()
     window.removeEventListener('pointermove', trackPointer, true)
     window.removeEventListener('blur', resetPointer)
+    window.removeEventListener('toggle', dialogChanged, true)
+    window.removeEventListener('close', dialogChanged, true)
     document.removeEventListener('visibilitychange', resetPointer)
     resetPointer()
     for (const event of events) window.removeEventListener(event, geometryChanged, true)

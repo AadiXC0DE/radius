@@ -41,6 +41,28 @@ function masks() {
   }
 }
 
+test('unchecked text cannot start a reveal that inference would discard', async () => {
+  await withPage('<p>Customer: Elena Marquez</p>', () => {
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
+    assert.equal(layer.text, 'Customer: Elena Marquez')
+    assert.equal(layer.regions[0].reveal, undefined, 'pending whole-block masks are not interactive')
+    assert(preview.apply(snapshot.revision, [{ spans: [{ start: 10, end: 23 }] }]))
+    assert.equal(layer.text, 'Elena Marquez')
+    assert.equal(typeof layer.regions[0].reveal, 'function')
+    layer.regions[0].reveal!()
+    assert.equal(layer.text, '')
+    assert.match(layer.message, /1 revealed/)
+    preview.dispose()
+  })
+  await withPage('<p>Customer: Elena Marquez</p>', () => {
+    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
+    preview.fail(snapshot.revision)
+    assert.equal(layer.regions[0].reveal, undefined, 'failed inference also leaves unchecked text covered')
+    assert.equal(layer.text, 'Customer: Elena Marquez')
+    preview.dispose()
+  })
+})
+
 test('temporary reveal and re-cover preserve neighboring coverage, inline nodes, and the span key', async () => {
   await withPage('<p>My landlord <b>Hope</b> <i>Lane</i> is here.</p><p>elena@example.net</p>', page => {
     const original = page.window.document.body.innerHTML, name = page.window.document.querySelector('b')!.firstChild

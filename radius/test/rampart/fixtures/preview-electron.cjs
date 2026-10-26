@@ -201,6 +201,32 @@ async function run() {
   assert.equal(await badge(), undefined)
   result.cases.push('late inference cannot reapply after toggle off')
 
+  let finishPending, pendingTexts
+  service = new RampartPreviewService({ classify: texts => {
+    pendingTexts = texts
+    return new Promise(resolve => { finishPending = resolve })
+  }, stop() {} })
+  const pendingToggle = service.toggle(contents)
+  await until(() => finishPending, 'pending reveal fixture')
+  clickAt(namePoint.x, namePoint.y)
+  await delay(100)
+  assert.equal(await masked('#customer'), 'Customer: Elena Marquez', 'unchecked text cannot be revealed by hover or click')
+  assert.equal(redPixels((await capture('pending-noninteractive')).crop(nameRect)), 0)
+  assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('[aria-label="Reveal protected detail"]').length`), 0, 'unchecked details have no keyboard reveal affordance')
+  finishPending(pendingTexts.map(text => {
+    const start = text.indexOf('Elena Marquez')
+    return { spans: start < 0 ? [] : [{start,end:start+13}] }
+  }))
+  await pendingToggle
+  await capture('pending-ready')
+  assert.equal(await masked('#customer'), 'Elena Marquez', 'classification alone does not reveal under a stationary pointer')
+  clickAt(namePoint.x, namePoint.y)
+  await until(async () => await masked('#customer') === '', 'classified detail becomes revealable')
+  await delay(500)
+  assert(redPixels((await capture('pending-revealed')).crop(nameRect)) > 50)
+  await service.toggle(contents)
+  result.cases.push('pending text has no reveal action; hover and click stay covered until classification; classified detail reveals normally')
+
   service = new RampartPreviewService({ classify: async () => { throw Error('Owned test failure') }, stop() {} })
   await service.toggle(contents)
   assert.equal(await masked('#customer'), 'Customer: Elena Marquez')
@@ -464,6 +490,80 @@ async function run() {
   assert.equal(await evaluate(contents,'CSS.highlights.size',12345),0)
   assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0)
   result.cases.push('rendered five-second hold and three-second quadratic return; stationary hover does not retrigger; fading re-entry reverses without a flash; stale deadlines and offscreen cleanup preserve coverage')
+
+  // Exercise real top-layer compositing and native input, including a dialog
+  // opened after the overlay and modal order that differs from DOM order.
+  const dialogHtml = `<style>body{margin:0;padding:24px;background:white;font:20px system-ui}.secret{color:#d00038}dialog{width:460px;padding:24px;background:white;transform:translateX(8px);overflow:hidden}input{width:220px;font:20px system-ui}</style>
+    <p id="outside" class="secret">Secret outside</p>
+    <dialog id="second"><p id="secondSecret" class="secret">Secret second</p><input id="secondField" value="fictional"><button>Close second</button></dialog>
+    <dialog id="first"><p id="firstSecret" class="secret">Secret first</p><p id="firstAgain" class="secret">Secret remaining</p><input id="firstField" value="fictional"><button>Close first</button></dialog>`
+  const hitMask = selector => evaluate(contents, `(() => {
+    const node=document.querySelector(${JSON.stringify(selector)}),range=document.createRange();range.selectNodeContents(node);
+    const r=node.matches('input')?node.getBoundingClientRect():range.getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]')?.shadowRoot;
+    return root?.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.classList.contains('mask') ?? false;
+  })()`)
+  const keyPress = keyCode => {
+    contents.sendInputEvent({type:'keyDown',keyCode})
+    contents.sendInputEvent({type:'keyUp',keyCode})
+  }
+  for (const alreadyOpen of [true, false]) {
+    await contents.loadURL(url + '?dialogs=' + alreadyOpen)
+    await evaluate(contents, `document.body.innerHTML=${JSON.stringify(dialogHtml)};undefined`)
+    if (alreadyOpen) await evaluate(contents, 'document.querySelector("#first").showModal()')
+    service = new RampartPreviewService({ classify: async texts => texts.map(text => ({spans:text.startsWith('Secret')?[{start:0,end:text.length}]:[]})), stop() {} })
+    await service.toggle(contents)
+    if (!alreadyOpen) await evaluate(contents, 'document.querySelector("#first").showModal()')
+    await until(() => hitMask('#firstField'), 'modal masks receive input ' + alreadyOpen)
+    assert.equal(await hitMask('#outside'),false,'background reveal targets remain blocked by the modal')
+    await delay(100) // Capture after the shared 80 ms materialization.
+    const covered = await capture('dialog-covered-' + alreadyOpen)
+    assert.equal(redPixels(covered), 0, 'modal private glyphs remain hidden')
+    const dialogRect = await evaluate(contents, `(() => {const r=document.querySelector('#first').getBoundingClientRect();return{x:Math.floor(r.x),y:Math.floor(r.y),width:Math.ceil(r.width),height:Math.ceil(r.height)}})()`)
+    await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas').style.visibility='hidden'`)
+    const withoutInk = await capture('dialog-without-ink-' + alreadyOpen)
+    assert(!covered.crop(dialogRect).toBitmap().equals(withoutInk.crop(dialogRect).toBitmap()), 'particles actually composite above the modal, even with transform and overflow clipping')
+    await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas').style.visibility=''`)
+    const fieldPoint = await centerOf('#firstField')
+    contents.debugger.attach('1.3')
+    try {
+      await contents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[fieldPoint]})
+      await contents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    } finally { contents.debugger.detach() }
+    await until(async () => !(await evaluate(contents,'document.querySelector("#firstField").inert')), 'touch reveals modal field')
+    const focused = await evaluate(contents, `(() => {
+      const r=document.querySelector('#firstSecret').getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]').shadowRoot;
+      const mask=root.elementFromPoint(r.x+4,r.y+r.height/2);mask.focus();return root.activeElement===mask;
+    })()`)
+    assert(focused, 'modal reveal mask accepts keyboard focus')
+    keyPress('Enter')
+    await until(async () => await masked('#firstSecret') === '', 'keyboard reveals modal text')
+    await delay(500)
+    assert(redPixels(await capture('dialog-keyboard-' + alreadyOpen)) > 50, 'keyboard reveal renders modal glyphs')
+    await evaluate(contents,'document.querySelector("#second").showModal()')
+    await until(() => hitMask('#secondField'), 'overlay follows newest modal instead of last in DOM order')
+    const secondPoint = await centerOf('#secondField')
+    // No preceding move: this must exercise direct click, not global hover.
+    contents.sendInputEvent({type:'mouseDown',...secondPoint,button:'left',clickCount:1})
+    contents.sendInputEvent({type:'mouseUp',...secondPoint,button:'left',clickCount:1})
+    await until(async () => !(await evaluate(contents,'document.querySelector("#secondField").inert')), 'direct click reveals top modal field')
+    keyPress('Escape')
+    await until(async () => !(await evaluate(contents,'document.querySelector("#second").open')), 'manual overlay does not consume modal Escape')
+    await until(() => hitMask('#firstAgain'), 'overlay returns to previous modal after closing the top one')
+    await evaluate(contents,'document.querySelector("#first").remove()')
+    await until(() => hitMask('#outside'), 'removing the modal restores the page overlay')
+    assert.equal(await masked('#outside'),'Secret outside')
+    await service.toggle(contents)
+    assert.equal(await evaluate(contents,'document.querySelector("[data-radius-rampart]")'),null)
+    assert.equal(await evaluate(contents,'document.querySelector("#secondField").inert'),false)
+    assert.equal(await evaluate(contents,'CSS.highlights.size',12345),0)
+  }
+  await contents.loadURL(url + '?preexisting-dialog-stack')
+  await evaluate(contents, `document.body.innerHTML=${JSON.stringify(dialogHtml)};document.querySelector('#first').showModal();document.querySelector('#second').showModal();undefined`)
+  await service.toggle(contents)
+  await until(() => hitMask('#secondField'), 'already-open stack uses the blocking modal, not DOM order')
+  assert.equal(await hitMask('#firstField'),false)
+  await service.toggle(contents)
+  result.cases.push('modal particle compositing and touch/click/keyboard reveal before and after enabling; stacked modal order, Escape, removal, and cleanup')
 
   const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
   cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })

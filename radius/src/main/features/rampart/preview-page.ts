@@ -38,7 +38,9 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
         }
         let key = group.keys.get(id)
         if (!key) { key = {}; group.keys.set(id, key) }
-        regions.push({ key, ranges: covered, revealed: visible, reveal: overflow ? undefined : (show = true) => {
+        // An unchecked whole-block span is temporary. Do not start a reading
+        // interval that the model's narrower result would immediately discard.
+        regions.push({ key, ranges: covered, revealed: visible, reveal: overflow || !group.spans ? undefined : (show = true) => {
           changed(observer.takeRecords())
           const current = groups.get(block)
           if (stopped || !current || current.text !== group.text) return
