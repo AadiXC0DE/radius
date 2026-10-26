@@ -236,8 +236,11 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/goal/cleared',
   'thread/goal/updated',
   'thread/name/updated',
+  // CLI prediction and read/unread state are metadata, not transcript output.
+  'thread/prediction/updated',
   'thread/project/updated',
   'thread/queue/changed',
+  'thread/readState/changed',
   'thread/realtime/closed',
   'thread/realtime/error',
   'thread/realtime/item/completed',
@@ -1229,7 +1232,8 @@ export class CodexCanonicalEventNormalizer {
       case 'agent_message': {
         const metadata = {
           ...(item.id ? this.messageMetadataByItemId.get(item.id) : undefined),
-          ...(item.phase === 'commentary' || item.phase === 'final_answer' ? { phase: item.phase } as const : {}),
+          ...(item.phase === 'commentary' || item.phase === 'partial_answer' || item.phase === 'final_answer'
+            ? { phase: item.phase } as const : {}),
           ...(item.delivery === 'async' ? { delivery: 'async' } as const : {}),
         }
         if (method === 'item/started' && item.id) {

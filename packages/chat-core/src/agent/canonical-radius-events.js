@@ -521,7 +521,7 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
                 text: stringPayload(event.payload.text),
                 modelCallId: stringPayload(event.payload.itemId, event.parentId ?? event.eventId),
                 isFinal: event.kind === 'message.completed',
-                ...(event.payload.phase === 'commentary' || event.payload.phase === 'final_answer'
+                ...(event.payload.phase === 'commentary' || event.payload.phase === 'partial_answer' || event.payload.phase === 'final_answer'
                     ? { phase: event.payload.phase } : {}),
                 ...(event.payload.delivery === 'async' ? { delivery: 'async' } : {}),
                 ...(numberPayload(event.payload.startedAtMs) !== undefined

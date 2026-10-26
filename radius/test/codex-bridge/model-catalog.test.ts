@@ -14,7 +14,7 @@ import {
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 
 test('Codex discovery preserves new generations, Luna variants, and availability flags', async () => {
-  const ids = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna', 'future-model']
+  const ids = ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna', 'future-model']
   const catalog = await fetchCodexBridgeModelCatalog({}, {
     env: { CODEX_HOME: '/tmp/radius-model-discovery-test' },
     createClient: () => ({
@@ -34,7 +34,7 @@ test('Codex discovery preserves new generations, Luna variants, and availability
   })
   const visible = catalog.models.filter((model) => !model.hidden && model.available !== false)
   assert.deepEqual(visible.map((model) => model.runtimeModelId), ids)
-  assert.deepEqual(visible.map((model) => model.label), ['GPT-6.1 Sol', 'GPT-6 Astra', 'GPT-6 Sol', 'GPT-6 Luna', 'GPT-5.6 Luna', 'future-model'])
+  assert.deepEqual(visible.map((model) => model.label), ['GPT-6.1 Sol', 'GPT-6.1 Terra', 'GPT-6 Astra', 'GPT-6 Sol', 'GPT-6 Luna', 'GPT-5.6 Luna', 'future-model'])
   assert.equal(catalog.providerDefaultModel, 'codex-bridge/gpt-6.1-sol')
   assert.deepEqual(visible[0].supportedThinkingLevels, ['low', 'ultra'])
   assert.deepEqual(visible[3].supportedThinkingLevels, ['low', 'high'])
@@ -258,6 +258,9 @@ test('Codex API-key discovery failures leave the source-specific static catalog 
   assert.equal(fallback.defaultModel, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
   assert.deepEqual(fallback.models.map((model) => model.id), [
     'codex-bridge/gpt-6-astra',
+    'codex-bridge/gpt-6.1-sol',
+    'codex-bridge/gpt-6.1-terra',
+    'codex-bridge/gpt-6-luna',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',

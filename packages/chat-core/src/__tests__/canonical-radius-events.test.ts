@@ -102,6 +102,23 @@ describe('canonical Radius agent events', () => {
     expect(reducer.apply([event(6, 'turn.completed', {}, 26_000)]).terminalStatus).toBe('completed')
   })
 
+  it('preserves partial answers through projection and replay without completing the turn', () => {
+    const partial = event(2, 'message.completed', {
+      itemId: 'partial', text: 'The first result.', phase: 'partial_answer', startedAtMs: 2_000,
+    }, 3_000)
+    const reducer = new RadiusAgentEventReducer()
+    const state = reducer.apply([event(1, 'turn.started', {}, 1_000), partial])
+    expect(state.terminalStatus).toBe('running')
+    expect(state.agentItems.filter((item) => item.kind === 'assistant')).toMatchObject([
+      { text: 'The first result.', phase: 'partial_answer', isFinal: true, startedAtMs: 2_000 },
+    ])
+    const projected = projectCanonicalRadiusEventsToAgentEvents([partial])[0]
+    const [replayed] = agentEventToCanonicalRadiusEvents(projected, {
+      conversationId: 'conversation-1', turnId: 'turn-1', nextSeq: () => 3,
+    })
+    expect(replayed.payload).toMatchObject({ phase: 'partial_answer', text: 'The first result.' })
+  })
+
   it('settles answered questions as completed question rows instead of terminal commands', () => {
     const request = {
       kind: 'question' as const,
