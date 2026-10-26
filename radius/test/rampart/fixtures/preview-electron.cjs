@@ -79,7 +79,7 @@ async function run() {
   stage('fixtures-loaded')
   const text = selector => evaluate(contents, `document.querySelector(${JSON.stringify(selector)})?.textContent`)
   const badge = () => evaluate(contents, 'document.querySelector("[data-radius-rampart]")?.shadowRoot.querySelector("[role=status]").textContent')
-  const masked = selector => evaluate(contents, `Array.from(CSS.highlights).filter(([name]) => name.startsWith('radius-rampart-')).flatMap(([,highlight]) => Array.from(highlight)).filter(range => document.querySelector(${JSON.stringify(selector)})?.contains(range.startContainer)).map(range => range.toString()).join('')`, 12345)
+  const masked = selector => evaluate(contents, `Array.from(CSS.highlights).filter(([name]) => name.startsWith('radius-rampart-') && !name.includes('-reveal-')).flatMap(([,highlight]) => Array.from(highlight)).filter(range => document.querySelector(${JSON.stringify(selector)})?.contains(range.startContainer)).map(range => range.toString()).join('')`, 12345)
   const layout = () => evaluate(contents, `Array.from(document.querySelectorAll('main,aside,.card,p,input,select')).map(element => {
     const range = document.createRange(); range.selectNodeContents(element);
     return {tag:element.tagName, box:element.getBoundingClientRect().toJSON(), lines:Array.from(range.getClientRects(), rect => rect.toJSON())}
@@ -152,7 +152,8 @@ async function run() {
   if (process.env.RAMPART_RECORD_DEMO) {
     for (let index = 0; index < 16; index++) { await capture(`ink-reveal-${String(index).padStart(3,'0')}`); await delay(20) }
   }
-  await until(async () => await masked('#customer') === '', 'native hover reveals one detail')
+  await until(async () => await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing') === '0', 'native hover reveal settles')
+  assert.equal(await masked('#customer'), '')
   assert.equal(await evaluate(contents, 'document.adoptedStyleSheets.length'), adoptedBefore, 'completed text fade releases its stylesheet')
   assert.match(await masked('#email'), /elena\.marquez@example\.net/, 'neighbor remains masked')
   assert.deepEqual(await layout(), baseline, 'revealing text preserves native line geometry')
@@ -298,17 +299,22 @@ async function run() {
     const inkState = () => evaluate(contents, `(() => { const root = document.querySelector('[data-radius-rampart]').shadowRoot; const ink = root.querySelector('canvas'); return {motion:ink.dataset.motion,particles:Number(ink.dataset.particles),source:ink.dataset.source,license:ink.dataset.license,color:getComputedStyle(root.host).getPropertyValue('--particle-color'),pixels:ink.toDataURL()} })()`)
     await until(async () => (await inkState()).motion === 'still', 'Reduced Motion')
     const reduced = await inkState()
-    assert.equal(reduced.color.trim(), '#ebedff')
+    assert.equal(reduced.color.trim(), '#f5f5f5')
     assert(reduced.particles > 0 && reduced.particles <= 5600)
     assert.match(reduced.source, /^pablogdcr\/textfx@3856689/)
     assert.match(reduced.license, /Copyright \(c\) 2026 Pablo Giraud-Carrier/)
     await delay(100)
     assert((await inkState()).pixels === reduced.pixels, 'Reduced Motion stops rendered particle movement')
     const fieldPoint = await centerOf('#ordinary')
-    clickAt(fieldPoint.x, fieldPoint.y)
-    await until(async () => !(await evaluate(contents, 'document.querySelector("#ordinary").inert')), 'field click reveals and restores interactivity')
+    await contents.debugger.sendCommand('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x:fieldPoint.x,y:fieldPoint.y}]})
+    await contents.debugger.sendCommand('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]})
+    await until(async () => !(await evaluate(contents, 'document.querySelector("#ordinary").inert')), 'native touch reveals and restores field interactivity')
     assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").value'), 'untouched')
     assert.equal(await evaluate(contents, 'document.querySelector("#retained").getAttribute("inert")'), '', 'another field remains concealed')
+    await delay(5100)
+    assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").inert'), true, 'Reduced Motion re-covers the field after the reading interval')
+    assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#ordinary")).webkitTextFillColor'), 'rgba(0, 0, 0, 0)')
+    assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.returning'), '0', 'Reduced Motion has no animated return')
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
     await until(async () => (await inkState()).motion === 'animated', 'ambient particles resume')
     const animated = await inkState()
@@ -320,7 +326,7 @@ async function run() {
   assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").hasAttribute("inert")'), false)
   assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0)
   assert.equal(await badge(), undefined)
-  result.cases.push('Reduced Motion stops particle drift; click reveals a field without reading or changing its value; source attribution survives serialization; dark palette adapts; toggle removes highlights and restores prior field interactivity')
+  result.cases.push('Reduced Motion stops drift and re-covers after five seconds without a fade; native touch reveals a field without reading or changing its value; source attribution and dark palette survive serialization; toggle restores prior field interactivity')
 
   // Same target approached from different edges: verify actual canvas movement
   // and glyph opacity, not just a reported direction vector or a fired event.
@@ -376,6 +382,53 @@ async function run() {
     assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0)
   }
   result.cases.push('native hover reveals without clicks; left/right glyph waves reverse; vertical and diagonal particle transport follows pointer approach; protected links are not activated')
+
+  // Match the complete supplied Messages cycle using actual rendered glyphs:
+  // readable until five seconds, an accelerating three-second crossfade, then
+  // opaque coverage again even with the pointer left over the same detail.
+  const targetRect = {x:180,y:200,width:242,height:42}
+  const controlStrength = redStrength((await capture('cycle-control')).crop(targetRect))
+  const timeline = []
+  const startCycle = async () => {
+    contents.sendInputEvent({type:'mouseMove',x:130,y:220})
+    await delay(25) // Deliver the exit before Chromium coalesces the next move.
+    contents.sendInputEvent({type:'mouseMove',x:184,y:220})
+    await until(async () => (await badge()).includes('1 revealed'), 'temporary hover reveal begins')
+    return Date.now()
+  }
+  contents.sendInputEvent({type:'mouseMove',x:130,y:220})
+  await service.toggle(contents)
+  const started = await startCycle()
+  for (const [ms,expected] of [[600,1],[4800,1],[6000,.89],[6500,.75],[7200,.46],[8150,0]]) {
+    await delay(Math.max(0, started+ms-Date.now()))
+    const image = await capture('cycle-'+ms), strength = redStrength(image.crop(targetRect))/controlStrength
+    timeline.push({ms:Date.now()-started,strength})
+    assert(Math.abs(strength-expected)<.11, `Messages hold/fade timing at ${ms}ms: ${strength} vs ${expected}`)
+  }
+  assert.equal(await masked('#target'),'MMMMMMMMMM','re-cover happens while the pointer stays still')
+  assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0,'completed return releases the fade stylesheet')
+  assert.equal(redPixels((await capture('cycle-covered')).crop(targetRect)),0,'the returned cloud conceals actual glyph pixels')
+  result.cycleTimeline = timeline
+
+  // Re-entering during the return reverses from the current opacity. The old
+  // deadline cannot conceal the new reveal, and replacement content stays safe.
+  const restarted = await startCycle()
+  await delay(Math.max(0,restarted+6600-Date.now()))
+  const fadingStrength = redStrength((await capture('cycle-reentry-before')).crop(targetRect))/controlStrength
+  await startCycle()
+  const retargetStrength = redStrength((await capture('cycle-reentry-after')).crop(targetRect))/controlStrength
+  assert(retargetStrength>=fadingStrength-.08,'re-entry never snaps readable text back to transparent')
+  await delay(1800)
+  assert(redStrength((await capture('cycle-old-deadline')).crop(targetRect))/controlStrength>.95,'the previous deadline cannot cancel a fresh hover')
+  await evaluate(contents,'document.querySelector("#target").style.transform="translateY(1600px)"')
+  await capture('cycle-offscreen')
+  await evaluate(contents,'document.querySelector("#target").style.transform=""')
+  await capture('cycle-back')
+  assert.equal(await masked('#target'),'MMMMMMMMMM','leaving the viewport cannot strand an indefinitely revealed detail')
+  await service.toggle(contents)
+  assert.equal(await evaluate(contents,'CSS.highlights.size',12345),0)
+  assert.equal(await evaluate(contents,'document.adoptedStyleSheets.length'),0)
+  result.cases.push('rendered five-second hold and three-second quadratic return; stationary hover does not retrigger; fading re-entry reverses without a flash; stale deadlines and offscreen cleanup preserve coverage')
 
   const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
   cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })

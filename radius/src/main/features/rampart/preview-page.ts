@@ -18,30 +18,32 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   }
   function paint() {
     const ranges: Range[] = []
-    const regions: { key: object; ranges: Range[]; reveal?: () => void }[] = []
+    const regions: { key: object; ranges: Range[]; revealed?: boolean; reveal?: (visible?: boolean) => void }[] = []
     let count = 0, unchecked = 0, revealed = 0
     for (const [block, group] of groups) {
       const spans = group.spans ?? [{ start: 0, end: group.text.length }]
       if (!group.spans) unchecked++
       for (const span of spans) {
         const id = `${span.start}:${span.end}`
-        if (group.revealed.has(id)) { revealed++; continue }
-        if (group.spans) count++
+        const visible = group.revealed.has(id)
+        if (visible) revealed++
+        else if (group.spans) count++
         const covered: Range[] = []
         for (const entry of group.entries) {
           const start = Math.max(entry.start, span.start), end = Math.min(entry.end, span.end)
           if (end <= start) continue
           const range = document.createRange()
           range.setStart(entry.node, start - entry.start); range.setEnd(entry.node, end - entry.start)
-          covered.push(range); ranges.push(range)
+          covered.push(range); if (!visible) ranges.push(range)
         }
         let key = group.keys.get(id)
         if (!key) { key = {}; group.keys.set(id, key) }
-        regions.push({ key, ranges: covered, reveal: overflow ? undefined : () => {
+        regions.push({ key, ranges: covered, revealed: visible, reveal: overflow ? undefined : (show = true) => {
           changed(observer.takeRecords())
           const current = groups.get(block)
           if (stopped || !current || current.text !== group.text) return
-          current.revealed.add(id); paint()
+          if (show) current.revealed.add(id); else current.revealed.delete(id)
+          paint()
         } })
       }
     }

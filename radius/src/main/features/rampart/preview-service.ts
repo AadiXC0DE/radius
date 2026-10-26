@@ -5,7 +5,7 @@ import { createRampartPreview } from './preview-page'
 import { createRampartMaskLayer } from './preview-mask'
 import { createInvisibleInk } from './invisible-ink'
 import { RampartModelService } from './model-service'
-import { RADIUS_INTERACTION_DURATION_MS, RADIUS_INVISIBLE_INK_REVEAL_MS } from '../../../shared/ui-motion'
+import { RADIUS_INTERACTION_DURATION_MS, RADIUS_INVISIBLE_INK_REVEAL_MS, RADIUS_INVISIBLE_INK_HOLD_MS, RADIUS_INVISIBLE_INK_CONCEAL_MS } from '../../../shared/ui-motion'
 
 export const RAMPART_PREVIEW_WORLD = 12345
 const STATE = 'globalThis.__radiusRampartPreview'
@@ -58,7 +58,7 @@ export class RampartPreviewService {
     contents.once('destroyed', preview.onDestroyed)
     contents.once('render-process-gone', preview.onDestroyed)
     try {
-      await this.evaluate(preview, `${STATE}?.dispose(); ${STATE}=Object.assign((${createRampartPreview.toString()})(((${createRampartMaskLayer.toString()})(${RADIUS_INTERACTION_DURATION_MS}, ${createInvisibleInk.toString()}, ${RADIUS_INVISIBLE_INK_REVEAL_MS}))), { token: ${JSON.stringify(preview.token)} }); undefined`)
+      await this.evaluate(preview, `${STATE}?.dispose(); ${STATE}=Object.assign((${createRampartPreview.toString()})(((${createRampartMaskLayer.toString()})(${RADIUS_INTERACTION_DURATION_MS}, ${createInvisibleInk.toString()}, ${RADIUS_INVISIBLE_INK_REVEAL_MS}, ${RADIUS_INVISIBLE_INK_HOLD_MS}, ${RADIUS_INVISIBLE_INK_CONCEAL_MS}))), { token: ${JSON.stringify(preview.token)} }); undefined`)
       if (this.previews.get(contents.id) === preview) await this.scan(preview)
       else await this.restore(preview)
     } catch {

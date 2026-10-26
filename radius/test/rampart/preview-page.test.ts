@@ -24,7 +24,7 @@ async function withPage(html: string, run: (page: JSDOM) => Promise<void> | void
 // that this layer really conceals glyphs, follows geometry, and restores fields.
 function masks() {
   let ranges: Range[] = [], overflow = false, status = '', scheduled = 0, disposed = false
-  let regions: { key: object; ranges: Range[]; reveal?: () => void }[] = []
+  let regions: { key: object; ranges: Range[]; revealed?: boolean; reveal?: (visible?: boolean) => void }[] = []
   return {
     update(next: Range[], exceeded: boolean, nextRegions: typeof regions) { ranges = next; overflow = exceeded; regions = nextRegions },
     status(message: string) { status = message },
@@ -41,17 +41,25 @@ function masks() {
   }
 }
 
-test('click reveal clears one whole inline span and preserves neighboring coverage and DOM', async () => {
+test('temporary reveal and re-cover preserve neighboring coverage, inline nodes, and the span key', async () => {
   await withPage('<p>My landlord <b>Hope</b> <i>Lane</i> is here.</p><p>elena@example.net</p>', page => {
     const original = page.window.document.body.innerHTML, name = page.window.document.querySelector('b')!.firstChild
     const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
     assert(preview.apply(snapshot.revision, [{ spans: [{ start: 12, end: 21 }] }, { spans: [{ start: 0, end: 17 }] }]))
     assert.equal(layer.regions[0].ranges.length, 3)
+    const key = layer.regions[0].key
     layer.regions[0].reveal!()
     assert.equal(layer.text, 'elena@example.net')
     assert.match(layer.message, /1 details covered · 1 revealed/)
     assert.equal(page.window.document.body.innerHTML, original)
     assert.equal(page.window.document.querySelector('b')!.firstChild, name)
+    assert.equal(layer.regions[0].key, key)
+    assert.equal(layer.regions[0].revealed, true)
+    layer.regions[0].reveal!(false)
+    assert.equal(layer.text, 'Hope Laneelena@example.net')
+    assert.equal(layer.regions[0].key, key)
+    assert.equal(layer.regions[0].revealed, false)
+    assert.equal(page.window.document.body.innerHTML, original)
     preview.dispose()
   })
 })
