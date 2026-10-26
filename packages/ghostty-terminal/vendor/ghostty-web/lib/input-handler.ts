@@ -8,15 +8,13 @@
  * - Encoding keys using Ghostty's KeyEncoder
  * - Emitting data for Terminal to send to PTY
  *
- * Limitations:
- * - Does not handle IME/composition events (CJK input) - to be added later
- * - Captures all keyboard input (preventDefault on everything)
+ * Browser composition/paste stay separate from negotiated terminal key events.
  */
 
 import type { Ghostty } from './ghostty';
 import type { KeyEncoder } from './ghostty';
 import type { IKeyEvent } from './interfaces';
-import { Key, KeyAction, KeyEncoderOption, Mods } from './types';
+import { Key, KeyAction, KeyEncoderOption, KittyKeyFlags, Mods } from './types';
 
 /**
  * Map KeyboardEvent.code values to USB HID Key enum values
@@ -134,6 +132,13 @@ const KEY_MAP: Record<string, Key> = {
   Numpad0: Key.KP_0,
   NumpadDecimal: Key.KP_PERIOD,
 
+  ShiftLeft: Key.SHIFT_LEFT,
+  ShiftRight: Key.SHIFT_RIGHT,
+  ControlLeft: Key.CONTROL_LEFT,
+  ControlRight: Key.CONTROL_RIGHT,
+  AltLeft: Key.ALT_LEFT,
+  AltRight: Key.ALT_RIGHT,
+
   // International
   IntlBackslash: Key.INTL_BACKSLASH,
   ContextMenu: Key.CONTEXT_MENU,
@@ -152,6 +157,26 @@ const KEY_MAP: Record<string, Key> = {
   F23: Key.F23,
   F24: Key.F24,
 };
+
+const BASE_PUNCTUATION: Record<string, string> = {
+  Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
+  Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Space: ' ',
+};
+const UNSHIFTED = "`1234567890-=[]\\;',./";
+const SHIFTED = '~!@#$%^&*()_+{}|:"<>?';
+function baseCharacter(code: string): string | undefined {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  return BASE_PUNCTUATION[code];
+}
+function shiftCharacter(base: string): string {
+  const index = UNSHIFTED.indexOf(base);
+  return index >= 0 ? SHIFTED[index] : base.toUpperCase();
+}
+function unshiftCharacter(text: string, fallback?: string): string {
+  const index = SHIFTED.indexOf(text);
+  return index >= 0 && UNSHIFTED[index] === fallback ? fallback : text.toLowerCase();
+}
 
 /**
  * InputHandler class
@@ -182,6 +207,17 @@ export class InputHandler {
   private getModeCallback?: (mode: number) => boolean;
   private onCopyCallback?: () => boolean;
   private mouseConfig?: MouseTrackingConfig;
+  private keyupListener: ((e: KeyboardEvent) => void) | null = null;
+  private hostKeys = new Set<string>();
+  private layout = new Map<string, string>();
+  private readonly refreshLayout = () => {
+    const keyboard = (this.container.ownerDocument?.defaultView?.navigator as Navigator & {
+      keyboard?: { getLayoutMap(): Promise<Map<string, string>> };
+    } | undefined)?.keyboard;
+    void keyboard?.getLayoutMap().then(layout => {
+      if (!this.isDisposed) this.layout = layout;
+    }).catch(() => {}); // Unavailable on some internal pages; retain DOM/code fallback.
+  };
   private keydownListener: ((e: KeyboardEvent) => void) | null = null;
   private keypressListener: ((e: KeyboardEvent) => void) | null = null;
   private pasteListener: ((e: ClipboardEvent) => void) | null = null;
@@ -230,7 +266,9 @@ export class InputHandler {
     getMode?: (mode: number) => boolean,
     onCopy?: () => boolean,
     inputElement?: HTMLElement,
-    mouseConfig?: MouseTrackingConfig
+    mouseConfig?: MouseTrackingConfig,
+    private syncEncoder?: (encoder: KeyEncoder) => KittyKeyFlags,
+    private macOptionIsMeta: () => boolean = () => false
   ) {
     this.encoder = ghostty.createKeyEncoder();
     this.container = container;
@@ -244,6 +282,8 @@ export class InputHandler {
 
     // Attach event listeners
     this.attach();
+    this.refreshLayout();
+    this.container.ownerDocument?.defaultView?.addEventListener('focus', this.refreshLayout);
   }
 
   /**
@@ -274,6 +314,8 @@ export class InputHandler {
 
     this.keydownListener = this.handleKeyDown.bind(this);
     this.container.addEventListener('keydown', this.keydownListener);
+    this.keyupListener = event => this.handleKeyDown(event);
+    this.container.addEventListener('keyup', this.keyupListener);
 
     this.pasteListener = this.handlePaste.bind(this);
     this.container.addEventListener('paste', this.pasteListener);
@@ -338,217 +380,81 @@ export class InputHandler {
     return mods;
   }
 
-  /**
-   * Check if this is a printable character with no special modifiers
-   * @param event - KeyboardEvent
-   * @returns true if printable character
-   */
-  private isPrintableCharacter(event: KeyboardEvent): boolean {
-    // If Ctrl, Alt, or Meta (Cmd on Mac) is pressed, it's not a simple printable character
-    // Exception: AltGr (Ctrl+Alt on some keyboards) can produce printable characters
-    if (event.ctrlKey && !event.altKey) return false;
-    if (event.altKey && !event.ctrlKey) return false;
-    if (event.metaKey) return false; // Cmd key on Mac
-
-    // If key produces a single printable character
-    return event.key.length === 1;
-  }
-
-  /**
-   * Handle keydown event
-   * @param event - KeyboardEvent
-   */
+  /** DOM input and terminal protocols have different notions of a key. Keep
+   * text, physical identity, unshifted identity and modifiers separate. */
   private handleKeyDown(event: KeyboardEvent): void {
-    if (this.isDisposed) return;
+    if (this.isDisposed || this.isComposing || event.isComposing || event.keyCode === 229) return;
+    const release = event.type === 'keyup';
+    if (release && this.hostKeys.delete(event.code)) return;
+    const mac = /Mac|iPhone|iPad/.test(this.container.ownerDocument?.defaultView?.navigator.platform ?? '');
+    const altGraph = event.getModifierState?.('AltGraph') ?? false;
+    const optionAsMeta = mac && this.macOptionIsMeta() && event.altKey && !altGraph;
+    if (event.key === 'Dead' && !optionAsMeta) return;
 
-    // Ignore keydown events during composition
-    // Note: Some browsers send keyCode 229 for all keys during composition
-    if (this.isComposing || event.isComposing || event.keyCode === 229) {
-      return;
-    }
-
-    // Emit onKey event first (before any processing)
-    if (this.onKeyCallback) {
-      this.onKeyCallback({ key: event.key, domEvent: event });
-    }
-
-    // Check custom key event handler
-    if (this.customKeyEventHandler) {
-      const allowDefault = this.customKeyEventHandler(event);
-      if (!allowDefault) {
-        // Match the public Terminal API: false means the host consumed it.
+    if (!release) {
+      this.onKeyCallback?.({ key: event.key, domEvent: event });
+      if (this.customKeyEventHandler && !this.customKeyEventHandler(event)) {
+        this.hostKeys.add(event.code);
         event.preventDefault();
         return;
       }
+      this.hostKeys.delete(event.code);
     }
-
-    // Allow Ctrl+V and Cmd+V to trigger paste event (don't preventDefault)
-    if ((event.ctrlKey || event.metaKey) && event.code === 'KeyV') {
-      // Let the browser's native paste event fire
+    // Terminal Control+V is quoted insert / image paste. Only the platform's
+    // actual clipboard gesture belongs to the browser paste-event path.
+    if (event.code === 'KeyV' && !event.altKey &&
+        (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey && !event.metaKey)) {
+      if (!release) this.hostKeys.add(event.code);
+      return;
+    }
+    if (mac && event.metaKey) {
+      if (!release) this.hostKeys.add(event.code);
+      if (!release && event.code === 'KeyC' && this.onCopyCallback?.()) event.preventDefault();
       return;
     }
 
-    // Handle Cmd+C for copy (on Mac, Cmd+C should copy, not send interrupt)
-    // Note: Ctrl+C on all platforms sends interrupt signal (0x03)
-    if (event.metaKey && event.code === 'KeyC') {
-      // Try to copy selection via callback
-      // If there's a selection and copy succeeds, prevent default
-      // If no selection, let it fall through (browser may have other text selected)
-      if (this.onCopyCallback && this.onCopyCallback()) {
-        event.preventDefault();
-      }
-      return;
+    let mods = this.extractModifiers(event);
+    let consumedMods = Mods.NONE;
+    const printable = [...event.key].length === 1;
+    const fallback = baseCharacter(event.code);
+    // For ordinary text the DOM key is authoritative (including non-US layouts).
+    // LayoutMap supplies Option's pre-translation key when supported by Chromium.
+    const base = optionAsMeta
+      ? this.layout.get(event.code) ?? fallback
+      : printable ? (event.shiftKey ? this.layout.get(event.code) ?? unshiftCharacter(event.key, fallback) : event.key) : fallback;
+    let utf8 = printable ? event.key : undefined;
+    if (optionAsMeta && base) utf8 = event.shiftKey ? shiftCharacter(base) : base;
+    if (altGraph) {
+      mods &= ~(Mods.CTRL | Mods.ALT);
+    } else if (mac && event.altKey && !optionAsMeta && printable) {
+      // The user explicitly chose macOS text entry with Option.
+      consumedMods |= Mods.ALT;
     }
+    // Shift used to produce a character is consumed; Shift+Space is a binding.
+    if (event.shiftKey && utf8 && utf8 !== base) consumedMods |= Mods.SHIFT;
 
-    // For printable characters without modifiers, send the character directly
-    // This handles: a-z, A-Z (with shift), 0-9, punctuation, etc.
-    if (this.isPrintableCharacter(event)) {
-      event.preventDefault();
-      this.onDataCallback(event.key);
-      this.recordKeyDownData(event.key);
-      return;
-    }
-
-    // Map the physical key code
-    const key = this.mapKeyCode(event.code);
-    if (key === null) {
-      // Unknown key - ignore it
-      return;
-    }
-
-    // Extract modifiers
-    const mods = this.extractModifiers(event);
-
-    // Handle simple special keys that produce standard sequences
-    if (mods === Mods.NONE || mods === Mods.SHIFT) {
-      let simpleOutput: string | null = null;
-
-      switch (key) {
-        case Key.ENTER:
-          simpleOutput = '\r'; // Carriage return
-          break;
-        case Key.TAB:
-          if (mods === Mods.SHIFT) {
-            simpleOutput = '\x1b[Z'; // Backtab
-          } else {
-            simpleOutput = '\t'; // Tab
-          }
-          break;
-        case Key.BACKSPACE:
-          simpleOutput = '\x7F'; // DEL (most terminals use 0x7F for backspace)
-          break;
-        case Key.ESCAPE:
-          simpleOutput = '\x1B'; // ESC
-          break;
-        // Arrow keys are handled by the encoder (respects application cursor mode)
-        // Navigation keys
-        case Key.HOME:
-          simpleOutput = '\x1B[H';
-          break;
-        case Key.END:
-          simpleOutput = '\x1B[F';
-          break;
-        case Key.INSERT:
-          simpleOutput = '\x1B[2~';
-          break;
-        case Key.DELETE:
-          simpleOutput = '\x1B[3~';
-          break;
-        case Key.PAGE_UP:
-          simpleOutput = '\x1B[5~';
-          break;
-        case Key.PAGE_DOWN:
-          simpleOutput = '\x1B[6~';
-          break;
-        // Function keys
-        case Key.F1:
-          simpleOutput = '\x1BOP';
-          break;
-        case Key.F2:
-          simpleOutput = '\x1BOQ';
-          break;
-        case Key.F3:
-          simpleOutput = '\x1BOR';
-          break;
-        case Key.F4:
-          simpleOutput = '\x1BOS';
-          break;
-        case Key.F5:
-          simpleOutput = '\x1B[15~';
-          break;
-        case Key.F6:
-          simpleOutput = '\x1B[17~';
-          break;
-        case Key.F7:
-          simpleOutput = '\x1B[18~';
-          break;
-        case Key.F8:
-          simpleOutput = '\x1B[19~';
-          break;
-        case Key.F9:
-          simpleOutput = '\x1B[20~';
-          break;
-        case Key.F10:
-          simpleOutput = '\x1B[21~';
-          break;
-        case Key.F11:
-          simpleOutput = '\x1B[23~';
-          break;
-        case Key.F12:
-          simpleOutput = '\x1B[24~';
-          break;
-      }
-
-      if (simpleOutput !== null) {
-        event.preventDefault();
-        this.onDataCallback(simpleOutput);
-        this.recordKeyDownData(simpleOutput);
-        return;
-      }
-    }
-
-    // Determine action (we only care about PRESS for now, not RELEASE or REPEAT)
-    const action = KeyAction.PRESS;
-
-    // For non-printable keys or keys with modifiers, encode using Ghostty
     try {
-      // Sync encoder options with terminal mode state
-      // Mode 1 (DECCKM) controls whether arrow keys send CSI or SS3 sequences
-      if (this.getModeCallback) {
-        const appCursorMode = this.getModeCallback(1);
-        this.encoder.setOption(KeyEncoderOption.CURSOR_KEY_APPLICATION, appCursorMode);
+      if (this.syncEncoder) this.syncEncoder(this.encoder);
+      else if (this.getModeCallback) {
+        this.encoder.setOption(KeyEncoderOption.CURSOR_KEY_APPLICATION, this.getModeCallback(1));
+        this.encoder.setOption(KeyEncoderOption.ALT_ESC_PREFIX, this.getModeCallback(1036));
       }
-
-      // For letter/number keys, even with modifiers, pass the base character
-      // This helps the encoder produce correct control sequences (e.g., Ctrl+A = 0x01)
-      // For special keys (Enter, Arrow keys, etc.), don't pass utf8
-      const utf8 =
-        event.key.length === 1 && event.key.charCodeAt(0) < 128
-          ? event.key.toLowerCase() // Use lowercase for consistency
-          : undefined;
-
       const encoded = this.encoder.encode({
-        action,
-        key,
+        action: release ? KeyAction.RELEASE : event.repeat ? KeyAction.REPEAT : KeyAction.PRESS,
+        key: this.mapKeyCode(event.code) ?? Key.UNIDENTIFIED,
         mods,
+        consumedMods,
         utf8,
+        unshiftedCodepoint: base?.codePointAt(0),
       });
-
-      // Convert Uint8Array to string
-      const decoder = new TextDecoder();
-      const data = decoder.decode(encoded);
-
-      // Prevent default browser behavior
-      event.preventDefault();
-      event.stopPropagation();
-
-      // Emit the data
+      const data = new TextDecoder().decode(encoded);
       if (data.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
         this.onDataCallback(data);
-        this.recordKeyDownData(data);
+        if (!release) this.recordKeyDownData(data);
       }
     } catch (error) {
-      // Encoding failed - log but don't crash
       console.warn('Failed to encode key:', event.code, error);
     }
   }
@@ -1034,6 +940,11 @@ export class InputHandler {
   dispose(): void {
     if (this.isDisposed) return;
 
+    this.container.ownerDocument?.defaultView?.removeEventListener('focus', this.refreshLayout);
+    if (this.keyupListener) {
+      this.container.removeEventListener('keyup', this.keyupListener);
+      this.keyupListener = null;
+    }
     if (this.keydownListener) {
       this.container.removeEventListener('keydown', this.keydownListener);
       this.keydownListener = null;
