@@ -1041,7 +1041,8 @@ function getWorkTiming(items: AgentEventItem[], isActive: boolean, finalAnswerSt
   let startedAtMs: number | undefined
   let completedAtMs: number | undefined
 
-  for (const item of items) {
+  const visitItem = (item: AgentEventItem): void => {
+    if (item.kind === 'tool' && isTurnWorktreeDiffTool(item)) return
     const itemStartedAtMs = getAgentItemStartedAtMs(item)
     const itemCompletedAtMs = getAgentItemCompletedAtMs(item)
     if (itemStartedAtMs !== undefined) {
@@ -1050,7 +1051,17 @@ function getWorkTiming(items: AgentEventItem[], isActive: boolean, finalAnswerSt
     if (itemCompletedAtMs !== undefined) {
       completedAtMs = completedAtMs === undefined ? itemCompletedAtMs : Math.max(completedAtMs, itemCompletedAtMs)
     }
+    // Assistant text closes a group's interval before its background tools
+    // necessarily finish. Include their own timestamps when work settles.
+    if (item.kind === 'thinking') {
+      item.children?.forEach(visitItem)
+    } else if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+      for (const child of item.items) {
+        if (child.kind === 'tool') visitItem(child)
+      }
+    }
   }
+  items.forEach(visitItem)
 
   if (isActive && startedAtMs !== undefined) {
     completedAtMs = undefined

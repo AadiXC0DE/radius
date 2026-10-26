@@ -539,7 +539,9 @@ function getAgentItemCompletedAtMs(item) {
 function getWorkTiming(items, isActive, finalAnswerStartedAtMs) {
     let startedAtMs;
     let completedAtMs;
-    for (const item of items) {
+    const visitItem = (item) => {
+        if (item.kind === 'tool' && isTurnWorktreeDiffTool(item))
+            return;
         const itemStartedAtMs = getAgentItemStartedAtMs(item);
         const itemCompletedAtMs = getAgentItemCompletedAtMs(item);
         if (itemStartedAtMs !== undefined) {
@@ -548,7 +550,19 @@ function getWorkTiming(items, isActive, finalAnswerStartedAtMs) {
         if (itemCompletedAtMs !== undefined) {
             completedAtMs = completedAtMs === undefined ? itemCompletedAtMs : Math.max(completedAtMs, itemCompletedAtMs);
         }
-    }
+        // Assistant text closes a group's interval before its background tools
+        // necessarily finish. Include their own timestamps when work settles.
+        if (item.kind === 'thinking') {
+            item.children?.forEach(visitItem);
+        }
+        else if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+            for (const child of item.items) {
+                if (child.kind === 'tool')
+                    visitItem(child);
+            }
+        }
+    };
+    items.forEach(visitItem);
     if (isActive && startedAtMs !== undefined) {
         completedAtMs = undefined;
     }

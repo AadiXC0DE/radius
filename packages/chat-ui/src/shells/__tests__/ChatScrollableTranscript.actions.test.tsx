@@ -11,6 +11,8 @@ import {
   buildChatTurnRenderManifest,
   buildChatTurnRenderManifestFromSource,
   buildChatTurnRestorationSource,
+  createCanonicalRadiusAgentEvent,
+  RadiusAgentEventReducer,
   type AgentEventItem,
   type AgentRunEntry,
 } from '@inspector/chat-core'
@@ -1405,6 +1407,59 @@ describe('ChatScrollableTranscript assistant actions', () => {
       await act(async () => { vi.advanceTimersByTime(2_000) })
       expect(container.textContent).toContain('Working for 6m 16s')
       await render([{ ...work, completedAtMs: Date.now() }, answer])
+      expect(container.textContent).toContain('Worked for 6m 16s')
+    })
+
+    it('keeps the latest grouped tool completion through final-answer hooks', async () => {
+      const reducer = new RadiusAgentEventReducer()
+      let seq = 0
+      const apply = (
+        kind: Parameters<typeof createCanonicalRadiusAgentEvent>[0]['kind'],
+        payload: Record<string, unknown>,
+        createdAt: number,
+      ) => reducer.apply([createCanonicalRadiusAgentEvent({
+        conversationId: 'grouped-timing', turnId: 'turn-1', runId: 'run-1', source: 'codex-bridge',
+        seq: ++seq, kind, payload, createdAt,
+      })])
+      apply('turn.started', {}, startedAtMs)
+      const tool = {
+        toolId: 'child', toolName: 'Read', label: 'Read source', args: { path: 'example.ts' },
+        tool: { kind: 'read', protocol: 'native', isExploreLike: true },
+      }
+      apply('tool.started', tool, startedAtMs)
+      const finalAnswer = {
+        itemId: 'answer', text: 'Here is the answer.', phase: 'final_answer', startedAtMs: answerAtMs,
+      }
+      const live = apply('message.delta', finalAnswer, answerAtMs)
+      expect(live.agentItems.some((item) => item.kind === 'interleaved-explore')).toBe(true)
+      await render(live.agentItems)
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      expect(container.textContent).toContain('Working for 6m 16s')
+
+      const completed = apply('tool.completed', { ...tool, result: { success: 'done' } }, Date.now())
+      await render(completed.agentItems)
+      expect(container.textContent).toContain('Worked for 6m 16s')
+      await act(async () => { vi.advanceTimersByTime(21_000) })
+      apply('message.completed', finalAnswer, Date.now())
+      const finished = apply('turn.completed', {}, Date.now())
+      await render(finished.agentItems, false)
+      expect(container.textContent).toContain('Worked for 6m 16s')
+    })
+
+    it.each(['explore', 'thinking'] as const)('uses nested tool timing in %s without counting finalization snapshots', async (kind) => {
+      const child = { ...work, completedAtMs: answerAtMs + 2_000 }
+      const snapshot = {
+        ...work, key: 'diff', callId: 'diff', toolName: 'TurnWorktreeDiff',
+        startedAtMs: answerAtMs + 20_000, completedAtMs: answerAtMs + 21_000,
+      }
+      const group: AgentEventItem = {
+        kind: 'explore', key: 'group', runId: 'run-1', items: [child, snapshot], optimisticActive: false,
+      }
+      const wrapped: AgentEventItem = kind === 'explore' ? group : {
+        kind: 'thinking', key: 'thinking', runId: 'run-1', text: 'Checking source', isComplete: true,
+        completedAtMs: answerAtMs, children: [group],
+      }
+      await render([wrapped, answer], false)
       expect(container.textContent).toContain('Worked for 6m 16s')
     })
 
