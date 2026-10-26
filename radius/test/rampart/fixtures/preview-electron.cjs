@@ -432,7 +432,6 @@ async function run() {
     // Supply a fresh approach sample after the mask has installed its listener.
     // This exercises pointer history, including oblique entry, rather than only
     // the first-observed-event edge fallback.
-    contents.sendInputEvent({type:'mouseMove', x:direction.from.x+1, y:direction.from.y})
     const sample = () => evaluate(contents, `(() => {
       const canvas=document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas'),ratio=canvas.width/innerWidth;
       const box={x:100,y:130,width:420,height:200},pixels=canvas.getContext('2d').getImageData(box.x*ratio,box.y*ratio,box.width*ratio,box.height*ratio).data;
@@ -441,9 +440,10 @@ async function run() {
       const fades=[...CSS.highlights].filter(([id])=>id.includes('-reveal-')).flatMap(([id,highlight])=>[...highlight].map(range=>({x:range.getBoundingClientRect().x,color:getComputedStyle(range.startContainer.parentElement,'::highlight('+id+')').color})));
       return {x:x/mass,y:y/mass,mass,fades,remaining:canvas.dataset.revealing,href:location.href};
     })()`,12345)
-    const beforeHover = await sample()
     await holdPreviewClock()
     try {
+      contents.sendInputEvent({type:'mouseMove', x:direction.from.x+1, y:direction.from.y})
+      const beforeHover = await sample()
       contents.sendInputEvent({type:'mouseMove', ...direction.to})
       await until(async () => (await sample()).remaining === '1', direction.name + ' hover starts without a click')
       // Sample glyph ordering early, but transport nearer the middle of the
@@ -594,8 +594,13 @@ async function run() {
   }
   await contents.loadURL(url + '?preexisting-dialog-stack')
   await evaluate(contents, `document.body.innerHTML=${JSON.stringify(dialogHtml)};document.querySelector('#first').showModal();document.querySelector('#second').showModal();undefined`)
+  const stackState = () => evaluate(contents, `(() => {
+    const host=document.querySelector('[data-radius-rampart]'), node=document.querySelector('#secondField'), r=node.getBoundingClientRect();
+    return { focused:document.activeElement?.id, parent:host?.parentElement?.id, inert:node.inert, modal:node.closest('dialog').matches(':modal'), hit:host?.shadowRoot.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML?.slice(0,100) };
+  })()`)
   await service.toggle(contents)
-  await until(() => hitMask('#secondField'), 'already-open stack uses the blocking modal, not DOM order')
+  try { await until(() => hitMask('#secondField'), 'already-open stack uses the blocking modal, not DOM order') }
+  catch (error) { result.stackAfter = await stackState(); throw error }
   assert.equal(await hitMask('#firstField'),false)
   await service.toggle(contents)
   result.cases.push('modal particle compositing and touch/click/keyboard reveal before and after enabling; stacked modal order, Escape, removal, and cleanup')
