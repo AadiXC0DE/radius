@@ -47,7 +47,9 @@ export type AssistantItem = {
   segmentId: string
   text: string
   isFinal: boolean
-  /** When the first text of this segment arrived; anchors work-header timing for turns that open with text. */
+  phase?: 'commentary' | 'final_answer'
+  delivery?: 'async'
+  /** Provider item start or first text arrival; anchors the work-header timing. */
   startedAtMs?: number
   memoryCitation?: AgentMemoryCitation
   asyncQuestions?: import('./types').AgentQuestion[]

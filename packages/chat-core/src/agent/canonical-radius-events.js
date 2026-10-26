@@ -521,6 +521,11 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
                 text: stringPayload(event.payload.text),
                 modelCallId: stringPayload(event.payload.itemId, event.parentId ?? event.eventId),
                 isFinal: event.kind === 'message.completed',
+                ...(event.payload.phase === 'commentary' || event.payload.phase === 'final_answer'
+                    ? { phase: event.payload.phase } : {}),
+                ...(event.payload.delivery === 'async' ? { delivery: 'async' } : {}),
+                ...(numberPayload(event.payload.startedAtMs) !== undefined
+                    ? { startedAtMs: numberPayload(event.payload.startedAtMs) } : {}),
                 ...(isAsyncQuestions(event.payload.asyncQuestions) ? { asyncQuestions: event.payload.asyncQuestions } : {}),
                 ...(isMemoryCitationPayload(event.payload.memoryCitation)
                     ? { memoryCitation: event.payload.memoryCitation }
@@ -752,6 +757,9 @@ export function agentEventToCanonicalRadiusEvents(event, context) {
                     itemId: event.modelCallId,
                     text: event.text,
                     role: 'assistant',
+                    ...(event.phase ? { phase: event.phase } : {}),
+                    ...(event.delivery ? { delivery: event.delivery } : {}),
+                    ...(event.startedAtMs !== undefined ? { startedAtMs: event.startedAtMs } : {}),
                     ...(event.memoryCitation ? { memoryCitation: event.memoryCitation } : {}),
                     ...(event.asyncQuestions ? { asyncQuestions: event.asyncQuestions } : {}),
                 })];

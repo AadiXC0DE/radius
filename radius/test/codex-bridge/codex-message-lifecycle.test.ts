@@ -34,17 +34,23 @@ test('command completion preserves an early prefix absent from streamed output',
   })
 })
 
-test('agent message starts do not finalize text before subsequent deltas', () => {
+test('agent message starts preserve final-answer timing without finalizing subsequent deltas', (t) => {
+  t.mock.method(Date, 'now', () => 1_000)
   const normalizer = new CodexCanonicalEventNormalizer('message-lifecycle')
   const item = { id: 'message-1', type: 'agentMessage', text: 'Initial text', phase: 'final_answer' }
 
   assert.deepEqual(normalizer.normalize({ method: 'item/started', params: { item } }), [])
+  t.mock.method(Date, 'now', () => 2_000)
   const deltas = ['**', 'Streamed', '** answer.'].flatMap((delta) => normalizer.normalize({
     method: 'item/agentMessage/delta',
     params: { itemId: item.id, delta },
   }))
   assert.deepEqual(deltas.map((event) => event.kind), ['message.delta', 'message.delta', 'message.delta'])
   assert.equal(deltas.map((event) => event.payload.text).join(''), '**Streamed** answer.')
+  for (const event of deltas) {
+    assert.equal(event.payload.phase, 'final_answer')
+    assert.equal(event.payload.startedAtMs, 1_000)
+  }
 
   const completed = normalizer.normalize({
     method: 'item/completed',
@@ -54,6 +60,8 @@ test('agent message starts do not finalize text before subsequent deltas', () =>
   assert.equal(completed[0].kind, 'message.completed')
   assert.equal(completed[0].payload.itemId, item.id)
   assert.equal(completed[0].payload.text, '**Streamed** answer with final correction.')
+  assert.equal(completed[0].payload.phase, 'final_answer')
+  assert.equal(completed[0].payload.startedAtMs, 1_000)
 })
 
 test('0.153 structured async questions render once without blocking the active turn', () => {
@@ -76,6 +84,8 @@ test('0.153 structured async questions render once without blocking the active t
   assert.equal(questionEvents[0].kind, 'message.completed')
   assert.equal(questionEvents[0].payload.text, item.text)
   assert.equal(questionEvents[0].payload.itemId, item.id)
+  assert.equal(questionEvents[0].payload.phase, 'final_answer')
+  assert.equal(questionEvents[0].payload.delivery, 'async')
   assert.deepEqual(questionEvents[0].payload.asyncQuestions, [{ question: 'Which format should I use?', answerKey: '0', header: 'Question 1', options: [{ label: 'Markdown' }, { label: 'Plain text' }] }])
   assert.deepEqual((questionEvents[0].raw as { params: { item: unknown } }).params.item, item)
 

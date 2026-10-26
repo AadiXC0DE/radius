@@ -602,7 +602,10 @@ export class IncrementalAgentProcessor {
             this.closeCurrentInterleavedBatch(runId, evt.timestampMs);
         }
         const item = this.ensureAssistant(runId, evt.modelCallId);
-        if (item.startedAtMs === undefined) {
+        if (evt.startedAtMs !== undefined) {
+            item.startedAtMs = evt.startedAtMs;
+        }
+        else if (item.startedAtMs === undefined) {
             // Text carries the only timing signal in turns that open with prose:
             // without it the work header freezes at "Working for 1s" until the
             // first tool or thinking item brings a timestamp.
@@ -610,6 +613,10 @@ export class IncrementalAgentProcessor {
         }
         if (evt.asyncQuestions)
             item.asyncQuestions = evt.asyncQuestions;
+        if (evt.phase)
+            item.phase = evt.phase;
+        if (evt.delivery)
+            item.delivery = evt.delivery;
         if (evt.memoryCitation) {
             item.memoryCitation = evt.memoryCitation;
         }

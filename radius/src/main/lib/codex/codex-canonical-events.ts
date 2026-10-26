@@ -1,4 +1,5 @@
 import {
+  type AgentAssistantEvent,
   type AgentPlanProposal,
   type AgentQuestion,
   type AgentPermissionRequest,
@@ -29,6 +30,7 @@ type CodexItem = {
   id?: string
   type?: string
   text?: string
+  phase?: string | null
   delivery?: string | null
   questions?: unknown
   status?: string
@@ -796,6 +798,7 @@ export class CodexCanonicalEventNormalizer {
   private readonly commandActionsByItemId = new Map<string, CodexCommandAction[]>()
   private readonly mcpToolInfoByItemId = new Map<string, CodexMcpToolState>()
   private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
+  private readonly messageMetadataByItemId = new Map<string, Pick<AgentAssistantEvent, 'phase' | 'delivery' | 'startedAtMs'>>()
   private readonly activeFileToolIdByTurnId = new Map<string, string>()
   private readonly dynamicToolDetailsByItemId = new Map<string, unknown>()
   private dynamicBrowserTarget: BrowserToolTargetInfo | undefined
@@ -865,6 +868,7 @@ export class CodexCanonicalEventNormalizer {
           itemId: itemId || undefined,
           text,
           role: 'assistant',
+          ...this.messageMetadataByItemId.get(itemId),
         },
         raw,
       }]
@@ -1223,10 +1227,19 @@ export class CodexCanonicalEventNormalizer {
     switch (item.type) {
       case 'agentMessage':
       case 'agent_message': {
+        const metadata = {
+          ...(item.id ? this.messageMetadataByItemId.get(item.id) : undefined),
+          ...(item.phase === 'commentary' || item.phase === 'final_answer' ? { phase: item.phase } as const : {}),
+          ...(item.delivery === 'async' ? { delivery: 'async' } as const : {}),
+        }
+        if (method === 'item/started' && item.id) {
+          this.messageMetadataByItemId.set(item.id, { ...metadata, startedAtMs: metadata.startedAtMs ?? Date.now() })
+        }
         // Async questions carry their full text on both start and completion.
         // Only the completion is authoritative; finalizing a start also makes
         // reducers ignore later deltas for that item.
         if (method !== 'item/completed') return []
+        if (item.id) this.messageMetadataByItemId.delete(item.id)
         const asyncQuestions = asyncQuestionsForItem(item)
         const text = stripCodexCitationBlocks(item.text ?? asyncQuestions?.map((question) => question.question).join('\n\n') ?? '')
         if (item.id) this.citationStateByItemId.delete(item.id)
@@ -1240,6 +1253,7 @@ export class CodexCanonicalEventNormalizer {
             itemId: item.id,
             text,
             role: 'assistant',
+            ...metadata,
             ...(asyncQuestions ? { asyncQuestions } : {}),
           },
           raw,

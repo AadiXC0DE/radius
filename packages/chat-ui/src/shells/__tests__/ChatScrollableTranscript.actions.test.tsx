@@ -1330,6 +1330,97 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(container.querySelector('[data-chat-projection-pending="true"]')).not.toBeNull()
   })
 
+  describe('final-answer work timing', () => {
+    const startedAtMs = Date.UTC(2026, 9, 25, 23, 35, 7)
+    const answerAtMs = startedAtMs + 374_000
+    const work: AgentEventItem = {
+      kind: 'tool', key: 'work', runId: 'run-1', callId: 'work', toolName: 'read',
+      label: 'Read source', status: 'completed', startedAtMs, completedAtMs: startedAtMs + 373_000,
+    }
+    const answer: AgentEventItem = {
+      kind: 'assistant', key: 'answer', runId: 'run-1', segmentId: 'answer', text: 'Here is the answer.',
+      isFinal: false, phase: 'final_answer', startedAtMs: answerAtMs,
+    }
+    const render = async (items: AgentEventItem[], isStreaming = true) => {
+      await act(async () => root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[userEntry('user-1', 0, startedAtMs)]}
+          agentRunEntries={[{ key: 'run-1', turnIndex: 0, runId: 'run-1', items }]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={(item, isLast) => item.kind === 'assistant'
+            ? <p data-answer-streaming={String(isLast)}>{item.text}</p>
+            : item.kind === 'tool' ? <p>{item.label}</p> : null}
+          visualStyle="inline-start" isStreaming={isStreaming} suppressEmptyState
+        />,
+      ))
+    }
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(answerAtMs)
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+        window.setTimeout(() => callback(performance.now()), 16))
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
+    })
+
+    it('settles at the first final-answer text and stays stable through hooks and completion', async () => {
+      await render([work])
+      expect(container.textContent).toContain('Working for 6m 14s')
+      await render([work, answer])
+      expect(container.textContent).toContain('Worked for 6m 14s')
+      expect(container.querySelector('[data-streaming-style-part="worked-disclosure-button"]')).not.toBeNull()
+      expect(container.querySelector('[data-answer-streaming="true"]')?.closest('[data-streaming-style-part="worked-disclosure"]')).toBeNull()
+      expect(container.querySelector('[data-answer-streaming="true"]')).not.toBeNull()
+
+      await act(async () => { vi.advanceTimersByTime(21_000) })
+      await render([work, { ...answer, isFinal: true }])
+      const button = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')!
+      expect(button.textContent).toContain('Worked for 6m 14s')
+      expect(button.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => button.click())
+      expect(button.getAttribute('aria-expanded')).toBe('true')
+      await render([work, { ...answer, isFinal: true }, {
+        kind: 'tool', key: 'diff', runId: 'run-1', callId: 'diff', toolName: 'TurnWorktreeDiff',
+        label: 'Final diff', status: 'completed', startedAtMs: Date.now(), completedAtMs: Date.now(),
+      }], false)
+      expect(container.textContent).toContain('Worked for 6m 14s')
+      expect(container.querySelector('[data-answer-streaming="false"]')).not.toBeNull()
+      expect(container.textContent).not.toContain('Final diff')
+    })
+
+    it.each([
+      { name: 'completed commentary', changes: { phase: 'commentary', isFinal: true } },
+      { name: 'untagged completed text', changes: { phase: undefined, isFinal: true } },
+      { name: 'async delivery', changes: { delivery: 'async', isFinal: true } },
+      { name: 'async question', changes: { asyncQuestions: [{ question: 'Which?', header: 'Choice', options: [] }] } },
+      { name: 'empty final answer', changes: { text: '  ' } },
+    ] as const)('does not settle for $name', async ({ changes }) => {
+      await render([work, { ...answer, ...changes } as AgentEventItem])
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      expect(container.textContent).toContain('Working for 6m 16s')
+      expect(container.querySelector('[data-streaming-style-part="worked-disclosure-button"]')).toBeNull()
+    })
+
+    it('keeps a live tool active past the answer and settles at its actual completion', async () => {
+      await render([{ ...work, status: 'streaming', completedAtMs: undefined }, answer])
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      expect(container.textContent).toContain('Working for 6m 16s')
+      await render([{ ...work, completedAtMs: Date.now() }, answer])
+      expect(container.textContent).toContain('Worked for 6m 16s')
+    })
+
+    it.each(['tool', 'steering'] as const)('resumes working if later %s activity arrives', async (kind) => {
+      await render([work, answer])
+      expect(container.textContent).toContain('Worked for 6m 14s')
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      const later: AgentEventItem = kind === 'tool'
+        ? { ...work, key: 'later', callId: 'later', startedAtMs: Date.now(), completedAtMs: undefined, status: 'streaming' }
+        : { kind: 'system', key: 'steer', runId: 'run-1', level: 'info', message: 'Steered conversation', display: 'status', presentation: 'steering' }
+      await render([work, answer, later])
+      expect(container.textContent).toContain('Working for 6m 16s')
+      expect(container.querySelector('[data-streaming-style-part="worked-disclosure-button"]')).toBeNull()
+    })
+  })
+
   it('keeps reconnecting inside one shared Working disclosure', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.UTC(2026, 6, 28, 5, 28, 7))

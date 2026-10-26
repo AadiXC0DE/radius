@@ -76,6 +76,32 @@ describe('canonical Radius agent events', () => {
     expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
   })
 
+  it('preserves final-answer timing through projection and replay without ending the turn', () => {
+    const events = [
+      event(1, 'turn.started', {}, 1_000),
+      event(2, 'message.completed', { itemId: 'commentary', text: 'Checking.', phase: 'commentary' }, 2_000),
+      event(3, 'message.completed', { itemId: 'question', text: 'Which?', phase: 'final_answer', delivery: 'async' }, 3_000),
+      event(4, 'message.delta', { itemId: 'answer', text: 'Done.', phase: 'final_answer', startedAtMs: 4_000 }, 4_050),
+      event(5, 'message.completed', { itemId: 'answer', text: 'Done.', phase: 'final_answer', startedAtMs: 4_000 }, 5_000),
+    ]
+    const reducer = new RadiusAgentEventReducer()
+    const state = reducer.apply(events)
+    expect(state.terminalStatus).toBe('running')
+    expect(state.agentItems.filter((item) => item.kind === 'assistant')).toMatchObject([
+      { phase: 'commentary', isFinal: true },
+      { phase: 'final_answer', delivery: 'async' },
+      { phase: 'final_answer', startedAtMs: 4_000, isFinal: true, text: 'Done.' },
+    ])
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify(events)))
+    expect(replay.agentItems).toEqual(state.agentItems)
+    const [projected] = projectCanonicalRadiusEventsToAgentEvents([events[3]])
+    const [roundTrip] = agentEventToCanonicalRadiusEvents(projected, {
+      conversationId: 'conversation-1', turnId: 'turn-1', nextSeq: () => 4,
+    })
+    expect(roundTrip.payload).toMatchObject({ phase: 'final_answer', startedAtMs: 4_000 })
+    expect(reducer.apply([event(6, 'turn.completed', {}, 26_000)]).terminalStatus).toBe('completed')
+  })
+
   it('settles answered questions as completed question rows instead of terminal commands', () => {
     const request = {
       kind: 'question' as const,
