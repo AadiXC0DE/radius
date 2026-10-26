@@ -606,6 +606,10 @@ async function run() {
     assert.equal(await evaluate(contents,'CSS.highlights.size',12345),0)
   }
   await contents.loadURL(url + '?preexisting-dialog-stack')
+  // The preceding case clicked this field's screen coordinates. Keep that
+  // pointer clear so native movement during layout cannot reveal the new
+  // field before this test checks which modal owns its mask.
+  await movePointer({x:20,y:20})
   await evaluate(contents, `document.body.innerHTML=${JSON.stringify(dialogHtml)};document.querySelector('#first').showModal();document.querySelector('#second').showModal();undefined`)
   const stackState = () => evaluate(contents, `(() => {
     const host=document.querySelector('[data-radius-rampart]'), node=document.querySelector('#secondField'), r=node.getBoundingClientRect();
