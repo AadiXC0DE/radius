@@ -53,9 +53,9 @@ export function createRampartPreview() {
       while ((node = walker.nextNode())) {
         const textNode = node as Text
         const parent = textNode.parentElement
-        if (!parent || !textNode.data.trim() || badge.contains(textNode) || style.contains(textNode) ||
+        if (!parent || !textNode.data || badge.contains(textNode) || style.contains(textNode) ||
             parent.closest('script,style,noscript,template,textarea,input,select,[contenteditable]')) continue
-        const block = parent.closest('p,div,li,td,th,h1,h2,h3,h4,h5,h6,section,header,footer,label,button') ?? parent
+        const block = parent.closest('p,div,li,td,th,h1,h2,h3,h4,h5,h6,section,header,footer,label,button,main,article,body') ?? parent
         let group = groups.get(block)
         if (group === undefined) { group = texts.length; groups.set(block, group); texts.push('') }
         const start = texts[group].length
@@ -66,6 +66,17 @@ export function createRampartPreview() {
           throw Error('This page is too large for the experimental preview.')
         }
       }
+      // Inline whitespace is part of a name/address's context. Only discard
+      // entire whitespace-only blocks, not spaces between styled text nodes.
+      const indexes = new Map<number, number>(), nonempty: string[] = []
+      texts.forEach((text, index) => {
+        if (text.trim()) { indexes.set(index, nonempty.length); nonempty.push(text) }
+      })
+      entries = entries.flatMap(entry => {
+        const group = indexes.get(entry.group)
+        return group === undefined ? [] : [{ ...entry, group }]
+      })
+      texts = nonempty
       dirty = false
       result = { revision, texts }
     })
@@ -96,7 +107,10 @@ export function createRampartPreview() {
         let masked = '', cursor = 0
         for (const span of spans) {
           const start = Math.max(0, span.start - entry.start), end = Math.min(entry.text.length, span.end - entry.start)
-          masked += entry.text.slice(cursor, start) + '[Protected]'; cursor = end; count++
+          const startsHere = span.start >= entry.start
+          masked += entry.text.slice(cursor, start) + (startsHere ? '[Protected]' : '')
+          cursor = end
+          if (startsHere) count++
         }
         masked += entry.text.slice(cursor)
         originalRecords.set(entry.node, { node: entry.node, original: entry.text, applied: masked })

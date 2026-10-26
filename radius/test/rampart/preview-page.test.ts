@@ -21,7 +21,7 @@ async function withPage(html: string, run: (page: JSDOM) => Promise<void> | void
 }
 
 test('preview groups inline context, restores text, and never reads form values', async () => {
-  await withPage('<p id="private">My landlord <b>Hope Lane</b> is here.</p><p id="public">Engineering is on track.</p><input type="password">', page => {
+  await withPage('<p id="private">My landlord <b>Hope</b> <i>Lane</i> is here.</p><p id="public">Engineering is on track.</p><input type="password">', page => {
     const input = page.window.document.querySelector('input')!
     Object.defineProperty(input, 'value', { get() { throw Error('Must not read credentials') } })
     const preview = createRampartPreview()
