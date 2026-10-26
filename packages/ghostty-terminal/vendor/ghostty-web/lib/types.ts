@@ -407,6 +407,9 @@ export interface GhosttyWasmExports extends WebAssembly.Exports {
   ghostty_key_event_set_action(event: number, action: number): void;
   ghostty_key_event_set_key(event: number, key: number): void;
   ghostty_key_event_set_mods(event: number, mods: number): void;
+  ghostty_key_event_set_consumed_mods(event: number, mods: number): void;
+  ghostty_key_event_set_unshifted_codepoint(event: number, codepoint: number): void;
+  ghostty_key_event_set_composing(event: number, composing: boolean): void;
   ghostty_key_event_set_utf8(event: number, ptr: number, len: number): void;
 
   // Terminal lifecycle
@@ -444,6 +447,7 @@ export interface GhosttyWasmExports extends WebAssembly.Exports {
   ghostty_terminal_is_alternate_screen(terminal: TerminalHandle): boolean;
   ghostty_terminal_has_mouse_tracking(terminal: TerminalHandle): number;
   ghostty_terminal_get_mode(terminal: TerminalHandle, mode: number, isAnsi: boolean): number;
+  radius_ghostty_key_encoder_sync(terminal: TerminalHandle, encoder: number): number;
 
   // Scrollback API
   ghostty_terminal_get_scrollback_length(terminal: TerminalHandle): number;

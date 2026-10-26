@@ -30,7 +30,7 @@ export async function instantiateGhostty(bytes: Uint8Array): Promise<{
   if (sha256 !== receipt.sha256) throw new Error('libghostty artifact integrity check failed')
   const module = await WebAssembly.compile(buffer)
   const names = new Set(WebAssembly.Module.exports(module).map(entry => entry.name))
-  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode']) {
+  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode', 'radius_ghostty_key_encoder_sync']) {
     if (!names.has(name)) throw new Error(`libghostty export missing: ${name}`)
   }
   const instance = await WebAssembly.instantiate(module, { env: { log() {} } })

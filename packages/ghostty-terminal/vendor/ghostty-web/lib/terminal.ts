@@ -178,6 +178,7 @@ export class Terminal implements ITerminalCore {
       allowTransparency: options.allowTransparency ?? false,
       convertEol: options.convertEol ?? false,
       disableStdin: options.disableStdin ?? false,
+      macOptionIsMeta: options.macOptionIsMeta ?? false,
       smoothScrollDuration: options.smoothScrollDuration ?? 0,
     };
 
@@ -511,7 +512,9 @@ export class Terminal implements ITerminalCore {
           return this.copySelection();
         },
         this.textarea,
-        mouseConfig
+        mouseConfig,
+        (encoder) => this.wasmTerm?.syncKeyEncoder(encoder) ?? 0,
+        () => this.options.macOptionIsMeta
       );
 
       // Create selection manager (pass textarea for context menu positioning)

@@ -129,6 +129,7 @@ function createGhosttyTerminal(documentTheme: TerminalDocumentTheme): Terminal {
   return new Terminal({
     ghostty: requireTerminalEngine().ghostty,
     convertEol: false,
+    macOptionIsMeta: true,
     cursorBlink: true,
     cursorStyle: 'bar',
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
