@@ -53,6 +53,10 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
 extraResources:
+  - from: resources/rampart
+    to: rampart
+    filter:
+      - '**/*'
   - from: resources/licenses
     to: licenses
     filter:
@@ -113,6 +117,8 @@ extraResources:
   - from: resources/agent-binaries.yaml
     to: agent-runtimes/manifest.yaml
 asarUnpack:
+  - 'node_modules/onnxruntime-web/**'
+  - 'node_modules/onnxruntime-common/**'
   - 'node_modules/@sentry-internal/node-cpu-profiler/**'
   - 'node_modules/@cursor/sdk/**'
   - 'node_modules/@cursor/sdk-*/**'
