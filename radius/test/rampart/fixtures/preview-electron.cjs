@@ -149,16 +149,31 @@ async function run() {
     for (let index = 0; index < bytes.length; index += 4) total += Math.max(0, bytes[index + 2] - Math.max(bytes[index], bytes[index + 1]))
     return total
   }
-  contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x - 30, y: namePoint.y })
-  contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x + 2, y: namePoint.y })
-  await until(async () => await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing') === '1', 'particle departure starts')
-  await delay(100)
-  const middle = await capture('ink-reveal-middle')
-  const middleStrength = redStrength(middle.crop(nameRect))
-  const fullStrength = redStrength(before.crop(nameRect))
-  assert(middleStrength > fullStrength * .01 && middleStrength < fullStrength * .95,
-    `text fades in rather than popping on: ${middleStrength}/${fullStrength}`)
-  assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing'), '1', 'particle tail outlives normal 80ms control feedback')
+  // Hold only the preview world's animation clock. Native input, rendering and
+  // screenshot capture still run normally, but a slow CI screenshot cannot
+  // accidentally sample the end of the fade instead of its middle.
+  await evaluate(contents, `(() => {
+    const now = performance.now.bind(performance), raf = requestAnimationFrame;
+    globalThis.previewFrameTime = now();
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => globalThis.previewFrameTime });
+    globalThis.requestAnimationFrame = callback => raf(() => callback(performance.now()));
+    globalThis.restorePreviewClock = () => {
+      delete performance.now; globalThis.requestAnimationFrame = raf;
+      delete globalThis.previewFrameTime; delete globalThis.restorePreviewClock;
+    };
+  })()`, 12345)
+  try {
+    contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x - 30, y: namePoint.y })
+    contents.sendInputEvent({ type: 'mouseMove', x: nameRect.x + 2, y: namePoint.y })
+    await until(async () => await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing') === '1', 'particle departure starts')
+    await evaluate(contents, 'globalThis.previewFrameTime += 100', 12345)
+    const middle = await capture('ink-reveal-middle')
+    const middleStrength = redStrength(middle.crop(nameRect))
+    const fullStrength = redStrength(before.crop(nameRect))
+    assert(middleStrength > fullStrength * .01 && middleStrength < fullStrength * .95,
+      `text fades in rather than popping on: ${middleStrength}/${fullStrength}`)
+    assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing'), '1', 'particle tail outlives normal 80ms control feedback')
+  } finally { await evaluate(contents, 'globalThis.restorePreviewClock()', 12345) }
   if (process.env.RAMPART_RECORD_DEMO) {
     for (let index = 0; index < 16; index++) { await capture(`ink-reveal-${String(index).padStart(3,'0')}`); await delay(20) }
   }

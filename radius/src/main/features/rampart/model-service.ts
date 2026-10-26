@@ -5,6 +5,7 @@ import { join } from 'node:path'
 export type RampartResult = { spans: { start: number; end: number }[] }
 export class RampartModelService {
   private child: ReturnType<typeof utilityProcess.fork> | null = null
+  private warm = false
   private nextId = 0
   private pending = new Map<number, { resolve(value: RampartResult[]): void; reject(reason: Error): void; timer: ReturnType<typeof setTimeout> }>()
 
@@ -22,7 +23,10 @@ export class RampartModelService {
         const request = this.pending.get(message?.id)
         if (!request) return
         this.pending.delete(message.id); clearTimeout(request.timer)
-        if (message.ok && Array.isArray(message.results)) request.resolve(message.results)
+        if (message.ok && Array.isArray(message.results)) {
+          this.warm = true
+          request.resolve(message.results)
+        }
         else request.reject(Error('Model unavailable'))
       })
       child.once('exit', () => { if (this.child === child) this.stop() })
@@ -31,7 +35,10 @@ export class RampartModelService {
     if (!child) return Promise.reject(Error('Model unavailable'))
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.stop(), 15000)
+      // Cold ONNX/WASM initialization under x64 translation can exhaust the
+      // normal inference deadline. Keep startup bounded and retain the shorter
+      // deadline once this worker has completed a classification.
+      const timer = setTimeout(() => this.stop(), this.warm ? 15000 : 60000)
       this.pending.set(id, { resolve, reject, timer })
       try {
         child.postMessage({ id, texts, directory: this.options?.modelDirectory ??
@@ -41,7 +48,7 @@ export class RampartModelService {
   }
 
   stop(): void {
-    const child = this.child; this.child = null
+    const child = this.child; this.child = null; this.warm = false
     for (const request of this.pending.values()) {
       clearTimeout(request.timer); request.reject(Error('Model unavailable'))
     }
