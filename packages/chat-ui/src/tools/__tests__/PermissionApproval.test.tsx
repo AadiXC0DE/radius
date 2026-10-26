@@ -6,11 +6,34 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { ToolItem } from '@inspector/chat-core'
 import { PermissionApprovalCard } from '../PermissionApproval'
 import { ToolHostProvider } from '../ToolHostContext'
+import { McpTool } from '../Mcp/Container'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
+
+it.each([
+  { error: 'user rejected MCP tool call' },
+  { error: { message: 'user rejected MCP tool call' } },
+  { error: 'user rejected MCP tool call', content: [{ type: 'text', text: 'Additional tool output' }] },
+])('a rejected MCP call displays its actual failure reason when expanded: %j', async (result) => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  cleanups.push(() => { act(() => root.unmount()); container.remove() })
+  const item: ToolItem = {
+    kind: 'tool', key: 'rejected-call', runId: 'run', callId: 'rejected-call', label: 'Search notes',
+    toolName: 'mcp__fixture__search_notes', status: 'completed',
+    tool: { kind: 'unknown', protocol: 'mcp', mcp: { serverId: 'fixture', toolName: 'search_notes' } },
+  }
+  act(() => root.render(<ToolHostProvider value={{}}><McpTool item={item} payload={{ result }} /></ToolHostProvider>))
+  const row = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Failed'))!
+  expect(row).toBeDefined()
+  await act(async () => row.click())
+  expect(container.textContent).toContain('user rejected MCP tool call')
+  if ('content' in result) expect(container.textContent).toContain('Additional tool output')
+})
 
 function mcpItem(permissionId = 'mcp-permission'): ToolItem {
   return {

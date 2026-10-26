@@ -534,5 +534,12 @@ export function extractMcpResultContent(result: unknown): {
     text = r.stdout
   }
 
+  // Native harness failures use the shared { error } result envelope rather
+  // than MCP content blocks. Preserve their reason alongside any tool output.
+  const errorText = typeof r.error === 'string'
+    ? r.error
+    : typeof r.error?.message === 'string' ? r.error.message : ''
+  if (errorText) text = text ? `${errorText}\n${text}` : errorText
+
   return { text, images, screenshotRefs: refs }
 }
