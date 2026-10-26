@@ -105,10 +105,13 @@ test('keyboard modes follow terminal output, screen switch, pop and reset', asyn
   assert.equal(f.key('Enter', 'Enter', { shiftKey: true }).data, '\x1b[13;2u')
   f.output('\x1b[<u')
   assert.equal(f.key('Enter', 'Enter', { shiftKey: true }).data, '\x1b[27;2;13~')
+  // Shift+Enter has the same encoding in both modes; Shift+Space distinguishes
+  // mode synchronization from an encoder that stays disabled or enabled.
+  assert.equal(f.key(' ', 'Space', { shiftKey: true }).data, ' ')
   f.output('\x1b[>4;2m')
-  assert.equal(f.key('Enter', 'Enter', { shiftKey: true }).data, '\x1b[27;2;13~')
+  assert.equal(f.key(' ', 'Space', { shiftKey: true }).data, '\x1b[27;2;32~')
   f.output('\x1bc')
-  assert.equal(f.key('Enter', 'Enter', { shiftKey: true }).data, '\x1b[27;2;13~')
+  assert.equal(f.key(' ', 'Space', { shiftKey: true }).data, ' ')
   f.output('\x1b[?1h')
   assert.equal(f.key('ArrowUp', 'ArrowUp').data, '\x1bOA')
   f.output('\x1b[?1l')
