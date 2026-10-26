@@ -74,6 +74,7 @@ import {
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
+import { CODEX_MCP_ELICITATION_METHOD, handleCodexMcpApprovalRequest } from './mcp-approvals.ts'
 import {
   debugHarnessRuntime,
   redactHarnessLogText,
@@ -1122,6 +1123,13 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   })
 
   try {
+    client.onServerRequest(CODEX_MCP_ELICITATION_METHOD, (params) => handleCodexMcpApprovalRequest({
+      params: recordFromUnknown(params) ?? {},
+      requestId,
+      normalizer,
+      emit: (event) => emitCanonicalEvents(sink, [event], modelId),
+      isCancelled: () => active.aborted || turnFinished,
+    }))
     client.onServerRequest('item/tool/call', (params) => handleCodexDynamicToolCall({
       params: (params ?? {}) as CodexDynamicToolCallParams,
       definitions: toolDefinitions,

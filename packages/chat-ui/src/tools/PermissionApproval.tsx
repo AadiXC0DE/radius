@@ -21,6 +21,7 @@ import {
   actionCardSurfaceClassName,
 } from '../components/actionCardStyles'
 import { useToolHostContext } from './ToolHostContext'
+import { McpPermissionApprovalCard } from './Mcp/PermissionApproval'
 
 export interface PermissionApprovalCardProps {
   item: ToolItem
@@ -104,7 +105,13 @@ function targetIsGuidanceInput(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-permission-guidance-input=""]') != null
 }
 
-export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ item }) => {
+export const PermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ item }) => (
+  item.permissionRequest?.details?.mcp
+    ? <McpPermissionApprovalCard key={item.permissionRequest.permissionId} item={item} />
+    : <GenericPermissionApprovalCard key={item.permissionRequest?.permissionId} item={item} />
+)
+
+const GenericPermissionApprovalCard: React.FC<PermissionApprovalCardProps> = ({ item }) => {
   const { onPermissionReply } = useToolHostContext()
   const request = item.permissionRequest
   const defaultDecision = request?.defaultToNo ? 'deny' : request?.decisions[0]?.id ?? 'allow_once'

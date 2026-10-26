@@ -49,6 +49,32 @@ function event(
 }
 
 describe('canonical Radius agent events', () => {
+  it.each([
+    ['permission.resolved', 'allow_once', 'completed', 'Approved MCP request'],
+    ['permission.resolved', 'deny', 'cancelled', 'Skipped MCP request'],
+    ['permission.cancelled', undefined, 'cancelled', 'Skipped MCP request'],
+  ] as const)('settles MCP prompts on %s / %s without leaving an orphan running row', (kind, decision, status, label) => {
+    const request = {
+      permissionId: 'mcp-permission', requestId: 'request', provider: 'codex', summary: 'Run search_notes?',
+      details: { mcp: { serverName: 'fixture', arguments: { query: 'synthetic' } } },
+      decisions: [{ id: 'allow_once', label: 'Run' }, { id: 'deny', label: 'Skip' }],
+    }
+    const events = [
+      event(1, 'permission.requested', {
+        permissionId: request.permissionId, toolId: 'mcp-permission', toolName: 'CodexMcpApproval', request,
+        tool: { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: 'fixture', toolName: 'approval' } },
+      }),
+      // Turn teardown only includes the request and toolId; metadata must survive.
+      event(2, kind, { permissionId: request.permissionId, toolId: 'mcp-permission', request, decision }),
+    ]
+    const state = new RadiusAgentEventReducer().apply(events)
+    const item = findToolItem(state.agentItems, 'mcp-permission')
+    expect(item).toMatchObject({ status, label, tool: { protocol: 'mcp' } })
+    expect(item?.permissionRequest).toBeUndefined()
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify(events)))
+    expect(findToolItem(replay.agentItems, 'mcp-permission')).toMatchObject({ status, label })
+  })
+
   it('validates required million-user-grade stream fields', () => {
     const value = event(1, 'turn.started')
     expect(isCanonicalRadiusAgentEvent(value)).toBe(true)

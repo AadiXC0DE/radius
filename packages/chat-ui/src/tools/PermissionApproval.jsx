@@ -12,6 +12,7 @@ import * as React from 'react';
 import { CornerDownLeft } from 'lucide-react';
 import { actionCardHeadingClassName, actionCardPrimaryButtonClassName, actionCardSecondaryButtonClassName, actionCardSurfaceClassName, } from '../components/actionCardStyles';
 import { useToolHostContext } from './ToolHostContext';
+import { McpPermissionApprovalCard } from './Mcp/PermissionApproval';
 export function providerDisplayName(provider) {
     if (provider === 'claude-code')
         return 'Claude';
@@ -76,7 +77,10 @@ function previewText(args) {
 function targetIsGuidanceInput(target) {
     return target instanceof Element && target.closest('[data-permission-guidance-input=""]') != null;
 }
-export const PermissionApprovalCard = ({ item }) => {
+export const PermissionApprovalCard = ({ item }) => (item.permissionRequest?.details?.mcp
+    ? <McpPermissionApprovalCard key={item.permissionRequest.permissionId} item={item}/>
+    : <GenericPermissionApprovalCard key={item.permissionRequest?.permissionId} item={item}/>);
+const GenericPermissionApprovalCard = ({ item }) => {
     const { onPermissionReply } = useToolHostContext();
     const request = item.permissionRequest;
     const defaultDecision = request?.defaultToNo ? 'deny' : request?.decisions[0]?.id ?? 'allow_once';

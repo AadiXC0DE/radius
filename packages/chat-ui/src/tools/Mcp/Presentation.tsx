@@ -24,6 +24,11 @@ export interface McpToolPresentationProps {
   onApproveAll?: () => void
   onSetApprovalMode?: (mode: McpApprovalMode) => void
   onImageClick?: (image: McpResultImage) => void
+  /** Canonical permission prompts use the host's acknowledged reply channel. */
+  approvalDetails?: { summary: string; description?: string; arguments?: Record<string, unknown> }
+  approvalPending?: boolean
+  approvalError?: string | null
+  rememberApproval?: { label: string; onApprove: () => void }
 }
 
 const COLLAPSED_LINES = 3
@@ -237,6 +242,10 @@ function PendingMcpApprovalCard({
   onSkip,
   onApproveAll,
   onSetApprovalMode,
+  approvalDetails,
+  approvalPending,
+  approvalError,
+  rememberApproval,
 }: {
   displayName: string
   argsKeys: string[]
@@ -245,6 +254,10 @@ function PendingMcpApprovalCard({
   onSkip?: () => void
   onApproveAll?: () => void
   onSetApprovalMode?: (mode: McpApprovalMode) => void
+  approvalDetails?: McpToolPresentationProps['approvalDetails']
+  approvalPending?: boolean
+  approvalError?: string | null
+  rememberApproval?: McpToolPresentationProps['rememberApproval']
 }) {
   const [dropdownOpen, setDropdownOpen] = React.useState(false)
   const dropdownRef = React.useRef<HTMLDivElement>(null)
@@ -263,8 +276,8 @@ function PendingMcpApprovalCard({
   }, [dropdownOpen])
 
   return (
-    <div className="my-1.5 rounded-lg border border-neutral-200 bg-white text-xs dark:border-neutral-700 dark:bg-neutral-900">
-      <header className="flex items-center justify-between bg-neutral-50/50 px-3 py-2 text-xs transition-colors duration-150 dark:bg-neutral-800/30">
+    <div className="pointer-events-auto my-1.5 rounded-lg border border-neutral-200 bg-white text-xs dark:border-neutral-700 dark:bg-neutral-900" aria-busy={approvalPending || undefined}>
+      <header className="flex items-center justify-between bg-neutral-50/50 px-3 py-2 text-xs dark:bg-neutral-800/30">
         <div className="flex items-center gap-2 overflow-hidden">
           <div className="relative flex size-4 shrink-0 items-center justify-center">
             <LoaderCircle className="size-3.5 animate-spin text-neutral-500 dark:text-neutral-400" />
@@ -276,22 +289,26 @@ function PendingMcpApprovalCard({
 
         <div className="flex shrink-0 items-center gap-2">
           <button
+            type="button"
+            disabled={approvalPending || !onSkip}
             onClick={(event) => {
               event.stopPropagation()
               onSkip?.()
             }}
-            className="cursor-pointer rounded px-2 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-200 dark:text-neutral-300 dark:hover:bg-neutral-700"
+            className="cursor-pointer rounded px-2 py-1 text-xs text-neutral-600 hover:bg-neutral-200 disabled:cursor-default disabled:opacity-50 dark:text-neutral-300 dark:hover:bg-neutral-700"
           >
             Skip
           </button>
           <button
+            type="button"
+            disabled={approvalPending || !onApprove}
             onClick={(event) => {
               event.stopPropagation()
               onApprove?.()
             }}
-            className="flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--chat-input-send-bg)] px-2.5 py-1 text-xs font-medium text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)]"
+            className="flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--chat-input-send-bg)] px-2.5 py-1 text-xs font-medium text-[var(--chat-input-send-fg)] hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-default disabled:opacity-50"
           >
-            Run <CornerDownLeft className="size-3" />
+            {approvalPending ? 'Sending…' : 'Run'} {!approvalDetails && <CornerDownLeft className="size-3" />}
           </button>
         </div>
       </header>
@@ -305,16 +322,16 @@ function PendingMcpApprovalCard({
             ) : null}
           </div>
 
-          <div className="relative shrink-0" ref={dropdownRef}>
+          {!approvalDetails && onSetApprovalMode ? <div className="relative shrink-0" ref={dropdownRef}>
             <button
               onClick={(event) => {
                 event.stopPropagation()
                 setDropdownOpen(!dropdownOpen)
               }}
-              className="flex cursor-pointer items-center gap-1 text-xs text-neutral-500 transition-colors hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+              className="flex cursor-pointer items-center gap-1 text-xs text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
             >
               {approvalMode === 'run_everything' ? 'Run Everything' : 'Ask First'}
-              <ChevronDown className={`size-3 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown className={`size-3 ${dropdownOpen ? 'rotate-180' : ''}`} />
             </button>
 
             {dropdownOpen ? (
@@ -350,8 +367,15 @@ function PendingMcpApprovalCard({
                 </button>
               </div>
             ) : null}
-          </div>
+          </div> : null}
         </div>
+        {approvalDetails ? <div className="mt-2 space-y-2 text-neutral-700 dark:text-neutral-200">
+          <p className="whitespace-pre-wrap break-words">{approvalDetails.summary}</p>
+          {approvalDetails.description && <p className="text-neutral-500 dark:text-neutral-400">{approvalDetails.description}</p>}
+          {approvalDetails.arguments && Object.keys(approvalDetails.arguments).length > 0 && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-neutral-50 p-2 text-[11px] dark:bg-neutral-800" aria-label="MCP tool arguments">{JSON.stringify(approvalDetails.arguments, null, 2)}</pre>}
+          {rememberApproval && <button type="button" disabled={approvalPending || !onApprove} onClick={rememberApproval.onApprove} className="text-xs underline disabled:opacity-50">{rememberApproval.label}</button>}
+          {approvalError && <p role="alert" className="text-red-600 dark:text-red-400">{approvalError}</p>}
+        </div> : null}
       </div>
     </div>
   )
@@ -372,6 +396,10 @@ export function McpToolPresentation({
   onApproveAll,
   onSetApprovalMode,
   onImageClick,
+  approvalDetails,
+  approvalPending,
+  approvalError,
+  rememberApproval,
 }: McpToolPresentationProps) {
   if (status === 'pending') {
     return (
@@ -383,6 +411,10 @@ export function McpToolPresentation({
         onSkip={onSkip}
         onApproveAll={onApproveAll}
         onSetApprovalMode={onSetApprovalMode}
+        approvalDetails={approvalDetails}
+        approvalPending={approvalPending}
+        approvalError={approvalError}
+        rememberApproval={rememberApproval}
       />
     )
   }

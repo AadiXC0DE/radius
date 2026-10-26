@@ -2,12 +2,105 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { ToolItem } from '@inspector/chat-core'
 import { PermissionApprovalCard } from '../PermissionApproval'
 import { ToolHostProvider } from '../ToolHostContext'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const cleanups: Array<() => void> = []
+afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
+
+function mcpItem(permissionId = 'mcp-permission'): ToolItem {
+  return {
+    kind: 'tool', key: permissionId, runId: 'run', callId: permissionId, label: 'MCP approval', toolName: 'CodexMcpApproval', status: 'pending',
+    permissionRequest: {
+      permissionId, requestId: 'request', provider: 'codex', summary: 'Allow fixture to run search_notes?', defaultToNo: true,
+      details: { reason: 'Search your notes', mcp: { serverName: 'fixture', arguments: { query: 'synthetic', limit: 3 } } },
+      decisions: [{ id: 'allow_once', label: 'Run' }, { id: 'deny', label: 'Skip' }],
+    },
+  }
+}
+
+function renderMcp(reply?: ReturnType<typeof vi.fn>, initial = mcpItem()) {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const render = (item: ToolItem) => act(() => root.render(<ToolHostProvider value={{ onPermissionReply: reply }}><PermissionApprovalCard item={item} /></ToolHostProvider>))
+  render(initial)
+  cleanups.push(() => { act(() => root.unmount()); container.remove() })
+  return {
+    container, render,
+    button: (text: string) => [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === text)!,
+  }
+}
+
+it('renders native MCP context with working Run/Skip and no unrelated approval-mode dropdown', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container, button } = renderMcp(reply)
+  expect(container.textContent).toContain('Run MCP Tool')
+  expect(container.textContent).toContain('fixture')
+  expect(container.textContent).toContain('search_notes')
+  expect(container.textContent).toContain('Search your notes')
+  expect(container.querySelector('[aria-label="MCP tool arguments"]')?.textContent).toContain('"query": "synthetic"')
+  expect(container.textContent).not.toContain('Run Everything')
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(reply).not.toHaveBeenCalled()
+  await act(async () => button('Run').click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'allow_once' })
+  expect(button('Skip').disabled).toBe(true)
+  expect(button('Sending…').disabled).toBe(true)
+})
+
+it('Skip sends denial and does not run the MCP tool', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { button } = renderMcp(reply)
+  await act(async () => button('Skip').click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
+})
+
+it('MCP approval controls are disabled when the host has no permission reply transport', () => {
+  const { button } = renderMcp()
+  expect(button('Run').disabled).toBe(true)
+  expect(button('Skip').disabled).toBe(true)
+})
+
+it('MCP reply delivery blocks duplicate clicks and surfaces a retryable failure', async () => {
+  let finish!: (value: { ok: boolean; error?: string }) => void
+  const reply = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve })).mockResolvedValue({ ok: true })
+  const { container, button } = renderMcp(reply)
+  act(() => { button('Run').click(); button('Run').click(); button('Skip').click() })
+  expect(reply).toHaveBeenCalledTimes(1)
+  await act(async () => finish({ ok: false, error: 'Worker disconnected. Try again.' }))
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Worker disconnected')
+  expect(button('Run').disabled).toBe(false)
+  await act(async () => button('Run').click())
+  expect(reply).toHaveBeenCalledTimes(2)
+})
+
+it('rejected MCP reply promises permit retry and a different pending prompt resets submission state', async () => {
+  const reply = vi.fn().mockRejectedValueOnce(new Error('Delivery failed')).mockResolvedValue({ ok: true })
+  const { container, button, render } = renderMcp(reply)
+  await act(async () => button('Run').click())
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Delivery failed')
+  await act(async () => button('Run').click())
+  render(mcpItem('second-permission'))
+  expect(button('Run').disabled).toBe(false)
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  await act(async () => button('Skip').click())
+  expect(reply).toHaveBeenLastCalledWith({ permissionId: 'second-permission', requestId: 'request', decision: 'deny' })
+})
+
+it('MCP remember action displays only the provider-offered scope and uses its permission decision', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const item = mcpItem()
+  item.permissionRequest!.decisions.push({ id: 'allow_always', label: 'Allow for this session' })
+  const { button, container } = renderMcp(reply, item)
+  expect(container.textContent).not.toContain('Always allow')
+  await act(async () => button('Allow for this session').click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'allow_always' })
+})
 
 it('guarded approval starts on No, ignores the global Enter shortcut, and accepts an explicit choice', async () => {
   const reply = vi.fn().mockResolvedValue({ ok: true })
