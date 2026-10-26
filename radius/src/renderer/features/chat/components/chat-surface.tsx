@@ -60,6 +60,7 @@ import {
 } from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
+import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import {
   createChatSurfaceQuoteAttachment,
@@ -1950,7 +1951,7 @@ function ShellChatComposerControllerHost({
   }
 
   const handleQueueWithContent = React.useCallback(
-    async (content: { text: string; html: string }) => {
+    async (content: { text: string; html: string }, steerError?: string) => {
       const prepared = await prepareSendWithContent(content)
       if (!prepared) return
 
@@ -1980,6 +1981,7 @@ function ShellChatComposerControllerHost({
         sessionId: chatContext.identity.sessionId,
         conversationId: activeConversation.conversation.id,
         origin: 'composer',
+        steerError,
         text: prepared.displayText,
         inputText: content.text,
         html: content.html,
@@ -2101,7 +2103,7 @@ function ShellChatComposerControllerHost({
       if (isStreaming && !canSteerActiveTurn) {
         // Turn is settling (final text produced, no active work) — queue instead
         // of steering so the message drains as the next normal turn.
-        await handleQueueWithContent(content)
+        await handleQueueWithContent(content, 'The active turn is finishing.')
         return false
       }
       const steered = await handleSteerWithContent(content)
@@ -2110,7 +2112,7 @@ function ShellChatComposerControllerHost({
         // message (turn ended mid-flight, or the provider can't steer at
         // all). Queue it so it drains as the next turn — this composer is the
         // recovery point that makes steer-or-queue uniform across providers.
-        await handleQueueWithContent(content)
+        await handleQueueWithContent(content, 'The active turn could not accept this message.')
         return false
       }
       return true
@@ -2227,10 +2229,10 @@ function ShellChatComposerControllerHost({
         void handleSteerPrepared(queuedMessage.prepared)
           .then((steered) => {
             if (steered) return
-            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
+            browserShellQueuedMessagesStore.requeueFront({ ...queuedMessage, steerError: 'The active turn could not accept this message.' })
           })
-          .catch(() => {
-            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
+          .catch((error: unknown) => {
+            browserShellQueuedMessagesStore.requeueFront({ ...queuedMessage, steerError: error instanceof Error ? error.message : 'Steering failed.' })
           })
           .finally(finishSteerReservation)
         return
@@ -2262,6 +2264,8 @@ function ShellChatComposerControllerHost({
       messages: queuedMessages.map<ChatInputQueuedMessage>((message) => ({
         id: message.id,
         text: message.text,
+        steerBlockedReason: chatSteerBlockReason(message.prepared.body) ?? undefined,
+        steerError: message.steerError,
       })),
       onDelete: handleQueuedDelete,
       onEdit: handleQueuedEdit,

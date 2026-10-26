@@ -133,6 +133,33 @@ describe('ChatInput runtime controls', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows a failed file steer and allows retry, while blocked context disables click and keyboard steering', async () => {
+    const onSteer = vi.fn()
+    const render = async (blocked: boolean) => act(async () => {
+      root.render(<ChatInput value="" onChange={() => {}} isStreaming queue={{
+        messages: [{ id: 'file', text: 'Inspect screen.mov',
+          steerError: 'Attachment is no longer readable: screen.mov',
+          ...(blocked ? { steerBlockedReason: 'mentions require a new turn' } : {}),
+        }], onSteer,
+      }} />)
+    })
+    await render(false)
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('screen.mov')
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Steer with queued message"]')!
+    expect(button.disabled).toBe(false)
+    await act(async () => { button.click() })
+    expect(onSteer).toHaveBeenCalledExactlyOnceWith('file')
+    onSteer.mockClear()
+    await render(true)
+    expect(button.disabled).toBe(true)
+    await act(async () => {
+      button.click()
+      container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(onSteer).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('mentions require a new turn')
+  })
+
   it('submits a selected-text attachment with an empty editor on Enter', async () => {
     const onSendWithContent = vi.fn()
 

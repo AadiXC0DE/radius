@@ -787,7 +787,7 @@ export function ChatInput({
   const nextQueuedMessageId = queuedMessages[0]?.id
   const isDragOver = attachmentFeature?.isDragOver ?? false
   const canSend = value.trim().length > 0 || hasSubmitAttachments
-  const canSteerQueuedMessage = Boolean(nextQueuedMessageId && queueFeature?.onSteer)
+  const canSteerQueuedMessage = Boolean(nextQueuedMessageId && queueFeature?.onSteer && !queuedMessages[0]?.steerBlockedReason)
   // While streaming, the send button and plain Enter share one default action
   // (queue or steer, per the Advanced → Chat setting); ⌘Enter is the other one.
   const streamingDefaultHandler = enterDuringTurn === 'steer'
@@ -998,10 +998,13 @@ export function ChatInput({
       : undefined
     const modelSelection = explicitSelection ?? visibleSelection
     const currentEditor = editorRef.current
+    const text = currentEditor ? getEditorTextWithMarkdownLinks(currentEditor) : value
+    const plainText = currentEditor?.getText() ?? value
 
     return {
-      text: currentEditor ? getEditorTextWithMarkdownLinks(currentEditor) : value,
+      text,
       html: currentEditor?.getHTML() ?? '',
+      ...(plainText !== text ? { plainText } : {}),
       ...(modelSelection ? { modelSelection } : {}),
     }
   }
@@ -1224,7 +1227,7 @@ export function ChatInput({
           return true
         }
 
-        if (!canSend && nextQueuedMessageId && queueFeature?.onSteer) {
+        if (!canSend && canSteerQueuedMessage && nextQueuedMessageId && queueFeature?.onSteer) {
           event.preventDefault()
           resetQueuedMessageEdit()
           queueFeature.onSteer(nextQueuedMessageId)

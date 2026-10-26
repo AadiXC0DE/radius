@@ -1042,6 +1042,9 @@ function ChatInternalPage({
     },
     'chat:command-result': (payload) => {
       chatCommandResultWaiter.settle(payload)
+      if (payload.queued) {
+        setPendingUserMessages(current => current.filter(message => message.clientMessageId !== payload.clientMessageId))
+      }
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
@@ -2517,7 +2520,7 @@ function ChatInternalPage({
     } = {},
   ): Promise<boolean> => {
     const submittedDraft = {
-      text: content.text,
+      text: content.plainText ?? content.text,
       html: editorHtmlFromContent(options.htmlContent ?? content.html, content.text),
     }
     debugChatSend('internal-page:submit-content', {
@@ -3163,8 +3166,8 @@ function ChatInternalPage({
       mentionContexts,
       tabAttachments,
     })) {
-      // Preserve non-image files and explicit context in the host queue. The
-      // downstream harnesses only accept text/image input for active turns.
+      // Explicit context requires normal-turn preparation; files are prepared
+      // by the steer service without changing the active turn's permissions.
       await queueContent(content)
       return
     }
@@ -3674,6 +3677,8 @@ function ChatInternalPage({
         messages: (hostQueuedMessages ?? []).map((message) => ({
           id: message.id,
           text: message.text,
+          steerBlockedReason: message.steerBlockedReason,
+          steerError: message.steerError,
         })),
         onDelete: (id: string) => {
           if (!resolvedChatId) return
@@ -3740,6 +3745,7 @@ function ChatInternalPage({
       messages: queuedMessages.map((message) => ({
         id: message.id,
         text: message.text,
+        steerBlockedReason: chatSteerBlockReason({ imageAttachments: message.imageAttachments, mentionContexts: message.mentionContexts }) ?? undefined,
       })),
       onDelete: (id: string) => setQueuedMessages((current) => current.filter((message) => message.id !== id)),
       onEdit: (id: string) => {
