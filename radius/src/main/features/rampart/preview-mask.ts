@@ -1,10 +1,10 @@
 import { createInvisibleInk } from './invisible-ink'
-import { RADIUS_INTERACTION_DURATION_MS } from '../../../shared/ui-motion'
+import { RADIUS_INTERACTION_DURATION_MS, RADIUS_INVISIBLE_INK_REVEAL_MS } from '../../../shared/ui-motion'
 
 // Serialized into the preview's isolated world; the timing token is supplied.
-export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_DURATION_MS, createInk = createInvisibleInk) {
+export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_DURATION_MS, createInk = createInvisibleInk, revealDuration = RADIUS_INVISIBLE_INK_REVEAL_MS) {
   type Region = { key: object; ranges: Range[]; reveal?: () => void }
-  type Surface = { path: SVGPathElement; reveal?: () => void }
+  type Surface = { path: SVGPathElement; reveal?: () => void; text: Range[] }
   const name = `radius-rampart-${Math.random().toString(36).slice(2)}`
   if (!globalThis.CSS?.highlights || typeof Highlight !== 'function') throw Error('Text masking unavailable')
   const highlight = new Highlight()
@@ -35,7 +35,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   const coverage = requiredElement('.coverage')
   const masks = requiredElement('.masks')
   let ink: ReturnType<typeof createInvisibleInk>
-  try { ink = createInk(requiredElement('canvas') as HTMLCanvasElement, interactionDuration) }
+  try { ink = createInk(requiredElement('canvas') as HTMLCanvasElement, interactionDuration, revealDuration) }
   catch (error) { CSS.highlights.delete(name); throw error }
   const badge = requiredElement('[role=status]')
   const fieldsSelector = 'input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]'
@@ -62,6 +62,50 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     const radius = Math.min(4, width / 2, height / 2)
     return `M${left + radius},${top}H${right - radius}Q${right},${top} ${right},${top + radius}V${bottom - radius}Q${right},${bottom} ${right - radius},${bottom}H${left + radius}Q${left},${bottom} ${left},${bottom - radius}V${top + radius}Q${left},${top} ${left + radius},${top}Z`
   }
+  let revealSequence = 0
+  function fadeText(text: Range[]) {
+    // Highlights change paint only: text nodes, links, and line boxes stay put.
+    // The normal concealed highlight has higher priority if replacement text
+    // becomes covered while a reveal is still in flight.
+    const sheet = new CSSStyleSheet(), prefix = `${name}-reveal-${revealSequence++}`
+    const snapshots = text.map(range => ({ range: range.cloneRange(), text: range.toString() }))
+    const groups = new Map<string, { id: string; index: number; color: string; highlight: Highlight; rule: CSSStyleRule }>()
+    for (const [index, snapshot] of snapshots.entries()) {
+      const parent = snapshot.range.startContainer.parentElement
+      if (!parent) continue
+      const css = getComputedStyle(parent), color = css.webkitTextFillColor || css.color
+      // Adjacent letters share at most 128 opacity bands per source color.
+      const key = `${color}/${Math.floor(index * Math.min(128, text.length) / text.length)}`
+      let group = groups.get(key)
+      if (!group) {
+        const id = `${prefix}-${groups.size}`, highlight = new Highlight()
+        sheet.insertRule(`::highlight(${id}){color:transparent!important;-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration:none!important}`, sheet.cssRules.length)
+        group = { id, index, color, highlight, rule: sheet.cssRules[sheet.cssRules.length - 1] as CSSStyleRule }
+        groups.set(key, group); CSS.highlights.set(id, highlight)
+      }
+      group.highlight.add(snapshot.range)
+    }
+    if (groups.size) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      for (const group of groups.values()) CSS.highlights.delete(group.id)
+      if (groups.size) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet)
+    }
+    const progress = (levels: number[]) => {
+      if (finished || snapshots.some(snapshot => !snapshot.range.startContainer.isConnected || snapshot.range.toString() !== snapshot.text)) return false
+      for (const group of groups.values()) {
+        // Text settles before the last particles: the reference has a readable
+        // message with a short residual drift, rather than a simultaneous cut.
+        const color = `color-mix(in srgb, ${group.color} ${Math.min(1, (levels[group.index] ?? 0) * 2) * 100}%, transparent)`
+        group.rule.style.setProperty('color', color, 'important')
+        group.rule.style.setProperty('-webkit-text-fill-color', color, 'important')
+      }
+      return true
+    }
+    return { progress, finish }
+  }
   function draw() {
     if (disposed) return
     const bounds = new Map<Element, { left: number; top: number; right: number; bottom: number } | null>()
@@ -83,8 +127,8 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     }
     const shapes: string[] = []
     type Box = { x: number; y: number; width: number; height: number }
-    const inkAreas: { key: object; rects: Box[]; clip: string }[] = []
-    function cover(parent: Element, rectangles: DOMRectList | DOMRect[], shapes: string[], boxes?: Box[]) {
+    const inkAreas: { key: object; rects: Box[]; clip: string; releaseClip: string }[] = []
+    function cover(parent: Element, rectangles: DOMRectList | DOMRect[], shapes: string[], boxes?: Box[], releaseShapes?: string[]) {
       const limit = visibleBounds(parent)
       if (!limit) return
       for (const r of Array.from(rectangles)) {
@@ -94,15 +138,18 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
         const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
         if (hit && hit !== host && !parent.contains(hit) && !hit.contains(parent)) continue
         shapes.push(rect(left, top, right, bottom))
+        // Let departing particles travel beyond the glyph box, while still
+        // respecting the viewport and any actual scrolling/clipping ancestor.
+        releaseShapes?.push(rect(Math.max(limit.left, left - 64), Math.max(limit.top, top - 64), Math.min(limit.right, right + 64), Math.min(limit.bottom, bottom + 64)))
         boxes?.push({ x: left, y: top, width: right - left, height: bottom - top })
       }
     }
     const live = new Set<object>()
-    function surface(key: object, geometry: string[], boxes: Box[], reveal?: () => void, field = false) {
+    function surface(key: object, geometry: string[], boxes: Box[], release: string[], text: Range[], reveal?: () => void, field = false) {
       const d = geometry.join('')
       if (!d) return
       live.add(key); shapes.push(d)
-      inkAreas.push({ key, rects: boxes, clip: d })
+      inkAreas.push({ key, rects: boxes, clip: d, releaseClip: release.join('') || d })
       let item = surfaces.get(key)
       if (!item) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
@@ -113,16 +160,18 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
           const current = surfaces.get(key)
           if (!current?.reveal) return
           // Consume this click before exposing an underlying link or control.
-          ink.reveal(key)
+          const fade = fadeText(current.text)
+          const point = event instanceof MouseEvent && event.detail > 0 ? { x: event.clientX, y: event.clientY } : undefined
+          ink.reveal(key, point, fade.progress, fade.finish)
           current.reveal()
         }
         path.addEventListener('click', activate)
         path.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') { if (!event.repeat) activate(event); else event.preventDefault() }
         })
-        masks.append(path); item = { path }; surfaces.set(key, item)
+        masks.append(path); item = { path, text }; surfaces.set(key, item)
       }
-      item.reveal = reveal
+      item.reveal = reveal; item.text = text
       if (item.path.getAttribute('d') !== d) item.path.setAttribute('d', d)
       if (reveal) {
         item.path.setAttribute('role', 'button'); item.path.setAttribute('tabindex', '0')
@@ -130,23 +179,26 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
       } else { item.path.removeAttribute('role'); item.path.removeAttribute('tabindex'); item.path.removeAttribute('aria-label') }
     }
     for (const region of regions) {
-      const geometry: string[] = []
+      const geometry: string[] = [], release: string[] = []
       for (const range of region.ranges) {
         const parent = range.startContainer.parentElement
-        if (parent?.isConnected) cover(parent, range.getClientRects(), geometry)
+        if (parent?.isConnected) cover(parent, range.getClientRects(), geometry, undefined, release)
       }
       if (!geometry.length) continue
-      const boxes: Box[] = []
+      const boxes: Box[] = [], text: Range[] = []
       for (const range of glyphs.get(region.key) ?? []) {
         const parent = range.startContainer.parentElement
-        if (parent?.isConnected) cover(parent, range.getClientRects(), [], boxes)
+        if (parent?.isConnected) {
+          cover(parent, range.getClientRects(), [], boxes)
+          while (text.length < boxes.length) text.push(range)
+        }
       }
-      surface(region.key, geometry, boxes, region.reveal)
+      surface(region.key, geometry, boxes, release, text, region.reveal)
     }
     for (const field of fields) if (field.isConnected) {
-      const geometry: string[] = []
+      const geometry: string[] = [], release: string[] = []
       const fieldBoxes: Box[] = [], boxes: Box[] = []
-      cover(field, [field.getBoundingClientRect()], geometry, fieldBoxes)
+      cover(field, [field.getBoundingClientRect()], geometry, fieldBoxes, release)
       // Field values stay unread. Feed uniformly sized cells to the same
       // particle renderer while covering the field's entire visible area.
       for (const box of fieldBoxes) {
@@ -156,7 +208,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
           })
         }
       }
-      surface(field, geometry, boxes, () => {
+      surface(field, geometry, boxes, release, [], () => {
         revealedFields.add(field); fieldsRevealed++
         field.setAttribute(revealedAttribute, '')
         restoreField(field); fields = fields.filter(item => item !== field)
@@ -186,9 +238,14 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     needsDraw = true
     if (!frame) frame = requestAnimationFrame(tick)
   }
+  function geometryChanged() {
+    // Stop the short decorative tail when its viewport geometry is invalidated;
+    // never leave a departing cloud at an old scroll/resize position.
+    ink.cancelReveals(); schedule()
+  }
   const events = ['scroll', 'resize', 'load', 'animationstart', 'transitionrun']
-  for (const event of events) window.addEventListener(event, schedule, true)
-  document.fonts.addEventListener('loadingdone', schedule)
+  for (const event of events) window.addEventListener(event, geometryChanged, true)
+  document.fonts.addEventListener('loadingdone', geometryChanged)
   function restoreField(field: Element) {
     if (!inert.has(field)) return
     const previous = inert.get(field)
@@ -233,8 +290,8 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
   }
   function dispose() {
     disposed = true; cancelAnimationFrame(frame); resize.disconnect()
-    for (const event of events) window.removeEventListener(event, schedule, true)
-    document.fonts.removeEventListener('loadingdone', schedule)
+    for (const event of events) window.removeEventListener(event, geometryChanged, true)
+    document.fonts.removeEventListener('loadingdone', geometryChanged)
     CSS.highlights.delete(name)
     for (const field of inert.keys()) restoreField(field)
     for (const field of revealedFields) field.removeAttribute(revealedAttribute)

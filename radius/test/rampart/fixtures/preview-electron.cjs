@@ -84,7 +84,10 @@ async function run() {
   })`)
   const capture = async name => {
     await evaluate(contents, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))')
-    const image = await contents.capturePage()
+    const viewport = await evaluate(contents, '({width:innerWidth,height:innerHeight})')
+    // capturePage returns physical pixels on Retina displays; geometry and
+    // crop assertions use CSS pixels. Normalize both controls and test frames.
+    const image = (await contents.capturePage()).resize(viewport)
     writeFileSync(join(dir, name + '.png'), image.toPNG())
     return image
   }
@@ -127,8 +130,27 @@ async function run() {
   }
   const centerOf = selector => evaluate(contents, `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)} })()`)
   const namePoint = await centerOf('#customer b')
+  const nameRect = await evaluate(contents, `(() => { const r=document.querySelector('#customer b').getBoundingClientRect();return {x:Math.floor(r.x),y:Math.floor(r.y),width:Math.ceil(r.width),height:Math.ceil(r.height)} })()`)
+  const adoptedBefore = await evaluate(contents, 'document.adoptedStyleSheets.length')
+  const redStrength = image => {
+    const bytes = image.toBitmap(); let total = 0
+    for (let index = 0; index < bytes.length; index += 4) total += Math.max(0, bytes[index + 2] - Math.max(bytes[index], bytes[index + 1]))
+    return total
+  }
   clickAt(namePoint.x, namePoint.y)
+  await until(async () => await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing') === '1', 'particle departure starts')
+  await delay(100)
+  const middle = await capture('ink-reveal-middle')
+  const middleStrength = redStrength(middle.crop(nameRect))
+  const fullStrength = redStrength(before.crop(nameRect))
+  assert(middleStrength > fullStrength * .01 && middleStrength < fullStrength * .95,
+    `text fades in rather than popping on: ${middleStrength}/${fullStrength}`)
+  assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.revealing'), '1', 'particle tail outlives normal 80ms control feedback')
+  if (process.env.RAMPART_RECORD_DEMO) {
+    for (let index = 0; index < 16; index++) { await capture(`ink-reveal-${String(index).padStart(3,'0')}`); await delay(20) }
+  }
   await until(async () => await masked('#customer') === '', 'native click reveals one detail')
+  assert.equal(await evaluate(contents, 'document.adoptedStyleSheets.length'), adoptedBefore, 'completed text fade releases its stylesheet')
   assert.match(await masked('#email'), /elena\.marquez@example\.net/, 'neighbor remains masked')
   assert.deepEqual(await layout(), baseline, 'revealing text preserves native line geometry')
   assert(redPixels(await capture('ink-revealed')) > 50, 'clicked detail really renders its original glyphs')
@@ -137,7 +159,7 @@ async function run() {
   contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
   await until(async () => await masked('#email') === '', 'keyboard reveal')
-  result.cases.push('native click and keyboard reveal individual details; neighboring coverage and DOM geometry preserved')
+  result.cases.push('native click and keyboard reveal individual details; rendered glyph fade and longer particle tail; neighboring coverage and DOM geometry preserved; temporary styles released')
 
   await evaluate(contents, 'document.querySelector("#new").textContent="Customer: Daniel Okafor. Email: daniel.okafor@example.net"')
   await until(async () => (await masked('#new')).includes('daniel.okafor'), 'dynamic coverage')
@@ -150,6 +172,15 @@ async function run() {
   assert.equal(await evaluate(contents, 'document.querySelector("#dropdown").inert'), false)
   assert.equal(await badge(), undefined)
   result.cases.push('live text reclassified; unchanged public blocks remain visible; original form values and interactivity preserved')
+
+  await service.toggle(contents)
+  clickAt(namePoint.x, namePoint.y)
+  await until(async () => await evaluate(contents, 'document.adoptedStyleSheets.length') > adoptedBefore, 'interruptible text fade starts')
+  await service.toggle(contents)
+  assert.equal(await evaluate(contents, 'document.adoptedStyleSheets.length'), adoptedBefore, 'toggle-off interrupts the fade and removes its stylesheet immediately')
+  assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0, 'toggle-off removes in-flight reveal highlights')
+  assert(redPixels(await capture('ink-reveal-cancelled')) > 100, 'toggle-off restores rendered text during a reveal')
+  result.cases.push('toggle-off during reveal immediately restores text and removes pending particle and glyph effects')
 
   let resolveInference
   let inferenceStarted = false
