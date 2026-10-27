@@ -9,6 +9,7 @@ import type {
   ToolItem,
 } from '@inspector/chat-core'
 import { CappedPre } from '../tools/CappedPre'
+import { CommandOutputArchive } from '../tools/CommandOutputArchive'
 import {
   fileFromShellReadCommand,
   isShellSedCommand,
@@ -1559,6 +1560,10 @@ export function SharedInterleavedExploreView({
           {summaryContent}
         </div>
       )}
+
+      {items.map((entry) => entry.kind === 'tool'
+        ? <CommandOutputArchive key={entry.key} payload={entry.payload} />
+        : null)}
 
       <MeasuredDisclosure open={showContent}>
         <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
