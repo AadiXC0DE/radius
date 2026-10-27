@@ -758,7 +758,9 @@ export function projectCanonicalRadiusEventToAgentEvents(event: CanonicalRadiusA
       const request = event.payload.request as AgentPermissionRequest | undefined
       const isQuestion = request?.kind === 'question'
       const mcp = request?.details?.mcp
-      const isMcpApproval = Boolean(mcp)
+      // Codex emits a standalone confirmation row. Claude attaches MCP details
+      // to the actual tool call, which must remain active until its result arrives.
+      const isMcpApproval = Boolean(mcp) && request?.provider === 'codex'
       const decision = stringPayload(event.payload.decision)
       const questionCount = Math.max(request?.questions?.length ?? 0, 1)
       const questionNoun = questionCount === 1 ? 'question' : 'questions'

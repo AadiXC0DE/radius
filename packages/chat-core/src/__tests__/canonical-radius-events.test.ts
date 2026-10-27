@@ -75,6 +75,39 @@ describe('canonical Radius agent events', () => {
     expect(findToolItem(replay.agentItems, 'mcp-permission')).toMatchObject({ status, label })
   })
 
+  it('keeps an approved Claude MCP call running until its real result arrives', () => {
+    const toolId = 'claude-tool-use-1'
+    const toolName = 'mcp__fixture__search_notes'
+    const tool = { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: 'fixture', toolName: 'search_notes' } }
+    const request = {
+      permissionId: 'claude-permission-1', requestId: 'request', provider: 'claude-code',
+      summary: 'Allow the fixture MCP server to run search_notes?',
+      details: { mcp: { serverName: 'fixture', arguments: { query: 'synthetic' } } },
+      decisions: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
+    }
+    const events = [
+      event(1, 'tool.started', { toolId, toolName, label: 'Search notes', tool }),
+      event(2, 'permission.requested', { toolId, toolName, tool, request }),
+      event(3, 'permission.resolved', { toolId, toolName, tool, request, decision: 'allow_once' }),
+      // Claude may re-emit the start after permission; this cannot finish or rename the call.
+      event(4, 'tool.started', { toolId, toolName, label: 'Search notes', tool }),
+    ]
+    const reducer = new RadiusAgentEventReducer()
+    const approved = findToolItem(reducer.apply(events.slice(0, 3)).agentItems, toolId)
+    expect(approved).toMatchObject({ status: 'started', toolName })
+    expect(approved?.label).not.toBe('Approved MCP request')
+    const running = findToolItem(reducer.apply(events.slice(3)).agentItems, toolId)
+    expect(running).toMatchObject({ status: 'started', toolName, label: 'Search notes' })
+    expect(running?.permissionRequest).toBeUndefined()
+    const completed = event(5, 'tool.completed', {
+      toolId, toolName, label: 'Search notes', tool,
+      result: { content: [{ type: 'text', text: 'Found notes' }] },
+    })
+    expect(findToolItem(reducer.apply([completed]).agentItems, toolId)).toMatchObject({ status: 'completed', toolName, label: 'Search notes' })
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify([...events, completed])))
+    expect(findToolItem(replay.agentItems, toolId)).toMatchObject({ status: 'completed', toolName, label: 'Search notes' })
+  })
+
   it('validates required million-user-grade stream fields', () => {
     const value = event(1, 'turn.started')
     expect(isCanonicalRadiusAgentEvent(value)).toBe(true)
