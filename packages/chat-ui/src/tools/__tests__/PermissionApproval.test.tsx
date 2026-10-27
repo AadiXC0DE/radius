@@ -201,3 +201,46 @@ it('guarded approval starts on No, ignores the global Enter shortcut, and accept
     expect(reply).toHaveBeenCalledWith(expect.objectContaining({ decision: 'allow_once', permissionId: 'permission' }))
   } finally { act(() => root.unmount()); container.remove() }
 })
+
+
+it.each([
+  ['allow', 'mcp__fixture__search_notes'],
+  ['deny', 'mcp__fixture__search_notes'],
+  ['allow', 'CodexMcpTool'],
+])('legacy MCP %s for %s uses the shared card and call transport', async (choice, toolName) => {
+  const approveTool = vi.fn()
+  const skipTool = vi.fn()
+  const setApprovalMode = vi.fn()
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  cleanups.push(() => { act(() => root.unmount()); container.remove() })
+  const item: ToolItem = {
+    kind: 'tool', key: 'legacy-call', runId: 'run', callId: 'legacy-call', label: 'Search notes',
+    toolName, status: 'pending',
+  }
+  act(() => root.render(<ToolHostProvider value={{ approvalMode: 'ask_first', approveTool, skipTool, setApprovalMode }}>
+    <McpTool item={item} payload={{ args: { ...(toolName === 'CodexMcpTool' ? { server: 'fixture', name: 'search_notes' } : {}), query: 'meeting notes' } }} />
+  </ToolHostProvider>))
+  expect(container.querySelector('[data-permission-approval-card]')).not.toBeNull()
+  expect(container.textContent).toContain('Allow the fixture MCP server to run tool "search_notes"?')
+  expect(container.querySelector('dd')?.textContent).toBe('meeting notes')
+  expect(container.textContent).not.toContain('Run MCP Tool')
+  expect(container.textContent).not.toContain('Always allow all tools')
+  const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${choice === 'allow' ? 'Allow once' : 'Deny'}"]`)!
+  await act(async () => { button.click(); button.click() })
+  expect(choice === 'allow' ? approveTool : skipTool).toHaveBeenCalledExactlyOnceWith('legacy-call', 'run')
+  expect(choice === 'allow' ? skipTool : approveTool).not.toHaveBeenCalled()
+  expect(setApprovalMode).not.toHaveBeenCalled()
+})
+
+it('Claude MCP requests use the server card and plain Deny without requiring guidance', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const item = mcpItem()
+  item.permissionRequest!.provider = 'claude-code'
+  const { container, button } = renderMcp(reply, item)
+  expect(container.querySelector('[data-provider="claude-code"]')).not.toBeNull()
+  expect(container.textContent).not.toContain('Add note')
+  await act(async () => button('Deny').click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
+})

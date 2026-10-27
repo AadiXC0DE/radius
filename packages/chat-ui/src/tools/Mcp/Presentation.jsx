@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { ChevronDown, CornerDownLeft, Layers, LoaderCircle, SkipForward, X } from 'lucide-react';
+import { Layers, LoaderCircle, SkipForward, X } from 'lucide-react';
+import { McpPermissionPrompt } from './PermissionApproval';
 import { getMcpDisplayName } from '../../helpers/mcpDisplay';
 import { LazyChatImage } from '../../components/LazyChatImage';
 const COLLAPSED_LINES = 3;
@@ -102,92 +103,15 @@ function CompactMcpEventRow({ status, displayName, resultText, images, hasError,
         </div>) : null}
     </div>);
 }
-function PendingMcpApprovalCard({ displayName, argsKeys, approvalMode, onApprove, onSkip, onApproveAll, onSetApprovalMode, }) {
-    const [dropdownOpen, setDropdownOpen] = React.useState(false);
-    const dropdownRef = React.useRef(null);
-    React.useEffect(() => {
-        if (!dropdownOpen)
-            return;
-        const handleClickOutside = (event) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-                setDropdownOpen(false);
-            }
-        };
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [dropdownOpen]);
-    return (<div className="my-1.5 rounded-lg border border-neutral-200 bg-white text-xs dark:border-neutral-700 dark:bg-neutral-900">
-      <header className="flex items-center justify-between bg-neutral-50/50 px-3 py-2 text-xs transition-colors duration-150 dark:bg-neutral-800/30">
-        <div className="flex items-center gap-2 overflow-hidden">
-          <div className="relative flex size-4 shrink-0 items-center justify-center">
-            <LoaderCircle className="size-3.5 animate-spin text-neutral-500 dark:text-neutral-400"/>
-          </div>
-          <span className="truncate font-medium text-neutral-700 dark:text-neutral-200">
-            Run MCP Tool
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <button onClick={(event) => {
-            event.stopPropagation();
-            onSkip?.();
-        }} className="cursor-pointer rounded px-2 py-1 text-xs text-neutral-600 transition-colors hover:bg-neutral-200 dark:text-neutral-300 dark:hover:bg-neutral-700">
-            Skip
-          </button>
-          <button onClick={(event) => {
-            event.stopPropagation();
-            onApprove?.();
-        }} className="flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--chat-input-send-bg)] px-2.5 py-1 text-xs font-medium text-[var(--chat-input-send-fg)] transition-colors hover:bg-[var(--chat-input-send-bg-hover)]">
-            Run <CornerDownLeft className="size-3"/>
-          </button>
-        </div>
-      </header>
-
-      <div className="border-t border-neutral-200 px-3 py-2 dark:border-neutral-700/50">
-        <div className="flex items-center justify-between">
-          <div className="mr-2 truncate text-neutral-600 dark:text-neutral-300">
-            <span className="font-mono">{displayName}</span>
-            {argsKeys.length > 0 ? (<span className="ml-2 text-neutral-400 dark:text-neutral-500">({argsKeys.join(', ')})</span>) : null}
-          </div>
-
-          <div className="relative shrink-0" ref={dropdownRef}>
-            <button onClick={(event) => {
-            event.stopPropagation();
-            setDropdownOpen(!dropdownOpen);
-        }} className="flex cursor-pointer items-center gap-1 text-xs text-neutral-500 transition-colors hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200">
-              {approvalMode === 'run_everything' ? 'Run Everything' : 'Ask First'}
-              <ChevronDown className={`size-3 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`}/>
-            </button>
-
-            {dropdownOpen ? (<div className="absolute right-0 top-full z-50 mt-1 min-w-[140px] rounded-md border border-neutral-200 bg-white py-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-800">
-                <button onClick={(event) => {
-                event.stopPropagation();
-                onSetApprovalMode?.('run_everything');
-                onApproveAll?.();
-                setDropdownOpen(false);
-            }} className={`w-full px-3 py-1.5 text-left text-xs hover:bg-neutral-100 dark:hover:bg-neutral-700 ${approvalMode === 'run_everything'
-                ? 'font-medium text-neutral-900 dark:text-neutral-100'
-                : 'text-neutral-600 dark:text-neutral-300'}`}>
-                  Run Everything
-                </button>
-                <button onClick={(event) => {
-                event.stopPropagation();
-                onSetApprovalMode?.('ask_first');
-                setDropdownOpen(false);
-            }} className={`w-full px-3 py-1.5 text-left text-xs hover:bg-neutral-100 dark:hover:bg-neutral-700 ${approvalMode === 'ask_first'
-                ? 'font-medium text-neutral-900 dark:text-neutral-100'
-                : 'text-neutral-600 dark:text-neutral-300'}`}>
-                  Ask First
-                </button>
-              </div>) : null}
-          </div>
-        </div>
-      </div>
-    </div>);
-}
-export function McpToolPresentation({ status, displayName, argsKeys = [], resultText = '', images = [], hasError = false, showIcon = true, approvalMode = 'ask_first', shimmerStyle, onApprove, onSkip, onApproveAll, onSetApprovalMode, onImageClick, }) {
+export function McpToolPresentation({ status, displayName, serverName = 'MCP', toolName, args, argsKeys = [], resultText = '', images = [], hasError = false, showIcon = true, approvalMode = 'ask_first', shimmerStyle, onApprove, onSkip, onApproveAll, onSetApprovalMode, onImageClick, }) {
     if (status === 'pending') {
-        return (<PendingMcpApprovalCard displayName={displayName} argsKeys={argsKeys} approvalMode={approvalMode} onApprove={onApprove} onSkip={onSkip} onApproveAll={onApproveAll} onSetApprovalMode={onSetApprovalMode}/>);
+        return (<McpPermissionPrompt serverName={serverName} summary={`Allow the ${serverName} MCP server to run tool "${toolName || displayName}"?`} arguments={args ?? Object.fromEntries(argsKeys.map((name) => [name, 'Value unavailable']))} onAllow={onApprove} onDeny={onSkip} remember={approvalMode === 'ask_first' && onSetApprovalMode && onApproveAll ? {
+                label: 'Always allow all tools',
+                onAllow: () => {
+                    onSetApprovalMode('run_everything');
+                    return onApproveAll();
+                },
+            } : undefined}/>);
     }
     return (<CompactMcpEventRow status={status} displayName={displayName} resultText={resultText} images={images} hasError={hasError} showIcon={showIcon} shimmerStyle={shimmerStyle} onImageClick={onImageClick}/>);
 }

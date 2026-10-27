@@ -32,7 +32,7 @@ export async function handleCodexMcpApprovalRequest(args: {
   const properties = record(schema?.properties)
   const serverName = typeof params.serverName === 'string' ? params.serverName.trim() : ''
   const message = typeof params.message === 'string' ? params.message.trim() : ''
-  // Only a confirmation can use Run/Skip. Never accept a form whose required
+  // Only a confirmation can use Allow once/Deny. Never accept a form whose required
   // inputs we have not collected, or pretend that an OAuth URL was authorized.
   const isConfirmation = (params.mode === 'form' || params.mode === 'openai/form' || params.mode === 'openaiForm')
     && meta?.codex_approval_kind === 'mcp_tool_call'
@@ -64,9 +64,9 @@ export async function handleCodexMcpApprovalRequest(args: {
       mcp: { serverName, arguments: record(meta.tool_params) },
     },
     decisions: [
-      { id: 'allow_once', label: 'Run' },
+      { id: 'allow_once', label: 'Allow once' },
       ...(remember ? [{ id: 'allow_always' as const, label: remember === 'session' ? 'Allow for this session' : 'Always allow this tool' }] : []),
-      { id: 'deny', label: 'Skip' },
+      { id: 'deny', label: 'Deny' },
     ],
   }
   // Install the waiter first: the renderer can reply synchronously on delivery.
