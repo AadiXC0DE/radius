@@ -15,6 +15,7 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   const chunkSize = 6000, overlap = 512, batchSize = 24, batchCharacters = 12000
   const ignored = 'script,style,noscript,template,textarea,input,select,[contenteditable]'
   const blocks = 'p,div,li,td,th,h1,h2,h3,h4,h5,h6,section,header,footer,label,button,main,article,body'
+  let visibilityDirty = false, visibilityFrame: number | undefined
   const observer = new MutationObserver(changes => changed(changes))
   const observe = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   function ownChange(change: () => void) {
@@ -62,6 +63,9 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     })
   }
   function collect(refreshLayer = false) {
+    visibilityDirty = false
+    if (visibilityFrame !== undefined) document.defaultView?.cancelAnimationFrame(visibilityFrame)
+    visibilityFrame = undefined
     const next = new Map<Element, Group>()
     const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT)
     const displayed = new Map<Element, boolean>()
@@ -133,12 +137,22 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   function changed(changes: MutationRecord[]) {
     const external = changes.filter(change => !layer.owned(change.target))
     if (stopped || !external.length) return
-    // Visibility/class changes can expose previously hidden content. Recollect
-    // while preserving unchanged group identities and their in-flight work.
-    collect(external.some(change => change.type === 'childList' || change.attributeName === 'contenteditable' || change.attributeName === 'type'))
+    if (external.some(change => change.type !== 'attributes' || change.attributeName === 'contenteditable' || change.attributeName === 'type')) {
+      collect(true)
+      return
+    }
+    // CSS may use arbitrary attributes, including aria/data selectors. Retain
+    // those checks, but coalesce separate mutation deliveries before paint.
+    // Geometry-only animations never invalidate the model's group identities.
+    visibilityDirty = true
+    layer.schedule()
+    if (visibilityFrame === undefined && document.defaultView?.requestAnimationFrame) {
+      visibilityFrame = document.defaultView.requestAnimationFrame(() => { if (!stopped && visibilityDirty) collect() })
+    }
   }
   function read(): { revision: number; texts: string[] } | null {
     changed(observer.takeRecords())
+    if (visibilityDirty) collect()
     if (stopped || pending.length) return null
     if (overflow) throw Error('This page is too large for the experimental preview.')
     const candidates = [...groups].filter(([, group]) => group.chunks.some(chunk => !chunk.spans && !chunk.failed))
@@ -163,6 +177,7 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   function current(work: Work) { return !overflow && groups.get(work.block) === work.group }
   function apply(version: number, results: { spans: Span[] }[]) {
     changed(observer.takeRecords())
+    if (visibilityDirty) collect()
     if (stopped || version !== revision || !pending.length) return false
     if (!Array.isArray(results) || results.length !== pending.length) throw Error('Incomplete model result.')
     for (let index = 0; index < results.length; index++) {
@@ -193,13 +208,14 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   }
   function fail(version?: number) {
     changed(observer.takeRecords())
+    if (visibilityDirty) collect()
     if (stopped || (version !== undefined && version !== revision)) return
     for (const work of pending) if (current(work)) work.chunk.failed = true
     pending = []; paint()
   }
   // Media queries can reveal text without a DOM mutation.
   function resized() { if (!stopped) collect() }
-  function dispose() { stopped = true; observer.disconnect(); document.defaultView?.removeEventListener('resize', resized); layer.dispose(); groups.clear(); pending = [] }
+  function dispose() { stopped = true; observer.disconnect(); if (visibilityFrame !== undefined) document.defaultView?.cancelAnimationFrame(visibilityFrame); document.defaultView?.removeEventListener('resize', resized); layer.dispose(); groups.clear(); pending = [] }
   try { collect(true); observe(); document.defaultView?.addEventListener('resize', resized) } catch (error) { dispose(); throw error }
   return { read, apply, fail, dispose }
 }

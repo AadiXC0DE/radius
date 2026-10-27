@@ -405,3 +405,23 @@ test('resize queues newly visible text without requiring a DOM mutation', async 
     assert.equal(layer.text, '')
   })
 })
+
+test('separate attribute mutation deliveries coalesce before the next model boundary', async () => {
+  await withPage('<p>Public update</p>', async page => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    assert(preview.apply(first.revision, [{ spans: [] }]))
+    const computed = page.window.getComputedStyle.bind(page.window)
+    let styleReads = 0
+    page.window.getComputedStyle = element => { styleReads++; return computed(element) }
+    const paragraph = page.window.document.querySelector('p')!
+    for (let index = 0; index < 12; index++) {
+      paragraph.setAttribute('aria-label', `Update ${index}`)
+      await Promise.resolve()
+    }
+    assert.equal(styleReads, 0, 'attribute delivery does not synchronously walk the document')
+    assert.equal(preview.read(), null)
+    assert(styleReads > 0 && styleReads < 10, 'one coalesced visibility pass retains arbitrary CSS attribute selectors')
+    assert.equal(layer.text, '')
+    preview.dispose()
+  })
+})
