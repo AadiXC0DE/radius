@@ -74,8 +74,10 @@ export class RampartPreviewService {
     if (this.previews.get(preview.contents.id) !== preview || preview.busy) return
     preview.busy = true
     let revision: number | undefined
+    let backlog = false
     try {
-      const snapshot = await this.evaluate(preview, this.owned(preview, `${STATE}.read()`)) as { revision: number; texts: string[] } | null
+      const snapshot = await this.evaluate(preview, this.owned(preview, `${STATE}.next()`)) as { revision: number; texts: string[] } | null
+      backlog = true
       if (snapshot && this.previews.get(preview.contents.id) === preview) {
         revision = snapshot.revision
         const results = await this.model.classify(snapshot.texts)
@@ -83,14 +85,16 @@ export class RampartPreviewService {
         await this.evaluate(preview, this.owned(preview, `${STATE}.apply(${snapshot.revision}, ${JSON.stringify(results)})`))
       }
     } catch {
+      backlog = false
       if (this.previews.get(preview.contents.id) === preview) {
         await this.evaluate(preview, this.owned(preview, `${STATE}.fail(${revision})`)).catch(() => {})
       }
     } finally {
       preview.busy = false
       if (this.previews.get(preview.contents.id) === preview) {
-        // Scheduling cadence, not an interaction animation or capture guarantee.
-        preview.timer = setTimeout(() => { void this.scan(preview) }, 250)
+        // Yield between batches without adding 250 ms of artificial latency to
+        // every request. Idle waits live in the renderer; back off on errors.
+        preview.timer = setTimeout(() => { void this.scan(preview) }, backlog ? 0 : 250)
       }
     }
   }

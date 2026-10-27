@@ -148,6 +148,18 @@ async function run() {
     }
   }
   result.cases.push('real model particle masks; original DOM and line geometry retained; private glyph pixels absent; fields inert; other tab unchanged')
+  // Replacing CharacterData with the identical value collapses existing live
+  // Ranges in Chromium. The geometry cache must rebuild despite equal text.
+  await evaluate(contents, `document.querySelector('#customer b').firstChild.data='Elena Marquez';undefined`)
+  await until(async () => await masked('#customer') === 'Elena Marquez', 'same-value text reset remains concealed')
+  const resetInk = await evaluate(contents, `(() => {
+    const r=document.querySelector('#customer b').getBoundingClientRect();
+    const canvas=document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas'),ratio=canvas.width/innerWidth;
+    const pixels=canvas.getContext('2d').getImageData(Math.floor(r.x*ratio),Math.floor(r.y*ratio),Math.ceil(r.width*ratio),Math.ceil(r.height*ratio)).data;
+    return pixels.some((value,index)=>index%4===3&&value>0);
+  })()`)
+  assert(resetInk, 'same-value CharacterData replacement retains particle geometry')
+
   const clickAt = (x, y) => {
     contents.sendInputEvent({ type: 'mouseMove', x, y })
     contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
@@ -224,7 +236,9 @@ async function run() {
   await service.toggle(contents)
   assert.equal(await evaluate(contents, 'document.adoptedStyleSheets.length'), adoptedBefore, 'toggle-off interrupts the fade and removes its stylesheet immediately')
   assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0, 'toggle-off removes in-flight reveal highlights')
-  assert(redPixels(await capture('ink-reveal-cancelled')) > 100, 'toggle-off restores rendered text during a reveal')
+  // DOM cleanup precedes submission of the replacement compositor surface.
+  // capturePage can still return the preceding submitted frame at this point.
+  await until(async () => redPixels(await capture('ink-reveal-cancelled')) > 100, 'toggle-off restores rendered text during a reveal')
   result.cases.push('toggle-off during reveal immediately restores text and removes pending particle and glyph effects')
 
   let resolveInference
@@ -254,6 +268,8 @@ async function run() {
   assert.equal(await masked('#customer'), 'Customer: Elena Marquez', 'unchecked text cannot be revealed by hover or click')
   assert.equal(redPixels((await capture('pending-noninteractive')).crop(nameRect)), 0)
   assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('[aria-label="Reveal protected detail"]').length`), 0, 'unchecked details have no keyboard reveal affordance')
+  assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('.mask').length`), 0, 'pending checks create no particle or hit-target surfaces')
+  assert.equal(await evaluate(contents, `Number(document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas').dataset.particles)`), 0, 'pending loading has no dots')
   finishPending(pendingTexts.map(text => {
     const start = text.indexOf('Elena Marquez')
     return { spans: start < 0 ? [] : [{start,end:start+13}] }
@@ -319,6 +335,27 @@ async function run() {
   await service.toggle(contents)
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   result.cases.push('cached row retains original DOM through removal, reinsertion, and disabling')
+
+  // Reproduce GitHub's layered search input and a blank comment editor with
+  // the real classifier. ARIA-hidden mirror text is still visually sensitive.
+  await contents.loadURL(url + '?field-policy')
+  await evaluate(contents, `document.body.innerHTML='<style>body{padding:40px;background:white;font:24px system-ui}.search{position:relative;height:40px;width:440px}.mirror{position:absolute;inset:0;color:#d00038}.search input{position:absolute;inset:0;background:transparent;color:transparent;width:440px}textarea{display:block;width:440px;height:100px}</style><div class="search"><div id="mirror" class="mirror" aria-hidden="true"><span>is:issue </span><b>state:open</b></div><input id="query" value="is:issue state:open"></div><textarea id="empty" placeholder="Add a comment"></textarea><div id="editor" contenteditable></div>';undefined`)
+  service = new RampartPreviewService(new RampartModelService({workerPath,modelDirectory:process.env.RAMPART_MODEL_DIR}))
+  await service.toggle(contents)
+  await until(async () => !/Checking/.test(await badge()), 'public form check')
+  assert.equal(await masked('#mirror'), '')
+  assert.equal(await evaluate(contents, 'document.querySelector("#query").inert || document.querySelector("#empty").inert || document.querySelector("#editor").inert'), false)
+  assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('.mask').length`), 0)
+  assert(redPixels(await capture('public-search-empty-comment')) > 50, 'public query glyphs remain visibly readable without particles')
+  await evaluate(contents, `document.querySelector('#query').value='fictional@example.net';document.querySelector('#mirror').textContent='fictional@example.net';document.querySelector('#query').dispatchEvent(new Event('input',{bubbles:true}));undefined`)
+  await until(async () => !/Checking/.test(await badge()) && await masked('#mirror') === 'fictional@example.net', 'sensitive mirror and value check')
+  assert.equal(await evaluate(contents, 'document.querySelector("#query").inert'), true)
+  assert.equal(redPixels(await capture('sensitive-search-mirror')), 0, 'the visible mirror glyphs are suppressed, not just the transparent input')
+  assert.equal(await evaluate(contents, 'document.querySelector("#empty").inert'), false)
+  await evaluate(contents, `document.querySelector('#query').value='';document.querySelector('#mirror').textContent='';undefined`)
+  await until(async () => !(await evaluate(contents, 'document.querySelector("#query").inert')), 'clearing a classified field removes its mask')
+  await service.toggle(contents)
+  result.cases.push('real model leaves public search and empty comment editable and dot-free; sensitive input and aria-hidden mirror both concealed; clearing restores control')
 
   // Geometry and motion use a deterministic full-cover model so failures are
   // renderer regressions, independent of changes to model classification.
@@ -408,7 +445,7 @@ async function run() {
   assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").hasAttribute("inert")'), false)
   assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0)
   assert.equal(await badge(), undefined)
-  result.cases.push('Reduced Motion stops drift and re-covers after five seconds without a fade; native touch reveals a field without reading or changing its value; source attribution and dark palette survive serialization; toggle restores prior field interactivity')
+  result.cases.push('Reduced Motion stops drift and re-covers after five seconds without a fade; native touch reveals a classified field without changing its value; source attribution and dark palette survive serialization; toggle restores prior field interactivity')
 
   // Same target approached from different edges: verify actual canvas movement
   // and glyph opacity, not just a reported direction vector or a fired event.
@@ -556,8 +593,8 @@ async function run() {
   // opened after the overlay and modal order that differs from DOM order.
   const dialogHtml = `<style>body{margin:0;padding:24px;background:white;font:20px system-ui}.secret{color:#d00038}dialog{width:460px;padding:24px;background:white;transform:translateX(8px);overflow:hidden}input{width:220px;font:20px system-ui}</style>
     <p id="outside" class="secret">Secret outside</p>
-    <dialog id="second"><p id="secondSecret" class="secret">Secret second</p><input id="secondField" value="fictional"><button>Close second</button></dialog>
-    <dialog id="first"><p id="firstSecret" class="secret">Secret first</p><p id="firstAgain" class="secret">Secret remaining</p><input id="firstField" value="fictional"><button>Close first</button></dialog>`
+    <dialog id="second"><p id="secondSecret" class="secret">Secret second</p><input id="secondField" value="Secret field"><button>Close second</button></dialog>
+    <dialog id="first"><p id="firstSecret" class="secret">Secret first</p><p id="firstAgain" class="secret">Secret remaining</p><input id="firstField" value="Secret field"><button>Close first</button></dialog>`
   const hitMask = selector => evaluate(contents, `(() => {
     const node=document.querySelector(${JSON.stringify(selector)}),range=document.createRange();range.selectNodeContents(node);
     const r=node.matches('input')?node.getBoundingClientRect():range.getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]')?.shadowRoot;
@@ -695,12 +732,14 @@ async function run() {
   finally { missingModel.stop() }
   result.cases.push('corrupt and missing packaged model assets reject inference')
   if (process.env.RAMPART_PACKAGED_RESOURCES) {
-    const wasm = join(dir, 'packaged/app.asar.unpacked/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm')
+    const runtime = join(dir, 'packaged/app.asar.unpacked/node_modules', process.platform === 'darwin' && process.arch === 'x64'
+      ? 'onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'
+      : `onnxruntime-node/bin/napi-v6/${process.platform}/${process.arch}/onnxruntime_binding.node`)
     const unavailableRuntime = new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR })
-    renameSync(wasm, wasm + '.test-hidden')
+    renameSync(runtime, runtime + '.test-hidden')
     try { await assert.rejects(unavailableRuntime.classify(['Customer: Elena Marquez']), /Model unavailable/) }
-    finally { unavailableRuntime.stop(); renameSync(wasm + '.test-hidden', wasm) }
-    result.cases.push('missing packaged WASM fails without workspace or network fallback')
+    finally { unavailableRuntime.stop(); renameSync(runtime + '.test-hidden', runtime) }
+    result.cases.push('missing selected packaged runtime fails without workspace or network fallback')
   }
   result.passed = true
 }

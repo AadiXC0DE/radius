@@ -23,6 +23,9 @@ test('macOS afterPack hook removes quarantined executable hazards before signing
   writeMachO(unpacked, 'node_modules/node-pty/prebuilds/darwin-x64/pty.node')
   writeMachO(unpacked, 'node_modules/node-pty/prebuilds/win32-x64/conpty.node')
   writeMachO(unpacked, 'node_modules/node-pty/build/Release/spawn-helper')
+  writeMachO(unpacked, 'node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/onnxruntime_binding.node')
+  writeMachO(unpacked, 'node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/onnxruntime_binding.node')
+  writeMachO(unpacked, 'node_modules/onnxruntime-node/bin/napi-v6/linux/x64/onnxruntime_binding.node')
   writeMachO(unpacked, 'node_modules/koffi/build/koffi/darwin_arm64/koffi.node')
   writeMachO(unpacked, 'node_modules/koffi/build/koffi/darwin_x64/koffi.node')
   writeMachO(unpacked, 'node_modules/koffi/build/koffi/linux_x64/koffi.node')
@@ -38,6 +41,9 @@ test('macOS afterPack hook removes quarantined executable hazards before signing
     packager: { appInfo: { productFilename: 'Radius' } },
   })
 
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/onnxruntime_binding.node')), true)
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/onnxruntime-node/bin/napi-v6/darwin/x64')), false)
+  assert.equal(existsSync(path.join(unpacked, 'node_modules/onnxruntime-node/bin/napi-v6/linux')), false)
   assert.equal(existsSync(path.join(unpacked, 'node_modules/node-pty/prebuilds/darwin-arm64/pty.node')), true)
   assert.equal(existsSync(path.join(unpacked, 'node_modules/node-pty/prebuilds/darwin-x64')), false)
   assert.equal(existsSync(path.join(unpacked, 'node_modules/node-pty/prebuilds/win32-x64')), false)

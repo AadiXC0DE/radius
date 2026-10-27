@@ -12,7 +12,7 @@ app.on('window-all-closed', () => {})
 let window, service
 const result = { passed: false, electron: process.versions.electron, arch: process.arch, sites: [] }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-const urls = ['https://github.com/electron/electron', 'https://en.wikipedia.org/wiki/Computer']
+const urls = ['https://github.com/electron/electron', 'https://en.wikipedia.org/wiki/Computer', 'https://github.com/electron/electron/issues']
 app.whenReady().then(async () => {
   app.setActivationPolicy('accessory')
   const display = screen.getAllDisplays().find(display => display.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
@@ -43,14 +43,20 @@ app.whenReady().then(async () => {
     assert.equal(new URL(contents.getURL()).hostname, new URL(url).hostname)
     const report = { url, requests:0, textChunks:0, characters:0, spans:0, modelMs:0 }
     const model = new RampartModelService({workerPath:process.env.RAMPART_TEST_WORKER_PATH,modelDirectory:process.env.RAMPART_MODEL_DIR})
+    const reference = process.env.RAMPART_COMPARE_PROVIDERS ? new RampartModelService({workerPath:join(dir,'wasm-model.cjs'),modelDirectory:process.env.RAMPART_MODEL_DIR}) : undefined
+    const differences = []
     service = new RampartPreviewService({
       async classify(texts) {
         report.requests++; report.textChunks+=texts.length; report.characters+=texts.reduce((n,t)=>n+t.length,0)
         const start=Date.now(),results=await model.classify(texts)
         report.modelMs+=Date.now()-start;report.spans+=results.reduce((n,r)=>n+r.spans.length,0)
+        if(reference){
+          const expected=await reference.classify(texts)
+          expected.forEach((value,i)=>{if(JSON.stringify(value)!==JSON.stringify(results[i]))differences.push({text:texts[i],native:results[i],wasm:value})})
+        }
         return results
       },
-      stop() { model.stop() },
+      stop() { model.stop();reference?.stop() },
     })
     await capture('live-'+index+'-before')
     const start=Date.now()
@@ -66,6 +72,18 @@ app.whenReady().then(async () => {
     assert.equal(state.fallback,false)
     assert(report.requests>1 && report.characters>1000, 'real page classification made multiple model requests')
     report.elapsedMs=Date.now()-start;report.state=state
+    report.renderer=await evaluate('globalThis.__radiusRampartPreview.diagnostics()')
+    if(url.endsWith('/issues')){
+      report.search=await evaluate(`(() => {
+        const input=Array.from(document.querySelectorAll('input')).find(input=>input.type!=='hidden'&&input.type!=='password'&&input.getClientRects().length&&input.value.includes('is:issue'));
+        const mirror=input?.closest('.styled-input-container')?.querySelector('.styled-input-content');
+        const ranges=Array.from(CSS.highlights).filter(([key])=>key.startsWith('radius-rampart-')&&!key.includes('-reveal-')).flatMap(([,value])=>Array.from(value));
+        return {found:!!input,mirror:!!mirror,inert:input?.inert,maskedMirror:ranges.some(range=>mirror?.contains(range.startContainer))};
+      })()`)
+      assert(report.search.found&&report.search.mirror,'real GitHub issue search and painted mirror exist')
+      assert.equal(report.search.inert,false,'harmless issue query stays interactive')
+      assert.equal(report.search.maskedMirror,false,'harmless issue query has no mask')
+    }
     await capture('live-'+index+'-after')
     // Follow the page into content below its initial viewport.
     await evaluate('window.scrollTo(0,Math.min(900,document.body.scrollHeight-innerHeight));undefined')
@@ -80,6 +98,7 @@ app.whenReady().then(async () => {
       await capture('live-'+index+'-detail')
     }
     result.sites.push(report)
+    if(reference){report.providerDifferences=differences.length;writeFileSync(join(dir,'public-provider-differences-'+index+'.json'),JSON.stringify(differences,null,2))}
     await service.toggle(contents)
     assert.equal(await evaluate("document.querySelector('[data-radius-rampart]')"),null)
   }

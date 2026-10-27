@@ -6,16 +6,35 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   type Span = { start: number; end: number }
   type Entry = { node: Text; start: number; end: number }
   type Chunk = { start: number; end: number; spans?: Span[]; failed?: boolean }
-  type Group = { text: string; entries: Entry[]; chunks: Chunk[]; spans?: Span[]; revealed: Set<string>; keys: Map<string, object> }
+  type Group = { text: string; entries: Entry[]; chunks: Chunk[]; field?: Element; spans?: Span[]; revealed: Set<string>; keys: Map<string, object> }
   type Work = { block: Element; group: Group; chunk: Chunk }
+  type Snapshot = { revision: number; texts: string[] }
   let groups = new Map<Element, Group>(), pending: Work[] = []
   let revision = 0, stopped = false, overflow = false
+  const timings = { collectMs: 0, paintMs: 0, collections: 0, paints: 0 }
+  let waiting: { resolve(snapshot: Snapshot | null): void; reject(error: unknown): void } | undefined
+  let poll: ReturnType<typeof setTimeout> | undefined
+  function wake() {
+    if (!waiting) return
+    const request = waiting; waiting = undefined; clearTimeout(poll)
+    try { request.resolve(stopped ? null : read()) } catch (error) { request.reject(error) }
+  }
   // These are request budgets, not document-size limits. Large paragraphs use
   // overlapping chunks; the model also windows tokens within each chunk.
   const chunkSize = 6000, overlap = 512, batchSize = 24, batchCharacters = 12000
-  const ignored = 'script,style,noscript,template,textarea,input,select,[contenteditable]'
+  const ignored = 'script,style,noscript,template,textarea,input,select'
+  // Only displayed text values enter the local classifier. Never read password,
+  // hidden, file, or other non-text input values; placeholders are public UI.
+  const fieldsSelector = 'input:not([type]),input[type=text],input[type=search],input[type=email],input[type=tel],input[type=url],input[type=number],textarea,select'
   const blocks = 'p,div,li,td,th,h1,h2,h3,h4,h5,h6,section,header,footer,label,button,main,article,body'
   let visibilityDirty = false, visibilityFrame: number | undefined
+  let fieldValues = new Map<Element, string>()
+  function fieldText(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
+    return field.tagName === 'SELECT' ? Array.from((field as HTMLSelectElement).selectedOptions, option => option.label).join('\n') : field.value
+  }
+  function valuesChanged() {
+    return [...fieldValues].some(([field, value]) => field.isConnected && field.matches(fieldsSelector) && fieldText(field as HTMLInputElement) !== value)
+  }
   const observer = new MutationObserver(changes => changed(changes))
   const observe = () => observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   function ownChange(change: () => void) {
@@ -23,11 +42,12 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     try { change() } finally { if (!stopped) observe() }
   }
   function paint() {
+    const started = performance.now()
     const ranges: Range[] = []
-    const regions: { key: object; ranges: Range[]; revealed?: boolean; reveal?: (visible?: boolean) => void }[] = []
+    const regions: { key: object; ranges: Range[]; field?: Element; pending?: boolean; revealed?: boolean; reveal?: (visible?: boolean) => boolean | void }[] = []
     let count = 0, unchecked = 0, revealed = 0, failed = 0
     for (const [block, group] of groups) {
-      const spans = group.spans ?? [{ start: 0, end: group.text.length }]
+      const spans = group.field && group.spans?.length ? [{ start: 0, end: group.text.length }] : group.spans ?? [{ start: 0, end: group.text.length }]
       if (!group.spans) unchecked++
       if (group.chunks.some(chunk => chunk.failed)) failed++
       for (const span of spans) {
@@ -47,12 +67,14 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
         if (!key) { key = {}; group.keys.set(id, key) }
         // An unchecked whole-block span is temporary. Do not start a reading
         // interval that the model's narrower result would immediately discard.
-        regions.push({ key, ranges: covered, revealed: visible, reveal: overflow || !group.spans ? undefined : (show = true) => {
+        regions.push({ key, ranges: covered, field: group.field, pending: !group.spans, revealed: visible, reveal: overflow || !group.spans ? undefined : (show = true) => {
           changed(observer.takeRecords())
+          if (visibilityDirty || valuesChanged()) collect()
           const current = groups.get(block)
-          if (stopped || !current || current.text !== group.text) return
+          if (stopped || !current || current.text !== group.text) return false
           if (show) current.revealed.add(id); else current.revealed.delete(id)
           paint()
+          return true
         } })
       }
     }
@@ -61,8 +83,10 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
       layer.status(overflow ? 'Page exceeds scan limits; text covered' : failed ? 'Check unavailable; unchecked text covered' :
         unchecked ? `Checking text… ${groups.size - unchecked}/${groups.size} blocks · ${count} details covered` : `${count} details covered${revealed ? ` · ${revealed} revealed` : ''}`)
     })
+    timings.paintMs += performance.now() - started; timings.paints++
   }
   function collect(refreshLayer = false) {
+    const started = performance.now()
     visibilityDirty = false
     if (visibilityFrame !== undefined) document.defaultView?.cancelAnimationFrame(visibilityFrame)
     visibilityFrame = undefined
@@ -85,6 +109,7 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     }
     let node: Node | null, visited = 0, units = 0
     const wasOverflow = overflow
+    fieldValues = new Map()
     overflow = false
     while ((node = walker.nextNode())) {
       // Emergency renderer guard, independent of the much smaller IPC budgets.
@@ -101,6 +126,15 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
       units += textNode.data.length
       if (units > 2000000) { overflow = true; break }
     }
+    if (!overflow) for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(fieldsSelector)) {
+      if (layer.owned(field) || !hasDisplay(field) || /^(hidden|collapse)$/.test(style(field)?.visibility ?? '')) continue
+      const text = fieldText(field)
+      fieldValues.set(field, text)
+      if (!text.trim()) continue
+      next.set(field, { text, field, entries: [], chunks: [], revealed: new Set(), keys: new Map() })
+      units += text.length
+      if (units > 2000000) { overflow = true; break }
+    }
     let same = !overflow && !wasOverflow
     for (const [block, group] of next) {
       const leading = group.text.search(/\S/)
@@ -111,7 +145,7 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
       group.entries = group.entries.map(entry => ({ ...entry, start: entry.start - leading, end: entry.end - leading }))
         .filter(entry => entry.end > 0 && entry.start < group.text.length)
       const previous = groups.get(block)
-      if (previous?.text === group.text) {
+      if (previous?.text === group.text && previous.field === group.field) {
         if (previous.entries.length !== group.entries.length || previous.entries.some((entry, index) =>
           entry.node !== group.entries[index].node || entry.start !== group.entries[index].start || entry.end !== group.entries[index].end)) same = false
         previous.entries = group.entries
@@ -131,8 +165,10 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     }
     same &&= next.size === groups.size
     groups = next
+    timings.collectMs += performance.now() - started; timings.collections++
     if (same && !refreshLayer) layer.schedule()
     else paint()
+    if (!same && waiting) queueMicrotask(wake)
   }
   function changed(changes: MutationRecord[]) {
     const external = changes.filter(change => !layer.owned(change.target))
@@ -150,9 +186,11 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
       visibilityFrame = document.defaultView.requestAnimationFrame(() => { if (!stopped && visibilityDirty) collect() })
     }
   }
-  function read(): { revision: number; texts: string[] } | null {
+  function read(): Snapshot | null {
     changed(observer.takeRecords())
-    if (visibilityDirty) collect()
+    // Programmatic .value assignments do not emit input or DOM mutations.
+    // Reconcile them at the idle polling boundary as well as on input/change.
+    if (visibilityDirty || valuesChanged()) collect()
     if (stopped || pending.length) return null
     if (overflow) throw Error('This page is too large for the experimental preview.')
     const candidates = [...groups].filter(([, group]) => group.chunks.some(chunk => !chunk.spans && !chunk.failed))
@@ -174,10 +212,18 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     }
     return pending.length ? { revision: ++revision, texts: pending.map(({ group, chunk }) => group.text.slice(chunk.start, chunk.end)) } : null
   }
+  async function next(): Promise<Snapshot | null> {
+    const snapshot = read()
+    if (snapshot || stopped) return snapshot
+    if (waiting) throw Error('A scan is already waiting')
+    // DOM/input events wake the awaiting utility request immediately. Polling
+    // remains only for property-only .value writes, which emit no DOM event.
+    return new Promise((resolve, reject) => { waiting = { resolve, reject }; poll = setTimeout(wake, 250) })
+  }
   function current(work: Work) { return !overflow && groups.get(work.block) === work.group }
   function apply(version: number, results: { spans: Span[] }[]) {
     changed(observer.takeRecords())
-    if (visibilityDirty) collect()
+    if (visibilityDirty || valuesChanged()) collect()
     if (stopped || version !== revision || !pending.length) return false
     if (!Array.isArray(results) || results.length !== pending.length) throw Error('Incomplete model result.')
     for (let index = 0; index < results.length; index++) {
@@ -208,14 +254,15 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
   }
   function fail(version?: number) {
     changed(observer.takeRecords())
-    if (visibilityDirty) collect()
+    if (visibilityDirty || valuesChanged()) collect()
     if (stopped || (version !== undefined && version !== revision)) return
     for (const work of pending) if (current(work)) work.chunk.failed = true
     pending = []; paint()
   }
   // Media queries can reveal text without a DOM mutation.
   function resized() { if (!stopped) collect() }
-  function dispose() { stopped = true; observer.disconnect(); if (visibilityFrame !== undefined) document.defaultView?.cancelAnimationFrame(visibilityFrame); document.defaultView?.removeEventListener('resize', resized); layer.dispose(); groups.clear(); pending = [] }
-  try { collect(true); observe(); document.defaultView?.addEventListener('resize', resized) } catch (error) { dispose(); throw error }
-  return { read, apply, fail, dispose }
+  function inputChanged() { if (!stopped) collect() }
+  function dispose() { stopped = true; wake(); clearTimeout(poll); observer.disconnect(); if (visibilityFrame !== undefined) document.defaultView?.cancelAnimationFrame(visibilityFrame); document.defaultView?.removeEventListener('resize', resized); document.removeEventListener('input', inputChanged, true); document.removeEventListener('change', inputChanged, true); layer.dispose(); groups.clear(); fieldValues.clear(); pending = [] }
+  try { collect(true); observe(); document.defaultView?.addEventListener('resize', resized); document.addEventListener('input', inputChanged, true); document.addEventListener('change', inputChanged, true) } catch (error) { dispose(); throw error }
+  return { read, next, apply, fail, dispose, diagnostics: () => ({ ...timings, groups: groups.size }) }
 }

@@ -123,6 +123,7 @@
     "test:rampart:unit": "tsx --tsconfig test/rampart/tsconfig.json --test test/rampart/*.test.ts",
     "test:rampart:live": "RAMPART_LIVE_SITES=1 node --test test/rampart/preview-electron.test.mjs",
     "test:rampart:runtime": "node --test test/rampart/preview-electron.test.mjs",
+    "test:rampart:loading": "RAMPART_LOADING_PROBE=1 node --test test/rampart/preview-electron.test.mjs",
     "verify:packaged-rampart": "node scripts/verify-packaged-rampart.mjs",
     "test:pip": "tsx --test test/pip/*.test.ts",
     "test:profiles": "tsx --tsconfig tsconfig.test.json --test test/profiles/*.test.ts",
@@ -207,7 +208,8 @@
     "tailwind-merge": "^3.4.0",
     "tesseract.js": "^7.0.0",
     "ws": "^8.20.0",
-    "zod": "4.3.6"
+    "zod": "4.3.6",
+    "onnxruntime-node": "1.30.0"
   },
   "optionalDependencies": {
     "@img/sharp-darwin-arm64": "0.34.5",
