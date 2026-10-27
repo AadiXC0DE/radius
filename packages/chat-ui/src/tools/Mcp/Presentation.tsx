@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Layers, LoaderCircle, SkipForward, X } from 'lucide-react'
 
-import { McpPermissionPrompt } from './PermissionApproval'
+import { PermissionApprovalPrompt } from '../PermissionApprovalPrompt'
 import { getMcpDisplayName } from '../../helpers/mcpDisplay'
 import { LazyChatImage } from '../../components/LazyChatImage'
 
@@ -255,8 +255,9 @@ export function McpToolPresentation({
 }: McpToolPresentationProps) {
   if (status === 'pending') {
     return (
-      <McpPermissionPrompt
-        serverName={serverName}
+      <PermissionApprovalPrompt
+        contextLabel={serverName}
+        argumentsLabel="MCP tool arguments"
         summary={`Allow the ${serverName} MCP server to run tool "${toolName || displayName}"?`}
         arguments={args ?? Object.fromEntries(argsKeys.map((name) => [name, 'Value unavailable']))}
         onAllow={onApprove}

@@ -190,13 +190,15 @@ it('guarded approval starts on No, ignores the global Enter shortcut, and accept
   try {
     act(() => root.render(<ToolHostProvider value={{ onPermissionReply: reply }}><PermissionApprovalCard item={item} /></ToolHostProvider>))
     expect(container.textContent).toContain('Add note')
+    expect(container.textContent).toContain('Allow once')
+    expect(container.textContent).not.toContain('Submit')
     expect(container.textContent).not.toContain("don't ask again")
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
     expect(reply).not.toHaveBeenCalled()
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
     expect(reply).not.toHaveBeenCalled()
-    const allow = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim().endsWith('Yes'))!
+    const allow = container.querySelector<HTMLButtonElement>('button[aria-label="Allow once"]')!
     await act(async () => allow.click())
     expect(reply).toHaveBeenCalledWith(expect.objectContaining({ decision: 'allow_once', permissionId: 'permission' }))
   } finally { act(() => root.unmount()); container.remove() }
@@ -243,4 +245,83 @@ it('Claude MCP requests use the server card and plain Deny without requiring gui
   expect(container.textContent).not.toContain('Add note')
   await act(async () => button('Deny').click())
   expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision: 'deny' })
+})
+
+
+function commandItem(provider: 'codex' | 'claude-code' | 'opencode' = 'codex', id = 'command-permission'): ToolItem {
+  return {
+    kind: 'tool', key: id, runId: 'run', callId: 'command-call', label: 'Command', toolName: 'Bash', status: 'pending',
+    permissionRequest: {
+      permissionId: id, requestId: 'request', provider, summary: 'Run npm install',
+      details: { command: 'npm install', cwd: '/workspace/project', reason: 'Install project dependencies' },
+      decisions: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
+    },
+  }
+}
+
+it.each(['codex', 'claude-code', 'opencode'] as const)('%s command approvals use the shared card and retain command context', async (provider) => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container, button } = renderMcp(reply, commandItem(provider))
+  const values = [...container.querySelectorAll('dd')].map((element) => element.textContent)
+  expect(values).toEqual(['npm install', '/workspace/project', 'Install project dependencies'])
+  expect(container.textContent).not.toContain('Submit')
+  expect(container.textContent).not.toContain('Skip')
+  expect(container.querySelector('[data-permission-approval-card]')?.className).toContain('rounded-[20px]')
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(reply).not.toHaveBeenCalled()
+  await act(async () => button('Allow once').click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'command-permission', requestId: 'request', decision: 'allow_once' })
+})
+
+it('command approval only displays a remember decision when offered and retains its scope', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const item = commandItem()
+  item.permissionRequest!.decisions.push({ id: 'allow_always', label: 'Allow for this session', description: 'Applies only to this session' })
+  const { button, container } = renderMcp(reply, item)
+  expect(button('Allow for this session').title).toBe('Applies only to this session')
+  expect(container.textContent).not.toContain('Always allow')
+  await act(async () => button('Allow for this session').click())
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'command-permission', requestId: 'request', decision: 'allow_always' })
+})
+
+it('file approvals preserve every path as visible rows in the shared card', () => {
+  const item = commandItem()
+  item.permissionRequest!.summary = 'Allow file changes'
+  item.permissionRequest!.details = { files: ['/project/one.ts', '/project/two.ts'], cwd: '/project' }
+  const { container } = renderMcp(vi.fn(), item)
+  expect([...container.querySelectorAll('dt')].map((element) => element.textContent)).toEqual(['cwd', 'files'])
+  expect(container.textContent).toContain('/project/one.ts')
+  expect(container.textContent).toContain('/project/two.ts')
+})
+
+it('Claude can deny directly or add a note without Enter in that note approving anything', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container, button, render } = renderMcp(reply, commandItem('claude-code'))
+  await act(async () => button('Deny').click())
+  expect(reply).toHaveBeenLastCalledWith({ permissionId: 'command-permission', requestId: 'request', decision: 'deny' })
+  render(commandItem('claude-code', 'next-command'))
+  await act(async () => button('Add note').click())
+  const textarea = container.querySelector('textarea')!
+  expect(document.activeElement).toBe(textarea)
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Use pnpm instead')
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  expect(reply).toHaveBeenCalledTimes(1)
+  await act(async () => button('Deny').click())
+  expect(reply).toHaveBeenLastCalledWith({ permissionId: 'next-command', requestId: 'request', decision: 'deny', guidance: 'Use pnpm instead' })
+  render(commandItem('claude-code', 'third-command'))
+  expect(container.querySelector('textarea')).toBeNull()
+  expect(button('Allow once').disabled).toBe(false)
+})
+
+it('command delivery failures permit retry while duplicate replies remain blocked', async () => {
+  const reply = vi.fn().mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValue({ ok: true })
+  const { container, button } = renderMcp(reply, commandItem())
+  await act(async () => { button('Allow once').click(); button('Deny').click() })
+  expect(reply).toHaveBeenCalledTimes(1)
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Connection lost')
+  await act(async () => button('Deny').click())
+  expect(reply).toHaveBeenLastCalledWith({ permissionId: 'command-permission', requestId: 'request', decision: 'deny' })
 })

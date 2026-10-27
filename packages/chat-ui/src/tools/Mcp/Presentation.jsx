@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Layers, LoaderCircle, SkipForward, X } from 'lucide-react';
-import { McpPermissionPrompt } from './PermissionApproval';
+import { PermissionApprovalPrompt } from '../PermissionApprovalPrompt';
 import { getMcpDisplayName } from '../../helpers/mcpDisplay';
 import { LazyChatImage } from '../../components/LazyChatImage';
 const COLLAPSED_LINES = 3;
@@ -105,7 +105,7 @@ function CompactMcpEventRow({ status, displayName, resultText, images, hasError,
 }
 export function McpToolPresentation({ status, displayName, serverName = 'MCP', toolName, args, argsKeys = [], resultText = '', images = [], hasError = false, showIcon = true, approvalMode = 'ask_first', shimmerStyle, onApprove, onSkip, onApproveAll, onSetApprovalMode, onImageClick, }) {
     if (status === 'pending') {
-        return (<McpPermissionPrompt serverName={serverName} summary={`Allow the ${serverName} MCP server to run tool "${toolName || displayName}"?`} arguments={args ?? Object.fromEntries(argsKeys.map((name) => [name, 'Value unavailable']))} onAllow={onApprove} onDeny={onSkip} remember={approvalMode === 'ask_first' && onSetApprovalMode && onApproveAll ? {
+        return (<PermissionApprovalPrompt contextLabel={serverName} argumentsLabel="MCP tool arguments" summary={`Allow the ${serverName} MCP server to run tool "${toolName || displayName}"?`} arguments={args ?? Object.fromEntries(argsKeys.map((name) => [name, 'Value unavailable']))} onAllow={onApprove} onDeny={onSkip} remember={approvalMode === 'ask_first' && onSetApprovalMode && onApproveAll ? {
                 label: 'Always allow all tools',
                 onAllow: () => {
                     onSetApprovalMode('run_everything');
