@@ -37,10 +37,11 @@ function ageLabel(timestamp) {
     return `${Math.floor(seconds / 86400)}d ago`;
 }
 /** Surface-local selection; the parent and its composer stay mounted in both views. */
-export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read, children }) {
+export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }) {
     const fallback = React.useMemo(() => collectCodexSubagents(runs), [runs]);
     const [selection, setSelection] = React.useState(null);
-    const selected = selection?.conversationId === conversationId ? selection : null;
+    const selected = page ?? (selection?.conversationId === conversationId ? selection : null);
+    const [openError, setOpenError] = React.useState(null);
     const [snapshot, setSnapshot] = React.useState(null);
     const [retry, setRetry] = React.useState(0);
     const snapshotForConversation = snapshot?.conversationId === conversationId ? snapshot : null;
@@ -52,7 +53,15 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
         }
         return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
     }, [fallback, snapshotForConversation]);
-    const open = React.useCallback((threadId) => setSelection({ conversationId, threadId }), [conversationId]);
+    const open = React.useCallback((threadId) => {
+        if (!onOpen) {
+            setSelection({ conversationId, threadId });
+            return;
+        }
+        setOpenError(null);
+        void Promise.resolve().then(() => onOpen(threadId, agents.find(child => child.threadId === threadId)?.name))
+            .catch(() => setOpenError('Could not open the subagent tab. Try again.'));
+    }, [conversationId, onOpen, agents]);
     const selectedId = selected?.threadId;
     const detail = selectedId && snapshotForConversation?.detail?.threadId === selectedId ? snapshotForConversation.detail : undefined;
     const agent = agents.find(child => child.threadId === selectedId);
@@ -73,7 +82,7 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
                     return;
                 setSnapshot({ conversationId, agents: result.agents, detail: result.detail,
                     error: result.ok ? selectedId && !result.detail ? 'This subagent transcript has not been captured yet.' : undefined : result.error ?? 'Could not load subagents.' });
-                if (isStreaming || result.agents.some(child => child.status === 'running'))
+                if (isStreaming || (page && !result.agents.length && result.ok) || result.agents.some(child => child.status === 'running'))
                     timer = setTimeout(refresh, 1000);
             }
             catch (error) {
@@ -84,7 +93,7 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
         }
         void refresh();
         return () => { cancelled = true; clearTimeout(timer); };
-    }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry]);
+    }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry, page]);
     const active = agents.filter(child => child.status === 'running');
     const done = agents.filter(child => child.status === 'completed');
     const hasSummary = !selected && active.length + done.length > 0;
@@ -93,12 +102,12 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
     <span className="codex-subagent-age">{child.status === 'failed' ? 'Failed' : child.status === 'interrupted' ? 'Interrupted' : ageLabel(child.updatedAt)}</span>
   </button>);
     return <CodexSubagentContext.Provider value={open}>
-    <div className="codex-subagent-workspace" data-subagents-open={selected ? 'true' : 'false'}>
+    <div className="codex-subagent-workspace" data-subagent-page={page ? 'true' : undefined} data-subagents-open={selected ? 'true' : 'false'}>
       {selected ? <section className="codex-subagent-pane" aria-label="Subagents">
-        <header className="codex-subagent-pane-header"><span>Subagents</span><button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button></header>
+        <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button> : null}</header>
         {selectedId ? <>
           <header className="codex-subagent-detail-header">
-            <button type="button" aria-label="Back to subagents" onClick={() => setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
+            <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
             <CodexSubagentAvatar threadId={selectedId} size={20}/><span>{agent?.name ?? 'Subagent'}</span>
             <span className="codex-subagent-model">{formatSubagentModel(agent?.model, agent?.reasoningEffort)}</span>
           </header>
@@ -111,10 +120,11 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
           <h2>Done · {done.length}</h2>{list(done)}
         </div>}
       </section> : null}
-      <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
+      {!page ? <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
         {children}
-      </div>
-      {hasSummary ? <aside className="codex-subagent-summary-rail"><button type="button" className="codex-subagent-summary" aria-label="Open subagents" onClick={() => setSelection({ conversationId, threadId: null })}>
+      </div> : null}
+      {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
+      {hasSummary ? <aside className="codex-subagent-summary-rail"><button type="button" className="codex-subagent-summary" aria-label="Open subagents" onClick={() => open(null)}>
           <span>Subagents</span><span className="codex-subagent-summary-counts">
             <span className="codex-subagent-avatars">{(active.length ? active : done).slice(0, 3).map(child => <CodexSubagentAvatar key={child.threadId} threadId={child.threadId}/>)}</span>
             <span>{active.length ? `${active.length} working` : `${done.length} done`}</span>

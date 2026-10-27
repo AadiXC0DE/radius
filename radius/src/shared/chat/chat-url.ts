@@ -24,6 +24,29 @@ export function buildRadiusCoreChatPageUrl(chatId: string): string {
   }) ?? buildChatPageUrl(chatId)
 }
 
+export interface CodexSubagentPageRoute {
+  conversationId: string
+  threadId: string | null
+  name: string
+}
+
+/** Keep the parent id for scoped history access; the child never becomes a new conversation. */
+export function buildCodexSubagentPageUrl(conversationId: string, threadId: string | null, name?: string): string {
+  const url = new URL(buildRadiusCoreChatPageUrl(conversationId))
+  url.searchParams.set('subagent', threadId ?? '')
+  if (threadId && name?.trim()) url.searchParams.set('subagentName', name.trim())
+  return url.toString()
+}
+
+export function parseCodexSubagentPageUrl(rawUrl: string | undefined | null): CodexSubagentPageRoute | null {
+  const conversationId = parseChatPageUrl(rawUrl)
+  if (!conversationId || !rawUrl) return null
+  const url = new URL(rawUrl)
+  if (!url.searchParams.has('subagent')) return null
+  const threadId = url.searchParams.get('subagent')?.trim() || null
+  return { conversationId, threadId, name: threadId ? url.searchParams.get('subagentName')?.trim() || 'Subagent' : 'Subagents' }
+}
+
 export function parseChatPageUrl(rawUrl: string | undefined | null): string | null {
   if (!rawUrl) return null
   try {

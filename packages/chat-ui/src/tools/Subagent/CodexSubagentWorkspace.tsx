@@ -14,7 +14,11 @@ export interface CodexSubagentWorkspaceProps {
   runs: readonly AgentRunEntry[]
   isStreaming: boolean
   read: ReadCodexSubagents
-  children: React.ReactNode
+  children?: React.ReactNode
+  /** Native split pages own their route; parent surfaces only request an open. */
+  page?: { threadId: string | null }
+  onOpen?: (threadId: string | null, name?: string) => void | Promise<unknown>
+  onBack?: () => void
 }
 
 export function formatSubagentModel(model?: string, effort?: string): string {
@@ -54,10 +58,11 @@ function ageLabel(timestamp: number): string {
 }
 
 /** Surface-local selection; the parent and its composer stay mounted in both views. */
-export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read, children }: CodexSubagentWorkspaceProps) {
+export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }: CodexSubagentWorkspaceProps) {
   const fallback = React.useMemo(() => collectCodexSubagents(runs), [runs])
   const [selection, setSelection] = React.useState<{ conversationId: string; threadId: string | null } | null>(null)
-  const selected = selection?.conversationId === conversationId ? selection : null
+  const selected = page ?? (selection?.conversationId === conversationId ? selection : null)
+  const [openError, setOpenError] = React.useState<string | null>(null)
   const [snapshot, setSnapshot] = React.useState<{ conversationId: string; agents: CodexSubagentSummary[]; detail?: CodexSubagentDetail; error?: string } | null>(null)
   const [retry, setRetry] = React.useState(0)
   const snapshotForConversation = snapshot?.conversationId === conversationId ? snapshot : null
@@ -69,7 +74,12 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
     }
     return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   }, [fallback, snapshotForConversation])
-  const open = React.useCallback((threadId: string) => setSelection({ conversationId, threadId }), [conversationId])
+  const open = React.useCallback((threadId: string | null) => {
+    if (!onOpen) { setSelection({ conversationId, threadId }); return }
+    setOpenError(null)
+    void Promise.resolve().then(() => onOpen(threadId, agents.find(child => child.threadId === threadId)?.name))
+      .catch(() => setOpenError('Could not open the subagent tab. Try again.'))
+  }, [conversationId, onOpen, agents])
   const selectedId = selected?.threadId
   const detail = selectedId && snapshotForConversation?.detail?.threadId === selectedId ? snapshotForConversation.detail : undefined
   const agent = agents.find(child => child.threadId === selectedId)
@@ -86,7 +96,7 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
         if (cancelled) return
         setSnapshot({ conversationId, agents: result.agents, detail: result.detail,
           error: result.ok ? selectedId && !result.detail ? 'This subagent transcript has not been captured yet.' : undefined : result.error ?? 'Could not load subagents.' })
-        if (isStreaming || result.agents.some(child => child.status === 'running')) timer = setTimeout(refresh, 1000)
+        if (isStreaming || (page && !result.agents.length && result.ok) || result.agents.some(child => child.status === 'running')) timer = setTimeout(refresh, 1000)
       } catch (error) {
         if (!cancelled) setSnapshot(previous => ({ conversationId, agents: previous?.conversationId === conversationId ? previous.agents : [],
           error: error instanceof Error ? error.message : 'Could not load subagents.' }))
@@ -94,7 +104,7 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
     }
     void refresh()
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry])
+  }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry, page])
 
   const active = agents.filter(child => child.status === 'running')
   const done = agents.filter(child => child.status === 'completed')
@@ -106,12 +116,12 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
   </button>)
 
   return <CodexSubagentContext.Provider value={open}>
-    <div className="codex-subagent-workspace" data-subagents-open={selected ? 'true' : 'false'}>
+    <div className="codex-subagent-workspace" data-subagent-page={page ? 'true' : undefined} data-subagents-open={selected ? 'true' : 'false'}>
       {selected ? <section className="codex-subagent-pane" aria-label="Subagents">
-        <header className="codex-subagent-pane-header"><span>Subagents</span><button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16} /></button></header>
+        <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16} /></button> : null}</header>
         {selectedId ? <>
           <header className="codex-subagent-detail-header">
-            <button type="button" aria-label="Back to subagents" onClick={() => setSelection({ conversationId, threadId: null })}><ArrowLeft size={16} /></button>
+            <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : setSelection({ conversationId, threadId: null })}><ArrowLeft size={16} /></button>
             <CodexSubagentAvatar threadId={selectedId} size={20} /><span>{agent?.name ?? 'Subagent'}</span>
             <span className="codex-subagent-model">{formatSubagentModel(agent?.model, agent?.reasoningEffort)}</span>
           </header>
@@ -124,11 +134,12 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
           <h2>Done · {done.length}</h2>{list(done)}
         </div>}
       </section> : null}
-      <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
+      {!page ? <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
         {children}
-      </div>
+      </div> : null}
+      {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
       {hasSummary ? <aside className="codex-subagent-summary-rail"><button type="button" className="codex-subagent-summary" aria-label="Open subagents"
-          onClick={() => setSelection({ conversationId, threadId: null })}>
+          onClick={() => open(null)}>
           <span>Subagents</span><span className="codex-subagent-summary-counts">
             <span className="codex-subagent-avatars">{(active.length ? active : done).slice(0, 3).map(child => <CodexSubagentAvatar key={child.threadId} threadId={child.threadId} />)}</span>
             <span>{active.length ? `${active.length} working` : `${done.length} done`}</span>

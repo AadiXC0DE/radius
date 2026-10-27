@@ -9,6 +9,7 @@
 .codex-subagent-pane-header button,.codex-subagent-detail-header button{padding:4px}
 .codex-subagent-model{margin-left:auto;color:var(--theme-text-secondary,#888);font-size:12px}
 .codex-subagent-transcript{display:flex;flex:1;min-height:0;padding:20px 24px 0}
+.codex-subagent-workspace[data-subagent-page] .codex-subagent-pane{position:relative;inset:auto;width:100%;min-width:0;flex:1;border:0}
 .codex-subagent-list{padding:20px 32px;overflow-y:auto;font-size:13px}
 .codex-subagent-list h2{font-size:12px;font-weight:400;color:var(--theme-text-secondary,#888);margin-bottom:14px}
 .codex-subagent-list h2:not(:first-child){margin-top:30px}

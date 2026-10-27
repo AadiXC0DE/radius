@@ -165,6 +165,7 @@ import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
 import { CodexSubagentWorkspace, type CodexSubagentWorkspaceProps } from '@inspector/chat-ui/tools'
+import { buildCodexSubagentPageUrl } from '@shared/chat/chat-url'
 import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
@@ -560,7 +561,12 @@ export function ChatSurfaceCore({
       {controller.subagents && controller.toolHost.conversationId ? (
         <CodexSubagentWorkspace key={controller.toolHost.conversationId}
           conversationId={controller.toolHost.conversationId} runs={controller.subagents.runs}
-          read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}>
+          read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}
+          onOpen={(threadId, name) => {
+            const { conversationId, onOpenLink } = controller.toolHost
+            if (!conversationId || !onOpenLink) throw new Error('The chat tab is unavailable.')
+            return onOpenLink({ kind: 'internal-split', url: buildCodexSubagentPageUrl(conversationId, threadId, name) })
+          }}>
           {surface}
         </CodexSubagentWorkspace>
       ) : surface}

@@ -22,6 +22,7 @@ import '@renderer/shared/styles/browser-shell.css'
 import {
   hasInitialChatComposerFocus,
   parseChatPageUrl,
+  parseCodexSubagentPageUrl,
   stripInitialChatComposerFocus,
 } from '@shared/chat/chat-url'
 import {
@@ -144,7 +145,9 @@ function isChatRenderBenchmarkUrl(): boolean {
   }
 }
 
-if (isChatRenderBenchmarkUrl()) {
+// Child pages never mount a composer, including during the initial bundle load.
+const isSubagentPage = parseCodexSubagentPageUrl(window.location.href) !== null
+if (isChatRenderBenchmarkUrl() || isSubagentPage) {
   dismissPrelaunchBootShell()
 } else {
   // A new page-chat split already has an id, but its birth seed identifies it
@@ -165,8 +168,10 @@ const connectBootstrapSnapshot = () => chatBootstrapSnapshot.connect(
   parseChatPageUrl(window.location.href),
   presentationSeed?.generation ?? null,
 )
-window.addEventListener('electron-contentview-page-ready', connectBootstrapSnapshot, { once: true })
-connectBootstrapSnapshot()
+if (!isSubagentPage) {
+  window.addEventListener('electron-contentview-page-ready', connectBootstrapSnapshot, { once: true })
+  connectBootstrapSnapshot()
+}
 
 // Start fetching/parsing the app immediately behind first paint. The build
 // also emits a <link rel="modulepreload"> for this chunk so the fetch begins

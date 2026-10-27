@@ -18,6 +18,42 @@ const receipt = (activity: string, id = 'child'): ToolItem => ({ key: activity, 
   payload: { args: { activity, agentThreadId: id, agentPath: '/root/output_check', resolvedModel: 'gpt-6-astra', resolvedReasoningEffort: 'low' } } })
 const run = (items: ToolItem[]): AgentRunEntry => ({ key: 'r', runId: 'r', turnIndex: 0, items })
 
+it('opens native split tabs from rows and overview without mounting an inline pane or changing the draft', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const item = receipt('completed')
+  const onOpen = vi.fn()
+  const read = async () => ({ ok: true, agents: collectCodexSubagents([run([item])]) })
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[run([item])]} isStreaming={false} read={read} onOpen={onOpen}>
+      <input defaultValue="Keep my draft" /><SubagentTool item={item} payload={item.payload} />
+    </CodexSubagentWorkspace>))
+    const draft = container.querySelector('input')
+    await act(async () => (container.querySelector('[aria-label="Open subagent Output check"]') as HTMLButtonElement).click())
+    expect(onOpen).toHaveBeenLastCalledWith('child', 'Output check')
+    await act(async () => (container.querySelector('[aria-label="Open subagents"]') as HTMLButtonElement).click())
+    expect(onOpen).toHaveBeenLastCalledWith(null, undefined)
+    expect(container.querySelector('[aria-label="Subagents"]')).toBeNull()
+    expect(container.querySelector('input')).toBe(draft)
+    expect(draft?.value).toBe('Keep my draft')
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('renders a standalone child page without a parent composer or nested close control', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const summary = collectCodexSubagents([run([receipt('completed')])])[0]
+  const read = vi.fn(async () => ({ ok: true, agents: [summary], detail: { ...summary, runs: [run([receipt('completed')])] } }))
+  const onBack = vi.fn()
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[]} isStreaming={false} read={read} page={{ threadId: 'child' }} onBack={onBack} />))
+    expect(read).toHaveBeenLastCalledWith({ conversationId: 'chat', threadId: 'child' })
+    expect(container.querySelector('[data-child-transcript]')).not.toBeNull()
+    expect(container.querySelector('.codex-subagent-parent')).toBeNull()
+    expect(container.querySelector('[aria-label="Close Subagents"]')).toBeNull()
+    await act(async () => (container.querySelector('[aria-label="Back to subagents"]') as HTMLButtonElement).click())
+    expect(onBack).toHaveBeenCalledOnce()
+  } finally { await act(async () => root.unmount()) }
+})
+
 it('opens friendly native rows, active/done overview, and separate child transcript without remounting the parent', async () => {
   const container = document.createElement('div')
   const root = createRoot(container)

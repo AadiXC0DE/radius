@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { buildCodexSubagentPageUrl } from '../../src/shared/chat/chat-url.ts'
 
 import {
   DEFAULT_BROWSER_SHELL_WINDOW_TITLE,
@@ -31,6 +32,14 @@ const EMPTY_STATE = {
   conversationsByScopeId: {},
   conversationHistoryByScopeId: {},
 }
+
+test('subagent tabs and native pane headers keep child names instead of the parent title', () => {
+  const child = buildCodexSubagentPageUrl('parent', 'child', 'Output check')
+  assert.equal(deriveChatTabDisplayMetadata(child, EMPTY_STATE)?.displayTitle, 'Output check')
+  assert.equal(deriveChatAddressBarDisplayMetadata(child, EMPTY_STATE)?.displayTitle, 'Output check')
+  const overview = buildCodexSubagentPageUrl('parent', null)
+  assert.equal(deriveChatTabDisplayMetadata(overview, EMPTY_STATE)?.displayTitle, 'Subagents')
+})
 
 test('non-chat tabs do not receive chat display metadata', () => {
   assert.equal(
