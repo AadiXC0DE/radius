@@ -616,6 +616,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)resolveWithDecision:(NSString*)decision;
 - (void)resolveWithDecision:(NSString*)decision value:(NSString*)value;
 - (void)closeWithoutCallback;
+- (void)setAccessibilityVisible:(BOOL)visible;
 - (void)updateInputAppearanceFocused:(BOOL)focused;
 - (void)setPrimaryButtonEnabledForInput:(BOOL)enabled;
 - (void)primaryClicked:(id)sender;
@@ -787,6 +788,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     self.activationTsfn = nullptr;
     napi_release_threadsafe_function(activationTsfn, napi_tsfn_release);
   }
+  [self setAccessibilityVisible:NO];
   [self.overlayView removeFromSuperview];
   NSView* previousFocusView = self.previousFocusView;
   if (restoreFocus && previousFocusView.window == self.parentWindow &&
@@ -807,6 +809,20 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   self.sourceView = nil;
   self.containerView = nil;
   [WorktreeDialogSessions() removeObjectForKey:self.promptId];
+}
+
+- (void)setAccessibilityVisible:(BOOL)visible {
+  if (!self.parentWindow || !self.overlayView) return;
+  // Native chrome supplies explicit window children. A visual sibling is not
+  // automatically reachable there; change only this session's owned entry.
+  NSMutableArray* children =
+    [(self.parentWindow.accessibilityChildren ?: @[]) mutableCopy];
+  [children removeObjectIdenticalTo:self.overlayView];
+  if (visible) [children addObject:self.overlayView];
+  self.overlayView.accessibilityParent = visible ? self.parentWindow : nil;
+  self.parentWindow.accessibilityChildren = children;
+  NSAccessibilityPostNotification(self.parentWindow,
+                                  NSAccessibilityLayoutChangedNotification);
 }
 
 - (void)updateInputAppearanceFocused:(BOOL)focused {
@@ -2173,6 +2189,9 @@ bool ShowDialogImpl(NSString* promptId,
     [[BSWorktreeDeleteDialogRootView alloc]
       initWithFrame:overlayRect];
   root.session = session;
+  root.accessibilityElement = YES;
+  root.accessibilityRole = NSAccessibilityGroupRole;
+  root.accessibilityLabel = StringFromPayload(payload, @"title", @"Dialog");
   root.dark = IsDarkPayload(payload);
   root.wantsLayer = YES;
   root.layer.backgroundColor = NSColor.clearColor.CGColor;
@@ -2196,6 +2215,7 @@ bool ShowDialogImpl(NSString* promptId,
   InstallKeyMonitor(session);
   InstallParentObservers(session);
   [containerView addSubview:root positioned:NSWindowAbove relativeTo:nil];
+  [session setAccessibilityVisible:YES];
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!session.resolved && session.overlayView && session.containerView) {
       [session.containerView addSubview:session.overlayView
@@ -2218,6 +2238,7 @@ bool SetDialogVisibleImpl(NSString* promptId, bool visible) {
   BSWorktreeDeleteDialogSession* session = WorktreeDialogSessions()[promptId];
   if (!session || session.resolved || !session.overlayView) return false;
   session.overlayView.hidden = !visible;
+  [session setAccessibilityVisible:visible];
   if (!visible) return true;
 
   [session parentFrameChanged];

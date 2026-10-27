@@ -1,3 +1,7 @@
+import composerKeybindings, { type ComposerShortcutAction } from '@inspector/chat-core/composer-keybindings'
+
+const { COMPOSER_SHORTCUTS } = composerKeybindings
+
 // Shared command catalog and keybinding helpers for Radius browser actions.
 //
 // This file is intentionally safe to import from main, preload, renderer,
@@ -85,6 +89,7 @@ export type BrowserTabNumberShortcutId =
   | 'tabs.select-9'
 
 export type BrowserShortcutId =
+  | `chat.${ComposerShortcutAction}`
   | 'actions.open'
   | 'app.open-config'
   | 'help.contact'
@@ -269,6 +274,11 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   { id: 'actions.open', label: 'Actions', description: 'Search and run Radius actions.', category: 'radius', accelerator: 'CommandOrControl+Shift+P' },
   { id: 'app.open-config', label: 'Open config.toml', description: 'Edit settings, shortcuts and Actions in one file.', category: 'radius', accelerator: null, target: 'main' },
   { id: 'help.contact', label: 'Contact the Team', description: 'Get help with Radius.', category: 'help', accelerator: null },
+  ...COMPOSER_SHORTCUTS.map(({ action, label, accelerator }): BrowserShortcutDefinition => ({
+    id: `chat.${action}`, label, accelerator, category: 'radius', target: 'renderer', register: 'never-global',
+    description: action.startsWith('provider-') || action.startsWith('model-select-')
+      ? 'Available while the chat model picker is open.' : 'Available in the focused chat composer or its pickers.',
+  })),
   { id: 'chat.new', label: 'New Chat', description: 'Open a fresh chat.', category: 'radius', accelerator: null },
   { id: 'terminal.new', label: 'New Terminal', description: 'Open an independent terminal.', category: 'radius', accelerator: null },
   { id: 'tabs.split-left', label: 'Add Left Split', description: 'Add a split to the left of the current tab.', category: 'tabs', accelerator: null },

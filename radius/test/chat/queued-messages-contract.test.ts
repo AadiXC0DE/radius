@@ -177,8 +177,8 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(hostOwnedQueueSource, /attachments\.restoreAttachments\(queued\.imageAttachments\)/)
   assert.match(pageSource, /quoteAttachments: queued\.quoteAttachments/)
   assert.match(pageSource, /setQuoteAttachments\(\(current\) => \[\.\.\.current, \.\.\.queued\.quoteAttachments\]\)/)
-  assert.match(bridgeSource, /nativeSteerImageAttachments\(queued\.prepared\.body\)/)
-  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
+  assert.match(bridgeSource, /chatSteerAttachments\(queued\.prepared\.body\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(\{ \.\.\.fallbackQueuedMessage,/)
 
   // Queue-steer owns the queue's single-flight reservation until the harness
   // acknowledges delivery. If the active turn settles during that window,

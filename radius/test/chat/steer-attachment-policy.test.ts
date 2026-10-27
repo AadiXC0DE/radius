@@ -35,14 +35,14 @@ test('native steer policy accepts only materialized image attachments', () => {
   })), false)
 })
 
-test('files and explicit context block steering so the complete payload can queue', () => {
+test('files can steer while explicit context stays queued', () => {
   const file = attachment({
     originalName: 'notes.txt',
     mimeType: 'text/plain',
     attachmentKind: 'text',
     dataUrl: 'data:text/plain;base64,aGVsbG8=',
   })
-  assert.equal(chatSteerBlockReason({ attachments: [file] }), 'non-image attachments require a new turn')
+  assert.equal(chatSteerBlockReason({ attachments: [file] }), null)
   assert.equal(chatSteerBlockReason({ mentionContexts: [{}] }), 'mentions require a new turn')
   assert.equal(chatSteerBlockReason({ attachedPages: [{}] }), 'attached pages require a new turn')
   assert.equal(chatSteerBlockReason({ attachedChatPages: [{}] }), 'attached chats require a new turn')

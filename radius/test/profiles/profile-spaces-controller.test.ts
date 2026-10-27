@@ -69,6 +69,55 @@ test('idle prewarm is bounded, hidden, unselected and reused by an actual switch
   assert.equal(a.destroyed, false, 'previously visited runtimes are never disposable')
 })
 
+test('close invalidation cancels a pending switch without presenting a cold runtime', async () => {
+  const f = fixture(), a = f.windows[0]
+  let release!: () => void
+  f.waits.set('b', new Promise<void>(resolve => { release = resolve }))
+  const pending = f.controller.switchTo(a, 'b')
+  f.controller.cancelPending(a.id)
+  release()
+  await assert.rejects(pending, /cancelled/)
+  assert.deepEqual(f.presentations, [])
+  assert.equal(f.controller.activeWindowFor(a), a)
+})
+
+test('closing the selected runtime preserves its siblings under a surviving physical host', async () => {
+  const f = fixture(), a = f.windows[0]
+  const { window: b } = await f.controller.switchTo(a, 'b')
+  const { window: c } = await f.controller.switchTo(b, 'c')
+  c.destroyed = true
+  f.controller.forget(c.id, { activeWindow: a })
+  assert.equal(f.controller.activeWindowFor(b), a)
+  assert.equal((await f.controller.switchTo(a, 'b')).window, b)
+})
+
+test('temporary unload selections and fallback do not overwrite the restore preference', async () => {
+  const f = fixture(), a = f.windows[0]
+  const { window: b } = await f.controller.switchTo(a, 'b')
+  const { window: c } = await f.controller.switchTo(b, 'c')
+  f.controller.activate(b, { persistSelection: false })
+  b.destroyed = true
+  f.controller.forget(b.id, { activeWindow: a, persistSelection: false })
+  assert.deepEqual(f.selected, ['b', 'c'])
+  f.controller.activate(c, { persistSelection: false })
+  f.controller.activate(c, { persistSelection: true })
+  assert.deepEqual(f.selected, ['b', 'c', 'c'], 'persist even when the surviving selection is unchanged')
+})
+
+test('host teardown dissolves controller mappings without destroying visited runtimes', async () => {
+  const f = fixture(), a = f.windows[0]
+  const { window: b } = await f.controller.switchTo(a, 'b')
+  const { window: c } = await f.controller.switchTo(b, 'c')
+  a.destroyed = true
+  f.controller.forget(a.id, { dissolve: true })
+  assert.equal(f.controller.activeWindowFor(b), b)
+  assert.equal(f.controller.activeWindowFor(c), c)
+  assert.equal(b.destroyed || c.destroyed, false)
+  const reopened = await f.controller.switchTo(b, 'a')
+  assert.equal(reopened.created, true)
+  assert.notEqual(reopened.window, a)
+})
+
 test('foreground input cancels queued prewarming and shares in-flight readiness', async () => {
   const f = fixture(true), a = f.windows[0]
   f.controller.schedulePrewarm(a)

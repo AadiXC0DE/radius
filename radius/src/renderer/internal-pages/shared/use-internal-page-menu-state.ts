@@ -2,11 +2,12 @@ import * as React from 'react'
 
 import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 
-export type InternalPageMenu = 'permissions' | 'model' | 'branch' | 'project' | null
+export type InternalPageMenu = 'permissions' | 'model' | 'branch' | 'project' | 'greeting-project' | null
 
 interface UseDismissInternalPageMenuOptions {
   activeMenu: InternalPageMenu
   cardRef: React.RefObject<HTMLDivElement | null>
+  additionalAnchorRef?: React.RefObject<HTMLElement | null>
   portalOwnerId: string
   onDismiss: () => void
 }
@@ -22,6 +23,7 @@ export interface InternalPageMenuState {
 function useDismissInternalPageMenu({
   activeMenu,
   cardRef,
+  additionalAnchorRef,
   portalOwnerId,
   onDismiss,
 }: UseDismissInternalPageMenuOptions): void {
@@ -31,6 +33,7 @@ function useDismissInternalPageMenu({
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Element) {
+        if (additionalAnchorRef?.current?.contains(target)) return
         if (
           target.closest('.newtab-menu-anchor')
           && cardRef.current?.contains(target)
@@ -85,10 +88,10 @@ function useDismissInternalPageMenu({
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown, true)
     }
-  }, [activeMenu, cardRef, onDismiss, portalOwnerId])
+  }, [activeMenu, additionalAnchorRef, cardRef, onDismiss, portalOwnerId])
 }
 
-export function useInternalPageMenuState(): InternalPageMenuState {
+export function useInternalPageMenuState(additionalAnchorRef?: React.RefObject<HTMLElement | null>): InternalPageMenuState {
   const [activeMenu, setActiveMenu] = React.useState<InternalPageMenu>(null)
   const cardRef = React.useRef<HTMLDivElement | null>(null)
   const portalOwnerId = React.useId()
@@ -121,7 +124,7 @@ export function useInternalPageMenuState(): InternalPageMenuState {
     setActiveMenu(null)
   }, [activeMenu, portalOwnerId])
 
-  useDismissInternalPageMenu({ activeMenu, cardRef, portalOwnerId, onDismiss: closeMenu })
+  useDismissInternalPageMenu({ activeMenu, cardRef, additionalAnchorRef, portalOwnerId, onDismiss: closeMenu })
 
   return { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu }
 }

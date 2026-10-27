@@ -1,0 +1,180 @@
+/** Presentation identity only. Tab/session ownership stays in Electron. */
+export interface StableSpaceWindow {
+  id: number
+  isDestroyed(): boolean
+  setBrowserWindowPresentationHost(host: StableSpaceWindow | null): boolean
+  presentBrowserViewportSource(source: StableSpaceWindow): boolean
+}
+
+type Surface<W> = { host: W; active: W; members: Set<W>; closing: Promise<boolean> | null }
+
+export interface StableSpaceLifecycle<W> {
+  cancelSwitches(window: W): void
+  ready(window: W): Promise<void>
+  requestClose(window: W): Promise<boolean>
+  selected(window: W, persist: boolean): void
+  rehost(window: W): void
+  reportError(error: unknown): void
+}
+
+export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
+  private readonly surfaces = new Map<number, Surface<W>>()
+  private readonly allowedCloses = new Set<number>()
+  private readonly deactivationListeners = new Map<W, Set<() => void>>()
+
+  constructor(private readonly chrome: {
+    present(source: W, target: W): boolean
+    focus(target: W): void
+  }, private readonly lifecycle?: StableSpaceLifecycle<W>) {}
+
+  host(window: W): W { return this.surfaces.get(window.id)?.host ?? window }
+  active(window: W): W { return this.surfaces.get(window.id)?.active ?? window }
+  members(window: W): W[] { return [...(this.surfaces.get(window.id)?.members ?? [window])] }
+  /** One-shot presentation invalidation, never a transfer of profile authority. */
+  onDeactivated(window: W, listener: () => void): () => void {
+    const listeners = this.deactivationListeners.get(window) ?? new Set<() => void>()
+    this.deactivationListeners.set(window, listeners)
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size === 0 && this.deactivationListeners.get(window) === listeners) {
+        this.deactivationListeners.delete(window)
+      }
+    }
+  }
+
+  private notifyDeactivated(window: W): void {
+    const listeners = this.deactivationListeners.get(window)
+    this.deactivationListeners.delete(window)
+    for (const listener of [...(listeners ?? [])]) {
+      try { listener() }
+      catch (error) { console.warn('[spaces] Deactivation listener failed', error) }
+    }
+  }
+  isClosing(window: W): boolean { return Boolean(this.surfaces.get(window.id)?.closing) }
+  interceptClose(window: W): boolean {
+    const surface = this.surfaces.get(window.id)
+    return Boolean(surface && surface.host === window && surface.members.size > 1
+      && !this.allowedCloses.has(window.id))
+  }
+
+  /** Called before a cold runtime loads or attaches native chrome. */
+  attach(source: W, target: W): void {
+    if (source.isDestroyed() || target.isDestroyed()) throw new Error('Space was closed.')
+    const current = this.surfaces.get(source.id)
+    const surface = current ?? { host: source, active: source, members: new Set([source]), closing: null }
+    if (surface.closing) throw new Error('The browser surface is closing.')
+    if (surface.host.isDestroyed()) throw new Error('The Space host was closed.')
+    const existing = this.surfaces.get(target.id)
+    if (existing) {
+      if (existing !== surface) throw new Error('A Space cannot move between browser surfaces.')
+      return
+    }
+    if (!target.setBrowserWindowPresentationHost(surface.host)) {
+      throw new Error('Electron could not retain the complete Space in this window.')
+    }
+    surface.members.add(target)
+    this.surfaces.set(source.id, surface)
+    this.surfaces.set(target.id, surface)
+  }
+
+  present(source: W, target: W): void {
+    if (this.isClosing(source)) throw new Error('The browser surface is closing.')
+    this.commitPresentation(source, target)
+  }
+
+  private commitPresentation(source: W, target: W): void {
+    const surface = this.surfaces.get(source.id)
+    if (!surface || this.surfaces.get(target.id) !== surface || surface.active !== source
+      || surface.host.isDestroyed() || source.isDestroyed() || target.isDestroyed()) {
+      throw new Error('The Space presentation is no longer available.')
+    }
+    if (source === target) return
+    if (!surface.host.presentBrowserViewportSource(target)) throw new Error('Electron rejected the Space presentation.')
+    try {
+      if (!this.chrome.present(source, target)) throw new Error('Native chrome rejected the Space presentation.')
+    } catch (error) {
+      if (!surface.host.presentBrowserViewportSource(source)) {
+        throw new Error('Unable to restore the previous Space presentation.', { cause: error })
+      }
+      throw error
+    }
+    surface.active = target
+    // Both engine and chrome committed. Failed/rolled-back switches above must
+    // not cancel source-owned prompts. Also covers temporary close-vote selection.
+    this.notifyDeactivated(source)
+    // Focus is post-commit. Failure must not roll back only half of the UI.
+    try { this.chrome.focus(target) }
+    catch (error) { console.warn('[spaces] Unable to focus the committed Space', error) }
+  }
+
+  /** Close ordinary runtimes first, host last. Never bypass native unload
+   * cancellation. Already accepted closes remain closed if a later one vetoes. */
+  close(window: W): Promise<boolean> {
+    const surface = this.surfaces.get(window.id)
+    if (!surface || !this.lifecycle) return Promise.reject(new Error('No retained browser surface.'))
+    if (surface.closing) return surface.closing
+    const lifecycle = this.lifecycle
+    const pending = Promise.resolve().then(async () => {
+      lifecycle.cancelSwitches(surface.host)
+      const order = [...surface.members].filter(member => member !== surface.host)
+      order.push(surface.host)
+      for (const member of order) {
+        if (member.isDestroyed()) continue
+        if (surface.host.isDestroyed()) return false
+        await lifecycle.ready(member)
+        if (member.isDestroyed()) continue
+        if (surface.host.isDestroyed()) return false
+        if (surface.active !== member) this.commitPresentation(surface.active, member)
+        lifecycle.selected(member, false)
+        this.allowedCloses.add(member.id)
+        try {
+          if (!await lifecycle.requestClose(member)) return false
+        } finally { this.allowedCloses.delete(member.id) }
+      }
+      return true
+    }).finally(() => {
+      if (surface.closing === pending) surface.closing = null
+      // Unload prompts temporarily select each runtime. Only a surviving
+      // selection (cancelled/failed close) should replace the restore choice.
+      if (!surface.host.isDestroyed() && !surface.active.isDestroyed()) {
+        lifecycle.selected(surface.active, true)
+      }
+    })
+    surface.closing = pending
+    return pending
+  }
+
+  forget(window: W): void { this.closed(window.id) }
+
+  /** Called synchronously at window teardown, before registry cleanup. Native
+   * leases have already returned renderers home; repair app chrome and maps. */
+  closed(windowId: number): { hostClosed: boolean; active: W | null; closing: boolean } | null {
+    for (const window of [...this.deactivationListeners.keys()]) {
+      if (window.id === windowId) this.notifyDeactivated(window)
+    }
+    const surface = this.surfaces.get(windowId)
+    if (!surface) return null
+    const closing = Boolean(surface.closing)
+    this.surfaces.delete(windowId)
+    for (const member of surface.members) if (member.id === windowId) surface.members.delete(member)
+    const hostClosed = surface.host.id === windowId
+    if (hostClosed) {
+      for (const member of surface.members) this.surfaces.delete(member.id)
+      for (const member of surface.members) {
+        if (member.isDestroyed()) continue
+        try { this.lifecycle?.rehost(member) }
+        catch (error) { this.lifecycle?.reportError(error) }
+      }
+      return { hostClosed: true, active: null, closing }
+    } else if (surface.active.id === windowId) {
+      surface.active = surface.host
+      if (!surface.host.isDestroyed()) {
+        try { this.lifecycle?.rehost(surface.host) }
+        catch (error) { this.lifecycle?.reportError(error) }
+      }
+      return { hostClosed: false, active: surface.host, closing }
+    }
+    return { hostClosed: false, active: null, closing }
+  }
+}

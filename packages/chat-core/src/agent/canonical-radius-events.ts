@@ -764,6 +764,10 @@ export function projectCanonicalRadiusEventToAgentEvents(event: CanonicalRadiusA
     case 'permission.cancelled': {
       const request = event.payload.request as AgentPermissionRequest | undefined
       const isQuestion = request?.kind === 'question'
+      const mcp = request?.details?.mcp
+      // Codex emits a standalone confirmation row. Claude attaches MCP details
+      // to the actual tool call, which must remain active until its result arrives.
+      const isMcpApproval = Boolean(mcp) && request?.provider === 'codex'
       const decision = stringPayload(event.payload.decision)
       const questionCount = Math.max(request?.questions?.length ?? 0, 1)
       const questionNoun = questionCount === 1 ? 'question' : 'questions'
@@ -776,21 +780,25 @@ export function projectCanonicalRadiusEventToAgentEvents(event: CanonicalRadiusA
           : `${questionCount === 1 ? 'Question' : 'Questions'} cancelled`
       const toolName = stringPayload(
         event.payload.toolName,
-        isQuestion ? 'CodexRequestUserInput' : 'permission',
+        isQuestion ? 'CodexRequestUserInput' : isMcpApproval ? 'CodexMcpApproval' : 'permission',
       )
       const fallbackTool: ToolMetadata = isQuestion
         ? { kind: 'question', protocol: 'native', isExploreLike: false }
-        : { kind: 'terminal', protocol: 'bash', isExploreLike: false }
+        : mcp
+          ? { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: mcp.serverName, toolName: 'approval' } }
+          : { kind: 'terminal', protocol: 'bash', isExploreLike: false }
       const toolCall: AgentToolCallEvent = {
         ...base,
         type: 'tool_call',
-        subtype: isQuestion
+        subtype: isQuestion || isMcpApproval
           ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'completed' : 'cancelled'
           : event.kind === 'permission.resolved' ? 'started' : 'cancelled',
         callId: stringPayload(event.payload.toolId, stringPayload(event.payload.permissionId, event.eventId)),
         toolName,
-        toolLabel: isQuestion ? questionLabel : request?.summary ?? 'Permission request',
-        labelAuthoritative: isQuestion,
+        toolLabel: isQuestion ? questionLabel : isMcpApproval
+          ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'Approved MCP request' : 'Skipped MCP request'
+          : request?.summary ?? 'Permission request',
+        labelAuthoritative: isQuestion || isMcpApproval,
         ...(isQuestion ? {
           questionResponse: {
             questions: request.questions ?? [],

@@ -14,25 +14,30 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
   {
     id: 'default',
     label: 'Default permissions',
+    description: 'Use the agent’s standard approval policy.',
     shortLabel: 'Default',
     icon: <Hand className="size-3.5" strokeWidth={1.8} />,
   },
   {
     id: 'ask',
     label: 'Ask every time',
+    description: 'Ask before running tools.',
     shortLabel: 'Ask',
     icon: <ShieldQuestion className="size-3.5" strokeWidth={1.8} />,
   },
   {
     id: 'auto-approve',
     label: 'Auto approve',
+    description: 'Automatically approve tool requests.',
     shortLabel: 'Auto',
     icon: <ShieldCheck className="size-3.5" strokeWidth={1.8} />,
   },
   {
     id: 'bypass',
-    label: 'Bypass permissions',
-    shortLabel: 'Bypass',
+    label: 'Full access',
+    shortLabel: 'Full access',
+    description: 'Skip permission checks for this chat.',
+    tone: 'warning',
     icon: <ShieldOff className="size-3.5" strokeWidth={1.8} />,
   },
 ]

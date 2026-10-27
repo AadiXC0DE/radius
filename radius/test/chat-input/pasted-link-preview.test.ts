@@ -104,7 +104,7 @@ test('chat input retains Markdown link destinations in agent-bound text', async 
   assert.match(pastedLinksSource, /return `\[\$\{escapeMarkdownLinkLabel\(text\)\}\]\(\$\{escapeMarkdownLinkHref\(href\)\}\)`/)
   assert.match(
     chatInputSource,
-    /text: currentEditor \? getEditorTextWithMarkdownLinks\(currentEditor\) : value/,
+    /const text = currentEditor \? getEditorTextWithMarkdownLinks\(currentEditor\) : value/,
   )
 })
 

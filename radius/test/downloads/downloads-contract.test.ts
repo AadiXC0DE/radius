@@ -373,7 +373,7 @@ test('downloads route and view-all action use the native Chrome downloads WebUI'
   assert.match(urlsSource, /DOWNLOADS_URL = CHROME_DOWNLOADS_URL/)
   assert.doesNotMatch(urlsSource, /buildRadiusCoreExtensionSurfaceUrl\('downloads'/)
   assert.match(runtimeSource, /resolveInternalPageAlias\(target\)/)
-  assert.match(runtimeSource, /toUserFacingInternalPageUrl\(observedUrl\)/)
+  assert.match(runtimeSource, /toUserFacingInternalPageUrl\(projectedObservedUrl\)/)
   assert.match(triggerSource, /addTab\(CHROME_DOWNLOADS_URL\)/)
   assert.doesNotMatch(triggerSource, /isDownloadsUrl/)
   assert.doesNotMatch(triggerSource, /isViewingDownloadsPage/)
@@ -424,6 +424,23 @@ test('native downloads preserve AppKit content positioning when the popover upda
   assert.match(updateSource, /self\.popover\.contentSize = NSMakeSize\(contentWidth, contentHeight\)/)
   assert.doesNotMatch(updateSource, /contentViewController\.view\.frame\s*=/)
   assert.doesNotMatch(updateSource, /contentViewController\.view\s+setFrame(?:Origin)?:/)
+})
+
+test('native downloads share preview rendering without sharing preview state or actions', () => {
+  const source = readSource('native/macos-downloads/src/macos_downloads_bridge.mm')
+  const show = source.match(/- \(BOOL\)showWithSnapshotJson:[^\n]+\{[\s\S]*?\n\}/)?.[0]
+  const preview = source.match(/- \(void\)renderPreviewWindow \{[\s\S]*?\n\}/)?.[0]
+
+  assert.ok(show)
+  assert.ok(preview)
+  assert.match(show, /\[self rebuildContent\]/)
+  assert.match(preview, /\[self rebuildContent\]/)
+  assert.match(source, /\[DownloadsPopoverController previewController\] showPreviewWindowWithSnapshotJson/)
+  assert.doesNotMatch(source, /\[DownloadsPopoverController sharedController\] showPreviewWindowWithSnapshotJson/)
+  assert.match(source, /instance\.previewOnly = YES/)
+  assert.match(source, /if \(!self\.previewOnly\) EmitAction\(action\)/)
+  assert.match(source, /row\.previewOnly = self\.previewOnly/)
+  assert.match(show, /self\.popover\.appearance = targetWindow\.effectiveAppearance/)
 })
 
 test('native downloads expose completed files as AppKit file drags', () => {

@@ -40,13 +40,13 @@ function makeWindow(id) {
   w.profile = id
   windows.push(w)
   if (!host) host = w
-  else assert(w.setBrowserViewportPresentationHost(host))
+  else assert(w.setBrowserWindowPresentationHost(host))
   for (const method of ['show', 'showInactive', 'hide', 'setBounds', 'setFullScreen']) {
     const original = w[method].bind(w)
     w[method] = (...args) => { if (switching) report.windowMutationsDuringSwitch++; return original(...args) }
   }
   const loaded = (async () => {
-    await w.loadURL('data:text/html,<title>Owned profile renderer</title>')
+    await w.loadURL(`data:text/html,${encodeURIComponent(`<title>Owned profile renderer</title><input id="shell-draft" value="Unsent shell ${id}">`)}`)
     await until(() => w.getBrowserTabs().length === 2 && w.getBrowserTabs().every(t => t.webContents && !t.loading), `tabs ${id}`)
     const tabs = w.getBrowserTabs(), p = profiles.find(p => p.id === id)
     const state = { ...seed, shellId: `retained-${id}`, revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
@@ -143,6 +143,9 @@ app.whenReady().then(async () => {
     assert.deepEqual(w.getBrowserTabs().map(t => ({ id: t.id, windowId: t.windowId, handle: t.webContentsHandleId })), w.identities)
     const t = w.getBrowserTabs()[0]
     assert.equal(await t.webContents.executeJavaScript("document.querySelector('textarea').value"), `Unsent ${w.profile}`)
+    assert.equal(BrowserWindow.fromWebContents(w.webContents), w)
+    assert.equal(w.getBrowserViewportPresentation().mainRendererInHost, true)
+    assert.equal(await w.webContents.executeJavaScript("document.querySelector('#shell-draft').value"), `Unsent shell ${w.profile}`)
   }
   assert.equal(windows.filter(w => w.isVisible()).length, 1)
   assert.deepEqual(host.getNativeWindowHandle(), handle)

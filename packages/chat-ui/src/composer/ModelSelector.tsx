@@ -1086,7 +1086,7 @@ export function ModelSelector({
           else openModelMenu()
         }}
         onFocus={() => onActivate?.()}
-        className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${
+        className={`chat-input-model-toggle inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${
           open
             ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
             : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'
@@ -1416,7 +1416,7 @@ export function ModelSelector({
                     id="model-selector-dropdown"
                     role="menu"
                     tabIndex={-1}
-                    className="fixed w-[288px] overflow-hidden rounded-xl border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
+                    className="fixed w-[288px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[20px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
                     style={{
                       top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
                       bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',
@@ -1705,7 +1705,7 @@ export function ModelSelector({
                     id="model-selector-dropdown"
                     role="menu"
                     tabIndex={-1}
-                    className="fixed w-[200px] rounded-lg border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
+                    className="fixed w-[200px] rounded-[20px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
                     style={{
                       top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
                       bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',

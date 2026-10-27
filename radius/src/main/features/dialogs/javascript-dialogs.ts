@@ -4,6 +4,7 @@ import {
   ipcMain,
   nativeTheme,
 } from 'electron'
+import { profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 import {
   getNativeWorktreeDeleteDialogBridge,
@@ -195,7 +196,7 @@ async function showNativeJavaScriptDialog(
     if (request.kind === 'prompt') {
       const pendingResult = bridge.showWorktreeCreateDialogWithShowFailure(
         promptId,
-        parent.getNativeWindowHandle(),
+        profileSpaceHost(parent).getNativeWindowHandle(),
         nativeJavaScriptPromptPayload(effectiveRequest),
         requestFocusOwner,
       )
@@ -208,7 +209,7 @@ async function showNativeJavaScriptDialog(
 
     const pendingDecision = bridge.showWorktreeDeleteDialogWithShowFailure(
       promptId,
-      parent.getNativeWindowHandle(),
+      profileSpaceHost(parent).getNativeWindowHandle(),
       nativeJavaScriptDialogPayload(effectiveRequest),
       requestFocusOwner,
     )
@@ -233,7 +234,7 @@ async function showMessageBoxJavaScriptDialog(
 ): Promise<BrowserShellJavaScriptDialogResponse> {
   try {
     const hasCancel = request.kind !== 'alert'
-    const { response } = await dialog.showMessageBox(parent, {
+    const { response } = await dialog.showMessageBox(profileSpaceHost(parent), {
       type: request.kind === 'beforeunload' ? 'warning' : 'none',
       title: dialogTitle(request),
       message: dialogTitle(request),

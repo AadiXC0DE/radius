@@ -7,6 +7,7 @@ import type {
   BrowserShellChatEndPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import { chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 
 import { getBrowserShellChatContext } from '../host/browser-shell-chat-context-registry'
 import { browserShellRadiusTurnStore } from '../host/browser-shell-radius-turn-store'
@@ -158,7 +159,7 @@ type RadiusSteerImage = { type: 'image'; data: string; mimeType: string }
 type ActiveTurnControl = {
   turnId: string
   requestId: string
-  steer: (request: { text: string; message: ChatMessage; images?: RadiusSteerImage[] }) => Promise<void>
+  steer: (request: { text: string; message: ChatMessage; images?: RadiusSteerImage[]; attachments?: ChatAttachment[] }) => Promise<void>
 }
 
 const activeTurnControls = new Map<string, ActiveTurnControl>()
@@ -187,6 +188,7 @@ export async function steerActiveBrowserShellChatTurn({
   text,
   message,
   imageAttachments,
+  attachments,
   expectedTurnId,
 }: {
   scopeId: string
@@ -194,6 +196,7 @@ export async function steerActiveBrowserShellChatTurn({
   text: string
   message: ChatMessage
   imageAttachments?: ChatAttachment[]
+  attachments?: ChatAttachment[]
   expectedTurnId?: string
 }): Promise<boolean> {
   const control = activeTurnControls.get(activeTurnControlKey(scopeId, sessionId))
@@ -205,6 +208,7 @@ export async function steerActiveBrowserShellChatTurn({
     text,
     message,
     ...(images?.length ? { images } : {}),
+    ...(attachments?.length ? { attachments: chatSteerFileAttachments({ attachments }) } : {}),
   })
   return true
 }
@@ -751,7 +755,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     activeTurnControls.set(controlKey, {
       turnId: activeTurnId,
       requestId: activeRequestId,
-      steer: async ({ text, message, images }) => {
+      steer: async ({ text, message, images, attachments }) => {
         debugChatSend('chat-transport:steer-request', {
           requestId: activeRequestId,
           turnId: activeTurnId,
@@ -763,7 +767,9 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
           turnId: activeTurnId,
           requestId: activeRequestId,
           message: text,
+          clientMessageId: message.metadata?.clientMessageId,
           ...(images?.length ? { images } : {}),
+          ...(attachments?.length ? { attachments } : {}),
         })
         debugChatSend('chat-transport:steer-response', {
           requestId: activeRequestId,

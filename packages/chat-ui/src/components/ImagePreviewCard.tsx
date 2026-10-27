@@ -121,6 +121,7 @@ export function ImagePreviewCard({
             onMouseEnter={handleMouseEnter}
             onMouseLeave={handleMouseLeave}
             aria-label={`Preview ${displayTitle}`}
+            title={warningText ?? displayTitle}
           >
             <AttachmentMediaThumbnail
               src={src}

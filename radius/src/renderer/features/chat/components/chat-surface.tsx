@@ -1,3 +1,5 @@
+import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
+import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from './use-async-question-flow'
 import * as React from 'react'
 import {
@@ -60,6 +62,7 @@ import {
 } from '@renderer/features/chat/hooks/use-chat-background-tasks'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
+import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import {
   createChatSurfaceQuoteAttachment,
@@ -1355,9 +1358,7 @@ function ShellChatSurfaceControllerHost({
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
-          ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-          : null,
+        permissionBanner: null,
         authFallbackBanner: (
           <AuthFallbackBanner
             payload={authFallback}
@@ -1386,7 +1387,7 @@ function ShellChatSurfaceControllerHost({
           : undefined,
         fileInput,
         fadeOutContent,
-        inputContent: activePlanReply && !asyncQuestion.pending && pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind !== 'question'
+        inputContent: activePlanReply && !asyncQuestion.pending && !pendingPermissionSurface.pendingPermissionItem
           ? (
               <PlanReplyCard
                 key={activePlanReply.item.key}
@@ -1400,7 +1401,9 @@ function ShellChatSurfaceControllerHost({
                 activityContent={composerActivityContent}
                 questionContent={pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
                   ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-                  : asyncQuestion.content}
+                  : pendingPermissionSurface.pendingPermissionItem?.permissionRequest
+                    ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+                    : asyncQuestion.content}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
@@ -1964,7 +1967,7 @@ function ShellChatComposerControllerHost({
   }
 
   const handleQueueWithContent = React.useCallback(
-    async (content: { text: string; html: string }) => {
+    async (content: { text: string; html: string }, steerError?: string) => {
       const prepared = await prepareSendWithContent(content)
       if (!prepared) return
 
@@ -1994,6 +1997,7 @@ function ShellChatComposerControllerHost({
         sessionId: chatContext.identity.sessionId,
         conversationId: activeConversation.conversation.id,
         origin: 'composer',
+        steerError,
         text: prepared.displayText,
         inputText: content.text,
         html: content.html,
@@ -2115,7 +2119,7 @@ function ShellChatComposerControllerHost({
       if (isStreaming && !canSteerActiveTurn) {
         // Turn is settling (final text produced, no active work) — queue instead
         // of steering so the message drains as the next normal turn.
-        await handleQueueWithContent(content)
+        await handleQueueWithContent(content, 'The active turn is finishing.')
         return false
       }
       const steered = await handleSteerWithContent(content)
@@ -2124,7 +2128,7 @@ function ShellChatComposerControllerHost({
         // message (turn ended mid-flight, or the provider can't steer at
         // all). Queue it so it drains as the next turn — this composer is the
         // recovery point that makes steer-or-queue uniform across providers.
-        await handleQueueWithContent(content)
+        await handleQueueWithContent(content, 'The active turn could not accept this message.')
         return false
       }
       return true
@@ -2241,10 +2245,10 @@ function ShellChatComposerControllerHost({
         void handleSteerPrepared(queuedMessage.prepared)
           .then((steered) => {
             if (steered) return
-            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
+            browserShellQueuedMessagesStore.requeueFront({ ...queuedMessage, steerError: 'The active turn could not accept this message.' })
           })
-          .catch(() => {
-            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
+          .catch((error: unknown) => {
+            browserShellQueuedMessagesStore.requeueFront({ ...queuedMessage, steerError: error instanceof Error ? error.message : 'Steering failed.' })
           })
           .finally(finishSteerReservation)
         return
@@ -2276,6 +2280,8 @@ function ShellChatComposerControllerHost({
       messages: queuedMessages.map<ChatInputQueuedMessage>((message) => ({
         id: message.id,
         text: message.text,
+        steerBlockedReason: chatSteerBlockReason(message.prepared.body) ?? undefined,
+        steerError: message.steerError,
       })),
       onDelete: handleQueuedDelete,
       onEdit: handleQueuedEdit,
@@ -2419,9 +2425,9 @@ function ShellChatComposerControllerHost({
       options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
-      // Badge-only trigger; the label slides open on hover (drawer reveal).
-      hideText: true,
-      revealTextOnHover: true,
+      // Keep the active approval policy visible in the composer toolbar.
+      hideText: false,
+      shortText: false,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion],
@@ -2445,6 +2451,8 @@ function ShellChatComposerControllerHost({
       runtime.chatMode,
     ],
   )
+  const composerKeybindings = useComposerKeybindings()
+  const modelFavorites = useChatModelFavorites()
   const modelsFeature = React.useMemo(
     () => ({
       value: runtimeModelForProvider(runtime.provider, runtime.model),
@@ -2454,19 +2462,22 @@ function ShellChatComposerControllerHost({
       presentationPolicy: modelGroups.find((group) => group.id === runtime.provider)?.presentationPolicy,
       onChange: handleModelChange,
       onDefaultModelChange: handleDefaultModelChange,
+      favorites: modelFavorites,
+      keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
-    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider],
+    [defaultChatModel, handleDefaultModelChange, modelFavorites, composerKeybindings, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({
       value: runtime.intelligenceLevel,
       options: intelligenceOptions,
+      defaultValue: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model),
       onChange: handleIntelligenceChange,
     }) : false,
-    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, runtime.model, showIntelligence],
   )
   const speedFeature = React.useMemo(
     () => showSpeed ? ({
@@ -2608,12 +2619,22 @@ function ShellChatComposerControllerHost({
 export const ChatComposerCore = React.memo(function ChatComposerCore({
   controller,
 }: ChatComposerCoreProps) {
-  const composerStackClassName = controller.showBranchDropdown
-    ? 'browser-shell-chat-composer-stack browser-shell-chat-composer-stack--with-branch'
-    : 'browser-shell-chat-composer-stack'
+  const showBranchDropdown = controller.showBranchDropdown
+    && Boolean(controller.branchProjectPath || controller.branchLifecycleStatus)
 
   return (
-    <div className={composerStackClassName}>
+    <div className="browser-shell-chat-composer-stack">
+      {showBranchDropdown ? (
+        <div className="newtab-controls chat-input-project-strip">
+          <ChatBranchDropdown
+            copyToastContextKey={controller.branchCopyToastContextKey}
+            fallbackBranchName={controller.branchFallbackName}
+            lifecycleStatus={controller.branchLifecycleStatus}
+            projectGit={controller.branchProjectGit}
+            projectPath={controller.branchProjectPath}
+          />
+        </div>
+      ) : null}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
@@ -2640,17 +2661,6 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         shortcuts={controller.shortcuts}
         focusHint={controller.focusHint}
       />
-      {controller.showBranchDropdown ? (
-        <div className="browser-shell-chat-branch-reservation">
-          <ChatBranchDropdown
-            copyToastContextKey={controller.branchCopyToastContextKey}
-            fallbackBranchName={controller.branchFallbackName}
-            lifecycleStatus={controller.branchLifecycleStatus}
-            projectGit={controller.branchProjectGit}
-            projectPath={controller.branchProjectPath}
-          />
-        </div>
-      ) : null}
     </div>
   )
 })

@@ -1,10 +1,9 @@
 import type { ChatAttachment } from '@inspector/contracts'
+import { chatSteerAttachments, isChatSteerImage } from '@shared/chat/steer-attachments'
 
 /**
- * Native active-turn steering is deliberately narrower than a normal send.
- * Every bundled steer-capable harness accepts text and image blocks, but none
- * can safely add newly-materialized files, mentions, or page snapshots to an
- * already-running turn. Those payloads must remain queued for the next turn.
+ * Files travel as prepared references through the normal text steer channel.
+ * Explicit mentions and page snapshots still require normal-turn preparation.
  */
 export interface ChatSteerBodyLike {
   attachments?: readonly ChatAttachment[]
@@ -26,12 +25,9 @@ export function isNativeSteerImageAttachment(attachment: ChatAttachment): boolea
 
 export function chatSteerBlockReason(body: ChatSteerBodyLike | undefined): string | null {
   if (!body) return null
-  const attachments = [
-    ...(body.attachments ?? []),
-    ...(body.imageAttachments ?? []),
-  ]
-  if (attachments.some((attachment) => !isNativeSteerImageAttachment(attachment))) {
-    return 'non-image attachments require a new turn'
+  if (chatSteerAttachments(body).some((attachment) =>
+    isChatSteerImage(attachment) && !isNativeSteerImageAttachment(attachment))) {
+    return 'Image is not ready.'
   }
   if (body.mentionContexts?.length) return 'mentions require a new turn'
   if (body.attachedPages?.length) return 'attached pages require a new turn'
@@ -42,20 +38,5 @@ export function chatSteerBlockReason(body: ChatSteerBodyLike | undefined): strin
 
 export function nativeSteerImageAttachments(body: ChatSteerBodyLike | undefined): ChatAttachment[] {
   if (!body) return []
-  const candidates = [
-    ...(body.imageAttachments ?? []),
-    ...(body.attachments ?? []),
-  ]
-  const seen = new Set<string>()
-  const images: ChatAttachment[] = []
-  for (const attachment of candidates) {
-    if (!isNativeSteerImageAttachment(attachment)) continue
-    const key = attachment.id
-      ?? attachment.dataUrl
-      ?? `${attachment.originalName}:${attachment.size ?? ''}:${attachment.createdAt ?? ''}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    images.push(attachment)
-  }
-  return images
+  return chatSteerAttachments(body).filter(isNativeSteerImageAttachment)
 }

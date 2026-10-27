@@ -52,6 +52,9 @@ files:
   - '!internal-pages.vite.config.{js,ts,mjs,cjs}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
+  # Dependency source maps add ~13 MiB to the unpacked agent runtimes. Keep
+  # runtime JS/WASM and our own build maps, but omit dependency debugging data.
+  - '!**/node_modules/**/*.{js,mjs,cjs,ts}.map'
   # The preview uses ONNX's Node entry and standard WASM provider. Shipping the
   # other browser/GPU builds would exceed the existing unpacked-size budget.
   - '!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)'

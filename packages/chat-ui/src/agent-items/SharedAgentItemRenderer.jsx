@@ -177,7 +177,7 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
             })}/>);
     }
     if (item.tool?.protocol === 'mcp' || item.toolName?.includes('__') || item.toolName === 'CodexMcpTool') {
-        return (<McpToolPresentation status={active ? 'running' : item.status === 'completed' ? 'completed' : 'pending'} displayName={item.label || item.toolName || 'MCP Tool'} argsKeys={Object.keys(args)} resultText={typeof success === 'string' ? success : safeJson(success)} hasError={hasError} showIcon={!nestedInSharedHeading}/>);
+        return (<McpToolPresentation status={active ? 'running' : item.status === 'skipped' ? 'skipped' : wasCancelled ? 'cancelled' : 'completed'} displayName={item.label || item.toolName || 'MCP Tool'} args={args} resultText={typeof success === 'string' ? success : safeJson(success)} hasError={hasError} showIcon={!nestedInSharedHeading}/>);
     }
     if (extractPlanDocumentPayload(item, payload)) {
         return <PlanDocumentTool item={item} payload={payload}/>;

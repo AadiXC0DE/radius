@@ -161,6 +161,11 @@ export interface AgentPermissionRequest {
     cwd?: string
     files?: string[]
     reason?: string
+    /** Native MCP confirmation. Uses the shared permission reply channel. */
+    mcp?: {
+      serverName: string
+      arguments?: Record<string, unknown>
+    }
   }
   /** Available decisions, in display order. */
   decisions: AgentPermissionDecisionOption[]

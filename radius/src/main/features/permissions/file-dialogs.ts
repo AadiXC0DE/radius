@@ -1,5 +1,6 @@
 import { showBrowserMessageBox } from '@main/features/dialogs/native-browser-dialog'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { activeProfileSpaceWindow, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 import {
   FILE_DIALOG_SHOW_CHANNEL,
@@ -36,8 +37,16 @@ export async function showFileDialog(
   request: BrowserShellFileDialogRequest,
   signal?: AbortSignal,
 ): Promise<BrowserShellFileDialogResponse> {
+  // Only presentation moves between windows. The request and selected paths
+  // still belong to the originating profile, never the physical host's session.
+  const isCurrent = () => !signal?.aborted && !sourceWindow.isDestroyed()
+    && activeProfileSpaceWindow(sourceWindow) === sourceWindow
+  if (!isCurrent()) return { action: 'cancel' }
+  const presentationWindow = profileSpaceHost(sourceWindow)
+  if (presentationWindow.isDestroyed()) return { action: 'cancel' }
+  const senderId = sourceWindow.webContents.id
   tracePermissionSiteFileDialog('file dialog IPC received', {
-    senderId: sourceWindow.webContents.id,
+    senderId,
     windowId: sourceWindow.id,
     kind: request.kind,
     origin: request.origin,
@@ -63,8 +72,9 @@ export async function showFileDialog(
       defaultId: 0,
       noLink: true,
     })
+    if (!isCurrent() || presentationWindow.isDestroyed()) return { action: 'cancel' }
     tracePermissionSiteFileDialog('file system access permission closed', {
-      senderId: sourceWindow.webContents.id,
+      senderId,
       windowId: sourceWindow.id,
       responseIndex: result.response,
       decision: result.response === 0 ? 'grant' : 'deny',
@@ -76,12 +86,13 @@ export async function showFileDialog(
   }
 
   if (request.kind === 'save') {
-    const result = await dialog.showSaveDialog(sourceWindow, {
+    const result = await dialog.showSaveDialog(presentationWindow, {
       title: request.title || 'Save file',
       defaultPath: request.suggestedName || request.defaultFileName,
     })
+    if (!isCurrent() || presentationWindow.isDestroyed()) return { action: 'cancel' }
     tracePermissionSiteFileDialog('save dialog closed', {
-      senderId: sourceWindow.webContents.id,
+      senderId,
       windowId: sourceWindow.id,
       cancelled: result.canceled || !result.filePath,
       selectedCount: result.canceled || !result.filePath ? 0 : 1,
@@ -98,14 +109,15 @@ export async function showFileDialog(
         ? ['openFile', 'multiSelections']
         : ['openFile']
 
-  const result = await dialog.showOpenDialog(sourceWindow, {
+  const result = await dialog.showOpenDialog(presentationWindow, {
     title: request.title || (request.kind === 'directory' ? 'Choose folder' : 'Choose file'),
     defaultPath: request.startIn || request.defaultFileName,
     properties,
     filters: request.kind === 'open' ? fileFilters(request.accept) : undefined,
   })
+  if (!isCurrent() || presentationWindow.isDestroyed()) return { action: 'cancel' }
   tracePermissionSiteFileDialog('open dialog closed', {
-    senderId: sourceWindow.webContents.id,
+    senderId,
     windowId: sourceWindow.id,
     kind: request.kind,
     cancelled: result.canceled || result.filePaths.length === 0,

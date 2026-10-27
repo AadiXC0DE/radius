@@ -19,6 +19,7 @@ import {
 import { getNativePermissionPopoverBridge } from '@main/features/permissions/native-permission-popover-bridge'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
+import { activeProfileSpaceWindow, onProfileSpaceDeactivated, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 interface ActivePermissionPopover {
   promptId: string
@@ -105,13 +106,15 @@ export function registerPermissionsHandlers(): void {
       // by the time we run, treat that as a dismissal — the renderer-side
       // listener will fall back to default-deny.
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed()) {
+      if (!sourceWindow || sourceWindow.isDestroyed() || activeProfileSpaceWindow(sourceWindow) !== sourceWindow) {
         tracePermissionSiteMain('show IPC dismissed: missing source window', {
           senderId: event.sender.id,
           request: summarizePermissionRequest(request),
         })
         return 'dismiss'
       }
+      const presentationWindow = profileSpaceHost(sourceWindow)
+      if (presentationWindow.isDestroyed()) return 'dismiss'
 
       const nativeShellId = getNativeBrowserShellIdForWebContents(event.sender)
       const useSwiftPresenter = Boolean(
@@ -131,7 +134,7 @@ export function registerPermissionsHandlers(): void {
         return 'dismiss'
       }
 
-      const sourceWindowHandle = sourceWindow.getNativeWindowHandle()
+      const sourceWindowHandle = presentationWindow.getNativeWindowHandle()
       const promptId = randomUUID()
       const sender = event.sender
       const senderId = sender.id
@@ -152,10 +155,13 @@ export function registerPermissionsHandlers(): void {
         return await new Promise<PermissionPopoverDecision>((resolve) => {
           let settled = false
           let dismiss: () => void = () => {}
+          let stopTracking = () => {}
 
           const cleanup = (): void => {
+            stopTracking()
             sender.removeListener('destroyed', dismiss)
             sourceWindow.removeListener('close', dismiss)
+            if (presentationWindow !== sourceWindow) presentationWindow.removeListener('closed', dismiss)
             activePopovers.delete(promptId)
             if (activePromptBySender.get(senderId) === promptId) {
               activePromptBySender.delete(senderId)
@@ -177,6 +183,7 @@ export function registerPermissionsHandlers(): void {
           }
 
           dismiss = (): void => {
+            if (settled) return
             try {
               if (useSwiftPresenter && nativeShellId) {
                 nativeShellBridge.hidePermissionPopover(nativeShellId, promptId)
@@ -200,6 +207,8 @@ export function registerPermissionsHandlers(): void {
 
           sender.once('destroyed', dismiss)
           sourceWindow.once('close', dismiss)
+          if (presentationWindow !== sourceWindow) presentationWindow.once('closed', dismiss)
+          stopTracking = onProfileSpaceDeactivated(sourceWindow, dismiss)
 
           const normalizedRequest: PermissionPopoverRequest = {
             sourceTabId:
@@ -224,17 +233,24 @@ export function registerPermissionsHandlers(): void {
             },
             browserSurface: request?.browserSurface,
           }
-          const presentation = useSwiftPresenter && nativeShellId
-            ? nativeShellBridge.showPermissionPopover(
-              nativeShellId,
-              promptId,
-              normalizedRequest,
-            )
-            : bridge.showPermissionPopover(
-              promptId,
-              sourceWindowHandle,
-              normalizedRequest,
-            )
+          let presentation: Promise<PermissionPopoverDecision> | null
+          try {
+            presentation = useSwiftPresenter && nativeShellId
+              ? nativeShellBridge.showPermissionPopover(
+                nativeShellId,
+                promptId,
+                normalizedRequest,
+              )
+              : bridge.showPermissionPopover(
+                promptId,
+                sourceWindowHandle,
+                normalizedRequest,
+              )
+          } catch (error) {
+            dismiss()
+            console.error('[browser-shell] permission presenter failed', error)
+            return
+          }
           if (!presentation) {
             settle('dismiss')
             return

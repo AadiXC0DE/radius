@@ -153,6 +153,8 @@ test('Windows jobs stop when their owning app process crashes', { skip: process.
     for (const pid of ownedPids) {
       if (processExists(pid)) process.kill(pid)
     }
-    rmSync(directory, { recursive: true, force: true })
+    // Windows can retain the directory handle briefly after process exit.
+    // Keep the liveness assertion above; retry only fixture removal, boundedly.
+    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   }
 })

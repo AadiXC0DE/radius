@@ -194,3 +194,22 @@ test('watcher publishes manual edits and diagnostics without publishing invalid 
   assert.equal(file.read().appearance?.theme, 'dark')
   assert.match(file.diagnostic!, /appearance.theme/)
 })
+
+test('model favorites persist quoted identities and merge concurrent entry patches', async t => {
+  const { mergeModelFavorites } = await import('../../src/shared/chat/model-favorites')
+  const folder = mkdtempSync(join(tmpdir(), 'radius-favorites-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const file = new RadiusConfigFile(join(folder, 'config.toml'))
+  const codex = JSON.stringify(['codex-bridge', 'codex-bridge/gpt-6', 'native'])
+  const claude = JSON.stringify(['claude-code', 'claude-code/opus', null])
+  const save = (patch: unknown) => {
+    const current = file.read().preferences?.chat_model_favorites
+    file.update([{ path: ['preferences', 'chat_model_favorites'], value: mergeModelFavorites(current, patch) }])
+  }
+  save({ [codex]: true })
+  save({ [claude]: true })
+  save({ [codex]: false })
+  const stored = new RadiusConfigFile(file.path).read().preferences?.chat_model_favorites
+  assert.deepEqual(stored, { [codex]: false, [claude]: true })
+  assert.throws(() => validateRadiusConfiguration({ preferences: { chat_model_favorites: { bad: 'yes' } } }), /booleans/)
+})

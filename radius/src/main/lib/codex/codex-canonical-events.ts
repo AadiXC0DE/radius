@@ -1129,6 +1129,7 @@ export class CodexCanonicalEventNormalizer {
     toolId: string
   }): RuntimeAgentCanonicalEventInput {
     const isQuestion = args.request.kind === 'question'
+    const mcp = args.request.details?.mcp
     const commandAction = normalizedCommandActions({
       command: stringField(args.params.command),
       commandActions: Array.isArray(args.params.commandActions) ? args.params.commandActions : undefined,
@@ -1136,9 +1137,11 @@ export class CodexCanonicalEventNormalizer {
     })[0] ?? fallbackCommandAction(stringField(args.params.command))
     const toolName = isQuestion
       ? 'CodexRequestUserInput'
+      : mcp ? 'CodexMcpApproval'
       : args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
     const tool = isQuestion
       ? { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+      : mcp ? { kind: 'unknown' as const, protocol: 'mcp' as const, isExploreLike: false, mcp: { serverId: mcp.serverName, toolName: 'approval' } }
       : args.method.includes('commandExecution')
       ? commandActionToolMetadata(commandAction)
       : genericCodexToolMetadata(toolName)
@@ -1530,7 +1533,8 @@ export class CodexCanonicalEventNormalizer {
     method: string,
     raw: CodexNotification,
   ): RuntimeAgentCanonicalEventInput[] {
-    const subtype = method === 'item/completed' || item.status === 'completed' ? 'tool.completed' : 'tool.started'
+    const subtype = method === 'item/completed' || item.status === 'completed' || item.status === 'failed' ? 'tool.completed' : 'tool.started'
+    const error = item.error?.message || (item.status === 'failed' ? 'MCP tool call failed' : undefined)
     const rawItem = item as CodexItem & {
       server?: unknown
       tool?: unknown
@@ -1563,12 +1567,12 @@ export class CodexCanonicalEventNormalizer {
     if (subtype === 'tool.completed') this.mcpToolInfoByItemId.delete(toolId)
     return [toolEvent({
       kind: subtype,
-      status: subtype === 'tool.completed' ? 'completed' : 'running',
+      status: subtype === 'tool.completed' ? error ? 'failed' : 'completed' : 'running',
       toolId,
       toolName: eventToolName,
       label,
       args,
-      result: subtype === 'tool.completed' ? normalizeMcpToolResult(item.result) : undefined,
+      result: subtype === 'tool.completed' ? error ? { error } : normalizeMcpToolResult(item.result) : undefined,
       tool,
       raw,
     })]

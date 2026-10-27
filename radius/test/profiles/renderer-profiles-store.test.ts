@@ -38,6 +38,7 @@ function host(overrides: Partial<RendererProfilesHost> = {}): RendererProfilesHo
       created: false,
       profile: profile(profileId),
     }),
+    switchProfile: async (profileId) => ({ windowId: 1, created: false, profile: profile(profileId) }),
     reportRefreshFallback: () => {},
     ...overrides,
   }
@@ -55,6 +56,19 @@ test('profile store seeds synchronously and preserves snapshot identity for equa
   assert.equal(source.getSnapshot(), initial)
   assert.equal(initial.ready, true)
   assert.equal(initial.currentProfile?.id, 'seed')
+})
+
+test('profile selection uses the same-surface command instead of opening a profile window', async () => {
+  const selected: string[] = []
+  const source = new RendererProfilesStore(host({
+    openProfileWindow: async () => { throw new Error('Must not open a window') },
+    switchProfile: async id => {
+      selected.push(id)
+      return { windowId: 1, created: false, profile: profile(id) }
+    },
+  }))
+  await source.switchProfile('work')
+  assert.deepEqual(selected, ['work'])
 })
 
 test('profile store ignores an older refresh that resolves after a newer one', async () => {
