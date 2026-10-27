@@ -5,6 +5,7 @@ import { createRampartPreview } from './preview-page'
 import { createRampartMaskLayer } from './preview-mask'
 import { createInvisibleInk } from './invisible-ink'
 import { RampartModelService } from './model-service'
+import { NativeTextPaintGateService } from './native-text-gate'
 import { RADIUS_INTERACTION_DURATION_MS, RADIUS_INVISIBLE_INK_REVEAL_MS, RADIUS_INVISIBLE_INK_HOLD_MS, RADIUS_INVISIBLE_INK_CONCEAL_MS } from '../../../shared/ui-motion'
 
 export const RAMPART_PREVIEW_WORLD = 12345
@@ -116,9 +117,23 @@ export class RampartPreviewService {
 }
 
 const previewService = new RampartPreviewService()
-app.once('will-quit', () => previewService.stop())
+const nativeGate = new NativeTextPaintGateService(new RampartModelService())
+app.once('will-quit', () => {
+  previewService.stop()
+  void nativeGate.stop().catch(() => {})
+})
 export async function toggleRampartPreview(contents: WebContents): Promise<void> {
-  try { await previewService.toggle(contents) }
+  try {
+    if (process.env.RADIUS_RAMPART_NATIVE_TEXT_GATE === '1') {
+      if (nativeGate.metrics(contents)) await nativeGate.disable(contents)
+      else {
+        if (contents.isDestroyed() || !/^https?:\/\//i.test(contents.getURL())) {
+          throw Error('Open a website tab to use the native Rampart experiment.')
+        }
+        await nativeGate.enable(contents)
+      }
+    } else await previewService.toggle(contents)
+  }
   catch (error) {
     await dialog.showMessageBox({ type: 'info', title: 'Rampart redaction preview',
       message: error instanceof Error ? error.message : 'Preview unavailable.' })
