@@ -7,6 +7,9 @@ import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const captureName = /^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.json$/
 type StoredChild = { version: 1; ownerPid: number; conversationId: string; parentRequestId: string; detail: CodexSubagentDetail }
+const fallbackReads = new Map<string, { expiresAt: number; detail: Promise<CodexSubagentDetail | undefined> }>()
+const FALLBACK_CACHE_LIMIT = 16
+const FALLBACK_CACHE_MS = 60_000
 
 function writeAtomic(file: string, value: unknown): void {
   const temporary = `${file}.${randomUUID()}.tmp`
@@ -21,6 +24,13 @@ export class CodexSubagentStore {
   constructor(private readonly root = radiusBrowserStatePath('codex-subagents')) {}
   private dir(conversationId: string) { return path.join(this.root, hash(conversationId)) }
   private invalidationDir(conversationId: string) { return path.join(this.root, '.invalidated', hash(conversationId)) }
+  private fallbackKeyPrefix(conversationId: string) { return `${this.root}\0${conversationId}\0` }
+  private invalidationVersion(conversationId: string): string {
+    try { return readdirSync(this.invalidationDir(conversationId)).sort().join(',') } catch { return '' }
+  }
+  private isChildRemoved(conversationId: string, threadId: string): boolean {
+    return existsSync(path.join(this.invalidationDir(conversationId), `child-${hash(threadId)}`))
+  }
   private isDeleted(conversationId: string, parentRequestId?: string): boolean {
     const dir = this.invalidationDir(conversationId)
     return existsSync(path.join(dir, 'conversation')) || !!parentRequestId && existsSync(path.join(dir, hash(parentRequestId)))
@@ -32,10 +42,17 @@ export class CodexSubagentStore {
     // Empty markers contain no transcript data. They also reach writers in
     // external workers, including ones still awaiting their first history read.
     for (const name of names) writeFileSync(path.join(dir, name), '', { mode: 0o600 })
+    for (const key of fallbackReads.keys()) {
+      if (key.startsWith(this.fallbackKeyPrefix(conversationId))) fallbackReads.delete(key)
+    }
   }
 
   write(conversationId: string, parentRequestId: string, detail: CodexSubagentDetail): void {
-    if (this.isDeleted(conversationId, parentRequestId)) return
+    if (this.isDeleted(conversationId, parentRequestId)) {
+      // A receipt may reach the worker after the parent was already pruned.
+      this.invalidate(conversationId, [`child-${hash(detail.threadId)}`])
+      return
+    }
     const dir = this.dir(conversationId)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     // Separate request files prevent an old worker's cleanup or late write from
@@ -50,6 +67,7 @@ export class CodexSubagentStore {
       // Deletion can race a synchronous write in another process. Readers also
       // check the marker, and the writer removes any files it just published.
       if (this.isDeleted(conversationId, parentRequestId)) {
+        this.invalidate(conversationId, [`child-${hash(detail.threadId)}`])
         rmSync(file, { force: true })
         rmSync(`${file}.summary`, { force: true })
       }
@@ -91,20 +109,40 @@ export class CodexSubagentStore {
   async readWithFallback(conversationId: string, threadId: string | undefined,
     readHistory: (threadId: string) => Promise<CodexSubagentDetail | undefined>): Promise<CodexSubagentsResponse> {
     const result = this.read(conversationId, threadId)
-    // Native history may still contain removed turns. After pruning, only
-    // retained captures are eligible; deletion must not trigger a remote reload.
-    if (!threadId || result.detail || existsSync(this.invalidationDir(conversationId))) return result
-    const detail = await readHistory(threadId)
-    // The user may have deleted/replaced the conversation during the RPC.
-    if (existsSync(this.invalidationDir(conversationId))) return this.read(conversationId, threadId)
+    if (!threadId || result.detail || this.isDeleted(conversationId) || this.isChildRemoved(conversationId, threadId)) return result
+    const version = this.invalidationVersion(conversationId)
+    // IPC creates a fresh store per read. Share a bounded cache (including
+    // in-flight reads) so idle split tabs do not spawn a Codex process each second.
+    // Local captures above always win, so a new parent turn updates immediately.
+    const key = this.fallbackKeyPrefix(conversationId) + threadId
+    let cached = fallbackReads.get(key)
+    if (!cached || cached.expiresAt <= Date.now()) {
+      fallbackReads.delete(key)
+      while (fallbackReads.size >= FALLBACK_CACHE_LIMIT) {
+        const oldest = fallbackReads.keys().next().value
+        if (oldest === undefined) break
+        fallbackReads.delete(oldest)
+      }
+      cached = { expiresAt: Date.now() + FALLBACK_CACHE_MS, detail: Promise.resolve().then(() =>
+        version === this.invalidationVersion(conversationId) ? readHistory(threadId) : undefined) }
+      const entry = cached
+      entry.detail = entry.detail.catch(error => { entry.expiresAt = Date.now() + 5_000; throw error })
+      fallbackReads.set(key, entry)
+    }
+    const detail = await cached.detail
+    // Pruning during an RPC invalidates that response, but later reads of an
+    // unrelated retained child remain eligible for native history.
+    const current = this.read(conversationId, threadId)
+    if (current.detail || version !== this.invalidationVersion(conversationId)
+      || this.isDeleted(conversationId) || this.isChildRemoved(conversationId, threadId)) return current
     if (!detail) return result
     const { runs: _runs, error: _error, ...summary } = detail
     return { ...result, detail, agents: [...result.agents.filter(agent => agent.threadId !== threadId), summary] }
   }
 
-  deleteRun(conversationId: string, requestIds: ReadonlySet<string>): void {
+  deleteRun(conversationId: string, requestIds: ReadonlySet<string>, childThreadIds: ReadonlySet<string> = new Set()): void {
     if (!requestIds.size) return
-    this.invalidate(conversationId, [...requestIds].map(hash))
+    this.invalidate(conversationId, [...[...requestIds].map(hash), ...[...childThreadIds].map(id => `child-${hash(id)}`)])
     try {
       for (const name of readdirSync(this.dir(conversationId))) {
         if (!captureName.test(name)) continue
@@ -112,6 +150,7 @@ export class CodexSubagentStore {
         try {
           const saved = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
           if (requestIds.has(saved.parentRequestId)) {
+            this.invalidate(conversationId, [`child-${hash(saved.detail.threadId)}`])
             rmSync(file, { force: true })
             rmSync(`${file}.summary`, { force: true })
           }

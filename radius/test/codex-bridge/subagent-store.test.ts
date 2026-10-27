@@ -41,6 +41,7 @@ for (const action of ['delete', 'replace'] as const) {
       const reader = new CodexSubagentStore(root)
       let finishHistory!: (detail: CodexSubagentDetail) => void
       const pending = reader.readWithFallback('chat', 'child', () => new Promise(resolve => { finishHistory = resolve }))
+      await Promise.resolve()
       if (action === 'delete') writer.deleteConversation('chat')
       else writer.deleteRun('chat', new Set(['request']))
       finishHistory(child)
@@ -79,5 +80,60 @@ test('legacy child captures remain readable and are removed on replacement', () 
     assert.equal(store.read('chat', 'child').detail?.runs.length, 1)
     store.deleteRun('chat', new Set(['old']))
     assert.equal(readdirSync(dir).length, 0)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('replacing a later parent only blocks fallback for its children', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-fallback-retention-'))
+  try {
+    const store = new CodexSubagentStore(root)
+    store.write('chat', 'later', { ...child, threadId: 'removed-child' })
+    store.deleteRun('chat', new Set(['later']))
+    const earlier = await store.readWithFallback('chat', 'child', async () => child)
+    assert.equal(earlier.detail?.name, 'Child', 'an earlier uncaptured child remains readable')
+    const removed = await store.readWithFallback('chat', 'removed-child', async () => { assert.fail('Removed child history must not load') })
+    assert.equal(removed.detail, undefined)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('polling and concurrent readers reuse fallback history while new local captures take priority', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-fallback-cache-'))
+  try {
+    let reads = 0
+    let finishHistory!: (detail: CodexSubagentDetail) => void
+    const history = new Promise<CodexSubagentDetail>(resolve => { finishHistory = resolve })
+    const readHistory = async () => { reads++; return history }
+    const first = new CodexSubagentStore(root).readWithFallback('chat', 'child', readHistory)
+    const second = new CodexSubagentStore(root).readWithFallback('chat', 'child', readHistory)
+    finishHistory(child)
+    await Promise.all([first, second])
+    for (let index = 0; index < 5; index++) await new CodexSubagentStore(root).readWithFallback('chat', 'child', readHistory)
+    assert.equal(reads, 1)
+    const store = new CodexSubagentStore(root)
+    store.write('chat', 'followup', { ...child, status: 'running', name: 'Follow-up', updatedAt: 2000 })
+    const live = await store.readWithFallback('chat', 'child', readHistory)
+    assert.equal(live.detail?.status, 'running')
+    assert.equal(live.detail?.name, 'Follow-up')
+    assert.equal(reads, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('fallback cache expires and failed reads back off before retrying', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-fallback-expiry-'))
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  try {
+    const store = new CodexSubagentStore(root)
+    let reads = 0
+    const readHistory = async () => { reads++; if (reads === 1) throw new Error('Temporary failure'); return child }
+    await assert.rejects(store.readWithFallback('chat', 'child', readHistory), /Temporary failure/)
+    await assert.rejects(store.readWithFallback('chat', 'child', readHistory), /Temporary failure/)
+    assert.equal(reads, 1)
+    now += 5001
+    assert.equal((await store.readWithFallback('chat', 'child', readHistory)).detail?.name, 'Child')
+    assert.equal(reads, 2)
+    now += 60_001
+    await store.readWithFallback('chat', 'child', readHistory)
+    assert.equal(reads, 3)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

@@ -73,9 +73,16 @@ export async function readSubagentTurns(client: Pick<CodexAppServerClient, 'requ
   return turns
 }
 
-function createTurnProjection(threadId: string, turn: NativeTurn, fallbackStartedAt: number) {
+type TurnProjection = {
+  ingest: (message: CodexJsonRpcMessage, createdAt: number) => void
+  run: (index: number) => AgentRunEntry
+  repairCompleted: (turn: NativeTurn) => TurnProjection
+}
+
+function createTurnProjection(threadId: string, turn: NativeTurn, fallbackStartedAt: number): TurnProjection {
   const normalizer = new CodexCanonicalEventNormalizer(turn.id)
   const reducer = new RadiusAgentEventReducer()
+  const completedItems = new Map<string, NativeItem>()
   let seq = 0
   let isStreaming = turn.status === 'inProgress'
   const start = turn.startedAt ? turn.startedAt * 1000 : fallbackStartedAt
@@ -83,6 +90,9 @@ function createTurnProjection(threadId: string, turn: NativeTurn, fallbackStarte
   const ingest = (message: CodexJsonRpcMessage, createdAt: number) => {
     const item = record(record(message.params).item)
     if (item.type === 'userMessage' || item.type === 'hookPrompt') return
+    if (message.method === 'item/completed' && typeof item.id === 'string' && typeof item.type === 'string') {
+      completedItems.set(item.id, item as NativeItem)
+    }
     if (message.method === 'turn/completed') isStreaming = false
     reducer.apply(normalizer.normalize(message).map(event => createCanonicalRadiusAgentEvent({
       ...event, raw: undefined, conversationId: threadId, turnId: turn.id, runId: turn.id, seq: ++seq, createdAt,
@@ -99,7 +109,30 @@ function createTurnProjection(threadId: string, turn: NativeTurn, fallbackStarte
     ingest({ method: item.status === 'inProgress' ? 'item/started' : 'item/completed', params }, timestamp)
   }
   if (turn.status !== 'inProgress') ingest({ method: 'turn/completed', params: { threadId, turn } }, end)
-  return { ingest, run: (index: number): AgentRunEntry => ({ key: turn.id, runId: turn.id, turnId: turn.id, turnIndex: index, items: reducer.getState().agentItems }) }
+  return { ingest,
+    run: (index: number): AgentRunEntry => ({ key: turn.id, runId: turn.id, turnId: turn.id, turnIndex: index, items: reducer.getState().agentItems }),
+    repairCompleted: (history: NativeTurn) => {
+      const merged = new Map(history.items.map(item => {
+        const captured = completedItems.get(item.id)
+        const complete = { ...captured, ...item }
+        // Saved command output is capped by Codex. Filling holes in a resume
+        // snapshot must not discard the full output/text already seen live.
+        for (const key of ['aggregatedOutput', 'text'] as const) {
+          const liveText = captured?.[key]
+          const historyText = item[key]
+          if (typeof liveText !== 'string') continue
+          const marker = '... command output truncated for persistence ...'
+          const liveTruncated = key === 'aggregatedOutput' && liveText.includes(marker)
+          const historyTruncated = key === 'aggregatedOutput' && typeof historyText === 'string' && historyText.includes(marker)
+          if (typeof historyText !== 'string' || (historyTruncated && !liveTruncated)
+            || (liveTruncated === historyTruncated && liveText.length > historyText.length)) complete[key] = liveText
+        }
+        return [item.id, complete] as const
+      }))
+      for (const [id, item] of completedItems) if (!merged.has(id)) merged.set(id, item)
+      return createTurnProjection(threadId, { ...history, items: [...merged.values()] }, fallbackStartedAt)
+    },
+  }
 }
 
 export function projectSubagentTurns(threadId: string, turns: NativeTurn[], fallbackStartedAt: number): AgentRunEntry[] {
@@ -261,7 +294,8 @@ export class CodexSubagentTracker {
             // whose persisted history can still lag behind received deltas.
             const live = this.live.get(id)
             for (const turn of turns) {
-              if (live && turn.status !== 'inProgress') live.turns.set(turn.id, createTurnProjection(id, turn, child.updatedAt))
+              if (live && turn.status !== 'inProgress') live.turns.set(turn.id,
+                live.turns.get(turn.id)?.repairCompleted(turn) ?? createTurnProjection(id, turn, child.updatedAt))
             }
             const next: CodexSubagentDetail = { ...current, runs: this.mergeLiveRuns(id, projectSubagentTurns(id, turns, child.updatedAt)), error: undefined,
               // A read can still contain the previous completed turn immediately

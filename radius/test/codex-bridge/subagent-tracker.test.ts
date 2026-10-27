@@ -167,6 +167,32 @@ for (const completeResume of [true, false]) test(`a child completing during ${co
   } finally { resume(); await tracker.finish(); rmSync(root, { recursive: true, force: true }) }
 })
 
+for (const outputLength of [64 * 1024 + 1, 96 * 1024]) test(`history repair retains ${outputLength}-character live command output`, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-full-output-'))
+  const store = new CodexSubagentStore(root)
+  const output = 'x'.repeat(outputLength) + 'LIVE_OUTPUT_END'
+  const command = { id: 'cmd', type: 'commandExecution', command: 'print large output', status: 'completed', aggregatedOutput: output, exitCode: 0 }
+  let completed = false
+  const client = { request: async <T>() => ({ thread: { id: 'child', parentThreadId: 'parent', turns: completed
+    ? [{ id: 't', status: 'completed', items: [
+      { ...command, aggregatedOutput: output.slice(0, 64 * 1024) + '\n... command output truncated for persistence ...' },
+      { id: 'answer', type: 'agentMessage', text: 'HISTORY_ONLY_ANSWER', phase: 'final_answer' },
+    ] }] : [{ id: 't', status: 'inProgress', items: [] }] } }) as T }
+  const tracker = new CodexSubagentTracker(client, 'chat', 'request', () => 'parent', store)
+  try {
+    tracker.observe({ method: 'item/completed', params: { threadId: 'parent', item: { type: 'subAgentActivity', agentThreadId: 'child', kind: 'started' } } })
+    await new Promise(resolve => setImmediate(resolve))
+    tracker.observe({ method: 'item/completed', params: { threadId: 'child', turnId: 't', item: command } })
+    tracker.observe({ method: 'turn/completed', params: { threadId: 'child', turn: { id: 't', status: 'completed' } } })
+    completed = true
+    await tracker.finish()
+    const runs = JSON.stringify(store.read('chat', 'child').detail?.runs)
+    assert.ok(runs.includes(output), 'all captured output remains available')
+    assert.match(runs, /HISTORY_ONLY_ANSWER/)
+    assert.doesNotMatch(runs, /truncated for persistence/)
+  } finally { await tracker.finish(); rmSync(root, { recursive: true, force: true }) }
+})
+
 test('replacing a parent invalidates a pending capture before the old tracker finishes', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'codex-replace-race-'))
   const writer = new CodexSubagentStore(root)
