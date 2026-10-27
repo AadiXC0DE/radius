@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, BrowserWindow, screen } from 'electron'
+import radiusPackage from '../../../package.json'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../../src/main/windows/app-quit-lifecycle'
 import { StableProfileSpacePresentation } from '../../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
 import { requestProfileWindowClose } from '../../../src/main/features/profiles/window-manager/request-profile-window-close'
@@ -22,7 +23,10 @@ function fail(error: unknown) {
 }
 
 app.whenReady().then(async () => {
-  assert.equal(process.versions.electron, process.env.RADIUS_EXPECTED_ELECTRON_VERSION || '44.2.0-sandbox.2.0.24')
+  assert.equal(
+    process.versions.electron,
+    process.env.RADIUS_EXPECTED_ELECTRON_VERSION || radiusPackage.devDependencies['@sandbox-technologies/electron'],
+  )
   app.setActivationPolicy('accessory')
   const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
   assert(display, 'Exact isolated display required')

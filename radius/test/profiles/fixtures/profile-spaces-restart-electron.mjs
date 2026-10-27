@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { setTimeout, clearTimeout } from 'node:timers'
 import process from 'node:process'
+import radiusPackage from '../../../package.json'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../../src/main/windows/app-quit-lifecycle.ts'
 const dir = process.env.RADIUS_RESTART_TEST_DIR
 const phase = process.env.RADIUS_RESTART_TEST_PHASE
@@ -22,7 +23,10 @@ function fail(error) {
 const page = (name, suffix) => `data:text/html,${encodeURIComponent(`<title>${name}-${suffix}</title><input id="draft" value="${name}-draft">`)}`
 
 app.whenReady().then(async () => {
-  assert.equal(process.versions.electron, process.env.RADIUS_EXPECTED_ELECTRON_VERSION || '44.2.0-sandbox.2.0.24')
+  assert.equal(
+    process.versions.electron,
+    process.env.RADIUS_EXPECTED_ELECTRON_VERSION || radiusPackage.devDependencies['@sandbox-technologies/electron'],
+  )
   app.setActivationPolicy('accessory')
   const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
   assert(display, 'Exact leased display required')
