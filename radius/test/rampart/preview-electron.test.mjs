@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { setTimeout, clearTimeout } from 'node:timers'
 
-test('real Rampart preview, lifecycle regressions, and model integrity on native tabs', { timeout: 240000 }, async context => {
+test(process.env.RAMPART_LIVE_SITES ? 'real Rampart on live websites on a virtual display' : 'real Rampart preview, lifecycle regressions, and model integrity on native tabs', { timeout: 240000 }, async context => {
   const root = resolve(import.meta.dirname, '../..')
   const require = createRequire(join(root, 'package.json'))
   // Native coverage is mandatory when this suite is invoked. The default is
@@ -41,7 +41,7 @@ test('real Rampart preview, lifecycle regressions, and model integrity on native
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: { standard: true, secure: true } }]) }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.NODE_PATH
-  const child = spawn(resolve(executable), [join(import.meta.dirname, 'fixtures/preview-electron.cjs'), '--use-mock-keychain', '--disable-background-networking'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(resolve(executable), [join(import.meta.dirname, process.env.RAMPART_LIVE_SITES ? 'fixtures/live-sites-electron.cjs' : 'fixtures/preview-electron.cjs'), '--use-mock-keychain', '--disable-background-networking'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })

@@ -121,6 +121,7 @@
     "test:passwords": "tsx --test test/passwords/*.test.ts",
     "test:rampart": "pnpm test:rampart:unit && pnpm test:rampart:runtime",
     "test:rampart:unit": "tsx --tsconfig test/rampart/tsconfig.json --test test/rampart/*.test.ts",
+    "test:rampart:live": "RAMPART_LIVE_SITES=1 node --test test/rampart/preview-electron.test.mjs",
     "test:rampart:runtime": "node --test test/rampart/preview-electron.test.mjs",
     "verify:packaged-rampart": "node scripts/verify-packaged-rampart.mjs",
     "test:pip": "tsx --test test/pip/*.test.ts",

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Isolated Electron runtime fixture. */
 /* global require, process, setTimeout, clearTimeout */
-const { app, BrowserWindow, webContents, nativeTheme } = require('electron')
+const { app, BrowserWindow, webContents, nativeTheme, screen } = require('electron')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const { join } = require('node:path')
@@ -62,9 +62,22 @@ async function run() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${server.address().port}/`
   stage('creating-window')
-  window = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  const display = process.env.CODEX_VIRTUAL_DISPLAY_ID ? screen.getAllDisplays().find(display => display.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID)) : null
+  if (process.env.CODEX_VIRTUAL_DISPLAY_ID) {
+    assert(display, 'exact leased virtual display exists')
+    assert.equal(display.bounds.x, Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_X))
+    assert.equal(display.bounds.y, Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_Y))
+    assert(display.displayFrequency >= 100, 'virtual display advertises 100 Hz')
+    result.display = { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor, refresh: display.displayFrequency }
+  }
+  window = new BrowserWindow({ ...(display ? {x:display.bounds.x+20,y:display.bounds.y+20} : {}), show: false, width: 1200, height: 800, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
     browserTabSessionWindow: { version: 3, tabs: [{ id: 'one', url }, { id: 'two', url }], groups: [], activeTabId: 'one' },
     browserTabSessionOptions: { maxTabs: 2 } })
+  if (display) {
+    const bounds = window.getBounds()
+    assert(bounds.x >= display.bounds.x && bounds.y >= display.bounds.y && bounds.x+bounds.width <= display.bounds.x+display.bounds.width && bounds.y+bounds.height <= display.bounds.y+display.bounds.height, 'window contained before first show')
+    window.showInactive()
+  }
   await window.loadURL('data:text/html,<title>Owned preview host</title>')
   const [first, second] = window.getBrowserTabs()
   assert(window.setBrowserTabViewports([first, second].map((tab, index) => ({
@@ -578,6 +591,7 @@ async function run() {
       await contents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     } finally { await pinMotion() }
     await until(async () => !(await evaluate(contents,'document.querySelector("#firstField").inert')), 'touch reveals modal field')
+    await until(async () => !/Checking/.test(await badge()), 'newly visible modal text finishes classification')
     const focused = await evaluate(contents, `(() => {
       const r=document.querySelector('#firstSecret').getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]').shadowRoot;
       const mask=root.elementFromPoint(r.x+4,r.y+r.height/2);mask.focus();return root.activeElement===mask;
@@ -621,6 +635,45 @@ async function run() {
   assert.equal(await hitMask('#firstField'),false)
   await service.toggle(contents)
   result.cases.push('modal particle compositing and touch/click/keyboard reveal before and after enabling; stacked modal order, Escape, removal, and cleanup')
+
+  // Regression for a real PR/article page: hundreds of blocks, hidden markup,
+  // indentation, an oversized paragraph, and live updates during inference.
+  await contents.loadURL(url + '?large-live-page-shape')
+  service.stop()
+  const localModel = new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR })
+  let liveBatches = 0
+  service = new RampartPreviewService({
+    async classify(texts) {
+      liveBatches++
+      assert(texts.length <= 24)
+      if (liveBatches <= 3) await evaluate(contents, `document.querySelector('#clock').textContent='Live update ${liveBatches}';undefined`)
+      return localModel.classify(texts)
+    },
+    stop() { localModel.stop() },
+  })
+  const liveHtml = `<style>body{margin:20px;font:16px system-ui}.hidden{display:none}</style>
+    <p id="live-name">Customer: Elena Marquez</p><p id="live-email">Email: elena.marquez@example.net</p><p id="clock">Live update</p>
+    <div class="hidden">${'<p>Hidden content</p>'.repeat(250)}</div>
+    ${'<div> \n </div>'.repeat(2100)}
+    ${Array.from({length:180}, (_,i) => `<p class="public">Engineering update ${i}: the dashboard is ready.</p>`).join('')}
+    <p id="long">${'The engineering team shipped the dashboard. '.repeat(350)}Contact: <b id="tail">tail@example.net</b></p>`
+  await evaluate(contents, `document.body.innerHTML=${JSON.stringify(liveHtml)};undefined`)
+  await service.toggle(contents)
+  for (let attempt=0; attempt<600; attempt++) {
+    if (!/Checking/.test(await badge())) break
+    await delay(50)
+  }
+  assert.match(await badge(), /details covered/)
+  assert.doesNotMatch(await badge(), /Checking|unavailable|exceeds/)
+  assert.match(await masked('#live-name'), /Elena Marquez/)
+  assert.match(await masked('#live-email'), /elena.marquez@example.net/)
+  assert.match(await masked('#tail'), /tail@example.net/)
+  assert.equal(await masked('.public'), '')
+  assert(liveBatches > 1)
+  result.livePageShape = { batches: liveBatches, status: await badge() }
+  await capture('large-page-ready')
+  await service.toggle(contents)
+  result.cases.push('real model drains a large changing page with hidden markup, 2100 blank nodes, 180 public rows, and a private long-paragraph tail')
 
   const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
   cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })

@@ -23,10 +23,10 @@ async function withPage(html: string, run: (page: JSDOM) => Promise<void> | void
 // Unit tests exercise grouping and async ownership; the native suite verifies
 // that this layer really conceals glyphs, follows geometry, and restores fields.
 function masks() {
-  let ranges: Range[] = [], overflow = false, status = '', scheduled = 0, disposed = false
+  let ranges: Range[] = [], overflow = false, status = '', scheduled = 0, updates = 0, disposed = false
   let regions: { key: object; ranges: Range[]; revealed?: boolean; reveal?: (visible?: boolean) => void }[] = []
   return {
-    update(next: Range[], exceeded: boolean, nextRegions: typeof regions) { ranges = next; overflow = exceeded; regions = nextRegions },
+    update(next: Range[], exceeded: boolean, nextRegions: typeof regions) { ranges = next; overflow = exceeded; regions = nextRegions; updates++ },
     status(message: string) { status = message },
     schedule() { scheduled++ },
     owned() { return false },
@@ -36,6 +36,7 @@ function masks() {
     get overflow() { return overflow },
     get message() { return status },
     get scheduled() { return scheduled },
+    get updates() { return updates },
     get disposed() { return disposed },
     get regions() { return regions },
   }
@@ -138,30 +139,88 @@ test('whitespace-only blocks do not spend the model budget or shift inline spans
   })
 })
 
-test('the model budget accepts 150 nonempty blocks with blank blocks between them', async () => {
-  const texts = Array.from({ length: 150 }, (_, index) => `Public update ${index}`)
-  await withPage(texts.map(text => `<p>${text}</p>`).join('<div> </div>'), () => {
-    const layer = masks(), preview = createRampartPreview(layer), snapshot = preview.read()!
-    assert.deepEqual(snapshot.texts, texts)
-    assert(preview.apply(snapshot.revision, texts.map(() => ({ spans: [] }))))
-    assert.equal(layer.text, '')
-    assert.equal(layer.overflow, false)
-    preview.dispose()
-  })
-})
-
-test('151 blocks and bounded traversal overflow activate the broader frost', async () => {
-  for (const html of ['<p>Public update</p>'.repeat(151), `<p>${'a'.repeat(8001)}</p>`, '<p>a</p>'.repeat(2001), `<p>${'a'.repeat(7000)}</p>`.repeat(5)]) {
+test('large pages drain bounded batches instead of rejecting all text', async () => {
+  // All four former document limits are ordinary page shapes, not errors.
+  for (const html of ['<p>Public update</p>'.repeat(301), `<p>${'a'.repeat(15001)}</p>`, '<p>a</p>'.repeat(2001), `<p>${'a'.repeat(7000)}</p>`.repeat(5)]) {
     await withPage(html, page => {
       const original = page.window.document.body.innerHTML, layer = masks(), preview = createRampartPreview(layer)
-      assert.throws(() => preview.read(), /too large/)
-      preview.fail()
-      assert(layer.overflow)
-      assert.match(layer.message, /exceeds scan limits/)
+      let batches = 0, snapshot
+      while ((snapshot = preview.read())) {
+        assert(snapshot.texts.length <= 24)
+        assert(snapshot.texts.every(text => text.length <= 8000))
+        assert(snapshot.texts.reduce((sum, text) => sum + text.length, 0) <= 32000)
+        assert(preview.apply(snapshot.revision, snapshot.texts.map(() => ({ spans: [] }))))
+        batches++
+        assert(batches < 150)
+      }
+      assert(batches > 1)
+      assert.equal(layer.overflow, false)
+      assert.equal(layer.text, '')
+      assert.equal(layer.message, '0 details covered')
       preview.dispose()
       assert.equal(page.window.document.body.innerHTML, original)
     })
   }
+})
+
+test('hidden markup and indentation do not starve rendered text; newly shown text is covered', async () => {
+  await withPage(`<style>.hidden{display:none}</style>${'<div>   \n </div>'.repeat(2100)}<div class="hidden"><p>Hidden private text</p></div><p>  Public <b>inline</b> text.  </p>`, page => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    assert.deepEqual(first.texts, ['Public inline text.'])
+    assert(preview.apply(first.revision, [{ spans: [] }]))
+    page.window.document.querySelector('.hidden')!.className = ''
+    const next = preview.read()!
+    assert.deepEqual(next.texts, ['Hidden private text'])
+    assert.equal(layer.text, 'Hidden private text')
+    preview.dispose()
+  })
+})
+
+test('unrelated live updates do not discard an in-flight batch, but replaced text stays covered', async () => {
+  await withPage('<p id="stable">Stable text</p><p id="changing">Old text</p>', page => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    page.window.document.querySelector('#changing')!.textContent = 'New private text'
+    assert(preview.apply(first.revision, [{ spans: [] }, { spans: [] }]))
+    assert.equal(layer.text, 'New private text')
+    const next = preview.read()!
+    assert.deepEqual(next.texts, ['New private text'])
+    assert.equal(preview.apply(first.revision, [{ spans: [] }]), false)
+    assert(preview.apply(next.revision, [{ spans: [] }]))
+    assert.equal(layer.text, '')
+    preview.dispose()
+  })
+})
+
+test('long blocks preserve UTF-16 spans across chunk overlaps and do not uncover unscanned tails', async () => {
+  const secret = 'elena@example.net'
+  const text = 'x '.repeat(2997) + secret + ' y'.repeat(4000) + '😀 tail@example.net'
+  await withPage(`<p>${text}</p>`, () => {
+    const layer = masks(), preview = createRampartPreview(layer)
+    let snapshot, batches = 0
+    while ((snapshot = preview.read())) {
+      const results = snapshot.texts.map(text => ({ spans: [...text.matchAll(/[a-z]+@example\.net/g)].map(match => ({ start: match.index, end: match.index + match[0].length })) }))
+      assert(preview.apply(snapshot.revision, results))
+      if (++batches === 1) assert.equal(layer.text, text, 'unchecked tail remains concealed')
+    }
+    assert.equal(layer.text, 'elena@example.nettail@example.net')
+    assert.equal(layer.regions.length, 2, 'overlap detections merge into a single detail')
+    preview.dispose()
+  })
+})
+
+test('failed batches remain covered while the rest of a large page can finish', async () => {
+  await withPage('<p>Public update</p>'.repeat(30), () => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    preview.fail(first.revision)
+    const next = preview.read()!
+    assert.equal(next.texts.length, 6)
+    assert(preview.apply(next.revision, next.texts.map(() => ({ spans: [] }))))
+    assert.equal(preview.read(), null)
+    assert.equal(layer.text, 'Public update'.repeat(24))
+    assert.match(layer.message, /unavailable/)
+    assert(layer.regions.every(region => !region.reveal))
+    preview.dispose()
+  })
 })
 
 test('new content is covered before a stale response can reveal it', async () => {
@@ -231,8 +290,8 @@ test('changing editable scope invalidates classification', async () => {
     const layer = masks(), preview = createRampartPreview(layer), before = preview.read()!
     assert.deepEqual(before.texts, ['Public update'])
     page.window.document.querySelector('div')!.removeAttribute('contenteditable')
-    assert.equal(preview.apply(before.revision, [{ spans: [] }]), false)
-    assert.deepEqual(preview.read()!.texts, ['Public update', 'Elena Marquez'])
+    assert(preview.apply(before.revision, [{ spans: [] }]))
+    assert.deepEqual(preview.read()!.texts, ['Elena Marquez'])
     preview.dispose()
   })
 })
@@ -301,4 +360,26 @@ test('preview is a packaged main-process developer command with a unique default
   assert.equal(shortcut.accelerator, 'Alt+Shift+CommandOrControl+P')
   const accelerator = normalizeAcceleratorForCompare(shortcut.accelerator!, 'darwin')
   assert.equal(BROWSER_SHORTCUTS.filter(entry => entry.accelerator && normalizeAcceleratorForCompare(entry.accelerator, 'darwin') === accelerator).length, 1)
+})
+
+test('new empty fields refresh masking even when classified text is unchanged', async () => {
+  await withPage('<p>Public update</p>', page => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    assert(preview.apply(first.revision, [{ spans: [] }]))
+    const updates = layer.updates
+    page.window.document.body.append(page.window.document.createElement('input'))
+    assert.equal(preview.read(), null)
+    assert(layer.updates > updates)
+    preview.dispose()
+  })
+})
+
+test('trimmed block indentation retains exact inline DOM offsets', async () => {
+  await withPage('<p>  Customer: <b>Elena Marquez</b>  </p>', () => {
+    const layer = masks(), preview = createRampartPreview(layer), first = preview.read()!
+    assert.deepEqual(first.texts, ['Customer: Elena Marquez'])
+    assert(preview.apply(first.revision, [{ spans: [{ start:10, end:23 }] }]))
+    assert.equal(layer.text, 'Elena Marquez')
+    preview.dispose()
+  })
 })
