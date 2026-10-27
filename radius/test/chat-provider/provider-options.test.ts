@@ -77,15 +77,28 @@ test('initial runtime selection seeds from the enabled catalog default when noth
   assert.equal(selection.agentExecutionMode, 'project')
 })
 
-test('each harness promotes three developer-configured models before More Models', () => {
+test('Claude promotes three developer-configured models before More Models', () => {
   assert.deepEqual(
     primaryNewtabModelOptions(CLAUDE_CODE_PROVIDER_ID).map((model) => model.label),
     ['Fable 5.1', 'Opus 5', 'Sonnet 5'],
   )
+})
+
+test('Codex promotes the current fallback models and preserves explicit legacy selections', () => {
   assert.deepEqual(
     primaryNewtabModelOptions(CODEX_BRIDGE_PROVIDER_ID).map((model) => model.label),
-    ['GPT-6 Astra', 'GPT-5.6 Sol', 'GPT-5.6 Terra'],
+    ['GPT-6 Astra', 'GPT-6.1 Sol', 'GPT-6.1 Terra'],
   )
+  const terra = resolveInitialRuntimeSelection({
+    model: 'codex-bridge/gpt-6.1-terra', intelligenceLevel: 'ultra', speed: 'fast',
+  })
+  assert.equal(terra.model, 'codex-bridge/gpt-6.1-terra')
+  assert.equal(terra.intelligenceLevel, 'ultra')
+  assert.equal(terra.speed, 'fast')
+  for (const model of ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-luna']) {
+    const selection = resolveInitialRuntimeSelection({ model: `codex-bridge/${model}` })
+    assert.equal(selection.model, `codex-bridge/${model}`)
+  }
 })
 
 test('initial runtime selection honors a valid declared model and clamps its settings', () => {

@@ -65,6 +65,7 @@ export const CompactionTool: React.FC<{ item: ToolItem; payload: any }> = ({ ite
     : undefined
 
   const failed = item.status === 'cancelled' || (Boolean(error) && !success)
+    || ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming)
   const title = active
     ? 'Compacting context'
     : failed

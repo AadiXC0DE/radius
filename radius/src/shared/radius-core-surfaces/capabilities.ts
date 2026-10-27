@@ -169,6 +169,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'agent.hydrateConversation',
   'agent.resumeAdvice',
   'agent.dismissResumeWarning',
+  'agent.getCodexSubagents',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
   'agent.replyToPermission',

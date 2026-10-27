@@ -1064,6 +1064,26 @@ test('codex structured user input honors native auto-resolution deadlines', asyn
   assert.deepEqual(eventKinds, ['permission.requested', 'permission.expired'])
 })
 
+test('Codex partial-answer phase survives item start, streamed deltas, and completion', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-partial-answer')
+  assert.deepEqual(normalizer.normalize({
+    method: 'item/started',
+    params: { item: { id: 'partial', type: 'agentMessage', phase: 'partial_answer', text: '' } },
+  }), [])
+  const [delta] = normalizer.normalize({
+    method: 'item/agentMessage/delta', params: { itemId: 'partial', delta: 'First result.' },
+  })
+  assert.equal(delta.kind, 'message.delta')
+  assert.equal(delta.payload.phase, 'partial_answer')
+  const [completed] = normalizer.normalize({
+    method: 'item/completed',
+    params: { item: { id: 'partial', type: 'agentMessage', text: 'First result.' } },
+  })
+  assert.equal(completed.kind, 'message.completed')
+  assert.equal(completed.payload.phase, 'partial_answer')
+  assert.equal(completed.payload.startedAtMs, delta.payload.startedAtMs)
+})
+
 test('codex app-server notifications normalize directly to canonical Radius events', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-test')
 
@@ -1805,15 +1825,15 @@ test('codex bridge thread store persists conversation to Codex thread mapping', 
 })
 
 test('codex bridge runtime model defaults to a visible harness model and preserves overrides', () => {
-  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-5.6-sol')
-  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-5.6-sol')
+  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-6.1-sol')
+  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-6.1-sol')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.equal(codexModelFromRuntimeModel('gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
     credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
-    modelId: 'gpt-5.6-sol',
+    modelId: 'gpt-6.1-sol',
     runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
@@ -2171,8 +2191,8 @@ test('codex runtime extension sends the default harness model with sandbox confi
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-5.6-sol')
-  assert.equal(config.turn.model, 'gpt-5.6-sol')
+  assert.equal(config.thread.model, 'gpt-6.1-sol')
+  assert.equal(config.turn.model, 'gpt-6.1-sol')
   assert.equal('modelProvider' in config.thread, false)
   assert.deepEqual(config.thread.config, {
     sandbox_mode: 'workspace-write',
@@ -2218,8 +2238,8 @@ test('codex runtime extension falls back to the default app-server model for tur
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-5.6-sol')
-  assert.equal(config.turn.model, 'gpt-5.6-sol')
+  assert.equal(config.thread.model, 'gpt-6.1-sol')
+  assert.equal(config.turn.model, 'gpt-6.1-sol')
 })
 
 test('codex runtime extension maps auto-approve to native auto-review', () => {

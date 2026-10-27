@@ -1,4 +1,5 @@
 export { ToolEventRenderer } from './ToolEventRenderer';
+export { CodexSubagentWorkspace } from './Subagent/CodexSubagentWorkspace';
 export { PermissionApprovalCard } from './PermissionApproval';
 export { QuestionPromptCard, QuestionPrompt } from './QuestionPrompt';
 export { AsyncQuestionChip, AsyncQuestionProvider } from './AsyncQuestionChip';

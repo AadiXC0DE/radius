@@ -47,7 +47,12 @@ function unionMethods(union: SchemaUnion): Set<string> {
 }
 
 const schema = JSON.parse(readFileSync(snapshotPath, 'utf8')) as {
-  definitions: { ServerNotification: SchemaUnion; ClientRequest: SchemaUnion }
+  definitions: {
+    ServerNotification: SchemaUnion
+    ClientRequest: SchemaUnion
+    ThreadItem: { oneOf: Array<{ properties: { type: { enum: string[] } } }> }
+    MessagePhase: { oneOf: Array<{ enum: string[] }> }
+  }
 }
 const serverNotificationMethods = unionMethods(schema.definitions.ServerNotification)
 const clientRequestMethods = unionMethods(schema.definitions.ClientRequest)
@@ -69,6 +74,41 @@ const ignoredBlock = normalizerSource.match(
 )?.[1]
 assert.ok(ignoredBlock, 'normalizer defines IGNORED_CODEX_NOTIFICATION_METHODS')
 const explicitlyIgnored = quotedStrings(ignoredBlock, /'([^']+)'/g)
+
+// Known unrendered item variants, not a claim of complete item support. Unlike
+// notification-name coverage, this inventory catches new variants inside the
+// existing item/started and item/completed envelopes. Native subagent and
+// compaction items are handled; the remaining gaps are recorded explicitly.
+const UNRENDERED_THREAD_ITEM_TYPES = new Set([
+  'hookPrompt',
+  'functionCallOutput',
+  'imageView',
+  'sleep',
+  'imageGeneration', // Disabled at app-server launch.
+  'enteredReviewMode',
+  'exitedReviewMode',
+])
+
+test('protocol snapshot includes the experimental API enabled by the client', () => {
+  const meta = JSON.parse(readFileSync(join(import.meta.dirname, 'protocol-snapshot/meta.json'), 'utf8'))
+  assert.equal(meta.experimentalApi, true)
+  assert.ok(clientRequestMethods.has('thread/sample'))
+})
+
+test('every thread item variant is normalized or recorded as an unrendered surface', () => {
+  const handledItems = quotedStrings(normalizerSource, /case '([^']+)':/g)
+  handledItems.add('userMessage') // Deliberately omitted: Radius owns user-message presentation.
+  const itemTypes = schema.definitions.ThreadItem.oneOf.map((variant) => variant.properties.type.enum[0])
+  const unrendered = itemTypes.filter((type) => !handledItems.has(type)).sort()
+  assert.deepEqual(unrendered, [...UNRENDERED_THREAD_ITEM_TYPES].sort(),
+    'Review new item variants or remove newly supported variants from the known gaps inventory.')
+})
+
+test('every assistant message phase survives normalization', () => {
+  const phases = schema.definitions.MessagePhase.oneOf.flatMap((variant) => variant.enum).sort()
+  const handled = quotedStrings(normalizerSource, /item\.phase === '([^']+)'/g)
+  assert.deepEqual([...handled].sort(), phases)
+})
 
 test('every app-server notification method is handled or explicitly ignored', () => {
   // No item/* family exemption: a new item notification must be explicitly

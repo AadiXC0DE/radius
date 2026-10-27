@@ -1,3 +1,4 @@
+import type { ReadCodexSubagents } from '@inspector/chat-core'
 import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
 import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
@@ -42,7 +43,9 @@ import {
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { shouldPersistChatRuntimeDefault } from '@shared/internal-pages/chat-runtime-default-routing'
-import { parseChatPageUrl } from '@shared/chat/chat-url'
+import { buildCodexSubagentPageUrl, parseChatPageUrl, parseCodexSubagentPageUrl, type CodexSubagentPageRoute } from '@shared/chat/chat-url'
+import { CodexSubagentWorkspace } from '@inspector/chat-ui/tools'
+import { BrowserShellToolHostProvider } from '@renderer/features/chat/components/browser-shell-tool-host-provider'
 import { pageContextForChat, withPageContextMention } from '@shared/chat/chat-page-context'
 import { withPageContextAttachment } from '@renderer/features/chat/input/chat-page-context-attachment'
 import { pageReferencesFromTabAttachments } from '@renderer/features/chat/input/browser-shell-page-references'
@@ -574,6 +577,7 @@ type RadiusCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  getCodexSubagents?: ReadCodexSubagents
   getBackgroundTasks?(
     request: BrowserShellChatBackgroundTasksGetRequest,
   ): Promise<BrowserShellChatBackgroundTasksGetResponse>
@@ -583,6 +587,12 @@ type RadiusCoreChatApi = {
   stopBackgroundTask?(
     request: BrowserShellChatBackgroundTaskStopRequest,
   ): Promise<BrowserShellChatBackgroundTaskStopResponse>
+}
+
+const readInternalPageSubagents: ReadCodexSubagents = async request => {
+  const api = getRadiusCoreChatApi()
+  if (!api?.getCodexSubagents) return { ok: false, agents: [], error: 'Subagent history is unavailable.' }
+  return api.getCodexSubagents(request)
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -4430,6 +4440,7 @@ function ChatInternalPage({
         fileInput,
         fadeOutContent: false,
         inputContent: composerInputContent,
+        subagents: { runs: transcriptAgentRuns, read: readInternalPageSubagents },
         toolHost: {
           conversationId: resolvedChatId ?? undefined,
           onVisualizationFollowUp: async prompt => {
@@ -4448,8 +4459,31 @@ function ChatInternalPage({
   )
 }
 
+const emptySubagentRuns: AgentRunEntry[] = []
+
+function CodexSubagentInternalPage({ route }: { route: CodexSubagentPageRoute }) {
+  const { post } = useContentViewPage(CHAT_PAGE, {
+    'theme:changed': applyInternalPageAppearance,
+    'profiles:updated': ({ offTheRecord }) => applyInternalPagePrivateState(offTheRecord === true),
+  })
+  const openLink = React.useCallback((target: ChatLinkNavigationTarget) => {
+    const api = getRadiusCoreChatApi()
+    const command: ChatPageCommand = { type: 'open-link', target }
+    if (api) api.sendCommand(command)
+    else post('chat:command', command)
+  }, [post])
+  React.useEffect(() => { document.title = route.name }, [route.name])
+  return <BrowserShellToolHostProvider conversationId={route.conversationId} isStreaming={false} onOpenLink={openLink}>
+    <CodexSubagentWorkspace conversationId={route.conversationId} runs={emptySubagentRuns} read={readInternalPageSubagents}
+      isStreaming={false} page={route}
+      onOpen={(threadId, name) => openLink({ kind: 'internal-split', url: buildCodexSubagentPageUrl(route.conversationId, threadId, name) })}
+      onBack={() => { window.location.href = buildCodexSubagentPageUrl(route.conversationId, null) }} />
+  </BrowserShellToolHostProvider>
+}
+
 function ChatPageRoot() {
   const [chatId, setChatId] = React.useState(() => parseChatPageUrl(window.location.href))
+  const [subagentRoute, setSubagentRoute] = React.useState(() => parseCodexSubagentPageUrl(window.location.href))
   const [surfaceId, setSurfaceId] = React.useState(() => {
     try {
       return new URL(window.location.href).searchParams.get('surfaceId')?.trim() || null
@@ -4463,6 +4497,7 @@ function ChatPageRoot() {
     const handleRouteReplaced = (event: Event) => {
       const detail = (event as CustomEvent<{ chatId?: string | null; url?: string }>).detail
       const rawUrl = detail?.url ?? window.location.href
+      setSubagentRoute(parseCodexSubagentPageUrl(rawUrl))
       setIsBenchmarkMode(isChatRenderBenchmarkMode(rawUrl))
       const nextChatId = detail?.chatId?.trim() || parseChatPageUrl(rawUrl)
       setChatId(nextChatId)
@@ -4495,6 +4530,7 @@ function ChatPageRoot() {
     )
   }
 
+  if (subagentRoute) return <CodexSubagentInternalPage key={`${subagentRoute.conversationId}:${subagentRoute.threadId}`} route={subagentRoute} />
   return <ChatInternalPage chatId={chatId} surfaceId={surfaceId} />
 }
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { buildCodexSubagentPageUrl } from '../../src/shared/chat/chat-url.ts'
 
 import type { ActiveConversationIdentity } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
 import type { BrowserShellChatContext } from '../../src/renderer/features/chat/host/renderer-chat-context-service.ts'
@@ -432,6 +433,17 @@ test('new-tab and split chat routes mutate tabs only through the authoritative s
     { active: false, kind: 'add-tab', url: 'radius://chat/?id=chat-7' },
     { direction: 'right', kind: 'split', tabId: 9 },
   ])
+})
+
+test('opening the parent conversation never reuses an active child transcript tab', async () => {
+  const harness = createHarness()
+  harness.service.bind({}, { getSnapshot: () => harness.snapshot })
+  harness.setTabs([
+    { tabId: 7, url: buildCodexSubagentPageUrl('chat-7', 'child', 'Child') },
+    { tabId: 8, url: 'radius://chat/?id=chat-7' },
+  ])
+  assert.equal(await harness.service.openChatSplit({ chatId: 'chat-7' }), 8)
+  assert.deepEqual(harness.navigations, [{ direction: 'right', kind: 'split', tabId: 8 }])
 })
 
 test('a queued transaction cannot recreate a released surface and accepted work cannot resurrect a closed tab', async () => {

@@ -24,6 +24,8 @@ import {
   type StatementLike,
 } from './chat-sqlite.ts'
 import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
+import { CodexCommandOutputStore } from '../codex/command-output-store.ts'
+import { CodexSubagentStore } from '../codex/subagent-store.ts'
 import { extractEventImageBlobs } from './chat-event-blobs.ts'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
 import { restorationSourceJsonFromProjection } from './chat-turn-restoration-layout.ts'
@@ -542,6 +544,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectTurnByConversationAndIndex: StatementLike
   private readonly selectEventsForTurn: StatementLike
+  private readonly selectSubagentIdsForTurn: StatementLike
   private readonly selectEventHydrationMetadataForTurn: StatementLike
   private readonly selectEventPayloadForTurnSeq: StatementLike
   private readonly selectViewportProjectionByTurn: StatementLike
@@ -561,10 +564,14 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly pendingEvents: CanonicalRadiusAgentEvent[] = []
   private flushTimer: NodeJS.Timeout | null = null
   private readonly blobStore: ChatBlobStore
+  private readonly commandOutputStore: CodexCommandOutputStore
+  private readonly subagentStore: CodexSubagentStore
 
   constructor(db: AgentChatDatabase, blobDir: string = radiusBrowserStatePath('chat-blobs')) {
     this.db = db
     this.blobStore = new ChatBlobStore(blobDir)
+    this.commandOutputStore = new CodexCommandOutputStore(path.join(path.dirname(blobDir), 'codex-command-output'))
+    this.subagentStore = new CodexSubagentStore(path.join(path.dirname(blobDir), 'codex-subagents'))
     ensureAgentChatSchema(this.db)
     this.visualizations = new ChatVisualizationStore(this.db)
 
@@ -655,6 +662,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       SELECT payload_json FROM events
       WHERE turn_id = ?
       ORDER BY seq ASC
+    `)
+    this.selectSubagentIdsForTurn = this.db.prepare(`
+      SELECT DISTINCT json_extract(payload_json, '$.payload.args.agentThreadId') AS thread_id
+      FROM events
+      WHERE turn_id = ? AND kind = 'tool.completed'
+        AND json_extract(payload_json, '$.payload.toolName') = 'CodexSubagentActivity'
     `)
     // Hydration intentionally inspects only small row metadata first. Payload
     // JSON is fetched by (turn, seq) only after the row is admitted under the
@@ -1327,7 +1340,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
    */
   fileBackEventImages(event: CanonicalRadiusAgentEvent): CanonicalRadiusAgentEvent {
     try {
-      return extractEventImageBlobs(event, (input) => this.blobStore.store(input)).event
+      // This is the shared pre-journal/live fan-out boundary. Also archive
+      // completed Codex command output before either journal text limit applies.
+      const filedEvent = this.commandOutputStore.preserve(event)
+      return extractEventImageBlobs(filedEvent, (input) => this.blobStore.store(input)).event
     } catch {
       return event
     }
@@ -1491,26 +1507,29 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.flushAll()
     const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
       id: string
+      request_id: string
       active_turn_index?: number | null
     }>
-    for (const row of rows) {
-      if (typeof row.active_turn_index !== 'number' || !Number.isFinite(row.active_turn_index)) {
-        this.backfilledFileChangesTurnIds.delete(row.id)
-        this.deleteViewportProjectionForTurn.run(row.id)
-        this.deleteEventsForTurn.run(row.id)
-        this.deleteFileChangesForTurn.run(row.id)
-        this.deleteTurn.run(row.id)
-        this.blobStore.deleteTurn(row.id)
-        continue
+    const removed = rows.filter(row => typeof row.active_turn_index !== 'number'
+      || !Number.isFinite(row.active_turn_index) || row.active_turn_index >= replaceFromTurnIndex)
+    const deletedChildren = new Set<string>()
+    for (const row of removed) {
+      for (const child of this.selectSubagentIdsForTurn.all(row.id) as Array<{ thread_id: unknown }>) {
+        if (typeof child.thread_id === 'string' && child.thread_id) deletedChildren.add(child.thread_id)
       }
-      const turnIndex = row.active_turn_index
-      if (turnIndex < replaceFromTurnIndex) continue
+    }
+    // Retain child identities even when their history was never captured. Mark
+    // them before removing receipts so a native-history fallback cannot revive
+    // the removed child, while earlier unrelated children remain readable.
+    this.subagentStore.deleteRun(conversationId, new Set(removed.map(row => row.request_id)), deletedChildren)
+    for (const row of removed) {
       this.backfilledFileChangesTurnIds.delete(row.id)
       this.deleteViewportProjectionForTurn.run(row.id)
       this.deleteEventsForTurn.run(row.id)
       this.deleteFileChangesForTurn.run(row.id)
       this.deleteTurn.run(row.id)
       this.blobStore.deleteTurn(row.id)
+      this.commandOutputStore.deleteTurn(conversationId, row.id)
     }
   }
 }

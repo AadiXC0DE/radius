@@ -1,4 +1,4 @@
-import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { isChatPageUrl, parseChatPageUrl, parseCodexSubagentPageUrl } from '../../../../shared/chat/chat-url.ts'
 import { parseFileViewerPageUrl, parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import { parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/index.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
@@ -233,6 +233,9 @@ export function deriveChatTabDisplayMetadata(
 ): BrowserTabDisplayMetadata | null {
   if (!isChatPageUrl(rawUrl)) return null
 
+  const subagent = parseCodexSubagentPageUrl(rawUrl)
+  if (subagent) return { displayTitle: subagent.name, displayTitleSource: 'chat' }
+
   const chatId = parseChatPageUrl(rawUrl)
   const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null
   if (!chatId) {
@@ -307,11 +310,12 @@ export function deriveChatAddressBarDisplayMetadata(
 
   const chatId = parseChatPageUrl(rawUrl)
   const match = findChatTabConversationMatch(chatId, state)
-  const displayTitle = !chatId
+  const subagent = parseCodexSubagentPageUrl(rawUrl)
+  const displayTitle = subagent?.name ?? (!chatId
     ? DEFAULT_CHAT_CHROME_TITLE
     : match
       ? normalizeChatChromeTitle(match.conversation.label)
-      : CHAT_NOT_FOUND_CHROME_TITLE
+      : CHAT_NOT_FOUND_CHROME_TITLE)
   const displaySubtitle = getChatProjectFolderLabel(chatId, match, state, browserTabId)
   const projectPath = getChatProjectPath(chatId, match, state, browserTabId)
 

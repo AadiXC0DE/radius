@@ -1,5 +1,6 @@
 import { ipcMain, webContents, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { CodexSubagentStore } from '@main/lib/codex/subagent-store.ts'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import {
@@ -108,6 +109,10 @@ export function registerAgentHarnessIpcHandlers(): void {
       // Deleting a conversation kills its persistent Claude Code session and any
       // background tasks; merely closing the tab keeps them running.
       if (reason === 'conversation-deleted') {
+        try { new CodexSubagentStore().deleteConversation(payload.conversationId) } catch { /* Best-effort disk cleanup. */ }
+        void import('@main/lib/codex/command-output-store.ts')
+          .then(({ CodexCommandOutputStore }) => new CodexCommandOutputStore().deleteConversation(payload.conversationId))
+          .catch(() => {})
         void import('@main/lib/claude-code/session-manager.ts')
           .then(({ stopClaudeCodeSessionForConversation }) =>
             stopClaudeCodeSessionForConversation(payload.conversationId, reason))

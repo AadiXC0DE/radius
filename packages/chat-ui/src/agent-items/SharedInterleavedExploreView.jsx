@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
+import { CommandOutputArchive } from '../tools/CommandOutputArchive';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, withTurnFilePatchSnapshot, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessPresentationToolName, getBrowserHarnessTargetFromPayload, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isComputerUseToolItem, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
@@ -1098,6 +1099,10 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         </button>) : (<div data-streaming-style-part="interleaved-button" className={summaryClassName}>
           {summaryContent}
         </div>)}
+
+      {items.map((entry) => entry.kind === 'tool'
+            ? <CommandOutputArchive key={entry.key} payload={entry.payload}/>
+            : null)}
 
       <MeasuredDisclosure open={showContent}>
         <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">

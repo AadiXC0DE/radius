@@ -64,7 +64,7 @@ export interface AgentAssistantEvent extends AgentEventBase {
   /** Whether this is the final output for this segment */
   isFinal: boolean
   /** Provider message purpose; segment completion alone does not end the work phase. */
-  phase?: 'commentary' | 'final_answer'
+  phase?: 'commentary' | 'partial_answer' | 'final_answer'
   delivery?: 'async'
   /** Provider item start, when available before the first text delta. */
   startedAtMs?: number

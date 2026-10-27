@@ -135,6 +135,12 @@ test('Corona shim exposes chrome.corona and does not install chrome.radius', asy
   try {
     installRadiusCoreSurfaceBrowserShellShim()
     const corona = installedChromeCorona()
+    const agent = corona.agent as { getCodexSubagents: (request: unknown) => Promise<unknown> }
+    const subagentsPromise = agent.getCodexSubagents({ conversationId: 'own', threadId: 'child' })
+    const subagentsRequest = await findApiRequest(page, 'agent.getCodexSubagents')
+    assert.deepEqual(subagentsRequest.args, [{ conversationId: 'own', threadId: 'child' }])
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, { requestId: subagentsRequest.requestId, success: true, result: { ok: true, agents: [] } })
+    assert.deepEqual(await subagentsPromise, { ok: true, agents: [] })
 
     for (const key of [
       'ready',

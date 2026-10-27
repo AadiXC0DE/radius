@@ -235,6 +235,28 @@ describe('SharedInterleavedExploreView', () => {
     container.remove()
   })
 
+  it.each(['printf sample', 'cat sample.txt', 'rg sample .', 'ls .', 'find . -name sample'])('opens archived output from a collapsed command group: %s', async (command) => {
+    const openInEditor = vi.fn()
+    const tool = commandTool({
+      status: 'completed',
+      tool: { kind: 'terminal', protocol: 'bash', isExploreLike: true, command },
+      payload: { args: { command }, result: { success: {
+        command, stdout: 'output preview', exitCode: 0,
+        outputArchive: { path: '/tmp/saved-command-output.txt', bytes: 212000 },
+      } } },
+    })
+    await act(async () => {
+      root.render(<ToolHostProvider value={{ openInEditor }}>
+        <SharedInterleavedExploreView item={completedExploreItem([tool])} isStreaming={false} />
+      </ToolHostProvider>)
+    })
+    const link = container.querySelector<HTMLButtonElement>('[data-command-output-archive] button')
+    expect(link?.textContent).toBe('Open saved output (208 KiB)')
+    expect(container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')).toBeNull()
+    await act(async () => { link?.click() })
+    expect(openInEditor).toHaveBeenCalledWith('/tmp/saved-command-output.txt')
+  })
+
   it('renders individual creation subrows and panels while keeping the cumulative five-file summary', async () => {
     const files = Array.from({ length: 5 }, (_, index) => ({
       path: `line-${index + 1}.txt`, kind: 'add', newFile: true, linesAdded: 1, linesRemoved: 0,

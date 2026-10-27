@@ -16,6 +16,7 @@ import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWa
 import { BashLsTool } from './BashLs'
 import { CodexLsTool } from './CodexLs'
 import { CompactionTool } from './Compaction'
+import { CommandOutputArchive } from './CommandOutputArchive'
 import { CodexReadTool } from './CodexRead'
 import { CodexSearchTool, type CodexSearchPayload } from './CodexSearch'
 import { EditTool } from './Edit'
@@ -99,18 +100,24 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   }
 
   if (isCommandExecutionTool(item)) {
+    let commandView: React.ReactNode
     switch (getCodexCommandViewKind(item, payload)) {
       case 'search':
-        return <CodexSearchTool item={item} payload={payload as CodexSearchPayload} />
+        commandView = <CodexSearchTool item={item} payload={payload as CodexSearchPayload} />
+        break
       case 'find':
-        return <FindTool item={item} payload={payload} />
+        commandView = <FindTool item={item} payload={payload} />
+        break
       case 'ls':
-        return <CodexLsTool item={item} payload={payload} />
+        commandView = <CodexLsTool item={item} payload={payload} />
+        break
       case 'read':
-        return <CodexReadTool item={item} payload={payload} />
+        commandView = <CodexReadTool item={item} payload={payload} />
+        break
       default:
-        return <TerminalTool item={item} payload={payload} />
+        commandView = <TerminalTool item={item} payload={payload} />
     }
+    return <>{commandView}<CommandOutputArchive payload={payload} /></>
   }
 
   if (isCompactionTool(item)) {

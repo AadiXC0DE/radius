@@ -13,6 +13,7 @@ import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWa
 import { BashLsTool } from './BashLs';
 import { CodexLsTool } from './CodexLs';
 import { CompactionTool } from './Compaction';
+import { CommandOutputArchive } from './CommandOutputArchive';
 import { CodexReadTool } from './CodexRead';
 import { CodexSearchTool } from './CodexSearch';
 import { EditTool } from './Edit';
@@ -65,18 +66,24 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
         return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle} brand={resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)}/>);
     }
     if (isCommandExecutionTool(item)) {
+        let commandView;
         switch (getCodexCommandViewKind(item, payload)) {
             case 'search':
-                return <CodexSearchTool item={item} payload={payload}/>;
+                commandView = <CodexSearchTool item={item} payload={payload}/>;
+                break;
             case 'find':
-                return <FindTool item={item} payload={payload}/>;
+                commandView = <FindTool item={item} payload={payload}/>;
+                break;
             case 'ls':
-                return <CodexLsTool item={item} payload={payload}/>;
+                commandView = <CodexLsTool item={item} payload={payload}/>;
+                break;
             case 'read':
-                return <CodexReadTool item={item} payload={payload}/>;
+                commandView = <CodexReadTool item={item} payload={payload}/>;
+                break;
             default:
-                return <TerminalTool item={item} payload={payload}/>;
+                commandView = <TerminalTool item={item} payload={payload}/>;
         }
+        return <>{commandView}<CommandOutputArchive payload={payload}/></>;
     }
     if (isCompactionTool(item)) {
         return <CompactionTool item={item} payload={payload}/>;

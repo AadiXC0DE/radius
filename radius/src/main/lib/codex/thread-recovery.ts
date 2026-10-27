@@ -1,4 +1,5 @@
 import type { CodexAppServerClient } from './app-server-client.ts'
+import { CodexCommandOutputStore } from './command-output-store.ts'
 
 const MAX_HISTORY_CHARACTERS = 2_000_000
 const MAX_HISTORY_PAGES = 100
@@ -19,6 +20,7 @@ export function classifyCodexFailure(message: string): string {
   if (/DeploymentNotFound/iu.test(message)) return 'deployment-not-found'
   if (/unauthorized|invalid.api.key|expired.*token|\b401\b/iu.test(message)) return 'authentication'
   if (/rate.limit|\b429\b/iu.test(message)) return 'rate-limit'
+  if (/Incomplete response returned/iu.test(message)) return 'incomplete-response'
   if (/ECONN|ETIMEDOUT|ENOTFOUND|connection.*closed|network|timed?\s*out/iu.test(message)) return 'transport'
   return 'unclassified'
 }
@@ -78,6 +80,7 @@ export async function readCodexStagedRecoveryHistory(
 export async function readCodexRecoveryHistory(
   client: Pick<CodexAppServerClient, 'request'>,
   threadId: string,
+  outputContext?: { conversationId: string; store?: CodexCommandOutputStore },
 ): Promise<{ items: HistoryItem[]; text: string }> {
   const response = await historyRequest<{ thread?: { id?: string; historyMode?: string; turns?: HistoryTurn[] } }>(
     client, 'thread/read', { threadId, includeTurns: true },
@@ -88,10 +91,16 @@ export async function readCodexRecoveryHistory(
   const items: HistoryItem[] = []
   const lines: string[] = []
   let characters = 0
+  const outputStore = outputContext ? outputContext.store ?? new CodexCommandOutputStore() : undefined
   const append = (item: HistoryItem) => {
     if (!item || typeof item.type !== 'string') throw new Error('Codex returned incomplete recovery history.')
     if (item.type === 'reasoning' || item.type === 'contextCompaction') return
     if (!READABLE_ITEM_TYPES.has(item.type)) throw new Error('Codex recovery cannot preserve an unsupported history item. The original conversation is unchanged.')
+    if (item.type === 'commandExecution' && typeof item.id === 'string' && outputContext && outputStore) {
+      const outputArchive = outputStore.find(outputContext.conversationId, threadId, item.id)
+      if (outputArchive) item = { ...item, outputArchive,
+        outputArchiveNote: 'Saved command output received by Radius. Read this file if the preview is insufficient; do not rerun the command just to retrieve output.' }
+    }
     const line = JSON.stringify(item, (key, value) => /encrypted_?content|encrypted_function_args/iu.test(key) ? undefined : value)
     characters += line.length
     if (characters > MAX_HISTORY_CHARACTERS) throw new Error('Codex history is too large for automatic recovery. The original conversation is preserved without truncation.')

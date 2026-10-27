@@ -47,7 +47,7 @@ export type AssistantItem = {
   segmentId: string
   text: string
   isFinal: boolean
-  phase?: 'commentary' | 'final_answer'
+  phase?: 'commentary' | 'partial_answer' | 'final_answer'
   delivery?: 'async'
   /** Provider item start or first text arrival; anchors the work-header timing. */
   startedAtMs?: number

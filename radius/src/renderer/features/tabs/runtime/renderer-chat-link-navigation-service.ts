@@ -75,6 +75,9 @@ export class RendererChatLinkNavigationService {
       switchTab: (tabId, options) => (
         binding.source.getSnapshot().setActiveTab(tabId, options)
       ),
+      splitTabWithTab: (tabId, direction, options) => (
+        binding.source.getSnapshot().splitTabWithTab(tabId, direction, options)
+      ),
       splitTabWithUrl: (url, direction, options) => (
         binding.source.getSnapshot().splitTabWithUrl(url, direction, options)
       ),

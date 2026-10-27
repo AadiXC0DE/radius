@@ -96,6 +96,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
   'agent.resumeAdvice',
+  'agent.getCodexSubagents',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
   'agent.replyToPermission',
@@ -736,6 +737,9 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
     return await browserShell.chatResumeWarningDismiss(
       scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
     )
+  }
+  if (path === 'agent.getCodexSubagents') {
+    return await browserShell.chatCodexSubagentsGet(scopedArgs[0] as Parameters<typeof browserShell.chatCodexSubagentsGet>[0])
   }
   if (path === 'agent.getBackgroundTasks') {
     return await browserShell.chatBackgroundTasksGet(

@@ -414,6 +414,9 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
+  CHAT_CODEX_SUBAGENTS_GET_CHANNEL,
+  type BrowserShellChatCodexSubagentsGetRequest,
+  type CodexSubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
@@ -3060,6 +3063,9 @@ export const browserShell = {
   },
   chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL, request) as Promise<BrowserShellChatResumeWarningDismissResponse>
+  },
+  chatCodexSubagentsGet: (request: BrowserShellChatCodexSubagentsGetRequest) => {
+    return ipcRenderer.invoke(CHAT_CODEX_SUBAGENTS_GET_CHANNEL, request) as Promise<CodexSubagentsResponse>
   },
   chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => {
     return ipcRenderer.invoke(CHAT_BACKGROUND_TASKS_GET_CHANNEL, request) as Promise<BrowserShellChatBackgroundTasksGetResponse>

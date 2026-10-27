@@ -177,6 +177,30 @@ test('Claude Code beta-header error action persists compatibility mode before re
       'retry',
       'retry',
     ])
+
+    // Native Codex incomplete responses already have an actionable inline
+    // failure. Neither a generic popup nor its retry shortcut should replay it.
+    await act(async () => root.unmount())
+    const incompleteRoot = createRoot(rootElement)
+    try {
+      for (const reason of ['max_output_tokens', 'content_filter', 'unknown']) {
+        await act(async () => {
+          incompleteRoot.render(React.createElement(BrowserShellChatErrorBanner, {
+            error: new Error(`Incomplete response returned, reason: ${reason}`),
+            onRetry: () => events.push('unexpected-retry'),
+            onDismiss: () => {},
+          }))
+        })
+        await act(async () => {
+          window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
+          window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+        })
+        assert.equal(rootElement.textContent, '')
+        assert.ok(!events.includes('unexpected-retry'))
+      }
+    } finally {
+      await act(async () => incompleteRoot.unmount())
+    }
   } finally {
     await act(async () => root.unmount())
     for (const [key, descriptor] of globalDescriptors) {

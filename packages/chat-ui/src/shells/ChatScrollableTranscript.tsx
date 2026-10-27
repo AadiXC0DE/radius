@@ -2339,6 +2339,9 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
           (orderedAgentItem.phase === 'final_answer' && originalIdx === lastAssistantTextIndex))
       const isWorkItem =
         !isFinalAssistantText &&
+        !(orderedAgentItem.kind === 'assistant' && orderedAgentItem.phase === 'partial_answer'
+          && orderedAgentItem.delivery !== 'async' && !orderedAgentItem.asyncQuestions?.length
+          && orderedAgentItem.text.trim().length > 0) &&
         // Only the recovery action stays outside work. Open and answered
         // questions are normal activity, not permanent transcript badges.
         !(orderedAgentItem.kind === 'assistant' && orderedAgentItem.asyncQuestions?.length
@@ -2377,16 +2380,23 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem)
   const finalAgentResponseParts: string[] = []
   let finalAnswerStartedAtMs: number | undefined
+  let hasFinalText = false
   for (const entry of finalEntries) {
     if (entry.agentItem.kind !== 'assistant' || entry.agentItem.asyncQuestions?.length || entry.agentItem.delivery === 'async') continue
     const responsePart = entry.agentItem.text.trim()
     if (responsePart) {
       finalAgentResponseParts.push(responsePart)
-      finalAnswerStartedAtMs = entry.agentItem.startedAtMs ?? finalAnswerStartedAtMs
+      // A visible partial answer contributes to copy/review, but must not stop
+      // the live work timer or collapse the following tool activity.
+      if (entry.agentItem.phase !== 'partial_answer' || !(isStreaming && isLastAgentRun)) {
+        hasFinalText = true
+        if (entry.agentItem.phase !== 'partial_answer') {
+          finalAnswerStartedAtMs = entry.agentItem.startedAtMs ?? finalAnswerStartedAtMs
+        }
+      }
     }
   }
   const finalAgentResponseText = finalAgentResponseParts.join('\n\n')
-  const hasFinalText = finalAgentResponseParts.length > 0
   const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
   const hasCompactionBoundary = finalEntries.some(
     (entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem),

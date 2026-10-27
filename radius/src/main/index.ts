@@ -923,6 +923,9 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
+  CHAT_CODEX_SUBAGENTS_GET_CHANNEL,
+  type BrowserShellChatCodexSubagentsGetRequest,
+  type CodexSubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
@@ -6972,6 +6975,34 @@ app.whenReady().then(async () => {
         return dismissChatResumeWarning(request)
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_CODEX_SUBAGENTS_GET_CHANNEL,
+    async (_event, request: BrowserShellChatCodexSubagentsGetRequest): Promise<CodexSubagentsResponse> => {
+      if (typeof request?.conversationId !== 'string' || !request.conversationId.trim()
+        || (request.threadId !== undefined && typeof request.threadId !== 'string')) {
+        return { ok: false, agents: [], error: 'Missing conversation or invalid subagent id.' }
+      }
+      try {
+        const { CodexSubagentStore } = await import('./lib/codex/subagent-store.ts')
+        return await new CodexSubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+          const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+          const parentId = getCodexBridgeThreadStore().getCodexThreadId(request.conversationId)
+          if (!parentId) return undefined
+          const { CodexAppServerClient } = await import('./lib/codex/app-server-client.ts')
+          const { readExistingSubagent } = await import('./lib/codex/subagent-tracker.ts')
+          const client = new CodexAppServerClient()
+          // Initialization/read promises report failures through the IPC response.
+          client.on('error', () => {})
+          try {
+            await client.initialize()
+            return await readExistingSubagent(client, parentId, threadId)
+          } finally { client.close() }
+        })
+      } catch (error) {
+        return { ok: false, agents: [], error: error instanceof Error ? error.message : 'Could not load subagents.' }
       }
     },
   )
