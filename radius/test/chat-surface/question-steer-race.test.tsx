@@ -81,7 +81,7 @@ it('answers a hydrated active turn through the exact original request and persis
   mocks.ipcSteer.mockImplementationOnce(() => new Promise((resolve) => { accept = resolve }))
   const answer = session.steerMessage({ text: 'answer' }, { expectedTurnId: 'original' })
   await act(async () => {})
-  expect(mocks.ipcSteer).toHaveBeenCalledExactlyOnceWith({ turnId: 'original', requestId: 'request-original', message: 'answer' })
+  expect(mocks.ipcSteer).toHaveBeenCalledExactlyOnceWith({ turnId: 'original', requestId: 'request-original', message: 'answer', clientMessageId: expect.any(String) })
   expect(mocks.inject).not.toHaveBeenCalled()
   accept({ ok: true })
   expect(await answer).toBe(true)
@@ -94,4 +94,37 @@ it('a rejected IPC answer never starts a turn or leaves a user bubble', async ()
   expect(mocks.inject).not.toHaveBeenCalled()
   expect(mocks.base.sendMessage).not.toHaveBeenCalled()
   expect(mocks.base.sendMessageWithPreflight).not.toHaveBeenCalled()
+})
+
+it('does not send an ordinary file steer to a replacement turn when no live transport exists', async () => {
+  mocks.transportSteer.mockImplementationOnce(async () => {
+    mocks.snapshot.activeTurnId = 'replacement'
+    return false
+  })
+  expect(await session.steerMessage({ text: 'Inspect the recording' }, { body: {
+    attachments: [{ originalName: 'screen.mov', absolutePath: '/tmp/screen.mov', mimeType: 'video/quicktime' }],
+  } })).toBe(false)
+  expect(mocks.ipcSteer).not.toHaveBeenCalled()
+  expect(mocks.inject).not.toHaveBeenCalled()
+})
+
+it('forwards mixed file attachments through both live and hydrated steering without dropping metadata', async () => {
+  const recording = { id: 'recording', originalName: 'screen.mov', mimeType: 'video/quicktime', absolutePath: '/tmp/screen.mov' }
+  const text = { id: 'text', originalName: 'notes.txt', mimeType: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=' }
+  const image = { id: 'image', originalName: 'image.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,aW1hZ2U=' }
+  const files = [recording, text]
+  const metadata = { clientMessageId: 'steer-1', imageAttachments: [image, ...files] }
+  expect(await session.steerMessage({ text: 'inspect these', metadata }, { body: { imageAttachments: [image, ...files] } })).toBe(true)
+  expect(mocks.transportSteer).toHaveBeenCalledWith(expect.objectContaining({ attachments: files, imageAttachments: [image] }))
+  expect(mocks.ipcSteer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    attachments: files, clientMessageId: 'steer-1', images: [{ type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }],
+  }))
+  expect(mocks.inject).toHaveBeenCalledWith('scope', 'session', expect.objectContaining({ metadata: expect.objectContaining(metadata) }))
+})
+
+it('does not retry a rejected live file steer through the hydrated fallback', async () => {
+  mocks.transportSteer.mockRejectedValueOnce(new Error('Attachment is no longer readable'))
+  expect(await session.steerMessage({ text: 'inspect recording' })).toBe(false)
+  expect(mocks.ipcSteer).not.toHaveBeenCalled()
+  expect(mocks.inject).not.toHaveBeenCalled()
 })

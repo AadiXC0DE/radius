@@ -1,3 +1,5 @@
+import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
+import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
@@ -851,6 +853,7 @@ function ChatInternalPage({
   const pendingChatInputFocusRef = React.useRef(false)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const greetingProjectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
   // Warm newtab adoption (Cmd+T primary path). Ref-indirected because the
@@ -894,7 +897,7 @@ function ChatInternalPage({
     setQuoteAttachments((current) => current.filter((attachment) => attachment.id !== id))
   }, [])
   const clearQuoteAttachments = React.useCallback(() => setQuoteAttachments([]), [])
-  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
+  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState(greetingProjectTriggerRef)
   const logProjectTriggerEvent = React.useCallback((
     event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
   ) => {
@@ -1042,6 +1045,9 @@ function ChatInternalPage({
     },
     'chat:command-result': (payload) => {
       chatCommandResultWaiter.settle(payload)
+      if (payload.queued) {
+        setPendingUserMessages(current => current.filter(message => message.clientMessageId !== payload.clientMessageId))
+      }
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
@@ -2424,7 +2430,7 @@ function ChatInternalPage({
     const finish = () => {
       if (!cancelled) endStartTransition()
     }
-    // The logo owns start-screen cleanup. The first message has a separate,
+    // The greeting owns start-screen cleanup. The first message has a separate,
     // one-shot rise/fade that survives this flag being removed or host acceptance.
     let frameId: number | null = null
     const resolveFromLogoAnimation = (retry: boolean) => {
@@ -2433,7 +2439,7 @@ function ChatInternalPage({
         return
       }
       const exits = document.getAnimations().filter((animation) => (
-        (animation as CSSAnimation).animationName === 'internalChatStartLogoExit'
+        (animation as CSSAnimation).animationName === 'internalChatStartGreetingExit'
       ))
       if (exits.length > 0) {
         void Promise.all(exits.map((exit) => exit.finished.then(
@@ -2445,7 +2451,7 @@ function ChatInternalPage({
             finish()
             return
           }
-          // A replaced logo can cancel the animation; check its replacement once.
+          // A replaced greeting can cancel the animation; check its replacement once.
           frameId = window.requestAnimationFrame(() => resolveFromLogoAnimation(true))
         })
         return
@@ -2517,7 +2523,7 @@ function ChatInternalPage({
     } = {},
   ): Promise<boolean> => {
     const submittedDraft = {
-      text: content.text,
+      text: content.plainText ?? content.text,
       html: editorHtmlFromContent(options.htmlContent ?? content.html, content.text),
     }
     debugChatSend('internal-page:submit-content', {
@@ -3163,8 +3169,8 @@ function ChatInternalPage({
       mentionContexts,
       tabAttachments,
     })) {
-      // Preserve non-image files and explicit context in the host queue. The
-      // downstream harnesses only accept text/image input for active turns.
+      // Explicit context requires normal-turn preparation; files are prepared
+      // by the steer service without changing the active turn's permissions.
       await queueContent(content)
       return
     }
@@ -3561,6 +3567,8 @@ function ChatInternalPage({
     }),
     [chatModeOptions, handleChatModeChange, runtime.chatMode],
   )
+  const composerKeybindings = useComposerKeybindings()
+  const modelFavorites = useChatModelFavorites()
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtimeModelForProvider(runtime.provider, runtime.model),
@@ -3569,6 +3577,8 @@ function ChatInternalPage({
       groups: gatedModelGroups,
       onChange: handleModelChange,
       onDefaultModelChange: handleDefaultModelChange,
+      favorites: modelFavorites,
+      keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
@@ -3577,6 +3587,8 @@ function ChatInternalPage({
       gatedModelGroups,
       gatedModelOptions,
       handleDefaultModelChange,
+      modelFavorites,
+      composerKeybindings,
       handleModelChange,
       newtabGlobalSnapshot.defaultRuntimeSelection.model,
       runtime.model,
@@ -3588,9 +3600,10 @@ function ChatInternalPage({
     () => showIntelligence && runtimeIdentityReady ? ({
       value: runtime.intelligenceLevel,
       options: intelligenceOptions,
+      defaultValue: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model),
       onChange: handleIntelligenceChange,
     }) : false,
-    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, runtimeIdentityReady, showIntelligence],
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, runtime.model, runtimeIdentityReady, showIntelligence],
   )
   const speedFeature = React.useMemo(
     () => showSpeed && runtimeIdentityReady ? ({
@@ -3606,9 +3619,9 @@ function ChatInternalPage({
       options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
-      // Badge-only trigger; the label slides open on hover (drawer reveal).
-      hideText: true,
-      revealTextOnHover: true,
+      // Keep the active approval policy visible in the composer toolbar.
+      hideText: false,
+      shortText: false,
     }) : false,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion, runtimeIdentityReady],
@@ -3674,6 +3687,8 @@ function ChatInternalPage({
         messages: (hostQueuedMessages ?? []).map((message) => ({
           id: message.id,
           text: message.text,
+          steerBlockedReason: message.steerBlockedReason,
+          steerError: message.steerError,
         })),
         onDelete: (id: string) => {
           if (!resolvedChatId) return
@@ -3740,6 +3755,7 @@ function ChatInternalPage({
       messages: queuedMessages.map((message) => ({
         id: message.id,
         text: message.text,
+        steerBlockedReason: chatSteerBlockReason({ imageAttachments: message.imageAttachments, mentionContexts: message.mentionContexts }) ?? undefined,
       })),
       onDelete: (id: string) => setQueuedMessages((current) => current.filter((message) => message.id !== id)),
       onEdit: (id: string) => {
@@ -3935,7 +3951,7 @@ function ChatInternalPage({
 
   const startComposerProjectControls = shouldRenderStartComposerControls ? (
     <>
-      <div className="newtab-controls">
+      <div className="newtab-controls chat-input-project-strip">
         <div className="newtab-menu-anchor">
           <button
             ref={projectTriggerRef}
@@ -3962,13 +3978,14 @@ function ChatInternalPage({
             <ChevronDown size={14} strokeWidth={1.8} />
           </button>
           <ProjectDropdown
-            isOpen={activeMenu === 'project'}
-            triggerRef={projectTriggerRef}
+            key={activeMenu === 'greeting-project' ? 'greeting-project' : 'project'}
+            isOpen={activeMenu === 'project' || activeMenu === 'greeting-project'}
+            triggerRef={activeMenu === 'greeting-project' ? greetingProjectTriggerRef : projectTriggerRef}
             recentProjects={recentProjects}
             archivedProjects={archivedProjects}
             attachedProjectPath={composerProjectPath}
             attachedProjectLabel={composerProjectLabel}
-            menuId="project"
+            menuId={activeMenu === 'greeting-project' ? 'greeting-project' : 'project'}
             portalOwnerId={portalOwnerId}
             onRequestArchiveRecentProject={handleRequestArchiveRecentProject}
             onRestoreArchivedProject={handleRestoreArchivedProject}
@@ -4101,6 +4118,16 @@ function ChatInternalPage({
     />
   ) : null
 
+  const handleSetDefaultBrowserClick = React.useCallback(() => {
+    logDefaultBrowserPromptDebug('[internal-chat:default-browser] set-default-click', {
+      bridgeReady: Boolean(info),
+      internalPageUrl: info?.url ?? null,
+      promptState: defaultBrowserPromptState,
+    })
+    setDefaultBrowserPromptState('pending')
+    sendNewtabSetDefaultBrowser(post)
+  }, [defaultBrowserPromptState, info, post])
+
   const composerInputContent = activePlanReply && !asyncQuestion.pending && !pendingPermissionSurface.pendingPermissionItem
     ? (
         <PlanReplyCard
@@ -4111,9 +4138,44 @@ function ChatInternalPage({
       )
     : (
         <div ref={cardRef}>
-          <ChatComposerCore controller={visibleComposerController} />
-          {startComposerProjectControls}
+          {isStartSurface && (defaultBrowserPromptState === 'visible' || defaultBrowserPromptState === 'pending') &&
+          !isTerminalOpen &&
+          !isStartTransitioning ? (
+            <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
+              <div className="newtab-default-browser-copy">
+                <span>Radius works best as your default browser</span>
+              </div>
+              <div className="newtab-default-browser-actions">
+                <button
+                  type="button"
+                  className="newtab-default-browser-secondary"
+                  onClick={handleSetDefaultBrowserClick}
+                  disabled={defaultBrowserPromptState === 'pending'}
+                >
+                  Try for 7 days
+                </button>
+                <button
+                  type="button"
+                  className="newtab-default-browser-primary"
+                  onClick={handleSetDefaultBrowserClick}
+                  disabled={defaultBrowserPromptState === 'pending'}
+                >
+                  Set default
+                </button>
+                <button
+                  type="button"
+                  className="newtab-default-browser-dismiss"
+                  onClick={() => setDefaultBrowserPromptState('dismissed')}
+                  aria-label="Dismiss default browser suggestion"
+                >
+                  <X size={16} strokeWidth={1.8} />
+                </button>
+              </div>
+            </section>
+          ) : null}
           {worktreeFailureMessage}
+          {startComposerProjectControls}
+          <ChatComposerCore controller={visibleComposerController} />
         </div>
       )
 
@@ -4184,15 +4246,6 @@ function ChatInternalPage({
     [],
   )
 
-  const handleSetDefaultBrowserClick = React.useCallback(() => {
-    logDefaultBrowserPromptDebug('[internal-chat:default-browser] set-default-click', {
-      bridgeReady: Boolean(info),
-      internalPageUrl: info?.url ?? null,
-      promptState: defaultBrowserPromptState,
-    })
-    setDefaultBrowserPromptState('pending')
-    sendNewtabSetDefaultBrowser(post)
-  }, [defaultBrowserPromptState, info, post])
 
   const shouldRenderStartOverlay = isStartSurface || isStartTransitioning
   // Boot-shell hydration path: the app mounts behind the boot shell's still
@@ -4215,42 +4268,17 @@ function ChatInternalPage({
             : 'internal-chat-start-screen'
       }
     >
-      <RadiusLogoMark className="internal-chat-start-logo" />
-      {(defaultBrowserPromptState === 'visible' || defaultBrowserPromptState === 'pending') &&
-      !isTerminalOpen &&
-      !isStartTransitioning ? (
-        <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
-          <div className="newtab-default-browser-copy">
-            <span>Radius works best as your default browser</span>
-          </div>
-          <div className="newtab-default-browser-actions">
-            <button
-              type="button"
-              className="newtab-default-browser-secondary"
-              onClick={handleSetDefaultBrowserClick}
-              disabled={defaultBrowserPromptState === 'pending'}
-            >
-              Try for 7 days
-            </button>
-            <button
-              type="button"
-              className="newtab-default-browser-primary"
-              onClick={handleSetDefaultBrowserClick}
-              disabled={defaultBrowserPromptState === 'pending'}
-            >
-              Set default
-            </button>
-            <button
-              type="button"
-              className="newtab-default-browser-dismiss"
-              onClick={() => setDefaultBrowserPromptState('dismissed')}
-              aria-label="Dismiss default browser suggestion"
-            >
-              <X size={16} strokeWidth={1.8} />
-            </button>
-          </div>
-        </section>
-      ) : null}
+      <div className="internal-chat-start-greeting">
+        <RadiusLogoMark className="internal-chat-start-logo" />
+        <h1>{hasAttachedProject ? <>What should we build in <button
+          ref={greetingProjectTriggerRef}
+          type="button"
+          onClick={() => toggleMenu('greeting-project')}
+          aria-expanded={activeMenu === 'greeting-project'}
+          aria-haspopup="menu"
+          disabled={isWorktreeCreating}
+        >{projectTriggerLabel}</button>?</> : 'What can I help you with?'}</h1>
+      </div>
     </div>
   ) : null
 

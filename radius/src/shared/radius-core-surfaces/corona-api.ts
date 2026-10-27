@@ -436,10 +436,15 @@ export const CORONA_DOMAIN_REGISTRY = {
     },
     actions: {
       getPreferences: 'settings.getPreferences',
+      getKeybindings: 'settings.getKeybindings',
+      getChatModelFavorites: 'settings.getChatModelFavorites',
+      updateChatModelFavorite: 'settings.updateChatModelFavorite',
       updatePreferences: 'settings.updatePreferences',
     },
     subscriptions: {
       onPreferencesUpdated: 'settings.onPreferencesUpdated',
+      onKeybindingsUpdated: 'settings.onKeybindingsUpdated',
+      onChatModelFavoritesUpdated: 'settings.onChatModelFavoritesUpdated',
     },
   },
   skills: {

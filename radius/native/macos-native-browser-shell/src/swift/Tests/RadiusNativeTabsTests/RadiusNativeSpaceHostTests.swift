@@ -80,6 +80,31 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertFalse(a.shells[2].isSpacePresented)
   }
 
+  func testRetainedChromeCanReturnToItsOwnWindowWithoutReplacingItsController() throws {
+    let f = try Fixture(), home = try Fixture(); defer { f.close(); home.close() }
+    let shell = f.shells[1]
+    let root = f.roots[1]
+    let container = try XCTUnwrap(home.window.contentView)
+    XCTAssertTrue(shell.rehost(to: container))
+    XCTAssertTrue(root.window === home.window)
+    XCTAssertTrue(shell.isSpacePresented)
+    shell.update(state: f.states[1], animated: false)
+    XCTAssertFalse(root.isHidden)
+    XCTAssertTrue(shell.requestSidebarToggleFromShortcut())
+    XCTAssertFalse(f.intents.isEmpty)
+    XCTAssertTrue(shell.rehost(to: try XCTUnwrap(f.window.contentView)))
+    XCTAssertTrue(root.window === f.window)
+    XCTAssertFalse(f.window.isVisible)
+    XCTAssertFalse(home.window.isVisible)
+  }
+
+  func testRehostRejectsUnattachedViewWithoutDetachingExistingChrome() throws {
+    let f = try Fixture(); defer { f.close() }
+    XCTAssertFalse(f.shells[0].rehost(to: NSView(frame: .zero)))
+    XCTAssertTrue(f.roots[0].window === f.window)
+    XCTAssertTrue(f.shells[0].isSpacePresented)
+  }
+
   func testInactiveShellRejectsShortcutsAndDoesNotEmitCommands() throws {
     let f = try Fixture(); defer { f.close() }
     for shell in f.shells.dropFirst() {

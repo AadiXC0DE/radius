@@ -103,11 +103,11 @@ test('renderer policy points re-deliver a refused steer instead of dropping it',
   ])
 
   // Composer: failed steer → queue, so the message drains as the next turn.
-  assert.match(surfaceSource, /const steered = await handleSteerWithContent\(content\)\s*\n\s*if \(!steered\) \{[\s\S]*?await handleQueueWithContent\(content\)/)
+  assert.match(surfaceSource, /const steered = await handleSteerWithContent\(content\)\s*\n\s*if \(!steered\) \{[\s\S]*?await handleQueueWithContent\(content, 'The active turn could not accept this message\.'/)
 
   // Session hook: a throwing steer reports "not steered" (the composer's
   // queue policy recovers) instead of propagating.
-  assert.match(sessionSource, /let steered = false\s*\n\s*try \{[\s\S]*?steered = await steerActiveBrowserShellChatTurn\(/)
+  assert.match(sessionSource, /let steered = false[\s\S]*?try \{[\s\S]*?steered = await steerActiveBrowserShellChatTurn\(/)
 
   // Transport: the steer bubble is appended only after the backend accepted
   // delivery, so a refused steer leaves no orphan bubble behind.
@@ -126,7 +126,7 @@ test('renderer policy points re-deliver a refused steer instead of dropping it',
   assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
 })
 
-test('renderer queues non-image steer context without clearing it as delivered', async () => {
+test('renderer retains explicit context and failed attachment steers in the queue', async () => {
   const [sendHookSource, pageSource, bridgeSource] = await Promise.all([
     readFile(join(repoRoot, 'radius/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
     readFile(join(repoRoot, 'radius/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
@@ -138,7 +138,7 @@ test('renderer queues non-image steer context without clearing it as delivered',
   assert.match(pageSource, /chatSteerBlockReason\(\{[\s\S]*?attachments: liveAttachments,[\s\S]*?await queueContent\(content\)/)
   assert.match(pageSource, /type: 'queue-steer',[\s\S]*?queuedMessageId: id/)
   assert.match(bridgeSource, /const blockReason = chatSteerBlockReason\(queued\.prepared\.body\)/)
-  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(fallbackQueuedMessage\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.requeueFront\(\{ \.\.\.fallbackQueuedMessage,/)
   assert.match(bridgeSource, /browserShellQueuedMessagesStore\.beginSteerReservation\([\s\S]*?browserShellQueuedMessagesStore\.remove\([\s\S]*?return handleSteerCommand\(/)
   assert.match(bridgeSource, /const settleQueueSteerReservation = \(\): void => \{[\s\S]*?browserShellQueuedMessagesStore\.endSteerReservation\([\s\S]*?browserShellQueuedMessagesStore\.requestDrain\(/)
 })

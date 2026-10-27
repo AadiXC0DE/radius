@@ -31,7 +31,8 @@ test('Radius handles contentview file prompts with the native file dialog bridge
   assert.match(managerSource, /prompt\.respond\?\.\(\{ paths: response\.paths \}\)/)
   assert.match(managerSource, /prompt\.respond\?\.\(\{ cancelled: true \}\)/)
   assert.match(preloadSource, /showFileDialog: \(request: BrowserShellFileDialogRequest\)/)
-  assert.match(mainSource, /dialog\.showOpenDialog\(sourceWindow/)
+  assert.match(mainSource, /dialog\.showOpenDialog\(presentationWindow/)
+  assert.match(mainSource, /presentationWindow = profileSpaceHost\(sourceWindow\)/)
 })
 
 test('Electron handle-backed WebContents route file chooser requests into files-open prompts', {

@@ -140,6 +140,7 @@ const config: UserConfig = {
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'src/main/index.ts'),
+          'rampart-model-worker': resolve(__dirname, 'src/main/features/rampart/model-worker.ts'),
           'agent-host': resolve(__dirname, 'src/main/lib/agent-runtime/host/agent-host-entry.ts'),
           'agent-harness-worker': resolve(__dirname, 'src/main/lib/agent-runtime/extensions/agent-harness-worker.ts'),
           'browser-import-discovery-worker': resolve(

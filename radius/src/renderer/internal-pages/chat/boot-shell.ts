@@ -66,7 +66,6 @@ const COMPOSER_FOCUS_HINT = '⌘E to focus'
 // control visibility; these constants are only the missing-seed fallback.
 const MODEL_SELECTOR_LABEL = 'Opus'
 const EFFORT_LEVEL_LABEL = 'Extra High'
-const DEFAULT_EFFORT_TOTAL_BARS = 4
 
 // Mirrors BASE_HEIGHT_PX in packages/chat-ui/src/composer/TipTapEditor.tsx.
 const COMPOSER_BASE_HEIGHT_PX = 32
@@ -81,9 +80,9 @@ const COMPOSER_EDITOR_CLASS =
 
 // Mirrors the non-minimal containerClasses in ChatInput.tsx.
 const COMPOSER_CARD_CLASS =
-  'relative z-30 mt-0 w-full self-start transition-colors rounded-2xl border '
-  + 'border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 '
-  + 'shadow-[var(--chat-input-shadow)] transition-all duration-150'
+  'chat-input-card relative z-30 mt-0 w-full self-start transition-colors rounded-[28px] border '
+  + 'border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-2 pb-2 '
+  + 'shadow-[var(--chat-input-shadow)] transition-colors duration-[var(--interaction-duration,80ms)]'
 
 // Mirrors buildChatSurfaceAccentStyle in features/chat/components/chat-surface.helpers.ts
 // (imported here as a literal copy: the helpers module drags the runtime-provider
@@ -119,7 +118,7 @@ function lucideSvg(paths: string, size: number, strokeWidth: number, extraClass 
 }
 
 const PLUS_ICON = lucideSvg('<path d="M5 12h14"/><path d="M12 5v14"/>', 16, 2, 'size-4')
-const ARROW_UP_ICON = lucideSvg('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', 20, 2.5, 'size-5')
+const ARROW_UP_ICON = lucideSvg('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', 20, 1.8, 'size-5')
 const FOLDER_PLUS_ICON = lucideSvg(
   '<path d="M12 10v6"/><path d="M9 13h6"/>'
   + '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -127,21 +126,12 @@ const FOLDER_PLUS_ICON = lucideSvg(
   1.8,
 )
 const CHEVRON_DOWN_ICON = lucideSvg('<path d="m6 9 6 6 6-6"/>', 14, 1.8)
-// ModelSelector trigger chevron (size-3, default lucide stroke).
-const CHEVRON_DOWN_SMALL_ICON = lucideSvg(
-  '<path d="m6 9 6 6 6-6"/>',
-  12,
-  2,
-  'size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500',
-)
 const ZAP_ICON_PATH = '<path d="M4 14a1 1 0 0 1-.78-1.63l9-11a.5.5 0 0 1 .87.48l-1.69 6.2A1 1 0 0 0 12.37 9H20a1 1 0 0 1 .78 1.63l-9 11a.5.5 0 0 1-.87-.48l1.69-6.2A1 1 0 0 0 11.63 14z"/>'
 const SHIELD_ICON_PATH = '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>'
 
 // The Radius logo mark is masked from the canonical Figma export.
 const RADIUS_LOGO_MARK_SVG = `<span aria-hidden="true" class="internal-chat-start-logo" style="background-color:currentColor;-webkit-mask-image:url(&quot;${radiusLogoMarkUrl}&quot;);mask-image:url(&quot;${radiusLogoMarkUrl}&quot;);-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain"></span>`
 
-// Static replica of ThinkingLevelIndicatorIcon (ChatInput.tsx): one bar per
-// enabled non-off effort level, normalized across the available 5-14px height.
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -151,36 +141,14 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;')
 }
 
-function effortIndicatorIconMarkup(filledBars: number, totalBars: number): string {
-  const normalizedTotalBars = Math.max(1, Math.floor(totalBars))
-  const normalizedFilledBars = Math.max(0, Math.min(normalizedTotalBars, filledBars))
-  const indicatorWidth = normalizedTotalBars * 3 + (normalizedTotalBars - 1) * 2 + 4
-  let bars = ''
-  for (let index = 0; index < normalizedTotalBars; index += 1) {
-    const filled = index < normalizedFilledBars
-    const height = normalizedTotalBars === 1
-      ? 14
-      : Math.round(5 + (index * 9) / (normalizedTotalBars - 1))
-    bars +=
-      `<span class="w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out ${
-        filled ? 'bg-[var(--chat-input-send-bg)] opacity-100' : 'bg-[var(--chat-toolbar-icon)] opacity-25'
-      }" style="height:${height}px"></span>`
-  }
-  return `<span aria-hidden="true" class="inline-flex h-4 items-end justify-center gap-[2px]" style="width:${indicatorWidth}px">${bars}</span>`
-}
-
-// Static replica of the closed ModelSelector trigger (ModelSelector.tsx,
-// grouped-picker presentation: plain model label + chevron).
-function modelSelectorMarkup(label: string): string {
-  const safeLabel = escapeHtml(label)
-  return (
-    `<div class="min-w-0 shrink-0"><div class="group relative min-w-0">`
-    + `<button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Select model" `
-    + `class="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800">`
-    + `<span class="truncate text-neutral-800 dark:text-neutral-100">${safeLabel}</span>`
-    + CHEVRON_DOWN_SMALL_ICON
-    + `</button></div></div>`
-  )
+// T3-style controls reserve the same icon and text bounds before React mounts.
+function modelSelectorMarkup(label: string, effortLabel?: string): string {
+  const safeLabel = escapeHtml(label.replace(/^GPT[-\s]*/i, ''))
+  const chevron = lucideSvg('<path d="m6 9 6 6 6-6"/>', 14, 2.25, 't3-control-chevron')
+  const brain = lucideSvg('<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5A4 4 0 0 0 5 14.5a4 4 0 1 0 7 3.5 4 4 0 1 0 7-3.5 4 4 0 0 0-1.402-8"/>', 16, 2, 't3-control-icon')
+  return `<button type="button" class="t3-composer-control t3-model-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Select model">`
+    + `<span class="t3-control-icon" aria-hidden="true"></span><span class="t3-control-label">${safeLabel}</span>${chevron}</button>`
+    + (effortLabel ? `<button type="button" class="t3-composer-control t3-effort-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="Reasoning effort">${brain}<span class="t3-control-label">${escapeHtml(effortLabel)}</span>${chevron}</button>` : '')
 }
 
 // Static settled replica of RuntimeSpeedToggle. Keeping this control in the
@@ -188,7 +156,6 @@ function modelSelectorMarkup(label: string): string {
 // effort control does not slide sideways during hydration.
 function speedToggleMarkup(speed: string): string {
   const fastEnabled = speed === 'fast'
-  const buttonWidthClass = fastEnabled ? 'min-w-8' : 'min-w-5 w-5'
   const iconColorClass = fastEnabled
     ? 'fill-[var(--chat-input-send-bg)] text-[var(--chat-input-send-bg)]'
     : 'fill-transparent text-[var(--chat-toolbar-icon)] group-hover:text-[var(--chat-toolbar-icon-hover)]'
@@ -200,17 +167,16 @@ function speedToggleMarkup(speed: string): string {
   )
   return (
     `<div class="group relative shrink-0">`
-    + `<button type="button" aria-label="Fast" aria-pressed="${fastEnabled}" style="background-color:transparent" `
-    + `class="relative inline-flex h-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-[color,width,min-width] duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent ${buttonWidthClass}">`
-    + `<span data-animate="false" class="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center">${icon}</span>`
+    + `<button type="button" aria-label="Fast" aria-pressed="${fastEnabled}" `
+    + `class="t3-composer-control t3-speed-trigger">`
+    + `<span data-animate="false" class="chat-input-speed-toggle-icon inline-flex size-4 shrink-0 items-center justify-center">${icon}</span>`
     + `<span aria-hidden="true" data-visible="${fastEnabled}" class="chat-input-speed-toggle-label whitespace-nowrap text-[13px] font-normal leading-[18px] text-[var(--chat-toolbar-icon-hover)]">Fast</span>`
     + `</button></div>`
   )
 }
 
 // Static replica of the closed PermissionSelector used by the internal chat
-// surface. Its hidden label still participates in the DOM, matching the
-// hydrated component while reserving the pill's settled 28px width.
+// surface. The selected policy stays visible until the compact breakpoint.
 function permissionSelectorMarkup(permissionMode: string): string {
   let label = 'Default permissions'
   let iconPaths =
@@ -227,7 +193,7 @@ function permissionSelectorMarkup(permissionMode: string): string {
     label = 'Auto approve'
     iconPaths = SHIELD_ICON_PATH + '<path d="m9 12 2 2 4-4"/>'
   } else if (permissionMode === 'bypass') {
-    label = 'Bypass permissions'
+    label = 'Full access'
     iconPaths =
       '<path d="m2 2 20 20"/>'
       + '<path d="M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71"/>'
@@ -238,30 +204,11 @@ function permissionSelectorMarkup(permissionMode: string): string {
   const icon = lucideSvg(iconPaths, 14, 1.8, 'size-3.5')
   return (
     `<div class="-ml-1 min-w-0 shrink-0"><div class="relative"><div><div class="inline-flex">`
-    + `<button type="button" class="chat-input-permission-toggle inline-flex h-8 max-w-[180px] items-center justify-center gap-0 px-1.5 rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap" `
-    + `aria-haspopup="menu" aria-expanded="false" aria-label="${safeLabel}">`
+    + `<button type="button" class="chat-input-permission-toggle inline-flex h-8 max-w-[180px] items-center gap-1.5 px-2 rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap" `
+    + `data-tone="${permissionMode === 'bypass' ? 'warning' : ''}" aria-haspopup="menu" aria-expanded="false" aria-label="${safeLabel}">`
     + icon
-    + `<span class="chat-input-permission-reveal-label text-[13px] font-normal leading-[18px]" data-visible="false">${safeLabel}</span>`
+    + `<span class="truncate">${safeLabel}</span>`
     + `</button></div></div></div></div>`
-  )
-}
-
-// Static replica of the RuntimeOptionSelector effort indicator
-// (presentation="indicator" interaction="cycle" in ChatInput.tsx). The label
-// renders plainly (no `-enter` animation class): the boot shell is a settled
-// still frame.
-function effortIndicatorMarkup(label: string, filledBars: number, totalBars: number): string {
-  const safeLabel = escapeHtml(label)
-  return (
-    `<div class="group relative shrink-0">`
-    + `<button type="button" aria-label="Adjust thinking level: ${safeLabel}" style="background-color:transparent" `
-    + `class="inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent">`
-    + `<span class="inline-flex min-w-0 items-center gap-2">`
-    + `<span class="flex shrink-0 items-center justify-center h-4 text-current opacity-75">${effortIndicatorIconMarkup(filledBars, totalBars)}</span>`
-    + `<span class="chat-input-thinking-level-label-slot">`
-    + `<span class="chat-input-thinking-level-label-sizer" aria-hidden="true">${safeLabel}</span>`
-    + `<span class="chat-input-thinking-level-label-current">${safeLabel}</span>`
-    + `</span></span></button></div>`
   )
 }
 
@@ -284,17 +231,16 @@ function pageContextCardMarkup(page: ChatPageContextSeed['page'] | null | undefi
     + `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></div>`
 }
 
-function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null): string {
+function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false): string {
   const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
   const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
-  const intelligenceBars = presentationSeed?.runtime.intelligenceBars ?? DEFAULT_EFFORT_TOTAL_BARS
-  const intelligenceTotalBars = presentationSeed?.runtime.intelligenceTotalBars ?? DEFAULT_EFFORT_TOTAL_BARS
   const showIntelligence = presentationSeed?.runtime.showIntelligence !== false
   const showSpeed = presentationSeed?.runtime.showSpeed === true
   const speed = presentationSeed?.runtime.selection.speed ?? 'standard'
   const permissionMode = presentationSeed?.runtime.selection.permissionMode ?? 'default'
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
+    + (startSurface ? startProjectControlsMarkup() : '')
     + `<div data-chat-input-drop-zone="" class="pointer-events-none rounded-2xl transition-colors">`
     + `<div class="pointer-events-none relative overflow-visible px-2 pb-0.5 transition-all duration-120 ease-in-out">`
     + `<div data-chat-input-drop-zone="" class="rounded-2xl transition-colors">`
@@ -312,22 +258,19 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
     + `placeholder="${COMPOSER_PLACEHOLDER}" aria-label="Message" autocomplete="off" spellcheck="true"></textarea>`
     + `</div></div>`
     + `<div class="overflow-visible transition-all duration-120 ease-in-out mt-1.5 max-h-10 opacity-100">`
-    + `<div class="flex items-center justify-between gap-3 px-0.5">`
-    + `<div class="flex min-w-0 items-center gap-2">`
+    + `<div class="chat-input-toolbar flex items-center justify-between gap-3 px-0.5">`
+    + `<div class="chat-input-toolbar-leading flex min-w-0 items-center gap-2">`
     + `<div class="-ml-1 shrink-0">`
     + `<button type="button" aria-label="Add context" title="Add context" `
     + `class="inline-flex items-center justify-center size-8 rounded-full text-[var(--chat-toolbar-icon)] transition-colors">${PLUS_ICON}</button>`
     + `</div>`
-    + modelSelectorMarkup(modelLabel)
-    + (showSpeed ? speedToggleMarkup(speed) : '')
-    + (showIntelligence
-      ? effortIndicatorMarkup(intelligenceLabel, intelligenceBars, intelligenceTotalBars)
-      : '')
     + permissionSelectorMarkup(permissionMode)
     + `</div>`
-    + `<div class="flex shrink-0 items-center justify-end gap-1">`
+    + `<div data-chat-runtime-effort="${showIntelligence}" class="chat-input-toolbar-trailing flex min-w-0 items-center justify-end gap-1">`
+    + (showSpeed ? speedToggleMarkup(speed) : '')
+    + modelSelectorMarkup(modelLabel, showIntelligence ? intelligenceLabel : undefined)
     + `<button type="button" disabled data-radius-boot-composer-send="" aria-label="Send message" `
-    + `class="inline-flex items-center justify-center size-8 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] disabled:pointer-events-none disabled:opacity-50 transition-none">${ARROW_UP_ICON}</button>`
+    + `class="chat-input-send inline-flex items-center justify-center size-8 shrink-0 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] disabled:pointer-events-none disabled:opacity-50 transition-none">${ARROW_UP_ICON}</button>`
     + `</div></div></div></div>`
     + `</div></div></div></div></div>`
   )
@@ -335,7 +278,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
 
 function startProjectControlsMarkup(): string {
   return (
-    `<div class="newtab-controls"><div class="newtab-menu-anchor">`
+    `<div class="newtab-controls chat-input-project-strip"><div class="newtab-menu-anchor">`
     + `<button type="button" class="newtab-bottom-control newtab-project-control" aria-haspopup="menu" aria-expanded="false" title="Work in a project">`
     + FOLDER_PLUS_ICON
     + `<span class="newtab-control-label">Work in a project</span>`
@@ -354,7 +297,7 @@ function startScreenMarkup(): string {
   // omits it until that status arrives and the boot shell omits it to match.
   return (
     `<div class="internal-chat-start-screen internal-chat-start-screen--settled">`
-    + RADIUS_LOGO_MARK_SVG
+    + `<div class="internal-chat-start-greeting">${RADIUS_LOGO_MARK_SVG}<h1>What can I help you with?</h1></div>`
     + `</div>`
   )
 }
@@ -381,8 +324,7 @@ function bootShellMarkup(
     + `<div class="absolute inset-y-0 left-0 min-w-0 overflow-hidden" style="right:0px">`
     + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup() : ''}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
-    + composerCardMarkup(presentationSeed, pageContext)
-    + (startSurface ? startProjectControlsMarkup() : '<div class="browser-shell-chat-branch-reservation" aria-hidden="true"></div>')
+    + composerCardMarkup(presentationSeed, pageContext, startSurface)
     + `</div>`
     + `</div>`
     + `</div>`

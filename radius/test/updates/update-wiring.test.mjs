@@ -11,6 +11,7 @@ import {
   releaseKitProduct,
 } from '@sandbox-technologies/release-kit/desktop'
 import { createReleaseKitElectronProductUpdates } from '@sandbox-technologies/release-kit/electron'
+import { randomUUID } from 'node:crypto'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -28,7 +29,9 @@ function createRadiusReleaseKitProduct() {
     appId: 'radiusbrowser',
     displayName: 'Radius Browser',
     productName: 'Radius',
-    bundleId: 'com.inspector.radiusbrowser',
+    // Runtime cleanup addresses launchd by bundle ID, independently of the
+    // fake filesystem paths. Never let a test address the installed Radius job.
+    bundleId: `com.inspector.radius-update-test.${randomUUID()}`,
     channels: {
       stable: { public: true, requireConfirmation: true },
       nightly: { public: true },

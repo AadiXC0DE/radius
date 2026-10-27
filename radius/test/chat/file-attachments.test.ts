@@ -43,7 +43,7 @@ for (const [encoding, bytes] of [['ascii', asciiStl], ['binary', binaryStl]] as 
     assert.equal(attachment.absolutePath, filePath)
     assert.equal(attachment.size, bytes.length)
     assert.equal(attachment.dataUrl, undefined)
-    assert.equal(chatSteerBlockReason({ attachments: [attachment] }), 'non-image attachments require a new turn')
+    assert.equal(chatSteerBlockReason({ attachments: [attachment] }), null)
 
     const prepared = await prepareFileAttachmentsForAgent([attachment])
     assert.equal(prepared.files[0]?.filePath, filePath)

@@ -13,6 +13,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./visualization": "./src/visualization.ts",
+    "./composer-keybindings": "./src/composerKeybindings.ts",
     "./model-picker": "./src/modelPickerResolver.ts",
     "./thinking-level-indicator": "./src/thinkingLevelIndicator.ts",
     "./agent/browser-harness": "./src/agent/browser-harness.ts",

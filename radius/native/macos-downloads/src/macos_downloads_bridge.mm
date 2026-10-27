@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <node_api.h>
+#include <cstring>
 
 static const void* kDownloadIdKey = &kDownloadIdKey;
 
@@ -142,6 +143,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
 @property(nonatomic, assign) BOOL isOpenable;
 @property(nonatomic, assign) BOOL isActiveDownload;
 @property(nonatomic, assign) BOOL isPausedDownload;
+@property(nonatomic, assign) BOOL previewOnly;
 @property(nonatomic, weak) NSView* showInFinderButton;
 @property(nonatomic, weak) NSView* pauseResumeButton;
 @property(nonatomic, weak) NSView* cancelButton;
@@ -254,7 +256,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
 
 - (void)mouseUp:(NSEvent*)event {
   if (_didStartDrag) return;
-  if (self.isOpenable && self.downloadId) {
+  if (!self.previewOnly && self.isOpenable && self.downloadId) {
     EmitAction(@{ @"type": @"open", @"id": self.downloadId });
   }
 }
@@ -285,7 +287,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
 - (BOOL)acceptsFirstResponder { return self.isOpenable; }
 
 - (void)keyDown:(NSEvent*)event {
-  if ((event.keyCode == 36 || event.keyCode == 49) && self.isOpenable && self.downloadId) {
+  if (!self.previewOnly && (event.keyCode == 36 || event.keyCode == 49) && self.isOpenable && self.downloadId) {
     EmitAction(@{ @"type": @"open", @"id": self.downloadId });
     return;
   }
@@ -505,11 +507,14 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
 @property(nonatomic, assign) BOOL previewShowsHoverActions;
 @property(nonatomic, assign) BOOL previewShowsActiveControls;
 @property(nonatomic, assign) BOOL previewUsesDarkAppearance;
+@property(nonatomic, assign) BOOL previewOnly;
 
 + (instancetype)sharedController;
-- (BOOL)showWithSnapshotJson:(NSString*)snapshotJson anchorX:(CGFloat)anchorX anchorY:(CGFloat)anchorY;
++ (instancetype)previewController;
+- (void)emitAction:(NSDictionary*)action;
+- (BOOL)showWithSnapshotJson:(NSString*)snapshotJson anchorX:(CGFloat)anchorX anchorY:(CGFloat)anchorY targetWindow:(NSWindow*)targetWindow;
 - (BOOL)updateWithSnapshotJson:(NSString*)snapshotJson;
-- (BOOL)closePopover;
+- (BOOL)closePopover:(BOOL)immediate;
 - (BOOL)isVisible;
 - (BOOL)showPreviewWindowWithSnapshotJson:(NSString*)snapshotJson;
 - (BOOL)closePreviewWindow;
@@ -537,6 +542,21 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
   return self;
 }
 
++ (instancetype)previewController {
+  // Share the renderer, not the live snapshot, views, or action routing.
+  static DownloadsPopoverController* instance = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    instance = [[DownloadsPopoverController alloc] init];
+    instance.previewOnly = YES;
+  });
+  return instance;
+}
+
+- (void)emitAction:(NSDictionary*)action {
+  if (!self.previewOnly) EmitAction(action);
+}
+
 - (void)createFreshPopover {
   if (self.popover) {
     self.popover.delegate = nil;
@@ -552,21 +572,21 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
 }
 
 - (void)popoverDidClose:(NSNotification*)notification {
-  EmitAction(@{ @"type": @"popover-closed" });
+  [self emitAction:@{@"type" : @"popover-closed"}];
 }
 
 #pragma mark - Show / Update / Close
 
-- (BOOL)showWithSnapshotJson:(NSString*)snapshotJson anchorX:(CGFloat)anchorX anchorY:(CGFloat)anchorY {
+- (BOOL)showWithSnapshotJson:(NSString*)snapshotJson anchorX:(CGFloat)anchorX anchorY:(CGFloat)anchorY targetWindow:(NSWindow*)targetWindow {
   NSDictionary* snapshot = ParseJson(snapshotJson);
   if (!snapshot) return NO;
 
   self.snapshot = snapshot;
 
-  NSWindow* targetWindow = [NSApp keyWindow];
   if (!targetWindow) return NO;
 
   [self createFreshPopover];
+  self.popover.appearance = targetWindow.effectiveAppearance;
 
   NSViewController* vc = [[NSViewController alloc] init];
   NSView* rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 268, 10)];
@@ -597,7 +617,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
   NSRect anchorRect = NSMakeRect(contentPoint.x - 1, contentPoint.y - 1, 2, 2);
   [self.popover showRelativeToRect:anchorRect ofView:contentView preferredEdge:NSRectEdgeMinY];
 
-  return YES;
+  return self.popover.isShown;
 }
 
 - (BOOL)updateWithSnapshotJson:(NSString*)snapshotJson {
@@ -622,8 +642,11 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
   return YES;
 }
 
-- (BOOL)closePopover {
+- (BOOL)closePopover:(BOOL)immediate {
   if (!self.popover || !self.popover.isShown) return NO;
+  // Owner invalidation is cleanup, not interaction motion: no old profile UI
+  // may remain onscreen during AppKit's fixed-duration closing animation.
+  if (immediate) self.popover.animates = NO;
   [self.popover close];
   return YES;
 }
@@ -844,6 +867,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
     CGFloat rowWidth = panelWidth - rowInsetX * 2;
     DownloadRowView* row = [[DownloadRowView alloc] initWithFrame:NSMakeRect(rowInsetX, y, rowWidth, rowHeight)];
     row.downloadId = downloadId;
+    row.previewOnly = self.previewOnly;
     row.filePath = canOpen ? filePath : @"";
     row.isOpenable = canOpen;
     row.isActiveDownload = isActive;
@@ -1216,18 +1240,18 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
 #pragma mark - Actions
 
 - (void)clearDownloads:(id)sender {
-  EmitAction(@{ @"type": @"clear" });
+  [self emitAction:@{@"type" : @"clear"}];
 }
 
 - (void)viewAllDownloads:(id)sender {
-  EmitAction(@{ @"type": @"view-all" });
+  [self emitAction:@{@"type" : @"view-all"}];
   [self.popover performClose:nil];
 }
 
 - (void)showInFinder:(NSButton*)sender {
   NSString* downloadId = objc_getAssociatedObject(sender.superview, kDownloadIdKey);
   if (downloadId) {
-    EmitAction(@{ @"type": @"show-in-folder", @"id": downloadId });
+    [self emitAction:@{@"type" : @"show-in-folder", @"id" : downloadId}];
   }
 }
 
@@ -1241,7 +1265,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
   for (NSDictionary* dl in downloads) {
     if ([NativeString(dl[@"id"], @"") isEqualToString:downloadId]) {
       BOOL shouldResume = NativeBool(dl[@"canResume"], [NativeString(dl[@"status"], @"") isEqualToString:@"paused"]);
-      EmitAction(@{ @"type": shouldResume ? @"resume" : @"pause", @"id": downloadId });
+      [self emitAction:@{@"type" : shouldResume ? @"resume" : @"pause", @"id" : downloadId}];
 
       if (@available(macOS 11.0, *)) {
         NSString* newSymbol = shouldResume ? @"pause.fill" : @"play.fill";
@@ -1272,7 +1296,7 @@ static BOOL ViewIsDescendantOfView(NSView* view, NSView* ancestor) {
   NSView* container = sender.superview;
   NSString* downloadId = objc_getAssociatedObject(container, kDownloadIdKey);
   if (downloadId) {
-    EmitAction(@{ @"type": @"cancel", @"id": downloadId });
+    [self emitAction:@{@"type" : @"cancel", @"id" : downloadId}];
 
     DownloadRowView* row = (DownloadRowView*)container.superview;
     if ([row isKindOfClass:[DownloadRowView class]]) {
@@ -1341,11 +1365,31 @@ static void StoreCallbackRef(napi_env env, napi_value callbacks) {
   }
 }
 
-// showDownloadsPopover(snapshotJson, anchorX, anchorY, callbacks)
+// showDownloadsPopover(snapshotJson, anchorX, anchorY, callbacks, parentHandle?)
 static napi_value ShowDownloadsPopover(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value argv[4];
+  size_t argc = 5;
+  napi_value argv[5];
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc < 3) return BoolResult(env, false);
+
+  // Radius supplies its physical presentation host. Older dev-preview callers
+  // may omit it; an explicitly invalid handle must never select a foreign key window.
+  NSView* sourceView = nil;
+  bool hasParent = false;
+  if (argc > 4) {
+    napi_valuetype type;
+    if (napi_typeof(env, argv[4], &type) != napi_ok) return BoolResult(env, false);
+    hasParent = type != napi_undefined;
+    if (hasParent) {
+      void* data = nullptr;
+      size_t length = 0;
+      if (napi_get_buffer_info(env, argv[4], &data, &length) != napi_ok || length < sizeof(NSView*)) return BoolResult(env, false);
+      void* raw = nullptr;
+      std::memcpy(&raw, data, sizeof(raw));
+      sourceView = (__bridge NSView*)raw;
+      if (!sourceView) return BoolResult(env, false);
+    }
+  }
 
   NSString* snapshotJson = GetStringArgument(env, argv[0]);
   CGFloat anchorX = (CGFloat)GetDoubleArgument(env, argv[1]);
@@ -1357,10 +1401,10 @@ static napi_value ShowDownloadsPopover(napi_env env, napi_callback_info info) {
 
   __block BOOL opened = NO;
   if ([NSThread isMainThread]) {
-    opened = [[DownloadsPopoverController sharedController] showWithSnapshotJson:snapshotJson anchorX:anchorX anchorY:anchorY];
+    opened = [[DownloadsPopoverController sharedController] showWithSnapshotJson:snapshotJson anchorX:anchorX anchorY:anchorY targetWindow:hasParent ? sourceView.window : NSApp.keyWindow];
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
-      opened = [[DownloadsPopoverController sharedController] showWithSnapshotJson:snapshotJson anchorX:anchorX anchorY:anchorY];
+      opened = [[DownloadsPopoverController sharedController] showWithSnapshotJson:snapshotJson anchorX:anchorX anchorY:anchorY targetWindow:hasParent ? sourceView.window : NSApp.keyWindow];
     });
   }
   return BoolResult(env, opened);
@@ -1384,12 +1428,17 @@ static napi_value UpdateDownloadsPopover(napi_env env, napi_callback_info info) 
 }
 
 static napi_value CloseDownloadsPopover(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  bool immediate = false;
+  if (argc > 0) napi_get_value_bool(env, argv[0], &immediate);
   __block BOOL closed = NO;
   if ([NSThread isMainThread]) {
-    closed = [[DownloadsPopoverController sharedController] closePopover];
+    closed = [[DownloadsPopoverController sharedController] closePopover:immediate];
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
-      closed = [[DownloadsPopoverController sharedController] closePopover];
+      closed = [[DownloadsPopoverController sharedController] closePopover:immediate];
     });
   }
   return BoolResult(env, closed);
@@ -1415,10 +1464,10 @@ static napi_value ShowDownloadsPreviewWindow(napi_env env, napi_callback_info in
 
   __block BOOL opened = NO;
   if ([NSThread isMainThread]) {
-    opened = [[DownloadsPopoverController sharedController] showPreviewWindowWithSnapshotJson:snapshotJson];
+    opened = [[DownloadsPopoverController previewController] showPreviewWindowWithSnapshotJson:snapshotJson];
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
-      opened = [[DownloadsPopoverController sharedController] showPreviewWindowWithSnapshotJson:snapshotJson];
+      opened = [[DownloadsPopoverController previewController] showPreviewWindowWithSnapshotJson:snapshotJson];
     });
   }
   return BoolResult(env, opened);
@@ -1427,10 +1476,10 @@ static napi_value ShowDownloadsPreviewWindow(napi_env env, napi_callback_info in
 static napi_value CloseDownloadsPreviewWindow(napi_env env, napi_callback_info info) {
   __block BOOL closed = NO;
   if ([NSThread isMainThread]) {
-    closed = [[DownloadsPopoverController sharedController] closePreviewWindow];
+    closed = [[DownloadsPopoverController previewController] closePreviewWindow];
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
-      closed = [[DownloadsPopoverController sharedController] closePreviewWindow];
+      closed = [[DownloadsPopoverController previewController] closePreviewWindow];
     });
   }
   return BoolResult(env, closed);
@@ -1439,10 +1488,10 @@ static napi_value CloseDownloadsPreviewWindow(napi_env env, napi_callback_info i
 static napi_value IsDownloadsPreviewWindowVisible(napi_env env, napi_callback_info info) {
   __block BOOL visible = NO;
   if ([NSThread isMainThread]) {
-    visible = [[DownloadsPopoverController sharedController] isPreviewWindowVisible];
+    visible = [[DownloadsPopoverController previewController] isPreviewWindowVisible];
   } else {
     dispatch_sync(dispatch_get_main_queue(), ^{
-      visible = [[DownloadsPopoverController sharedController] isPreviewWindowVisible];
+      visible = [[DownloadsPopoverController previewController] isPreviewWindowVisible];
     });
   }
   return BoolResult(env, visible);

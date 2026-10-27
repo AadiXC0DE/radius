@@ -79,7 +79,7 @@ export interface RuntimeAgentTurnStartInput {
 export interface RuntimeAgentTurnSteerInput {
   requestId: string
   message: string
-  /** Files/context are queued for a normal turn; active harness steering is text/image only. */
+  /** File references/previews are prepared into message before reaching the harness. */
   images?: RadiusAgentHostImage[]
 }
 

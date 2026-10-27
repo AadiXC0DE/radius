@@ -25,8 +25,10 @@ import {
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { getRadiusConfig } from './radius-config'
 import { preferenceConfigPath, RUNTIME_PREFERENCE_KEYS } from './radius-config-file'
+import { mergeModelFavorites, parseModelFavorites } from '@shared/chat/model-favorites'
 
 export type NativeSettingsPreferences = {
+  chatModelFavorites: Record<string, boolean>
   themePreference: ThemePreference
   tabLayout: TabLayoutPreference
   devToolsMode: 'inline' | 'popout'
@@ -113,6 +115,7 @@ function parseStringRecord(value: unknown): Record<string, string> {
 }
 
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
+  chatModelFavorites: {},
   themePreference: 'system',
   tabLayout: 'sidebar',
   devToolsMode: 'inline',
@@ -154,6 +157,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     : undefined
 
   return {
+    chatModelFavorites: parseModelFavorites(next.chatModelFavorites),
     themePreference: parseThemePreference(input?.themePreference ?? next.themePreference ?? 'system'),
     tabLayout: parseTabLayoutPreference(input?.tabLayout ?? next.tabLayout),
     devToolsMode: next.devToolsMode === 'popout' ? 'popout' : 'inline',
@@ -222,9 +226,12 @@ export function getNativeSettingsPreferenceOverrides(): Partial<NativeSettingsPr
 export function updateNativeSettingsPreferences(
   updates: Partial<NativeSettingsPreferences>
 ): NativeSettingsPreferences {
+  const current = getNativeSettingsPreferences()
   const next = sanitizePreferences({
-    ...getNativeSettingsPreferences(),
+    ...current,
     ...updates,
+    // Each caller sends only changed entries. A stale tab cannot erase another tab's stars.
+    chatModelFavorites: mergeModelFavorites(current.chatModelFavorites, updates.chatModelFavorites),
   })
 
   const changes = Object.keys(updates)

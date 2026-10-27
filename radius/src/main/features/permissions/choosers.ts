@@ -11,6 +11,7 @@ import {
 import { getNativeChooserDialogBridge } from '@main/features/permissions/native-chooser-dialog-bridge'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
+import { activeProfileSpaceWindow, onProfileSpaceDeactivated, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 interface ActiveChooserDialog {
   dismiss: () => boolean
@@ -55,39 +56,63 @@ export async function showChooserFallbackDialog(
   request: BrowserShellChooserDialogRequest,
   signal?: AbortSignal,
 ): Promise<BrowserShellChooserDialogResponse> {
-  const items: BrowserShellChooserCertificate[] = request.certificates ?? []
-  const itemLabels = items.map(certificateLabel)
-  const buttons = [...itemLabels, 'Cancel']
-  const cancelId = Math.max(0, buttons.length - 1)
+  if (signal?.aborted || sourceWindow.isDestroyed() || activeProfileSpaceWindow(sourceWindow) !== sourceWindow) return { action: 'cancel' }
+  const presentationWindow = profileSpaceHost(sourceWindow)
+  if (presentationWindow.isDestroyed()) return { action: 'cancel' }
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  const sender = sourceWindow.webContents
+  signal?.addEventListener('abort', cancel, { once: true })
+  sender.once('destroyed', cancel)
+  sourceWindow.once('close', cancel)
+  if (presentationWindow !== sourceWindow) presentationWindow.once('closed', cancel)
+  const stopTracking = onProfileSpaceDeactivated(sourceWindow, cancel)
+  try {
+    const items: BrowserShellChooserCertificate[] = request.certificates ?? []
+    const itemLabels = items.map(certificateLabel)
+    const buttons = [...itemLabels, 'Cancel']
+    const cancelId = Math.max(0, buttons.length - 1)
 
-  const result = await dialog.showMessageBox(sourceWindow, {
-    signal,
-    type: 'question',
-    title: chooserTitle(request.kind),
-    message: chooserTitle(request.kind),
-    detail: `${displayOrigin(request.origin)} requested access.`,
-    buttons: buttons.length ? buttons : ['Cancel'],
-    cancelId,
-    defaultId: itemLabels.length ? 0 : cancelId,
-    noLink: true,
-  })
+    const result = await dialog.showMessageBox(presentationWindow, {
+      signal: controller.signal,
+      type: 'question',
+      title: chooserTitle(request.kind),
+      message: chooserTitle(request.kind),
+      detail: `${displayOrigin(request.origin)} requested access.`,
+      buttons: buttons.length ? buttons : ['Cancel'],
+      cancelId,
+      defaultId: itemLabels.length ? 0 : cancelId,
+      noLink: true,
+    })
+    if (controller.signal.aborted || sourceWindow.isDestroyed() || presentationWindow.isDestroyed()
+      || activeProfileSpaceWindow(sourceWindow) !== sourceWindow) return { action: 'cancel' }
 
-  tracePermissionSiteChooser('fallback chooser dialog closed', {
-    windowId: sourceWindow.id,
-    promptId: request.promptId,
-    kind: request.kind,
-    responseIndex: result.response,
-    cancelled: result.response < 0 || result.response >= itemLabels.length,
-  })
+    tracePermissionSiteChooser('fallback chooser dialog closed', {
+      windowId: sourceWindow.id,
+      promptId: request.promptId,
+      kind: request.kind,
+      responseIndex: result.response,
+      cancelled: result.response < 0 || result.response >= itemLabels.length,
+    })
 
-  if (result.response < 0 || result.response >= itemLabels.length) {
+    if (result.response < 0 || result.response >= itemLabels.length) {
+      return { action: 'cancel' }
+    }
+
+    const certificate = items[result.response]
+    return typeof certificate?.certIndex === 'number'
+      ? { action: 'select-certificate', certIndex: certificate.certIndex }
+      : { action: 'cancel' }
+  } catch (error) {
+    if (!controller.signal.aborted) console.error('[browser-shell] chooser fallback failed', error)
     return { action: 'cancel' }
+  } finally {
+    stopTracking()
+    signal?.removeEventListener('abort', cancel)
+    sender.removeListener('destroyed', cancel)
+    sourceWindow.removeListener('close', cancel)
+    if (presentationWindow !== sourceWindow) presentationWindow.removeListener('closed', cancel)
   }
-
-  const certificate = items[result.response]
-  return typeof certificate?.certIndex === 'number'
-    ? { action: 'select-certificate', certIndex: certificate.certIndex }
-    : { action: 'cancel' }
 }
 
 export function registerChooserHandlers(): void {
@@ -111,7 +136,7 @@ export function registerChooserHandlers(): void {
       request: BrowserShellChooserDialogRequest,
     ): Promise<BrowserShellChooserDialogResponse> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed()) {
+      if (!sourceWindow || sourceWindow.isDestroyed() || activeProfileSpaceWindow(sourceWindow) !== sourceWindow) {
         tracePermissionSiteChooser('chooser IPC cancelled: missing source window', {
           senderId: event.sender.id,
           kind: request?.kind,
@@ -119,6 +144,8 @@ export function registerChooserHandlers(): void {
         })
         return { action: 'cancel' }
       }
+      const presentationWindow = profileSpaceHost(sourceWindow)
+      if (presentationWindow.isDestroyed()) return { action: 'cancel' }
 
       const promptId = request.promptId || `chooser-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const normalizedRequest: BrowserShellChooserDialogRequest = {
@@ -181,7 +208,7 @@ export function registerChooserHandlers(): void {
         const legacyPromptId = `${senderId}:${promptId}`
         const responsePromise = legacyBridge.showChooserDialog(
           legacyPromptId,
-          sourceWindow.getNativeWindowHandle(),
+          presentationWindow.getNativeWindowHandle(),
           normalizedRequest,
         )
         if (responsePromise !== 'show-failed') {
@@ -205,10 +232,13 @@ export function registerChooserHandlers(): void {
         const key = dialogKey(senderId, promptId)
         let settled = false
         let activeDialog: ActiveChooserDialog
+        let stopTracking = () => {}
 
         const cleanup = (): void => {
+          stopTracking()
           sender.removeListener('destroyed', dismiss)
           sourceWindow.removeListener('close', dismiss)
+          if (presentationWindow !== sourceWindow) presentationWindow.removeListener('closed', dismiss)
           if (activeDialogs.get(key) === activeDialog) {
             activeDialogs.delete(key)
             if (activeDialogKeyBySender.get(senderId) === key) {
@@ -253,6 +283,8 @@ export function registerChooserHandlers(): void {
         activeDialogKeyBySender.set(senderId, key)
         sender.once('destroyed', dismiss)
         sourceWindow.once('close', dismiss)
+        if (presentationWindow !== sourceWindow) presentationWindow.once('closed', dismiss)
+        stopTracking = onProfileSpaceDeactivated(sourceWindow, dismiss)
         void presenter.responsePromise.then(settle, (error) => {
           console.error('[browser-shell] chooser presenter failed', error)
           settle({ action: 'cancel' })

@@ -1,0 +1,43 @@
+diff --git a/src/terminal/c/terminal.zig b/src/terminal/c/terminal.zig
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -64,6 +64,17 @@
+     const pages = &wrapper.terminal.screens.active.pages;
+     const pin = pages.pin(.{ .history = .{ .y = @intCast(y) } }) orelse return false;
+     return pin.rowAndCell().row.wrap_continuation;
++}
++
++// Synchronize every terminal-controlled encoder option together. Kitty flags
++// belong to the active screen and can change between any two input events.
++export fn radius_ghostty_key_encoder_sync(ptr: ?*anyopaque, encoder: @import("key_encode.zig").Encoder) u8 {
++    const wrapper: *const TerminalWrapper = @ptrCast(@alignCast(ptr orelse return 0));
++    const target = encoder orelse return 0;
++    const option_as_alt = target.opts.macos_option_as_alt;
++    target.opts = @import("../../input/key_encode.zig").Options.fromTerminal(&wrapper.terminal);
++    target.opts.macos_option_as_alt = option_as_alt;
++    return target.opts.kitty_flags.int();
+ }
+ 
+ /// Response handler that processes VT sequences and queues responses.
+@@ -185,6 +196,13 @@
+             .protected_mode_iso => self.terminal.setProtectedMode(.iso),
+             .protected_mode_dec => self.terminal.setProtectedMode(.dec),
+             .mouse_shift_capture => self.terminal.flags.mouse_shift_capture = if (value) .true else .false,
++            .kitty_keyboard_query => {
++                var buf: [16]u8 = undefined;
++                const response = try std.fmt.bufPrint(&buf, "\x1b[?{}u", .{
++                    self.terminal.screens.active.kitty_keyboard.current().int(),
++                });
++                try self.response_buffer.appendSlice(self.alloc, response);
++            },
+             .kitty_keyboard_push => self.terminal.screens.active.kitty_keyboard.push(value.flags),
+             .kitty_keyboard_pop => self.terminal.screens.active.kitty_keyboard.pop(@intCast(value)),
+             .kitty_keyboard_set => self.terminal.screens.active.kitty_keyboard.set(.set, value.flags),
+@@ -227,7 +245,6 @@
+             .request_mode_unknown,
+             .size_report,
+             .xtversion,
+-            .kitty_keyboard_query,
+             .window_title,
+             .report_pwd,
+             .show_desktop_notification,

@@ -98,6 +98,10 @@ export class KeyEncoder {
     this.setOption(KeyEncoderOption.KITTY_KEYBOARD_FLAGS, flags);
   }
 
+  syncTerminal(terminal: number): KittyKeyFlags {
+    return this.exports.radius_ghostty_key_encoder_sync(terminal, this.encoder);
+  }
+
   encode(event: KeyEvent): Uint8Array {
     const eventPtrPtr = this.exports.ghostty_wasm_alloc_opaque();
     const createResult = this.exports.ghostty_key_event_new(0, eventPtrPtr);
@@ -110,6 +114,9 @@ export class KeyEncoder {
     this.exports.ghostty_key_event_set_action(eventPtr, event.action);
     this.exports.ghostty_key_event_set_key(eventPtr, event.key);
     this.exports.ghostty_key_event_set_mods(eventPtr, event.mods);
+    this.exports.ghostty_key_event_set_consumed_mods(eventPtr, event.consumedMods ?? 0);
+    this.exports.ghostty_key_event_set_unshifted_codepoint(eventPtr, event.unshiftedCodepoint ?? 0);
+    this.exports.ghostty_key_event_set_composing(eventPtr, event.composing ?? false);
 
     const utf8Bytes = event.utf8 ? new TextEncoder().encode(event.utf8) : undefined;
     let utf8Ptr = 0;
@@ -722,6 +729,10 @@ export class GhosttyTerminal {
    */
   getMode(mode: number, isAnsi: boolean = false): boolean {
     return this.exports.ghostty_terminal_get_mode(this.handle, mode, isAnsi) !== 0;
+  }
+
+  syncKeyEncoder(encoder: KeyEncoder): KittyKeyFlags {
+    return encoder.syncTerminal(this.handle);
   }
 
   // ==========================================================================

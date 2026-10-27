@@ -15,7 +15,10 @@ export function readLastActiveSpace(): string | undefined {
   } catch { return undefined }
 }
 
-/** First-paint readiness, with complete listener cleanup on failure/teardown.
+/** Document readiness, with complete listener cleanup on failure/teardown.
+ * A retained hidden renderer cannot paint until it is presented. Native chrome
+ * attachment is awaited separately; waiting for first paint here deadlocks a
+ * cold same-window switch behind the presentation it is supposed to prepare.
  * This timeout is a startup failure bound, not a UI animation/input delay. */
 export function waitForSpaceWindow(window: BrowserWindow): Promise<void> {
   if (window.isDestroyed() || window.webContents.isDestroyed()) return Promise.reject(new Error('Space was closed.'))
@@ -23,7 +26,7 @@ export function waitForSpaceWindow(window: BrowserWindow): Promise<void> {
   return new Promise((resolve, reject) => {
     const finish = (error?: Error) => {
       clearTimeout(timeout)
-      window.removeListener('ready-to-show', ready)
+      window.webContents.removeListener('did-finish-load', ready)
       window.removeListener('closed', closed)
       window.webContents.removeListener('did-fail-load', failed)
       if (error) reject(error); else resolve()
@@ -34,7 +37,7 @@ export function waitForSpaceWindow(window: BrowserWindow): Promise<void> {
       if (main && code !== -3) finish(new Error(`Unable to open Space: ${description}`))
     }
     const timeout = setTimeout(() => finish(new Error('The Space did not finish opening. Try again.')), 30_000)
-    window.once('ready-to-show', ready)
+    window.webContents.once('did-finish-load', ready)
     window.once('closed', closed)
     window.webContents.on('did-fail-load', failed)
   })
@@ -117,10 +120,11 @@ export function createProfileSpaces(deps: {
   ready?: (window: BrowserWindow) => Promise<void>
   prewarm?: ProfileSpacesHost<BrowserWindow>['prewarm']
   prepareTransition?: (source: BrowserWindow, target: BrowserWindow) => void
+  present?: (source: BrowserWindow, target: BrowserWindow) => Promise<void>
 }): ProfileSpacesController<BrowserWindow> {
   return new ProfileSpacesController({ ...deps,
     ready: async window => { await waitForSpaceWindow(window); await deps.ready?.(window) },
-    present: (source, target) => presentSpaceWindow(source, target, deps.prepareTransition),
+    present: deps.present ?? ((source, target) => presentSpaceWindow(source, target, deps.prepareTransition)),
     selected: id => {
       // Tabs/layout remain in the existing engine session store; this is only
       // a launch preference, not another tab/profile database.

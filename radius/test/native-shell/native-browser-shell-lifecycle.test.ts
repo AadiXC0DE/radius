@@ -18,6 +18,7 @@ import * as spaceCommandRouter from '../../src/main/features/native-shell/native
 import * as updateCommandRouter from '../../src/main/features/native-shell/native-update-command-router'
 import * as updatePresentation from '../../src/shared/updates/native-update-presentation'
 import * as paneResize from '../../src/main/features/native-shell/native-browser-shell-pane-resize'
+import * as agentControlFocus from '../../src/main/features/native-shell/agent-control-focus'
 import type { BrowserShellUpdateState } from '../../src/shared/updates/contracts'
 
 const source = readFileSync(new URL('../../src/main/features/native-shell/native-browser-shell.ts', import.meta.url), 'utf8')
@@ -25,7 +26,7 @@ const executable = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false) {
+function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false) {
   let destroyed = false
   const forwarded: unknown[] = []
   const sender = Object.assign(new EventEmitter(), {
@@ -36,6 +37,11 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const bounds: Array<contracts.NativeBrowserShellRect | null> = []
   const viewports: Array<readonly geometry.NativeBrowserShellBrowserTabViewport[]> = []
   const hidden: string[] = []
+  const handles: Buffer[] = []
+  const presented: boolean[] = []
+  const rehosted: Buffer[] = []
+  let retained = stableHost
+  const hostHandle = Buffer.alloc(8, 7)
   const timers = new Set<() => void>()
   const published: contracts.NativeBrowserShellState[] = []
   const updatePresentations: updatePresentation.NativeSidebarUpdatePresentation[] = []
@@ -69,16 +75,24 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const bridge = {
     isAvailable: () => true,
     show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener) => {
-      published.push(state); intentListener = onIntent; return showSucceeds
+      handles.push(_handle); published.push(state); intentListener = onIntent; return showSucceeds
     },
     update: (_id: string, state: contracts.NativeBrowserShellState) => { published.push(state); return true },
     updateAppUpdate: (_id: string, presentation: updatePresentation.NativeSidebarUpdatePresentation) => { updatePresentations.push(presentation); return true },
     acknowledgeCommand: (_id: string, result: contracts.NativeBrowserShellCommandResult) => { acknowledged.push(result); return true },
     hide: (shellId: string) => { hidden.push(shellId); return true },
+    rehost: (_id: string, handle: Buffer) => { rehosted.push(handle); return true },
+    setSpacePresented: (_id: string, visible: boolean) => { presented.push(visible); return true },
   }
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
+    '../profiles/window-manager/profile-space-presentation': {
+      stableProfileWindowEnabled: stableHost,
+      profileSpaceHost: (source: typeof window) => retained
+        ? { getNativeWindowHandle: () => hostHandle, getContentBounds: window.getContentBounds } : source,
+      activeProfileSpaceWindow: (source: typeof window) => retained ? null : source,
+    },
     '@shared/appearance/chat-text': chatText,
     '@shared/appearance/chat-bubble': chatBubble,
     electron: {
@@ -91,6 +105,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     './native-update-command-router': updateCommandRouter,
     '@shared/updates/native-update-presentation': updatePresentation,
     './native-browser-shell-pane-resize': paneResize,
+    './agent-control-focus': agentControlFocus,
     '../browser-harness/session/pane-resize-events': {
       hasBrowserHarnessPaneResizeListeners: () => false,
       emitBrowserHarnessPaneResized: () => false,
@@ -118,7 +133,8 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     run: async action => { updateActions.push(action); return { ok: true, state: updateState } },
   } : undefined })
   return {
-    sender, bounds, viewports, hidden, timers, published, refreshSpaces,
+    sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
+    rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
     emitUpdate: (patch: Partial<BrowserShellUpdateState>) => { updateState = { ...updateState, ...patch }; updateListener?.(updateState) },
     clickUpdate: () => intentListener?.({ protocolVersion: contracts.NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
@@ -132,6 +148,26 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     destroy: () => { destroyed = true; sender.emit('destroyed') },
   }
 }
+
+test('a retained shell attaches to the physical host while its logical owner remains inactive', () => {
+  const runtime = setup(true, undefined, false, true)
+  assert.equal(runtime.show(), true)
+  assert.deepEqual(runtime.handles, [runtime.hostHandle])
+  assert.deepEqual(runtime.presented, [false])
+  assert.equal(runtime.owner(), 'lifecycle-test')
+  runtime.destroy()
+})
+
+test('host teardown reattaches the existing shell to its own window without changing ownership', () => {
+  const runtime = setup(true, undefined, false, true)
+  assert.equal(runtime.show(), true)
+  assert.equal(runtime.rehost(), true)
+  assert.deepEqual(runtime.rehosted, [Buffer.alloc(8)])
+  assert.deepEqual(runtime.presented, [false, true])
+  assert.equal(runtime.owner(), 'lifecycle-test')
+  assert.deepEqual(runtime.hidden, [], 'must not dispose and recreate the geometry controller')
+  runtime.destroy()
+})
 
 test('native sidebar receives updater state and runs updates without a renderer round trip', async () => {
   const runtime = setup(true, undefined, true)
