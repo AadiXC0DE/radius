@@ -9,6 +9,20 @@ function readSource(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
+test('native dialogs register and retire only their owned accessibility subtree', () => {
+  const source = readSource('native/macos-worktree-delete-dialog/src/worktree_delete_dialog_bridge.mm')
+  assert.match(source, /root\.accessibilityElement = YES/)
+  assert.match(source, /root\.accessibilityRole = NSAccessibilityGroupRole/)
+  assert.match(source, /\[session setAccessibilityVisible:YES\]/)
+  assert.match(source, /\[\(self\.parentWindow\.accessibilityChildren \?: @\[\]\) mutableCopy\]/)
+  assert.match(source, /\[children removeObjectIdenticalTo:self\.overlayView\]/)
+  assert.match(source, /if \(visible\) \[children addObject:self\.overlayView\]/)
+  assert.match(source, /session\.overlayView\.hidden = !visible;\s+\[session setAccessibilityVisible:visible\]/)
+  assert.match(source, /\[self setAccessibilityVisible:NO\];\s+\[self\.overlayView removeFromSuperview\]/)
+  assert.match(source, /NSAccessibilityLayoutChangedNotification/)
+  assert.match(readSource('native/dialog-button.inc.h'), /self\.accessibilityLabel = _labelText/)
+})
+
 test('worktree create/delete dialogs use an AppKit overlay above content views', () => {
   const nativeSource = readSource('native/macos-worktree-delete-dialog/src/worktree_delete_dialog_bridge.mm')
   const dialogSource = readSource('src/main/features/worktrees/worktree-delete-dialog.ts')

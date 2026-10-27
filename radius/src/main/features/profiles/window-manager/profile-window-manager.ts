@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron'
 
 import { windowActivationSuppressed } from '@main/windows/agent-window-mode'
+import { activeProfileSpaceWindow, profileSpaceHost } from './profile-space-presentation'
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -117,7 +118,7 @@ export function createProfileWindowManager(
         for (const id of ids) {
           const window = browserWindow.fromId(id)
           if (window && !window.isDestroyed() && window.isFocused()) {
-            return profileId
+            return windowIdToProfileId.get(activeProfileSpaceWindow(window).id) ?? profileId
           }
         }
       }
@@ -147,6 +148,12 @@ export function createProfileWindowManager(
     },
     focusOrCreateProfileWindow(profileId, createWindow) {
       const existing = this.getWindowForProfile(profileId)
+      // Explicit "open window" must not expose a retained background runtime
+      // whose content is leased to another visible surface.
+      if (existing && (profileSpaceHost(existing) !== existing
+        || activeProfileSpaceWindow(existing) !== existing)) {
+        return { window: createWindow(profileId), created: true }
+      }
       if (existing) {
         if (existing.isMinimized()) {
           existing.restore()

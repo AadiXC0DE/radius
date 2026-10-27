@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { StableProfileSpacePresentation, type StableSpaceWindow } from '../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
+
+class Window implements StableSpaceWindow {
+  destroyed = false
+  accepted = true
+  lease: StableSpaceWindow | null = null
+  presentations: number[] = []
+  constructor(readonly id: number) {}
+  isDestroyed() { return this.destroyed }
+  setBrowserWindowPresentationHost(host: StableSpaceWindow | null) { this.lease = host; return this.accepted }
+  presentBrowserViewportSource(source: StableSpaceWindow) { this.presentations.push(source.id); return this.accepted }
+}
+
+test('deactivation is post-commit, one-shot and does not fire for a rolled-back switch', () => {
+  const a = new Window(1), b = new Window(2)
+  let accepted = false, notified = 0
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => accepted, focus: () => {} })
+  surface.attach(a, b)
+  surface.onDeactivated(a, () => { assert.equal(surface.active(a), b); notified++ })
+  assert.throws(() => surface.present(a, b), /Native chrome rejected/)
+  assert.equal(notified, 0)
+  accepted = true
+  surface.present(a, b)
+  assert.equal(notified, 1)
+  surface.present(b, a)
+  surface.present(a, b)
+  assert.equal(notified, 1)
+})
+
+test('deactivation cleanup is unsubscribeable and listener failure cannot roll back committed state', () => {
+  const a = new Window(1), b = new Window(2)
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => {} })
+  surface.attach(a, b)
+  const stop = surface.onDeactivated(a, () => assert.fail('unsubscribed'))
+  stop()
+  surface.onDeactivated(a, () => { throw new Error('fixture observer failure') })
+  let notified = 0
+  surface.onDeactivated(a, () => { notified++ })
+  surface.present(a, b)
+  assert.equal(notified, 1)
+  assert.equal(surface.active(a), b)
+})
+
+test('closing an independent window retires its outstanding presentation observer', () => {
+  const a = new Window(1)
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => {} })
+  let notified = 0
+  surface.onDeactivated(a, () => { notified++ })
+  surface.closed(a.id)
+  surface.closed(a.id)
+  assert.equal(notified, 1)
+})
+
+test('cold and warm profiles retain one host and independent logical identities', () => {
+  const a = new Window(1), b = new Window(2), c = new Window(3)
+  const focus: number[] = [], chrome: string[] = []
+  const surface = new StableProfileSpacePresentation<Window>({
+    present: (from, to) => { chrome.push(`${from.id}:${to.id}`); return true },
+    focus: to => { focus.push(to.id) },
+  })
+  surface.attach(a, b)
+  surface.present(a, b)
+  surface.attach(b, c)
+  for (const [from, to] of [[b, c], [c, a], [a, b], [b, a]]) surface.present(from, to)
+  assert.equal(surface.host(b), a)
+  assert.equal(surface.host(c), a)
+  assert.equal(b.lease, a)
+  assert.equal(c.lease, a)
+  assert.deepEqual(a.presentations, [2, 3, 1, 2, 1])
+  assert.deepEqual(focus, a.presentations)
+  assert.equal(chrome.length, 5)
+  assert.equal(surface.active(c), a)
+  assert.deepEqual(surface.members(a), [a, b, c])
+})
+
+test('rejected native chrome restores the old engine presentation and active identity', () => {
+  const a = new Window(1), b = new Window(2)
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => false, focus: () => assert.fail() })
+  surface.attach(a, b)
+  assert.throws(() => surface.present(a, b), /Native chrome rejected/)
+  assert.deepEqual(a.presentations, [2, 1])
+  assert.equal(surface.active(a), a)
+})
+
+test('engine rejection does not select chrome; foreign, stale and destroyed sources cannot switch', () => {
+  const a = new Window(1), b = new Window(2), c = new Window(3), d = new Window(4)
+  let chrome = 0
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => { chrome++; return true }, focus: () => {} })
+  surface.attach(a, b); surface.attach(c, d)
+  assert.throws(() => surface.attach(c, b), /cannot move/)
+  assert.throws(() => surface.present(a, d), /no longer available/)
+  assert.throws(() => surface.present(b, a), /no longer available/)
+  a.accepted = false
+  assert.throws(() => surface.present(a, b), /Electron rejected/)
+  a.accepted = true; b.destroyed = true
+  assert.throws(() => surface.present(a, b), /no longer available/)
+  assert.equal(chrome, 0)
+})
+
+test('failed attachment leaves the source independent; teardown forgets every host mapping', () => {
+  const a = new Window(1), b = new Window(2)
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => {} })
+  b.accepted = false
+  assert.throws(() => surface.attach(a, b), /could not retain/)
+  assert.deepEqual(surface.members(a), [a])
+  b.accepted = true
+  surface.attach(a, b); surface.present(a, b)
+  surface.forget(b)
+  assert.equal(surface.active(a), a)
+  surface.attach(a, b)
+  surface.forget(a)
+  assert.equal(surface.host(b), b)
+})
+
+test('focus failure does not undo a committed renderer/chrome selection', () => {
+  const a = new Window(1), b = new Window(2)
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => { throw new Error('focus') } })
+  surface.attach(a, b)
+  surface.present(a, b)
+  assert.equal(surface.active(a), b)
+  assert.deepEqual(a.presentations, [2])
+})
+
+function lifecycleFixture() {
+  const a = new Window(1), b = new Window(2), c = new Window(3)
+  const closed: number[] = [], rehosted: number[] = [], selected: number[] = [], persisted: number[] = [], errors: unknown[] = []
+  let veto = 0, cancelled = 0
+  let ready: (window: Window) => Promise<void> = async () => {}
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => {} }, {
+    cancelSwitches: () => { cancelled++ },
+    ready: window => ready(window),
+    requestClose: async window => {
+      assert.equal(surface.interceptClose(window), false, 'internal close must not recurse')
+      if (window.id === veto) return false
+      closed.push(window.id); window.destroyed = true; surface.closed(window.id)
+      return true
+    },
+    selected: (window, persist) => { selected.push(window.id); if (persist) persisted.push(window.id) },
+    rehost: window => { rehosted.push(window.id) },
+    reportError: error => { errors.push(error) },
+  })
+  surface.attach(a, b); surface.attach(a, c)
+  return { surface, a, b, c, closed, rehosted, selected, persisted, errors,
+    veto: (id: number) => { veto = id }, cancelled: () => cancelled,
+    ready: (callback: typeof ready) => { ready = callback } }
+}
+
+test('surface close is coalesced, blocks new switches, and closes its physical host last', async () => {
+  const f = lifecycleFixture()
+  assert(f.surface.interceptClose(f.a))
+  const pending = f.surface.close(f.a)
+  assert.equal(pending, f.surface.close(f.a))
+  assert.throws(() => f.surface.present(f.a, f.b), /closing/)
+  assert.throws(() => f.surface.attach(f.a, new Window(4)), /closing/)
+  assert.equal(await pending, true)
+  assert.deepEqual(f.closed, [2, 3, 1])
+  assert.deepEqual(f.selected, [2, 3, 1])
+  assert.deepEqual(f.persisted, [], 'successful close preserves the original restore choice')
+  assert.equal(f.cancelled(), 1)
+  assert.deepEqual(f.errors, [])
+})
+
+test('native unload cancellation leaves the vetoing profile presented and allows a later retry', async () => {
+  const f = lifecycleFixture()
+  f.veto(2)
+  assert.equal(await f.surface.close(f.a), false)
+  assert.deepEqual(f.closed, [])
+  assert.equal(f.surface.active(f.a), f.b)
+  assert.equal(f.surface.isClosing(f.a), false)
+  assert.deepEqual(f.persisted, [2], 'cancelled close records the surviving selection')
+  f.surface.present(f.b, f.a)
+  f.veto(0)
+  assert.equal(await f.surface.close(f.a), true)
+})
+
+test('a later veto does not destroy remaining profiles or force close the host', async () => {
+  const f = lifecycleFixture()
+  f.veto(3)
+  assert.equal(await f.surface.close(f.a), false)
+  assert.deepEqual(f.closed, [2])
+  assert.equal(f.a.destroyed, false)
+  assert.equal(f.c.destroyed, false)
+  assert.equal(f.surface.active(f.a), f.c)
+  assert.deepEqual(f.rehosted, [1])
+})
+
+test('unexpected host teardown dissolves all leases and rehosts surviving native chrome', () => {
+  const f = lifecycleFixture()
+  f.surface.present(f.a, f.b)
+  f.a.destroyed = true
+  assert.deepEqual(f.surface.closed(f.a.id), { hostClosed: true, active: null, closing: false })
+  assert.deepEqual(f.rehosted, [2, 3])
+  assert.equal(f.surface.host(f.b), f.b)
+  assert.equal(f.surface.active(f.c), f.c)
+  assert.equal(f.b.destroyed || f.c.destroyed, false)
+  assert.equal(f.surface.closed(f.a.id), null, 'cleanup is idempotent')
+})
+
+test('host destruction during cold readiness settles close without touching surviving runtimes', async () => {
+  const f = lifecycleFixture()
+  let release!: () => void
+  f.ready(() => new Promise<void>(resolve => { release = resolve }))
+  const pending = f.surface.close(f.a)
+  await Promise.resolve()
+  f.a.destroyed = true; f.surface.closed(f.a.id); release()
+  assert.equal(await pending, false)
+  assert.deepEqual(f.closed, [])
+})
+
+test('closing an inactive source leaves selection alone and does not dissolve sibling retention', () => {
+  const f = lifecycleFixture()
+  f.b.destroyed = true
+  assert.deepEqual(f.surface.closed(f.b.id), { hostClosed: false, active: null, closing: false })
+  assert.deepEqual(f.rehosted, [])
+  f.surface.present(f.a, f.c)
+  assert.equal(f.surface.host(f.c), f.a)
+})
+
+test('readiness failure releases close state without destroying retained profiles', async () => {
+  const f = lifecycleFixture()
+  f.ready(async () => { throw new Error('renderer unavailable') })
+  await assert.rejects(f.surface.close(f.a), /renderer unavailable/)
+  assert.equal(f.surface.isClosing(f.a), false)
+  assert.deepEqual(f.closed, [])
+  f.surface.present(f.a, f.c)
+})
+
+test('final host unload veto leaves a reusable host without resurrecting closed profiles', async () => {
+  const f = lifecycleFixture()
+  f.veto(1)
+  assert.equal(await f.surface.close(f.a), false)
+  assert.deepEqual(f.closed, [2, 3])
+  assert.deepEqual(f.persisted, [1])
+  assert.deepEqual(f.surface.members(f.a), [f.a])
+  assert.equal(f.surface.interceptClose(f.a), false)
+  f.surface.attach(f.a, new Window(4))
+})

@@ -11,6 +11,7 @@ import {
   listProfiles,
   onProfilesUpdated,
   openProfileWindow,
+  switchProfile,
 } from '@renderer/features/profiles/lib/profile-window-actions'
 
 const PROFILE_REFRESH_TIMEOUT_MS = 8_000
@@ -28,6 +29,7 @@ export interface RendererProfilesHost {
   listProfiles: () => Promise<BrowserShellProfileRecord[]>
   onProfilesUpdated: (listener: () => void) => () => void
   openProfileWindow: (profileId: string) => Promise<OpenProfileWindowResult>
+  switchProfile: (profileId: string) => Promise<OpenProfileWindowResult>
   reportRefreshFallback: (detail: {
     currentError: unknown
     fallbackProfileId: string | null
@@ -43,6 +45,7 @@ export function createWindowRendererProfilesHost(): RendererProfilesHost {
     listProfiles,
     onProfilesUpdated,
     openProfileWindow,
+    switchProfile,
     reportRefreshFallback: (detail) => {
       if (typeof window !== 'undefined') {
         console.warn('[browser-shell:profiles] profile refresh completed with fallback', detail)
@@ -188,6 +191,11 @@ export class RendererProfilesStore {
 
   readonly openProfileWindow = async (profileId: string): Promise<void> => {
     await this.host.openProfileWindow(profileId)
+    await this.refreshProfiles()
+  }
+
+  readonly switchProfile = async (profileId: string): Promise<void> => {
+    await this.host.switchProfile(profileId)
     await this.refreshProfiles()
   }
 

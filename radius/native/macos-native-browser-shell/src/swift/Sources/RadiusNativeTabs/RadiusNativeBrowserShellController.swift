@@ -2996,6 +2996,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     super.init()
   }
 
+  /// Keep controller state and geometry sequence when a presentation host dies.
+  func rehost(to view: NSView) -> Bool {
+    guard let window = view.window, let container = window.contentView,
+      !container.bounds.isEmpty, window.attachedSheet == nil else { return false }
+    detach()
+    sourceView = view
+    isSpacePresented = true
+    return attach()
+  }
+
   func attach() -> Bool {
     guard !isAttached,
       let sourceView,
@@ -3128,8 +3138,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.addSubview(spaceCreationCanvas)
 
     downloadsControlView.onOpen = { [weak self] in self?.openDownloads() }
-    downloadsControlView.autoresizingMask = [.minYMargin]
-    sidebarView.addSubview(downloadsControlView)
+    navigationControlsView.downloadsControlView = downloadsControlView
 
     appUpdateControl.onUpdate = { [weak self] action in self?.emit(.runAppUpdate(updateAction: action)) }
     appUpdateControl.autoresizingMask = [.minYMargin]
@@ -4427,6 +4436,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       hidden: pageChromeHidden
     )
     if !browserChromeHidden {
+      downloadsControlView.isHidden = creatingSpace || !state.downloadsPresentation.visible
       navigationControlsView.sidebarLayout = true
       var navigationFrame = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth)
       // The navigation view stays rooted at the window so the sidebar toggle
@@ -8990,8 +9000,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // not jump when the presentation frame animates or a state echo relayouts.
     let footer = RadiusNativeSpacesLayout.footer(width: CGFloat(metrics.sidebarWidth), height: sidebarView.bounds.height,
       addSpaceVisible: canCreateSpace,
-      updateVisible: appUpdatePresentation.visible,
-      downloadsVisible: !creatingSpace && state.downloadsPresentation.visible)
+      updateVisible: appUpdatePresentation.visible)
     addSpaceButton.frame = footer.addSpace
     addSpaceButton.isHidden = !canCreateSpace
     addSpaceButton.update(dark: state.dark, creatingSpace: creatingSpace,
@@ -9005,8 +9014,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       ? state.spaces.map { RadiusNativeSpace(id: $0.id, name: $0.name, color: $0.color, active: false) }
       : state.spaces
     spacesView.update(spaces: displayedSpaces, dark: state.dark)
-    downloadsControlView.frame = footer.downloads
-    downloadsControlView.isHidden = creatingSpace || !state.downloadsPresentation.visible
   }
 
   @objc private func openDownloads() {

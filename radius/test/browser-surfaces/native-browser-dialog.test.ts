@@ -24,22 +24,96 @@ function harness() {
   let pending = false
   let hides = 0
   let fallbacks = 0
+  const nativeParents: Buffer[] = []
+  const fallbackParents: unknown[] = []
   const host = new EventEmitter()
   const parent = Object.assign(new EventEmitter(), { webContents: host, isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8) })
+  let presentationParent = parent
+  let activeParent = parent
+  const deactivations = new Set<() => void>()
   const api = load('src/main/features/dialogs/native-browser-dialog.ts', {
     'node:crypto': { randomUUID: () => 'test' },
-    electron: { nativeTheme: { shouldUseDarkColors: true }, dialog: { showMessageBox: async () => { fallbacks++; return { response: 0, checkboxChecked: false } } } },
+    electron: { nativeTheme: { shouldUseDarkColors: true }, dialog: { showMessageBox: async (window: unknown) => { fallbackParents.push(window); fallbacks++; return { response: 0, checkboxChecked: false } } } },
+    '@main/features/profiles/window-manager/profile-space-presentation': {
+      profileSpaceHost: () => presentationParent,
+      activeProfileSpaceWindow: () => activeParent,
+      onProfileSpaceDeactivated: (_window: unknown, listener: () => void) => {
+        deactivations.add(listener)
+        return () => deactivations.delete(listener)
+      },
+    },
     '@main/features/worktrees/native-worktree-delete-dialog-bridge': { getNativeWorktreeDeleteDialogBridge: () => ({
       isBrowserDialogAvailable: () => true,
       showBrowserDialog: async (_id: string, _handle: Buffer, payload: NativeBrowserDialogPayload) => {
+        nativeParents.push(_handle)
         payloads.push(payload)
         return pending ? new Promise(() => {}) : response
       },
       hideWorktreeDeleteDialog: () => { hides++; return true },
     }) },
   })
-  return { api, parent, payloads, setResponse: (value: NativeBrowserDialogResult) => { response = value }, setPending: () => { pending = true }, get hides() { return hides }, get fallbacks() { return fallbacks } }
+  return { api, parent, payloads, nativeParents, fallbackParents,
+    rehost: (window: typeof parent) => { presentationParent = window },
+    deactivate: (window: typeof parent) => { activeParent = window; for (const listener of deactivations) listener() },
+    get subscriptions() { return deactivations.size },
+    setResponse: (value: NativeBrowserDialogResult) => { response = value }, setPending: () => { pending = true }, get hides() { return hides }, get fallbacks() { return fallbacks } }
 }
+
+test('committed Space deactivation cancels an unanswered native confirmation exactly once', { timeout: 1000 }, async () => {
+  const h = harness()
+  h.setPending()
+  const pending = h.api.showNativeBrowserDialog(h.parent, { title: 'Test', detail: '', primaryLabel: 'OK' })
+  assert.equal(h.subscriptions, 1)
+  const other = Object.assign(new EventEmitter(), {
+    webContents: new EventEmitter(), isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8, 1),
+  })
+  h.deactivate(other)
+  h.deactivate(h.parent) // A rapid return must not revive the old prompt.
+  assert.equal((await pending).decision, 'cancel')
+  assert.equal(h.hides, 1)
+  assert.equal(h.subscriptions, 0)
+})
+
+test('native and OS confirmation parents follow presentation while lifecycle stays with the source', async () => {
+  const h = harness()
+  const physicalHost = Object.assign(new EventEmitter(), {
+    webContents: new EventEmitter(), isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8, 1),
+  })
+  h.rehost(physicalHost)
+  await h.api.showBrowserMessageBox(h.parent, { message: 'Test', buttons: ['No', 'Yes'] })
+  assert.deepEqual(h.nativeParents[0], physicalHost.getNativeWindowHandle())
+  h.setResponse({ decision: 'show-failed' })
+  await h.api.showBrowserMessageBox(h.parent, { message: 'Test', buttons: ['No', 'Yes'] })
+  assert.equal(h.fallbackParents[0], physicalHost)
+  h.setPending()
+  const pending = h.api.showNativeBrowserDialog(h.parent, { title: 'Test', detail: '', primaryLabel: 'OK' })
+  physicalHost.emit('closed')
+  assert.equal((await pending).decision, 'cancel')
+  assert.equal(physicalHost.listenerCount('closed'), 0)
+  assert.equal(h.parent.listenerCount('closed'), 0)
+})
+
+test('inactive source cannot show a confirmation on another profile', async () => {
+  const h = harness()
+  h.deactivate(Object.assign(new EventEmitter(), {
+    webContents: new EventEmitter(), isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8, 1),
+  }))
+  assert.equal((await h.api.showBrowserMessageBox(h.parent, { message: 'Test', buttons: ['No', 'Yes'], cancelId: 0 })).response, 0)
+  assert.equal(h.nativeParents.length, 0)
+  assert.equal(h.fallbacks, 0)
+})
+
+test('source destruction cleans up the captured renderer after its BrowserWindow getter stops working', async () => {
+  const h = harness()
+  const contents = h.parent.webContents
+  h.setPending()
+  const pending = h.api.showNativeBrowserDialog(h.parent, { title: 'Test', detail: '', primaryLabel: 'OK' })
+  h.parent.isDestroyed = () => true
+  Object.defineProperty(h.parent, 'webContents', { get: () => { throw new Error('Object has been destroyed') } })
+  h.parent.emit('closed')
+  assert.equal((await pending).decision, 'cancel')
+  assert.equal(contents.listenerCount('render-process-gone'), 0)
+})
 
 test('styled confirmations preserve action indexes, checkboxes, and safe keyboard defaults', async () => {
   const h = harness()

@@ -193,7 +193,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   }
 
   /** Explicit window activation (Dock/menu) selects its Space in the surface. */
-  activate(window: W): W[] {
+  activate(window: W, options: { persistSelection?: boolean } = {}): W[] {
     const surface = this.surfaces.get(window.id)
     if (!surface || surface.presentation || window.isDestroyed()) return []
     const changed = surface.active !== window
@@ -206,12 +206,20 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     surface.requestedSpaceId = null
     surface.active = window
     const spaceId = this.host.spaceId(window)
-    if (changed && spaceId) this.host.selected(spaceId)
+    if (spaceId && options.persistSelection !== false && (changed || options.persistSelection === true)) this.host.selected(spaceId)
     this.schedulePrewarm(window)
     return [...surface.windows.values()].filter(candidate => candidate !== window && !candidate.isDestroyed())
   }
 
-  forget(windowId: number): void {
+  cancelPending(windowId: number): void {
+    const surface = this.surfaces.get(windowId)
+    if (!surface) return
+    surface.generation++
+    surface.requestedSpaceId = null
+    surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
+  }
+
+  forget(windowId: number, options: { activeWindow?: W | null; dissolve?: boolean; persistSelection?: boolean } = {}): void {
     const surface = this.surfaces.get(windowId)
     this.surfaces.delete(windowId)
     this.readiness.delete(windowId)
@@ -223,7 +231,12 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     for (const [id, window] of surface.windows) if (window.id === windowId) surface.windows.delete(id)
     // Surviving hidden runtimes remain available through their own windows;
     // closing a surface must not silently destroy background work.
-    if (surface.active.id === windowId) {
+    if (!options.dissolve && options.activeWindow && !options.activeWindow.isDestroyed()
+      && this.surfaces.get(options.activeWindow.id) === surface) {
+      surface.active = options.activeWindow
+      const id = this.host.spaceId(options.activeWindow)
+      if (id && options.persistSelection !== false) this.host.selected(id)
+    } else if (options.dissolve || surface.active.id === windowId) {
       this.discardPrewarm(surface)
       for (const window of surface.windows.values()) this.surfaces.delete(window.id)
     }

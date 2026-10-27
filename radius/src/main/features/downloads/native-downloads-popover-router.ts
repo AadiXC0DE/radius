@@ -25,14 +25,16 @@ import {
   type MacNativeDownloadsBridge,
 } from './native-downloads-bridge'
 import { downloadService } from './download-service'
+import { presentNativeDownloadsPopover } from './native-downloads-presenter'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
+import { activeProfileSpaceWindow, onProfileSpaceDeactivated, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 const THROTTLE_MS = 500
 
 type ActiveDownloadsPresenter =
   | { kind: 'swift'; shellId: string }
-  | { kind: 'legacy' }
+  | { kind: 'preview' }
 
 function getDownloadSecondaryText(item: DownloadRecord): string {
   if (item.lifecycleStage === 'waiting-for-decision') {
@@ -152,6 +154,9 @@ class NativeDownloadsPopoverRouter {
   private activeWindowId: number | null = null
   private visibleDownloadKeys: string[] = []
   private activePresenter: ActiveDownloadsPresenter | null = null
+  private activeSender: WebContents | null = null
+  private generation = 0
+  private stopOwnerTracking: (() => void) | null = null
 
   private getBridge(): MacNativeDownloadsBridge {
     if (!this.bridge) {
@@ -175,43 +180,59 @@ class NativeDownloadsPopoverRouter {
   ): Promise<DownloadsShowNativePopoverResponse> {
     const surfaceResponse = browserSurface ? { browserSurface } : {}
     const activeWindow = BrowserWindow.fromWebContents(sender)
-      ?? BrowserWindow.getFocusedWindow()
-    if (!activeWindow) return { success: false, ...surfaceResponse }
+    if (!activeWindow || activeWindow.isDestroyed() || sender.isDestroyed()
+      || activeProfileSpaceWindow(activeWindow) !== activeWindow) return { success: false, ...surfaceResponse }
+    const host = profileSpaceHost(activeWindow)
+    if (host.isDestroyed()) return { success: false, ...surfaceResponse }
 
-    this.close()
+    this.close(undefined, true)
+    const generation = this.generation
     this.activeScopeId = scopeId
     this.activeWindowId = activeWindow.id
+    this.activeSender = sender
+    const close = () => { if (this.generation === generation) this.close(undefined, true) }
+    const stopDeactivation = onProfileSpaceDeactivated(activeWindow, close)
+    sender.once('destroyed', close)
+    activeWindow.once('close', close)
+    if (host !== activeWindow) host.once('closed', close)
+    this.stopOwnerTracking = () => {
+      stopDeactivation()
+      sender.removeListener('destroyed', close)
+      activeWindow.removeListener('close', close)
+      if (host !== activeWindow) host.removeListener('closed', close)
+    }
     const recent = this.getRecentDownloads()
     const snapshot = await this.buildSnapshot(recent)
+    if (!this.isCurrent(generation)) return { success: false, ...surfaceResponse }
+    const onAction = (action: NativeDownloadsAction) => {
+      if (this.isCurrent(generation)) void this.handleAction(action)
+    }
     const nativeShellBridge = getNativeBrowserShellBridge()
     const nativeShellId = getNativeBrowserShellIdForWebContents(sender)
-    const useSwiftPresenter = Boolean(
+    const swiftAvailable = Boolean(
       process.env.RADIUS_SWIFT_DOWNLOADS !== '0'
       && nativeShellId
       && nativeShellBridge.isDownloadsPopoverAvailable(),
     )
-    let presenter: ActiveDownloadsPresenter | null = null
-    let opened = false
-    if (useSwiftPresenter && nativeShellId) {
-      opened = nativeShellBridge.showDownloadsPopover(
-        nativeShellId,
-        snapshot,
-        (action) => { void this.handleAction(action) },
-      )
-      if (opened) presenter = { kind: 'swift', shellId: nativeShellId }
-    }
-    if (
-      !opened
-      && process.env.RADIUS_NATIVE_DOWNLOADS_FALLBACK !== '0'
-    ) {
-      const bridge = this.getBridge()
-      if (bridge.isAvailable()) {
-        opened = bridge.showPopover(snapshot, anchorX, anchorY, {
-          onAction: (action) => { void this.handleAction(action) },
-        })
-        if (opened) presenter = { kind: 'legacy' }
-      }
-    }
+    const bridge = this.getBridge()
+    const kind = presentNativeDownloadsPopover({
+      preferSwift: process.env.RADIUS_SWIFT_DOWNLOADS === '1',
+      preview: process.env.RADIUS_NATIVE_DOWNLOADS_FALLBACK !== '0' && bridge.isAvailable()
+        ? () => bridge.showPopover(snapshot, anchorX, anchorY, {
+            onAction,
+          }, host.getNativeWindowHandle())
+        : undefined,
+      swift: swiftAvailable && nativeShellId
+        ? () => nativeShellBridge.showDownloadsPopover(
+            nativeShellId, snapshot, onAction,
+          )
+        : undefined,
+    })
+    if (!this.isCurrent(generation)) return { success: false, ...surfaceResponse }
+    const opened = kind !== null
+    const presenter: ActiveDownloadsPresenter | null = kind === 'swift' && nativeShellId
+      ? { kind: 'swift', shellId: nativeShellId }
+      : kind === 'preview' ? { kind: 'preview' } : null
 
     if (opened && presenter) {
       this.activePresenter = presenter
@@ -224,7 +245,9 @@ class NativeDownloadsPopoverRouter {
     return { success: opened, ...surfaceResponse }
   }
 
-  close(): { success: boolean } {
+  close(sender?: WebContents, immediate = false): { success: boolean } {
+    // A stale renderer close request must not close another profile's popover.
+    if (sender && sender !== this.activeSender) return { success: false }
     const presenter = this.activePresenter
     this.stopListening()
     if (presenter?.kind === 'swift') {
@@ -234,7 +257,7 @@ class NativeDownloadsPopoverRouter {
         ),
       }
     }
-    return { success: this.getBridge().closePopover() }
+    return { success: this.getBridge().closePopover(immediate) }
   }
 
   private startListening(): void {
@@ -261,9 +284,19 @@ class NativeDownloadsPopoverRouter {
   }
 
   private clearActiveContext(): void {
+    this.generation++
+    this.stopOwnerTracking?.()
+    this.stopOwnerTracking = null
+    this.activeSender = null
     this.activeScopeId = null
     this.activeWindowId = null
     this.activePresenter = null
+  }
+
+  private isCurrent(generation: number): boolean {
+    if (generation !== this.generation || !this.activeSender || this.activeSender.isDestroyed()) return false
+    const window = this.activeWindowId === null ? null : BrowserWindow.fromId(this.activeWindowId)
+    return Boolean(window && !window.isDestroyed() && activeProfileSpaceWindow(window) === window)
   }
 
   private scheduleUpdate(): void {
@@ -278,6 +311,7 @@ class NativeDownloadsPopoverRouter {
   }
 
   private async flushUpdate(): Promise<void> {
+    const generation = this.generation
     const presenter = this.activePresenter
     if (!presenter || !this.isPresenterVisible(presenter)) {
       this.stopListening()
@@ -292,12 +326,14 @@ class NativeDownloadsPopoverRouter {
 
     if (structureChanged) {
       const snapshot = await this.buildSnapshot(recent)
+      if (!this.isCurrent(generation) || this.activePresenter !== presenter) return
       this.visibleDownloadKeys = currentKeys
       this.updatePresenter(presenter, snapshot)
       return
     }
 
     const downloads = await this.buildNativeItems(recent)
+    if (!this.isCurrent(generation) || this.activePresenter !== presenter) return
     this.updatePresenter(presenter, { downloads })
   }
 
@@ -398,10 +434,7 @@ class NativeDownloadsPopoverRouter {
         downloadService.resume(action.id)
         return
       case 'view-all': {
-        const activeWindow = BrowserWindow.getFocusedWindow()
-        if (activeWindow && !activeWindow.isDestroyed()) {
-          activeWindow.webContents.send(DOWNLOADS_NATIVE_VIEW_ALL_EVENT)
-        }
+        this.sendToActiveWindow(DOWNLOADS_NATIVE_VIEW_ALL_EVENT)
         return
       }
       case 'popover-closed':
