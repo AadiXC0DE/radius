@@ -37,6 +37,7 @@
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
+      "@inspector/chat-core/composer-keybindings": ["../packages/chat-core/src/composerKeybindings.ts"],
       "@inspector/chat-core/model-picker": ["../packages/chat-core/src/modelPickerResolver.ts"],
       "@inspector/chat-core/thinking-level-indicator": ["../packages/chat-core/src/thinkingLevelIndicator.ts"],
       // Per-area chat-ui subpath mappings mirror the aliases declared in

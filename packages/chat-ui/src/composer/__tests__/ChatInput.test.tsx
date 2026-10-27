@@ -30,7 +30,7 @@ vi.mock('../TipTapEditor', async () => {
       onChange: (value: string) => void
       onContentChange?: (content: { text: string; html: string }) => void
       onEditorReady?: (editor: unknown) => void
-      onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
+      onKeyDown?: (event: KeyboardEvent) => void
     }) => {
       const valueRef = ReactModule.useRef(value)
       const htmlRef = ReactModule.useRef(htmlValue ?? '')
@@ -74,7 +74,7 @@ vi.mock('../TipTapEditor', async () => {
             }
             return true
           },
-          focus: () => true,
+          focus: () => { textareaRef.current?.focus(); return true },
         },
         can: () => ({ undo: () => false, redo: () => false }),
       }), [])
@@ -94,7 +94,7 @@ vi.mock('../TipTapEditor', async () => {
           onChange(nextValue)
           onContentChange?.({ text: nextValue, html: nextValue })
         },
-        onKeyDown,
+        onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => onKeyDown?.(event.nativeEvent),
       })
     },
   }
@@ -116,6 +116,7 @@ describe('ChatInput runtime controls', () => {
   let root: Root
 
   beforeEach(() => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -363,7 +364,24 @@ describe('ChatInput runtime controls', () => {
     expect(container.querySelector('[data-chat-above-composer-stack]')).toBeNull()
   })
 
-  it('cycles from Extra High to Max only when the selected model advertises Max', async () => {
+  it('selects effort from the T3 menu and updates the composer label', async () => {
+    const onChange = vi.fn()
+    await act(async () => root.render(<ChatInput value="" onChange={() => {}}
+      models={{ value: 'model', options: [{ id: 'model', label: 'Model' }],
+        groups: [{ id: 'provider', label: 'Provider', options: [{ id: 'model', label: 'Model' }] }] }}
+      intelligence={{ value: 'low', options: [{ id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }], onChange }} />))
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort"]')?.click())
+    await act(async () => {
+      const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(el => el.textContent === 'Medium')
+      item?.click()
+    })
+    expect(onChange).toHaveBeenCalledWith('medium')
+    expect(container.querySelector('[aria-label="Reasoning effort"]')?.textContent).toContain('Medium')
+    expect(container.querySelector('[aria-label="Reasoning effort"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('opens the effort picker without cycling the selected level', async () => {
     const onIntelligenceChange = vi.fn()
 
     await act(async () => {
@@ -397,10 +415,12 @@ describe('ChatInput runtime controls', () => {
       )
     })
 
-    expect(container.querySelector('button[aria-label="Adjust thinking level: Extra High"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Reasoning effort"]')?.textContent).toContain('Extra High')
 
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', {
+      const input = container.querySelector('textarea')!
+      input.focus()
+      input.dispatchEvent(new KeyboardEvent('keydown', {
         key: 't',
         code: 'KeyT',
         altKey: true,
@@ -409,21 +429,19 @@ describe('ChatInput runtime controls', () => {
       }))
     })
 
-    expect(onIntelligenceChange).toHaveBeenLastCalledWith('max')
-    expect(container.querySelector('button[aria-label="Adjust thinking level: Max"]')).not.toBeNull()
-
+    expect(onIntelligenceChange).not.toHaveBeenCalled()
+    expect(container.querySelector('button[aria-label="Reasoning effort"]')?.textContent).toContain('Extra High')
+    expect(document.querySelector('[role="menu"][data-open]')).not.toBeNull()
+    expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('Extra High')
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu).not.toBeNull()
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'T',
-        code: 'KeyT',
-        altKey: true,
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-      }))
+      menu.focus()
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     })
-
-    expect(onIntelligenceChange).toHaveBeenLastCalledWith('xhigh')
+    expect(onIntelligenceChange).not.toHaveBeenCalled()
+    expect(container.querySelector('button[aria-label="Reasoning effort"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(container.querySelector('textarea'))
   })
 
   it('cycles through prompt history and restores the scratch draft', async () => {
@@ -767,6 +785,17 @@ describe('ChatInput runtime controls', () => {
       await pressEnter(input, { metaKey: true })
       expect(onSteerWithContent).toHaveBeenCalledTimes(1)
       expect(onQueueWithContent).toHaveBeenCalledTimes(1)
+    })
+
+    it('uses Ctrl+Enter for the opposite action on Windows and ignores IME Enter', async () => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+      const { input, onQueueWithContent, onSteerWithContent } = await renderStreamingComposer()
+      await pressEnter(input, { isComposing: true })
+      expect(onQueueWithContent).not.toHaveBeenCalled()
+      await pressEnter(input, { ctrlKey: true })
+      expect(onSteerWithContent).toHaveBeenCalledTimes(1)
+      await pressEnter(input, { metaKey: true })
+      expect(onSteerWithContent).toHaveBeenCalledTimes(1)
     })
 
     it('swaps the keys when the setting prefers steering', async () => {

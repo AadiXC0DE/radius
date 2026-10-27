@@ -81,6 +81,9 @@ importers:
 
   packages/chat-ui:
     dependencies:
+      '@base-ui/react':
+        specifier: 1.5.0
+        version: 1.5.0(@types/react@19.2.15)(react-dom@19.2.1(react@19.2.1))(react@19.2.1)
       '@devicon/react':
         specifier: ^0.0.3
         version: 0.0.3

@@ -255,7 +255,10 @@
         "terminal.list"
       ],
       "settings": [
-        "settings.getPreferences"
+        "settings.getPreferences",
+        "settings.getKeybindings",
+        "settings.getChatModelFavorites",
+        "settings.updateChatModelFavorite"
       ],
       "settingsMutate": [
         "settings.updatePreferences"
@@ -318,7 +321,9 @@
         "terminal.onState"
       ],
       "settings": [
-        "settings.onPreferencesUpdated"
+        "settings.onPreferencesUpdated",
+        "settings.onKeybindingsUpdated",
+        "settings.onChatModelFavoritesUpdated"
       ],
       "skills": [
         "skills.onChanged"
@@ -332,6 +337,8 @@
   },
   "surfaces": {
     "chat": {
+      "requestPaths": ["settings.getKeybindings", "settings.getChatModelFavorites", "settings.updateChatModelFavorite"],
+      "subscriptionPaths": ["settings.onKeybindingsUpdated", "settings.onChatModelFavoritesUpdated"],
       "pageChannelGroups": [
         "chatPage",
         "radiusCoreApiPage"
@@ -378,6 +385,8 @@
       ]
     },
     "newtab": {
+      "requestPaths": ["settings.getKeybindings", "settings.getChatModelFavorites", "settings.updateChatModelFavorite"],
+      "subscriptionPaths": ["settings.onKeybindingsUpdated", "settings.onChatModelFavoritesUpdated"],
       "pageChannelGroups": [
         "chatPage",
         "radiusCoreApiPage"

@@ -17,12 +17,14 @@ let snapshot: BrowserKeybindingsSnapshot | null = null
 let subscriptionStarted = false
 let unsubscribeMain: (() => void) | null = null
 const listeners = new Set<() => void>()
+let revision = 0
 
 function emit(): void {
   for (const listener of listeners) listener()
 }
 
 function setSnapshot(next: BrowserKeybindingsSnapshot): void {
+  revision += 1
   snapshot = next
   emit()
 }
@@ -38,10 +40,11 @@ export function ensureKeybindingsSubscription(): void {
     return
   }
   subscriptionStarted = true
-  void api.getKeybindingsSnapshot()
-    .then(setSnapshot)
-    .catch(() => {})
   unsubscribeMain = api.onKeybindingsUpdated(setSnapshot)
+  const initialRevision = revision
+  void api.getKeybindingsSnapshot()
+    .then(next => { if (revision === initialRevision) setSnapshot(next) })
+    .catch(() => {})
 }
 
 export function subscribeKeybindings(listener: () => void): () => void {

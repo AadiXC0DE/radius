@@ -19,6 +19,7 @@
     "./hooks": "./src/hooks/index.ts",
     "./helpers": "./src/helpers/index.ts",
     "./styles": "./src/styles/index.ts",
+    "./styles/composer.css": "./src/styles/composer.css",
     "./styles/file-icons.css": "./src/styles/file-icons.css",
     "./styles/streaming-tokens.css": "./src/styles/streaming-tokens.css",
     "./components": "./src/components/index.ts",
@@ -28,13 +29,15 @@
     "./agent-items": "./src/agent-items/index.ts",
     "./radius": "./src/radius/index.ts",
     "./shells": "./src/shells/index.ts",
-    "./UserMessage": "./src/UserMessage/index.ts"
+    "./UserMessage": "./src/UserMessage/index.ts",
+    "./styles/t3-picker.css": "./src/styles/t3-picker.css"
   },
   "peerDependencies": {
     "react": "*",
     "react-dom": "*"
   },
   "dependencies": {
+    "@base-ui/react": "1.5.0",
     "@devicon/react": "^0.0.3",
     "@inspector/brand-icons": "workspace:*",
     "@inspector/chat-core": "workspace:*",

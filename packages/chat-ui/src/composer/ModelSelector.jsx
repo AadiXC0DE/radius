@@ -803,7 +803,7 @@ export function ModelSelector({ value, options: latestOptions, groups: latestGro
                 setOpen(false);
             else
                 openModelMenu();
-        }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${open
+        }} onFocus={() => onActivate?.()} className={`chat-input-model-toggle inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-[18px] transition-colors focus-visible:outline-none ${open
             ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
             : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" aria-describedby={tooltipId} aria-keyshortcuts={MODEL_SELECTOR_SHORTCUT_ARIA}>
         {combinedSettingsMenu ? (<>
@@ -981,7 +981,7 @@ export function ModelSelector({ value, options: latestOptions, groups: latestGro
                         </div>) : null}
                     </div>) : null}
                 </>) : useGroupedHarnessMenu ? (<>
-                  <div id="model-selector-dropdown" role="menu" tabIndex={-1} className="fixed w-[288px] overflow-hidden rounded-xl border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
+                  <div id="model-selector-dropdown" role="menu" tabIndex={-1} className="fixed w-[288px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[20px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
                         top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
                         bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',
                         left: dropdownPos.left,
@@ -1156,7 +1156,7 @@ export function ModelSelector({ value, options: latestOptions, groups: latestGro
                         </div>) : null}
                     </div>) : null}
                 </>) : (<>
-                  <div id="model-selector-dropdown" role="menu" tabIndex={-1} className="fixed w-[200px] rounded-lg border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
+                  <div id="model-selector-dropdown" role="menu" tabIndex={-1} className="fixed w-[200px] rounded-[20px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
                         top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
                         bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',
                         left: dropdownPos.left,

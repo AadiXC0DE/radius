@@ -1149,6 +1149,39 @@ export default function NewTab() {
         </h1>
 
         <form className="newtab-card-wrap" onSubmit={handleSubmit}>
+          {defaultBrowserPromptState !== 'dismissed' && !isTerminalOpen ? (
+            <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
+              <div className="newtab-default-browser-copy">
+                <span>Radius works best as your default browser</span>
+              </div>
+              <div className="newtab-default-browser-actions">
+                <button
+                  type="button"
+                  className="newtab-default-browser-secondary"
+                  onClick={handleSetDefaultBrowserClick}
+                  disabled={defaultBrowserPromptState === 'pending'}
+                >
+                  Try for 7 days
+                </button>
+                <button
+                  type="button"
+                  className="newtab-default-browser-primary"
+                  onClick={handleSetDefaultBrowserClick}
+                  disabled={defaultBrowserPromptState === 'pending'}
+                >
+                  Set default
+                </button>
+                <button
+                  type="button"
+                  className="newtab-default-browser-dismiss"
+                  onClick={() => setDefaultBrowserPromptState('dismissed')}
+                  aria-label="Dismiss default browser suggestion"
+                >
+                  <X size={16} strokeWidth={1.8} />
+                </button>
+              </div>
+            </section>
+          ) : null}
           <div className="newtab-halo" aria-hidden="true" />
           <div ref={cardRef} className={newtabCardClassName}>
             <div
@@ -1494,39 +1527,6 @@ export default function NewTab() {
         projectPath={terminalProjectPath}
         scopeId={newtabTerminalId}
       />
-      {defaultBrowserPromptState !== 'dismissed' ? (
-        <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
-          <div className="newtab-default-browser-copy">
-            <span>Radius works best as your default browser</span>
-          </div>
-          <div className="newtab-default-browser-actions">
-            <button
-              type="button"
-              className="newtab-default-browser-secondary"
-              onClick={handleSetDefaultBrowserClick}
-              disabled={defaultBrowserPromptState === 'pending'}
-            >
-              Try for 7 days
-            </button>
-            <button
-              type="button"
-              className="newtab-default-browser-primary"
-              onClick={handleSetDefaultBrowserClick}
-              disabled={defaultBrowserPromptState === 'pending'}
-            >
-              Set default
-            </button>
-            <button
-              type="button"
-              className="newtab-default-browser-dismiss"
-              onClick={() => setDefaultBrowserPromptState('dismissed')}
-              aria-label="Dismiss default browser suggestion"
-            >
-              <X size={16} strokeWidth={1.8} />
-            </button>
-          </div>
-        </section>
-      ) : null}
     </main>
   )
 }
