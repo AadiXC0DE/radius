@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CodexSubagentStore } from '../../src/main/lib/codex/subagent-store.ts'
@@ -136,4 +136,60 @@ test('live child commands and deltas are visible before persisted history catche
     assert.match(completed, /FINAL_CHILD/)
     assert.deepEqual(calls.filter(call => call.method === 'thread/resume'), [{ method: 'thread/resume', params: { threadId: 'child' } }])
   } finally { await tracker.finish(); rmSync(root, { recursive: true, force: true }) }
+})
+
+for (const completeResume of [true, false]) test(`a child completing during ${completeResume ? 'full' : 'summary'} resume retains its transcript`, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-resume-race-'))
+  const store = new CodexSubagentStore(root)
+  const turn = { id: 't', status: 'completed', items: [
+    { id: 'cmd', type: 'commandExecution', status: 'completed', command: 'printf captured', aggregatedOutput: 'CAPTURED_OUTPUT', exitCode: 0 },
+    { id: 'answer', type: 'agentMessage', text: 'CAPTURED_ANSWER', phase: 'final_answer' },
+  ] }
+  let resume!: () => void
+  const resumed = new Promise<void>(resolve => { resume = resolve })
+  const client = { request: async <T>(method: string) => {
+    if (method === 'thread/resume') await resumed
+    return { thread: { id: 'child', parentThreadId: 'parent', turns: [method === 'thread/resume' && !completeResume
+      ? { ...turn, items: [], itemsView: 'summary' } : turn] } } as T
+  } }
+  const tracker = new CodexSubagentTracker(client, 'chat', 'request', () => 'parent', store)
+  try {
+    tracker.observe({ method: 'item/completed', params: { threadId: 'parent', item: { type: 'subAgentActivity', agentThreadId: 'child', kind: 'started' } } })
+    tracker.observe({ method: 'turn/completed', params: { threadId: 'child', turn } })
+    resume()
+    await new Promise(resolve => setImmediate(resolve))
+    const detail = store.read('chat', 'child').detail
+    assert.equal(detail?.status, 'completed')
+    assert.match(JSON.stringify(detail?.runs), /CAPTURED_OUTPUT/)
+    assert.match(JSON.stringify(detail?.runs), /CAPTURED_ANSWER/)
+    await tracker.finish()
+    assert.match(JSON.stringify(store.read('chat', 'child').detail?.runs), /CAPTURED_ANSWER/)
+  } finally { resume(); await tracker.finish(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('replacing a parent invalidates a pending capture before the old tracker finishes', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-replace-race-'))
+  const writer = new CodexSubagentStore(root)
+  const reader = new CodexSubagentStore(root)
+  let finishRead!: () => void
+  const readPending = new Promise<void>(resolve => { finishRead = resolve })
+  const client = { request: async <T>() => {
+    await readPending
+    return { thread: { id: 'child', parentThreadId: 'parent', turns: [] } } as T
+  } }
+  const tracker = new CodexSubagentTracker(client, 'chat', 'old-request', () => 'parent', writer)
+  try {
+    tracker.observe({ method: 'item/completed', params: { threadId: 'parent', item: { type: 'subAgentActivity', agentThreadId: 'child', kind: 'started' } } })
+    const old = reader.read('chat', 'child').detail!
+    reader.deleteRun('chat', new Set(['old-request']))
+    assert.equal(reader.read('chat').agents.length, 0)
+    // The replacement may use the same child while the old process winds down.
+    reader.write('chat', 'new-request', { ...old, name: 'Replacement child', updatedAt: old.updatedAt + 1 })
+    finishRead()
+    await tracker.finish()
+    assert.equal(reader.read('chat', 'child').detail?.name, 'Replacement child')
+    reader.deleteRun('chat', new Set(['new-request']))
+    assert.equal(reader.read('chat').agents.length, 0)
+    assert.equal(readdirSync(root, { recursive: true }).some(name => String(name).endsWith('.json')), false)
+  } finally { finishRead(); await tracker.finish(); rmSync(root, { recursive: true, force: true }) }
 })

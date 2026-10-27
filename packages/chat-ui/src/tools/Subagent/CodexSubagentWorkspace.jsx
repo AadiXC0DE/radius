@@ -66,6 +66,7 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
     const detail = selectedId && snapshotForConversation?.detail?.threadId === selectedId ? snapshotForConversation.detail : undefined;
     const agent = agents.find(child => child.threadId === selectedId);
     const hasReceipts = fallback.length > 0;
+    const isPage = page !== undefined;
     React.useEffect(() => {
         let cancelled = false;
         let timer;
@@ -76,24 +77,30 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
                 timer = setTimeout(refresh, 1000);
                 return;
             }
+            // A native child tab is mounted independently of its parent's next turn.
+            // Keep observing after completion, including across transient read errors.
+            let keepRefreshing = isStreaming || isPage;
             try {
                 const result = await read({ conversationId, ...(selectedId ? { threadId: selectedId } : {}) });
                 if (cancelled)
                     return;
                 setSnapshot({ conversationId, agents: result.agents, detail: result.detail,
                     error: result.ok ? selectedId && !result.detail ? 'This subagent transcript has not been captured yet.' : undefined : result.error ?? 'Could not load subagents.' });
-                if (isStreaming || (page && !result.agents.length && result.ok) || result.agents.some(child => child.status === 'running'))
-                    timer = setTimeout(refresh, 1000);
+                keepRefreshing ||= result.agents.some(child => child.status === 'running');
             }
             catch (error) {
                 if (!cancelled)
                     setSnapshot(previous => ({ conversationId, agents: previous?.conversationId === conversationId ? previous.agents : [],
                         error: error instanceof Error ? error.message : 'Could not load subagents.' }));
             }
+            finally {
+                if (!cancelled && keepRefreshing)
+                    timer = setTimeout(refresh, 1000);
+            }
         }
         void refresh();
         return () => { cancelled = true; clearTimeout(timer); };
-    }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry, page]);
+    }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry, isPage]);
     const active = agents.filter(child => child.status === 'running');
     const done = agents.filter(child => child.status === 'completed');
     const hasSummary = !selected && active.length + done.length > 0;

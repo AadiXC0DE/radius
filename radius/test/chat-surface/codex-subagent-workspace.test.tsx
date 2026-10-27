@@ -54,6 +54,28 @@ it('renders a standalone child page without a parent composer or nested close co
   } finally { await act(async () => root.unmount()) }
 })
 
+it.each(['child', null])('keeps standalone page %s current after completion and a transient read failure', async (threadId) => {
+  vi.useFakeTimers()
+  const container = document.createElement('div'); const root = createRoot(container)
+  const summary = collectCodexSubagents([run([receipt('completed')])])[0]
+  let result = { ok: true, agents: [summary], detail: { ...summary, runs: [run([receipt('completed')])] } }
+  const read = vi.fn(async () => result)
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[]} isStreaming={false} read={read} page={{ threadId }} />))
+    expect(read).toHaveBeenCalledTimes(1)
+    read.mockRejectedValueOnce(new Error('Temporary read failure'))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    result = { ok: true, agents: [{ ...summary, status: 'running', updatedAt: 2000 }],
+      detail: { ...summary, status: 'running', runs: [run([receipt('started', 'FOLLOW_UP_WORK')])] } }
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(container.textContent).toContain(threadId ? 'FOLLOW_UP_WORK' : 'Active · 1')
+    await act(async () => root.unmount())
+    await act(async () => vi.advanceTimersByTimeAsync(3000))
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally { await act(async () => root.unmount()); vi.useRealTimers() }
+})
+
 it('opens friendly native rows, active/done overview, and separate child transcript without remounting the parent', async () => {
   const container = document.createElement('div')
   const root = createRoot(container)

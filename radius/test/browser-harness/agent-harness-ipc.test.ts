@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+import { CodexSubagentStore } from '../../src/main/lib/codex/subagent-store.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
 
@@ -27,7 +31,7 @@ test('agent harness IPC is gated and returns browser RPC config with a synthetic
   assert.match(ipc, /controlLease/)
   assert.match(ipc, /releaseBrowserHarnessControlLease/)
   assert.match(feature, /registerAgentHarnessIpcHandlers\(\)/)
-  assert.match(main, /registerBrowserHarnessFeature\(\)/)
+  assert.match(main, /registerBrowserHarnessFeature\(\(request\) => chatTurnService\.cancelTurn\(request\)\)/)
   assert.match(preloadApi, /createBrowserHarnessSession/)
   assert.match(preloadApi, /releaseBrowserHarnessSession/)
   assert.match(preload, /agentHarnessApi/)
@@ -50,4 +54,30 @@ test('conversation disposal reaches the browser session registry end to end', as
   assert.match(ipc, /payload\.reason === 'deleted' \? 'conversation-deleted' : 'conversation-closed'/)
   // App quit detaches CDP across all sessions.
   assert.match(main, /browserSessions\.disposeAll\('quit'\)/)
+})
+
+test('the disposal handler retains child captures on close and invalidates them on delete', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-child-disposal-'))
+  try {
+    const store = new CodexSubagentStore(root)
+    const child = { threadId: 'child', name: 'Child', agentPath: '/root/child', status: 'completed' as const, updatedAt: 1, runs: [] }
+    store.write('chat', 'request', child)
+    let onDispose!: (event: unknown, payload: { conversationId: string; reason: string }) => void
+    const exports: { registerAgentHarnessIpcHandlers?: () => void } = {}
+    const ipc = await source('radius/src/main/features/browser-harness/rpc/agent-harness-ipc.ts')
+    const compiled = ts.transpileModule(ipc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+    runInNewContext(compiled, { exports, process, require: (id: string) => {
+      if (id === 'electron') return { ipcMain: { handle() {}, on(_channel: unknown, handler: typeof onDispose) { onDispose = handler } } }
+      if (id.endsWith('subagent-store.ts')) return { CodexSubagentStore: class extends CodexSubagentStore { constructor() { super(root) } } }
+      if (id === '../session/index.ts') return { browserSessions: { disposeByConversation: async () => {} } }
+      return {}
+    } })
+    exports.registerAgentHarnessIpcHandlers!()
+    onDispose(null, { conversationId: 'chat', reason: 'closed' })
+    assert.equal(store.read('chat').agents.length, 1)
+    onDispose(null, { conversationId: 'chat', reason: 'deleted' })
+    assert.equal(store.read('chat').agents.length, 0)
+    store.write('chat', 'request', child)
+    assert.equal(store.read('chat').agents.length, 0)
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

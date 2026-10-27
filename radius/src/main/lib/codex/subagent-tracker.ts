@@ -221,7 +221,9 @@ export class CodexSubagentTracker {
       const result = await boundedRequest<{ thread: NativeThread }>(this.client, 'thread/resume', { threadId: id })
       if (result.thread.id !== id || (result.thread.parentThreadId && result.thread.parentThreadId !== this.parentThreadId())) throw new Error('Subagent belongs to another conversation.')
       for (const turn of result.thread.turns) {
-        if (turn.status === 'inProgress') live.turns.set(turn.id, createTurnProjection(id, turn, this.children.get(id)?.updatedAt ?? Date.now()))
+        // A child may finish while resume is pending. Its buffered completion
+        // does not replay items, so completed turns need the same snapshot seed.
+        live.turns.set(turn.id, createTurnProjection(id, turn, this.children.get(id)?.updatedAt ?? Date.now()))
       }
       live.bootstrapping = false
       for (const message of live.buffered) this.observeLive(id, message)
@@ -254,6 +256,13 @@ export class CodexSubagentTracker {
             const turns = await readSubagentTurns(this.client, id, parentId)
             const current = this.children.get(id)
             if (!current) continue
+            // Full completed history repairs missing startup events or a
+            // paginated resume snapshot. Keep live projections for active turns,
+            // whose persisted history can still lag behind received deltas.
+            const live = this.live.get(id)
+            for (const turn of turns) {
+              if (live && turn.status !== 'inProgress') live.turns.set(turn.id, createTurnProjection(id, turn, child.updatedAt))
+            }
             const next: CodexSubagentDetail = { ...current, runs: this.mergeLiveRuns(id, projectSubagentTurns(id, turns, child.updatedAt)), error: undefined,
               // A read can still contain the previous completed turn immediately
               // after a follow-up starts. Native receipts own live status.

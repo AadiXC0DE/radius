@@ -59,6 +59,9 @@ test('replacing a parent turn removes its captured subagent history', async () =
       status: 'running', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, replaceFromTurnIndex: 0, createdAt: 2 })
     assert.deepEqual(store.read('chat').agents, [])
     assert.equal(store.read('chat', 'child').detail, undefined)
+    store.write('chat', 'parent-request', { threadId: 'late-child', name: 'Late child', agentPath: '/root/late',
+      status: 'completed', updatedAt: 3, runs: [] })
+    assert.deepEqual(store.read('chat').agents, [], 'a worker finishing after journal pruning cannot recreate the capture')
   })
 })
 

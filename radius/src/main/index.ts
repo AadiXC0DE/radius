@@ -6987,23 +6987,20 @@ app.whenReady().then(async () => {
       }
       try {
         const { CodexSubagentStore } = await import('./lib/codex/subagent-store.ts')
-        const result = new CodexSubagentStore().read(request.conversationId, request.threadId)
-        if (!request.threadId || result.detail) return result
-        const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
-        const parentId = getCodexBridgeThreadStore().getCodexThreadId(request.conversationId)
-        if (!parentId) return result
-        const { CodexAppServerClient } = await import('./lib/codex/app-server-client.ts')
-        const { readExistingSubagent } = await import('./lib/codex/subagent-tracker.ts')
-        const client = new CodexAppServerClient()
-        // Initialization/read promises report failures through the IPC response.
-        client.on('error', () => {})
-        try {
-          await client.initialize()
-          const detail = await readExistingSubagent(client, parentId, request.threadId)
-          if (!detail) return result
-          const { runs: _runs, error: _error, ...summary } = detail
-          return { ...result, detail, agents: [...result.agents.filter(agent => agent.threadId !== request.threadId), summary] }
-        } finally { client.close() }
+        return await new CodexSubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+          const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+          const parentId = getCodexBridgeThreadStore().getCodexThreadId(request.conversationId)
+          if (!parentId) return undefined
+          const { CodexAppServerClient } = await import('./lib/codex/app-server-client.ts')
+          const { readExistingSubagent } = await import('./lib/codex/subagent-tracker.ts')
+          const client = new CodexAppServerClient()
+          // Initialization/read promises report failures through the IPC response.
+          client.on('error', () => {})
+          try {
+            await client.initialize()
+            return await readExistingSubagent(client, parentId, threadId)
+          } finally { client.close() }
+        })
       } catch (error) {
         return { ok: false, agents: [], error: error instanceof Error ? error.message : 'Could not load subagents.' }
       }
