@@ -1358,6 +1358,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       updatePresentation(animated: false)
       if item.segments.count <= 1 { onHover?(item, self, next) }
     }
+    groupHeaderView?.setPointerHovered(next)
     let segment = pointInWindow.flatMap { nearestSplitSegment(at: convert($0, from: nil)) }
     for view in splitSegmentViews.values where view !== segment { view.setPointerHovered(false) }
     segment?.setPointerHovered(true)
@@ -7386,7 +7387,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     while let view = hit, !(view is RadiusNativeTabRowView) { hit = view.superview }
     let row = (hit as? RadiusNativeTabRowView).flatMap { row -> RadiusNativeTabRowView? in
       guard rowViews[row.item.id] === row, row.hitTestingEnabled,
-        row.item.kind == .tab || row.item.kind == .pinnedTab,
+        row.item.kind == .tab || row.item.kind == .pinnedTab || row.item.kind == .groupHeader,
         !row.isHiddenOrHasHiddenAncestor, row.alphaValue > 0.01,
         row.visiblePointerHitRect.contains(row.convert(point, from: nil))
       else { return nil }
