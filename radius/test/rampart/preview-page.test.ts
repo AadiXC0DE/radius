@@ -383,3 +383,25 @@ test('trimmed block indentation retains exact inline DOM offsets', async () => {
     preview.dispose()
   })
 })
+
+test('resize queues newly visible text without requiring a DOM mutation', async () => {
+  await withPage('<p id="responsive">Contact: elena@example.net</p>', page => {
+    const computed = page.window.getComputedStyle.bind(page.window)
+    let shown = false
+    page.window.getComputedStyle = element => {
+      const css = computed(element)
+      if (element.id === 'responsive') Object.defineProperty(css, 'display', { value: shown ? 'block' : 'none' })
+      return css
+    }
+    const layer = masks(), preview = createRampartPreview(layer)
+    assert.equal(preview.read(), null)
+    shown = true
+    page.window.dispatchEvent(new page.window.Event('resize'))
+    const next = preview.read()!
+    assert.deepEqual(next.texts, ['Contact: elena@example.net'])
+    assert.equal(layer.text, next.texts[0])
+    preview.dispose()
+    page.window.dispatchEvent(new page.window.Event('resize'))
+    assert.equal(layer.text, '')
+  })
+})

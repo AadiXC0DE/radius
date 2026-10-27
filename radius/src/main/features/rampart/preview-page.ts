@@ -197,7 +197,9 @@ export function createRampartPreview(layer = createRampartMaskLayer()) {
     for (const work of pending) if (current(work)) work.chunk.failed = true
     pending = []; paint()
   }
-  function dispose() { stopped = true; observer.disconnect(); layer.dispose(); groups.clear(); pending = [] }
-  try { collect(true); observe() } catch (error) { dispose(); throw error }
+  // Media queries can reveal text without a DOM mutation.
+  function resized() { if (!stopped) collect() }
+  function dispose() { stopped = true; observer.disconnect(); document.defaultView?.removeEventListener('resize', resized); layer.dispose(); groups.clear(); pending = [] }
+  try { collect(true); observe(); document.defaultView?.addEventListener('resize', resized) } catch (error) { dispose(); throw error }
   return { read, apply, fail, dispose }
 }

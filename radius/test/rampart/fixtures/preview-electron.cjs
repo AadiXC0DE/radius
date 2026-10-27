@@ -651,8 +651,9 @@ async function run() {
     },
     stop() { localModel.stop() },
   })
-  const liveHtml = `<style>body{margin:20px;font:16px system-ui}.hidden{display:none}</style>
-    <p id="live-name">Customer: Elena Marquez</p><p id="live-email">Email: elena.marquez@example.net</p><p id="clock">Live update</p>
+  const responsiveWidth = await evaluate(contents, 'innerWidth')
+  const liveHtml = `<style>#responsive{display:none}@media(min-width:${responsiveWidth+20}px){#responsive{display:block}}body{margin:20px;font:16px system-ui}.hidden{display:none}</style>
+    <p id="responsive">Contact: responsive@example.net</p><p id="live-name">Customer: Elena Marquez</p><p id="live-email">Email: elena.marquez@example.net</p><p id="clock">Live update</p>
     <div class="hidden">${'<p>Hidden content</p>'.repeat(250)}</div>
     ${'<div> \n </div>'.repeat(2100)}
     ${Array.from({length:180}, (_,i) => `<p class="public">Engineering update ${i}: the dashboard is ready.</p>`).join('')}
@@ -672,6 +673,14 @@ async function run() {
   assert(liveBatches > 1)
   result.livePageShape = { batches: liveBatches, status: await badge() }
   await capture('large-page-ready')
+  assert.equal(await masked('#responsive'), '')
+  const beforeResponsiveBatch = liveBatches
+  assert(window.setBrowserTabViewports([{webContentsHandleId:first.webContentsHandleId,bounds:{x:0,y:0,width:responsiveWidth+40,height:760},visible:true}]))
+  await until(async () => (await masked('#responsive')).includes('responsive@example.net'), 'media-query reveal is covered on resize')
+  await until(async () => !/Checking/.test(await badge()), 'responsive text is classified')
+  assert(liveBatches > beforeResponsiveBatch, 'newly visible text reached the real model')
+  assert.match(await masked('#responsive'), /responsive@example\.net/)
+  assert.match(await badge(), /details covered/)
   await service.toggle(contents)
   result.cases.push('real model drains a large changing page with hidden markup, 2100 blank nodes, 180 public rows, and a private long-paragraph tail')
 
