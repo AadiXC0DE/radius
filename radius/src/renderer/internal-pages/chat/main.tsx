@@ -3856,7 +3856,9 @@ function ChatInternalPage({
   const composerController = React.useMemo<ChatComposerController>(() => ({
     questionContent: pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
       ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-      : asyncQuestion.content,
+      : pendingPermissionSurface.pendingPermissionItem?.permissionRequest
+        ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+        : asyncQuestion.content,
     activityContent: planProgressState.activePlan || backgroundTaskEntries.length > 0
       ? (
           <PlanProgressActivity plan={planProgressState.activePlan}>
@@ -4126,7 +4128,7 @@ function ChatInternalPage({
     sendNewtabSetDefaultBrowser(post)
   }, [defaultBrowserPromptState, info, post])
 
-  const composerInputContent = activePlanReply && !asyncQuestion.pending && !pendingQuestionPermissionId
+  const composerInputContent = activePlanReply && !asyncQuestion.pending && !pendingPermissionSurface.pendingPermissionItem
     ? (
         <PlanReplyCard
           key={activePlanReply.item.key}
@@ -4401,9 +4403,7 @@ function ChatInternalPage({
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
-          ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-          : null,
+        permissionBanner: null,
         authFallbackBanner: null,
         errorBanner: startSubmitError ? (
           <FirstChatSubmitErrorBanner

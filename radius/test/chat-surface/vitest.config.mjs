@@ -3,6 +3,8 @@ import { buildRadiusViteAliases, RADIUS_VITE_DEDUPE, RADIUS_VITE_RESOLVE_EXTENSI
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 export default {
   root,
+  // Match Vite's production JSX runtime, including shared brand icons.
+  esbuild: { jsx: 'automatic' },
   // Exercise the same shared renderers and UI adapters as the Radius build.
   resolve: {
     alias: buildRadiusViteAliases({

@@ -1345,9 +1345,7 @@ function ShellChatSurfaceControllerHost({
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
-          ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-          : null,
+        permissionBanner: null,
         authFallbackBanner: (
           <AuthFallbackBanner
             payload={authFallback}
@@ -1376,7 +1374,7 @@ function ShellChatSurfaceControllerHost({
           : undefined,
         fileInput,
         fadeOutContent,
-        inputContent: activePlanReply && !asyncQuestion.pending && pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind !== 'question'
+        inputContent: activePlanReply && !asyncQuestion.pending && !pendingPermissionSurface.pendingPermissionItem
           ? (
               <PlanReplyCard
                 key={activePlanReply.item.key}
@@ -1390,7 +1388,9 @@ function ShellChatSurfaceControllerHost({
                 activityContent={composerActivityContent}
                 questionContent={pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
                   ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-                  : asyncQuestion.content}
+                  : pendingPermissionSurface.pendingPermissionItem?.permissionRequest
+                    ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+                    : asyncQuestion.content}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
