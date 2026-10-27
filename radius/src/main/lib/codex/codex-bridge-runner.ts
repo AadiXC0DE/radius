@@ -787,7 +787,7 @@ async function ensureCodexThread(args: {
       }
       existingThreadId = recovery.replacementThreadId
     } else {
-      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId)
+      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId, { conversationId })
       const recoveryInput = recoveryHistoryInput(history.text)
       const response = recovery.replacementThreadId && replacementHistory
         ? await args.client.request<CodexThreadResponse>('thread/resume', { ...settings, threadId: recovery.replacementThreadId })

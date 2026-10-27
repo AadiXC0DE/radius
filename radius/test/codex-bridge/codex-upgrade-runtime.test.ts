@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,8 @@ import type { RuntimeAgentCanonicalEventInput } from '../../src/main/lib/agent-r
 import { CodexAppServerClient, type CodexJsonRpcMessage } from '../../src/main/lib/codex/app-server-client.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { readCodexRecoveryHistory } from '../../src/main/lib/codex/thread-recovery.ts'
+import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
+import { CodexCommandOutputStore, type CommandOutputArchive } from '../../src/main/lib/codex/command-output-store.ts'
 
 // Explicitly opt in with the pinned executable. All model responses come from
 // loopback and CODEX_HOME is isolated; no credentials or live inference are used.
@@ -38,6 +40,7 @@ async function fixture(t: TestContext, responseEvents: (requestIndex: number) =>
   const { RadiusAgentEventReducer } = await import('@inspector/chat-core')
   const { createCanonicalRadiusAgentEvent } = await import('@inspector/chat-core/agent/canonical-radius-events')
   const root = await mkdtemp(join(tmpdir(), 'radius-codex-upgrade-'))
+  const journal = openChatTurnJournal({ dbPath: join(root, 'journal.sqlite') })
   const requests: unknown[] = []
   const server = createServer(async (request, response) => {
     if (!request.url?.endsWith('/responses')) {
@@ -55,6 +58,7 @@ async function fixture(t: TestContext, responseEvents: (requestIndex: number) =>
   })
   const clients: CodexAppServerClient[] = []
   t.after(async () => {
+    journal.flushAll()
     for (const client of clients) {
       const exited = once(client, 'exit')
       client.close()
@@ -96,10 +100,13 @@ request_max_retries = 0
   const notifications: CodexJsonRpcMessage[] = []
   const normalizer = new CodexCanonicalEventNormalizer('upgrade-audit')
   const reducer = new RadiusAgentEventReducer()
+  journal.createTurn({ id: 'audit-turn', conversationId: thread.id, requestId: 'audit', status: 'running',
+    model: 'gpt-5.4', activeTurnIndex: 0, createdAt: Date.now() })
   let seq = 0
   const canonical = (event: RuntimeAgentCanonicalEventInput) => {
-    const receipt = createCanonicalRadiusAgentEvent({ conversationId: thread.id, turnId: 'audit-turn',
-      runId: 'upgrade-audit', source: 'codex-bridge', ...event, seq: ++seq })
+    const receipt = journal.fileBackEventImages(createCanonicalRadiusAgentEvent({ conversationId: thread.id, turnId: 'audit-turn',
+      runId: 'upgrade-audit', source: 'codex-bridge', ...event, seq: ++seq }))
+    journal.appendEvents([receipt])
     reducer.apply([receipt])
     return receipt
   }
@@ -113,7 +120,7 @@ request_max_retries = 0
       if (event.method === 'turn/completed') resolve(event)
     })
   })
-  return { client, threadId: thread.id, notifications, requests, reducer, receipts, done, RadiusAgentEventReducer,
+  return { client, root, journal, threadId: thread.id, notifications, requests, reducer, receipts, done, RadiusAgentEventReducer,
     start: () => client.request('turn/start', { threadId: thread.id,
       input: [{ type: 'text', text: 'Synthetic compatibility check', text_elements: [] }] }) }
 }
@@ -155,6 +162,32 @@ test('bundled app-server keeps partial answers nonterminal through tool executio
   assert.deepEqual(replay.getState().tools, f.reducer.getState().tools)
 })
 
+test('bundled app-server command output is archived before native and Radius persistence caps', {
+  skip: !binary, timeout: 60_000,
+}, async (t) => {
+  const output = `START${'x'.repeat(250_000)}END\n`
+  const f = await fixture(t, (index) => completedResponse(`large-output-${index}`, index === 1 ? [
+    { type: 'function_call', id: 'exec-output', call_id: 'exec-output', name: 'exec_command',
+      arguments: JSON.stringify({ cmd: `python3 -c "print('START' + 'x' * 250000 + 'END')"`, max_output_tokens: 300_000 }) },
+  ] : [message('final', 'Command completed.', 'final_answer')]))
+  await f.start()
+  await f.done
+  const command = f.receipts.find((event) => event.kind === 'tool.completed' && event.payload.toolName === 'CodexCommandExec')
+  assert.ok(command, 'the real app-server executed the native command')
+  const success = (command.payload.result as { success: { stdout: string; outputArchive: CommandOutputArchive } }).success
+  assert.ok(success.outputArchive, 'live output was saved before either persistence cap')
+  assert.equal(await readFile(success.outputArchive.path, 'utf8'), output)
+  assert.ok(success.stdout.length < 34_000)
+  f.journal.completeTurn('audit-turn', 'completed')
+  const saved = f.journal.getConversationTurns(f.threadId)[0].events.find((event) => event.eventId === command.eventId)
+  assert.deepEqual(saved?.payload.result, command.payload.result)
+  const history = await readCodexRecoveryHistory(f.client, f.threadId, {
+    conversationId: f.threadId, store: new CodexCommandOutputStore(join(f.root, 'codex-command-output')),
+  })
+  const nativeCommand = history.items.find((item) => item.type === 'commandExecution')
+  assert.deepEqual(nativeCommand?.outputArchive, success.outputArchive)
+})
+
 test('bundled app-server reports incomplete responses as terminal failures with usage and no retry', {
   skip: !binary, timeout: 60_000,
 }, async (t) => {
@@ -174,6 +207,10 @@ test('bundled app-server reports incomplete responses as terminal failures with 
   assert.equal(errors.length, 1)
   assert.equal((errors[0].params as { willRetry: boolean }).willRetry, false)
   assert.equal(f.reducer.getState().terminalStatus, 'failed')
+  const errorItem = f.reducer.getState().agentItems.find((item) => item.kind === 'error')
+  assert.ok(errorItem?.kind === 'error')
+  assert.equal(errorItem.details?.reason, 'max_output_tokens')
+  assert.match(String(errorItem.details?.guidance), /Send “Continue”/)
   const usage = f.receipts.find((event) => event.kind === 'context.updated')
   assert.ok(usage)
   const providerUsage = usage.payload.providerUsage as { total: { totalTokens: number }; last: { totalTokens: number } }

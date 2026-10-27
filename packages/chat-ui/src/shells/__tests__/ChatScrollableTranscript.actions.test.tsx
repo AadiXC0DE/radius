@@ -1403,17 +1403,23 @@ describe('ChatScrollableTranscript assistant actions', () => {
       expect(container.querySelector('[data-streaming-style-part="worked-disclosure-button"]')).toBeNull()
     })
 
-    it('preserves a partial answer followed by tools inside expandable work', async () => {
+    it('keeps partial answers visible in order between collapsed work blocks', async () => {
       const partial: AgentEventItem = { ...answer, key: 'partial', segmentId: 'partial',
         phase: 'partial_answer', isFinal: true, text: 'An earlier stable answer.' }
       const laterTool: AgentEventItem = { ...work, key: 'later-work', callId: 'later-work',
         startedAtMs: answerAtMs + 1, completedAtMs: answerAtMs + 2 }
       await render([work, partial, laterTool, answer], false)
       expect(container.textContent).toContain('Here is the answer.')
-      expect(container.textContent).not.toContain('An earlier stable answer.')
-      const button = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')!
-      await act(async () => button.click())
       expect(container.textContent).toContain('An earlier stable answer.')
+      const text = container.textContent!
+      expect(text.indexOf('An earlier stable answer.')).toBeLessThan(text.indexOf('Here is the answer.'))
+      expect(container.querySelectorAll('[data-streaming-style-part="worked-disclosure-button"]')).toHaveLength(2)
+      // Returning to the live state keeps following work active; the partial
+      // answer's timestamp never freezes the later tool's timer.
+      await render([work, partial, { ...laterTool, status: 'streaming', completedAtMs: undefined }])
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      expect(container.textContent).toContain('An earlier stable answer.')
+      expect(container.textContent).toContain('Working')
     })
 
     it('keeps a live tool active past the answer and settles at its actual completion', async () => {

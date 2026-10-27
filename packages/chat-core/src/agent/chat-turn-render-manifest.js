@@ -225,7 +225,8 @@ function collectExpandedWorkSource(item, block) {
     const text = item.kind === 'assistant'
         ? item.asyncQuestions?.length ? item.asyncQuestions.map((question) => question.question).join('\n\n') : item.text
         : item.kind === 'error'
-            ? item.message
+            ? [typeof item.details?.title === 'string' ? item.details.title : item.message,
+                typeof item.details?.guidance === 'string' ? item.details.guidance : ''].filter(Boolean).join('\n')
             : item.kind === 'log'
                 ? item.text
                 : item.kind === 'system'
@@ -392,9 +393,10 @@ function appendRunSource(run, source, state) {
         }
         if (item.kind === 'assistant'
             && !item.asyncQuestions?.length
+            && item.delivery !== 'async'
             && item.text.trim().length > 0
-            && (item.isFinal || index === lastAssistantIndex)
-            && !hasLaterWork(items, index)) {
+            && (item.phase === 'partial_answer'
+                || ((item.isFinal || index === lastAssistantIndex) && !hasLaterWork(items, index)))) {
             flushWork();
             const blockIndex = source.finalAssistantBlocks.length;
             boundedPush(source.finalAssistantBlocks, item.text, MAX_TEXT_BLOCKS);

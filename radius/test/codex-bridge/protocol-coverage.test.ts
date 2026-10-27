@@ -77,19 +77,16 @@ const explicitlyIgnored = quotedStrings(ignoredBlock, /'([^']+)'/g)
 
 // Known unrendered item variants, not a claim of complete item support. Unlike
 // notification-name coverage, this inventory catches new variants inside the
-// existing item/started and item/completed envelopes. See the upgrade audit for
-// the native subagent/compaction gaps and the distinction from Radius agents.
+// existing item/started and item/completed envelopes. Native subagent and
+// compaction items are handled; the remaining gaps are recorded explicitly.
 const UNRENDERED_THREAD_ITEM_TYPES = new Set([
   'hookPrompt',
   'functionCallOutput',
-  'collabAgentToolCall',
-  'subAgentActivity',
   'imageView',
   'sleep',
   'imageGeneration', // Disabled at app-server launch.
   'enteredReviewMode',
   'exitedReviewMode',
-  'contextCompaction',
 ])
 
 test('protocol snapshot includes the experimental API enabled by the client', () => {

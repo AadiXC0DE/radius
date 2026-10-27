@@ -24,6 +24,7 @@ import {
   type StatementLike,
 } from './chat-sqlite.ts'
 import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
+import { CodexCommandOutputStore } from '../codex/command-output-store.ts'
 import { extractEventImageBlobs } from './chat-event-blobs.ts'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
 import { restorationSourceJsonFromProjection } from './chat-turn-restoration-layout.ts'
@@ -561,10 +562,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly pendingEvents: CanonicalRadiusAgentEvent[] = []
   private flushTimer: NodeJS.Timeout | null = null
   private readonly blobStore: ChatBlobStore
+  private readonly commandOutputStore: CodexCommandOutputStore
 
   constructor(db: AgentChatDatabase, blobDir: string = radiusBrowserStatePath('chat-blobs')) {
     this.db = db
     this.blobStore = new ChatBlobStore(blobDir)
+    this.commandOutputStore = new CodexCommandOutputStore(path.join(path.dirname(blobDir), 'codex-command-output'))
     ensureAgentChatSchema(this.db)
     this.visualizations = new ChatVisualizationStore(this.db)
 
@@ -1327,7 +1330,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
    */
   fileBackEventImages(event: CanonicalRadiusAgentEvent): CanonicalRadiusAgentEvent {
     try {
-      return extractEventImageBlobs(event, (input) => this.blobStore.store(input)).event
+      // This is the shared pre-journal/live fan-out boundary. Also archive
+      // completed Codex command output before either journal text limit applies.
+      const filedEvent = this.commandOutputStore.preserve(event)
+      return extractEventImageBlobs(filedEvent, (input) => this.blobStore.store(input)).event
     } catch {
       return event
     }
@@ -1501,6 +1507,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         this.deleteFileChangesForTurn.run(row.id)
         this.deleteTurn.run(row.id)
         this.blobStore.deleteTurn(row.id)
+        this.commandOutputStore.deleteTurn(conversationId, row.id)
         continue
       }
       const turnIndex = row.active_turn_index
@@ -1511,6 +1518,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       this.deleteFileChangesForTurn.run(row.id)
       this.deleteTurn.run(row.id)
       this.blobStore.deleteTurn(row.id)
+      this.commandOutputStore.deleteTurn(conversationId, row.id)
     }
   }
 }

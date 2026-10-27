@@ -43,7 +43,8 @@ export const CompactionTool = ({ item, payload }) => {
     const tokensBefore = success && typeof success === 'object' && typeof success.tokensBefore === 'number'
         ? success.tokensBefore
         : undefined;
-    const failed = item.status === 'cancelled' || (Boolean(error) && !success);
+    const failed = item.status === 'cancelled' || (Boolean(error) && !success)
+        || ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
     const title = active
         ? 'Compacting context'
         : failed
