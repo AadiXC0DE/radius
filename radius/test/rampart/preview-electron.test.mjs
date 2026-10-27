@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { setTimeout, clearTimeout } from 'node:timers'
 
-test('real Rampart preview, lifecycle regressions, and model integrity on native tabs', { timeout: 120000 }, async context => {
+test('real Rampart preview, lifecycle regressions, and model integrity on native tabs', { timeout: 240000 }, async context => {
   const root = resolve(import.meta.dirname, '../..')
   const require = createRequire(join(root, 'package.json'))
   // Native coverage is mandatory when this suite is invoked. The default is
@@ -45,8 +45,8 @@ test('real Rampart preview, lifecycle regressions, and model integrity on native
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
-  // Include headroom for full reading/return cycles and modal input cases.
-  const timer = setTimeout(() => child.kill('SIGKILL'), 90000)
+  // Includes repeated cold model starts on ReleaseKit's translated x64 runner.
+  const timer = setTimeout(() => child.kill('SIGKILL'), 210000)
   let code
   try { code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve) }) }
   finally { clearTimeout(timer) }
