@@ -604,6 +604,13 @@ function projectCanonicalFilePatchEvent(event: CanonicalRadiusAgentEvent): Agent
 }
 
 export function projectCanonicalRadiusEventToAgentEvents(event: CanonicalRadiusAgentEvent): AgentEvent[] {
+  if (event.kind.startsWith('tool.') && event.payload.toolName === 'CodexSubagentActivity'
+    && recordPayload(event.payload.args)?.activity === 'interacted') return []
+  // Native activity receipts carry the user-facing lifecycle. Keep successful
+  // collaboration RPCs in the journal, without empty rows in Worked groups.
+  if (event.kind.startsWith('tool.') && event.payload.toolName === 'CodexCollabAgent'
+    && event.status !== 'failed' && event.status !== 'cancelled'
+    && !recordPayload(event.payload.result)?.error) return []
   const base = {
     runId: event.runId,
     timestampMs: event.createdAt,

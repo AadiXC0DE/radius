@@ -30,6 +30,7 @@ export default {
     'packages/chat-core/src/__tests__/StreamingSessionService.test.ts',
     'radius/test/chat-surface/codex-model-dropdown.test.tsx',
     'radius/test/chat-surface/codex-native-activity.test.tsx',
+    'radius/test/chat-surface/codex-subagent-workspace.test.tsx',
     'radius/test/chat-surface/model-catalog-delivery.test.tsx',
     'radius/test/chat-surface/agent-auth-model-availability.test.tsx',
     'packages/chat-ui/src/composer/__tests__/ModelSelector.test.tsx',

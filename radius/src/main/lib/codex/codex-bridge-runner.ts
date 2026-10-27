@@ -56,6 +56,7 @@ import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
 import { getCodexBridgeThreadStore } from './thread-map.ts'
+import { CodexSubagentTracker } from './subagent-tracker.ts'
 import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
   CodexAppServerClient,
@@ -925,6 +926,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     aborted: false,
   }
   activeRuns.set(requestId, active)
+  const subagents = new CodexSubagentTracker(client, request.conversationId, requestId, () => active.threadId)
 
   const browserHarness = toRadiusBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const initialBrowserTarget = await resolveInitialBrowserTarget(browserHarness, opts.browserHarnessRpc)
@@ -1005,6 +1007,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       const method = message.method ?? ''
       const threadId = notificationThreadId(message)
       const turnId = notificationTurnId(message)
+      subagents.observe(message)
       if (threadId && active.threadId && threadId !== active.threadId) return
       if (turnId && active.turnId && turnId !== active.turnId) return
       if (!sawFirstNotification) {
@@ -1253,6 +1256,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     failureStage = 'streaming'
     mark('turn-start-acked', { hasTurnId: Boolean(active.turnId) })
     await done
+    await subagents.finish()
     mark('turn-done', { turnCompleted, aborted: active.aborted })
     if (turnCompleted && !turnFinished && !active.aborted) {
       if (active.threadId && sink.updateConversationTitle) {
@@ -1285,6 +1289,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       message: active.aborted ? undefined : error instanceof Error ? error.message : String(error),
     })
   } finally {
+    await subagents.finish()
     cancelPermissionsForRequest(requestId)
     activeRuns.delete(requestId)
     client.close()

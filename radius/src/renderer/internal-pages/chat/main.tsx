@@ -1,3 +1,4 @@
+import type { ReadCodexSubagents } from '@inspector/chat-core'
 import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
@@ -572,6 +573,7 @@ type RadiusCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  getCodexSubagents?: ReadCodexSubagents
   getBackgroundTasks?(
     request: BrowserShellChatBackgroundTasksGetRequest,
   ): Promise<BrowserShellChatBackgroundTasksGetResponse>
@@ -581,6 +583,12 @@ type RadiusCoreChatApi = {
   stopBackgroundTask?(
     request: BrowserShellChatBackgroundTaskStopRequest,
   ): Promise<BrowserShellChatBackgroundTaskStopResponse>
+}
+
+const readInternalPageSubagents: ReadCodexSubagents = async request => {
+  const api = getRadiusCoreChatApi()
+  if (!api?.getCodexSubagents) return { ok: false, agents: [], error: 'Subagent history is unavailable.' }
+  return api.getCodexSubagents(request)
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -4403,6 +4411,7 @@ function ChatInternalPage({
         fileInput,
         fadeOutContent: false,
         inputContent: composerInputContent,
+        subagents: { runs: transcriptAgentRuns, read: readInternalPageSubagents },
         toolHost: {
           conversationId: resolvedChatId ?? undefined,
           onVisualizationFollowUp: async prompt => {

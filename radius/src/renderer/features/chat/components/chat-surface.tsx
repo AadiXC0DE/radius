@@ -161,6 +161,7 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
+import { CodexSubagentWorkspace, type CodexSubagentWorkspaceProps } from '@inspector/chat-ui/tools'
 import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
@@ -495,6 +496,8 @@ interface ShellChatSurfaceController {
   surfaceId?: string
 }
 
+const readBrowserShellSubagents: CodexSubagentWorkspaceProps['read'] = request => window.browserShell.chatCodexSubagentsGet(request)
+
 const browserShellBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
   getTasks: (conversationId) => window.browserShell.chatBackgroundTasksGet({ conversationId }),
   subscribe: (listener) => window.browserShell.onChatBackgroundTasksChanged(listener),
@@ -515,17 +518,7 @@ export function ChatSurfaceCore({
       )
     : controller.messagesContent
 
-  return (
-    <BrowserShellToolHostProvider
-      conversationId={controller.toolHost.conversationId}
-      onVisualizationFollowUp={controller.toolHost.onVisualizationFollowUp}
-      isStreaming={controller.toolHost.isStreaming}
-      browserTabs={controller.toolHost.browserTabs}
-      workspacePath={controller.toolHost.workspacePath}
-      onPlanReply={controller.toolHost.onPlanReply}
-      onOpenLink={controller.toolHost.onOpenLink}
-    >
-      <ChatSurfaceLayout
+  const surface = (<ChatSurfaceLayout
         className={controller.className}
         style={controller.style}
         presentation={controller.presentation}
@@ -549,6 +542,25 @@ export function ChatSurfaceCore({
         fadeOutContent={controller.fadeOutContent}
         inputContent={controller.inputContent}
       />
+  )
+
+  return (
+    <BrowserShellToolHostProvider
+      conversationId={controller.toolHost.conversationId}
+      onVisualizationFollowUp={controller.toolHost.onVisualizationFollowUp}
+      isStreaming={controller.toolHost.isStreaming}
+      browserTabs={controller.toolHost.browserTabs}
+      workspacePath={controller.toolHost.workspacePath}
+      onPlanReply={controller.toolHost.onPlanReply}
+      onOpenLink={controller.toolHost.onOpenLink}
+    >
+      {controller.subagents && controller.toolHost.conversationId ? (
+        <CodexSubagentWorkspace key={controller.toolHost.conversationId}
+          conversationId={controller.toolHost.conversationId} runs={controller.subagents.runs}
+          read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}>
+          {surface}
+        </CodexSubagentWorkspace>
+      ) : surface}
     </BrowserShellToolHostProvider>
   )
 }
@@ -582,6 +594,7 @@ export interface ChatSurfaceController {
   fileInput: React.ReactNode
   fadeOutContent: boolean
   inputContent: React.ReactNode
+  subagents?: Pick<CodexSubagentWorkspaceProps, 'runs' | 'read'>
   toolHost: {
     conversationId?: string
     onVisualizationFollowUp?: (prompt: string) => void | Promise<unknown>
@@ -1415,6 +1428,7 @@ function ShellChatSurfaceControllerHost({
                 surfaceId={resolvedSurfaceId}
               />
             ),
+        subagents: { runs: transcriptAgentRuns, read: readBrowserShellSubagents },
         toolHost: {
           conversationId: activeConversation.conversation.id,
           onVisualizationFollowUp: async prompt => {

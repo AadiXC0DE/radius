@@ -25,6 +25,7 @@ import {
 } from './chat-sqlite.ts'
 import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
 import { CodexCommandOutputStore } from '../codex/command-output-store.ts'
+import { CodexSubagentStore } from '../codex/subagent-store.ts'
 import { extractEventImageBlobs } from './chat-event-blobs.ts'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
 import { restorationSourceJsonFromProjection } from './chat-turn-restoration-layout.ts'
@@ -563,11 +564,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private flushTimer: NodeJS.Timeout | null = null
   private readonly blobStore: ChatBlobStore
   private readonly commandOutputStore: CodexCommandOutputStore
+  private readonly subagentStore: CodexSubagentStore
 
   constructor(db: AgentChatDatabase, blobDir: string = radiusBrowserStatePath('chat-blobs')) {
     this.db = db
     this.blobStore = new ChatBlobStore(blobDir)
     this.commandOutputStore = new CodexCommandOutputStore(path.join(path.dirname(blobDir), 'codex-command-output'))
+    this.subagentStore = new CodexSubagentStore(path.join(path.dirname(blobDir), 'codex-subagents'))
     ensureAgentChatSchema(this.db)
     this.visualizations = new ChatVisualizationStore(this.db)
 
@@ -1497,8 +1500,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.flushAll()
     const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
       id: string
+      request_id: string
       active_turn_index?: number | null
     }>
+    const deletedRuns = new Set<string>()
     for (const row of rows) {
       if (typeof row.active_turn_index !== 'number' || !Number.isFinite(row.active_turn_index)) {
         this.backfilledFileChangesTurnIds.delete(row.id)
@@ -1508,6 +1513,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         this.deleteTurn.run(row.id)
         this.blobStore.deleteTurn(row.id)
         this.commandOutputStore.deleteTurn(conversationId, row.id)
+        deletedRuns.add(row.request_id)
         continue
       }
       const turnIndex = row.active_turn_index
@@ -1519,7 +1525,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       this.deleteTurn.run(row.id)
       this.blobStore.deleteTurn(row.id)
       this.commandOutputStore.deleteTurn(conversationId, row.id)
+      deletedRuns.add(row.request_id)
     }
+    this.subagentStore.deleteRun(conversationId, deletedRuns)
   }
 }
 

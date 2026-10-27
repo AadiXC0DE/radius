@@ -360,6 +360,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       hydrateConversation: 'agent.hydrateConversation',
       resumeAdvice: 'agent.resumeAdvice',
       dismissResumeWarning: 'agent.dismissResumeWarning',
+      getCodexSubagents: 'agent.getCodexSubagents',
       getBackgroundTasks: 'agent.getBackgroundTasks',
       stopBackgroundTask: 'agent.stopBackgroundTask',
       replyToPermission: 'agent.replyToPermission',

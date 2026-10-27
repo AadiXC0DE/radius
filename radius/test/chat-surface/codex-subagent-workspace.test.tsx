@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { collectCodexSubagents, type AgentRunEntry, type ToolItem } from '@inspector/chat-core'
+vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
+vi.mock('../../../packages/chat-ui/src/tools/brandMarks', () => ({ brandMarkFor: () => () => null }))
+vi.mock('../../../packages/chat-ui/src/shells/ChatScrollableTranscript', () => ({ ChatScrollableTranscript: ({ agentRunEntries }: { agentRunEntries: AgentRunEntry[] }) => <div data-child-transcript>{JSON.stringify(agentRunEntries)}</div> }))
+vi.mock('../../../packages/chat-ui/src/agent-items/SharedStreamingAgentItemRenderer', () => ({ SharedStreamingAgentItemRenderer: () => null }))
+vi.mock('../../../packages/chat-ui/src/tools/ToolEventRenderer', () => ({ ToolEventRenderer: () => null }))
+import { CodexSubagentWorkspace } from '../../../packages/chat-ui/src/tools/Subagent/CodexSubagentWorkspace'
+import { SubagentTool } from '../../../packages/chat-ui/src/tools/Subagent/Container'
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const receipt = (activity: string, id = 'child'): ToolItem => ({ key: activity, kind: 'tool', runId: 'r', callId: activity, status: 'completed',
+  label: 'Old technical label gpt-6-astra low', toolName: 'CodexSubagentActivity', completedAtMs: 1000,
+  payload: { args: { activity, agentThreadId: id, agentPath: '/root/output_check', resolvedModel: 'gpt-6-astra', resolvedReasoningEffort: 'low' } } })
+const run = (items: ToolItem[]): AgentRunEntry => ({ key: 'r', runId: 'r', turnIndex: 0, items })
+
+it('opens friendly native rows, active/done overview, and separate child transcript without remounting the parent', async () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const item = receipt('started')
+  const read = vi.fn(async () => ({ ok: true, agents: [{ threadId: 'child', name: 'Output check', agentPath: '/root/output_check', status: 'completed' as const, model: 'gpt-6-astra', reasoningEffort: 'low', updatedAt: 1000 }],
+    detail: { threadId: 'child', name: 'Output check', agentPath: '/root/output_check', status: 'completed' as const, model: 'gpt-6-astra', reasoningEffort: 'low', updatedAt: 1000,
+      runs: [{ key: 'child-turn', runId: 'child-turn', turnIndex: 0, items: [{ kind: 'assistant' as const, key: 'a', segmentId: 'a', runId: 'child-turn', text: 'CHILD ANSWER', isFinal: true }] }] } }))
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[run([item])]} isStreaming={false} read={read}>
+      <input aria-label="Parent draft" defaultValue="Keep my draft" /><SubagentTool item={item} payload={item.payload} />
+    </CodexSubagentWorkspace>))
+    const draft = container.querySelector('input')
+    expect(container.textContent).toContain('Output checkstarted working')
+    expect(container.textContent).not.toContain('Old technical label')
+    expect(container.textContent).not.toContain('gpt-6-astra')
+    await act(async () => (container.querySelector('[aria-label="Open subagent Output check"]') as HTMLButtonElement).click())
+    expect(container.textContent).toContain('GPT-6 Astra · Light')
+    expect(container.textContent).toContain('CHILD ANSWER')
+    expect(container.querySelector('input')).toBe(draft)
+    expect(read).toHaveBeenLastCalledWith({ conversationId: 'chat', threadId: 'child' })
+    await act(async () => (container.querySelector('[aria-label="Back to subagents"]') as HTMLButtonElement).click())
+    expect(container.textContent).toContain('Active · 0')
+    expect(container.textContent).toContain('Done · 1')
+    await act(async () => (container.querySelector('[aria-label="Close Subagents"]') as HTMLButtonElement).click())
+    expect(container.querySelector('[aria-label="Subagents"]')).toBeNull()
+    expect(container.querySelector('input')).toBe(draft)
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('messages do not restart a completed child and metadata survives later receipts', () => {
+  const final = receipt('completed'); const message = receipt('interacted')
+  ;(message.payload as { args: Record<string, unknown> }).args.resolvedModel = undefined
+  const agents = collectCodexSubagents([run([receipt('started'), final, message])])
+  expect(agents).toHaveLength(1)
+  expect(agents[0].status).toBe('completed')
+  expect(agents[0].model).toBe('gpt-6-astra')
+})
+
+it('ignores late history from a conversation that is no longer bound to this surface', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  let resolveOld: ((value: { ok: boolean; agents: ReturnType<typeof collectCodexSubagents> }) => void) | undefined
+  const read = vi.fn(({ conversationId }: { conversationId: string }) => conversationId === 'old'
+    ? new Promise<{ ok: boolean; agents: ReturnType<typeof collectCodexSubagents> }>(resolve => { resolveOld = resolve })
+    : Promise.resolve({ ok: true, agents: [] }))
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="old" runs={[]} isStreaming={false} read={read}><input /></CodexSubagentWorkspace>))
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="new" runs={[]} isStreaming={false} read={read}><input /></CodexSubagentWorkspace>))
+    await act(async () => resolveOld?.({ ok: true, agents: collectCodexSubagents([run([receipt('completed')])]) }))
+    expect(container.textContent).not.toContain('Output check')
+    expect(container.querySelector('[aria-label="Open subagents"]')).toBeNull()
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('hides successful native collaboration bookkeeping but preserves failed calls', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const item: ToolItem = { ...receipt('started'), toolName: 'CodexCollabAgent', label: 'Wait for subagents', payload: { result: { success: {} } } }
+  try {
+    await act(async () => root.render(<SubagentTool item={item} payload={item.payload} />))
+    expect(container.textContent).toBe('')
+    const failed = { ...item, label: 'Wait for subagents failed', payload: { result: { error: 'failed' } } }
+    await act(async () => root.render(<SubagentTool item={failed} payload={failed.payload} />))
+    expect(container.textContent).toContain('failed')
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('matches desktop interruption and message receipts without counting stopped children as done', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const items = [receipt('started'), receipt('interacted'), receipt('interrupted')]
+  const read = async () => ({ ok: true, agents: collectCodexSubagents([run(items)]) })
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[run(items)]} isStreaming={false} read={read}>
+      {items.map(item => <SubagentTool key={item.key} item={item} payload={item.payload} />)}
+    </CodexSubagentWorkspace>))
+    expect(container.querySelector('[data-codex-subagent-event="interacted"]')).toBeNull()
+    expect(container.querySelector('[data-codex-subagent-event="interrupted"] button')).toBeNull()
+    expect(container.querySelector('[data-codex-subagent-event="interrupted"]')?.textContent).toContain('was interrupted')
+    expect(container.querySelector('[aria-label="Open subagents"]')).toBeNull()
+    await act(async () => (container.querySelector('[aria-label="Open subagent Output check"]') as HTMLButtonElement).click())
+    await act(async () => (container.querySelector('[aria-label="Back to subagents"]') as HTMLButtonElement).click())
+    expect(container.textContent).toContain('Active · 0')
+    expect(container.textContent).toContain('Done · 0')
+  } finally { await act(async () => root.unmount()) }
+})

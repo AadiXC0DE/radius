@@ -1,0 +1,126 @@
+import * as React from 'react';
+import { ArrowLeft, X } from 'lucide-react';
+import { collectCodexSubagents } from '@inspector/chat-core';
+import { ChatScrollableTranscript } from '../../shells/ChatScrollableTranscript';
+import { SharedStreamingAgentItemRenderer } from '../../agent-items/SharedStreamingAgentItemRenderer';
+import { SharedAgentItemRenderer } from '../../agent-items/SharedAgentItemRenderer';
+import { ToolEventRenderer } from '../ToolEventRenderer';
+import { ToolHostProvider, useToolHostContext } from '../ToolHostContext';
+import { CodexSubagentAvatar, CodexSubagentContext } from './CodexSubagentContext';
+import './codex-subagents.css';
+export function formatSubagentModel(model, effort) {
+    const name = model?.replace(/^gpt-/i, 'GPT-').replace(/-(astra|sol|terra|luna)$/i, (_, family) => ` ${family[0].toUpperCase()}${family.slice(1)}`);
+    const label = effort ? { minimal: 'Minimal', low: 'Light', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }[effort] ?? effort : undefined;
+    return [name, label].filter(Boolean).join(' · ');
+}
+const renderNothing = () => null;
+function ChildTranscript({ detail }) {
+    const host = useToolHostContext();
+    const running = detail.status === 'running';
+    const users = React.useMemo(() => detail.runs.map(run => ({ key: `child-${run.key}`, turnIndex: run.turnIndex, messageIndex: run.turnIndex, text: '' })), [detail.runs]);
+    const value = React.useMemo(() => ({ ...host, isGlobalStreaming: running,
+        // A read-only child pane must not answer a parent permission or plan.
+        onPermissionReply: undefined, onPlanReply: undefined,
+    }), [host, running]);
+    return <ToolHostProvider value={value}>
+    <div className="codex-subagent-transcript"><ChatScrollableTranscript userMessageEntries={users} agentRunEntries={detail.runs} renderUserMessage={renderNothing} renderAgentItem={(item, isLast) => <SharedStreamingAgentItemRenderer item={item} isStreaming={isLast && running} renderTool={tool => <ToolEventRenderer item={tool}/>} renderExplore={item => <>{item.items.map(tool => <ToolEventRenderer key={tool.key} item={tool}/>)}</>} renderFallback={(item, streaming) => item.kind === 'tool' ? <ToolEventRenderer item={item}/> : <SharedAgentItemRenderer item={item} isStreaming={streaming}/>}/>} isStreaming={running} isAwaitingAgentEvent={running && detail.runs.every(run => run.items.length === 0)} suppressEmptyState scrollToBottomOnMount containOffscreenTurnGroups={false}/></div>
+  </ToolHostProvider>;
+}
+function ageLabel(timestamp) {
+    const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+    if (seconds < 60)
+        return 'just now';
+    if (seconds < 3600)
+        return `${Math.floor(seconds / 60)}m ago`;
+    if (seconds < 86400)
+        return `${Math.floor(seconds / 3600)}h ago`;
+    return `${Math.floor(seconds / 86400)}d ago`;
+}
+/** Surface-local selection; the parent and its composer stay mounted in both views. */
+export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read, children }) {
+    const fallback = React.useMemo(() => collectCodexSubagents(runs), [runs]);
+    const [selection, setSelection] = React.useState(null);
+    const selected = selection?.conversationId === conversationId ? selection : null;
+    const [snapshot, setSnapshot] = React.useState(null);
+    const [retry, setRetry] = React.useState(0);
+    const snapshotForConversation = snapshot?.conversationId === conversationId ? snapshot : null;
+    const agents = React.useMemo(() => {
+        const merged = new Map(fallback.map(agent => [agent.threadId, agent]));
+        for (const agent of snapshotForConversation?.agents ?? []) {
+            const receipt = merged.get(agent.threadId);
+            merged.set(agent.threadId, receipt && receipt.updatedAt > agent.updatedAt ? { ...agent, ...receipt } : agent);
+        }
+        return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+    }, [fallback, snapshotForConversation]);
+    const open = React.useCallback((threadId) => setSelection({ conversationId, threadId }), [conversationId]);
+    const selectedId = selected?.threadId;
+    const detail = selectedId && snapshotForConversation?.detail?.threadId === selectedId ? snapshotForConversation.detail : undefined;
+    const agent = agents.find(child => child.threadId === selectedId);
+    const hasReceipts = fallback.length > 0;
+    React.useEffect(() => {
+        let cancelled = false;
+        let timer;
+        async function refresh() {
+            if (cancelled)
+                return;
+            if (document.hidden) {
+                timer = setTimeout(refresh, 1000);
+                return;
+            }
+            try {
+                const result = await read({ conversationId, ...(selectedId ? { threadId: selectedId } : {}) });
+                if (cancelled)
+                    return;
+                setSnapshot({ conversationId, agents: result.agents, detail: result.detail,
+                    error: result.ok ? selectedId && !result.detail ? 'This subagent transcript has not been captured yet.' : undefined : result.error ?? 'Could not load subagents.' });
+                if (isStreaming || result.agents.some(child => child.status === 'running'))
+                    timer = setTimeout(refresh, 1000);
+            }
+            catch (error) {
+                if (!cancelled)
+                    setSnapshot(previous => ({ conversationId, agents: previous?.conversationId === conversationId ? previous.agents : [],
+                        error: error instanceof Error ? error.message : 'Could not load subagents.' }));
+            }
+        }
+        void refresh();
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry]);
+    const active = agents.filter(child => child.status === 'running');
+    const done = agents.filter(child => child.status === 'completed');
+    const hasSummary = !selected && active.length + done.length > 0;
+    const list = (children) => children.map(child => <button type="button" key={child.threadId} className="codex-subagent-list-row" onClick={() => open(child.threadId)}>
+    <CodexSubagentAvatar threadId={child.threadId} size={24}/><span>{child.name}</span>
+    <span className="codex-subagent-age">{child.status === 'failed' ? 'Failed' : child.status === 'interrupted' ? 'Interrupted' : ageLabel(child.updatedAt)}</span>
+  </button>);
+    return <CodexSubagentContext.Provider value={open}>
+    <div className="codex-subagent-workspace" data-subagents-open={selected ? 'true' : 'false'}>
+      {selected ? <section className="codex-subagent-pane" aria-label="Subagents">
+        <header className="codex-subagent-pane-header"><span>Subagents</span><button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button></header>
+        {selectedId ? <>
+          <header className="codex-subagent-detail-header">
+            <button type="button" aria-label="Back to subagents" onClick={() => setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
+            <CodexSubagentAvatar threadId={selectedId} size={20}/><span>{agent?.name ?? 'Subagent'}</span>
+            <span className="codex-subagent-model">{formatSubagentModel(agent?.model, agent?.reasoningEffort)}</span>
+          </header>
+          {detail?.runs.length ? <ChildTranscript key={selectedId} detail={detail}/> : null}
+          {snapshotForConversation?.error || detail?.error ? <div className="codex-subagent-notice" role="status">
+            {snapshotForConversation?.error ?? detail?.error}<button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button>
+          </div> : !detail?.runs.length ? <div className="codex-subagent-notice" role="status">{agent?.status === 'running' ? 'Working' : detail ? 'No messages' : 'Loading subagent…'}</div> : null}
+        </> : <div className="codex-subagent-list">
+          <h2>Active · {active.length}</h2>{active.length ? list(active) : <p>No active subagents</p>}
+          <h2>Done · {done.length}</h2>{list(done)}
+        </div>}
+      </section> : null}
+      <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
+        {children}
+      </div>
+      {hasSummary ? <aside className="codex-subagent-summary-rail"><button type="button" className="codex-subagent-summary" aria-label="Open subagents" onClick={() => setSelection({ conversationId, threadId: null })}>
+          <span>Subagents</span><span className="codex-subagent-summary-counts">
+            <span className="codex-subagent-avatars">{(active.length ? active : done).slice(0, 3).map(child => <CodexSubagentAvatar key={child.threadId} threadId={child.threadId}/>)}</span>
+            <span>{active.length ? `${active.length} working` : `${done.length} done`}</span>
+            {active.length && done.length ? <span className="codex-subagent-done-count">{done.length} done</span> : null}
+          </span>
+        </button></aside> : null}
+    </div>
+  </CodexSubagentContext.Provider>;
+}

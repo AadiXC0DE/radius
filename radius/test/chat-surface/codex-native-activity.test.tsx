@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 import { RadiusAgentEventReducer, type ToolItem } from '@inspector/chat-core'
-import { createCanonicalRadiusAgentEvent } from '@inspector/chat-core/agent/canonical-radius-events'
+import { createCanonicalRadiusAgentEvent, projectCanonicalRadiusEventToAgentEvents } from '@inspector/chat-core/agent/canonical-radius-events'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events'
 import { SubagentTool } from '../../../packages/chat-ui/src/tools/Subagent/Container'
 import { CompactionTool } from '../../../packages/chat-ui/src/tools/Compaction/Container'
@@ -44,7 +44,8 @@ it('renders real normalized subagent metadata, compaction lifecycle and incomple
       agentThreadId: 'child', agentPath: '/root/check', model: 'gpt-6.1-terra', reasoningEffort: 'high' } })
     ingest('item/started', { item: { type: 'contextCompaction', id: 'compact' } })
     await render(true)
-    expect(container.textContent).toContain('Started subagent · /root/check · gpt-6.1-terra · high')
+    expect(container.textContent).toContain('Checkstarted working')
+    expect(container.textContent).not.toContain('gpt-6.1-terra')
     expect(container.querySelector('[data-state="active"]')).not.toBeNull()
     ingest('item/completed', { item: { type: 'contextCompaction', id: 'compact' } })
     await render(true)
@@ -91,4 +92,14 @@ it.each([
     await act(async () => button.click())
     expect(openInEditor).toHaveBeenCalledWith(archivePath)
   } finally { act(() => root.unmount()) }
+})
+
+
+it('hides native bookkeeping during canonical projection but retains failures', () => {
+  const event = createCanonicalRadiusAgentEvent({ conversationId: 'chat', turnId: 'turn', runId: 'run', seq: 1,
+    kind: 'tool.completed', status: 'completed', payload: { toolName: 'CodexCollabAgent', toolId: 'wait', args: {}, result: { success: {} } } })
+  expect(projectCanonicalRadiusEventToAgentEvents(event)).toEqual([])
+  expect(projectCanonicalRadiusEventToAgentEvents({ ...event, status: 'failed', payload: { ...event.payload, result: { error: { message: 'Agent unavailable' } } } })).not.toEqual([])
+  expect(projectCanonicalRadiusEventToAgentEvents({ ...event, status: 'cancelled' })).not.toEqual([])
+  expect(projectCanonicalRadiusEventToAgentEvents({ ...event, payload: { toolName: 'CodexSubagentActivity', args: { agentThreadId: 'child', activity: 'interacted' } } })).toEqual([])
 })

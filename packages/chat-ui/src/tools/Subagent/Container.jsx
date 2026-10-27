@@ -2,6 +2,7 @@ import * as React from 'react';
 import { SubagentToolPresentation } from './Presentation';
 import { resolveHarnessBrand } from '@inspector/chat-core';
 import { useToolHostContext } from '../ToolHostContext';
+import { CodexSubagentRow } from './CodexSubagentRow';
 /**
  * Subagent row (any harness — routed by `tool.kind === 'subagent'`). Unlike
  * the legacy Task card this is a single collapsed line — the label carries
@@ -9,6 +10,11 @@ import { useToolHostContext } from '../ToolHostContext';
  */
 export const SubagentTool = ({ item }) => {
     const { isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext();
+    if (item.toolName === 'CodexSubagentActivity')
+        return <CodexSubagentRow item={item}/>;
+    if (item.toolName === 'CodexCollabAgent' && item.status !== 'cancelled'
+        && !item.payload?.result?.error)
+        return null;
     const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming;
     // A row stuck at started/streaming after the turn ended never got its
     // completion (stop/crash before the task_notification): render it stopped,

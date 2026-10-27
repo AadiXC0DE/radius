@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { CodexSubagentStore } from '../src/main/lib/codex/subagent-store.ts'
 
 import type { CanonicalRadiusAgentEvent, RadiusAgentEventKind } from '@inspector/chat-core'
 import {
@@ -36,16 +37,30 @@ function event(seq: number, kind: RadiusAgentEventKind, payload: Record<string, 
 }
 
 async function withJournal(
-  run: (journal: ChatTurnJournal, db: AgentChatDatabase) => void | Promise<void>,
+  run: (journal: ChatTurnJournal, db: AgentChatDatabase, dir: string) => void | Promise<void>,
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'radius-chat-journal-'))
   try {
     const db = openAgentChatDatabase({ dbPath: join(dir, 'agent-chat.sqlite') })
-    await run(openChatTurnJournal({ db, blobDir: join(dir, 'chat-blobs') }), db)
+    await run(openChatTurnJournal({ db, blobDir: join(dir, 'chat-blobs') }), db, dir)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('replacing a parent turn removes its captured subagent history', async () => {
+  await withJournal((journal, _db, dir) => {
+    const store = new CodexSubagentStore(join(dir, 'codex-subagents'))
+    journal.createTurn({ id: 'parent-turn', conversationId: 'chat', requestId: 'parent-request',
+      status: 'completed', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, createdAt: 1 })
+    store.write('chat', 'parent-request', { threadId: 'child', name: 'Child', agentPath: '/root/child',
+      status: 'completed', updatedAt: 1, runs: [] })
+    journal.createTurn({ id: 'replacement', conversationId: 'chat', requestId: 'replacement-request',
+      status: 'running', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, replaceFromTurnIndex: 0, createdAt: 2 })
+    assert.deepEqual(store.read('chat').agents, [])
+    assert.equal(store.read('chat', 'child').detail, undefined)
+  })
+})
 
 test('reload rejects projections written by the string-corrupting version 2 cap', async () => {
   await withJournal((journal) => {
