@@ -15,6 +15,7 @@ import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/ex
 import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeCodeNotices } from './claude-code-notices.ts'
+import { ClaudeTaskRuns } from './task-runs.ts'
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
@@ -721,6 +722,7 @@ function toolEvent(args: {
  * Mirrors {@link CodexCanonicalEventNormalizer}.
  */
 export class ClaudeCodeCanonicalEventNormalizer {
+  private readonly taskRuns = new ClaudeTaskRuns()
   private lastRateLimitNotice: string | undefined
   private readonly toolInfoByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
   /**
@@ -873,6 +875,22 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
+    const run = this.taskRuns.accept(message)
+    if (!run.accepted) return []
+    for (const taskId of run.restarted) {
+      const old = this.taskInfoByTaskId.get(taskId)
+      if (old) {
+        this.toolInfoByCallId.delete(old.toolId)
+        this.backgroundToolUseIds.delete(old.toolId)
+        this.subagentActivityByParentId.delete(old.toolId)
+      }
+      this.taskInfoByTaskId.delete(taskId)
+      this.terminalTaskIds.delete(taskId)
+      this.cancelledTaskIds.delete(taskId)
+      this.snapshotKnownTaskIds.delete(taskId)
+      this.snapshotSettledTaskIds.delete(taskId)
+      this.liveTaskIds?.add(taskId)
+    }
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       for (const task of message.tasks) this.snapshotKnownTaskIds.add(task.task_id)
       const ambientTaskIds = new Set(message.tasks.filter((task) => task.ambient).map((task) => task.task_id))

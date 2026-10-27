@@ -275,8 +275,8 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
-  BrowserShellChatCodexSubagentsGetRequest,
-  CodexSubagentsResponse,
+  BrowserShellChatSubagentsGetRequest,
+  SubagentsResponse,
   BrowserShellChatBackgroundTasksGetRequest,
   BrowserShellChatBackgroundTasksGetResponse,
   BrowserShellChatBackgroundTasksSnapshot,
@@ -2727,7 +2727,7 @@ declare global {
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
       chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => Promise<BrowserShellChatResumeWarningDismissResponse>
-      chatCodexSubagentsGet: (request: BrowserShellChatCodexSubagentsGetRequest) => Promise<CodexSubagentsResponse>
+      chatSubagentsGet: (request: BrowserShellChatSubagentsGetRequest) => Promise<SubagentsResponse>
       chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => Promise<BrowserShellChatBackgroundTasksGetResponse>
       chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => Promise<BrowserShellChatBackgroundTaskStopResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>

@@ -4,7 +4,7 @@ import { rendererChatRuntimeService } from '@renderer/features/chat/host/rendere
 import { rendererNativeBrowserShellTabsBridgeStore } from '@renderer/features/native-shell/native-browser-shell-tabs-bridge'
 import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 import { visibleTabIds } from '@renderer/features/tabs/lib/tab-slots'
-import { isChatPageUrl, parseChatPageUrl, parseCodexSubagentPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, parseChatPageUrl, parseSubagentPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import { codexBridgeRuntimeModelId } from '@shared/codex/codex-bridge-runtime'
 
@@ -55,7 +55,7 @@ export function createRendererAgentHarnessBridge(deps: HarnessBridgeDependencies
       if (request.mode !== 'split' && request.mode !== 'fullscreen') throw new Error('Unsupported chat surface.')
       const sourceTabId = request.browserTabId ?? snapshot.activeTabId
       if (!snapshot.tabs.some(tab => tab.tabId === sourceTabId)) throw new Error('The source tab no longer exists.')
-      const existing = snapshot.tabs.find(tab => !parseCodexSubagentPageUrl(tab.url) && parseChatPageUrl(tab.url) === request.conversationId)
+      const existing = snapshot.tabs.find(tab => !parseSubagentPageUrl(tab.url) && parseChatPageUrl(tab.url) === request.conversationId)
       const chatTabId = existing?.tabId ?? await deps.openSplit(
         { ...snapshot, activeTabId: sourceTabId }, request.conversationId,
       )

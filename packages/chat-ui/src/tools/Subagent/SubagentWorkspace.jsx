@@ -1,15 +1,16 @@
 import * as React from 'react';
 import { ArrowLeft, X } from 'lucide-react';
-import { collectCodexSubagents } from '@inspector/chat-core';
+import { collectSubagents } from '@inspector/chat-core';
 import { ChatScrollableTranscript } from '../../shells/ChatScrollableTranscript';
 import { SharedStreamingAgentItemRenderer } from '../../agent-items/SharedStreamingAgentItemRenderer';
 import { SharedAgentItemRenderer } from '../../agent-items/SharedAgentItemRenderer';
 import { ToolEventRenderer } from '../ToolEventRenderer';
 import { ToolHostProvider, useToolHostContext } from '../ToolHostContext';
-import { CodexSubagentAvatar, CodexSubagentContext } from './CodexSubagentContext';
+import { SubagentAvatar, SubagentContext } from './SubagentContext';
 import './codex-subagents.css';
 export function formatSubagentModel(model, effort) {
-    const name = model?.replace(/^gpt-/i, 'GPT-').replace(/-(astra|sol|terra|luna)$/i, (_, family) => ` ${family[0].toUpperCase()}${family.slice(1)}`);
+    const name = model?.replace(/^gpt-/i, 'GPT-').replace(/-(astra|sol|terra|luna)$/i, (_, family) => ` ${family[0].toUpperCase()}${family.slice(1)}`)
+        .replace(/^claude-(\w+)-(\d+)(?:-(\d+))?.*$/i, (_, family, major, minor) => `Claude ${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ''}`);
     const label = effort ? { minimal: 'Minimal', low: 'Light', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }[effort] ?? effort : undefined;
     return [name, label].filter(Boolean).join(' · ');
 }
@@ -37,8 +38,8 @@ function ageLabel(timestamp) {
     return `${Math.floor(seconds / 86400)}d ago`;
 }
 /** Surface-local selection; the parent and its composer stay mounted in both views. */
-export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }) {
-    const fallback = React.useMemo(() => collectCodexSubagents(runs), [runs]);
+export function SubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }) {
+    const fallback = React.useMemo(() => collectSubagents(runs), [runs]);
     const [selection, setSelection] = React.useState(null);
     const selected = page ?? (selection?.conversationId === conversationId ? selection : null);
     const [openError, setOpenError] = React.useState(null);
@@ -103,20 +104,21 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
     }, [conversationId, isStreaming, hasReceipts, read, selectedId, retry, isPage]);
     const active = agents.filter(child => child.status === 'running');
     const done = agents.filter(child => child.status === 'completed');
+    const stopped = agents.filter(child => child.status === 'failed' || child.status === 'interrupted');
     const hasSummary = !selected && active.length + done.length > 0;
     const list = (children) => children.map(child => <button type="button" key={child.threadId} className="codex-subagent-list-row" onClick={() => open(child.threadId)}>
-    <CodexSubagentAvatar threadId={child.threadId} size={24}/><span>{child.name}</span>
+    <SubagentAvatar threadId={child.threadId} size={24}/><span>{child.name}</span>
     <span className="codex-subagent-age">{child.status === 'failed' ? 'Failed' : child.status === 'interrupted' ? 'Interrupted' : ageLabel(child.updatedAt)}</span>
   </button>);
-    return <CodexSubagentContext.Provider value={open}>
+    return <SubagentContext.Provider value={open}>
     <div className="codex-subagent-workspace" data-subagent-page={page ? 'true' : undefined} data-subagents-open={selected ? 'true' : 'false'}>
       {selected ? <section className="codex-subagent-pane" aria-label="Subagents">
         <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button> : null}</header>
         {selectedId ? <>
           <header className="codex-subagent-detail-header">
             <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
-            <CodexSubagentAvatar threadId={selectedId} size={20}/><span>{agent?.name ?? 'Subagent'}</span>
-            <span className="codex-subagent-model">{formatSubagentModel(agent?.model, agent?.reasoningEffort)}</span>
+            <SubagentAvatar threadId={selectedId} size={20}/><span>{agent?.name ?? 'Subagent'}</span>
+            <span className="codex-subagent-model">{[agent?.agentType, formatSubagentModel(agent?.model, agent?.reasoningEffort)].filter(Boolean).join(' · ')}</span>
           </header>
           {detail?.runs.length ? <ChildTranscript key={selectedId} detail={detail}/> : null}
           {snapshotForConversation?.error || detail?.error ? <div className="codex-subagent-notice" role="status">
@@ -125,6 +127,7 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
         </> : <div className="codex-subagent-list">
           <h2>Active · {active.length}</h2>{active.length ? list(active) : <p>No active subagents</p>}
           <h2>Done · {done.length}</h2>{list(done)}
+          {stopped.length ? <><h2>Stopped · {stopped.length}</h2>{list(stopped)}</> : null}
         </div>}
       </section> : null}
       {!page ? <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
@@ -133,11 +136,12 @@ export function CodexSubagentWorkspace({ conversationId, runs, isStreaming, read
       {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
       {hasSummary ? <aside className="codex-subagent-summary-rail"><button type="button" className="codex-subagent-summary" aria-label="Open subagents" onClick={() => open(null)}>
           <span>Subagents</span><span className="codex-subagent-summary-counts">
-            <span className="codex-subagent-avatars">{(active.length ? active : done).slice(0, 3).map(child => <CodexSubagentAvatar key={child.threadId} threadId={child.threadId}/>)}</span>
+            <span className="codex-subagent-avatars">{(active.length ? active : done).slice(0, 3).map(child => <SubagentAvatar key={child.threadId} threadId={child.threadId}/>)}</span>
             <span>{active.length ? `${active.length} working` : `${done.length} done`}</span>
             {active.length && done.length ? <span className="codex-subagent-done-count">{done.length} done</span> : null}
           </span>
         </button></aside> : null}
     </div>
-  </CodexSubagentContext.Provider>;
+  </SubagentContext.Provider>;
 }
+export { SubagentWorkspace as CodexSubagentWorkspace };

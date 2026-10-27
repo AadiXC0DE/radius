@@ -18,7 +18,7 @@ export const TerminalTool = ({ item, payload }) => {
         '';
     const stdout = commandOutputToString(success?.stdout ?? error?.stdout);
     const stderr = commandOutputToString(success?.stderr ?? error?.stderr);
-    const content = commandOutputToString(success?.content ?? error?.content);
+    const content = commandOutputToString(success?.content ?? error?.content ?? success?.text ?? error?.message);
     const output = active ? streamingOutput : (stdout || stderr || content || streamingOutput || '');
     return (<TerminalToolPresentation active={active} wasCancelled={wasCancelled} hasError={hasError} command={command} output={output} shimmerStyle={shimmerStyle}/>);
 };

@@ -1,4 +1,4 @@
-import { isChatPageUrl, parseChatPageUrl, parseCodexSubagentPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { isChatPageUrl, parseChatPageUrl, parseSubagentPageUrl } from '../../../../shared/chat/chat-url.ts'
 import { parseFileViewerPageUrl, parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import { parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/index.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
@@ -233,7 +233,7 @@ export function deriveChatTabDisplayMetadata(
 ): BrowserTabDisplayMetadata | null {
   if (!isChatPageUrl(rawUrl)) return null
 
-  const subagent = parseCodexSubagentPageUrl(rawUrl)
+  const subagent = parseSubagentPageUrl(rawUrl)
   if (subagent) return { displayTitle: subagent.name, displayTitleSource: 'chat' }
 
   const chatId = parseChatPageUrl(rawUrl)
@@ -310,7 +310,7 @@ export function deriveChatAddressBarDisplayMetadata(
 
   const chatId = parseChatPageUrl(rawUrl)
   const match = findChatTabConversationMatch(chatId, state)
-  const subagent = parseCodexSubagentPageUrl(rawUrl)
+  const subagent = parseSubagentPageUrl(rawUrl)
   const displayTitle = subagent?.name ?? (!chatId
     ? DEFAULT_CHAT_CHROME_TITLE
     : match

@@ -22,7 +22,7 @@ function extractOutput(payload: unknown): string {
   const error = result?.error as Record<string, unknown> | undefined
   const stdout = commandOutputToString(success?.stdout ?? error?.stdout)
   const stderr = commandOutputToString(success?.stderr ?? error?.stderr)
-  const content = commandOutputToString(success?.content ?? error?.content)
+  const content = commandOutputToString(success?.content ?? error?.content ?? success?.text ?? error?.message)
   return stdout || stderr || content || ''
 }
 

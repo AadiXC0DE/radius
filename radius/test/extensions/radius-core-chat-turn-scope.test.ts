@@ -10,9 +10,9 @@ import { scopeChatRequestArgs } from '../../src/renderer/features/radius-core-su
 const ownScope = { chatConversationId: 'conversation-own' }
 
 test('subagent history is scoped to the owning chat surface', () => {
-  assert.deepEqual(scopeChatRequestArgs('agent.getCodexSubagents', [{ conversationId: 'other', threadId: 'child' }], ownScope),
+  assert.deepEqual(scopeChatRequestArgs('agent.getSubagents', [{ conversationId: 'other', threadId: 'child' }], ownScope),
     [{ conversationId: 'conversation-own', threadId: 'child' }])
-  assert.throws(() => scopeChatRequestArgs('agent.getCodexSubagents', [{}], { chatConversationId: null }))
+  assert.throws(() => scopeChatRequestArgs('agent.getSubagents', [{}], { chatConversationId: null }))
 })
 
 test('non-chat paths pass their args through untouched', () => {

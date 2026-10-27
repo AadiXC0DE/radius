@@ -25,7 +25,7 @@ import {
 } from './chat-sqlite.ts'
 import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
 import { CodexCommandOutputStore } from '../codex/command-output-store.ts'
-import { CodexSubagentStore } from '../codex/subagent-store.ts'
+import { SubagentStore } from './subagent-store.ts'
 import { extractEventImageBlobs } from './chat-event-blobs.ts'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
 import { restorationSourceJsonFromProjection } from './chat-turn-restoration-layout.ts'
@@ -565,13 +565,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private flushTimer: NodeJS.Timeout | null = null
   private readonly blobStore: ChatBlobStore
   private readonly commandOutputStore: CodexCommandOutputStore
-  private readonly subagentStore: CodexSubagentStore
+  private readonly subagentStore: SubagentStore
 
   constructor(db: AgentChatDatabase, blobDir: string = radiusBrowserStatePath('chat-blobs')) {
     this.db = db
     this.blobStore = new ChatBlobStore(blobDir)
     this.commandOutputStore = new CodexCommandOutputStore(path.join(path.dirname(blobDir), 'codex-command-output'))
-    this.subagentStore = new CodexSubagentStore(path.join(path.dirname(blobDir), 'codex-subagents'))
+    this.subagentStore = new SubagentStore(path.join(path.dirname(blobDir), 'codex-subagents'))
     ensureAgentChatSchema(this.db)
     this.visualizations = new ChatVisualizationStore(this.db)
 
@@ -667,7 +667,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       SELECT DISTINCT json_extract(payload_json, '$.payload.args.agentThreadId') AS thread_id
       FROM events
       WHERE turn_id = ? AND kind = 'tool.completed'
-        AND json_extract(payload_json, '$.payload.toolName') = 'CodexSubagentActivity'
+        AND json_extract(payload_json, '$.payload.toolName') IN ('CodexSubagentActivity', 'ClaudeSubagentActivity')
     `)
     // Hydration intentionally inspects only small row metadata first. Payload
     // JSON is fetched by (turn, seq) only after the row is admitted under the
