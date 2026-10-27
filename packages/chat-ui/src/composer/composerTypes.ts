@@ -71,6 +71,8 @@ export type ChatInputModelSelection = {
 export type ChatInputEditorContent = {
   text: string
   html: string
+  /** Unserialized editor text, when links make the submitted text differ. */
+  plainText?: string
   modelSelection?: ChatInputModelSelection
 }
 
@@ -238,6 +240,8 @@ export type ChatInputReviewFeature = {
 export type ChatInputQueuedMessage = {
   id: string
   text: string
+  steerBlockedReason?: string
+  steerError?: string
 }
 
 export type ChatInputPromptHistoryEntry = {

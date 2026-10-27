@@ -63,17 +63,22 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
           className="flex min-h-8 items-center gap-2 border-t border-[var(--chat-input-border)] px-3 py-1.5 text-[13px] leading-5 text-neutral-600 first:border-t-0 dark:text-neutral-300"
         >
           <CornerDownRight className="size-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
-          <span className="min-w-0 flex-1 truncate" title={message.text}>
-            {message.text}
-          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate" title={message.text}>{message.text}</div>
+            {(message.steerBlockedReason || message.steerError) && (
+              <div role="status" className="text-xs text-neutral-500">
+                Queued for the next turn: {message.steerBlockedReason || message.steerError}
+              </div>
+            )}
+          </div>
           <Button
             variant="ghost"
             size="sm"
             className="h-6 shrink-0 gap-1 rounded-md px-1.5 text-[13px] font-normal text-neutral-500 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
-            disabled={!queueFeature?.onSteer}
+            disabled={!queueFeature?.onSteer || Boolean(message.steerBlockedReason)}
             onClick={() => queueFeature?.onSteer?.(message.id)}
             aria-label="Steer with queued message"
-            title="Steer"
+            title={message.steerBlockedReason || 'Steer'}
           >
             <CornerUpRight className="size-3.5" />
             <span>Steer</span>

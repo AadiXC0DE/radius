@@ -122,6 +122,8 @@ import type {
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
+import { prepareSteerFileAttachments } from './steer-file-attachments'
+import { chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 import {
   checkTurnStall,
   createTurnStallState,
@@ -574,6 +576,7 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
+  private readonly steerAttempts = new WeakMap<ActiveTurn, Map<string, Promise<BrowserShellChatTurnSteerResponse>>>()
   private readonly planContinuationRuntimeGate = new PlanContinuationRuntimeGate()
   /**
    * Highest activeTurnIndex minted for agent-initiated turns per conversation.
@@ -1356,30 +1359,51 @@ export class ChatTurnService {
       requestId: request.requestId,
       messageLength: request.message.length,
       imageCount: request.images?.length ?? 0,
-	    })
-	    const active = this.activeByTurnId.get(request.turnId)
-	    if (!active || active.requestId !== request.requestId) {
-	      warnChatSendDebug('chat-turn-service:steer-turn-unknown', {
-	        turnId: request.turnId,
-	        requestId: request.requestId,
-	        activeRequestId: active?.requestId ?? null,
-	      })
-	      return { ok: false, error: 'Unknown active chat turn.' }
-	    }
-	    if (blockedWorkspaceActivity(active.cwd)) {
-	      return { ok: false, error: 'This workspace is being deleted and cannot accept new activity.' }
-	    }
-	    if (!isTurnSteerable(active)) {
-	      warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
-	        turnId: request.turnId,
-	        requestId: request.requestId,
-	        phase: active.phase,
-	      })
-	      return { ok: false, error: 'Unknown active chat turn.' }
-	    }
+    })
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active || active.requestId !== request.requestId) {
+      warnChatSendDebug('chat-turn-service:steer-turn-unknown', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        activeRequestId: active?.requestId ?? null,
+      })
+      return { ok: false, error: 'Unknown active chat turn.' }
+    }
+    const clientMessageId = request.clientMessageId
+    if (!clientMessageId) return this.deliverSteer(active, request)
+    let attempts = this.steerAttempts.get(active)
+    if (!attempts) {
+      attempts = new Map()
+      this.steerAttempts.set(active, attempts)
+    }
+    const existing = attempts.get(clientMessageId)
+    if (existing) return existing
+    const pending = this.deliverSteer(active, request).then((response) => {
+      if (!response.ok) attempts.delete(clientMessageId)
+      return response
+    }, (error: unknown) => {
+      attempts.delete(clientMessageId)
+      throw error
+    })
+    attempts.set(clientMessageId, pending)
+    return pending
+  }
+
+  private async deliverSteer(active: ActiveTurn, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
+    if (blockedWorkspaceActivity(active.cwd)) {
+      return { ok: false, error: 'This workspace is being deleted and cannot accept new activity.' }
+    }
+    if (!isTurnSteerable(active)) {
+      warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        phase: active.phase,
+      })
+      return { ok: false, error: 'Unknown active chat turn.' }
+    }
 
     const message = request.message.trim()
-    if (!message && !request.images?.length) {
+    if (!message && !request.images?.length && !request.attachments?.length) {
       warnChatSendDebug('chat-turn-service:steer-turn-empty', {
         turnId: request.turnId,
         requestId: request.requestId,
@@ -1387,9 +1411,20 @@ export class ChatTurnService {
       return { ok: false, error: 'Cannot steer with an empty message.' }
     }
 
+    let attachedFiles: string | undefined
+    try {
+      attachedFiles = await prepareSteerFileAttachments(request.attachments)
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Unable to prepare attachments for steering.' }
+    }
     const normalizedImages = await normalizeProviderImagesForPi(request.images)
-    const steeredMessage = [message, ...normalizedImages.sourceTextParts]
-      .filter((part) => part.trim())
+    // Preparation can outlive the active turn. Never redirect these files to a
+    // replacement turn or report a partial send as accepted.
+    if (this.activeByTurnId.get(active.turnId) !== active || !isTurnSteerable(active)) {
+      return { ok: false, error: 'The active turn ended while attachments were being prepared.' }
+    }
+    const steeredMessage = [message, attachedFiles, ...normalizedImages.sourceTextParts]
+      .filter((part): part is string => Boolean(part?.trim()))
       .join('\n\n')
     if (!steeredMessage && !normalizedImages.images?.length) {
       warnChatSendDebug('chat-turn-service:steer-turn-no-supported-content', {
@@ -1799,6 +1834,7 @@ export class ChatTurnService {
   ): Promise<BrowserShellChatTurnStartResponse> {
     const message = latestUserTextFromRequest(request)
     const images = steerImagesFromRequest(request)
+    const attachments = chatSteerFileAttachments(request.request)
     logChatSendDebug('chat-turn-service:steer-existing-active-from-start', {
       requestId: request.requestId,
       existingRequestId: active.requestId,
@@ -1806,12 +1842,14 @@ export class ChatTurnService {
       messageLength: message.length,
       imageCount: images?.length ?? 0,
     })
-    if (message || images?.length) {
+    if (message || images?.length || attachments.length) {
       const response = await this.steerTurn({
         turnId: active.turnId,
         requestId: active.requestId,
         message,
+        clientMessageId: request.requestId,
         ...(images?.length ? { images } : {}),
+        ...(attachments.length ? { attachments } : {}),
       })
       if (!response.ok) return { ok: false, error: response.error }
     }

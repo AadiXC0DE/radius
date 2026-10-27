@@ -173,6 +173,8 @@ export interface ChatPageSeedSnapshot {
 export interface ChatPageQueuedMessageSnapshot {
   id: string
   text: string
+  steerBlockedReason?: string
+  steerError?: string
   inputText: string
   html: string
   imageAttachments: ChatAttachment[]
@@ -258,6 +260,8 @@ export interface ChatPageCommandResult {
   clientMessageId: string
   ok: boolean
   error?: string
+  /** A failed steer is retained by the host queue, not accepted into the turn. */
+  queued?: boolean
 }
 
 /**
