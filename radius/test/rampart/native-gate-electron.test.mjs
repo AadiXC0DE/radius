@@ -9,6 +9,7 @@ import process from 'node:process'
 import { setTimeout, clearTimeout } from 'node:timers'
 
 test('native fork text gate with the real Rampart utility worker', { timeout: 240000 }, async context => {
+  assert.match(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model'], { encoding: 'utf8' }).trim(), /^VirtualMac/, 'Run native tests inside Tart with scripts/electron-vm-tests.mjs --rampart-root')
   assert(process.env.RAMPART_NATIVE_ROOT, 'Set RAMPART_NATIVE_ROOT to the exact built Electron worktree root')
   const lane = await realpath(process.env.RAMPART_NATIVE_ROOT)
   const out = join(lane, 'src/out', process.env.ELECTRON_BUILD || 'TestingSisoLocal')
@@ -39,7 +40,7 @@ test('native fork text gate with the real Rampart utility worker', { timeout: 24
     platform: 'node', format: 'cjs', packages: 'external', outfile: join(dir, 'rampart-model-worker.js') })
   await build({ stdin: { resolveDir: root, contents: `export { NativeTextPaintGateService } from './src/main/features/rampart/native-text-gate'; export { RampartModelService } from './src/main/features/rampart/model-service'; export { toggleRampartPreview } from './src/main/features/rampart/preview-service';` },
     bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(dir, 'controller.cjs') })
-  await copyFile(join(import.meta.dirname, 'fixtures/native-gate-electron.cjs'), join(dir, 'fixture.cjs'))
+  await copyFile(join(import.meta.dirname, process.env.RAMPART_NATIVE_INK === '1' ? 'fixtures/native-ink-electron.cjs' : 'fixtures/native-gate-electron.cjs'), join(dir, 'fixture.cjs'))
   const env = { ...process.env, RAMPART_TEST_DIR: dir, RAMPART_MODEL_DIR: join(root, 'resources/rampart'),
     RADIUS_RAMPART_NATIVE_TEXT_GATE: '1',
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: { standard: true, secure: true } }]) }

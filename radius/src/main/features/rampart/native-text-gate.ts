@@ -7,9 +7,10 @@ export type TextPaintBatch = {
   requests: { id: string; text: string }[]
 }
 type GateFrame = WebFrameMain & {
+  textPaintGateVersion: number
   setTextPaintGateEnabled(enabled: boolean): Promise<boolean>
   nextTextPaintBatch(): Promise<TextPaintBatch>
-  resolveTextPaintBatch(documentId: string, results: (RampartResult & { id: string })[]): Promise<boolean>
+  resolveTextPaintBatch(documentId: string, results: (RampartResult & { id: string; unavailable?: boolean })[]): Promise<boolean>
 }
 type GateContents = WebContents & { setTextPaintGateEnabled(enabled: boolean): Promise<void> }
 type Model = { classify(texts: string[]): Promise<RampartResult[]>; stop(): void }
@@ -34,12 +35,13 @@ export type NativeGateMetrics = {
   roundTripMs: number
   staleBatches: number
   failures: number
+  retries: number
 }
 
 /** Browser-only experimental consumer of the Electron text paint gate.
  * No DOM polling, text logs, disk cache, or page-provided approvals. The native
  * gate owns exact text/document identity and stays closed on any failure.
- * This is a paint-policy primitive; the Invisible Ink UI is a separate path.
+ * Native version 2 paints Invisible Ink and handles trusted hover in Blink.
  */
 export class NativeTextPaintGateService {
   private sessions = new Map<number, Session>()
@@ -50,7 +52,8 @@ export class NativeTextPaintGateService {
 
   static supported(contents: WebContents): boolean {
     const native = contents as GateContents
-    return typeof native.setTextPaintGateEnabled === 'function' &&
+    return (native.mainFrame as GateFrame).textPaintGateVersion >= 2 &&
+      typeof native.setTextPaintGateEnabled === 'function' &&
       typeof (native.mainFrame as GateFrame).nextTextPaintBatch === 'function'
   }
 
@@ -61,11 +64,11 @@ export class NativeTextPaintGateService {
 
   async enable(contents: WebContents): Promise<void> {
     if (this.sessions.has(contents.id)) return
-    if (!NativeTextPaintGateService.supported(contents)) throw Error('This Electron build does not include the native text paint gate.')
+    if (!NativeTextPaintGateService.supported(contents)) throw Error('This Electron build needs native text paint gate version 2. Rebuild the fork before enabling this preview.')
     const session: Session = {
       contents: contents as GateContents, readers: new Map(),
       metrics: { state: 'starting', batches: 0, requests: 0, characters: 0, sensitiveSpans: 0,
-        queueWaitMs: 0, inferenceMs: 0, roundTripMs: 0, staleBatches: 0, failures: 0 },
+        queueWaitMs: 0, inferenceMs: 0, roundTripMs: 0, staleBatches: 0, failures: 0, retries: 0 },
       onCreated: (_event, { frame }) => { if (frame) this.attach(session, frame) },
       onNavigated: (...args) => {
         // Electron: event, url, statusCode, statusText, isMainFrame, processId, routingId.
@@ -164,23 +167,50 @@ export class NativeTextPaintGateService {
         const { session, reader, batch, queuedAt, done } = item
         try {
           if (!this.current(session, reader)) continue
-          const started = performance.now()
-          session.metrics.queueWaitMs += started - queuedAt
-          const results = await this.model.classify(batch.requests.map(request => request.text))
-          session.metrics.inferenceMs += performance.now() - started
-          if (!this.current(session, reader)) { session.metrics.staleBatches++; continue }
-          if (!Array.isArray(results) || results.length !== batch.requests.length ||
-              results.some((result, index) => !Array.isArray(result?.spans) || result.spans.some(span =>
-                !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 ||
-                span.start >= span.end || span.end > batch.requests[index].text.length))) throw Error('Invalid model verdict')
-          const accepted = await reader.frame.resolveTextPaintBatch(batch.documentId,
-            results.map((result, index) => ({ id: batch.requests[index].id, spans: result.spans })))
-          if (!accepted) { session.metrics.staleBatches++; continue }
-          session.metrics.batches++
-          session.metrics.requests += batch.requests.length
-          session.metrics.characters += batch.requests.reduce((sum, request) => sum + request.text.length, 0)
-          session.metrics.sensitiveSpans += results.reduce((sum, result) => sum + result.spans.length, 0)
-          session.metrics.roundTripMs += performance.now() - queuedAt
+          // Return early results immediately instead of holding visible text
+          // behind up to 24 sequential model calls. Yield between slices so
+          // native dispatch and input can make progress.
+          let acceptedAny = false
+          for (let offset = 0; offset < batch.requests.length; offset += 4) {
+            const requests = batch.requests.slice(offset, offset + 4)
+            if (!this.current(session, reader)) break
+            const started = performance.now()
+            session.metrics.queueWaitMs += started - queuedAt
+            let results: RampartResult[] | undefined
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                results = await this.model.classify(requests.map(request => request.text))
+                if (!Array.isArray(results) || results.length !== requests.length ||
+                    results.some((result, index) => !Array.isArray(result?.spans) || result.spans.some(span =>
+                      !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 ||
+                      span.start >= span.end || span.end > requests[index].text.length))) throw Error('Invalid model verdict')
+                break
+              } catch {
+                results = undefined
+                if (!this.current(session, reader)) break
+                if (!attempt) session.metrics.retries++
+              }
+            }
+            session.metrics.inferenceMs += performance.now() - started
+            if (!this.current(session, reader)) { session.metrics.staleBatches++; break }
+            if (!results) {
+              session.metrics.state = 'unavailable'; session.metrics.failures++
+              // A failed verdict does not settle an entry or approve glyphs.
+              // The native surface displays a distinct amber error underline.
+              await reader.frame.resolveTextPaintBatch(batch.documentId,
+                requests.map(request => ({ id: request.id, spans: [], unavailable: true })))
+              continue
+            }
+            const accepted = await reader.frame.resolveTextPaintBatch(batch.documentId,
+              results.map((result, index) => ({ id: requests[index].id, spans: result.spans })))
+            if (!accepted) { session.metrics.staleBatches++; continue }
+            acceptedAny = true
+            session.metrics.requests += requests.length
+            session.metrics.characters += requests.reduce((sum, request) => sum + request.text.length, 0)
+            session.metrics.sensitiveSpans += results.reduce((sum, result) => sum + result.spans.length, 0)
+            session.metrics.roundTripMs += performance.now() - queuedAt
+          }
+          if (acceptedAny) session.metrics.batches++
         } catch {
           if (this.current(session, reader)) {
             // A failed batch has no ALLOW fallback. The native cache retains it

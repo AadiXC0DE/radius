@@ -12,6 +12,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 class Frame {
+  textPaintGateVersion = 2
   processId = 1
   routingId = 1
   detached = false
@@ -166,7 +167,7 @@ for (const kind of ['failure', 'malformed'] as const) {
     await f.service.enable(f.contents)
     f.frame.push(batch())
     await setImmediate()
-    assert.equal(f.frame.replies.length, 0)
+    assert.deepEqual(f.frame.replies[0]?.results, [{ id: '9007199254740993', spans: [], unavailable: true }])
     assert.equal(f.frame.enabled, true)
     assert.equal(f.service.metrics(f.contents)?.state, 'unavailable')
     assert.equal(f.service.metrics(f.contents)?.failures, 1)
@@ -209,4 +210,41 @@ test('a frame destroyed before its creation event is delivered is ignored', asyn
   await setImmediate()
   assert.equal(f.frame.replies.length, 1)
   assert.equal(f.service.metrics(f.contents)?.failures, 0)
+})
+
+
+test('early native results paint before the rest of a large batch finishes', async context => {
+  const tail = deferred<{ spans: never[] }[]>()
+  let calls = 0
+  const f = fixture(async texts => ++calls === 1 ? texts.map(() => ({ spans: [] })) : tail.promise)
+  context.after(() => f.service.stop())
+  await f.service.enable(f.contents)
+  f.frame.push({ enabled: true, documentId: 'large', requests: Array.from({ length: 6 }, (_, i) => ({ id: String(i), text: 'Public '+i })) })
+  await setImmediate()
+  assert.equal(f.frame.replies.length, 1)
+  assert.equal(f.frame.replies[0].results.length, 4)
+  tail.resolve([{ spans: [] }, { spans: [] }])
+  await setImmediate()
+  assert.equal(f.service.metrics(f.contents)?.requests, 6)
+})
+
+test('transient model failure is retried without approving or abandoning the text', async context => {
+  let calls = 0
+  const f = fixture(async () => { if (++calls === 1) throw Error('Transient'); return [{ spans: [] }] })
+  context.after(() => f.service.stop())
+  await f.service.enable(f.contents)
+  f.frame.push(batch())
+  await setImmediate()
+  assert.equal(calls, 2)
+  assert.deepEqual(f.frame.replies[0].results, [{ id: '9007199254740993', spans: [] }])
+  assert.equal(f.service.metrics(f.contents)?.retries, 1)
+  assert.equal(f.service.metrics(f.contents)?.failures, 0)
+})
+
+
+test('older forks cannot interpret a failed scan as an empty approval', async () => {
+  const f = fixture(async () => [{ spans: [] }])
+  f.frame.textPaintGateVersion = 1
+  await assert.rejects(f.service.enable(f.contents), /version 2/)
+  assert.equal(f.frame.enabled, false)
 })

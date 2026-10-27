@@ -49,6 +49,9 @@ port.on('message', event => {
       for (const text of message.texts) results.push({ spans: browserSpans(text, await classifier.check(text)) })
       port.postMessage({ id: message.id, ok: true, results })
     } catch {
+      // A transient asset/runtime startup failure must not poison all future
+      // retries through a permanently rejected initialization promise.
+      gate = undefined
       // Page text, decisions, and exception contents must never reach logs.
       port.postMessage({ id: message.id, ok: false })
     }

@@ -117,7 +117,13 @@ export class RampartPreviewService {
 }
 
 const previewService = new RampartPreviewService()
-const nativeGate = new NativeTextPaintGateService(new RampartModelService())
+const nativeModel = new RampartModelService()
+const nativeGate = new NativeTextPaintGateService(nativeModel)
+// Warm the local runtime while the opted-in dev app opens, before the user
+// activates text withholding on their first page. No page content is read.
+if (process.env.RADIUS_RAMPART_NATIVE_TEXT_GATE === '1') {
+  void app.whenReady().then(() => nativeModel.classify([])).catch(() => {})
+}
 app.once('will-quit', () => {
   previewService.stop()
   void nativeGate.stop().catch(() => {})

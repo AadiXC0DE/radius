@@ -3,8 +3,18 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { createRampartPreview } from '../../src/main/features/rampart/preview-page.ts'
 import { browserSpans } from '../../src/main/features/rampart/model-policy.ts'
+
 import { getShortcut, BROWSER_SHORTCUTS, normalizeAcceleratorForCompare } from '../../src/shared/shortcuts/contracts.ts'
 import type { GateDecision } from '@nationaldesignstudio/rampart-edge'
+
+test('localized validator PII preserves its surrounding public paragraph', () => {
+  const text = 'Public update. My SSN is 452-78-1934. More public text.'
+  const start = text.indexOf('452-78-1934')
+  const decision = { model: {}, verdict: 'BLOCK', spans: [
+    { start, end: start + 11, source: 'validator' },
+  ] } as unknown as GateDecision
+  assert.deepEqual(browserSpans(text, decision), [{ start, end: start + 11 }])
+})
 
 async function withPage(html: string, run: (page: JSDOM) => Promise<void> | void) {
   const page = new JSDOM(html, { url: 'https://fictional.example/' })

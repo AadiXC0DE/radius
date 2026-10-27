@@ -6,6 +6,8 @@ const { createServer } = require('node:http')
 const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { URL } = require('node:url')
+const { execFileSync } = require('node:child_process')
+assert.match(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model'], { encoding: 'utf8' }).trim(), /^VirtualMac/, 'Run native tests inside Tart')
 const dir = process.env.RAMPART_TEST_DIR
 const { NativeTextPaintGateService, RampartModelService, toggleRampartPreview } = require(join(dir, 'controller.cjs'))
 app.setPath('userData', join(dir, 'profile'))
@@ -31,11 +33,8 @@ async function until(test, description, timeout = 15000) {
 }
 app.whenReady().then(async () => {
   app.setActivationPolicy('accessory')
-  const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
-  assert(display, 'Run with the leased virtual-display wrapper')
-  assert(display.displayFrequency >= 100)
-  assert.equal(display.bounds.x, Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_X))
-  assert.equal(display.bounds.y, Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_Y))
+  const display = screen.getPrimaryDisplay()
+  result.display = { bounds: display.bounds, scaleFactor: display.scaleFactor, frequency: display.displayFrequency }
   server = createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' })
     if (request.url === '/child') {
@@ -57,7 +56,7 @@ app.whenReady().then(async () => {
   const warmStart = performance.now(); await model.classify(['Public toolbar stays usable'])
   result.modelWarmupMs = performance.now() - warmStart
   async function createNativeTab() {
-    window = new BrowserWindow({ show: false, x: display.bounds.x + 20, y: display.bounds.y + 20, width: 900, height: 900,
+    window = new BrowserWindow({ show: false, x: display.bounds.x + 20, y: display.bounds.y + 20, width: 900, height: Math.min(900, display.workArea.height - 40),
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
       browserTabSessionWindow: { version: 3, tabs: [{ id: 'native-gate', url: 'about:blank' }], groups: [], activeTabId: 'native-gate' },
       browserTabSessionOptions: { maxTabs: 1 } })
