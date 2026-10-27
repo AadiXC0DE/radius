@@ -1411,7 +1411,8 @@ function ShellChatSurfaceControllerHost({
                 onRestoreQuoteAttachments={restoreQuoteAttachments}
                 runtime={runtime}
                 session={session}
-                showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
+                showBranchDropdown={showBranchControls && presentation === 'fullscreen'
+                  && userMessageEntries.length === 0 && transcriptAgentRuns.length === 0 && !isStreaming}
                 showIntelligence={showIntelligence}
                 showSpeed={showSpeed}
                 speedOptions={speedOptions}

@@ -2063,10 +2063,9 @@ function ChatInternalPage({
     resolvedChatId,
     isStartSurface,
   )
-  // Adopt the conversation's composer layout before it starts moving. Adding
-  // the branch row at logo cleanup changes its height and snaps it upward.
+  // Project controls belong to the empty state, not the conversation composer.
   const shouldUseStartComposerController = isStartSurface
-  const shouldRenderStartComposerControls = isStartSurface
+  const shouldRenderStartComposerControls = isStartSurface && !isStartSubmitPending
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
@@ -3899,7 +3898,7 @@ function ChatInternalPage({
     editor: editorFeature,
     shortcuts: undefined,
     focusHint: COMPOSER_FOCUS_HINT,
-    showBranchDropdown: true,
+    showBranchDropdown: false,
     branchLifecycleStatus: isWorktreeCreating
       ? 'loading'
       : isWorktreeFailed

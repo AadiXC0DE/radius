@@ -2172,7 +2172,12 @@ html, body, #app {
   margin: 0 var(--chat-project-strip-inset, 22px) -12px;
   padding: 6px 10px 18px;
   border-radius: 18px 18px 0 0;
-  background: var(--chat-surface-muted, #f6f6f6);
+  /* This strip overlays the transcript, so a translucent hover token leaks text. */
+  background: #f0f0f0;
+}
+
+:is(.dark, [data-theme='dark']) .chat-input-project-strip.newtab-controls {
+  background: #292929;
 }
 
 .internal-chat-surface {
