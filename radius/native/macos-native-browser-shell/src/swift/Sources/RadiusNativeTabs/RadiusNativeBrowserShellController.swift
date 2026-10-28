@@ -2042,6 +2042,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var tearOutTargetPreview: RadiusNativeTearOutTargetPreview?
   private var tearOutTargetGhostView: RadiusNativeTabRowView?
   private var collapsedSidebarOverlayVisible = false
+  private var collapsedSidebarOverlayCanResumeOnHover = false
   private var collapsedSidebarOverlayHideWorkItem: DispatchWorkItem?
   private var collapsedGroupDwellID: String?
   private var collapsedGroupDwellWorkItem: DispatchWorkItem?
@@ -2281,6 +2282,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       minimumWidth: state.sidebarMinimumWidth, maximumWidth: Double(metrics.sidebarMaximumWidth))
     collapsedSidebarOverlayVisible = sidebarCollapsed && source.collapsedSidebarOverlayVisible
       && !source.state.contentFullscreen && !state.contentFullscreen
+    collapsedSidebarOverlayCanResumeOnHover = false
     // An old destination hide/reveal animation must not resume after handoff.
     // Only settle the outer chrome; the live space pager retains its own motion.
     for key in ["chrome:sidebar", "chrome:sidebar-opacity",
@@ -2863,12 +2865,21 @@ final class RadiusNativeBrowserShellController: NSObject {
       ? RadiusNativeFloatingSidebarBackdrop.windowInset : 0
   }
 
-  // Keep a narrow hover corridor from the reveal edge to the inset card.
+  private var revealedSidebarFrame: CGRect {
+    let inset = floatingSidebarInset
+    return CGRect(x: inset, y: inset,
+      width: CGFloat(metrics.sidebarWidth) + (inset > 0
+        ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : 0),
+      height: max(0, rootView.bounds.height - inset * 2))
+  }
+
+  // Keep a stable hover corridor from the reveal edge to the inset card.
+  // The animated frame starts offscreen and must not shrink this region.
   // It never catches clicks; those still dismiss and reach the page.
   private var sidebarOverlayHoverFrame: CGRect {
-    CGRect(x: rootView.bounds.minX, y: sidebarView.frame.minY,
-      width: max(0, sidebarView.frame.maxX - rootView.bounds.minX),
-      height: sidebarView.frame.height)
+    let frame = revealedSidebarFrame
+    return CGRect(x: rootView.bounds.minX, y: frame.minY,
+      width: max(0, frame.maxX - rootView.bounds.minX), height: frame.height)
   }
 
   private var sidebarOverlayInteractionInProgress: Bool {
@@ -2961,6 +2972,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // presentation in one layout pass; the existing pointer-exit path hides it.
     collapsedSidebarOverlayVisible = collapsed && revealOverlay &&
       !state.contentFullscreen
+    collapsedSidebarOverlayCanResumeOnHover = false
     layoutChrome(animated: animated)
     emit(.setSidebarCollapsed(collapsed: collapsed))
   }
@@ -3510,6 +3522,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       collapsedSidebarOverlayHideWorkItem?.cancel()
       collapsedSidebarOverlayHideWorkItem = nil
       collapsedSidebarOverlayVisible = false
+      collapsedSidebarOverlayCanResumeOnHover = false
     }
     let clampedPresentation = sidebarPresentationState.clamped(
       minimumWidth: max(state.sidebarMinimumWidth, style.metrics.sidebarMinimumWidth),
@@ -3787,10 +3800,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     return true
   }
 
-  func hideCollapsedSidebarOverlay() -> Bool {
+  func hideCollapsedSidebarOverlay(allowHoverResume: Bool = false) -> Bool {
     guard isAttached else { return false }
     collapsedSidebarOverlayHideWorkItem?.cancel()
     collapsedSidebarOverlayHideWorkItem = nil
+    collapsedSidebarOverlayCanResumeOnHover = allowHoverResume
     guard collapsedSidebarOverlayVisible else { return true }
     collapsedSidebarOverlayVisible = false
     layoutChrome(animated: true)
@@ -3803,6 +3817,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       true else { return false }
     collapsedSidebarOverlayHideWorkItem?.cancel()
     collapsedSidebarOverlayHideWorkItem = nil
+    collapsedSidebarOverlayCanResumeOnHover = false
     guard !collapsedSidebarOverlayVisible else { return true }
     collapsedSidebarOverlayVisible = true
     layoutChrome(animated: true)
@@ -3853,15 +3868,25 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard sidebarCollapsed else { return event }
     let point = rootView.convert(event.locationInWindow, from: nil)
     guard point.x.isFinite, point.y.isFinite else { return event }
-    if (event.type == .mouseMoved || event.type == .mouseEntered), !collapsedSidebarOverlayVisible,
-      rootView.bounds.contains(point), point.x <= rootView.bounds.minX + 4,
-      point.y >= rootView.bounds.minY + 8, point.y <= rootView.bounds.maxY - 8,
+    let hoverEvent = event.type == .mouseMoved || event.type == .mouseEntered
+    let inRevealEdge = point.x <= rootView.bounds.minX + 4
+      && point.y >= rootView.bounds.minY + 8 && point.y <= rootView.bounds.maxY - 8
+    // Only a pointer-exit dismissal can reverse on the departing card. Once
+    // it is offscreen, ordinary page hover must use the reveal edge again.
+    let returningToCard = collapsedSidebarOverlayCanResumeOnHover
+      && motionCoordinator.hasFrameAnimation(key: "chrome:sidebar")
+      && sidebarView.alphaValue > 0 && sidebarView.frame.contains(point)
+    if hoverEvent, !collapsedSidebarOverlayVisible,
+      rootView.bounds.contains(point), inRevealEdge || returningToCard,
       !sidebarOverlayInteractionInProgress {
       _ = revealCollapsedSidebarOverlay()
     }
+    if event.type == .leftMouseDown || event.type == .rightMouseDown ||
+      (event.type == .keyDown && event.keyCode == 53) {
+      collapsedSidebarOverlayCanResumeOnHover = false
+    }
     guard floatingSidebarPresented else { return event }
-    let inHoverCorridor = (event.type == .mouseMoved || event.type == .mouseEntered)
-      && sidebarOverlayHoverFrame.contains(point)
+    let inHoverCorridor = hoverEvent && sidebarOverlayHoverFrame.contains(point)
     if (sidebarView.frame.contains(point) || inHoverCorridor), event.type != .keyDown {
       collapsedSidebarOverlayHideWorkItem?.cancel()
       collapsedSidebarOverlayHideWorkItem = nil
@@ -3920,6 +3945,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     collapsedSidebarOverlayHideWorkItem?.cancel()
     collapsedSidebarOverlayHideWorkItem = nil
     collapsedSidebarOverlayVisible = false
+    collapsedSidebarOverlayCanResumeOnHover = false
     dragGhostView?.removeFromSuperview()
     dragGhostView = nil
     groupDragOverlayView?.removeFromSuperview()
@@ -4114,7 +4140,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard floatingSidebarPresented, !sidebarOverlayInteractionInProgress,
       pointInRoot.x.isFinite, pointInRoot.y.isFinite,
       !sidebarOverlayHoverFrame.contains(pointInRoot) else { return false }
-    return hideCollapsedSidebarOverlay()
+    return hideCollapsedSidebarOverlay(allowHoverResume: true)
   }
 
   private func layoutChrome(animated: Bool) {
@@ -4179,14 +4205,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       : retainedProjection?.visibleGroupId
     sidebarScene = scene
     let sidebarInset = floatingSidebarInset
-    let sidebarPresentationWidth = sidebarWidth + (sidebarInset > 0
-      ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : 0)
-    let sidebarTargetFrame = CGRect(
-        x: sidebarPresented ? sidebarInset : -sidebarPresentationWidth,
-        y: sidebarInset,
-        width: sidebarPresentationWidth,
-        height: max(0, rootView.bounds.height - sidebarInset * 2)
-      )
+    var sidebarTargetFrame = revealedSidebarFrame
+    if !sidebarPresented { sidebarTargetFrame.origin.x = -sidebarTargetFrame.width }
     // State acknowledgements and unrelated layout passes may arrive before the
     // next display tick. Keep a same-target toggle alive instead of snapping it
     // to the end. Changed geometry (live resize) and Reduced Motion still settle
@@ -4201,7 +4221,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       durationMilliseconds: motion.fastDurationMilliseconds,
       configuration: motion,
       preserveActiveAnimation: preserveSidebarMotion
-    )
+    ) { [weak self] in
+      self?.collapsedSidebarOverlayCanResumeOnHover = false
+    }
     sidebarView.isHidden = false
     let creatingSpace = spaceCreationActive
     if state.contentFullscreen { spaceCreationView.dismissProfileInfo() }
