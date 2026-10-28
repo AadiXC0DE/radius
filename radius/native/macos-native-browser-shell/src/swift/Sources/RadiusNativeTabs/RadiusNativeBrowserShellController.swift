@@ -1903,6 +1903,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var sidebarOverlayEventMonitor: Any?
   private var spaceSwipe = RadiusNativeSpaceSwipe()
   private var sidebarChromeWasFloating = false
+  private var sidebarNavigationFrame: CGRect = .zero
+  private var sidebarCopyFrame: CGRect = .zero
   private let windowBackdropView = RadiusNativeWindowBackdropView(frame: .zero)
   private var windowBackdropPath: CGPath = CGMutablePath()
   private var pendingWindowBackdropPath: CGPath = CGMutablePath()
@@ -2285,10 +2287,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     collapsedSidebarOverlayCanResumeOnHover = false
     // An old destination hide/reveal animation must not resume after handoff.
     // Only settle the outer chrome; the live space pager retains its own motion.
-    for key in ["chrome:sidebar", "chrome:sidebar-opacity",
-      "chrome:floating-sidebar", "chrome:floating-sidebar-opacity"] {
-      motionCoordinator.remove(key: key)
-    }
+    motionCoordinator.remove(key: "chrome:sidebar")
     return collapsedChanged
   }
 
@@ -2860,6 +2859,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarCollapsed && sidebarPresented && !state.contentFullscreen
   }
 
+  // Logical dismissal commits immediately, but chrome must remain mounted and
+  // opaque until its presentation has actually left the window.
+  private var sidebarVisuallyPresented: Bool {
+    !state.contentFullscreen && (sidebarPresented || sidebarView.frame.maxX > 0)
+  }
+
   private var floatingSidebarInset: CGFloat {
     sidebarCollapsed && !state.contentFullscreen
       ? RadiusNativeFloatingSidebarBackdrop.windowInset : 0
@@ -3083,6 +3088,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarView.onPresentationGeometryChanged = { [weak self] in
       guard let self else { return }
       self.updateSpacePageEligibility()
+      self.presentSidebarChrome()
     }
     rootView.addSubview(windowBackdropView)
     sidebarView.setAccessibilityElement(true)
@@ -4213,16 +4219,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     // immediately; repeated toggles retarget from the current presented frame.
     let animateSidebar = animated && !state.contentFullscreen
     let preserveSidebarMotion = !state.contentFullscreen
-    motionCoordinator.setFrameEased(
+    motionCoordinator.setSidebarFrame(
       sidebarTargetFrame,
       for: sidebarView,
       key: "chrome:sidebar",
       animated: animateSidebar,
-      durationMilliseconds: motion.fastDurationMilliseconds,
       configuration: motion,
       preserveActiveAnimation: preserveSidebarMotion
     ) { [weak self] in
       self?.collapsedSidebarOverlayCanResumeOnHover = false
+      self?.presentSidebarChrome()
     }
     sidebarView.isHidden = false
     let creatingSpace = spaceCreationActive
@@ -4240,7 +4246,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       height: max(0, sidebarView.bounds.height - creationTop - RadiusNativeSidebarBrowserGeometry.footerHeight))
     let accent = NSColor.radiusHex(creatingSpace ? spaceCreationView.colorHex : state.accentColor,
       fallback: .controlAccentColor)
-    let floatingSidebar = floatingSidebarPresented
+    let floatingSidebar = sidebarCollapsed && sidebarVisuallyPresented
     let floatingSidebarMode = sidebarCollapsed && !state.contentFullscreen
     sidebarRevealEdge.frame = CGRect(x: 0, y: 8, width: 4, height: max(0, rootView.bounds.height - 16))
     sidebarRevealEdge.isHidden = !sidebarCollapsed || sidebarPresented || state.contentFullscreen
@@ -4248,20 +4254,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarView.layer?.cornerRadius = sidebarView.floatingCornerRadius
     sidebarView.layer?.masksToBounds = sidebarCollapsed
     sidebarView.layer?.zPosition = floatingSidebarMode ? RadiusNativeChromeLayer.floatingSidebar : 0
-    // Keep the material mounted during the exit animation; frame and opacity
-    // share the sidebar target, not its in-flight presentation frame.
+    // The material and header controls follow the sidebar's presentation frame
+    // in one callback; no independent fade can erase them during dismissal.
     floatingSidebarBackdrop.isHidden = !floatingSidebarMode
     if floatingSidebarMode {
       floatingSidebarBackdrop.update(theme: .init(accentColor: radiusChromeTint(accent)), dark: state.dark)
     }
-    motionCoordinator.setFrameEased(sidebarTargetFrame, for: floatingSidebarBackdrop,
-      key: "chrome:floating-sidebar", animated: animateSidebar,
-      durationMilliseconds: motion.fastDurationMilliseconds, configuration: motion,
-      preserveActiveAnimation: preserveSidebarMotion)
-    motionCoordinator.setOpacityEased(floatingSidebar ? 1 : 0, for: floatingSidebarBackdrop,
-      key: "chrome:floating-sidebar-opacity", animated: animateSidebar,
-      durationMilliseconds: motion.fastDurationMilliseconds, configuration: motion,
-      preserveActiveAnimation: preserveSidebarMotion)
     navigationControlsView.layer?.zPosition = floatingSidebar
       ? RadiusNativeChromeLayer.floatingSidebarControls : RadiusNativeChromeLayer.controls
     let browserChromeHidden = state.contentFullscreen
@@ -4300,15 +4298,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     windowBackdropView.update(path: pendingWindowBackdropPath)
     windowBackdropView.updateTheme(.init(accentColor: radiusChromeTint(accent)), dark: state.dark)
     sidebarView.setAccessibilityHidden(!sidebarPresented)
-    motionCoordinator.setOpacityEased(
-      sidebarPresented ? 1 : 0,
-      for: sidebarView,
-      key: "chrome:sidebar-opacity",
-      animated: animateSidebar,
-      durationMilliseconds: motion.fastDurationMilliseconds,
-      configuration: motion,
-      preserveActiveAnimation: preserveSidebarMotion
-    )
     sidebarResizeHandle.sidebarWidth = sidebarWidth
     sidebarResizeHandle.minimumWidth = CGFloat(state.sidebarMinimumWidth)
     sidebarResizeHandle.maximumWidth = CGFloat(metrics.sidebarMaximumWidth)
@@ -4490,8 +4479,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       let trailingExtension = floatingSidebarMode ? max(0, addressRight - navigationFrame.maxX) : 0
       navigationControlsView.sidebarTrailingExtension = trailingExtension
       navigationFrame.size.width += trailingExtension
+      sidebarNavigationFrame = navigationFrame
       navigationControlsView.frame = navigationFrame
-      navigationControlsView.isHidden = !sidebarPresented
+      navigationControlsView.isHidden = !sidebarVisuallyPresented
       navigationControlsView.update(
         activeTab: creatingSpace ? nil : activeTab,
         sidebarCollapsed: sidebarCollapsed,
@@ -4765,13 +4755,14 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth)
     sidebarSearchView.frame = sidebarAddress
-    sidebarSearchView.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarPresented || browserChromeHidden
+    sidebarSearchView.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarVisuallyPresented || browserChromeHidden
     sidebarSearchView.update(presentation: state.addressBarPresentation, activeTab: activeTab,
       dark: state.dark, accentColor: accent, accessibilityScope: "sidebar")
     sidebarSearchView.configureURLSurface(nil, theme: .init(dark: state.dark), trailingTextReserve: 60)
     sidebarSearchView.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(state.dark ? 0.12 : 0.07).cgColor
-    sidebarCopyButton.frame = CGRect(x: sidebarAddress.maxX - 58 + sidebarInset,
+    sidebarCopyFrame = CGRect(x: sidebarAddress.maxX - 58 + sidebarInset,
       y: sidebarAddress.midY - 12 + sidebarInset, width: 24, height: 24)
+    sidebarCopyButton.frame = sidebarCopyFrame
     sidebarPageButton.frame = CGRect(x: sidebarAddress.maxX - 30, y: sidebarAddress.midY - 12, width: 24, height: 24)
     sidebarPageButton.isHidden = creatingSpace || activePaneToolbarPresentation != nil
     sidebarCopyButton.updateLink(tabId: activeTab?.tabId, url: activeTab?.url ?? "", reducedMotion: reducedMotion)
@@ -4783,7 +4774,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.addSubview(sidebarCopyButton, positioned: .above, relativeTo: nil)
     sidebarCopyButton.layer?.zPosition = floatingSidebar
       ? RadiusNativeChromeLayer.floatingSidebarControls : RadiusNativeChromeLayer.controls
-    sidebarCopyButton.isHidden = creatingSpace || !sidebarPresented || browserChromeHidden
+    sidebarCopyButton.isHidden = creatingSpace || !sidebarVisuallyPresented || browserChromeHidden
 
     reconcileRows(
       scene: scene,
@@ -4826,6 +4817,29 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     sidebarChromeWasFloating = floatingSidebarMode
     if floatingSidebar { orderOmniboxAbovePageSurfaces() }
+    presentSidebarChrome()
+  }
+
+  private func presentSidebarChrome() {
+    guard isAttached else { return }
+    let visible = sidebarVisuallyPresented
+    let offset = CGPoint(x: sidebarView.frame.minX - floatingSidebarInset,
+      y: sidebarView.frame.minY - floatingSidebarInset)
+    sidebarView.alphaValue = visible ? 1 : 0
+    floatingSidebarBackdrop.frame = sidebarView.frame
+    floatingSidebarBackdrop.alphaValue = visible ? 1 : 0
+    // Pin/unpin keeps the toggle under the pointer. The presented top inset
+    // tracks that small geometry change, while horizontal drawer travel and
+    // overshoot still carry the whole navigation row with the card.
+    navigationControlsView.frame = sidebarNavigationFrame.offsetBy(
+      dx: sidebarView.frame.minX - sidebarView.frame.minY, dy: 0)
+    sidebarCopyButton.frame = sidebarCopyFrame.offsetBy(dx: offset.x, dy: offset.y)
+    urlBarSurfaces.presentSidebar(offset: offset, hidden: !visible)
+    if !visible {
+      navigationControlsView.isHidden = true
+      sidebarSearchView.isHidden = true
+      sidebarCopyButton.isHidden = true
+    }
   }
 
   private func placeURLBarView(_ view: NSView, frameInRoot: CGRect) {
@@ -4896,7 +4910,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       guard let frame = geometry.omniboxSurfaceFrame, !frame.isEmpty else { return }
       var flags = RadiusNativeURLBarVisibility()
       flags.sidebar = true
-      flags.hidden = hidden || (flags.sidebar && !sidebarPresented)
+      flags.hidden = hidden || (flags.sidebar && !sidebarVisuallyPresented)
       flags.editorActive = !flags.sidebar && omniboxEditorView.isInlinePresentationActive && omniboxEditorView.activeTargetTabId == target.tabID
         && omniboxEditorView.activeTargetCellId == target.cellID
       flags.bookmarkPopoverActive = isCommandPending(.openBookmarkEditor, tabId: target.tabID)
@@ -4929,7 +4943,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         shortcuts: context.pane.focused && state.activeTabId == target.tabID)
     }
     urlBarSurfaces.update(root: rootView, above: browserCardChromeView, snapshots: snapshots,
-      floatingSidebar: floatingSidebarPresented)
+      floatingSidebar: sidebarCollapsed && sidebarVisuallyPresented)
     refreshURLBarPopoverSources()
   }
 

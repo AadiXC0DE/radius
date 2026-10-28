@@ -1,0 +1,88 @@
+import AppKit
+import Motion
+import QuartzCore
+
+/// One display-clock owner for the entire drawer. Opening has a small spring
+/// overshoot; dismissal remains opaque and travels offscreen in one interaction.
+@MainActor
+final class RadiusSidebarDrawerMotion {
+  private weak var view: NSView?
+  private let clock: RadiusRowAnimationClock
+  private let spring: SpringAnimation<Double>
+  private let ease: BasicAnimation<Double>
+  private var fromFrame: CGRect
+  private var target: CGRect
+  private var elapsed: Double = 0
+  private var duration: Double = 0
+  private var revealing = false
+  private var completion: (() -> Void)?
+
+  init(view: NSView, clock: RadiusRowAnimationClock) {
+    self.view = view; self.clock = clock
+    fromFrame = view.frame; target = view.frame
+    spring = SpringAnimation(initialValue: 0, environment: view)
+    spring.configure(response: RadiusNativeMotionConfiguration.sidebarSpringResponse,
+      dampingRatio: RadiusNativeMotionConfiguration.sidebarSpringDampingRatio)
+    spring.resolvingEpsilon = 0.000000001
+    ease = BasicAnimation(easingFunction: EasingFunction(
+      bezier: Bezier<Double>(x1: 0.25, y1: 0.1, x2: 0.25, y2: 1)), environment: view)
+    ease.resolvingEpsilon = 0.000000001
+    spring.onValueChanged(disableActions: true) { [weak self] in self?.present($0) }
+    ease.onValueChanged(disableActions: true) { [weak self] in self?.present($0) }
+  }
+
+  func owns(_ view: NSView) -> Bool { self.view === view }
+  var isAnimating: Bool { clock.contains(self) }
+
+  func retarget(to frame: CGRect, animated: Bool, preserveActiveAnimation: Bool,
+    configuration: RadiusNativeMotionConfiguration, completion: (() -> Void)?) {
+    guard let view else { return }
+    self.completion = completion
+    if preserveActiveAnimation && !configuration.reducedMotion && view.window != nil,
+      isAnimating && target == frame { return }
+    let current = view.frame
+    clock.stop(self)
+    target = frame
+    guard animated && !configuration.reducedMotion && view.window != nil && current != frame else {
+      finish(); return
+    }
+    fromFrame = current
+    // Pin/unpin changes only the card's inset. Reserve the bounce for a reveal
+    // from offscreen; reversals start at the actual frame without extra travel.
+    revealing = frame.minX >= 0 && current.minX < 0
+    elapsed = 0
+    duration = (revealing ? RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds
+      : configuration.fastDurationMilliseconds) / 1_000
+    spring.updateValue(to: 0); spring.velocity = 0; spring.toValue = 1
+    ease.fromValue = 0; ease.toValue = 1; ease.duration = duration; ease.reset()
+    guard clock.start(self, view: view, tick: { [weak self] delta in
+      guard let self else { return }
+      self.elapsed += delta
+      if self.elapsed + 0.000000001 >= self.duration { self.finish(); return }
+      if self.revealing { self.spring.tick(frame: AnimationFrame(delta)) }
+      else { self.ease.tick(frame: AnimationFrame(delta)) }
+    }) else { finish(); return }
+  }
+
+  private func present(_ value: Double) {
+    let t = CGFloat(value)
+    view?.frame = CGRect(
+      x: fromFrame.minX + (target.minX - fromFrame.minX) * t,
+      y: fromFrame.minY + (target.minY - fromFrame.minY) * t,
+      width: fromFrame.width + (target.width - fromFrame.width) * t,
+      height: fromFrame.height + (target.height - fromFrame.height) * t)
+  }
+
+  private func finish() {
+    clock.stop(self)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    view?.frame = target
+    CATransaction.commit()
+    let callback = completion; completion = nil; callback?()
+  }
+
+  func stop(at frame: CGRect? = nil) {
+    clock.stop(self); completion = nil
+    if let frame { target = frame; view?.frame = frame }
+  }
+}
