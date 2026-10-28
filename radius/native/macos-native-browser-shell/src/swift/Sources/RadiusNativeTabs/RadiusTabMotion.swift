@@ -321,6 +321,7 @@ final class RadiusTabMotionCoordinator {
   private let rowClock: RadiusRowAnimationClock
   private var frameSprings: [String: RadiusFrameSpring] = [:]
   private var frameEasings: [String: RadiusFrameEase] = [:]
+  private var drawerMotions: [String: RadiusSidebarDrawerMotion] = [:]
   private var opacitySprings: [String: RadiusScalarSpring] = [:]
   private var rowOpacityEasings: [String: RadiusRowOpacityEase] = [:]
 
@@ -417,8 +418,18 @@ final class RadiusTabMotionCoordinator {
     )
   }
 
+  func setSidebarFrame(_ frame: CGRect, for view: NSView, key: String, animated: Bool,
+    configuration: RadiusNativeMotionConfiguration, preserveActiveAnimation: Bool,
+    completion: (() -> Void)? = nil) {
+    if drawerMotions[key]?.owns(view) == false { drawerMotions.removeValue(forKey: key)?.stop() }
+    let drawer = drawerMotions[key] ?? RadiusSidebarDrawerMotion(view: view, clock: rowClock)
+    drawerMotions[key] = drawer
+    drawer.retarget(to: frame, animated: animated, preserveActiveAnimation: preserveActiveAnimation,
+      configuration: configuration, completion: completion)
+  }
+
   func hasFrameAnimation(key: String) -> Bool {
-    frameEasings[key].map { rowClock.contains($0) } ?? false
+    (drawerMotions[key]?.isAnimating ?? false) || (frameEasings[key].map { rowClock.contains($0) } ?? false)
   }
 
   func setOpacity(
@@ -461,6 +472,7 @@ final class RadiusTabMotionCoordinator {
   func renameKey(from: String, to: String) {
     guard from != to else { return }
     remove(key: to)
+    drawerMotions[to] = drawerMotions.removeValue(forKey: from)
     frameSprings[to] = frameSprings.removeValue(forKey: from)
     frameEasings[to] = frameEasings.removeValue(forKey: from)
     opacitySprings[to] = opacitySprings.removeValue(forKey: from)
@@ -468,6 +480,7 @@ final class RadiusTabMotionCoordinator {
   }
 
   func remove(key: String) {
+    drawerMotions.removeValue(forKey: key)?.stop()
     rowOpacityEasings.removeValue(forKey: key)?.stop()
     frameSprings.removeValue(forKey: key)?.stop()
     frameEasings.removeValue(forKey: key)?.stop()
@@ -475,11 +488,14 @@ final class RadiusTabMotionCoordinator {
   }
 
   func stopFrame(key: String, at frame: CGRect? = nil) {
+    drawerMotions[key]?.stop(at: frame)
     frameSprings[key]?.stop(at: frame)
     frameEasings[key]?.stop(at: frame)
   }
 
   func removeAll() {
+    for drawer in drawerMotions.values { drawer.stop() }
+    drawerMotions.removeAll()
     for easing in rowOpacityEasings.values { easing.stop() }
     rowOpacityEasings.removeAll()
     for spring in frameSprings.values { spring.stop() }
