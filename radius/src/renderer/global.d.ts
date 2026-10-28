@@ -67,7 +67,6 @@ import type {
 import type {
   BrowserShellOpenPagePopupWindowRequest,
   BrowserShellOpenPagePopupWindowResponse,
-  BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import type {
   DeepPartial,
@@ -2165,7 +2164,6 @@ declare global {
         request: BrowserShellOpenPagePopupWindowRequest,
       ) => Promise<BrowserShellOpenPagePopupWindowResponse>
       openBrowserWindowForTest: () => Promise<BrowserShellOpenPagePopupWindowResponse>
-      onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
       getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>

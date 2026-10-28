@@ -86,6 +86,7 @@
     "test:restored-session-population-e2e": "node --test test/tabs/restored-session-population-radius-e2e.test.mjs",
     "test:restored-pinned-favicons-e2e": "node --test test/native-shell/restored-pinned-favicons-electron.test.mjs",
     "test:pinned-tab-reorder-e2e": "node --test test/tabs/pinned-reorder-radius-e2e.test.mjs",
+    "test:popup-lifecycle-e2e": "node --test test/tabs/popup-lifecycle-radius-e2e.test.mjs",
     "test:shortcuts:e2e": "node --test test/tabs/shortcut-routing-radius-e2e.test.mjs",
     "test:pip:e2e": "node --test test/pip/picture-in-picture-radius-e2e.test.mjs",
     "test:workos-auth-popup-e2e": "node --test test/workos-auth/oauth-popup-completion-radius-e2e.test.mjs",
