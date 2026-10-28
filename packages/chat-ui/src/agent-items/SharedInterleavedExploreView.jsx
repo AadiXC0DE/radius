@@ -864,7 +864,7 @@ function commandOutputFromTool(item) {
     const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command';
     const stdout = commandOutputToString(success.stdout ?? error.stdout);
     const stderr = commandOutputToString(success.stderr ?? error.stderr);
-    const content = commandOutputToString(success.content ?? error.content);
+    const content = commandOutputToString(success.content ?? error.content ?? success.text ?? error.message);
     const output = stdout || stderr || content || commandOutputToString(streamingOutput);
     const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined;
     const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined;

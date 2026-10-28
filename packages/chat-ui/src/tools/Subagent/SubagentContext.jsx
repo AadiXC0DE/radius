@@ -1,7 +1,7 @@
 import * as React from 'react';
-export const CodexSubagentContext = React.createContext(undefined);
+export const SubagentContext = React.createContext(undefined);
 /** Stable per-child identity, shared by receipts, summary and detail header. */
-export function CodexSubagentAvatar({ threadId, size = 16 }) {
+export function SubagentAvatar({ threadId, size = 16 }) {
     let hash = 0;
     for (const char of threadId)
         hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;

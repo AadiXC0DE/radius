@@ -20,7 +20,7 @@ function extractOutput(payload) {
     const error = result?.error;
     const stdout = commandOutputToString(success?.stdout ?? error?.stdout);
     const stderr = commandOutputToString(success?.stderr ?? error?.stderr);
-    const content = commandOutputToString(success?.content ?? error?.content);
+    const content = commandOutputToString(success?.content ?? error?.content ?? success?.text ?? error?.message);
     return stdout || stderr || content || '';
 }
 function getCommandDescription(command) {

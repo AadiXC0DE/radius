@@ -164,8 +164,8 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
-import { CodexSubagentWorkspace, type CodexSubagentWorkspaceProps } from '@inspector/chat-ui/tools'
-import { buildCodexSubagentPageUrl } from '@shared/chat/chat-url'
+import { SubagentWorkspace, type SubagentWorkspaceProps } from '@inspector/chat-ui/tools'
+import { buildSubagentPageUrl } from '@shared/chat/chat-url'
 import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
@@ -500,7 +500,7 @@ interface ShellChatSurfaceController {
   surfaceId?: string
 }
 
-const readBrowserShellSubagents: CodexSubagentWorkspaceProps['read'] = request => window.browserShell.chatCodexSubagentsGet(request)
+const readBrowserShellSubagents: SubagentWorkspaceProps['read'] = request => window.browserShell.chatSubagentsGet(request)
 
 const browserShellBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
   getTasks: (conversationId) => window.browserShell.chatBackgroundTasksGet({ conversationId }),
@@ -559,16 +559,16 @@ export function ChatSurfaceCore({
       onOpenLink={controller.toolHost.onOpenLink}
     >
       {controller.subagents && controller.toolHost.conversationId ? (
-        <CodexSubagentWorkspace key={controller.toolHost.conversationId}
+        <SubagentWorkspace key={controller.toolHost.conversationId}
           conversationId={controller.toolHost.conversationId} runs={controller.subagents.runs}
           read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}
           onOpen={(threadId, name) => {
             const { conversationId, onOpenLink } = controller.toolHost
             if (!conversationId || !onOpenLink) throw new Error('The chat tab is unavailable.')
-            return onOpenLink({ kind: 'internal-split', url: buildCodexSubagentPageUrl(conversationId, threadId, name) })
+            return onOpenLink({ kind: 'internal-split', url: buildSubagentPageUrl(conversationId, threadId, name) })
           }}>
           {surface}
-        </CodexSubagentWorkspace>
+        </SubagentWorkspace>
       ) : surface}
     </BrowserShellToolHostProvider>
   )
@@ -603,7 +603,7 @@ export interface ChatSurfaceController {
   fileInput: React.ReactNode
   fadeOutContent: boolean
   inputContent: React.ReactNode
-  subagents?: Pick<CodexSubagentWorkspaceProps, 'runs' | 'read'>
+  subagents?: Pick<SubagentWorkspaceProps, 'runs' | 'read'>
   toolHost: {
     conversationId?: string
     onVisualizationFollowUp?: (prompt: string) => void | Promise<unknown>

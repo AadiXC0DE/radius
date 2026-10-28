@@ -88,7 +88,7 @@ export const BashLsTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, p
   const error = result?.error
 
   const command: string = success?.command ?? args.command ?? ''
-  const stdout: string = success?.stdout ?? ''
+  const stdout: string = success?.stdout ?? success?.text ?? ''
   const streamingOutput: string = payload?.streamingOutput ?? ''
 
   const lsPath = extractLsPath(command)

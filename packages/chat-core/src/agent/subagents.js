@@ -3,8 +3,8 @@ export function subagentDisplayName(path) {
     const words = leaf.replace(/[_-]+/g, ' ');
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
-export function codexSubagentActivity(item) {
-    if (item.toolName !== 'CodexSubagentActivity')
+export function subagentActivity(item) {
+    if (item.toolName !== 'CodexSubagentActivity' && item.toolName !== 'ClaudeSubagentActivity')
         return null;
     const args = item.payload?.args;
     if (!args || typeof args.agentThreadId !== 'string' || !args.agentThreadId)
@@ -12,15 +12,19 @@ export function codexSubagentActivity(item) {
     const path = typeof args.agentPath === 'string' ? args.agentPath : args.agentThreadId;
     const activity = typeof args.activity === 'string' ? args.activity : 'started';
     return {
-        threadId: args.agentThreadId, agentPath: path, name: subagentDisplayName(path), activity,
-        status: activity === 'completed' ? 'completed' : activity === 'interrupted' ? 'interrupted' : 'running',
+        threadId: args.agentThreadId, agentPath: path,
+        name: typeof args.displayName === 'string' ? args.displayName : subagentDisplayName(path), activity,
+        provider: item.toolName === 'ClaudeSubagentActivity' ? 'claude-code' : 'codex',
+        agentType: typeof args.agentType === 'string' ? args.agentType : undefined,
+        parentThreadId: typeof args.parentThreadId === 'string' ? args.parentThreadId : undefined,
+        status: activity === 'completed' ? 'completed' : activity === 'interrupted' ? 'interrupted' : activity === 'failed' ? 'failed' : 'running',
         model: typeof args.resolvedModel === 'string' ? args.resolvedModel : undefined,
         reasoningEffort: typeof args.resolvedReasoningEffort === 'string' ? args.resolvedReasoningEffort : undefined,
         updatedAt: item.completedAtMs ?? item.startedAtMs ?? 0,
     };
 }
 /** Fold receipts across turns; a message to a finished agent does not restart it. */
-export function collectCodexSubagents(runs) {
+export function collectSubagents(runs) {
     const agents = new Map();
     const visit = (item) => {
         if (item.kind === 'thinking') {
@@ -38,7 +42,7 @@ export function collectCodexSubagents(runs) {
         }
         if (item.kind !== 'tool')
             return;
-        const next = codexSubagentActivity(item);
+        const next = subagentActivity(item);
         if (!next)
             return;
         const old = agents.get(next.threadId);
@@ -50,3 +54,5 @@ export function collectCodexSubagents(runs) {
     runs.forEach(run => run.items.forEach(visit));
     return [...agents.values()];
 }
+export const codexSubagentActivity = subagentActivity;
+export const collectCodexSubagents = collectSubagents;

@@ -203,7 +203,7 @@
         "agent.hydrateConversation",
         "agent.resumeAdvice",
         "agent.dismissResumeWarning",
-        "agent.getCodexSubagents",
+        "agent.getSubagents",
         "agent.getBackgroundTasks",
         "agent.stopBackgroundTask",
         "agent.replyToPermission",

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { SubagentToolPresentation } from './Presentation';
 import { resolveHarnessBrand } from '@inspector/chat-core';
 import { useToolHostContext } from '../ToolHostContext';
-import { CodexSubagentRow } from './CodexSubagentRow';
+import { SubagentRow } from './SubagentRow';
 /**
  * Subagent row (any harness — routed by `tool.kind === 'subagent'`). Unlike
  * the legacy Task card this is a single collapsed line — the label carries
@@ -10,8 +10,8 @@ import { CodexSubagentRow } from './CodexSubagentRow';
  */
 export const SubagentTool = ({ item }) => {
     const { isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext();
-    if (item.toolName === 'CodexSubagentActivity')
-        return <CodexSubagentRow item={item}/>;
+    if (item.toolName === 'CodexSubagentActivity' || item.toolName === 'ClaudeSubagentActivity')
+        return <SubagentRow item={item}/>;
     if (item.toolName === 'CodexCollabAgent' && item.status !== 'cancelled'
         && !item.payload?.result?.error)
         return null;

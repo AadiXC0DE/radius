@@ -3,7 +3,7 @@ import {
   type ChatLinkNavigationTarget,
 } from '@shared/chat/link-navigation'
 import { flattenLeaves, type TabSlotNode } from './tab-slots'
-import { parseCodexSubagentPageUrl } from '@shared/chat/chat-url'
+import { parseSubagentPageUrl } from '@shared/chat/chat-url'
 
 interface ChatLinkTab {
   tabId: number
@@ -81,12 +81,12 @@ async function performChatLinkOpen<Handle extends ChatLinkWebContents>(
     return deps.createTabAfter(target.url, sourceHandle)
   }
 
-  const subagent = parseCodexSubagentPageUrl(target.url)
+  const subagent = parseSubagentPageUrl(target.url)
   if (subagent) {
     // Each child is a durable native tab, never the replaceable file/diff companion.
     // Resolve from live URLs so reload, restored tabs, and user navigation work alike.
     const existing = deps.tabs.find(tab => {
-      const route = parseCodexSubagentPageUrl(deps.getWebContentsById(tab.tabId)?.url)
+      const route = parseSubagentPageUrl(deps.getWebContentsById(tab.tabId)?.url)
       return route?.conversationId === subagent.conversationId && route.threadId === subagent.threadId
     })
     if (existing) {

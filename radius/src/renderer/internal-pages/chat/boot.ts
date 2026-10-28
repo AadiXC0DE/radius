@@ -22,7 +22,7 @@ import '@renderer/shared/styles/browser-shell.css'
 import {
   hasInitialChatComposerFocus,
   parseChatPageUrl,
-  parseCodexSubagentPageUrl,
+  parseSubagentPageUrl,
   stripInitialChatComposerFocus,
 } from '@shared/chat/chat-url'
 import {
@@ -146,7 +146,7 @@ function isChatRenderBenchmarkUrl(): boolean {
 }
 
 // Child pages never mount a composer, including during the initial bundle load.
-const isSubagentPage = parseCodexSubagentPageUrl(window.location.href) !== null
+const isSubagentPage = parseSubagentPageUrl(window.location.href) !== null
 if (isChatRenderBenchmarkUrl() || isSubagentPage) {
   dismissPrelaunchBootShell()
 } else {

@@ -284,6 +284,7 @@ export function claudeCodeEffortFromIntelligenceLevel(
   const parsed = claudeCodeIntelligenceLevelFromInput(level)
   if (parsed === 'off') return null
   if (parsed === 'minimal') return 'low'
+  if (parsed === 'ultra') return 'max'
   return parsed
 }
 

@@ -1,5 +1,5 @@
 export { ToolEventRenderer } from './ToolEventRenderer'
-export { CodexSubagentWorkspace, type CodexSubagentWorkspaceProps } from './Subagent/CodexSubagentWorkspace'
+export { SubagentWorkspace, type SubagentWorkspaceProps } from './Subagent/SubagentWorkspace'
 export { PermissionApprovalCard } from './PermissionApproval'
 export { QuestionPromptCard, QuestionPrompt } from './QuestionPrompt'
 export type { QuestionPromptDrafts } from './QuestionPrompt'
@@ -177,3 +177,4 @@ export {
   parseMcpToolName,
   parseScreenshotRef,
 } from './helpers'
+export { SubagentWorkspace as CodexSubagentWorkspace, type SubagentWorkspaceProps as CodexSubagentWorkspaceProps } from './Subagent/SubagentWorkspace'

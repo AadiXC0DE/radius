@@ -24,21 +24,21 @@ export function buildRadiusCoreChatPageUrl(chatId: string): string {
   }) ?? buildChatPageUrl(chatId)
 }
 
-export interface CodexSubagentPageRoute {
+export interface SubagentPageRoute {
   conversationId: string
   threadId: string | null
   name: string
 }
 
 /** Keep the parent id for scoped history access; the child never becomes a new conversation. */
-export function buildCodexSubagentPageUrl(conversationId: string, threadId: string | null, name?: string): string {
+export function buildSubagentPageUrl(conversationId: string, threadId: string | null, name?: string): string {
   const url = new URL(buildRadiusCoreChatPageUrl(conversationId))
   url.searchParams.set('subagent', threadId ?? '')
   if (threadId && name?.trim()) url.searchParams.set('subagentName', name.trim())
   return url.toString()
 }
 
-export function parseCodexSubagentPageUrl(rawUrl: string | undefined | null): CodexSubagentPageRoute | null {
+export function parseSubagentPageUrl(rawUrl: string | undefined | null): SubagentPageRoute | null {
   const conversationId = parseChatPageUrl(rawUrl)
   if (!conversationId || !rawUrl) return null
   const url = new URL(rawUrl)
@@ -104,3 +104,8 @@ export function stripInitialChatComposerFocus(rawUrl: string): string {
     return rawUrl
   }
 }
+
+// Compatibility for callers of the original Codex-only route helpers.
+export const buildCodexSubagentPageUrl = buildSubagentPageUrl
+export const parseCodexSubagentPageUrl = parseSubagentPageUrl
+export type CodexSubagentPageRoute = SubagentPageRoute

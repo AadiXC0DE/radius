@@ -3,7 +3,7 @@ import * as React from 'react'
 import { SubagentToolPresentation } from './Presentation'
 import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
-import { CodexSubagentRow } from './CodexSubagentRow'
+import { SubagentRow } from './SubagentRow'
 
 /**
  * Subagent row (any harness — routed by `tool.kind === 'subagent'`). Unlike
@@ -12,7 +12,7 @@ import { CodexSubagentRow } from './CodexSubagentRow'
  */
 export const SubagentTool: React.FC<{ item: ToolItem; payload: unknown }> = ({ item }) => {
   const { isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext()
-  if (item.toolName === 'CodexSubagentActivity') return <CodexSubagentRow item={item} />
+  if (item.toolName === 'CodexSubagentActivity' || item.toolName === 'ClaudeSubagentActivity') return <SubagentRow item={item} />
   if (item.toolName === 'CodexCollabAgent' && item.status !== 'cancelled'
     && !(item.payload as { result?: { error?: unknown } })?.result?.error) return null
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming

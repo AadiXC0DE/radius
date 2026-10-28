@@ -9,7 +9,8 @@ vi.mock('../../../packages/chat-ui/src/tools/brandMarks', () => ({ brandMarkFor:
 vi.mock('../../../packages/chat-ui/src/shells/ChatScrollableTranscript', () => ({ ChatScrollableTranscript: ({ agentRunEntries }: { agentRunEntries: AgentRunEntry[] }) => <div data-child-transcript>{JSON.stringify(agentRunEntries)}</div> }))
 vi.mock('../../../packages/chat-ui/src/agent-items/SharedStreamingAgentItemRenderer', () => ({ SharedStreamingAgentItemRenderer: () => null }))
 vi.mock('../../../packages/chat-ui/src/tools/ToolEventRenderer', () => ({ ToolEventRenderer: () => null }))
-import { CodexSubagentWorkspace } from '../../../packages/chat-ui/src/tools/Subagent/CodexSubagentWorkspace'
+import { CodexSubagentWorkspace } from '../../../packages/chat-ui/src/tools/Subagent/SubagentWorkspace'
+import { formatSubagentModel } from '../../../packages/chat-ui/src/tools/Subagent/SubagentWorkspace'
 import { SubagentTool } from '../../../packages/chat-ui/src/tools/Subagent/Container'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -17,6 +18,32 @@ const receipt = (activity: string, id = 'child'): ToolItem => ({ key: activity, 
   label: 'Old technical label gpt-6-astra low', toolName: 'CodexSubagentActivity', completedAtMs: 1000,
   payload: { args: { activity, agentThreadId: id, agentPath: '/root/output_check', resolvedModel: 'gpt-6-astra', resolvedReasoningEffort: 'low' } } })
 const run = (items: ToolItem[]): AgentRunEntry => ({ key: 'r', runId: 'r', turnIndex: 0, items })
+
+it('Claude lifecycle rows open the same native split workspace with names, avatars and resolved metadata', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const item: ToolItem = { ...receipt('completed', 'claude:session:child'), toolName: 'ClaudeSubagentActivity',
+    payload: { args: { activity: 'completed', agentThreadId: 'claude:session:child', agentPath: 'child',
+      displayName: 'Review UI', agentType: 'general-purpose', resolvedModel: 'claude-haiku-5-5' } } }
+  const agents = collectCodexSubagents([run([item])])
+  const read = vi.fn(async () => ({ ok: true, agents }))
+  const onOpen = vi.fn()
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[run([item])]} isStreaming={false} read={read} onOpen={onOpen}>
+      <input defaultValue="Parent draft" /><SubagentTool item={item} payload={item.payload} />
+    </CodexSubagentWorkspace>))
+    const input = container.querySelector('input')
+    const row = container.querySelector('[data-subagent-provider="claude-code"]')!
+    expect(row.textContent).toBe('Review UIfinished')
+    expect(row.querySelector('svg')).not.toBeNull()
+    await act(async () => (row.querySelector('button') as HTMLButtonElement).click())
+    expect(onOpen).toHaveBeenCalledWith('claude:session:child', 'Review UI')
+    expect(container.querySelector('input')).toBe(input)
+    expect(input?.value).toBe('Parent draft')
+    expect(formatSubagentModel(agents[0].model)).toBe('Claude Haiku 5.5')
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="chat" runs={[]} isStreaming={false} read={read} page={{ threadId: 'claude:session:child' }} />))
+    expect(container.textContent).toContain('general-purpose · Claude Haiku 5.5')
+  } finally { await act(async () => root.unmount()) }
+})
 
 it('opens native split tabs from rows and overview without mounting an inline pane or changing the draft', async () => {
   const container = document.createElement('div'); const root = createRoot(container)

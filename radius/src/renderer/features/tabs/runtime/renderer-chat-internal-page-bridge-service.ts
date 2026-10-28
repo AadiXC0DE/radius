@@ -60,8 +60,10 @@ export class RendererChatInternalPageBridgeService {
   private readonly installed = new Map<number, InstalledBridge>()
   private desiredSignature = ''
   private runtimeSelectionRevision: number | null = null
-  private appearanceSurface: ChatBridgeWebContents | null = null
-  private releaseAppearanceSurface: (() => void) | null = null
+  private readonly appearanceSurfaces = new Map<number, {
+    surface: ChatBridgeWebContents
+    release: () => void
+  }>()
   private unsubscribeReady: (() => void) | null = null
 
   constructor(private readonly runtime: RendererChatInternalPageBridgeRuntime) {}
@@ -73,14 +75,14 @@ export class RendererChatInternalPageBridgeService {
       this.desiredSignature = ''
       this.runtimeSelectionRevision = null
       this.unsubscribeReady = this.runtime.subscribeReady(({ browserTabId }) => {
-        const webContents = this.input?.activeWebContents as ChatBridgeWebContents | null
-        if (!webContents || webContents.id !== browserTabId) return
-        this.runtime.postLatestAppearance(webContents)
+        const entry = this.appearanceSurfaces.get(browserTabId)
+        if (entry) this.runtime.postLatestAppearance(entry.surface)
       })
     }
     this.input = input
-    this.reconcileAppearanceSurface(input.activeWebContents as ChatBridgeWebContents | null)
     const desired = this.desiredBridges(input)
+    this.reconcileAppearanceSurfaces(desired)
+    if (this.owner !== owner || this.input !== input) return
     const nextDesiredSignature = desired
       .map((entry) => `${entry.webContents.id}:${entry.tabId ?? ''}`)
       .sort()
@@ -208,18 +210,34 @@ export class RendererChatInternalPageBridgeService {
     for (const entry of entries) entry.cleanup()
   }
 
-  private reconcileAppearanceSurface(surface: ChatBridgeWebContents | null): void {
-    if (this.appearanceSurface === surface) return
-    this.releaseAppearanceSurface?.()
-    this.appearanceSurface = surface
-    this.releaseAppearanceSurface = this.runtime.registerAppearanceSurface(surface)
+  private reconcileAppearanceSurfaces(desired: readonly DesiredBridge[]): void {
+    const owner = this.owner
+    const input = this.input
+    const surfaces = new Map(desired.map(entry => [entry.webContents.id, entry.webContents]))
+    for (const [id, entry] of this.appearanceSurfaces) {
+      if (this.owner !== owner || this.input !== input) return
+      if (surfaces.get(id) === entry.surface) continue
+      this.appearanceSurfaces.delete(id)
+      entry.release()
+    }
+    // A split child stays visible while its parent owns focus. Keep every
+    // chat bridge subscribed, including ready events after an unfocused reload.
+    for (const [id, surface] of surfaces) {
+      if (this.owner !== owner || this.input !== input) return
+      if (this.appearanceSurfaces.has(id)) continue
+      const entry = { surface, release: () => {} }
+      this.appearanceSurfaces.set(id, entry)
+      const release = this.runtime.registerAppearanceSurface(surface)
+      if (this.appearanceSurfaces.get(id) === entry) entry.release = release
+      else release()
+    }
   }
 
   private releaseLifetime(): void {
     this.releaseInstalled()
-    this.releaseAppearanceSurface?.()
-    this.releaseAppearanceSurface = null
-    this.appearanceSurface = null
+    const appearances = [...this.appearanceSurfaces.values()]
+    this.appearanceSurfaces.clear()
+    for (const entry of appearances) entry.release()
     this.unsubscribeReady?.()
     this.unsubscribeReady = null
   }

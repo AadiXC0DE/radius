@@ -923,9 +923,9 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
-  CHAT_CODEX_SUBAGENTS_GET_CHANNEL,
-  type BrowserShellChatCodexSubagentsGetRequest,
-  type CodexSubagentsResponse,
+  CHAT_SUBAGENTS_GET_CHANNEL,
+  type BrowserShellChatSubagentsGetRequest,
+  type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
@@ -6979,15 +6979,22 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.handle(
-    CHAT_CODEX_SUBAGENTS_GET_CHANNEL,
-    async (_event, request: BrowserShellChatCodexSubagentsGetRequest): Promise<CodexSubagentsResponse> => {
+    CHAT_SUBAGENTS_GET_CHANNEL,
+    async (_event, request: BrowserShellChatSubagentsGetRequest): Promise<SubagentsResponse> => {
       if (typeof request?.conversationId !== 'string' || !request.conversationId.trim()
         || (request.threadId !== undefined && typeof request.threadId !== 'string')) {
         return { ok: false, agents: [], error: 'Missing conversation or invalid subagent id.' }
       }
       try {
-        const { CodexSubagentStore } = await import('./lib/codex/subagent-store.ts')
-        return await new CodexSubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+        const { SubagentStore } = await import('./lib/chat/subagent-store.ts')
+        return await new SubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+          if (threadId.startsWith('claude:')) {
+            const { getClaudeCodeSessionStore } = await import('./lib/claude-code/session-map.ts')
+            const parentId = getClaudeCodeSessionStore().getClaudeSessionId(request.conversationId)
+            if (!parentId) return undefined
+            const { readExistingClaudeSubagent } = await import('./lib/claude-code/subagent-history.ts')
+            return readExistingClaudeSubagent(parentId, threadId)
+          }
           const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
           const parentId = getCodexBridgeThreadStore().getCodexThreadId(request.conversationId)
           if (!parentId) return undefined
