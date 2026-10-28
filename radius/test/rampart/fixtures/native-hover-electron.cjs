@@ -32,6 +32,7 @@ const secret = '<span id="secret" style="color:#dc0010">fictional@example.net</s
 // Multiple simultaneously visible clouds catch a reveal on the wrong row.
 // A page-wide red-pixel assertion alone would count that as a successful hover.
 const rows = Array.from({ length: 12 }, (_, i) => `<div style="height:60px"><span class="private-row" ${i === 3 ? 'id="secret"' : ''} style="color:#dc0010">fictional@example.net</span></div>`).join('')
+const reentryTable = `<table style="border-spacing:0"><thead><tr><th>Name</th></tr></thead><tbody>${[0, 1].map(i => `<tr style="height:60px"><td><span class="private-row" ${i === 0 ? 'id="secret"' : ''} style="color:#dc0010">fictional@example.net</span></td></tr>`).join('')}</tbody></table>`
 const scrollCases = [
   { name: 'root-scroll-rows', html: rows, setup: 'window.scrollTo(0,120)', rows: true },
   { name: 'root-scroll-far-rows', html: rows, setup: 'window.target=document.querySelectorAll(".private-row")[9];window.scrollTo(0,480)', rows: true },
@@ -44,6 +45,9 @@ const scrollCases = [
 ].map(item => ({ ...item, css: `body{min-height:1800px}${item.css || ''}` }))
 const matrix = [
   { name: 'inline', html: secret },
+  { name: 'table-reentry', html: reentryTable, reentry: true },
+  { name: 'scrolled-table-reentry', html: '<div style="height:120px"></div>' + reentryTable, reentry: true, css: 'body{min-height:1800px}', setup: 'window.scrollTo(0,120)' },
+  { name: 'reduced-motion-table-reentry', html: reentryTable, reentry: true, reduced: true },
   { name: 'cloud-edge', html: secret, edge: true },
   { name: 'scaled-cloud-edge', html: secret, edge: true, css: '#secret{display:inline-block;transform:translate(35px,20px) scale(1.25,.8)}' },
   { name: 'zoom-cloud-edge', html: secret, edge: true, css: '#secret{zoom:1.4}' },
@@ -96,25 +100,35 @@ app.whenReady().then(async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   model = new RampartModelService({ workerPath: join(dir, 'rampart-model-worker.js'), modelDirectory: process.env.RAMPART_MODEL_DIR })
   await model.classify([])
-  window = new BrowserWindow({ show: false, width: 1100, height: 850,
-    webPreferences: { sandbox: true, contextIsolation: true },
-    browserTabSessionWindow: { version: 3, tabs: [{ id: 'hover-test', url: 'about:blank' }], groups: [], activeTabId: 'hover-test' }, browserTabSessionOptions: { maxTabs: 1 } })
-  await window.loadURL('data:text/html,<title>Native hover regression</title>')
-  const [tab] = window.getBrowserTabs()
-  window.setBrowserTabViewports([{ webContentsHandleId: tab.webContentsHandleId, bounds: { x: 0, y: 0, width: 1100, height: 800 }, visible: true }])
-  const contents = webContents.fromId(tab.webContentsHandleId)
-  await contents.loadURL('about:blank'); window.showInactive()
+  let contents, reducedMotion = false, windowGeneration = 0
+  gate = new NativeTextPaintGateService({ classify: texts => model.classify(texts), stop() {} })
+  async function openWindow(reduced) {
+    if (contents) { contents.debugger.detach(); await gate.disable(contents); window.destroy() }
+    // CDP media emulation changes matchMedia but not the native Blink setting
+    // read by the ink painter. Start an isolated renderer with that setting.
+    app.commandLine.appendSwitch('blink-settings', `prefersReducedMotion=${reduced}`)
+    window = new BrowserWindow({ show: false, width: 1100, height: 850,
+      webPreferences: { sandbox: true, contextIsolation: true, partition: `hover-${++windowGeneration}` },
+      browserTabSessionWindow: { version: 3, tabs: [{ id: 'hover-test', url: 'about:blank' }], groups: [], activeTabId: 'hover-test' }, browserTabSessionOptions: { maxTabs: 1 } })
+    await window.loadURL('data:text/html,<title>Native hover regression</title>')
+    const [tab] = window.getBrowserTabs()
+    window.setBrowserTabViewports([{ webContentsHandleId: tab.webContentsHandleId, bounds: { x: 0, y: 0, width: 1100, height: 800 }, visible: true }])
+    contents = webContents.fromId(tab.webContentsHandleId)
+    await contents.loadURL('about:blank'); window.showInactive()
+    contents.debugger.attach('1.3')
+    await gate.enable(contents)
+    reducedMotion = reduced
+  }
+  await openWindow(false)
   // Route through Chromium's input router so OOPIFs receive real native input;
   // WebContents.sendInputEvent forwards directly to the main frame's widget.
-  contents.debugger.attach('1.3')
   const pointer = (type, x, y, button = 'none', buttons = 0) =>
     contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
-  gate = new NativeTextPaintGateService({ classify: texts => model.classify(texts), stop() {} })
-  await gate.enable(contents)
   for (const item of matrix) {
     current = item
     const result = report.cases[item.name] = {}
     try {
+      if (!!item.reduced !== reducedMotion) await openWindow(!!item.reduced)
       await pointer('mouseMoved', 5, 5)
       await contents.loadURL(`http://127.0.0.1:${server.address().port}/${item.name}`)
       await until(() => gate.metrics(contents).state === 'active', 'Gate active')
@@ -133,7 +147,7 @@ app.whenReady().then(async () => {
         return {x:r.x,y:r.y,width:r.width,height:r.height};
       })()`)
       geometry.x += frameOffset.x; geometry.y += frameOffset.y
-      const rowGeometry = item.rows ? await frame.executeJavaScript(`Array.from(document.querySelectorAll('.private-row'), t => {
+      const rowGeometry = item.rows || item.reentry ? await frame.executeJavaScript(`Array.from(document.querySelectorAll('.private-row'), t => {
         const r=t.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,target:t===window.target}
       }).filter(r=>r.y>=0&&r.y+r.height<=innerHeight)`) : []
       for (const row of rowGeometry) { row.x += frameOffset.x; row.y += frameOffset.y }
@@ -144,8 +158,15 @@ app.whenReady().then(async () => {
       result.before = pixels(await contents.capturePage())
       assert.equal(result.before.red, 0, 'No private glyphs before trusted input')
       if (!item.blocked) assert(result.before.ink > 20, 'Visible cloud before hover')
+      if (item.reduced) {
+        const before = (await contents.capturePage()).toBitmap()
+        await delay(120)
+        result.staticCloud = (await contents.capturePage()).toBitmap().equals(before)
+        assert(result.staticCloud, 'Reduced Motion is active in native ink painting, not just the CSS media query')
+      }
       const x = Math.round(geometry.x + (item.edge ? -2 : item.right ? geometry.width - 15 : geometry.width * (item.fraction ?? .5)))
       const y = Math.round(geometry.y + (['input', 'textarea'].includes(item.name) ? 16 : geometry.height / 2))
+      const hoverStartedAt = performance.now()
       if (item.drag) {
         await pointer('mousePressed', Math.round(geometry.x + 3), y, 'left', 1)
         await pointer('mouseMoved', Math.round(geometry.x + geometry.width - 3), y, item.dragButton || 'left', 1)
@@ -209,6 +230,62 @@ app.whenReady().then(async () => {
         await delay(650)
         result.reentered = pixels(await contents.capturePage())
         assert(result.reentered.red > 40, 'Fresh movement after re-cover reveals without leaving the cloud')
+      }
+      if (item.reentry) {
+        // Sample during each re-entry, not just after the reveal settles: the
+        // old gate briefly hid already-visible glyphs on every row crossing.
+        const rect = row => ({ x: Math.floor(row.x), y: Math.floor(row.y), width: Math.ceil(row.width), height: Math.ceil(row.height) })
+        const targetRow = rowGeometry.find(row => row.target)
+        const otherRow = rowGeometry.find(row => !row.target)
+        assert(targetRow && otherRow, 'Two distinct visible table rows')
+        const rowPixels = async row => pixels(await contents.capturePage(rect(row)))
+        const otherX = Math.round(otherRow.x + otherRow.width / 2)
+        const otherY = Math.round(otherRow.y + otherRow.height / 2)
+        result.reentry = { samples: [], reduced: await frame.executeJavaScript('matchMedia("(prefers-reduced-motion: reduce)").matches') }
+        assert.equal(result.reentry.reduced, !!item.reduced)
+        const targetReference = await rowPixels(targetRow)
+        assert.equal((await rowPixels(otherRow)).red, 0, 'Unvisited row stays concealed')
+        await pointer('mouseMoved', otherX, otherY)
+        await delay(650)
+        const otherReference = await rowPixels(otherRow)
+        assert(otherReference.red > 40, 'Another row reveals immediately without a global hover cooldown')
+        for (let visit = 0; visit < 4; visit++) {
+          await pointer('mouseMoved', 5, 5)
+          await delay(20)
+          for (const [row, px, py, reference] of [[targetRow, x, y, targetReference], [otherRow, otherX, otherY, otherReference]]) {
+            await pointer('mouseMoved', px, py)
+            for (let sample = 0; sample < 3; sample++) {
+              await delay(20)
+              const observed = await rowPixels(row)
+              result.reentry.samples.push({ visit, target: row.target, elapsedMs: performance.now() - hoverStartedAt, ...observed, referenceRed: reference.red })
+            }
+          }
+        }
+        writeFileSync(join(dir, item.name + '-repeated.png'), (await contents.capturePage()).toPNG())
+        // Re-entry during the conceal phase must not rewind the reveal or push
+        // out its deadline. Reduced Motion finishes concealment at five seconds.
+        const cycleMs = item.reduced ? 5000 : 8000
+        if (!item.reduced) {
+          await delay(Math.max(0, 6100 - (performance.now() - hoverStartedAt)))
+          await pointer('mouseMoved', 5, 5)
+          await pointer('mouseMoved', x, y)
+          await delay(60)
+          result.reentry.concealing = await rowPixels(targetRow)
+          await delay(600)
+          result.reentry.concealingLater = await rowPixels(targetRow)
+        } else {
+          await pointer('mouseMoved', x, y)
+        }
+        await delay(Math.max(0, cycleMs + 350 - (performance.now() - hoverStartedAt)))
+        result.reentry.recovered = await rowPixels(targetRow)
+        writeFileSync(join(dir, item.name + '-recovered.png'), (await contents.capturePage()).toPNG())
+        await pointer('mouseMoved', x + 3, y)
+        await delay(650)
+        result.reentry.freshMovement = await rowPixels(targetRow)
+        assert(result.reentry.samples.every(sample => sample.red >= sample.referenceRed * .95), 'Re-entering a revealed row must not hide its glyphs or restart its wave')
+        if (!item.reduced) assert(result.reentry.concealingLater.red <= result.reentry.concealing.red, 'Re-entry during concealment keeps fading instead of starting another reveal')
+        assert.equal(result.reentry.recovered.red, 0, 'Repeated re-entry does not extend the original conceal deadline')
+        assert(result.reentry.freshMovement.red > 40, 'Fresh movement after the completed cycle reveals again')
       }
       result.passed = true
     } catch (error) { result.passed = false; result.error = String(error.message || error) }
