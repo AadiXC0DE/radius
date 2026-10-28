@@ -84,6 +84,57 @@ test('resumed task reuses identity, retains history, and rejects old runs and sp
   } finally { s.close() }
 })
 
+test('resubmitting a parent turn cannot restore its pruned child output from memory', () => {
+  const s = setup()
+  try {
+    s.send(launch()); s.send(start()); s.send(childText('RETAINED_FIRST')); s.send(finish())
+    s.send(launch('resume'), 'removed-request'); s.send(start('002', 'resume'), 'removed-request')
+    s.send(childText('REMOVED_SECOND', 'resume'), 'removed-request'); s.send(finish('002'), 'removed-request')
+    s.store.deleteRun('chat', new Set(['removed-request']))
+    s.send(launch('replacement'), 'replacement-request'); s.send(start('003', 'replacement'), 'replacement-request')
+    s.send(childText('REPLACEMENT_THIRD', 'replacement'), 'replacement-request')
+    const runs = JSON.stringify(s.store.read('chat', claudeSubagentId('native', 'child')).detail?.runs)
+    assert.match(runs, /RETAINED_FIRST/)
+    assert.match(runs, /REPLACEMENT_THIRD/)
+    assert.doesNotMatch(runs, /REMOVED_SECOND/)
+  } finally { s.close() }
+})
+
+test('membership recovery stops an expired child and accepts a later terminal outcome', () => {
+  const s = setup()
+  try {
+    s.send(launch()); s.send({ ...start(), is_backgrounded: true })
+    s.send({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'child', run_id: '001', task_type: 'local_agent', description: 'UI probe' }] })
+    const expired = s.send({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    assert.equal(s.store.read('chat').agents[0]?.status, 'interrupted')
+    assert.ok(expired.some(event => event.payload?.args?.activity === 'interrupted'))
+    const completed = s.send(finish())
+    assert.equal(s.store.read('chat').agents[0]?.status, 'completed')
+    assert.ok(completed.some(event => event.payload?.args?.activity === 'completed'))
+  } finally { s.close() }
+})
+
+test('snapshots preserve foreground work and recover the same background run without losing trailing text', () => {
+  const s = setup()
+  const empty = { type: 'system', subtype: 'background_tasks_changed', tasks: [] }
+  const live = { ...empty, tasks: [{ task_id: 'child', run_id: '001', task_type: 'local_agent', description: 'UI probe' }] }
+  try {
+    s.send(launch()); s.send(start()); s.send(empty)
+    assert.equal(s.store.read('chat').agents[0]?.status, 'running', 'foreground children do not belong to background membership')
+    s.send({ type: 'system', subtype: 'task_updated', task_id: 'child', run_id: '001', patch: { is_backgrounded: true } })
+    s.send(live); s.send(empty)
+    assert.deepEqual(s.send(empty), [], 'repeated empty levels do not repeat lifecycle rows')
+    s.send(childText('TRAILING_BLOCK'))
+    s.send(live)
+    const detail = s.store.read('chat', claudeSubagentId('native', 'child')).detail!
+    assert.equal(detail.status, 'running')
+    assert.equal(detail.runs.length, 1)
+    assert.match(JSON.stringify(detail.runs), /TRAILING_BLOCK/)
+    s.send(empty); s.tracker.stop(); s.send(finish()); s.send(live)
+    assert.equal(s.store.read('chat').agents[0]?.status, 'interrupted', 'explicit stop remains terminal')
+  } finally { s.close() }
+})
+
 test('failed launches stay visible and ambient tasks never become subagents', () => {
   const s = setup()
   try {

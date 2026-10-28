@@ -59,6 +59,9 @@ type Child = {
   nativeRunId?: string
   toolUseId?: string
   parentRequestId: string
+  backgrounded?: boolean
+  seenInSnapshot: boolean
+  snapshotMissing: boolean
   priorRuns: AgentRunEntry[]
   projection: ReturnType<typeof createClaudeSubagentProjection>
   seen: Set<string>
@@ -98,8 +101,37 @@ export class ClaudeSubagentTracker {
         const child = this.ensureChild(sessionId, message.task_id, message.tool_use_id, requestId, {
           name: message.description, agentType: message.subagent_type,
           parentThreadId: message.parent_task_id ? claudeSubagentId(sessionId, message.parent_task_id) : undefined,
+          backgrounded: message.is_backgrounded,
         }, message.run_id)
         if (isNewRun) receipts.push(this.receipt(child, 'started'))
+      }
+    }
+
+    if (message.type === 'system' && message.subtype === 'task_updated') {
+      const child = this.children.get(message.task_id)
+      if (child && typeof message.patch.is_backgrounded === 'boolean') child.backgrounded = message.patch.is_backgrounded
+    }
+    if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      const live = new Map(message.tasks.filter(task => !task.ambient).map(task => [task.task_id, task]))
+      for (const child of this.children.values()) {
+        const task = live.get(child.taskId)
+        if (task) {
+          if (task.run_id && child.nativeRunId && task.run_id !== child.nativeRunId) continue
+          child.seenInSnapshot = true
+          if (child.snapshotMissing) {
+            child.snapshotMissing = false
+            child.detail.status = 'running'
+            this.save(child)
+          }
+        } else if (child.detail.status === 'running' && (child.seenInSnapshot || child.backgrounded !== false)) {
+          // Membership is authoritative for liveness, not the outcome. Keep
+          // accepting trailing child blocks and a late terminal notification.
+          // Foreground agents are absent from this background-only snapshot.
+          child.snapshotMissing = true
+          child.detail.status = 'interrupted'
+          this.save(child)
+          receipts.push(this.receipt(child, 'interrupted'))
+        }
       }
     }
 
@@ -114,7 +146,7 @@ export class ClaudeSubagentTracker {
         receipts.push(this.receipt(child, 'started'))
       }
       // A resumed task has a new spawning tool. Old frames cannot extend it.
-      if (child.detail.status === 'running' && (!child.toolUseId || child.toolUseId === parentToolId)) {
+      if ((child.detail.status === 'running' || child.snapshotMissing) && (!child.toolUseId || child.toolUseId === parentToolId)) {
         const uuid = text(m.uuid)
         if (!uuid || !child.seen.has(uuid)) {
           if (uuid) child.seen.add(uuid)
@@ -134,7 +166,7 @@ export class ClaudeSubagentTracker {
 
     if (message.type === 'system' && message.subtype === 'task_notification') {
       const child = this.children.get(message.task_id)
-      if (child && child.detail.status === 'running' && (!message.run_id || !child.nativeRunId || message.run_id === child.nativeRunId)) {
+      if (child && (child.detail.status === 'running' || child.snapshotMissing) && (!message.run_id || !child.nativeRunId || message.run_id === child.nativeRunId)) {
         const status = message.status === 'failed' ? 'failed' : message.status === 'stopped' ? 'interrupted' : 'completed'
         receipts.push(...this.finishChild(child, status))
       }
@@ -179,7 +211,7 @@ export class ClaudeSubagentTracker {
   }
 
   private ensureChild(sessionId: string, taskId: string, toolUseId: string | undefined, requestId: string,
-    metadata: { name?: string; agentType?: string; parentThreadId?: string }, nativeRunId?: string): Child {
+    metadata: { name?: string; agentType?: string; parentThreadId?: string; backgrounded?: boolean }, nativeRunId?: string): Child {
     const existing = this.children.get(taskId)
     if (existing && (!nativeRunId || nativeRunId === existing.nativeRunId
       || !existing.nativeRunId && (!toolUseId || toolUseId === existing.toolUseId))) {
@@ -187,6 +219,7 @@ export class ClaudeSubagentTracker {
       // interrupting the provisional capture or adding a duplicate run.
       existing.nativeRunId ??= nativeRunId
       existing.toolUseId ??= toolUseId
+      existing.backgrounded ??= metadata.backgrounded
       existing.detail.agentType ??= metadata.agentType
       existing.detail.parentThreadId ??= metadata.parentThreadId
       if (metadata.name) existing.detail.name = text(this.calls.get(toolUseId ?? '')?.name) ?? metadata.name
@@ -196,7 +229,9 @@ export class ClaudeSubagentTracker {
     }
     const threadId = claudeSubagentId(sessionId, taskId)
     if (existing?.detail.status === 'running') this.finishChild(existing, 'interrupted')
-    const prior = existing?.detail ?? this.store.read(this.conversationId, threadId).detail
+    // Resubmission can prune captures while this session remains alive. Only
+    // retained storage may supply previous runs to a replacement parent turn.
+    const prior = this.store.read(this.conversationId, threadId).detail
     const args = this.calls.get(toolUseId ?? '')
     const detail: SubagentDetail = {
       ...prior, threadId, provider: 'claude-code', agentPath: taskId,
@@ -205,6 +240,7 @@ export class ClaudeSubagentTracker {
       status: 'running', updatedAt: Date.now(), runs: prior?.runs ?? [], error: undefined,
     }
     const child: Child = { detail, taskId, nativeRunId, toolUseId, parentRequestId: requestId,
+      backgrounded: metadata.backgrounded, seenInSnapshot: false, snapshotMissing: false,
       priorRuns: detail.runs, projection: createClaudeSubagentProjection(threadId, `claude-child-${nativeRunId ?? 'run'}-${randomUUID()}`, this.cwd), seen: new Set() }
     this.children.set(taskId, child)
     if (toolUseId) this.childByTool.set(toolUseId, taskId)
@@ -224,7 +260,8 @@ export class ClaudeSubagentTracker {
   }
 
   private finishChild(child: Child, status: SubagentStatus): RuntimeAgentCanonicalEventInput[] {
-    if (child.detail.status !== 'running') return []
+    if (child.detail.status !== 'running' && !child.snapshotMissing) return []
+    child.snapshotMissing = false
     child.detail.status = status
     child.projection.finish(status)
     this.save(child)
