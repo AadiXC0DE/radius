@@ -21,11 +21,13 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     var geometries: [RadiusNativeBrowserGeometry] = []
     var intents: [[String: Any]] = []
 
-    init(collapsed: Bool = false, automaticallyDriven: Bool = false) throws {
+    init(collapsed: Bool = false, automaticallyDriven: Bool = false, windowControls: Bool = false) throws {
       _ = NSApplication.shared
       window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
-        styleMask: [.borderless], backing: .buffered, defer: false)
+        styleMask: windowControls ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+          : [.borderless], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
+      window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       let source = NSView(frame: .init(x: 0, y: 0, width: 1000, height: 720))
       window.contentView = source
@@ -213,6 +215,54 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       XCTAssertTrue(navigation.isHidden)
       XCTAssertEqual(f.clock.activeCount, 0)
     }
+  }
+
+  func testNativeTrafficLightsFollowHeaderAndStayUnclippedUntilDismissalFinishes() throws {
+    let f = try Fixture(windowControls: true)
+    defer { f.close() }
+    let root = try f.view("radius.native-shell.root")
+    let toggle = try f.view("radius.toolbar.toggle-sidebar")
+    let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
+    let originalTarget = close.target
+    let originalAction = close.action
+    for collapsed in [true, false] {
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      let steps = collapsed ? 8 : 22
+      for _ in 0..<(steps - 1) {
+        f.advance(0.01)
+        f.window.contentView?.layoutSubtreeIfNeeded()
+        f.refresh()
+        let toggleFrame = toggle.convert(toggle.bounds, to: root)
+        let frame = close.convert(close.bounds, to: root)
+        XCTAssertEqual(frame.midY, toggleFrame.midY, accuracy: 0.001)
+        XCTAssertEqual(frame.minX - toggleFrame.minX, 16 - 78, accuracy: 0.001)
+        XCTAssertFalse(close.isHidden)
+        XCTAssertLessThanOrEqual(close.visibleRect.minY, close.bounds.minY)
+        XCTAssertGreaterThanOrEqual(close.visibleRect.maxY, close.bounds.maxY,
+          "The native titlebar must not clip the bottom of the relocated control")
+        XCTAssertTrue(close.target === originalTarget)
+        XCTAssertEqual(close.action, originalAction)
+      }
+      f.settle()
+      XCTAssertEqual(close.isHidden, collapsed)
+    }
+    let host = try XCTUnwrap(close.superview)
+    XCTAssertNil(host.hitTest(.init(x: host.frame.minX + 2, y: 40)), "Blank header space remains draggable")
+  }
+
+  func testTrafficLightsReturnToSystemTitlebarBeforeFullscreenAndOnDetach() throws {
+    let f = try Fixture(windowControls: true)
+    let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
+    let host = try XCTUnwrap(close.superview)
+    NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: f.window)
+    XCTAssertFalse(close.superview === host)
+    XCTAssertNil(host.superview)
+    XCTAssertFalse(close.isHidden)
+    NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: f.window)
+    XCTAssertTrue(close.superview === host)
+    f.close()
+    XCTAssertFalse(close.superview === host)
+    XCTAssertNil(host.superview)
   }
 
   func testHoverRegionDoesNotShrinkToTheAnimatedSidebarFrame() throws {
@@ -404,7 +454,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       height: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_HEIGHT"] ?? "")))
     guard screen.frame == bounds else { return XCTFail("Live screen does not match the independent display lease") }
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let f = try Fixture(automaticallyDriven: true)
+    let f = try Fixture(automaticallyDriven: true, windowControls: true)
     defer { f.window.orderOut(nil); f.close() }
     let frame = CGRect(x: bounds.minX + 40, y: bounds.minY + 40, width: 1000, height: 720)
     guard bounds.contains(frame) else { return XCTFail("Owned window must fit entirely on the virtual display") }
@@ -441,6 +491,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     func capturePause() {
       if capture.isRunning { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
     }
+    var testBecameFrontmost = false
     var samples: [[String: Any]] = []
     for collapsed in [true, false, true, false] {
       capturePause()
@@ -451,6 +502,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       let deadline = Date(timeIntervalSinceNow: 0.25)
       repeat {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+        testBecameFrontmost = testBecameFrontmost || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
         let current = f.controller.debugSidebarFrameInRoot
         let opacity = f.controller.debugSidebarOpacity
         if current.minX > -296 && current.minX < 0 { intermediate = true }
@@ -511,11 +563,12 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       XCTAssertTrue(f.controller.hideCollapsedSidebarOverlay())
       settleMotion()
     }
-    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmost,
-      "The isolated check must not activate itself")
+    testBecameFrontmost = testBecameFrontmost || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+    XCTAssertFalse(testBecameFrontmost, "The isolated check must not activate itself; the user may switch their own apps")
     if let path = env["RADIUS_SIDEBAR_MOTION_TRACE"] {
       let trace: [String: Any] = ["displayID": displayID, "samples": samples,
         "frontmostUnchanged": NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+        "testBecameFrontmost": testBecameFrontmost,
         "windowContained": bounds.contains(f.window.frame), "physicalPointerUsed": false]
       try JSONSerialization.data(withJSONObject: trace, options: [.prettyPrinted, .sortedKeys])
         .write(to: URL(fileURLWithPath: path))

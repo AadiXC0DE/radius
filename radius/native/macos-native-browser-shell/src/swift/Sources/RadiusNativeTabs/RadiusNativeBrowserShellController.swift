@@ -2080,6 +2080,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var inlineRenameTabId: Int?
   private var commandStatusHideWorkItem: DispatchWorkItem?
   private var commandFailureMessage: String?
+  private var trafficLights: RadiusNativeTrafficLights?
+  private var enteringSystemFullscreen = false
   private var originalTrafficLightVisibility: [(NSWindow.ButtonType, Bool)] = []
   private var geometrySequence = 0
   private var lastGeometryLayout: RadiusNativeBrowserGeometryLayout?
@@ -3054,6 +3056,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       return false
     }
     parentWindow = window
+    trafficLights = .forWindow(window)
     originalTrafficLightVisibility = RadiusNativeWindowChromePolicy.trafficLightButtonTypes
       .compactMap {
         type in
@@ -3425,6 +3428,12 @@ final class RadiusNativeBrowserShellController: NSObject {
       self,
       selector: #selector(parentWindowWillClose),
       name: NSWindow.willCloseNotification,
+      object: window
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(parentWindowWillEnterFullscreen),
+      name: NSWindow.willEnterFullScreenNotification,
       object: window
     )
     NotificationCenter.default.addObserver(
@@ -4070,6 +4079,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     presentationItems.removeAll()
     sidebarReconciliationKey = nil
     sidebarSceneCache.reset()
+    trafficLights?.restore(from: rootView)
+    trafficLights = nil
     if let parentWindow {
       if isSpacePresented {
         for (type, visible) in originalTrafficLightVisibility {
@@ -4107,14 +4118,17 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func updateNativeWindowChrome() {
     guard isSpacePresented, let parentWindow else { return }
-    let visible = RadiusNativeWindowChromePolicy.trafficLightsVisible(
-      sidebarCollapsed: !sidebarPresented,
-      contentFullscreen: state.contentFullscreen,
-      fullscreen: parentWindow.styleMask.contains(.fullScreen)
-    )
-    for type in RadiusNativeWindowChromePolicy.trafficLightButtonTypes {
-      parentWindow.standardWindowButton(type)?.isHidden = !visible
+    let systemFullscreen = enteringSystemFullscreen || parentWindow.styleMask.contains(.fullScreen)
+    if systemFullscreen || state.contentFullscreen {
+      trafficLights?.restore(from: rootView)
+      for type in RadiusNativeWindowChromePolicy.trafficLightButtonTypes {
+        parentWindow.standardWindowButton(type)?.isHidden = !systemFullscreen
+      }
+      return
     }
+    trafficLights?.present(in: rootView,
+      horizontalOffset: sidebarView.frame.minX - sidebarView.frame.minY,
+      visible: sidebarVisuallyPresented, floating: sidebarCollapsed)
   }
 
   private func scheduleCollapsedSidebarOverlayHide() {
@@ -4835,6 +4849,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       dx: sidebarView.frame.minX - sidebarView.frame.minY, dy: 0)
     sidebarCopyButton.frame = sidebarCopyFrame.offsetBy(dx: offset.x, dy: offset.y)
     urlBarSurfaces.presentSidebar(offset: offset, hidden: !visible)
+    updateNativeWindowChrome()
     if !visible {
       navigationControlsView.isHidden = true
       sidebarSearchView.isHidden = true
@@ -8994,7 +9009,13 @@ final class RadiusNativeBrowserShellController: NSObject {
     detach()
   }
 
+  @objc private func parentWindowWillEnterFullscreen() {
+    enteringSystemFullscreen = true
+    updateNativeWindowChrome()
+  }
+
   @objc private func parentWindowFullscreenStateChanged() {
+    enteringSystemFullscreen = false
     cancelPendingSplitResize(sendIntent: true, relayout: false)
     updateNativeWindowChrome()
     layoutChrome(animated: false)
