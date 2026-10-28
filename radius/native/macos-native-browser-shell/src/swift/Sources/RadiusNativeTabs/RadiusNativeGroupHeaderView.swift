@@ -150,11 +150,19 @@ final class RadiusNativeGroupHeaderView: NSView {
 
   override func updateTrackingAreas() {
     if let area { removeTrackingArea(area) }
-    let next = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect, .enabledDuringMouseDrag], owner: self, userInfo: nil)
+    // Native rows allow shadow overflow, so visibleRect can span the entire
+    // scroll viewport. Track only this header, as ordinary tab rows do.
+    let hoverRect = bounds.intersection(visibleRect)
+    let next = NSTrackingArea(rect: hoverRect.isEmpty ? .zero : hoverRect,
+      options: [.mouseEnteredAndExited, .activeInKeyWindow, .enabledDuringMouseDrag], owner: self, userInfo: nil)
     addTrackingArea(next); area = next; super.updateTrackingAreas(); refreshPointer()
   }
-  override func mouseEntered(with event: NSEvent) { hovered = true; updateVisibility(animated: true) }
-  override func mouseExited(with event: NSEvent) { hovered = false; updateVisibility(animated: true) }
+  override func mouseEntered(with event: NSEvent) { setPointerHovered(true) }
+  override func mouseExited(with event: NSEvent) { setPointerHovered(false) }
+  func setPointerHovered(_ next: Bool) {
+    guard hovered != next else { return }
+    hovered = next; updateVisibility(animated: true)
+  }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     for observer in keyObservers { NotificationCenter.default.removeObserver(observer) }
     keyObservers.removeAll(); hovered = false; rowFocused = false
@@ -173,8 +181,8 @@ final class RadiusNativeGroupHeaderView: NSView {
     refreshPointer()
   }
   private func refreshPointer() {
-    hovered = !isHidden && window?.isKeyWindow == true &&
-      (window.map { visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+    hovered = !isHiddenOrHasHiddenAncestor && window?.isKeyWindow == true &&
+      (window.map { bounds.intersection(visibleRect).contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
     updateVisibility(animated: false)
   }
   func refreshFocus() { updateVisibility(animated: false) }
@@ -193,7 +201,7 @@ final class RadiusNativeGroupHeaderView: NSView {
       guard button.alphaValue != target else { continue }
       if animated && !reducedMotion && window != nil {
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.12
+          context.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
           context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
           button.animator().alphaValue = target
         }
