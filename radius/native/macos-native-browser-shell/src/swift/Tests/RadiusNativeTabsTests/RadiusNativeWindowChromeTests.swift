@@ -18,15 +18,14 @@ final class RadiusNativeWindowChromeTests: XCTestCase {
     let titlebar = close.superview
     let lights = RadiusNativeTrafficLights.forWindow(window)
     XCTAssertTrue(lights === RadiusNativeTrafficLights.forWindow(window))
-    lights.present(in: first, horizontalOffset: 0, visible: true, floating: true)
-    let host = try XCTUnwrap(close.superview)
-    lights.present(in: second, horizontalOffset: 0, visible: true, floating: true)
+    lights.present(in: first, horizontalOffset: 0, visible: true)
+    XCTAssertTrue(close.superview === titlebar)
+    lights.present(in: second, horizontalOffset: 0, visible: true)
     lights.restore(from: first)
-    XCTAssertTrue(host.superview === second, "Outgoing space teardown must not steal the active window buttons")
+    XCTAssertEqual(close.convert(close.bounds, to: second).midY, 26, accuracy: 0.001, "Outgoing space teardown must not reposition the active window buttons")
     XCTAssertTrue(window.standardWindowButton(.closeButton) === close)
     lights.restore(from: second)
     XCTAssertTrue(close.superview === titlebar)
-    XCTAssertNil(host.superview)
   }
 
   func testExpandedSidebarShowsTrafficLights() {

@@ -246,23 +246,19 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       f.settle()
       XCTAssertEqual(close.isHidden, collapsed)
     }
-    let host = try XCTUnwrap(close.superview)
-    XCTAssertNil(host.hitTest(.init(x: host.frame.minX + 2, y: 40)), "Blank header space remains draggable")
   }
 
-  func testTrafficLightsReturnToSystemTitlebarBeforeFullscreenAndOnDetach() throws {
+  func testTrafficLightsKeepSystemTitlebarAncestryThroughFullscreenAndDetach() throws {
     let f = try Fixture(windowControls: true)
     let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
     let host = try XCTUnwrap(close.superview)
     NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: f.window)
-    XCTAssertFalse(close.superview === host)
-    XCTAssertNil(host.superview)
+    XCTAssertTrue(close.superview === host)
     XCTAssertFalse(close.isHidden)
     NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: f.window)
     XCTAssertTrue(close.superview === host)
     f.close()
-    XCTAssertFalse(close.superview === host)
-    XCTAssertNil(host.superview)
+    XCTAssertTrue(close.superview === host)
   }
 
   func testHoverRegionDoesNotShrinkToTheAnimatedSidebarFrame() throws {

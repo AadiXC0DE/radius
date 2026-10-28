@@ -4128,7 +4128,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     trafficLights?.present(in: rootView,
       horizontalOffset: sidebarView.frame.minX - sidebarView.frame.minY,
-      visible: sidebarVisuallyPresented, floating: sidebarCollapsed)
+      visible: sidebarVisuallyPresented)
   }
 
   private func scheduleCollapsedSidebarOverlayHide() {
