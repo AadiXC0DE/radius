@@ -7272,9 +7272,13 @@ final class RadiusNativeBrowserShellController: NSObject {
       let view = agentControlViews[tab.tabId] ?? RadiusNativeAgentControlView(frame: frame)
       view.controlID = controlID
       let entering = view.superview == nil
-      if view.superview !== interactionRootView {
-        interactionRootView.addSubview(view, positioned: .below, relativeTo: commandStatusView)
-        view.layer?.zPosition = RadiusNativeChromeLayer.overlay - 1
+      if view.superview !== rootView {
+        // The claim protects the page, not browser chrome. In focus mode the
+        // viewport extends behind the drawer. Keep its cover below both the
+        // floating sidebar and retained space pages in paint and hit-test order;
+        // the shared interaction root is above those pages and would eat clicks.
+        rootView.addSubview(view, positioned: .below, relativeTo: floatingSidebarBackdrop)
+        view.layer?.zPosition = RadiusNativeChromeLayer.pageProtection
       }
       view.frame = frame
       view.update(title: tab.title, favicon: tab.favicons.first, dark: state.dark)
