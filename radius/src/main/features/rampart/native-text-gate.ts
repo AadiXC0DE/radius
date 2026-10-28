@@ -45,7 +45,7 @@ export type NativeGateMetrics = {
  */
 export class NativeTextPaintGateService {
   private sessions = new Map<number, Session>()
-  private queue: { session: Session; reader: Reader; batch: TextPaintBatch; queuedAt: number; done: () => void }[] = []
+  private queue: { session: Session; reader: Reader; batch: TextPaintBatch; queuedAt: number; offset: number; acceptedAny: boolean; done: () => void }[] = []
   private processing = false
 
   constructor(private model: Model) {}
@@ -144,7 +144,7 @@ export class NativeTextPaintGateService {
         // Queue saturation keeps the affected native glyphs withheld.
         if (this.queue.length >= 64) throw Error('Text gate capacity reached')
         await new Promise<void>(done => {
-          this.queue.push({ session, reader, batch, queuedAt: performance.now(), done })
+          this.queue.push({ session, reader, batch, queuedAt: performance.now(), offset: 0, acceptedAny: false, done })
           void this.drain()
         })
       }
@@ -165,59 +165,57 @@ export class NativeTextPaintGateService {
         const item = this.queue.shift()
         if (!item) break
         const { session, reader, batch, queuedAt, done } = item
+        let requeue = false
         try {
           if (!this.current(session, reader)) continue
-          // Return early results immediately instead of holding visible text
-          // behind up to 24 sequential model calls. Yield between slices so
-          // native dispatch and input can make progress.
-          let acceptedAny = false
-          for (let offset = 0; offset < batch.requests.length; offset += 4) {
-            const requests = batch.requests.slice(offset, offset + 4)
-            if (!this.current(session, reader)) break
-            const started = performance.now()
-            session.metrics.queueWaitMs += started - queuedAt
-            let results: RampartResult[] | undefined
-            for (let attempt = 0; attempt < 2; attempt++) {
-              try {
-                results = await this.model.classify(requests.map(request => request.text))
-                if (!Array.isArray(results) || results.length !== requests.length ||
-                    results.some((result, index) => !Array.isArray(result?.spans) || result.spans.some(span =>
-                      !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 ||
-                      span.start >= span.end || span.end > requests[index].text.length))) throw Error('Invalid model verdict')
-                break
-              } catch {
-                results = undefined
-                if (!this.current(session, reader)) break
-                if (!attempt) session.metrics.retries++
-              }
+          // One small slice per turn. A large frame cannot monopolize the
+          // worker while newly visible frames wait behind its entire batch.
+          const requests = batch.requests.slice(item.offset, item.offset + 4)
+          const started = performance.now()
+          session.metrics.queueWaitMs += started - queuedAt
+          let results: RampartResult[] | undefined
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              results = await this.model.classify(requests.map(request => request.text))
+              if (!Array.isArray(results) || results.length !== requests.length ||
+                  results.some((result, index) => !Array.isArray(result?.spans) || result.spans.some(span =>
+                    !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 ||
+                    span.start >= span.end || span.end > requests[index].text.length))) throw Error('Invalid model verdict')
+              break
+            } catch {
+              results = undefined
+              if (!this.current(session, reader)) break
+              if (!attempt) session.metrics.retries++
             }
-            session.metrics.inferenceMs += performance.now() - started
-            if (!this.current(session, reader)) { session.metrics.staleBatches++; break }
-            if (!results) {
-              session.metrics.state = 'unavailable'; session.metrics.failures++
-              // A failed verdict does not settle an entry or approve glyphs.
-              // The native surface displays a distinct amber error underline.
-              await reader.frame.resolveTextPaintBatch(batch.documentId,
-                requests.map(request => ({ id: request.id, spans: [], unavailable: true })))
-              continue
-            }
+          }
+          session.metrics.inferenceMs += performance.now() - started
+          if (!this.current(session, reader)) { session.metrics.staleBatches++; continue }
+          if (!results) {
+            session.metrics.state = 'unavailable'; session.metrics.failures++
+            await reader.frame.resolveTextPaintBatch(batch.documentId,
+              requests.map(request => ({ id: request.id, spans: [], unavailable: true })))
+          } else {
             const accepted = await reader.frame.resolveTextPaintBatch(batch.documentId,
               results.map((result, index) => ({ id: requests[index].id, spans: result.spans })))
-            if (!accepted) { session.metrics.staleBatches++; continue }
-            acceptedAny = true
-            session.metrics.requests += requests.length
-            session.metrics.characters += requests.reduce((sum, request) => sum + request.text.length, 0)
-            session.metrics.sensitiveSpans += results.reduce((sum, result) => sum + result.spans.length, 0)
-            session.metrics.roundTripMs += performance.now() - queuedAt
+            if (!accepted) session.metrics.staleBatches++
+            else {
+              item.acceptedAny = true
+              session.metrics.requests += requests.length
+              session.metrics.characters += requests.reduce((sum, request) => sum + request.text.length, 0)
+              session.metrics.sensitiveSpans += results.reduce((sum, result) => sum + result.spans.length, 0)
+              session.metrics.roundTripMs += performance.now() - queuedAt
+            }
           }
-          if (acceptedAny) session.metrics.batches++
+          item.offset += requests.length
+          requeue = item.offset < batch.requests.length && this.current(session, reader)
         } catch {
           if (this.current(session, reader)) {
-            // A failed batch has no ALLOW fallback. The native cache retains it
-            // pending; unrelated frames/batches may still make progress.
             session.metrics.state = 'unavailable'; session.metrics.failures++
           }
-        } finally { done() }
+        } finally {
+          if (requeue) this.queue.push(item)
+          else { if (item.acceptedAny) session.metrics.batches++; done() }
+        }
       }
     } finally { this.processing = false }
   }

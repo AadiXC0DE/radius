@@ -33,7 +33,11 @@ async function load(directory: string) {
     verifyPinned('vocab', vocab, MODEL_FILES['vocab.txt']),
   ])
   const { ort, provider } = await runtime()
-  return new Gate(await createGateModel(ort, model, vocab.toString('utf8'), { executionProviders: [provider] }), undefined, { builtIn: false })
+  const classifier = new Gate(await createGateModel(ort, model, vocab.toString('utf8'), { executionProviders: [provider] }), undefined, { builtIn: false })
+  // Loading a session alone leaves lazy kernel initialization on the first
+  // page request. Warm an actual inference using fixed, non-page text.
+  await classifier.check('Public information about the project.')
+  return classifier
 }
 let chain = Promise.resolve()
 port.on('message', event => {

@@ -148,7 +148,8 @@ app.whenReady().then(async () => {
   // A stale reply may populate the cache but cannot paint that revision while
   // a newer revision is pending. The replacement includes new private text.
   await contents.executeJavaScript('document.activeElement.blur();getSelection().removeAllRanges()')
-  const stableDraft = (await capture('#draft')).toBitmap()
+  const stableDraftImage = await capture('#draft'), stableDraft = stableDraftImage.toBitmap()
+  writeFileSync(join(dir, 'editing-rapid-before.png'), stableDraftImage.toPNG())
   blocked = true
   await append(' more public text')
   await until(() => held.length === 1, 'First rapid edit held')
@@ -156,7 +157,11 @@ app.whenReady().then(async () => {
   await delay(60)
   held.shift()()
   await until(() => held.length === 1, 'Newer rapid edit held after old reply')
-  assert((await capture('#draft')).toBitmap().equals(stableDraft), 'Stale reply cannot replace the previous safe drawing')
+  const rapidPendingImage = await capture('#draft'), rapidPending = rapidPendingImage.toBitmap()
+  writeFileSync(join(dir, 'editing-rapid-pending.png'), rapidPendingImage.toPNG())
+  report.cases.rapidPending = { beforeSize: stableDraftImage.getSize(), pendingSize: rapidPendingImage.getSize(),
+    changedBytes: rapidPending.reduce((count, byte, index) => count + (byte !== stableDraft[index] ? 1 : 0), 0), ...pixels(rapidPendingImage) }
+  assert(rapidPending.equals(stableDraft), 'Stale reply cannot replace the previous safe drawing')
   await finishHeld(); await settled(); await delay(150)
   report.cases.rapidEdits = await shot('editing-rapid-edits')
   assert.equal(report.cases.rapidEdits.red, 0)

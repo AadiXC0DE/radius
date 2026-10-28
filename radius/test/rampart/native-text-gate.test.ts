@@ -248,3 +248,26 @@ test('older forks cannot interpret a failed scan as an empty approval', async ()
   await assert.rejects(f.service.enable(f.contents), /version 2/)
   assert.equal(f.frame.enabled, false)
 })
+
+
+test('a new frame receives its first results before a large frame finishes its batch', async context => {
+  const first = deferred<{ spans: never[] }[]>()
+  const order: string[] = []
+  const f = fixture(async texts => {
+    order.push(texts[0])
+    return order.length === 1 ? first.promise : texts.map(() => ({ spans: [] }))
+  })
+  context.after(() => f.service.stop())
+  await f.service.enable(f.contents)
+  f.frame.push({ enabled: true, documentId: 'large', requests: Array.from({ length: 12 }, (_, i) => ({ id: String(i), text: 'Parent ' + i })) })
+  await setImmediate()
+  const child = new Frame(); child.routingId = 2; f.frames.push(child)
+  f.contents.emit('frame-created', {}, { frame: child })
+  child.push(batch('Child first text', 'child'))
+  await setImmediate()
+  first.resolve(Array.from({ length: 4 }, () => ({ spans: [] })))
+  await setImmediate()
+  assert.deepEqual(order, ['Parent 0', 'Child first text', 'Parent 4', 'Parent 8'])
+  assert.equal(f.service.metrics(f.contents)?.batches, 2)
+  assert.equal(f.service.metrics(f.contents)?.requests, 13)
+})
