@@ -7,22 +7,26 @@ import ObjectiveC
 @MainActor
 final class RadiusNativeTrafficLights: NSObject {
   private static var associationKey: UInt8 = 0
+  @MainActor
   private final class Original {
+    let index: Int
     let button: NSButton
     weak var parent: NSView?
     let frame: CGRect
-    init(_ button: NSButton) {
+    init(_ button: NSButton, index: Int) {
+      self.index = index
       self.button = button
       parent = button.superview
       frame = button.frame
     }
   }
-  private let originals: [Original]
+  private weak var window: NSWindow?
+  private var originals: [Original] = []
   private weak var presentingRoot: NSView?
   private weak var titlebar: NSView?
   private weak var titlebarContainer: NSView?
-  private let originalTitlebarHeight: CGFloat
-  private let originalContainerHeight: CGFloat
+  private var originalTitlebarHeight: CGFloat = 0
+  private var originalContainerHeight: CGFloat = 0
 
   static func forWindow(_ window: NSWindow) -> RadiusNativeTrafficLights {
     if let existing = objc_getAssociatedObject(window, &associationKey) as? RadiusNativeTrafficLights { return existing }
@@ -32,18 +36,13 @@ final class RadiusNativeTrafficLights: NSObject {
   }
 
   init(window: NSWindow) {
-    originals = RadiusNativeWindowChromePolicy.trafficLightButtonTypes.compactMap {
-      window.standardWindowButton($0).map(Original.init)
-    }
-    let parent = originals.first?.parent
-    titlebar = parent
-    titlebarContainer = parent?.superview
-    originalTitlebarHeight = parent?.frame.height ?? 0
-    originalContainerHeight = parent?.superview?.frame.height ?? 0
+    self.window = window
     super.init()
+    refreshWindowButtons()
   }
 
   func present(in root: NSView, horizontalOffset: CGFloat, visible: Bool) {
+    refreshWindowButtons()
     presentingRoot = root
     // macOS 26 can reset titlebar geometry when visibility changes. Apply it
     // before positioning, then keep enough titlebar height for the 26pt center.
@@ -52,9 +51,9 @@ final class RadiusNativeTrafficLights: NSObject {
       !root.isDescendant(of: titlebarContainer) else { return }
     resizeAtTop(titlebarContainer, height: max(originalContainerHeight, 52))
     resizeAtTop(titlebar, height: max(originalTitlebarHeight, 52))
-    for (index, original) in originals.enumerated() {
+    for original in originals {
       guard let parent = original.parent, original.button.superview === parent else { continue }
-      let frame = CGRect(x: horizontalOffset + 16 + CGFloat(index) * 23,
+      let frame = CGRect(x: horizontalOffset + 16 + CGFloat(original.index) * 23,
         y: 26 - original.frame.height / 2,
         width: original.frame.width, height: original.frame.height)
       original.button.frame = parent.convert(frame, from: root)
@@ -63,12 +62,40 @@ final class RadiusNativeTrafficLights: NSObject {
 
   func restore(from root: NSView) {
     guard presentingRoot === root else { return }
+    refreshWindowButtons()
     if let titlebarContainer { resizeAtTop(titlebarContainer, height: originalContainerHeight) }
     if let titlebar { resizeAtTop(titlebar, height: originalTitlebarHeight) }
     for original in originals where original.button.superview === original.parent {
       original.button.frame = original.frame
     }
     presentingRoot = nil
+  }
+
+  private func refreshWindowButtons() {
+    guard let window else { return }
+    // AppKit can replace buttons or rebuild their parents during window-style
+    // changes. Keep unchanged baselines so our own 52pt layout is never saved as
+    // the system geometry, but capture fresh geometry for replacement views.
+    let current = RadiusNativeWindowChromePolicy.trafficLightButtonTypes.enumerated().compactMap { index, type -> Original? in
+      guard let button = window.standardWindowButton(type), let parent = button.superview else { return nil }
+      if let original = originals.first(where: {
+        $0.index == index && $0.button === button && $0.parent === parent
+      }) { return original }
+      return Original(button, index: index)
+    }
+    let parent = current.first?.parent
+    let container = parent?.superview
+    if titlebarContainer !== container {
+      if let titlebarContainer { resizeAtTop(titlebarContainer, height: originalContainerHeight) }
+      titlebarContainer = container
+      originalContainerHeight = container?.frame.height ?? 0
+    }
+    if titlebar !== parent {
+      if let titlebar { resizeAtTop(titlebar, height: originalTitlebarHeight) }
+      titlebar = parent
+      originalTitlebarHeight = parent?.frame.height ?? 0
+    }
+    originals = current
   }
 
   private func resizeAtTop(_ view: NSView, height: CGFloat) {
