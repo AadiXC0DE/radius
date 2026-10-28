@@ -228,7 +228,9 @@ export class ClaudeSubagentTracker {
       return existing
     }
     const threadId = claudeSubagentId(sessionId, taskId)
-    if (existing?.detail.status === 'running') this.finishChild(existing, 'interrupted')
+    // Membership loss keeps the projection open for trailing output. A new
+    // native run must settle that projection before retaining its old tools.
+    if (existing && (existing.detail.status === 'running' || existing.snapshotMissing)) this.finishChild(existing, 'interrupted')
     // Resubmission can prune captures while this session remains alive. Only
     // retained storage may supply previous runs to a replacement parent turn.
     const prior = this.store.read(this.conversationId, threadId).detail

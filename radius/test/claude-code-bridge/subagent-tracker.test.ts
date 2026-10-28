@@ -135,6 +135,32 @@ test('snapshots preserve foreground work and recover the same background run wit
   } finally { s.close() }
 })
 
+test('resuming after membership loss settles unfinished tools in the retained run', () => {
+  const s = setup()
+  try {
+    s.send(launch()); s.send({ ...start(), is_backgrounded: true })
+    s.send({ type: 'assistant', agent_id: 'child', parent_tool_use_id: 'launch', message: { id: 'unfinished-command', content: [
+      { type: 'tool_use', name: 'Bash', id: 'old-command', input: { command: 'sleep 10' } },
+    ] } })
+    s.send({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    s.send(launch('resume')); s.send(start('002', 'resume'), 'resumed-request')
+    s.send(childText('RESUMED_OUTPUT', 'resume'), 'resumed-request')
+    const detail = s.store.read('chat', claudeSubagentId('native', 'child')).detail!
+    assert.equal(detail.status, 'running')
+    assert.equal(detail.runs.length, 2)
+    const oldGroup = detail.runs[0].items.find(item => item.kind === 'interleaved-explore')
+    assert.ok(oldGroup?.kind === 'interleaved-explore')
+    const oldTool = oldGroup.items.find(item => item.kind === 'tool' && item.callId === 'old-command')
+    assert.ok(oldTool?.kind === 'tool')
+    assert.ok(['completed', 'cancelled', 'skipped'].includes(oldTool.status), 'the prior command must not appear active during the resumed run')
+    assert.ok(oldTool.completedAtMs)
+    assert.equal(oldGroup.isActive, false)
+    assert.match(JSON.stringify(detail.runs[1]), /RESUMED_OUTPUT/)
+    s.send(finish('001'))
+    assert.equal(s.store.read('chat').agents[0]?.status, 'running', 'late old completion cannot finish the resumed run')
+  } finally { s.close() }
+})
+
 test('failed launches stay visible and ambient tasks never become subagents', () => {
   const s = setup()
   try {
