@@ -29,6 +29,19 @@ async function until(check, label, timeout = 10000) {
   throw Error('Timed out: ' + label)
 }
 const secret = '<span id="secret" style="color:#dc0010">fictional@example.net</span>'
+// Multiple simultaneously visible clouds catch a reveal on the wrong row.
+// A page-wide red-pixel assertion alone would count that as a successful hover.
+const rows = Array.from({ length: 12 }, (_, i) => `<div style="height:60px"><span class="private-row" ${i === 3 ? 'id="secret"' : ''} style="color:#dc0010">fictional@example.net</span></div>`).join('')
+const scrollCases = [
+  { name: 'root-scroll-rows', html: rows, setup: 'window.scrollTo(0,120)', rows: true },
+  { name: 'root-scroll-far-rows', html: rows, setup: 'window.target=document.querySelectorAll(".private-row")[9];window.scrollTo(0,480)', rows: true },
+  { name: 'root-and-nested-scroll-rows', html: `<div style="height:120px"></div><div id="scroll" style="height:450px;overflow:auto">${rows}</div>`, setup: 'document.querySelector("#scroll").scrollTop=120;window.scrollTo(0,100)', rows: true },
+  { name: 'root-scroll-transformed-rows', html: rows, css: '#stage{transform:translate(25px,20px) scale(.85);transform-origin:top left}', setup: 'window.scrollTo(0,120)', rows: true },
+  { name: 'root-scroll-css-zoom-rows', html: rows, css: '#stage{zoom:1.25}', setup: 'window.scrollTo(0,120)', rows: true },
+  { name: 'root-scroll-fixed-cloud', html: secret, css: '#secret{position:fixed;left:100px;top:150px}', setup: 'window.scrollTo(0,120)' },
+  { name: 'scrolled-iframe-rows', html: '<iframe id="frame" width="700" height="500" src="/child"></iframe>', frame: true, childScroll: true, rows: true },
+  { name: 'scrolled-cross-process-frame-rows', html: '<iframe id="frame" width="700" height="500" src="http://localhost:PORT/child"></iframe>', frame: true, childScroll: true, rows: true },
+].map(item => ({ ...item, css: `body{min-height:1800px}${item.css || ''}` }))
 const matrix = [
   { name: 'inline', html: secret },
   { name: 'cloud-edge', html: secret, edge: true },
@@ -60,6 +73,7 @@ const matrix = [
   { name: 'clip-path-visible', html: secret, css: '#secret{display:inline-block;clip-path:inset(0 70% 0 0)}', fraction: .1 },
   { name: 'iframe', html: '<iframe id="frame" width="700" height="300" src="/child"></iframe>', frame: true },
   { name: 'cross-process-frame', html: '<iframe id="frame" width="700" height="300" src="http://localhost:PORT/child"></iframe>', frame: true },
+  ...scrollCases,
 ]
 // Compose layout features instead of adding a selector-specific test for each
 // website. Every combination uses the same text and the same input assertion.
@@ -76,7 +90,7 @@ app.whenReady().then(async () => {
   let current = matrix[0]
   server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' })
-    const item = req.url === '/child' ? { html: secret } : current
+    const item = req.url === '/child' ? (current.childScroll ? scrollCases[0] : { html: secret }) : current
     res.end(`<!doctype html><style>body{margin:100px;background:white;color:#009b28;font:30px Arial}#stage{position:relative}#secret{color:#dc0010}input,textarea{font:30px Arial;width:500px;height:65px;border:0;background:white;padding:0}.cover{position:absolute;inset:-20px;z-index:10}${item.css || ''}</style><div id="stage">${item.html.replace('PORT', server.address().port)}</div><script>window.target=document.querySelector('#secret');window.pageEvents={moves:0,clicks:0};document.addEventListener('mousemove',()=>pageEvents.moves++);document.addEventListener('click',()=>pageEvents.clicks++);${item.setup || ''}</script>`)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -111,7 +125,7 @@ app.whenReady().then(async () => {
         await until(() => contents.mainFrame.framesInSubtree.some(f => f.url.endsWith('/child')), 'Child frame ready')
         frame = contents.mainFrame.framesInSubtree.find(f => f.url.endsWith('/child'))
         result.separateProcess = frame.processId !== contents.mainFrame.processId
-        assert.equal(result.separateProcess, item.name === 'cross-process-frame', 'Exercise the intended frame process route')
+        assert.equal(result.separateProcess, item.name.includes('cross-process-frame'), 'Exercise the intended frame process route')
       }
       const geometry = await frame.executeJavaScript(`(() => {
         const t=window.target;
@@ -119,6 +133,14 @@ app.whenReady().then(async () => {
         return {x:r.x,y:r.y,width:r.width,height:r.height};
       })()`)
       geometry.x += frameOffset.x; geometry.y += frameOffset.y
+      const rowGeometry = item.rows ? await frame.executeJavaScript(`Array.from(document.querySelectorAll('.private-row'), t => {
+        const r=t.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,target:t===window.target}
+      }).filter(r=>r.y>=0&&r.y+r.height<=innerHeight)`) : []
+      for (const row of rowGeometry) { row.x += frameOffset.x; row.y += frameOffset.y }
+      if (item.rows || item.childScroll || item.name.startsWith('root-scroll')) {
+        result.scroll = await frame.executeJavaScript('({x:scrollX,y:scrollY})')
+        assert(result.scroll.y > 0, 'The document viewport really scrolled')
+      }
       result.before = pixels(await contents.capturePage())
       assert.equal(result.before.red, 0, 'No private glyphs before trusted input')
       if (!item.blocked) assert(result.before.ink > 20, 'Visible cloud before hover')
@@ -135,6 +157,15 @@ app.whenReady().then(async () => {
       }
       await delay(650)
       result.after = pixels(await contents.capturePage())
+      if (item.rows) {
+        result.rows = []
+        for (const row of rowGeometry) {
+          const rect = { x: Math.floor(row.x), y: Math.floor(row.y), width: Math.ceil(row.width), height: Math.ceil(row.height) }
+          result.rows.push({ target: row.target, rect, ...pixels(await contents.capturePage(rect)) })
+        }
+        assert(result.rows.some(row => row.target && row.red > 40), 'The hovered row itself reveals')
+        assert(result.rows.filter(row => !row.target).every(row => row.red === 0), 'Every other row stays concealed')
+      }
       writeFileSync(join(dir, item.name + '.png'), (await contents.capturePage()).toPNG())
       if (item.drag) {
         assert.equal(result.after.red, 0, 'Dragging to select does not reveal private glyphs')
