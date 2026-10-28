@@ -1237,11 +1237,15 @@ test('runtime service derives project and tab-product adapters from the live sou
   assert.deepEqual(renamedGroups, ['group-1'])
   assert.equal(await initialContext?.createBackgroundTab('radius://newtab/?projectAttached=1', {
     placement: { index: 3 },
+    metadata: { radius: { tabExtras: { projectPath: '/repo', projectLabel: 'Repo' } } },
   }), 42)
   assert.equal(clearedAutoReplacement, 1)
   assert.deepEqual(createCalls, [[
     'radius://newtab/?projectAttached=1',
-    { active: false, placement: { index: 3 } },
+    {
+      active: false, placement: { index: 3 },
+      metadata: { radius: { tabExtras: { projectPath: '/repo', projectLabel: 'Repo' } } },
+    },
   ]])
   assert.equal(source.getSnapshot().createGroupWithTab(41), 'group-created')
   source.getSnapshot().addTabToGroup(41, 'group-created', 2, { pinned: true })

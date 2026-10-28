@@ -41,6 +41,7 @@ import {
 } from '@renderer/features/chat/components/chat-input-backing-geometry'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { ChatPageContextSeed } from '@shared/chat/chat-page-context'
+import type { NewtabTabSnapshot } from '@shared/internal-pages/contracts/chat'
 import { hostnameOrUrl } from '@renderer/features/chat/input/browser-shell-url-labels'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
 
@@ -231,7 +232,7 @@ function pageContextCardMarkup(page: ChatPageContextSeed['page'] | null | undefi
     + `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></div>`
 }
 
-function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false): string {
+function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false, projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
   const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
   const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
   const showIntelligence = presentationSeed?.runtime.showIntelligence !== false
@@ -240,7 +241,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
   const permissionMode = presentationSeed?.runtime.selection.permissionMode ?? 'default'
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
-    + (startSurface ? startProjectControlsMarkup() : '')
+    + (startSurface ? startProjectControlsMarkup(projectAttachment) : '')
     + `<div data-chat-input-drop-zone="" class="pointer-events-none rounded-2xl transition-colors">`
     + `<div class="pointer-events-none relative overflow-visible px-2 pb-0.5 transition-all duration-120 ease-in-out">`
     + `<div data-chat-input-drop-zone="" class="rounded-2xl transition-colors">`
@@ -276,18 +277,23 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
   )
 }
 
-function startProjectControlsMarkup(): string {
+function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
+  const label = escapeHtml(projectAttachment?.projectLabel?.trim() || 'Work in a project')
   return (
     `<div class="newtab-controls chat-input-project-strip"><div class="newtab-menu-anchor">`
-    + `<button type="button" class="newtab-bottom-control newtab-project-control" aria-haspopup="menu" aria-expanded="false" title="Work in a project">`
+    + `<button type="button" class="newtab-bottom-control newtab-project-control" aria-haspopup="menu" aria-expanded="false" title="${label}">`
     + FOLDER_PLUS_ICON
-    + `<span class="newtab-control-label">Work in a project</span>`
+    + `<span class="newtab-control-label">${label}</span>`
     + CHEVRON_DOWN_ICON
     + `</button></div></div>`
   )
 }
 
-function startScreenMarkup(): string {
+function startScreenMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
+  const projectLabel = projectAttachment?.projectLabel?.trim()
+  const greeting = projectLabel
+    ? `What should we build in <button type="button" aria-haspopup="menu" aria-expanded="false"${projectAttachment?.worktreeStatus === 'creating' ? ' disabled' : ''}>${escapeHtml(projectLabel)}</button>?`
+    : 'What can I help you with?'
   // `--settled` renders the logo in its resting state (no float-in): the boot
   // shell is a still of the settled first frame, and the app suppresses the
   // enter animation on the boot-shell hydration path the same way.
@@ -297,7 +303,7 @@ function startScreenMarkup(): string {
   // omits it until that status arrives and the boot shell omits it to match.
   return (
     `<div class="internal-chat-start-screen internal-chat-start-screen--settled">`
-    + `<div class="internal-chat-start-greeting">${RADIUS_LOGO_MARK_SVG}<h1>What can I help you with?</h1></div>`
+    + `<div class="internal-chat-start-greeting">${RADIUS_LOGO_MARK_SVG}<h1>${greeting}</h1></div>`
     + `</div>`
   )
 }
@@ -306,6 +312,7 @@ function bootShellMarkup(
   startSurface: boolean,
   presentationSeed?: NewtabPresentationSeed | null,
   pageContext?: ChatPageContextSeed['page'] | null,
+  projectAttachment?: NewtabTabSnapshot['projectAttachment'],
 ): string {
   const surfaceClass = startSurface
     ? 'internal-chat-surface internal-chat-surface--start'
@@ -322,9 +329,9 @@ function bootShellMarkup(
     + `<div data-browser-shell-chat-presentation="fullscreen" data-radius-boot-surface="" class="relative flex h-full min-h-0 flex-col ${surfaceClass}" `
     + `style="--chat-transcript-bottom-inset:96px;--chat-bottom-dock-height:0px">`
     + `<div class="absolute inset-y-0 left-0 min-w-0 overflow-hidden" style="right:0px">`
-    + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup() : ''}</div>`
+    + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup(projectAttachment) : ''}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
-    + composerCardMarkup(presentationSeed, pageContext, startSurface)
+    + composerCardMarkup(presentationSeed, pageContext, startSurface, projectAttachment)
     + `</div>`
     + `</div>`
     + `</div>`
@@ -462,6 +469,7 @@ export function mountChatBootShell(options: {
   presentationSeed?: NewtabPresentationSeed | null
   pageContext?: ChatPageContextSeed['page'] | null
   onRemovePageContext?: (id: string) => void
+  projectAttachment?: NewtabTabSnapshot['projectAttachment']
 }): void {
   if (document.getElementById(BOOT_SHELL_ELEMENT_ID)) return
 
@@ -474,7 +482,7 @@ export function mountChatBootShell(options: {
   for (const [name, value] of accentStyleVars(accent)) {
     container.style.setProperty(name, value)
   }
-  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed, options.pageContext)
+  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed, options.pageContext, options.projectAttachment)
 
   container.querySelector('[data-radius-boot-context-favicon]')?.addEventListener('error', (event) => {
     (event.currentTarget as HTMLImageElement).hidden = true

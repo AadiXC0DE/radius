@@ -30,11 +30,13 @@ import {
 } from '@renderer/features/tabs/runtime/project-tab-binding-service'
 import {
   browserShellTabExtrasStore,
+  browserShellMetadataWithTabExtras,
   type BrowserShellTabExtras,
 } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
   buildAttachedWorkspaceNewtabUrl,
+  workspaceTabExtras,
   type WorkspaceTabDescriptor,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { rendererTabProductService } from './renderer-tab-product-service'
@@ -47,7 +49,7 @@ export type RendererProjectCommandRuntimeContext =
   Pick<RendererProjectWorkspaceContext, 'commitNativeWorktreeRename'> & {
     createBackgroundTab: (
       rawValue: string,
-      options?: { placement?: BrowserShellElectronWebContentsPlacement },
+      options?: { placement?: BrowserShellElectronWebContentsPlacement; metadata?: unknown },
     ) => Promise<number | null>
     deleteNativeTabGroup: (groupId: string) => Promise<void> | void
     closeTab?: (tabId: number) => Promise<unknown> | unknown
@@ -289,6 +291,10 @@ export class RendererProjectCommandService implements RendererProjectCommandPort
     )
     const tabId = await context.createBackgroundTab(buildAttachedWorkspaceNewtabUrl(workspace), {
       placement: placement.createTabPlacement,
+      // Page readiness can beat the later group-attachment transaction. Its
+      // first host snapshot must already carry the workspace, or it clears
+      // the URL's first-paint label while attachment is still in flight.
+      metadata: browserShellMetadataWithTabExtras(undefined, workspaceTabExtras(workspace), false),
     })
     if (tabId === null) return null
     this.prepareProjectTab(tabId)

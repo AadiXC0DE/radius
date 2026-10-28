@@ -1597,7 +1597,7 @@ export class RendererTabContentRuntimeService {
   private async createProjectTab(
     owner: object,
     rawValue: string,
-    options: { placement?: BrowserShellElectronWebContentsPlacement } = {},
+    options: { placement?: BrowserShellElectronWebContentsPlacement; metadata?: unknown } = {},
   ): Promise<number | null> {
     const binding = this.currentBinding(owner)
     if (!binding?.canCreateTabs || !rawValue.trim()) return null
@@ -1605,6 +1605,7 @@ export class RendererTabContentRuntimeService {
     return binding.tabManager.open(rawValue, {
       active: false,
       placement: options.placement,
+      metadata: options.metadata,
     }).id
   }
 }

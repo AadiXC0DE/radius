@@ -26,6 +26,7 @@ import {
 } from '../../src/main/features/workspaces/recent-workspaces-service.ts'
 import {
   createRadiusWorktree,
+  deleteRadiusWorktree,
   listRadiusWorktrees,
   updateRadiusWorktreeBranch,
 } from '../../src/main/features/worktrees/worktree-service.ts'
@@ -84,6 +85,31 @@ function writeWorktreeMetadata(radiusHome: string, records: BrowserShellWorkspac
   mkdirSync(worktreesRoot, { recursive: true })
   writeFileSync(path.join(worktreesRoot, 'worktrees.json'), `${JSON.stringify(records, null, 2)}\n`, 'utf8')
 }
+
+test('deleting a managed worktree cannot resurrect its persisted recent entry', async () => {
+  await withRadiusHome('deleted-recent', async () => {
+    const repoPath = createRepo('deleted-recent')
+    try {
+      const created = await createRadiusWorktree({ sourceProjectPath: repoPath, label: 'Deleted recent' })
+      assert.equal(created.success, true)
+      if (!created.success) return
+      const { workspace } = created
+      recordRecentWorkspaceOpen({ path: workspace.rootPath, name: workspace.label,
+        kind: 'worktree', workspaceId: workspace.id })
+      recordRecentWorkspaceOpen({ path: repoPath, name: 'Source', kind: 'project' })
+      assert.equal(listRecentWorkspaces().recentWorkspaces.some(entry => entry.workspaceId === workspace.id), true)
+      const deleted = await deleteRadiusWorktree({ workspaceId: workspace.id })
+      assert.equal(deleted.success, true)
+      for (let read = 0; read < 2; read += 1) {
+        const recent = listRecentWorkspaces().recentWorkspaces
+        assert.equal(recent.some(entry => entry.path === workspace.rootPath), false)
+        assert.equal(recent.some(entry => entry.path === repoPath), true)
+      }
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
 
 test('recent workspace opens persist to Radius state with a backup file', async () => {
   await withRadiusHome('persist', (radiusHome) => {

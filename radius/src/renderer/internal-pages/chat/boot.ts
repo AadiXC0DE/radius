@@ -38,6 +38,7 @@ import {
 import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
 
 import { mountChatBootShell } from './boot-shell'
+import { initialProjectAttachmentSource, parseProjectAttachmentFromQuery } from '../newtab/project-attachment-seed'
 import { chatBootstrapSnapshot } from './bootstrap-snapshot'
 import { chatPageContextBootstrap } from './page-context-bootstrap'
 import { pageContextForChat } from '@shared/chat/chat-page-context'
@@ -154,6 +155,7 @@ if (isChatRenderBenchmarkUrl() || isSubagentPage) {
   // as a pristine start surface. Only existing conversations wait at the
   // bottom for their transcript; boot and React must make the same decision.
   mountChatBootShell({
+    projectAttachment: parseProjectAttachmentFromQuery(initialProjectAttachmentSource(null, window.location.search)),
     initialComposerFocus,
     startSurface: chatPageContextBootstrap.read().fresh || parseChatPageUrl(window.location.href) === null,
     presentationSeed,
