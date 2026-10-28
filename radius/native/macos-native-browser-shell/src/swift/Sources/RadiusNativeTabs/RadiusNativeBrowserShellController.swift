@@ -1972,6 +1972,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var dragProjectedScene: RadiusSidebarScene?
   private var dragProjectedState: RadiusNativeBrowserShellState?
   private var dragProjectionCache = RadiusTabDragProjectionCache()
+  var performTabReorderHaptic: () -> Void = {
+    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+  }
   private var dragProjectedPreviewGroupId: String?
   private var pendingTabProjection: RadiusNativePendingTabProjection?
   private var groupDragOverlayView: RadiusNativeGroupDragOverlayView?
@@ -7844,6 +7847,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         .map { $0.convert($0.bounds, to: rootView).maxY }
         ?? projectsHeaderTop
         + CGFloat(metrics.projectsHeaderHeight + metrics.projectsBoundaryHeight)
+      let previousPlacement = tabPlacementMachine.placement
       guard
         let decision = tabPlacementMachine.update(
           point: pointInRoot,
@@ -7874,6 +7878,12 @@ final class RadiusNativeBrowserShellController: NSObject {
         pointerGhostFrame: pointerGhostFrame,
         sourceItem: sourceItem
       )
+      // Tick on an accepted insertion boundary, not every pointer sample or
+      // spring frame. Tear-out/docking feedback belongs to the tear-out flow.
+      if let previousPlacement, previousPlacement != decision.placement,
+        previousPlacement != .tearout, decision.placement != .tearout {
+        performTabReorderHaptic()
+      }
       // Publish after projection so a docked morph targets the current row
       // shape/position, including pin/group transitions, not the previous one.
       updateTabTearOutSession(commandSource: commandSource, pointInWindow: point)
