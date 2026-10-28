@@ -12,6 +12,11 @@ import {
   type RendererChatInternalPageBridgeRuntime,
 } from '../../src/renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service.ts'
 import type { WebContentsHandle } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+import {
+  commitAppearanceToRegisteredInternalPages,
+  postLatestAppearanceToInternalPage,
+  registerInternalPageAppearanceSurface,
+} from '../../src/renderer/shared/appearance/internal-page-appearance-registry.ts'
 
 interface InstalledProbe {
   cleaned: boolean
@@ -122,10 +127,10 @@ test('chat bridge service owns active and background chat lifetimes', () => {
   assert.deepEqual(harness.installed.map((probe) => probe.webContentsId), [1, 2])
   assert.deepEqual(harness.refreshed, [1, 2])
   assert.equal(harness.installed[1]?.getTab()?.tabId, 2)
-  assert.deepEqual(harness.appearanceRegistrations.map((entry) => entry.webContentsId), [1])
+  assert.deepEqual(harness.appearanceRegistrations.map((entry) => entry.webContentsId), [1, 2])
   harness.readyListener()?.({ browserTabId: 2 })
   harness.readyListener()?.({ browserTabId: 1 })
-  assert.deepEqual(harness.appearancePosts, [1])
+  assert.deepEqual(harness.appearancePosts, [2, 1])
 
   const updatedTabs = input.tabs.map((tab) => (
     tab.tabId === 2 ? { ...tab, title: 'Updated Chat' } : tab
@@ -137,6 +142,40 @@ test('chat bridge service owns active and background chat lifetimes', () => {
   assert.equal(harness.installed.length, 2)
   assert.equal(harness.installed[1]?.getTab()?.title, 'Updated Chat')
   assert.deepEqual(harness.refreshed, [])
+})
+
+test('theme changes and ready events reach unfocused child panes without a reload', () => {
+  const harness = createHarness()
+  const owner = {}
+  const messages: Array<{ id: number; theme: string }> = []
+  const surfaces = [11, 12].map(id => ({
+    ...fakeWebContents(id, `radius://chat/?id=parent${id === 12 ? '&subagent=claude:native:child' : ''}`),
+    internalPages: { postMessage: (_channel: string, payload: unknown) => {
+      messages.push({ id, theme: (payload as { resolvedTheme: string }).resolvedTheme })
+    } },
+  }))
+  harness.runtime.registerAppearanceSurface = registerInternalPageAppearanceSurface
+  harness.runtime.postLatestAppearance = postLatestAppearanceToInternalPage
+  const tabs = surfaces.map(surface => fakeTab(surface.id, surface.url))
+  const input = { ...bridgeInput(), activeTab: tabs[0], activeWebContents: surfaces[0], tabs,
+    getWebContentsById: (id: number | null | undefined) => surfaces.find(surface => surface.id === id) ?? null }
+  try {
+    harness.service.update(owner, input)
+    messages.length = 0
+    commitAppearanceToRegisteredInternalPages({ preference: 'dark', resolvedTheme: 'dark', revision: 1 })
+    assert.deepEqual(messages, [{ id: 11, theme: 'dark' }, { id: 12, theme: 'dark' }])
+    messages.length = 0
+    harness.readyListener()?.({ browserTabId: 12 })
+    assert.deepEqual(messages, [{ id: 12, theme: 'dark' }], 'reloaded child receives current appearance while its parent remains focused')
+    harness.service.update(owner, { ...input, tabs: [tabs[0]] })
+    messages.length = 0
+    commitAppearanceToRegisteredInternalPages({ preference: 'light', resolvedTheme: 'light', revision: 2 })
+    harness.readyListener()?.({ browserTabId: 12 })
+    assert.deepEqual(messages, [{ id: 11, theme: 'light' }], 'removed child no longer receives appearance messages')
+  } finally { harness.service.release(owner) }
+  messages.length = 0
+  commitAppearanceToRegisteredInternalPages({ preference: 'dark', resolvedTheme: 'dark', revision: 3 })
+  assert.deepEqual(messages, [], 'window teardown releases every appearance registration')
 })
 
 test('chat bridge service refreshes revisions and fences stale owner cleanup', () => {
