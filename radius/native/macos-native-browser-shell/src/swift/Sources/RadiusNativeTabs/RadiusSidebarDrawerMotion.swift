@@ -3,7 +3,7 @@ import Motion
 import QuartzCore
 
 /// One display-clock owner for the entire drawer. Opening has a small spring
-/// overshoot; dismissal remains opaque and travels offscreen in one interaction.
+/// overshoot; dismissal remains opaque and eases fully offscreen before cleanup.
 @MainActor
 final class RadiusSidebarDrawerMotion {
   private weak var view: NSView?
@@ -51,8 +51,13 @@ final class RadiusSidebarDrawerMotion {
     // from offscreen; reversals start at the actual frame without extra travel.
     revealing = frame.minX >= 0 && current.minX < 0
     elapsed = 0
-    duration = (revealing ? RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds
-      : configuration.fastDurationMilliseconds) / 1_000
+    if revealing {
+      duration = RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds / 1_000
+    } else if frame.maxX <= 0 {
+      duration = RadiusNativeMotionConfiguration.sidebarDismissDurationMilliseconds / 1_000
+    } else {
+      duration = configuration.fastDurationMilliseconds / 1_000
+    }
     spring.updateValue(to: 0); spring.velocity = 0; spring.toValue = 1
     ease.fromValue = 0; ease.toValue = 1; ease.duration = duration; ease.reset()
     guard clock.start(self, view: view, tick: { [weak self] delta in

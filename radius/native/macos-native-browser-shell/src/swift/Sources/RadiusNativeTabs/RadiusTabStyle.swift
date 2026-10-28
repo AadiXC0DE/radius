@@ -344,6 +344,9 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   // Arc hover-reference capture: ~1.5% overshoot, settled within 200–225 ms.
   // This requested drawer reveal is the exception to short interaction timing.
   static let sidebarRevealDurationMilliseconds: Double = 220
+  // Requested softer full-drawer dismissal: give the easing tail time to settle.
+  // This is motion duration, not an input delay or hover debounce.
+  static let sidebarDismissDurationMilliseconds: Double = 160
   static let sidebarSpringResponse: Double = 0.16
   static let sidebarSpringDampingRatio: Double = 0.80
 

@@ -56,6 +56,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     }
 
     var duration: Double { RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1000 }
+    var dismissDuration: Double { RadiusNativeMotionConfiguration.sidebarDismissDurationMilliseconds / 1000 }
     var revealDuration: Double { RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds / 1000 }
     func settle() { advance(revealDuration + 0.001) }
     func advance(_ elapsed: Double) { time.value += elapsed; clock.advance() }
@@ -197,7 +198,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       let start = f.controller.debugSidebarFrameInRoot
       let addressOffset = address.convert(address.bounds, to: root).minX - start.minX
       for _ in 0..<7 {
-        f.advance(f.duration / 8)
+        f.advance(f.dismissDuration / 8)
         let frame = f.controller.debugSidebarFrameInRoot
         XCTAssertGreaterThan(frame.maxX, 0)
         XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
@@ -207,7 +208,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
         XCTAssertEqual(address.convert(address.bounds, to: root).minX - frame.minX, addressOffset, accuracy: 0.001)
         f.refresh()
       }
-      f.advance(f.duration / 8 + 0.000001)
+      f.advance(f.dismissDuration / 8 + 0.000001)
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot.maxX, 0)
       XCTAssertEqual(f.controller.debugSidebarOpacity, 0)
       XCTAssertTrue(address.isHidden)
@@ -227,7 +228,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     let originalAction = close.action
     for collapsed in [true, false] {
       XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
-      let steps = collapsed ? 8 : 22
+      let steps = Int((collapsed ? f.dismissDuration : f.revealDuration) / 0.01)
       for _ in 0..<(steps - 1) {
         f.advance(0.01)
         f.window.contentView?.layoutSubtreeIfNeeded()
@@ -387,7 +388,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     defer { f.close() }
     for collapsed in [true, false, true, false] {
       XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
-      let duration = collapsed ? f.duration : f.revealDuration
+      let duration = collapsed ? f.dismissDuration : f.revealDuration
       for _ in 0..<3 {
         f.advance(duration / 4)
         let frame = f.controller.debugSidebarFrameInRoot
