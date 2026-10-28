@@ -1,4 +1,6 @@
 import type { WebContents, WebFrameMain } from 'electron'
+import { clearImmediate, setImmediate } from 'node:timers'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { RampartResult } from './model-service'
 
 export type TextPaintBatch = {
@@ -15,6 +17,19 @@ type GateFrame = WebFrameMain & {
 type GateContents = WebContents & { setTextPaintGateEnabled(enabled: boolean): Promise<void> }
 type Model = { classify(texts: string[]): Promise<RampartResult[]>; stop(): void }
 type Reader = { current: boolean; frame: GateFrame; processId: number; routingId: number }
+type ReplySlice = { requests: TextPaintBatch['requests']; results: RampartResult[] | undefined; done: () => void }
+type WorkItem = {
+  session: Session
+  reader: Reader
+  batch: TextPaintBatch
+  queuedAt: number
+  offset: number
+  acceptedAny: boolean
+  deliveries: Promise<void>[]
+  outbox: ReplySlice[]
+  flush?: ReturnType<typeof setImmediate>
+  done: () => void
+}
 type Session = {
   contents: GateContents
   readers: Map<WebFrameMain, Reader>
@@ -45,7 +60,8 @@ export type NativeGateMetrics = {
  */
 export class NativeTextPaintGateService {
   private sessions = new Map<number, Session>()
-  private queue: { session: Session; reader: Reader; batch: TextPaintBatch; queuedAt: number; offset: number; acceptedAny: boolean; done: () => void }[] = []
+  private queue: WorkItem[] = []
+  private pendingBatches = new Set<WorkItem>()
   private processing = false
 
   constructor(private model: Model) {}
@@ -142,13 +158,22 @@ export class NativeTextPaintGateService {
             batch.requests.reduce((sum, request) => sum + request.text.length, 0) > 12000) throw Error('Invalid batch')
         // One outstanding batch per frame, and bounded cross-frame retention.
         // Queue saturation keeps the affected native glyphs withheld.
-        if (this.queue.length >= 64) throw Error('Text gate capacity reached')
+        if (this.pendingBatches.size >= 64) throw Error('Text gate capacity reached')
         await new Promise<void>(done => {
-          this.queue.push({ session, reader, batch, queuedAt: performance.now(), offset: 0, acceptedAny: false, done })
+          const item: WorkItem = { session, reader, batch, queuedAt: performance.now(), offset: 0,
+            acceptedAny: false, deliveries: [], outbox: [], done }
+          this.pendingBatches.add(item)
+          this.queue.push(item)
           void this.drain()
         })
       }
-    } catch {
+    } catch (error) {
+      // Mojo can reject a read just before the sibling frame-deletion event
+      // updates WebFrameMain. Yield once, then check the same reader again.
+      // A still-current disconnected frame remains an error. This only defers
+      // failure reporting; it never approves text or changes the native gate.
+      if (this.current(session, reader) && error instanceof Error &&
+          error.message === 'Text paint frame disconnected') await delay(0)
       if (this.current(session, reader)) {
         session.metrics.state = 'unavailable'; session.metrics.failures++
       }
@@ -164,7 +189,7 @@ export class NativeTextPaintGateService {
       while (this.queue.length) {
         const item = this.queue.shift()
         if (!item) break
-        const { session, reader, batch, queuedAt, done } = item
+        const { session, reader, batch, queuedAt } = item
         let requeue = false
         try {
           if (!this.current(session, reader)) continue
@@ -190,22 +215,11 @@ export class NativeTextPaintGateService {
           }
           session.metrics.inferenceMs += performance.now() - started
           if (!this.current(session, reader)) { session.metrics.staleBatches++; continue }
-          if (!results) {
-            session.metrics.state = 'unavailable'; session.metrics.failures++
-            await reader.frame.resolveTextPaintBatch(batch.documentId,
-              requests.map(request => ({ id: request.id, spans: [], unavailable: true })))
-          } else {
-            const accepted = await reader.frame.resolveTextPaintBatch(batch.documentId,
-              results.map((result, index) => ({ id: requests[index].id, spans: result.spans })))
-            if (!accepted) session.metrics.staleBatches++
-            else {
-              item.acceptedAny = true
-              session.metrics.requests += requests.length
-              session.metrics.characters += requests.reduce((sum, request) => sum + request.text.length, 0)
-              session.metrics.sensitiveSpans += results.reduce((sum, result) => sum + result.spans.length, 0)
-              session.metrics.roundTripMs += performance.now() - queuedAt
-            }
-          }
+          // Do not idle the model behind each renderer acknowledgement. The
+          // associated native pipe preserves delivery order and validates the
+          // document/request IDs. At most one 24-request batch per frame is
+          // outstanding; its reader resumes only after every reply settles.
+          item.deliveries.push(this.queueReply(item, requests, results))
           item.offset += requests.length
           requeue = item.offset < batch.requests.length && this.current(session, reader)
         } catch {
@@ -214,19 +228,63 @@ export class NativeTextPaintGateService {
           }
         } finally {
           if (requeue) this.queue.push(item)
-          else { if (item.acceptedAny) session.metrics.batches++; done() }
+          else void Promise.all(item.deliveries).then(() => this.complete(item))
         }
       }
     } finally { this.processing = false }
   }
 
+  private queueReply(item: WorkItem, requests: TextPaintBatch['requests'], results: RampartResult[] | undefined): Promise<void> {
+    return new Promise(done => {
+      item.outbox.push({ requests, results, done })
+      // Cached slices finish within this turn. Send their results together,
+      // while a real asynchronous inference lets the earlier slice flush now.
+      // This adds no timer delay and never combines different native batches.
+      item.flush ??= setImmediate(() => {
+        item.flush = undefined
+        const slices = item.outbox.splice(0)
+        void this.deliver(item, slices).then(() => { for (const slice of slices) slice.done() })
+      })
+    })
+  }
+
+  private async deliver(item: WorkItem, slices: ReplySlice[]): Promise<void> {
+    const { session, reader, batch, queuedAt } = item
+    try {
+      if (!this.current(session, reader)) return
+      const failed = slices.filter(slice => !slice.results).length
+      if (failed) { session.metrics.state = 'unavailable'; session.metrics.failures += failed }
+      const accepted = await reader.frame.resolveTextPaintBatch(batch.documentId,
+        slices.flatMap(({ requests, results }) => results
+          ? results.map((result, index) => ({ id: requests[index].id, spans: result.spans }))
+          : requests.map(request => ({ id: request.id, spans: [], unavailable: true }))))
+      if (!this.current(session, reader) || !accepted) { session.metrics.staleBatches++; return }
+      for (const { requests, results } of slices) {
+        if (!results) continue
+        item.acceptedAny = true
+        session.metrics.requests += requests.length
+        session.metrics.characters += requests.reduce((sum, request) => sum + request.text.length, 0)
+        session.metrics.sensitiveSpans += results.reduce((sum, result) => sum + result.spans.length, 0)
+      }
+      session.metrics.roundTripMs += performance.now() - queuedAt
+    } catch {
+      if (this.current(session, reader)) { session.metrics.state = 'unavailable'; session.metrics.failures++ }
+    }
+  }
+
+  private complete(item: WorkItem): void {
+    if (!this.pendingBatches.delete(item)) return
+    if (item.flush) { clearImmediate(item.flush); item.flush = undefined }
+    for (const slice of item.outbox.splice(0)) slice.done()
+    if (item.acceptedAny) item.session.metrics.batches++
+    item.done()
+  }
+
   private cancelReaders(session: Session): void {
     for (const reader of session.readers.values()) reader.current = false
     session.readers.clear()
-    this.queue = this.queue.filter(item => {
-      if (item.session !== session) return true
-      item.done(); return false
-    })
+    this.queue = this.queue.filter(item => item.session !== session)
+    for (const item of this.pendingBatches) if (item.session === session) this.complete(item)
   }
 
   private forget(session: Session): void {
