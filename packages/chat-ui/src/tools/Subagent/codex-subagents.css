@@ -1,5 +1,6 @@
 .codex-subagent-workspace{display:flex;position:relative;container-type:inline-size;flex:1;min-width:0;min-height:0;height:100%;color:var(--theme-fg-primary,inherit)}
 .codex-subagent-parent{position:relative;flex:1;min-width:0;height:100%}
+.codex-subagent-parent[data-has-subagent-summary]{padding-top:48px}
 .codex-subagent-pane{display:flex;flex-direction:column;width:60%;min-width:320px;min-height:0;flex-shrink:0;border-right:1px solid var(--theme-border-default);background:var(--chat-canvas,Canvas)}
 .codex-subagent-pane-header,.codex-subagent-detail-header{display:flex;align-items:center;gap:8px;flex-shrink:0;padding:14px 20px;border-bottom:1px solid var(--theme-border-default);font-size:13px;line-height:20px}
 .codex-subagent-pane-header>button{margin-left:auto}
@@ -16,12 +17,14 @@
 .codex-subagent-list p{color:var(--theme-fg-muted);font-size:12px}
 .codex-subagent-list-row{width:100%;display:flex;align-items:center;gap:12px;padding:10px 6px;text-align:left}
 .codex-subagent-age{margin-left:auto;color:var(--theme-fg-muted);font-size:12px}
-.codex-subagent-summary-rail{width:248px;flex-shrink:0;padding:12px 16px 12px 12px}
-.codex-subagent-summary{display:flex;flex-direction:column;gap:16px;width:100%;padding:18px 20px;border:1px solid var(--theme-border-default);border-radius:18px;background:var(--chat-surface-elevated);font-size:12px;text-align:left;color:var(--theme-fg-secondary)}
+/* Anchor to the page, outside transcript scrolling. The trailing inset keeps
+   the control left of both overlay and traditional scrollbars. */
+.codex-subagent-summary-anchor{position:absolute;top:8px;right:24px;z-index:10;max-width:calc(100% - 40px)}
+.codex-subagent-summary{display:flex;gap:5px;max-width:100%;padding:9px 12px;border:1px solid var(--theme-border-default);border-radius:18px;background:var(--chat-surface-elevated);font-size:12px;text-align:left;color:var(--theme-fg-secondary)}
+.codex-subagent-summary>span:first-child{display:none}
 .codex-subagent-summary-counts,.codex-subagent-avatars{display:flex;align-items:center;gap:4px}
 .codex-subagent-done-count{margin-left:auto}
 .codex-subagent-notice{padding:20px 32px;font-size:13px;color:var(--theme-fg-muted)}
 .codex-subagent-notice button{display:block;margin-top:12px;text-decoration:underline}
-@container (max-width:1000px){.codex-subagent-parent[data-has-subagent-summary]{padding-top:48px}.codex-subagent-summary-rail{position:absolute;right:8px;top:8px;width:auto;padding:0}.codex-subagent-summary{width:auto;padding:9px 12px;gap:5px}.codex-subagent-summary>span:first-child{display:none}}
 @container (max-width:760px){.codex-subagent-pane{position:absolute;inset:0;z-index:30;width:100%;min-width:0}}
 @media(prefers-reduced-motion:reduce){.codex-subagent-pane button{transition:none}}

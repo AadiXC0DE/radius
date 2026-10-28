@@ -145,9 +145,7 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
       </section> : null}
       {!page ? <div className="codex-subagent-parent" data-has-subagent-summary={hasSummary ? 'true' : undefined}>
         {children}
-      </div> : null}
-      {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
-      {hasSummary ? <aside className="codex-subagent-summary-rail"><button type="button" className="codex-subagent-summary" aria-label="Open subagents"
+        {hasSummary ? <aside className="codex-subagent-summary-anchor"><button type="button" className="codex-subagent-summary" aria-label="Open subagents"
           onClick={() => open(null)}>
           <span>Subagents</span><span className="codex-subagent-summary-counts">
             <span className="codex-subagent-avatars">{(active.length ? active : done).slice(0, 3).map(child => <SubagentAvatar key={child.threadId} threadId={child.threadId} />)}</span>
@@ -155,6 +153,8 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
             {active.length && done.length ? <span className="codex-subagent-done-count">{done.length} done</span> : null}
           </span>
         </button></aside> : null}
+      </div> : null}
+      {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
     </div>
   </SubagentContext.Provider>
 }
