@@ -357,7 +357,7 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
     fastDurationMilliseconds: interactionDurationMilliseconds,
     collapseDurationMilliseconds: 220,
     dragProjectionDurationMilliseconds: 150,
-    dragLandingDurationMilliseconds: 180,
+    dragLandingDurationMilliseconds: interactionDurationMilliseconds,
     springResponse: 0.30,
     springDampingRatio: 0.82,
     dragLiftScale: 1.015,

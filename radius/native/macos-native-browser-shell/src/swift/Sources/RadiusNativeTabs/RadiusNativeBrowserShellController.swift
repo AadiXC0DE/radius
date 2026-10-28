@@ -1419,6 +1419,20 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     for view in splitSegmentViews.values { view.setDragSourceHidden(false) }
   }
 
+  /// Landing shares the frame clock; a separate lift spring must not outlive
+  /// the replica or lower it behind the sidebar before the handoff.
+  func prepareDragLanding() -> CGFloat {
+    scaleSpring?.stop()
+    return layer?.transform.m11 ?? 1
+  }
+
+  func updateDragLanding(progress: Double, initialScale: CGFloat) {
+    let remaining = CGFloat(1 - progress)
+    let scale = 1 + (initialScale - 1) * remaining
+    layer?.transform = CATransform3DMakeScale(scale, scale, 1)
+    layer?.shadowOpacity = Float(motionConfiguration.dragLiftShadowOpacity) * Float(remaining)
+  }
+
   func clearDragSourcePresentation() {
     wantsLayer = true
     layer?.opacity = 1
@@ -1969,6 +1983,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   // Projected rows (including a split's residual leaf) are separate views.
   private var dragEventRow: RadiusNativeTabRowView?
   private var dragGhostView: RadiusNativeTabRowView?
+  private var dragLanding: (ghost: RadiusNativeTabRowView, source: RadiusNativeTabRowView,
+                            landing: RadiusNativeTabRowView?)?
   private var dragProjectedGhostRowID: String?
   private var dragProjectedScene: RadiusSidebarScene?
   private var dragProjectedState: RadiusNativeBrowserShellState?
@@ -2164,6 +2180,7 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func debugSetReducedMotion(_ enabled: Bool) {
     reducedMotion = enabled
+    if enabled { finishDragLanding() }
     if enabled { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
   }
 
@@ -3887,6 +3904,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     if let sidebarOverlayEventMonitor { NSEvent.removeMonitor(sidebarOverlayEventMonitor) }
     sidebarOverlayEventMonitor = nil
     cancelActiveTabDrag(relayout: false)
+    finishDragLanding()
     dragAutoscroll?.stop()
     dragAutoscroll = nil
     NotificationCenter.default.removeObserver(self)
@@ -6988,7 +7006,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       if result[group.id] == nil { result[group.id] = group }
     }
     let accent = NSColor.radiusHex(renderState.accentColor, fallback: .controlAccentColor)
-    let sharedSelection = draggedItemID == nil && finishingTearOutSources.isEmpty
+    let sharedSelection = draggedItemID == nil && dragLanding == nil && finishingTearOutSources.isEmpty
 
     let presentedFrames = (groupTransition ? rowViews : [:]).reduce(into: [String: CGRect]()) { frames, pair in
       guard pair.value.superview != nil else { return }
@@ -7228,6 +7246,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Reconciliation can replace a normal row with a pinned/split/group row
     // during landing. The floating replica retains visual ownership until
     // main acknowledges the completed return animation.
+    if let landing = dragLanding {
+      hideDragLandingRows(for: landing.ghost)
+    }
     for source in finishingTearOutSources.values where source.claimed {
       for row in rowViews.values where row.item.tabIds.contains(source.tabID) && draggedItemID != row.item.id {
         motionCoordinator.remove(key: "opacity:\(row.item.id)")
@@ -7329,21 +7350,28 @@ final class RadiusNativeBrowserShellController: NSObject {
         )
       )
     }
-    if sharedSelection,
-      let active = nextItems.first(where: { $0.active && ($0.kind == .tab || $0.kind == .pinnedTab) }),
+    updateSelectionPresentation(enabled: sharedSelection, dark: renderState.dark, animated: animated)
+    NSAccessibility.post(element: rootView, notification: .layoutChanged)
+    reconcileTabPointerHover()
+  }
+
+  private func updateSelectionPresentation(enabled: Bool, dark: Bool, animated: Bool) {
+    for row in rowViews.values where row.item.kind == .tab || row.item.kind == .pinnedTab {
+      row.selectionManagedExternally = enabled
+    }
+    if enabled,
+      let active = presentationItems.first(where: { $0.active && ($0.kind == .tab || $0.kind == .pinnedTab) }),
       let row = rowViews[active.id] {
       selectionRow = row
       row.layoutSubtreeIfNeeded()
       selectionGlide.select(id: active.id, frame: row.selectionFrame(in: sidebarView),
         pinned: active.kind == .pinnedTab,
         cornerRadius: CGFloat(active.kind == .pinnedTab ? metrics.pinnedTileCornerRadius : metrics.rowCornerRadius),
-        dark: renderState.dark, appearance: style.appearance, animated: animated, reducedMotion: reducedMotion)
+        dark: dark, appearance: style.appearance, animated: animated, reducedMotion: reducedMotion)
     } else {
       selectionRow = nil
       selectionGlide.clear()
     }
-    NSAccessibility.post(element: rootView, notification: .layoutChanged)
-    reconcileTabPointerHover()
   }
 
   private func refreshSelectionGlideGeometry() {
@@ -7649,6 +7677,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     point: NSPoint
   ) {
     guard let row = rowViews[item.id], row.superview != nil else { return }
+    // Retire the previous replica before this gesture takes visual ownership.
+    // Its completion must never unhide this source or cancel this drag's clock.
+    finishDragLanding()
     onNativeHoverInvalidated?()
     if let tabId = hoverTabId ?? preferredTabId(for: item) {
       emit(.leaveTab(tabId: tabId))
@@ -8009,9 +8040,10 @@ final class RadiusNativeBrowserShellController: NSObject {
         motionCoordinator.remove(key: "drag:group-shape")
         ghost.frame.origin.y = pointerGhostFrame.minY
       } else {
-        let morphingGroupShape = ghost.item.kind == .tab && projection.ghostItem.kind == .tab
-          && (ghost.item.groupId != projection.ghostItem.groupId
-            || motionCoordinator.hasFrameAnimation(key: "drag:group-shape"))
+        let morphingShape = ghost.frame.size != targetGhostFrame.size
+          || ghost.item.kind != projection.ghostItem.kind
+          || ghost.item.groupId != projection.ghostItem.groupId
+          || motionCoordinator.hasFrameAnimation(key: "drag:group-shape")
         let pinnedGhost = projection.ghostItem.kind == .pinnedTab
         let liveGhostFrame = CGRect(
           x: pinnedGhost ? lastDragPoint.x - targetGhostFrame.width / 2
@@ -8033,13 +8065,19 @@ final class RadiusNativeBrowserShellController: NSObject {
           accentColor: ghost.accentColor, dark: projection.state.dark, metrics: metrics,
           visualStyle: style.appearance, motion: motion
         )
-        if morphingGroupShape {
-          // Only column inset/shape are eased. Vertical pointer motion is never
-          // animated or used to restart the in-flight group morph.
-          ghost.frame.origin.y = liveGhostFrame.minY
+        if morphingShape {
+          // Ease row/tile size and column changes from the current presentation.
+          // Pointer movement is immediate and must not restart the size clock.
+          // A pinned tile stays centered under the pointer as its size changes.
+          if pinnedGhost {
+            ghost.frame.origin = CGPoint(x: lastDragPoint.x - ghost.frame.width / 2,
+              y: lastDragPoint.y - ghost.frame.height / 2)
+          } else {
+            ghost.frame.origin.y = liveGhostFrame.minY
+          }
           motionCoordinator.setFrameEased(liveGhostFrame, for: ghost, key: "drag:group-shape",
-            animated: true, durationMilliseconds: motion.dragProjectionDurationMilliseconds,
-            configuration: motion, tracksVerticalPointer: true)
+            animated: true, durationMilliseconds: motion.fastDurationMilliseconds,
+            configuration: motion, tracksVerticalPointer: !pinnedGhost, tracksPointerCenter: pinnedGhost)
         } else {
           motionCoordinator.remove(key: "drag:group-shape")
           ghost.frame = liveGhostFrame
@@ -8713,33 +8751,63 @@ final class RadiusNativeBrowserShellController: NSObject {
       motionCoordinator.remove(key: "drag-ghost")
       return
     }
-    ghost.setDraggingPresentation(false)
+    motionCoordinator.remove(key: "drag-ghost")
+    dragLanding = (ghost, sourceRow, landingRow)
+    updateSelectionPresentation(enabled: false, dark: state.dark, animated: false)
+    sourceRow.frame = sourceTargetFrame
+    hideDragLandingRows(for: ghost)
+    let initialScale = ghost.prepareDragLanding()
     motionCoordinator.setFrameEased(
       targetFrameInRoot,
       for: ghost,
-      key: "drag-ghost",
+      key: "drag-landing",
       animated: true,
       durationMilliseconds: motion.dragLandingDurationMilliseconds,
-      configuration: motion
-    )
-    sourceRow.frame = sourceTargetFrame
-    if motion.reducedMotion {
-      sourceRow.clearDragSourcePresentation()
-      landingRow?.clearDragSourcePresentation()
-      ghost.removeFromSuperview()
-      if dragGhostView === ghost { dragGhostView = nil }
-      motionCoordinator.remove(key: "drag-ghost")
-      return
+      configuration: motion,
+      onProgress: { [weak ghost] progress in
+        ghost?.updateDragLanding(progress: progress, initialScale: initialScale)
+      }
+    ) { [weak self, weak ghost] in
+      guard let self, let ghost, self.dragLanding?.ghost === ghost else { return }
+      self.finishDragLanding()
     }
-    let delay = max(0.18, motion.dragLandingDurationMilliseconds / 1_000)
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-      [weak self, weak ghost, weak sourceRow] in
-      guard let self else { return }
-      sourceRow?.clearDragSourcePresentation()
-      landingRow?.clearDragSourcePresentation()
-      ghost?.removeFromSuperview()
-      if self.dragGhostView === ghost { self.dragGhostView = nil }
-      self.motionCoordinator.remove(key: "drag-ghost")
+  }
+
+  private func hideDragLandingRows(for ghost: RadiusNativeTabRowView) {
+    let tabIDs = Set(ghost.item.tabIds)
+    for row in rowViews.values where canPresentDragLanding(row)
+      && !tabIDs.isDisjoint(with: row.item.tabIds) {
+      motionCoordinator.remove(key: "opacity:\(row.item.id)")
+      let ownsWholeRow = Set(row.item.tabIds).isSubset(of: tabIDs)
+      row.setDragSourcePresentation(hiddenSegmentID: !ownsWholeRow && row.item.segments.count > 1
+        ? row.item.segments.first(where: { tabIDs.contains($0.tabId) })?.id : nil)
+    }
+  }
+
+  private func canPresentDragLanding(_ row: RadiusNativeTabRowView) -> Bool {
+    // Headers contain member IDs but aren't replicas. Retiring rows belong to
+    // rowTransitions: cancelling their opacity clock drops the removal callback,
+    // and restoring their opacity at handoff would resurrect an obsolete view.
+    (row.item.kind == .tab || row.item.kind == .pinnedTab)
+      && !rowTransitions.isRemoving(row, id: row.item.id)
+  }
+
+  private func finishDragLanding() {
+    guard let landing = dragLanding else { return }
+    dragLanding = nil
+    motionCoordinator.remove(key: "drag-landing")
+    for row in [landing.source, landing.landing].compactMap({ $0 }) where canPresentDragLanding(row) {
+      row.clearDragSourcePresentation()
+    }
+    let tabIDs = Set(landing.ghost.item.tabIds)
+    for row in rowViews.values where canPresentDragLanding(row)
+      && !tabIDs.isDisjoint(with: row.item.tabIds) {
+      row.clearDragSourcePresentation()
+    }
+    landing.ghost.removeFromSuperview()
+    if dragGhostView === landing.ghost { dragGhostView = nil }
+    if isAttached && draggedItemID == nil && finishingTearOutSources.isEmpty {
+      updateSelectionPresentation(enabled: true, dark: state.dark, animated: false)
     }
   }
 
@@ -8917,6 +8985,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let next = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     guard reducedMotion != next else { return }
     reducedMotion = next
+    if next { finishDragLanding() }
     if next { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
     layoutChrome(animated: false)
   }
