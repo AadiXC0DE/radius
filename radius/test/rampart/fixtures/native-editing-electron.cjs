@@ -183,7 +183,14 @@ app.whenReady().then(async () => {
   report.cases.hoverPending = await shot('editing-hover-pending')
   assert.equal(report.cases.hoverPending.red, 0, 'Retained frame never includes hovered private text')
   assert(report.cases.hoverPending.green > 300 && report.cases.hoverPending.ink > 40)
+  contents.sendInputEvent({ type: 'mouseMove', x: secret.x + 10, y: secret.y + 10 })
+  await delay(100)
+  assert.equal(pixels(await capture('#secret')).red, 0, 'Movement cannot reveal the pending revision')
   await finishHeld(); await settled()
+  assert.equal(pixels(await capture('#secret')).red, 0, 'Settling does not reveal without fresh input')
+  contents.sendInputEvent({ type: 'mouseMove', x: secret.x + 12, y: secret.y + 10 })
+  await until(async () => pixels(await capture('#secret')).red > 100, 'Fresh movement reveals the settled revision without leaving')
+  report.cases.hoverNewRevision = await shot('editing-hover-new-revision')
   contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 })
 
   // Replacing DOM nodes must not inherit their detached predecessors' records.
