@@ -457,6 +457,7 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
+  pageReadinessChanged?: (window: BrowserWindow, ready: boolean) => void
   spaceCreationForSender?: (sender: WebContents) => NativeBrowserShellState['spaceCreation']
   spaceAccentForSender?: (sender: WebContents) => string | null
   selectSpace?: (source: BrowserWindow, spaceId: string) => Promise<void>
@@ -488,6 +489,7 @@ export function registerNativeBrowserShellHandlers(options: {
     const owner = owners.get(shellId)
     if (owner) {
       shellReadiness.markDetached(owner.sender)
+      options.pageReadinessChanged?.(owner.sourceWindow, false)
       clearGeometryRetry(owner)
       owner.viewportFocus.release()
       owner.agentControlFocus.release()
@@ -619,6 +621,7 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       reconcileGeometry(owner)
       shellReadiness.markAttached(sender)
+      options.pageReadinessChanged?.(sourceWindow, true)
       return true
     },
   )

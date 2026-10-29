@@ -11,11 +11,11 @@ function readRadiusSource(relativePath: string): string {
   return readFileSync(resolve(radiusRoot, relativePath), 'utf8')
 }
 
-test('Radius opts normal browser windows into Electron profile-persistent tabs', () => {
+test('Radius keeps Space projects out of the profile-wide persistent template model', () => {
   const windowOptions = readRadiusSource('src/main/windows/browser-window-options.ts')
 
   assert.match(windowOptions, /profilePersistentTabs\?: boolean/)
-  assert.match(windowOptions, /!isPagePopup \? \{ profilePersistentTabs: true \} : \{\}/)
+  assert.match(windowOptions, /!isPagePopup \? \{ profilePersistentTabs: false \} : \{\}/)
 })
 
 test('normal windows configure the persistent restore partition without an initial snapshot', () => {
@@ -30,7 +30,7 @@ test('normal windows configure the persistent restore partition without an initi
     'persist:radius-content',
   ) as Record<string, unknown>
 
-  assert.equal(options['profilePersistentTabs'], true)
+  assert.equal(options['profilePersistentTabs'], false)
   assert.deepEqual(options['browserTabSessionOptions'], {
     allowPopups: true,
     allowChromeHistory: true,
@@ -91,4 +91,21 @@ test('the deferred sidebar context exposes project attachment actions', () => {
     tabsContext,
     /attachProjectToBrowserTabAndGroup: \(\.\.\.args\) =>[\s\S]*?currentActions\(\)\.attachProjectToBrowserTabAndGroup\(\.\.\.args\)/,
   )
+})
+
+
+test('a Space still restores its own saved project group without profile templates', () => {
+  const metadata = { radius: { tabExtras: { projectPath: '/projects/own-space' } } }
+  const options = buildBrowserWindowOptions(undefined, '/tmp/host.js', '/tmp/content.js', false,
+    'sidebar', [], { version: 3, activeTabId: 'own-tab',
+      tabs: [{ id: 'own-tab', url: 'https://example.com/own', groupId: 'own-project', metadata }],
+      groups: [{ id: 'own-project', name: 'Own project', collapsed: false, createdAt: 1, tabIds: ['own-tab'] }],
+    }, 'persist:shared-profile')
+  assert(options.browserTabSessionWindow)
+  assert(options.browserTabSessionOptions)
+  assert.equal(options.profilePersistentTabs, false)
+  assert.equal(options.browserTabSessionWindow.tabs.length, 1)
+  assert.deepEqual(options.browserTabSessionWindow.tabs[0].metadata, metadata)
+  assert.equal(options.browserTabSessionWindow.groups.length, 1)
+  assert.equal(options.browserTabSessionOptions.partition, 'persist:shared-profile')
 })

@@ -88,8 +88,12 @@ final class RadiusNativeSpacePageHost {
   private(set) var isInteracting = false
   private var swipeStartPosition: CGFloat = 0
   private var swipeSlots: [String: CGFloat] = [:]
-  private var swipeSpaces: [RadiusNativeSpace] = []
-  private var loadingPages: [String: RadiusNativeSpaceLayerContainer] = [:]
+  private var requestedSwipePosition: CGFloat = 0
+  private var swipeReducedMotion = false
+  /// Preserve release intent even when an unready neighbour cannot be painted.
+  var swipeTranslation: CGFloat? {
+    isInteracting ? -requestedSwipePosition * surface.bounds.width : nil
+  }
   let creationEdge = RadiusNativeSpaceCreationEdgeView(frame: .zero)
   private var creationEdgeEnabled = false
   private var creationEdgeDark = false
@@ -138,8 +142,8 @@ final class RadiusNativeSpacePageHost {
       entry.slot = slot
       prepareMovingPage(entry)
       visible.insert(id)
-      loadingPages.removeValue(forKey: spaceId)?.removeFromSuperview()
       applyVisibility()
+      _ = presentSwipePosition()
     }
     guard selected == id, let container = surface.superview else { return }
     if (!eligible || home.alphaValue == 0) && (isAnimating || isInteracting) { settle() }
@@ -224,18 +228,16 @@ final class RadiusNativeSpacePageHost {
       }
       clock.stop(self)
       finish?(); finish = nil; progress = nil
-      loadingPages.values.forEach { $0.removeFromSuperview() }; loadingPages = [:]
       isInteracting = true
       position = swipeStartPosition; target = 0; source.slot = 0
       visible = [id]
       swipeSlots = [spaceId: 0]
-      swipeSpaces = spaces
       for neighbour in [index - 1, index + 1] where spaceIds.indices.contains(neighbour) {
         swipeSlots[spaceIds[neighbour]] = CGFloat(neighbour - index)
         if let entry = entries.values.first(where: { $0.spaceId == spaceIds[neighbour] && $0.eligible }) {
           entry.slot = CGFloat(neighbour - index)
           visible.insert(ObjectIdentifier(entry.page))
-        } else { prepareLoadingPage(spaces[neighbour], slot: CGFloat(neighbour - index)) }
+        }
       }
       surface.track.frame = surface.bounds
       for key in visible {
@@ -246,16 +248,23 @@ final class RadiusNativeSpacePageHost {
     }
     creationEdgeEnabled = allowsSpaceCreation && index == spaces.count - 1
     creationEdge.reducedMotion = reducedMotion
-    // The geometry belongs to the ordered Spaces, not runtime readiness. A
-    // neighbour arriving during a held peek fills its slot without moving it.
-    let slots = swipeSlots.values
-    let requested = swipeStartPosition - translation / surface.bounds.width
+    requestedSwipePosition = swipeStartPosition - translation / surface.bounds.width
+    swipeReducedMotion = reducedMotion
+    return presentSwipePosition()
+  }
+
+  /// Never slide actual tabs away to reveal a synthetic loading/empty page.
+  /// Ready neighbours still track the finger directly. Readiness can fill a
+  /// held gesture, while release uses the original intent to select a cold one.
+  @discardableResult
+  private func presentSwipePosition() -> CGFloat {
+    let slots = visible.compactMap { entries[$0] }.filter(\.eligible).map(\.slot)
     let excess = creationEdgeEnabled
-      ? RadiusNativeSpaceCreationOverdrag.elasticExcess(forRawExcess: max(0, requested * surface.bounds.width)) : 0
+      ? RadiusNativeSpaceCreationOverdrag.elasticExcess(forRawExcess: max(0, requestedSwipePosition * surface.bounds.width)) : 0
     let next = excess > 0 ? excess / surface.bounds.width
-      : min(slots.max() ?? 0, max(slots.min() ?? 0, requested))
-    setPosition(reducedMotion ? 0 : next)
-    if reducedMotion { updateCreationEdge(excess: excess) }
+      : min(slots.max() ?? 0, max(slots.min() ?? 0, requestedSwipePosition))
+    setPosition(swipeReducedMotion ? 0 : next)
+    if swipeReducedMotion { updateCreationEdge(excess: excess) }
     return excess
   }
 
@@ -285,22 +294,6 @@ final class RadiusNativeSpacePageHost {
     entry.container.translateChildren(x: entry.slot * surface.bounds.width)
   }
 
-  private func prepareLoadingPage(_ space: RadiusNativeSpace, slot: CGFloat) {
-    guard loadingPages[space.id] == nil else { return }
-    let container = RadiusNativeSpaceLayerContainer(frame: surface.bounds)
-    container.setAccessibilityHidden(true)
-    let title = NSTextField(labelWithString: space.name)
-    title.font = .systemFont(ofSize: 16, weight: .semibold)
-    title.frame = CGRect(x: 16, y: 24, width: max(0, surface.bounds.width - 32), height: 24)
-    let status = NSTextField(labelWithString: "Loading tabs…")
-    status.textColor = .secondaryLabelColor
-    status.frame = CGRect(x: 16, y: 54, width: max(0, surface.bounds.width - 32), height: 20)
-    container.addSubview(title); container.addSubview(status)
-    surface.track.addSubview(container)
-    container.translateChildren(x: slot * surface.bounds.width)
-    loadingPages[space.id] = container
-  }
-
   func cancelSwipe(from page: RadiusNativeSpacePageView, animated: Bool) {
     guard isInteracting, selected == ObjectIdentifier(page) else { return }
     isInteracting = false
@@ -328,9 +321,8 @@ final class RadiusNativeSpacePageHost {
     isInteracting = false
     creationEdgeEnabled = false
     updateCreationEdge(excess: 0)
-    swipeSlots = [:]; swipeSpaces = []
+    swipeSlots = [:]
     updateSpaceIndicators()
-    loadingPages.values.forEach { $0.removeFromSuperview() }; loadingPages = [:]
     position = target
     commitPosition()
     visible = selected.map { [$0] } ?? []
@@ -410,11 +402,8 @@ final class RadiusNativeSpacePageHost {
     guard let entry = entries.removeValue(forKey: id) else { return }
     entry.spacesView?.setSelectionPresentation(nil)
     if selected == id || (isAnimating && visible.contains(id)) { settle() }
-    else if isInteracting, let spaceId = entry.spaceId, let slot = swipeSlots[spaceId],
-      let space = swipeSpaces.first(where: { $0.id == spaceId }) {
-      prepareLoadingPage(space, slot: slot)
-    }
     visible.remove(id)
+    if isInteracting { _ = presentSwipePosition() }
     if selected == id { selected = nil; visible = [] }
     page.isHidden = false; page.setAccessibilityHidden(false)
     page.acceptsSpaceInput = true

@@ -3998,8 +3998,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       let cue = spaceCreationOverdrag.update(excess: excess, timestamp: event.timestamp)
       if cue.armedChanged { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     }
-    let releaseTranslation = !reducedMotion && spacePageHost?.isInteracting == true
-      ? -(spacePageHost?.position ?? 0) * sidebarView.bounds.width : result.translation
+    let releaseTranslation = !reducedMotion
+      ? spacePageHost?.swipeTranslation ?? result.translation : result.translation
     // An interrupted settle contributes to the visual offset, but must not
     // turn a tiny new finger movement into a qualified flick.
     let releaseVelocity = abs(result.translation ?? 0) >= RadiusNativeSpaceSwipe.minimumFlickDistance

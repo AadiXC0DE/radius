@@ -52,7 +52,7 @@ function makeWindow(id) {
     const tabs = w.getBrowserTabs(), p = profiles.find(p => p.id === id)
     const state = { ...seed, shellId: `retained-${id}`, revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
       profileName: p.name, accentColor: p.color, dark: process.env.RADIUS_SPACES_DARK === '1',
-      spaces: profiles.map(p => ({ ...p, active: p.id === id })), sidebarWidth: 260, sidebarMinimumWidth: 180,
+      spaces: profiles.filter(p => p.id === id).map(p => ({ ...p, active: true })), sidebarWidth: 260, sidebarMinimumWidth: 180,
       sidebarCollapsed: false, contentFullscreen: false, browserContentHidden: false,
       activeTabId: tabs[0].webContentsHandleId, tabGroups: [], tabSections: [],
       tabs: Array.from({ length: rows }, (_, i) => ({ ...seed.tabs[0],
@@ -93,14 +93,20 @@ function makeWindow(id) {
 }
 const controller = new ProfileSpacesController({ spaceId: w => w.profile,
   hasSpace: id => profiles.some(p => p.id === id), create: makeWindow, ready: w => loads.get(w.id),
-  ...(process.env.RADIUS_SPACES_PREWARM_TEST === '1' ? { prewarm: {
-    candidates: source => {
-      const index = profiles.findIndex(p => p.id === source.profile)
-      return [profiles[index - 1], profiles[index + 1]].filter(Boolean).map(p => p.id)
-    }, create: makeWindow,
-    schedule: work => { const timer = setTimeout(work, 0); return () => clearTimeout(timer) },
+  collection: {
+    ids: () => profiles.map(p => p.id), create: makeWindow,
     discard: w => { if (!w.isDestroyed()) w.destroy() },
-  } } : {}),
+    changed: () => {
+      for (const w of windows) {
+        const state = states.get(w.id)
+        assert(state, 'Publication requires every native page to exist')
+        state.revision++
+        state.spaces = profiles.filter(p => controller.publishedSpaceIds(w).has(p.id))
+          .map(p => ({ ...p, active: p.id === w.profile }))
+        assert(addon.updateNativeBrowserShell(state.shellId, JSON.stringify(state)))
+      }
+    },
+  },
   present: (from, to) => {
     const start = performance.now(), direction = profiles.findIndex(p => p.id === to.profile) < profiles.findIndex(p => p.id === from.profile) ? -1 : 1
     switching = true
@@ -122,7 +128,14 @@ app.whenReady().then(async () => {
   bounds = { x: display.bounds.x + 40, y: display.bounds.y + 40, width: 980, height: 700 }
   active = makeWindow('work')
   probe(host.getNativeWindowHandle(), 'seed-preferences', '260')
-  await loads.get(host.id)
+  const preparing = controller.prepareCollection(host)
+  assert.equal(controller.publishedSpaceIds(host).size, 0)
+  assert.equal(host.isVisible(), false)
+  await preparing
+  report.preparedBeforeShow = windows.length
+  assert.equal(windows.length, profiles.length)
+  assert(windows.every(w => states.has(w.id)))
+  assert.equal(host.isVisible(), false)
   host.setTitle('Owned Stable Space Host')
   host.showInactive()
   const handle = host.getNativeWindowHandle(), hostBounds = host.getBounds()
@@ -145,16 +158,6 @@ app.whenReady().then(async () => {
     report.inactiveHoverChecks.push({ label, shown, ...after })
   }
   assertInactiveHoverSuppressed('initial')
-  if (process.env.RADIUS_SPACES_PREWARM_TEST === '1') {
-    controller.schedulePrewarm(host)
-    await until(() => windows.length === 2, 'one bounded prewarm candidate')
-    await loads.get(windows[1].id)
-    await delay(150)
-    assert.equal(windows.length, 2)
-    assert.equal(windows.filter(w => w.isVisible()).length, 1)
-    assert.equal(active.profile, 'work')
-    report.prewarmedProfile = windows[1].profile
-  }
   for (const id of ['personal', 'research', 'work', 'personal', 'research', 'work']) {
     probe(handle, 'click', `radius.native-shell.space.${id}`)
     await until(() => active.profile === id, `native dot ${id}`)

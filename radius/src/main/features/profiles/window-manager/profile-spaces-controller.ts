@@ -15,6 +15,14 @@ export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
   ready(window: W): Promise<void>
   present(source: W, target: W): Promise<void>
   selected(spaceId: string): void
+  /** A published collection is prepared in full, independently of selection. */
+  collection?: {
+    ids(): readonly string[]
+    create(spaceId: string, source: W): W
+    discard(window: W): void
+    claimed?(window: W): void
+    changed(): void
+  }
   prewarm?: {
     candidates(source: W): readonly string[]
     create(spaceId: string, source: W): W
@@ -34,6 +42,9 @@ type Surface<W> = {
   requestedSpaceId: string | null
   cancelPrewarm?: () => void
   prewarmed: Set<W>
+  preparing?: Promise<void>
+  published: Set<string>
+  readinessRevision: number
 }
 
 export class ProfileSpacesController<W extends ProfileSpaceWindow> {
@@ -46,7 +57,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     let surface = this.surfaces.get(source.id)
     if (!surface) {
       surface = { active: source, windows: new Map([[sourceSpace, source]]), generation: 0,
-        presentation: null, presentingTarget: null, requestedSpaceId: null, prewarmed: new Set() }
+        presentation: null, presentingTarget: null, requestedSpaceId: null, prewarmed: new Set(), published: new Set(), readinessRevision: 0 }
       this.surfaces.set(source.id, surface)
     }
     return surface
@@ -64,10 +75,69 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     return pending
   }
 
+  /** Only publish a complete collection backed by real native pages. The active
+   * identity is available privately while its hidden shell is bootstrapping. */
+  publishedSpaceIds(source: W): ReadonlySet<string> {
+    const surface = this.surfaces.get(source.id)
+    return surface?.published ?? new Set()
+  }
+
+  invalidatePage(window: W): void {
+    const surface = this.surfaces.get(window.id)
+    if (!surface) return
+    surface.readinessRevision++
+    const id = this.host.spaceId(window)
+    if (id && surface.published.delete(id)) this.host.collection?.changed()
+  }
+
+  async prepareCollection(source: W): Promise<void> {
+    const collection = this.host.collection
+    const sourceSpace = this.host.spaceId(source)
+    if (!collection || !sourceSpace || source.isDestroyed()) return
+    const surface = this.surfaceFor(source, sourceSpace)
+    if (surface.preparing) return surface.preparing
+    const prepare = async () => {
+      for (;;) {
+        const revision = surface.readinessRevision
+        const ids = [...new Set(collection.ids())].filter(id => this.host.hasSpace(id))
+        const targets = ids.map(id => {
+          let target = surface.windows.get(id)
+          if (!target || target.isDestroyed()) {
+            target = collection.create(id, surface.active)
+            surface.windows.set(id, target)
+            surface.prewarmed.add(target)
+            this.surfaces.set(target.id, surface)
+          }
+          return target
+        })
+        await Promise.all(targets.map(target => this.ready(target)))
+        if (source.isDestroyed() || this.surfaces.get(source.id) !== surface
+          || targets.some(target => target.isDestroyed())) throw new ProfileSpaceSwitchCancelledError()
+        // A space created/deleted during preparation belongs to the same
+        // transaction: never publish an incomplete or obsolete collection.
+        const latest = [...new Set(collection.ids())].filter(id => this.host.hasSpace(id))
+        if (revision !== surface.readinessRevision) continue
+        if (ids.length !== latest.length || ids.some((id, index) => id !== latest[index])) continue
+        const changed = ids.length !== surface.published.size || ids.some(id => !surface.published.has(id))
+        surface.published = new Set(ids)
+        if (changed) collection.changed()
+        return
+      }
+    }
+    // Defer work until the coalescing promise is installed (creation can call
+    // back into the host). This is a construction barrier, not idle prewarming.
+    const pending = Promise.resolve().then(prepare)
+    surface.preparing = pending
+    try { await pending } finally {
+      if (surface.preparing === pending) surface.preparing = undefined
+    }
+  }
+
   /** Prepare both neighbours independently of selection. A drag must not have
    * to select a Space before its native page exists. Never discard visited
    * runtimes; only these at-most-two unclaimed neighbours are speculative. */
   schedulePrewarm(source: W): void {
+    if (this.host.collection) return
     const prewarm = this.host.prewarm, sourceSpace = this.host.spaceId(source)
     if (!prewarm || source.isDestroyed() || !sourceSpace || !this.host.hasSpace(sourceSpace)) return
     const surface = this.surfaceFor(source, sourceSpace)
@@ -109,7 +179,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     surface.prewarmed.delete(target)
     for (const [id, window] of surface.windows) if (window === target) surface.windows.delete(id)
     this.surfaces.delete(target.id); this.readiness.delete(target.id)
-    if (!target.isDestroyed()) this.host.prewarm?.discard(target)
+    if (!target.isDestroyed()) (this.host.collection ?? this.host.prewarm)?.discard(target)
   }
 
   isInactive(window: W): boolean {
@@ -124,7 +194,8 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   /** Relative input follows the newest intent during readiness/presentation,
    * not the old visible profile. No extra input delay or animation queue. */
   async switchAdjacent(source: W, orderedSpaceIds: readonly string[], direction: -1 | 1): Promise<void> {
-    const ids = [...new Set(orderedSpaceIds)].filter(id => this.host.hasSpace(id))
+    const published = this.host.collection ? this.publishedSpaceIds(source) : null
+    const ids = [...new Set(orderedSpaceIds)].filter(id => this.host.hasSpace(id) && (!published || published.has(id)))
     if (source.isDestroyed() || ids.length < 2 || !ids.includes(this.host.spaceId(source) ?? '')) return
     const surface = this.surfaces.get(source.id)
     const requested = surface?.requestedSpaceId
@@ -158,9 +229,13 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
 
   private async performSwitch(source: W, sourceSpace: string, spaceId: string,
     surface: Surface<W>, generation: number): Promise<{ window: W; created: boolean }> {
+    if (this.host.collection && !surface.published.has(spaceId)) {
+      throw new Error('This Space has not been published in the prepared collection.')
+    }
     if (!surface.presentation && sourceSpace === spaceId) return { window: source, created: false }
     let target = surface.windows.get(spaceId)
     const created = !target || target.isDestroyed()
+    if (created && this.host.collection) throw new Error('Space is absent from the prepared collection.')
     if (created) {
       target = this.host.create(spaceId, source)
       surface.windows.set(spaceId, target)
@@ -168,7 +243,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     }
     if (!target) throw new Error('Unable to create Space.')
     if (surface.prewarmed.delete(target)) {
-      this.host.prewarm?.claimed?.(target)
+      (this.host.collection ?? this.host.prewarm)?.claimed?.(target)
     }
     // Coalesce only in-flight readiness; a retained renderer can later reload.
     await this.ready(target)
@@ -204,7 +279,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     surface.generation++
     surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
     if (surface.prewarmed.delete(window)) {
-      this.host.prewarm?.claimed?.(window)
+      (this.host.collection ?? this.host.prewarm)?.claimed?.(window)
     }
     surface.requestedSpaceId = null
     surface.active = window
@@ -231,7 +306,12 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     for (const target of surface.prewarmed) if (target.id === windowId) surface.prewarmed.delete(target)
     surface.generation++
     surface.requestedSpaceId = null
-    for (const [id, window] of surface.windows) if (window.id === windowId) surface.windows.delete(id)
+    for (const [id, window] of surface.windows) if (window.id === windowId) {
+      surface.windows.delete(id)
+      surface.published.delete(id)
+    }
+    surface.readinessRevision++
+    this.host.collection?.changed()
     // Surviving hidden runtimes remain available through their own windows;
     // closing a surface must not silently destroy background work.
     if (!options.dissolve && options.activeWindow && !options.activeWindow.isDestroyed()

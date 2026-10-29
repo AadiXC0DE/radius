@@ -386,7 +386,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertFalse(window.isVisible)
   }
 
-  func testColdNeighbourCanFillAHeldPeekWithoutSelectingOrMovingTheStrip() throws {
+  func testColdNeighbourKeepsSourceVisibleUntilRealPageArrives() throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 700),
       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -401,10 +401,17 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     host.register(a, in: home, presented: true); host.update(a, eligible: true, spaceId: "a")
     defer { host.unregister(a); host.unregister(b); window.close() }
     host.trackSwipe(from: a, spaces: spaces, translation: -78)
-    XCTAssertEqual(host.position, 0.3, accuracy: 0.001, "A cold runtime cannot block finger movement")
+    XCTAssertEqual(host.position, 0, "Keep actual tabs visible while the neighbour is unavailable")
+    XCTAssertEqual(host.swipeTranslation, -78)
+    XCTAssertEqual(host.surface.track.subviews.count, 1, "Do not construct a placeholder page")
     XCTAssertTrue(host.isInteracting); XCTAssertFalse(host.isAnimating)
     now += 3; clock.advance()
-    XCTAssertEqual(host.position, 0.3, accuracy: 0.001, "Pausing fingers must not finish a peek")
+    XCTAssertEqual(host.position, 0, "Pausing must keep the source visible")
+    host.trackSwipe(from: a, spaces: spaces, translation: -160)
+    XCTAssertEqual(host.position, 0)
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: try XCTUnwrap(host.swipeTranslation),
+      width: 260, spaces: spaces), "b", "A cold neighbour must still be selectable on release")
+    host.trackSwipe(from: a, spaces: spaces, translation: -78)
     home.addSubview(b)
     host.register(b, in: home, presented: false); host.update(b, eligible: true, spaceId: "b")
     XCTAssertFalse(b.isHidden)
@@ -412,7 +419,15 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertTrue(b.isAccessibilityHidden(), "Preview does not activate its controls")
     host.trackSwipe(from: a, spaces: spaces, translation: -40)
     XCTAssertEqual(host.position, 40 / 260, accuracy: 0.001)
+    host.unregister(b)
+    XCTAssertEqual(host.position, 0, "A disappearing neighbour reveals the source, never empty space")
+    XCTAssertEqual(host.swipeTranslation, -40)
+    host.trackSwipe(from: a, spaces: spaces, translation: 0)
+    XCTAssertEqual(host.swipeTranslation, 0)
     host.cancelSwipe(from: a, animated: false)
+    XCTAssertNil(host.swipeTranslation)
+    home.addSubview(b)
+    host.register(b, in: home, presented: false)
     XCTAssertTrue(b.isHidden); XCTAssertFalse(a.isHidden)
     XCTAssertEqual(host.surface.accessibilityChildren()?.count, 1)
   }

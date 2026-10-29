@@ -52,6 +52,7 @@ interface CreateBrowserWindowOptions {
   tabSessionWindowId?: string
   onClosed?: (windowId: number, details: { tabSessionWindowId: string | null }) => void
   beforeLoad?: (window: BrowserWindow) => void
+  beforeShow?: (window: BrowserWindow) => Promise<void>
 }
 
 type NativeBrowserTabSnapshot = {
@@ -371,6 +372,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   const traceId = createStartupTraceId()
   const {
     beforeLoad,
+    beforeShow,
     bounds,
     browserTabSessionWindow,
     chromeStyle = 'browser',
@@ -445,13 +447,14 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   const windowId = window.id
   const { webContents } = window
   let shownAfterReady = false
+  let preparingToShow = false
   // Timestamps of recent auto-reloads after a render-process death, used to
   // stop a crash -> reload -> crash storm (see render-process-recovery).
   let renderProcessRecoveryAttempts: number[] = []
   const showWindowAfterReady = (reason: string) => {
     if (!requestedShow) return
     if (window.isDestroyed()) return
-    if (shownAfterReady || window.isVisible()) {
+    if (shownAfterReady || preparingToShow || window.isVisible()) {
       startupDebug('browser-window:show-after-ready-skip', {
         traceId,
         windowId,
@@ -464,16 +467,27 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
       })
       return
     }
-    shownAfterReady = true
-    startupDebug('browser-window:show-after-ready', {
-      traceId,
-      windowId,
-      profileId,
-      reason,
-      requestedShow,
-      currentUrl: webContents.getURL(),
-    })
-    showWindowRespectingActivationMode(window)
+    const present = () => {
+      preparingToShow = false
+      if (window.isDestroyed() || window.isVisible()) return
+      shownAfterReady = true
+      startupDebug('browser-window:show-after-ready', {
+        traceId,
+        windowId,
+        profileId,
+        reason,
+        requestedShow,
+        currentUrl: webContents.getURL(),
+      })
+      showWindowRespectingActivationMode(window)
+    }
+    if (beforeShow) {
+      preparingToShow = true
+      void beforeShow(window).then(present, error => {
+        preparingToShow = false
+        console.error('[browser-window] Required window state could not be prepared', error)
+      })
+    } else { present() }
   }
   startupDebug('browser-window:constructed', {
     traceId,

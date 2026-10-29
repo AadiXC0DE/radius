@@ -118,6 +118,7 @@ export function createProfileSpaces(deps: {
   create: (spaceId: string, source: BrowserWindow) => BrowserWindow
   selected: (id: string) => void
   ready?: (window: BrowserWindow) => Promise<void>
+  collection?: ProfileSpacesHost<BrowserWindow>['collection']
   prewarm?: ProfileSpacesHost<BrowserWindow>['prewarm']
   prepareTransition?: (source: BrowserWindow, target: BrowserWindow) => void
   present?: (source: BrowserWindow, target: BrowserWindow) => Promise<void>

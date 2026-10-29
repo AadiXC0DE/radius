@@ -274,7 +274,10 @@ export function buildBrowserWindowOptions(
           vibrancy: 'under-window' as const,
           visualEffectState: 'followWindow' as const,
         }),
-    ...(!isPagePopup ? { profilePersistentTabs: true } : {}),
+    // Spaces share a cookie partition, not their pinned tabs or projects.
+    // Restore only the explicit per-space window snapshot below. Profile-wide
+    // templates would also keep copying later project edits between Spaces.
+    ...(!isPagePopup ? { profilePersistentTabs: false } : {}),
     webPreferences: {
       preload: hostPreloadPath,
       ...(hostPartition ? { partition: hostPartition } : {}),

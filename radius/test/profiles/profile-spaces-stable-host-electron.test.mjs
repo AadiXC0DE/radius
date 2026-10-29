@@ -50,6 +50,8 @@ test('retained native spaces page within one visible host without profile window
   console.log(`Stable-host evidence: ${dir}`)
   assert.equal(code, 0, JSON.stringify(report.errors))
   assert.equal(report.passed, true)
+  assert.equal(report.preparedBeforeShow, 3)
+  assert(report.commands.every(command => command.createdRuntime === false), 'Native selection never constructs a runtime')
   assert.equal(report.windowMutationsDuringSwitch, 0)
   assert.equal(report.personalDataAccessed, false)
   assert(report.switches.length >= 8)

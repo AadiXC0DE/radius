@@ -1694,28 +1694,12 @@ const profileSpaces = createProfileSpaces({
     transitionNativeBrowserShellSpace(source.webContents, target.webContents, to < from ? -1 : 1)
   },
   create: createSpaceRuntime,
-  prewarm: {
-    candidates: source => {
-      if (appQuitRequested || profileSpaceIsClosing(source) || !profileSpaceHost(source).isVisible() || getWindowContext(source).mode !== 'browser') return []
-      const current = spaceForWindow(source)
-      if (!current) return []
-      // Match the actual neighbouring dots, including profile boundaries.
-      // Only the two neighbours are prepared; their partitions remain separate.
-      const spaces = spaceRegistry.list()
-      const index = spaces.findIndex(space => space.id === current.id)
-      return index < 0 ? [] : [spaces[index - 1], spaces[index + 1]]
-        .filter((space): space is BrowserShellSpace => Boolean(space)).map(space => space.id)
-    },
+  collection: {
+    ids: () => spaceRegistry.list().map(space => space.id),
     create: (id, source) => createSpaceRuntime(id, source, true),
     claimed: window => { speculativeSpaceWindows.delete(window.id) },
     discard: window => { window.destroy() },
-    schedule: work => {
-      // One second of Space-navigation quiet is an idle grace period, not an
-      // input debounce or animation duration. Foreground switches cancel it.
-      const timer = setTimeout(work, 1_000)
-      timer.unref()
-      return () => clearTimeout(timer)
-    },
+    changed: () => publishNativeProfileSpaces(),
   },
   selected: spaceId => {
     const space = spaceRegistry.get(spaceId)
@@ -1745,6 +1729,7 @@ async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput
     createdSpaceDrafts.set(key, draft)
     refreshNativeProfileSpaces()
   }
+  await profileSpaces.prepareCollection(source)
   await selectBrowserSpace(source, draft.space.id)
   return draft.space
 }
@@ -2515,7 +2500,20 @@ async function loadIncognitoOptInExtensionsForPrivateProfile(
   }
 }
 
-let refreshNativeProfileSpaces = () => {}
+let publishNativeProfileSpaces = () => {}
+function refreshNativeProfileSpaces(): void {
+  publishNativeProfileSpaces()
+  if (appQuitRequested) return
+  const surfaces = new Set(BrowserWindow.getAllWindows().filter(window =>
+    !window.isDestroyed() && spaceForWindow(window) && getWindowContext(window).mode === 'browser')
+    .map(window => profileSpaces.activeWindowFor(window)))
+  for (const source of surfaces) {
+    if (profileSpaceIsClosing(source)) continue
+    void profileSpaces.prepareCollection(source).catch(error => {
+      console.error('[spaces] Could not prepare the complete Space collection', error)
+    })
+  }
+}
 function broadcastProfilesUpdated(): void {
   refreshNativeProfileSpaces()
   for (const window of BrowserWindow.getAllWindows()) {
@@ -4006,6 +4004,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     partition: profile?.partition,
     profileId,
     show: options.show,
+    beforeShow: options.prewarmSpace ? undefined : window => profileSpaces.prepareCollection(window),
     tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: (createdWindow) => {
       installBrowserShellWindowOpenRouting(createdWindow, profileId)
@@ -4109,7 +4108,11 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     for (const sibling of profileSpaces.activate(window)) sibling.hide()
     profileSpaces.schedulePrewarm(window)
   })
-  if (options.show !== false) window.once('ready-to-show', () => profileSpaces.schedulePrewarm(window))
+  if (!options.prewarmSpace) {
+    void profileSpaces.prepareCollection(window).catch(error => {
+      console.error('[spaces] Could not initialize the complete Space collection', error)
+    })
+  }
   return window
 }
 
@@ -5734,6 +5737,7 @@ async function createProfileFromPrompt(name: string, sourceWindowId?: number): P
   const sourceProfile = activeSource && !activeSource.isDestroyed()
     ? profileWindowManager.getWindowProfileId(activeSource.id) : null
   if (activeSource && sourceProfile && profileRegistry.getProfile(sourceProfile)) {
+    await profileSpaces.prepareCollection(activeSource)
     await profileSpaces.switchTo(activeSource, profile.id)
   } else openProfileWindow(profile.id)
   refreshApplicationMenu()
@@ -6634,7 +6638,15 @@ app.whenReady().then(async () => {
   registerNavigationHistoryMenuHandlers()
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
-  refreshNativeProfileSpaces = registerNativeBrowserShellHandlers({
+  publishNativeProfileSpaces = registerNativeBrowserShellHandlers({
+    pageReadinessChanged: (window, ready) => {
+      if (!ready) profileSpaces.invalidatePage(window)
+      else if (!appQuitRequested && !profileSpaceIsClosing(window)) {
+        void profileSpaces.prepareCollection(window).catch(error => {
+          console.error('[spaces] Could not prepare reattached Space pages', error)
+        })
+      }
+    },
     updates: {
       getState: getBrowserShellUpdateState,
       subscribe: onBrowserShellUpdateStateChanged,
@@ -6644,7 +6656,11 @@ app.whenReady().then(async () => {
     createSpace: async (source, input, draftId) => { await createBrowserSpace(source, input, draftId) },
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
-      return spaceRegistry.project(window ? spaceForWindow(window)?.id ?? null : null)
+      const activeId = window ? spaceForWindow(window)?.id ?? null : null
+      const published = window ? profileSpaces.publishedSpaceIds(window) : new Set<string>()
+      // Hidden shells need their own identity while constructing native pages.
+      // Every other exposed dot must belong to the prepared collection.
+      return spaceRegistry.project(activeId).filter(space => space.id === activeId || published.has(space.id))
     },
     spaceCreationForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)

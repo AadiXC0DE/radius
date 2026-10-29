@@ -387,3 +387,123 @@ test('relative switching ignores missing, duplicate, private, closed and one-Spa
   await f.controller.switchAdjacent(a, ['a', 'missing', 'b'], 1)
   assert.equal(f.controller.activeWindowFor(a).profile, 'b')
 })
+
+function collectionFixture() {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const windows = [new Window(1, 'a')]
+  const waits = new Map<string, Promise<void>>()
+  const published: string[][] = []
+  const create = (id: string) => {
+    const window = new Window(windows.length + 1, id)
+    windows.push(window)
+    return window
+  }
+  const controller = new ProfileSpacesController<Window>({
+    spaceId: window => window.profile,
+    hasSpace: id => ids.includes(id),
+    create: () => { throw new Error('Selection must never construct a cold runtime') },
+    ready: window => waits.get(window.profile) ?? Promise.resolve(),
+    present: async () => {},
+    selected: () => {},
+    collection: {
+      ids: () => ids,
+      create,
+      discard: window => { window.destroyed = true },
+      changed: () => published.push([...controller.publishedSpaceIds(windows[0])]),
+    },
+  })
+  return { controller, windows, waits, ids, published }
+}
+
+const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('a complete collection is constructed and published atomically before use', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  let finish!: () => void
+  f.waits.set('e', new Promise(resolve => { finish = resolve }))
+  const preparing = f.controller.prepareCollection(source)
+  await nextTurn()
+  assert.deepEqual(f.windows.map(window => window.profile), f.ids, 'prepare every space, not only neighbours')
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], [], 'no partial catalog while any native page is missing')
+  assert.deepEqual(f.published, [])
+  finish(); await preparing
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+  assert.deepEqual(f.published, [f.ids])
+  for (const id of ['e', 'b', 'd', 'a']) {
+    const result = await f.controller.switchTo(f.controller.activeWindowFor(source), id)
+    assert.equal(result.created, false)
+  }
+  assert.equal(f.windows.length, 5, 'selection only uses retained runtimes')
+})
+
+test('collection preparation coalesces and includes additions made while readiness is pending', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  let finish!: () => void
+  f.waits.set('b', new Promise(resolve => { finish = resolve }))
+  const first = f.controller.prepareCollection(source)
+  const second = f.controller.prepareCollection(source)
+  await nextTurn()
+  f.ids.push('f')
+  finish(); await Promise.all([first, second])
+  assert.deepEqual(f.windows.map(window => window.profile), f.ids)
+  assert.deepEqual(f.published, [f.ids], 'publish only the final complete collection')
+})
+
+test('failed additions never enter the published collection and can be retried', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  const original = [...f.ids]
+  f.ids.push('f')
+  f.waits.set('f', Promise.reject(new Error('native page failed')))
+  await assert.rejects(f.controller.prepareCollection(source), /native page failed/)
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], original)
+  f.waits.delete('f')
+  await f.controller.prepareCollection(source)
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+  assert.equal(f.windows.length, 6, 'retry does not duplicate the owned runtime')
+})
+
+test('a closed native runtime is removed from publication and reconstructed before republishing', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  const closed = f.windows[3]
+  closed.destroyed = true
+  f.controller.forget(closed.id)
+  assert(!f.controller.publishedSpaceIds(source).has(closed.profile))
+  await f.controller.prepareCollection(source)
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+  assert.equal(f.windows.length, 6)
+})
+
+test('native detach revokes publication and stale readiness cannot republish that page', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  const b = f.windows[1]
+  let oldReady!: () => void, newReady!: () => void
+  f.waits.set('e', new Promise(resolve => { oldReady = resolve }))
+  const preparing = f.controller.prepareCollection(source)
+  await nextTurn()
+  f.waits.set('b', new Promise(resolve => { newReady = resolve }))
+  f.controller.invalidatePage(b)
+  assert(!f.controller.publishedSpaceIds(source).has('b'))
+  oldReady(); await nextTurn()
+  assert(!f.controller.publishedSpaceIds(source).has('b'), 'old preparation cannot publish a detached page')
+  newReady(); await preparing
+  assert(f.controller.publishedSpaceIds(source).has('b'))
+})
+
+test('selection cannot construct an unpublished space or wait on unrelated preparation', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await assert.rejects(f.controller.switchTo(source, 'b'), /not been published/)
+  assert.equal(f.windows.length, 1)
+  await f.controller.prepareCollection(source)
+  f.ids.push('f')
+  let finish!: () => void
+  f.waits.set('f', new Promise(resolve => { finish = resolve }))
+  const preparing = f.controller.prepareCollection(source)
+  await nextTurn()
+  assert.equal((await f.controller.switchTo(source, 'c')).created, false)
+  await assert.rejects(f.controller.switchTo(f.controller.activeWindowFor(source), 'f'), /not been published/)
+  finish(); await preparing
+  assert.equal((await f.controller.switchTo(f.controller.activeWindowFor(source), 'f')).created, false)
+})
