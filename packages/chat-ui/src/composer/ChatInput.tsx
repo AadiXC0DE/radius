@@ -493,20 +493,27 @@ export function ChatInput({
     ? editor?.onSteerWithContent
     : editor?.onQueueWithContent
   const actionSubmitsWhileStreaming = isStreaming && canSend && typeof streamingDefaultHandler === 'function'
-  const actionIsStop = isStreaming && !actionSubmitsWhileStreaming && typeof onStop === 'function'
-  const actionDisabled = actionIsStop ? false : disabled || sendDisabled || !canSend
+  // A locally submitted run can precede its cancellable host turn. Show the
+  // running control immediately, enabling Stop once that turn is available.
+  const actionIsRunning = isStreaming && !actionSubmitsWhileStreaming
+  const actionIsStop = actionIsRunning && typeof onStop === 'function'
+  const actionDisabled = actionIsRunning ? !actionIsStop : disabled || sendDisabled || !canSend
   const actionLabel = actionIsStop
     ? 'Stop run'
-    : actionSubmitsWhileStreaming
-      ? enterDuringTurn === 'steer' ? 'Steer message' : 'Queue message'
-      : 'Send message'
+    : actionIsRunning
+      ? 'Starting run'
+      : actionSubmitsWhileStreaming
+        ? enterDuringTurn === 'steer' ? 'Steer message' : 'Queue message'
+        : 'Send message'
   const actionHint = actionIsStop
     ? 'Stop run'
-    : actionSubmitsWhileStreaming
-      ? enterDuringTurn === 'steer'
-        ? `Enter to steer now · ${keybindings.isMac ? '⌘' : 'Ctrl+'} Enter to queue for later`
-        : `Enter to queue for later · ${keybindings.isMac ? '⌘' : 'Ctrl+'} Enter to steer now`
-      : 'Enter to send'
+    : actionIsRunning
+      ? 'Starting run'
+      : actionSubmitsWhileStreaming
+        ? enterDuringTurn === 'steer'
+          ? `Enter to steer now · ${keybindings.isMac ? '⌘' : 'Ctrl+'} Enter to queue for later`
+          : `Enter to queue for later · ${keybindings.isMac ? '⌘' : 'Ctrl+'} Enter to steer now`
+        : 'Enter to send'
   const planProviderOption = providerOptions.find((option) => option.id === 'plan' && !option.hidden)
   const agentProviderOption = providerOptions.find((option) => option.id === 'agent' && !option.hidden)
   const canTogglePlanMode =
@@ -1332,7 +1339,7 @@ export function ChatInput({
                   aria-label={actionLabel}
                   title={actionHint}
                 >
-                  {actionIsStop ? (
+                  {actionIsRunning ? (
                     <span aria-hidden="true" className="block size-2.5 shrink-0 rounded-[2px] bg-current" />
                   ) : (
                     <ArrowUp className="size-5 stroke-[1.8]" />

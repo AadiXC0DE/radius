@@ -816,6 +816,7 @@ function ChatInternalPage({
   const [startSubmitError, setStartSubmitError] = React.useState<string | null>(null)
   const [acceptedStartChatId, setAcceptedStartChatId] = React.useState<string | null>(null)
   const [firstChatSubmit] = React.useState(() => new FirstChatSubmit())
+  const isStartingChat = React.useSyncExternalStore(firstChatSubmit.subscribe, firstChatSubmit.getIsStarting)
   React.useEffect(() => () => firstChatSubmit.dispose(), [firstChatSubmit])
   const [dismissedPageContextId, setDismissedPageContextId] = React.useState<string | null>(null)
   const draftHtmlRef = React.useRef<string | undefined>(undefined)
@@ -1333,6 +1334,7 @@ function ChatInternalPage({
     // Reset synchronously: composer text/attachments, queued + pending
     // messages, conversation snapshot, terminal, dismissed error, scroll.
     clearEditorContent(editorRef.current)
+    firstChatSubmit.dispose()
     restoreStoredPageState(null)
     setPendingUserMessages([])
     setSnapshot(null)
@@ -1340,7 +1342,7 @@ function ChatInternalPage({
     dispatchedSeedRef.current = null
     window.scrollTo(0, 0)
     post('newtab:adopt-ack', { adoptId })
-  }, [clearWarmAdoptReadyRetries, post, restoreStoredPageState])
+  }, [clearWarmAdoptReadyRetries, firstChatSubmit, post, restoreStoredPageState])
   const handleWarmNewtabAdoptCommit = React.useCallback(
     (_payload: { adoptId: string; browserTabId: number }) => {
       clearWarmAdoptReadyRetries()
@@ -1402,6 +1404,7 @@ function ChatInternalPage({
     setFirstSubmitRuntime(null)
     setShowMissingChat(false)
     setPendingUserMessages([])
+    firstChatSubmit.dispose()
     restoreStoredPageState(chatId)
   })
 
@@ -1710,7 +1713,14 @@ function ChatInternalPage({
     snapshot?.session?.activeTurnIndex ?? null,
   )
   const liveAgentRuns = surfaceTurns.agentRuns
-  const isStreaming = surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
+  const isStreaming = isStartingChat || surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
+  React.useEffect(() => {
+    // An accepted first message can precede the surface's live subscription.
+    // Idle snapshots in that interval must not turn off the busy indicator.
+    if (surfaceTurns.isStreaming || surfaceTurns.end || snapshot?.session?.lastTurnEnd
+      || snapshot?.session?.errorMessage) firstChatSubmit.finishStarting()
+  }, [firstChatSubmit, surfaceTurns.isStreaming, surfaceTurns.end,
+    snapshot?.session?.lastTurnEnd, snapshot?.session?.errorMessage])
   const historicalMessageAgentRuns = React.useMemo(
     () => buildHistoricalMessageAgentRuns(confirmedMessages, isStreaming),
     [confirmedMessages, isStreaming],
@@ -2684,29 +2694,29 @@ function ChatInternalPage({
           if (reply.ok) {
             setAcceptedStartChatId(reply.chatId)
             setStartSubmitError(null)
-            // Acceptance can arrive after a timeout or after the user types more.
-            // Clear only the submitted draft and attachments, preserving new input.
-            if (options.clearComposerOnSend !== false) {
-              if (matchesSubmittedChatDraft({
-                text: draftLatestRef.current,
-                html: editorHtmlFromContent(draftHtmlRef.current, draftLatestRef.current),
-              }, submittedDraft)) {
-                updateDraft('')
-                clearEditorContent(editorRef.current)
-              }
-              if (options.includeComposerAttachments !== false) {
-                attachments.clearAttachments(liveAttachments.flatMap(attachment => attachment.id ? [attachment.id] : []))
-                const sentQuoteIds = new Set(quoteAttachmentsForSend.map(quote => quote.id))
-                setQuoteAttachments(current => current.filter(quote => !sentQuoteIds.has(quote.id)))
-                consumePageContext(mentionContexts)
-              }
-            }
             postChatCommand({ type: 'ready', chatId: reply.chatId,
               capabilities: CHAT_PAGE_READY_CAPABILITIES })
           } else {
             setStartSubmitError(reply.error)
             setPendingUserMessages(current => current.filter(message => message.clientMessageId !== clientMessageId))
             endStartTransition()
+          }
+        }, () => {
+          // The outbox owns the full retry payload before clearing the editor.
+          // Late receipts must not clear a new draft, even with identical text.
+          if (options.clearComposerOnSend === false) return
+          if (matchesSubmittedChatDraft({
+            text: draftLatestRef.current,
+            html: editorHtmlFromContent(draftHtmlRef.current, draftLatestRef.current),
+          }, submittedDraft)) {
+            updateDraft('')
+            clearEditorContent(editorRef.current)
+          }
+          if (options.includeComposerAttachments !== false) {
+            attachments.clearAttachments(liveAttachments.flatMap(attachment => attachment.id ? [attachment.id] : []))
+            const sentQuoteIds = new Set(quoteAttachmentsForSend.map(quote => quote.id))
+            setQuoteAttachments(current => current.filter(quote => !sentQuoteIds.has(quote.id)))
+            consumePageContext(mentionContexts)
           }
         })
         if (!result.ok) {
@@ -3886,11 +3896,11 @@ function ChatInternalPage({
     setInput: updateDraft,
     isStreaming,
     enterDuringTurn: newtabGlobalSnapshot.enterDuringTurn,
-    onStop: () => {
+    onStop: isStartingChat && !surfaceTurns.isStreaming && !snapshot?.session?.activeTurnId ? undefined : () => {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || isStartSubmitPending || isWorktreeUnavailable,
+    sendDisabled: attachments.hasPendingAttachments || isStartSubmitPending || isStartingChat || isWorktreeUnavailable,
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -3933,6 +3943,9 @@ function ChatInternalPage({
     isWorktreeUnavailable,
     isStreaming,
     isStartSubmitPending,
+    isStartingChat,
+    surfaceTurns.isStreaming,
+    snapshot?.session?.activeTurnId,
     handleStopBackgroundTask,
     modelsFeature,
     modesFeature,

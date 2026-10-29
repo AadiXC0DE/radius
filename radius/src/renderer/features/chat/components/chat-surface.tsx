@@ -558,9 +558,12 @@ export function ChatSurfaceCore({
       onPlanReply={controller.toolHost.onPlanReply}
       onOpenLink={controller.toolHost.onOpenLink}
     >
-      {controller.subagents && controller.toolHost.conversationId ? (
-        <SubagentWorkspace key={controller.toolHost.conversationId}
-          conversationId={controller.toolHost.conversationId} runs={controller.subagents.runs}
+      {controller.subagents ? (
+        // Keep the parent surface mounted when the first receipt assigns its
+        // conversation. Adding/keying this wrapper then replays the message
+        // and Thinking entrances and replaces the user's editor.
+        <SubagentWorkspace
+          conversationId={controller.toolHost.conversationId ?? null} runs={controller.subagents.runs}
           read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}
           onOpen={(threadId, name) => {
             const { conversationId, onOpenLink } = controller.toolHost
@@ -1499,7 +1502,7 @@ export interface ChatComposerController {
   placeholder?: string
   isStreaming: boolean
   enterDuringTurn?: ChatInputProps['enterDuringTurn']
-  onStop: NonNullable<ChatInputProps['onStop']>
+  onStop: ChatInputProps['onStop']
   sendDisabled: boolean
   projectContext: ChatInputProps['projectContext']
   permissions: ChatInputProps['permissions']

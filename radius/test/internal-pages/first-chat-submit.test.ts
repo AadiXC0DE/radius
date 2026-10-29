@@ -84,7 +84,7 @@ test('retry replays the saved payload and acceptance callback after the composer
     outbox.settle({ clientMessageId: 'original', ok: true, browserTabId: 1, chatId: 'chat-1' })
   })
   assert.equal((await retry)?.ok, true)
-  assert.deepEqual(outcomes, [false, true], 'recovery retains the original composer cleanup callback')
+  assert.deepEqual(outcomes, [false, true], 'recovery retains the acceptance callback')
   assert.equal(outbox.retry(() => assert.fail()), null, 'late clicks cannot resend an accepted request')
   t.mock.timers.tick(1_000)
 })
@@ -97,14 +97,15 @@ test('retry does not start a second attempt while acceptance is already pending'
   assert.equal((await pending).ok, false)
 })
 
-test('late acceptance preserves a newer link target with unchanged visible text', async (t) => {
+test('handoff clears the submitted draft and late acceptance preserves a newer link target', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
   const submitted = { text: 'Read this', html: '<p><a href="https://example.com/old">Read this</a></p>' }
   let draft = { ...submitted }
   const outbox = new FirstChatSubmit(100, 1_000)
-  const pending = outbox.submit({ clientMessageId: 'link', prompt: submitted.text, htmlContent: submitted.html }, () => {}, reply => {
-    if (reply.ok && matchesSubmittedChatDraft(draft, submitted)) draft = { text: '', html: '' }
+  const pending = outbox.submit({ clientMessageId: 'link', prompt: submitted.text, htmlContent: submitted.html }, () => {}, undefined, () => {
+    if (matchesSubmittedChatDraft(draft, submitted)) draft = { text: '', html: '' }
   })
+  assert.deepEqual(draft, { text: '', html: '' })
   t.mock.timers.tick(1_000)
   assert.equal((await pending).ok, false)
   draft = { ...submitted, html: '<p><a href="https://example.com/new">Read this</a></p>' }
@@ -113,14 +114,98 @@ test('late acceptance preserves a newer link target with unchanged visible text'
   assert.match(draft.html, /example\.com\/new/)
 })
 
-test('acceptance clears the unchanged rich draft', async () => {
+test('handoff preserves rich edits made while attachments were being prepared', async () => {
   const submitted = { text: 'Read this', html: '<p><a href="https://example.com">Read this</a></p>' }
-  let draft = { ...submitted }
+  let draft = { ...submitted, html: '<p><a href="https://example.com/new">Read this</a></p>' }
+  const editedDraft = { ...draft }
   const outbox = new FirstChatSubmit()
-  const pending = outbox.submit({ clientMessageId: 'link', prompt: submitted.text, htmlContent: submitted.html }, () => {}, reply => {
-    if (reply.ok && matchesSubmittedChatDraft(draft, submitted)) draft = { text: '', html: '' }
+  const pending = outbox.submit({ clientMessageId: 'link', prompt: submitted.text, htmlContent: submitted.html }, () => {}, undefined, () => {
+    if (matchesSubmittedChatDraft(draft, submitted)) draft = { text: '', html: '' }
   })
   outbox.settle({ clientMessageId: 'link', ok: true, browserTabId: 1, chatId: 'chat-1' })
   assert.equal((await pending).ok, true)
-  assert.deepEqual(draft, { text: '', html: '' })
+  assert.deepEqual(draft, editedDraft)
+})
+
+test('startup stays active across acceptance until the surface observes the turn', async () => {
+  const outbox = new FirstChatSubmit()
+  const transitions: boolean[] = []
+  const unsubscribe = outbox.subscribe(() => transitions.push(outbox.getIsStarting()))
+  assert.equal(outbox.getIsStarting(), false)
+  const pending = outbox.submit({ clientMessageId: 'first', prompt: 'hello' }, () => {
+    assert.equal(outbox.getIsStarting(), true, 'busy before the bridge can reply')
+  })
+  outbox.settle({ clientMessageId: 'first', ok: true, browserTabId: 1, chatId: 'chat' })
+  assert.equal((await pending).ok, true)
+  assert.equal(outbox.getIsStarting(), true, 'queue acceptance is not stream attachment')
+  outbox.finishStarting()
+  assert.equal(outbox.getIsStarting(), false)
+  assert.deepEqual(transitions, [true, false])
+  unsubscribe()
+})
+
+test('a turn observed before acceptance is not resurrected by its late receipt', async () => {
+  const outbox = new FirstChatSubmit()
+  const pending = outbox.submit({ clientMessageId: 'first', prompt: 'hello' }, () => {})
+  outbox.finishStarting()
+  outbox.settle({ clientMessageId: 'first', ok: true, browserTabId: 1, chatId: 'chat' })
+  assert.equal((await pending).ok, true)
+  assert.equal(outbox.getIsStarting(), false)
+})
+
+test('retrying a lost receipt after the turn finished does not restart the busy indicator', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const outbox = new FirstChatSubmit(100, 1_000)
+  const pending = outbox.submit({ clientMessageId: 'first', prompt: 'hello' }, () => {})
+  outbox.finishStarting()
+  t.mock.timers.tick(1_000)
+  assert.equal((await pending).ok, false)
+  const retry = outbox.retry(() => {})
+  assert.equal(outbox.getIsStarting(), false)
+  outbox.settle({ clientMessageId: 'first', ok: true, browserTabId: 1, chatId: 'chat' })
+  assert.equal((await retry)?.ok, true)
+  assert.equal(outbox.getIsStarting(), false)
+})
+
+test('timeout and rejection release startup; retries never repeat composer cleanup', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const outbox = new FirstChatSubmit(100, 1_000)
+  const events: string[] = []
+  const original = { clientMessageId: 'first', prompt: 'hello', htmlContent: '<p>hello</p>',
+    imageAttachments: [{ id: 'movie', absolutePath: '/tmp/recording.mov', originalName: 'recording.mov' }] }
+  const post = (payload: unknown) => { assert.deepEqual(payload, original); events.push('post') }
+  const pending = outbox.submit(original, post, undefined, () => {
+    assert.equal(outbox.pendingClientMessageId, 'first', 'outbox owns the payload before cleanup')
+    events.push('clear')
+  })
+  assert.deepEqual(events, ['clear', 'post'])
+  t.mock.timers.tick(1_000)
+  assert.equal((await pending).ok, false)
+  assert.equal(outbox.getIsStarting(), false)
+  const blocked = await outbox.submit({ clientMessageId: 'new', prompt: 'different' }, post,
+    undefined, () => assert.fail('blocked submission must preserve input'))
+  assert.equal(blocked.ok, false)
+  const retry = outbox.retry(post)
+  assert.equal(outbox.getIsStarting(), true)
+  outbox.settle({ clientMessageId: 'first', ok: false, error: 'queue failed' })
+  assert.equal((await retry)?.ok, false)
+  assert.equal(outbox.getIsStarting(), false)
+  const recovery = outbox.retry(post)
+  outbox.settle({ clientMessageId: 'first', ok: true, browserTabId: 1, chatId: 'chat' })
+  assert.equal((await recovery)?.ok, true)
+  assert.equal(outbox.getIsStarting(), true)
+  outbox.dispose()
+  assert.equal(outbox.getIsStarting(), false)
+  assert.equal(events.filter(event => event === 'clear').length, 1)
+})
+
+test('a throwing handoff retains the outbox without leaving delivery timers running', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const outbox = new FirstChatSubmit(100, 1_000)
+  await assert.rejects(outbox.submit({ clientMessageId: 'first', prompt: 'hello' }, () => assert.fail(),
+    undefined, () => { throw new Error('handoff failed') }), /handoff failed/)
+  t.mock.timers.tick(2_000)
+  assert.equal(outbox.getIsStarting(), false)
+  assert.equal(outbox.pendingClientMessageId, 'first')
+  outbox.dispose()
 })

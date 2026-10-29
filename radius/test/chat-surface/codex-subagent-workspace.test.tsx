@@ -19,6 +19,48 @@ const receipt = (activity: string, id = 'child'): ToolItem => ({ key: activity, 
   payload: { args: { activity, agentThreadId: id, agentPath: '/root/output_check', resolvedModel: 'gpt-6-astra', resolvedReasoningEffort: 'low' } } })
 const run = (items: ToolItem[]): AgentRunEntry => ({ key: 'r', runId: 'r', turnIndex: 0, items })
 
+it('keeps a new surface mounted through first acceptance without reading an unbound conversation', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  document.body.appendChild(container)
+  const read = vi.fn(async () => ({ ok: true, agents: [] }))
+  const render = (conversationId: string | null) => <CodexSubagentWorkspace conversationId={conversationId} runs={[]} isStreaming read={read}>
+    <input defaultValue="Later draft" />
+  </CodexSubagentWorkspace>
+  try {
+    await act(async () => root.render(render(null)))
+    expect(read).not.toHaveBeenCalled()
+    const input = container.querySelector('input')!
+    input.focus()
+    input.setSelectionRange(3, 5)
+    await act(async () => root.render(render('accepted')))
+    expect(read).toHaveBeenLastCalledWith({ conversationId: 'accepted' })
+    expect(container.querySelector('input')).toBe(input)
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Later draft')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 5])
+  } finally { await act(async () => root.unmount()); container.remove() }
+})
+
+it('clears subagent selection on conversation switches without remounting the parent', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const item = receipt('completed')
+  const read = vi.fn(async () => ({ ok: true, agents: collectCodexSubagents([run([item])]) }))
+  const render = (conversationId: string) => <CodexSubagentWorkspace conversationId={conversationId} runs={[run([item])]} isStreaming={false} read={read}>
+    <input defaultValue="Parent" /><SubagentTool item={item} payload={item.payload} />
+  </CodexSubagentWorkspace>
+  try {
+    await act(async () => root.render(render('first')))
+    const input = container.querySelector('input')
+    await act(async () => (container.querySelector('[aria-label="Open subagents"]') as HTMLButtonElement).click())
+    expect(container.querySelector('[aria-label="Subagents"]')).not.toBeNull()
+    await act(async () => root.render(render('second')))
+    expect(container.querySelector('[aria-label="Subagents"]')).toBeNull()
+    await act(async () => root.render(render('first')))
+    expect(container.querySelector('[aria-label="Subagents"]')).toBeNull()
+    expect(container.querySelector('input')).toBe(input)
+  } finally { await act(async () => root.unmount()) }
+})
+
 it('Claude lifecycle rows open the same native split workspace with names, avatars and resolved metadata', async () => {
   const container = document.createElement('div'); const root = createRoot(container)
   const item: ToolItem = { ...receipt('completed', 'claude:session:child'), toolName: 'ClaudeSubagentActivity',
