@@ -41,10 +41,20 @@ function ageLabel(timestamp) {
 export function SubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }) {
     const fallback = React.useMemo(() => collectSubagents(runs), [runs]);
     const [selection, setSelection] = React.useState(null);
-    const selected = page ?? (selection?.conversationId === conversationId ? selection : null);
+    const selected = conversationId ? page ?? (selection?.conversationId === conversationId ? selection : null) : null;
     const [openError, setOpenError] = React.useState(null);
     const [snapshot, setSnapshot] = React.useState(null);
     const [retry, setRetry] = React.useState(0);
+    // Reset only workspace-owned state on a route change. Keying the workspace
+    // would also remount its parent transcript and composer at first acceptance.
+    const [previousConversationId, setPreviousConversationId] = React.useState(conversationId);
+    if (previousConversationId !== conversationId) {
+        setPreviousConversationId(conversationId);
+        setSelection(null);
+        setOpenError(null);
+        setSnapshot(null);
+        setRetry(0);
+    }
     const snapshotForConversation = snapshot?.conversationId === conversationId ? snapshot : null;
     const agents = React.useMemo(() => {
         const merged = new Map(fallback.map(agent => [agent.threadId, agent]));
@@ -55,13 +65,15 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
         return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
     }, [fallback, snapshotForConversation]);
     const open = React.useCallback((threadId) => {
+        if (!conversationId)
+            return;
         if (!onOpen) {
             setSelection({ conversationId, threadId });
             return;
         }
         setOpenError(null);
         void Promise.resolve().then(() => onOpen(threadId, agents.find(child => child.threadId === threadId)?.name))
-            .catch(() => setOpenError('Could not open the subagent tab. Try again.'));
+            .catch(() => setOpenError({ conversationId, message: 'Could not open the subagent tab. Try again.' }));
     }, [conversationId, onOpen, agents]);
     const selectedId = selected?.threadId;
     const detail = selectedId && snapshotForConversation?.detail?.threadId === selectedId ? snapshotForConversation.detail : undefined;
@@ -69,10 +81,12 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
     const hasReceipts = fallback.length > 0;
     const isPage = page !== undefined;
     React.useEffect(() => {
+        if (!conversationId)
+            return;
         let cancelled = false;
         let timer;
         async function refresh() {
-            if (cancelled)
+            if (cancelled || !conversationId)
                 return;
             if (document.hidden) {
                 timer = setTimeout(refresh, 1000);
@@ -116,7 +130,7 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
         <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button> : null}</header>
         {selectedId ? <>
           <header className="codex-subagent-detail-header">
-            <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
+            <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : conversationId && setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
             <SubagentAvatar threadId={selectedId} size={20}/><span>{agent?.name ?? 'Subagent'}</span>
             <span className="codex-subagent-model">{[agent?.agentType, formatSubagentModel(agent?.model, agent?.reasoningEffort)].filter(Boolean).join(' · ')}</span>
           </header>
@@ -140,7 +154,7 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
           </span>
         </button></aside> : null}
       </div> : null}
-      {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
+      {openError?.conversationId === conversationId ? <div className="codex-subagent-notice" role="alert">{openError?.message}</div> : null}
     </div>
   </SubagentContext.Provider>;
 }

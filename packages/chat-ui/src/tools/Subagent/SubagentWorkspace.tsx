@@ -10,7 +10,8 @@ import { SubagentAvatar, SubagentContext } from './SubagentContext'
 import './codex-subagents.css'
 
 export interface SubagentWorkspaceProps {
-  conversationId: string
+  /** Null while a new parent surface is waiting for its first receipt. */
+  conversationId: string | null
   runs: readonly AgentRunEntry[]
   isStreaming: boolean
   read: ReadSubagents
@@ -62,10 +63,20 @@ function ageLabel(timestamp: number): string {
 export function SubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }: SubagentWorkspaceProps) {
   const fallback = React.useMemo(() => collectSubagents(runs), [runs])
   const [selection, setSelection] = React.useState<{ conversationId: string; threadId: string | null } | null>(null)
-  const selected = page ?? (selection?.conversationId === conversationId ? selection : null)
-  const [openError, setOpenError] = React.useState<string | null>(null)
+  const selected = conversationId ? page ?? (selection?.conversationId === conversationId ? selection : null) : null
+  const [openError, setOpenError] = React.useState<{ conversationId: string; message: string } | null>(null)
   const [snapshot, setSnapshot] = React.useState<{ conversationId: string; agents: SubagentSummary[]; detail?: SubagentDetail; error?: string } | null>(null)
   const [retry, setRetry] = React.useState(0)
+  // Reset only workspace-owned state on a route change. Keying the workspace
+  // would also remount its parent transcript and composer at first acceptance.
+  const [previousConversationId, setPreviousConversationId] = React.useState(conversationId)
+  if (previousConversationId !== conversationId) {
+    setPreviousConversationId(conversationId)
+    setSelection(null)
+    setOpenError(null)
+    setSnapshot(null)
+    setRetry(0)
+  }
   const snapshotForConversation = snapshot?.conversationId === conversationId ? snapshot : null
   const agents = React.useMemo(() => {
     const merged = new Map(fallback.map(agent => [agent.threadId, agent]))
@@ -76,10 +87,11 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
     return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   }, [fallback, snapshotForConversation])
   const open = React.useCallback((threadId: string | null) => {
+    if (!conversationId) return
     if (!onOpen) { setSelection({ conversationId, threadId }); return }
     setOpenError(null)
     void Promise.resolve().then(() => onOpen(threadId, agents.find(child => child.threadId === threadId)?.name))
-      .catch(() => setOpenError('Could not open the subagent tab. Try again.'))
+      .catch(() => setOpenError({ conversationId, message: 'Could not open the subagent tab. Try again.' }))
   }, [conversationId, onOpen, agents])
   const selectedId = selected?.threadId
   const detail = selectedId && snapshotForConversation?.detail?.threadId === selectedId ? snapshotForConversation.detail : undefined
@@ -88,10 +100,11 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
   const isPage = page !== undefined
 
   React.useEffect(() => {
+    if (!conversationId) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     async function refresh() {
-      if (cancelled) return
+      if (cancelled || !conversationId) return
       if (document.hidden) { timer = setTimeout(refresh, 1000); return }
       // A native child tab is mounted independently of its parent's next turn.
       // Keep observing after completion, including across transient read errors.
@@ -129,7 +142,7 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
         <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16} /></button> : null}</header>
         {selectedId ? <>
           <header className="codex-subagent-detail-header">
-            <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : setSelection({ conversationId, threadId: null })}><ArrowLeft size={16} /></button>
+            <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : conversationId && setSelection({ conversationId, threadId: null })}><ArrowLeft size={16} /></button>
             <SubagentAvatar threadId={selectedId} size={20} /><span>{agent?.name ?? 'Subagent'}</span>
             <span className="codex-subagent-model">{[agent?.agentType, formatSubagentModel(agent?.model, agent?.reasoningEffort)].filter(Boolean).join(' · ')}</span>
           </header>
@@ -154,7 +167,7 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
           </span>
         </button></aside> : null}
       </div> : null}
-      {openError ? <div className="codex-subagent-notice" role="alert">{openError}</div> : null}
+      {openError?.conversationId === conversationId ? <div className="codex-subagent-notice" role="alert">{openError?.message}</div> : null}
     </div>
   </SubagentContext.Provider>
 }

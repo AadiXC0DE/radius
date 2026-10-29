@@ -914,7 +914,13 @@ export function installChatCommandBridge(
     const radiusTurnSnapshot = context
       ? browserShellRadiusTurnStore.getSnapshot(context.identity.scopeId, context.identity.sessionId)
       : null
-    const isStreaming = sessionState?.isStreaming ?? radiusTurnSnapshot?.isStreaming ?? storedFaviconStatus === 'streaming'
+    // Git/queue/route refreshes have no explicit session state. Consult the
+    // live session too: the turn store stays idle until turn-start returns.
+    const sessionIsStreaming = sessionState?.isStreaming ?? (context
+      ? BrowserShellStreamingSessionService.isStreaming(context.identity.scopeId, context.identity.sessionId)
+      : false)
+    const isStreaming = sessionIsStreaming || radiusTurnSnapshot?.isStreaming === true
+      || (!context && storedFaviconStatus === 'streaming')
     const faviconStatus = syncConversationFaviconStatus(chatId, isStreaming, storedFaviconStatus)
     const endMessage =
       radiusTurnSnapshot?.end && !radiusTurnSnapshot.end.ok
