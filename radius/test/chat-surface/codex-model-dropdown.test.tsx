@@ -16,7 +16,7 @@ it('shows CLI-ordered GPT-6 models and lets users select every discovered Luna v
   const onChange = vi.fn()
   const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
-  const models = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map((id) => ({
+  const models = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map((id) => ({
     id: `codex-bridge/${id}`, runtimeModelId: id, label: id,
   }))
   const render = async (extraModels = [] as typeof models) => {
@@ -41,7 +41,7 @@ it('shows CLI-ordered GPT-6 models and lets users select every discovered Luna v
     const primary = document.querySelector('#model-selector-dropdown')
     expect(primary?.textContent).toContain('GPT-6.1 Sol')
     expect(primary?.textContent).toContain('GPT-6 Astra')
-    expect(primary?.textContent).toContain('GPT-6 Sol')
+    expect(primary?.textContent).toContain('GPT-6.1 Terra')
     expect(primary?.textContent).not.toContain('GPT-5.6 Luna')
     expect(primary?.textContent).toContain('More Models')
     const initialRows = primary?.textContent

@@ -100,7 +100,8 @@ final class RadiusNativeSplitTitleHeaderTests: XCTestCase {
         button.mouseEntered(with: event)
         let hover = try XCTUnwrap(button.layer?.backgroundColor)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-          XCTAssertEqual(button.layer?.animation(forKey: "toolbar-hover")?.duration, 0.075)
+          XCTAssertEqual(button.layer?.animation(forKey: "toolbar-hover")?.duration,
+            RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
         }
         if let directory = ProcessInfo.processInfo.environment["RADIUS_SPLIT_HEADER_RENDER_DIR"] {
           button.layer?.removeAnimation(forKey: "toolbar-hover")

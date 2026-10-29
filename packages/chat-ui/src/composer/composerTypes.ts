@@ -1,3 +1,4 @@
+import type { ComposerKeybindings } from '@inspector/chat-core/composer-keybindings'
 'use client'
 
 import type * as React from 'react'
@@ -15,6 +16,8 @@ export type ChatInputProviderOption = {
 export type ChatInputProviderStatusMap = Record<string, boolean | null | undefined>
 
 export type ChatInputPermissionOption = {
+  description?: string
+  tone?: 'warning'
   id: string
   label: string
   shortLabel?: string
@@ -54,6 +57,8 @@ export type ChatInputModelGroup = {
   presentationPolicy?: ChatInputModelPresentationPolicy
   options: ReadonlyArray<ChatInputModelOption>
   disabled?: boolean
+  /** Explicit auth state; omitted while connection status is still loading. */
+  connected?: boolean
 }
 
 export type ChatInputModelPresentationPolicy = {
@@ -166,6 +171,12 @@ export type ChatInputPermissionsFeature = {
 }
 
 export type ChatInputModelsFeature = {
+  keybindings?: ComposerKeybindings
+  favorites?: {
+    keys: readonly string[]
+    ready: boolean
+    onChange: (key: string, favorite: boolean) => Promise<void>
+  }
   value?: string
   defaultValue?: string
   defaultModel?: string

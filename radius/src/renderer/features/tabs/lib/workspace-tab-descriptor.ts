@@ -1,4 +1,5 @@
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { normalizeProjectRootPath } from '@renderer/features/chat/lib/chat-project-domain'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import type { BrowserShellRecentWorkspaceRecord } from '@shared/workspaces/recent-workspaces'
@@ -49,6 +50,21 @@ export function workspaceLabelForTabDescriptor(workspace: WorkspaceTabDescriptor
   if (explicit) return explicit
   const normalized = workspace.rootPath.replace(/[\\/]+$/, '')
   return normalized.split(/[\\/]/).pop() || workspace.rootPath
+}
+
+export function workspaceTabExtras(workspace: WorkspaceTabDescriptor): BrowserShellTabExtras {
+  const rootPath = normalizeProjectRootPath(workspace.rootPath)
+  return {
+    projectPath: rootPath,
+    projectLabel: workspaceLabelForTabDescriptor({ ...workspace, rootPath }),
+    persistenceRootPath: rootPath,
+    workspaceKind: workspace.kind,
+    workspaceId: workspaceIdForTabDescriptor(workspace),
+    sourceProjectPath: workspace.sourceProjectPath,
+    worktreeStatus: worktreeStatusForTabDescriptor(workspace),
+    worktreeError: undefined,
+    worktreeRetrying: undefined,
+  }
 }
 
 export function workspaceGroupLabelForStatus(

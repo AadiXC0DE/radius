@@ -360,6 +360,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       hydrateConversation: 'agent.hydrateConversation',
       resumeAdvice: 'agent.resumeAdvice',
       dismissResumeWarning: 'agent.dismissResumeWarning',
+      getSubagents: 'agent.getSubagents',
       getBackgroundTasks: 'agent.getBackgroundTasks',
       stopBackgroundTask: 'agent.stopBackgroundTask',
       replyToPermission: 'agent.replyToPermission',
@@ -436,10 +437,15 @@ export const CORONA_DOMAIN_REGISTRY = {
     },
     actions: {
       getPreferences: 'settings.getPreferences',
+      getKeybindings: 'settings.getKeybindings',
+      getChatModelFavorites: 'settings.getChatModelFavorites',
+      updateChatModelFavorite: 'settings.updateChatModelFavorite',
       updatePreferences: 'settings.updatePreferences',
     },
     subscriptions: {
       onPreferencesUpdated: 'settings.onPreferencesUpdated',
+      onKeybindingsUpdated: 'settings.onKeybindingsUpdated',
+      onChatModelFavoritesUpdated: 'settings.onChatModelFavoritesUpdated',
     },
   },
   skills: {

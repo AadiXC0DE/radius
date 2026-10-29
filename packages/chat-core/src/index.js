@@ -5,6 +5,7 @@
  * framework (no concrete adapters), context-window subsystem, and supporting
  * utilities. Concrete adapters live in `@inspector/chat-agents`.
  */
+export * from './agent/subagents';
 export function parseDiffHunks(diffString) {
     if (!diffString || typeof diffString !== 'string') {
         return [];

@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.93-nightly.25",
+  "version": "0.1.94-nightly.14",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -57,7 +57,7 @@
     "native:clangd": "node ./scripts/write-native-compile-flags.mjs",
     "test": "pnpm test:rampart:unit && pnpm test:dev-launch && pnpm test:content-blocking && pnpm test:bookmarks && pnpm test:passwords && pnpm test:pip && pnpm test:profiles && pnpm test:replay && pnpm test:observability && pnpm test:process-env && pnpm test:settings && pnpm test:updates && pnpm test:project-git && pnpm test:file-viewer && pnpm test:worktrees && pnpm test:browser-harness && pnpm test:automation && pnpm test:browser-surfaces && pnpm test:native-shell && pnpm test:tab-layout && pnpm test:chat-streaming && pnpm test:chat-pages && pnpm test:chat-blobs && pnpm test:last-turn-diffs && pnpm test:windows && pnpm test:extensions && pnpm test:release-packaging",
     "test:file-viewer": "tsx --tsconfig tsconfig.test.json --test test/file-viewer/*.test.ts test/file-viewer/*.test.tsx",
-    "test:dev-launch": "node --test test/dev/electron-start-runner.test.cjs && tsx --tsconfig tsconfig.test.json --test test/dev/development-keychain.test.ts && node --test test/dev/development-keychain-electron.test.mjs",
+    "test:dev-launch": "node --test test/dev/electron-start-runner.test.cjs test/dev/release-kit-sdk-build.test.mjs && tsx --tsconfig tsconfig.test.json --test test/dev/development-keychain.test.ts && node --test test/dev/development-keychain-electron.test.mjs",
     "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
     "test:bookmarks": "tsx --tsconfig tsconfig.test.json --test test/bookmarks/*.test.ts",
     "test:chat-streaming": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/*.test.ts",
@@ -86,6 +86,7 @@
     "test:restored-session-population-e2e": "node --test test/tabs/restored-session-population-radius-e2e.test.mjs",
     "test:restored-pinned-favicons-e2e": "node --test test/native-shell/restored-pinned-favicons-electron.test.mjs",
     "test:pinned-tab-reorder-e2e": "node --test test/tabs/pinned-reorder-radius-e2e.test.mjs",
+    "test:popup-lifecycle-e2e": "node --test test/tabs/popup-lifecycle-radius-e2e.test.mjs",
     "test:shortcuts:e2e": "node --test test/tabs/shortcut-routing-radius-e2e.test.mjs",
     "test:pip:e2e": "node --test test/pip/picture-in-picture-radius-e2e.test.mjs",
     "test:workos-auth-popup-e2e": "node --test test/workos-auth/oauth-popup-completion-radius-e2e.test.mjs",
@@ -142,7 +143,7 @@
     "release:dry-run": "pnpm build:mac:unsigned"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.308",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.312",
     "@anthropic-ai/sdk": "^0.93.0",
     "@contextcompany/api": "^1.0.2",
     "@contextcompany/custom": "^1.0.1",
@@ -223,7 +224,7 @@
     "@electron-toolkit/utils": "^4.0.0",
     "@eslint/js": "^9.39.4",
     "@inspector/brand": "workspace:*",
-    "@openai/codex": "0.159.2",
+    "@openai/codex": "0.164.0",
     "@sandbox-technologies/release-kit": "workspace:*",
     "@sandbox-technologies/radius-cli": "workspace:0.1.63",
     "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.26",

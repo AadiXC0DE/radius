@@ -7,11 +7,11 @@ function getVisibleOptions(options) {
     return options.filter((option) => !option.hidden);
 }
 const PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50;
-const PERMISSION_SELECTOR_DROPDOWN_WIDTH = 178;
+const PERMISSION_SELECTOR_DROPDOWN_WIDTH = 400;
 const PERMISSION_SELECTOR_DROPDOWN_GAP = 4;
 const PERMISSION_SELECTOR_VIEWPORT_PADDING = 8;
-const PERMISSION_SELECTOR_ROW_HEIGHT = 28;
-const PERMISSION_SELECTOR_MENU_CHROME_HEIGHT = 12;
+const PERMISSION_SELECTOR_ROW_HEIGHT = 48;
+const PERMISSION_SELECTOR_MENU_CHROME_HEIGHT = 40;
 function clamp(value, min, max) {
     return Math.min(Math.max(value, min), Math.max(min, max));
 }
@@ -93,7 +93,7 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
         <button type="button" disabled={disabled} onClick={() => {
             onActivate?.();
             setOpen((previous) => !previous);
-        }} onFocus={() => onActivate?.()} className={`chat-input-permission-toggle inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={selectedOption.label}>
+        }} onFocus={() => onActivate?.()} className={`chat-input-permission-toggle inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`} data-tone={selectedOption.tone} aria-haspopup="menu" aria-expanded={open} aria-label={selectedOption.label}>
           {selectedOption.icon}
           {!hideText ? <span className="truncate">{selectedLabel}</span> : null}
           {showHoverRevealText ? (<span className="chat-input-permission-reveal-label text-[13px] font-normal leading-[18px]" data-visible={open ? 'true' : 'false'}>
@@ -103,11 +103,12 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
         </button>
       </Tooltip>
 
-      {open && dropdownPos && typeof document !== 'undefined' ? createPortal(<div ref={dropdownRef} role="menu" data-chat-permission-menu="" className="fixed min-w-[178px] rounded-[18px] border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
+      {open && dropdownPos && typeof document !== 'undefined' ? createPortal(<div ref={dropdownRef} role="menu" data-chat-permission-menu="" className="chat-input-permission-menu fixed w-[400px] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[20px] border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
                 left: dropdownPos.left,
                 top: dropdownPos.top,
                 zIndex: PERMISSION_SELECTOR_DROPDOWN_Z_INDEX,
             }}>
+          <div className="px-3 pb-2 pt-1 text-[13px] text-neutral-400">How should actions be approved?</div>
           <div className="space-y-0.5">
             {visibleOptions.map((option) => {
                 const isSelected = option.id === selectedOption.id;
@@ -116,19 +117,19 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
                 // hit-tests it as inert), so rows that must show a hover reason
                 // stay technically enabled with aria-disabled + a click guard.
                 const showsDisabledReason = Boolean(isDisabled && option.disabledReason);
-                const row = (<button type="button" disabled={isDisabled && !showsDisabledReason} aria-disabled={isDisabled || undefined} onClick={() => {
+                const row = (<button type="button" role="menuitemradio" aria-checked={isSelected} data-tone={option.tone} disabled={isDisabled && !showsDisabledReason} aria-disabled={isDisabled || undefined} onClick={() => {
                         if (isDisabled)
                             return;
                         onActivate?.();
                         onChange?.(option.id);
                         setOpen(false);
-                    }} className={`grid w-full grid-cols-[16px_minmax(0,1fr)_14px] items-center gap-2 rounded-[9px] px-3 py-[5px] text-left text-[13px] leading-[18px] ${isDisabled
+                    }} className={`grid w-full grid-cols-[16px_minmax(0,1fr)_14px] items-center gap-2 rounded-[12px] px-3 py-2 text-left text-[13px] leading-[18px] ${isDisabled
                         ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
                         : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] active:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'}`}>
                   <span className="inline-flex items-center justify-center text-neutral-500 dark:text-neutral-400">
                     {option.icon}
                   </span>
-                  <span className="truncate">{option.label}</span>
+                  <span className="min-w-0"><span className="block">{option.label}</span>{option.description ? <span className="chat-input-permission-description mt-0.5 block text-[12px] leading-4 text-neutral-400">{option.description}</span> : null}</span>
                   {isSelected && !isDisabled ? (<Check className="size-3.5 text-[var(--chat-toolbar-icon-hover)] dark:text-neutral-400"/>) : null}
                 </button>);
                 // CSS-only hover bubble (RuntimeControlTooltip pattern): the

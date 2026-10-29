@@ -108,6 +108,23 @@ export function sidebarProjectSectionIdForRootPath(rootPath: string): SidebarSec
   return `project:${encodeURIComponent(normalizeProjectRootPath(rootPath))}`
 }
 
+function sourceProjectSectionRootPath(
+  rootPath: string,
+  projectsById: Readonly<Record<string, SidebarProjectRecordLike | undefined>>,
+): string {
+  let current = normalizeProjectRootPath(rootPath)
+  const visited = new Set<string>()
+  while (!visited.has(current)) {
+    visited.add(current)
+    const project = projectsById[projectIdForRootPath(current)]
+    const source = cleanOptionalString(project?.sourceProjectPath)
+    if (project?.kind !== 'worktree' || !source) return current
+    current = normalizeProjectRootPath(source)
+  }
+  // Corrupt ancestry must not hang rendering or merge unrelated projects.
+  return normalizeProjectRootPath(rootPath)
+}
+
 export function buildSidebarGroupSectionMap(input: {
   collapsedSectionIds?: ReadonlySet<SidebarSectionId>
   groups: readonly {
@@ -132,13 +149,11 @@ export function buildSidebarGroupSectionMap(input: {
   for (const group of input.groups) {
     if (group.kind !== 'project-chat' || !group.projectId) continue
     const project = input.projectsById[group.projectId]
-    const sourceRootPath = cleanOptionalString(project?.sourceProjectPath)
     const projectRootPath = cleanOptionalString(project?.rootPath)
     const decodedProjectRootPath = projectRootPathFromProjectId(group.projectId)
-    const rootPath = normalizeProjectRootPath(
-      project?.kind === 'worktree' && sourceRootPath
-        ? sourceRootPath
-        : projectRootPath ?? decodedProjectRootPath ?? group.name,
+    const rootPath = sourceProjectSectionRootPath(
+      projectRootPath ?? decodedProjectRootPath ?? group.name,
+      input.projectsById,
     )
     const sectionId = sidebarProjectSectionIdForRootPath(rootPath)
     const rootProject = input.projectsById[projectIdForRootPath(rootPath)]

@@ -4,6 +4,9 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
+    "paths": {
+      "@inspector/chat-core/composer-keybindings": ["../../../packages/chat-core/src/composerKeybindings.ts"]
+    },
     "noEmit": true
   }
 }

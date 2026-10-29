@@ -13,6 +13,7 @@ export function startComposerMotion(input: HTMLElement | null): () => void {
   if (!Number.isFinite(duration) || duration <= 0) return () => {}
   const easing = style.getPropertyValue('--internal-chat-start-motion-easing').trim()
   const initialTranslation = new DOMMatrix(style.transform).m42
+  if (Math.abs(initialTranslation) < 0.01) return () => {}
   let restingTop = frame.getBoundingClientRect().top - initialTranslation
   const previousTransitionProperty = frame.style.transitionProperty
   const logo = surface.querySelector<HTMLElement>('.internal-chat-start-logo')

@@ -4,6 +4,35 @@ import XCTest
 @testable import RadiusNativeTabs
 
 final class RadiusSidebarSceneTests: XCTestCase {
+  func testInterleavedWorktreeGroupsRemainInsideTheirProjectSpace() throws {
+    for pinned in [false, true] {
+      for collapsed in [false, true] {
+        let state = RadiusNativeBrowserShellState(
+          shellId: "worktree-spaces", activeTabId: 3,
+          tabs: (1...3).map { RadiusNativeTab(tabId: $0, title: "Chat \($0)", active: $0 == 3) },
+          tabGroups: [
+            RadiusNativeTabGroup(id: "root", name: "Repo", tabIds: [1], pinned: pinned),
+            RadiusNativeTabGroup(id: "other", name: "Other", tabIds: [2], pinned: pinned),
+            RadiusNativeTabGroup(id: "worktree", name: "Worktree", tabIds: [3], pinned: pinned),
+          ],
+          tabSections: [
+            RadiusNativeTabSection(id: "repo", title: "Repo", groupIds: ["root", "worktree"], collapsed: collapsed),
+            RadiusNativeTabSection(id: "other", title: "Other", groupIds: ["other"]),
+          ])
+        let scene = RadiusSidebarSceneBuilder.build(state: state)
+        let headers = scene.chromeItems.filter { $0.kind == .sectionHeader }
+        XCTAssertEqual(headers.map(\.sectionId), ["repo", "other"])
+        let worktreeRows = scene.rows.filter { $0.groupId == "worktree" }
+        XCTAssertFalse(worktreeRows.isEmpty)
+        let otherHeader = try XCTUnwrap(headers.last)
+        XCTAssertTrue(worktreeRows.allSatisfy { $0.frame.maxY < otherHeader.frame.minY })
+        XCTAssertEqual(scene.rows.filter { $0.kind == .tab }.flatMap(\.tabIds), collapsed ? [3, 2] : [1, 3, 2])
+        XCTAssertEqual(state.tabGroups.map(\.id), ["root", "other", "worktree"])
+        XCTAssertEqual(state.tabs.map(\.tabId), [1, 2, 3])
+      }
+    }
+  }
+
   func testEmptyProjectsAndTabsChromeMatchRadiusVerticalGeometry() {
     let state = RadiusNativeBrowserShellState(
       shellId: "sidebar",

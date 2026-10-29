@@ -51,7 +51,7 @@ import {
   parsePiCodexIntelligenceLevel,
   parsePiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import { buildRadiusCoreChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import { buildRadiusCoreChatPageUrl, parseChatPageUrl, parseSubagentPageUrl } from '@shared/chat/chat-url'
 import type { NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
 
 interface InitialChatTransaction {
@@ -520,7 +520,7 @@ export class RendererChatTabRoutingService {
       conversationId: normalizedChatId,
     })
     const existingTab = snapshot.tabs.find(
-      (tab) => parseChatPageUrl(tab.url) === identity.conversation.id,
+      (tab) => !parseSubagentPageUrl(tab.url) && parseChatPageUrl(tab.url) === identity.conversation.id,
     )
     if (existingTab) {
       this.conversations.selectConversationForTab({
@@ -625,7 +625,7 @@ export class RendererChatTabRoutingService {
     const activeChatId = parseChatPageUrl(
       snapshot.tabs.find((tab) => tab.tabId === activeTabId)?.url ?? '',
     )
-    if (activeChatId === identity.conversation.id) {
+    if (activeChatId === identity.conversation.id && !parseSubagentPageUrl(snapshot.tabs.find(tab => tab.tabId === activeTabId)?.url)) {
       this.conversations.selectConversationForTab({
         ...request,
         browserTabId: activeTabId,
@@ -638,7 +638,7 @@ export class RendererChatTabRoutingService {
     }
 
     const existingTab = snapshot.tabs.find(
-      (tab) => parseChatPageUrl(tab.url) === identity.conversation.id,
+      (tab) => !parseSubagentPageUrl(tab.url) && parseChatPageUrl(tab.url) === identity.conversation.id,
     )
     if (existingTab) {
       this.conversations.selectConversationForTab({

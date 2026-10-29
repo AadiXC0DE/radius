@@ -891,3 +891,24 @@ test('last-tab close closes the window only after Electron accepts the close', a
   assert.equal(closeWindowCount, 1)
   assert.equal(recordCount, 1)
 })
+
+for (const transientWindow of [false, true]) {
+  test(`${transientWindow ? 'popup' : 'page-requested'} close does not stash a live browsing context`, async () => {
+    const service = new RendererTabCloseService()
+    const runtime = binding()
+    const before = workspaceSnapshot(transientWindow ? [2] : [1, 2], 7)
+    runtime.workspaceModel.getLatest = () => before
+    runtime.closeWindowOnLastTab = () => transientWindow
+    runtime.prepareRecentlyClosed = () => assert.fail('must not prepare a restore token')
+    runtime.stashRecentlyClosed = () => assert.fail('must not retain the live WebContents')
+    runtime.workspaceModel.closeTabs = async () => closeOutcome(before, workspaceSnapshot([1], 8), [2])
+    runtime.workspaceModel.closeActiveTab = async (options) => {
+      for (const phase of ['initial', 'beforeunload-retry'] as const) {
+        assert.equal(options?.beforeClose?.(2, { phase, tabIndex: 0, orderedTabIds: [2] }), undefined)
+      }
+      return closeOutcome(before, workspaceSnapshot([], 8), [2], 'close-window')
+    }
+    service.bind({}, runtime)
+    assert.equal(await service.closeTab(2, transientWindow ? {} : { recordRecentlyClosed: false }), true)
+  })
+}

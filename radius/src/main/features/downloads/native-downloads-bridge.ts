@@ -10,9 +10,10 @@ type NativeBridgeModule = {
     anchorX: number,
     anchorY: number,
     callbacks?: { onAction?: (actionJson: string) => void },
+    parentHandle?: Buffer,
   ) => boolean
   updateDownloadsPopover: (snapshotJson: string) => boolean
-  closeDownloadsPopover: () => boolean
+  closeDownloadsPopover: (immediate?: boolean) => boolean
   isDownloadsPopoverVisible: () => boolean
   showDownloadsPreviewWindow?: (snapshotJson: string) => boolean
   closeDownloadsPreviewWindow?: () => boolean
@@ -25,9 +26,10 @@ export type MacNativeDownloadsBridge = {
     anchorX: number,
     anchorY: number,
     callbacks?: { onAction?: (action: NativeDownloadsAction) => void },
+    parentHandle?: Buffer,
   ) => boolean
   updatePopover: (snapshot: NativeDownloadsSnapshot) => boolean
-  closePopover: () => boolean
+  closePopover: (immediate?: boolean) => boolean
   isVisible: () => boolean
   isAvailable: () => boolean
   showPreviewWindow: (snapshot: NativeDownloadsSnapshot) => boolean
@@ -43,7 +45,7 @@ function load(): NativeBridgeModule | null {
 
 export function createMacNativeDownloadsBridge(): MacNativeDownloadsBridge {
   return {
-    showPopover(snapshot, anchorX, anchorY, callbacks) {
+    showPopover(snapshot, anchorX, anchorY, callbacks, parentHandle) {
       const mod = load()
       if (!mod) return false
 
@@ -55,15 +57,15 @@ export function createMacNativeDownloadsBridge(): MacNativeDownloadsBridge {
               })
             }
           : undefined,
-      })
+      }, parentHandle)
     },
     updatePopover(snapshot) {
       const mod = load()
       if (!mod) return false
       return mod.updateDownloadsPopover(JSON.stringify(snapshot))
     },
-    closePopover() {
-      return load()?.closeDownloadsPopover() ?? false
+    closePopover(immediate) {
+      return load()?.closeDownloadsPopover(immediate) ?? false
     },
     isVisible() {
       return load()?.isDownloadsPopoverVisible() ?? false

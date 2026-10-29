@@ -641,6 +641,7 @@ test('commitProjectAttachment groups the tab and writes metadata in one fenced t
 })
 
 test('commitProjectAttachment leaves workspace state untouched when Electron rejects it', () => {
+  let failure = new Error('native rejection')
   const model = new TabWorkspaceModel()
   const baseSnapshot = {
     revision: 4,
@@ -660,7 +661,7 @@ test('commitProjectAttachment leaves workspace state untouched when Electron rej
   }, { splits: singleTabSlots([1], 1) })
   const before = model.getLatest()
   model.bindNativeCapabilities({
-    applyTransaction: () => { throw new Error('stale revision') },
+    applyTransaction: () => { throw failure },
     applyTransactionAsync: async () => { throw new Error('unexpected async transaction') },
     readNativeSnapshot: () => baseSnapshot,
     resolveLiveNativeGroupId: () => null,
@@ -673,6 +674,14 @@ test('commitProjectAttachment leaves workspace state untouched when Electron rej
     tabId: 1,
     tabMetadata: { attached: true },
   }), null)
+  assert.equal(model.getLatest(), before)
+  failure = Object.assign(new Error('stale revision'), { code: 'REVISION_CONFLICT' })
+  assert.throws(() => model.commitProjectAttachment({
+    expectedRevision: 3,
+    group: { name: 'Repo', pinned: true, projectId: 'project-1' },
+    tabId: 1,
+    tabMetadata: { attached: true },
+  }), error => error === failure)
   assert.equal(model.getLatest(), before)
 })
 

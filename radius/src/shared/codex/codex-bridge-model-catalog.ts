@@ -11,7 +11,11 @@ import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
+  CODEX_BRIDGE_SOL_MODEL_ID,
+  CODEX_BRIDGE_TERRA_MODEL_ID,
+  CODEX_BRIDGE_LUNA_MODEL_ID,
   codexBridgeRuntimeModelId,
+  supportedIntelligenceLevelsForCodexBridgeRuntimeModel,
 } from './codex-bridge-runtime.ts'
 
 function recordFromUnknown(value: unknown): Record<string, unknown> | null {
@@ -54,14 +58,47 @@ export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOptio
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {
+    ...codexModelIdentity(CODEX_BRIDGE_SOL_MODEL_ID),
+    label: 'GPT-6.1 Sol',
+    description: 'Use GPT-6.1 Sol through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
+      codexBridgeRuntimeModelId(CODEX_BRIDGE_SOL_MODEL_ID),
+    )],
+    supportsPrioritySpeed: true,
+    rank: 'Default',
+    providerDefault: true,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
+    ...codexModelIdentity(CODEX_BRIDGE_TERRA_MODEL_ID),
+    label: 'GPT-6.1 Terra',
+    description: 'Use GPT-6.1 Terra through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
+      codexBridgeRuntimeModelId(CODEX_BRIDGE_TERRA_MODEL_ID),
+    )],
+    supportsPrioritySpeed: true,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
+    ...codexModelIdentity(CODEX_BRIDGE_LUNA_MODEL_ID),
+    label: 'GPT-6 Luna',
+    description: 'Use GPT-6 Luna through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
+      codexBridgeRuntimeModelId(CODEX_BRIDGE_LUNA_MODEL_ID),
+    )],
+    supportsPrioritySpeed: true,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
     ...codexModelIdentity('gpt-5.6-sol'),
     label: 'GPT-5.6 Sol',
     description: 'Use GPT-5.6 Sol through the Codex app-server.',
     thinking: true,
     supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     supportsPrioritySpeed: true,
-    rank: 'Default',
-    providerDefault: true,
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   },
   {

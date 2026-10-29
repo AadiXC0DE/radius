@@ -286,8 +286,8 @@ export function registerDownloadsHandlers(options: DownloadsHandlersOptions): vo
     },
   )
 
-  ipcMain.handle(DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL, () => {
-    return nativeDownloadsPopoverRouter.close()
+  ipcMain.handle(DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL, (event) => {
+    return nativeDownloadsPopoverRouter.close(event.sender)
   })
 
   ipcMain.handle(

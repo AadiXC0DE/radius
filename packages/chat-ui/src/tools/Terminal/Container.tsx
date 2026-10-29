@@ -23,7 +23,7 @@ export const TerminalTool: React.FC<{ item: ToolItem; payload: any }> = ({ item,
     ''
   const stdout = commandOutputToString(success?.stdout ?? error?.stdout)
   const stderr = commandOutputToString(success?.stderr ?? error?.stderr)
-  const content = commandOutputToString(success?.content ?? error?.content)
+  const content = commandOutputToString(success?.content ?? error?.content ?? success?.text ?? error?.message)
 
   const output = active ? streamingOutput : (stdout || stderr || content || streamingOutput || '')
 

@@ -123,7 +123,7 @@ final class RadiusNativeTabHoverSelectionTests: XCTestCase {
 
   func testShellRemembersTheLastActivePaneEvenWithoutPriorHoverAndRefreshesTheVisibleCard() throws {
     _ = NSApplication.shared
-    let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 1100, height: 700),
+    let window = RadiusNativeHoverTestWindow(contentRect: .init(x: -12000, y: -12000, width: 1100, height: 700),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let canvas = try XCTUnwrap(window.contentView), source = NSView(frame: window.contentView!.bounds)
@@ -139,7 +139,7 @@ final class RadiusNativeTabHoverSelectionTests: XCTestCase {
           activeSlotId: active == 6 ? "solo" : "split", focusedCellId: "cell-\(active)"))
     }
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state(1),
-      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
+      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults), applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite) }

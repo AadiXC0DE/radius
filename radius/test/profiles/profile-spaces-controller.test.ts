@@ -11,8 +11,8 @@ class Window {
   isDestroyed() { return this.destroyed }
 }
 
-function fixture(prewarming = false) {
-  const profiles = new Set(['a', 'b', 'c'])
+function fixture(prewarming = false, order = ['a', 'b', 'c']) {
+  const profiles = new Set(order)
   const windows = [new Window(1, 'a')]
   windows[0].visible = true
   const waits = new Map<string, Promise<void>>()
@@ -27,7 +27,10 @@ function fixture(prewarming = false) {
     hasSpace: id => profiles.has(id),
     create,
     ...(prewarming ? { prewarm: {
-      candidates: () => [...profiles], create,
+      candidates: (source: Window) => {
+        const ids = [...profiles], index = ids.indexOf(source.profile)
+        return [ids[index - 1], ids[index + 1]].filter((id): id is string => Boolean(id))
+      }, create,
       schedule: (work: () => void) => { idle.add(work); return () => { idle.delete(work) } },
       discard: (window: Window) => { window.destroyed = true; discarded.push(window.id) },
       claimed: (window: Window) => { claimed.push(window.id) },
@@ -67,6 +70,73 @@ test('idle prewarm is bounded, hidden, unselected and reused by an actual switch
   f.controller.forget(b.id)
   assert.deepEqual(f.discarded, [f.windows[2].id])
   assert.equal(a.destroyed, false, 'previously visited runtimes are never disposable')
+})
+
+test('both actual neighbours are prepared without selecting; obsolete unvisited pages are discarded', async () => {
+  const f = fixture(true, ['b', 'a', 'c', 'd']), a = f.windows[0]
+  f.controller.schedulePrewarm(a); await f.runIdle()
+  assert.deepEqual(f.windows.map(w => w.profile), ['a', 'b', 'c'])
+  assert.deepEqual(f.selected, [])
+  assert.deepEqual(f.presentations, [])
+  assert.equal(f.windows.filter(w => w.visible).length, 1)
+  f.controller.schedulePrewarm(a); await f.runIdle()
+  assert.equal(f.windows.length, 3, 'bounded by two actual neighbours')
+  const c = f.windows[2]
+  assert.equal((await f.controller.switchTo(a, 'c')).window, c)
+  await f.runIdle()
+  assert(f.windows[1].destroyed, 'unvisited b is no longer adjacent')
+  assert(!a.destroyed && !c.destroyed, 'visited pages retain tabs and drafts')
+  assert.deepEqual(f.windows.filter(w => !w.destroyed).map(w => w.profile), ['a', 'c', 'd'])
+  assert.deepEqual(f.claimed, [c.id])
+})
+
+test('close invalidation cancels a pending switch without presenting a cold runtime', async () => {
+  const f = fixture(), a = f.windows[0]
+  let release!: () => void
+  f.waits.set('b', new Promise<void>(resolve => { release = resolve }))
+  const pending = f.controller.switchTo(a, 'b')
+  f.controller.cancelPending(a.id)
+  release()
+  await assert.rejects(pending, /cancelled/)
+  assert.deepEqual(f.presentations, [])
+  assert.equal(f.controller.activeWindowFor(a), a)
+})
+
+test('closing the selected runtime preserves its siblings under a surviving physical host', async () => {
+  const f = fixture(), a = f.windows[0]
+  const { window: b } = await f.controller.switchTo(a, 'b')
+  const { window: c } = await f.controller.switchTo(b, 'c')
+  c.destroyed = true
+  f.controller.forget(c.id, { activeWindow: a })
+  assert.equal(f.controller.activeWindowFor(b), a)
+  assert.equal((await f.controller.switchTo(a, 'b')).window, b)
+})
+
+test('temporary unload selections and fallback do not overwrite the restore preference', async () => {
+  const f = fixture(), a = f.windows[0]
+  const { window: b } = await f.controller.switchTo(a, 'b')
+  const { window: c } = await f.controller.switchTo(b, 'c')
+  f.controller.activate(b, { persistSelection: false })
+  b.destroyed = true
+  f.controller.forget(b.id, { activeWindow: a, persistSelection: false })
+  assert.deepEqual(f.selected, ['b', 'c'])
+  f.controller.activate(c, { persistSelection: false })
+  f.controller.activate(c, { persistSelection: true })
+  assert.deepEqual(f.selected, ['b', 'c', 'c'], 'persist even when the surviving selection is unchanged')
+})
+
+test('host teardown dissolves controller mappings without destroying visited runtimes', async () => {
+  const f = fixture(), a = f.windows[0]
+  const { window: b } = await f.controller.switchTo(a, 'b')
+  const { window: c } = await f.controller.switchTo(b, 'c')
+  a.destroyed = true
+  f.controller.forget(a.id, { dissolve: true })
+  assert.equal(f.controller.activeWindowFor(b), b)
+  assert.equal(f.controller.activeWindowFor(c), c)
+  assert.equal(b.destroyed || c.destroyed, false)
+  const reopened = await f.controller.switchTo(b, 'a')
+  assert.equal(reopened.created, true)
+  assert.notEqual(reopened.window, a)
 })
 
 test('foreground input cancels queued prewarming and shares in-flight readiness', async () => {
@@ -316,4 +386,124 @@ test('relative switching ignores missing, duplicate, private, closed and one-Spa
   assert.deepEqual(f.presentations, [])
   await f.controller.switchAdjacent(a, ['a', 'missing', 'b'], 1)
   assert.equal(f.controller.activeWindowFor(a).profile, 'b')
+})
+
+function collectionFixture() {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const windows = [new Window(1, 'a')]
+  const waits = new Map<string, Promise<void>>()
+  const published: string[][] = []
+  const create = (id: string) => {
+    const window = new Window(windows.length + 1, id)
+    windows.push(window)
+    return window
+  }
+  const controller = new ProfileSpacesController<Window>({
+    spaceId: window => window.profile,
+    hasSpace: id => ids.includes(id),
+    create: () => { throw new Error('Selection must never construct a cold runtime') },
+    ready: window => waits.get(window.profile) ?? Promise.resolve(),
+    present: async () => {},
+    selected: () => {},
+    collection: {
+      ids: () => ids,
+      create,
+      discard: window => { window.destroyed = true },
+      changed: () => published.push([...controller.publishedSpaceIds(windows[0])]),
+    },
+  })
+  return { controller, windows, waits, ids, published }
+}
+
+const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('a complete collection is constructed and published atomically before use', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  let finish!: () => void
+  f.waits.set('e', new Promise(resolve => { finish = resolve }))
+  const preparing = f.controller.prepareCollection(source)
+  await nextTurn()
+  assert.deepEqual(f.windows.map(window => window.profile), f.ids, 'prepare every space, not only neighbours')
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], [], 'no partial catalog while any native page is missing')
+  assert.deepEqual(f.published, [])
+  finish(); await preparing
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+  assert.deepEqual(f.published, [f.ids])
+  for (const id of ['e', 'b', 'd', 'a']) {
+    const result = await f.controller.switchTo(f.controller.activeWindowFor(source), id)
+    assert.equal(result.created, false)
+  }
+  assert.equal(f.windows.length, 5, 'selection only uses retained runtimes')
+})
+
+test('collection preparation coalesces and includes additions made while readiness is pending', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  let finish!: () => void
+  f.waits.set('b', new Promise(resolve => { finish = resolve }))
+  const first = f.controller.prepareCollection(source)
+  const second = f.controller.prepareCollection(source)
+  await nextTurn()
+  f.ids.push('f')
+  finish(); await Promise.all([first, second])
+  assert.deepEqual(f.windows.map(window => window.profile), f.ids)
+  assert.deepEqual(f.published, [f.ids], 'publish only the final complete collection')
+})
+
+test('failed additions never enter the published collection and can be retried', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  const original = [...f.ids]
+  f.ids.push('f')
+  f.waits.set('f', Promise.reject(new Error('native page failed')))
+  await assert.rejects(f.controller.prepareCollection(source), /native page failed/)
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], original)
+  f.waits.delete('f')
+  await f.controller.prepareCollection(source)
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+  assert.equal(f.windows.length, 6, 'retry does not duplicate the owned runtime')
+})
+
+test('a closed native runtime is removed from publication and reconstructed before republishing', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  const closed = f.windows[3]
+  closed.destroyed = true
+  f.controller.forget(closed.id)
+  assert(!f.controller.publishedSpaceIds(source).has(closed.profile))
+  await f.controller.prepareCollection(source)
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+  assert.equal(f.windows.length, 6)
+})
+
+test('native detach revokes publication and stale readiness cannot republish that page', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  const b = f.windows[1]
+  let oldReady!: () => void, newReady!: () => void
+  f.waits.set('e', new Promise(resolve => { oldReady = resolve }))
+  const preparing = f.controller.prepareCollection(source)
+  await nextTurn()
+  f.waits.set('b', new Promise(resolve => { newReady = resolve }))
+  f.controller.invalidatePage(b)
+  assert(!f.controller.publishedSpaceIds(source).has('b'))
+  oldReady(); await nextTurn()
+  assert(!f.controller.publishedSpaceIds(source).has('b'), 'old preparation cannot publish a detached page')
+  newReady(); await preparing
+  assert(f.controller.publishedSpaceIds(source).has('b'))
+})
+
+test('selection cannot construct an unpublished space or wait on unrelated preparation', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await assert.rejects(f.controller.switchTo(source, 'b'), /not been published/)
+  assert.equal(f.windows.length, 1)
+  await f.controller.prepareCollection(source)
+  f.ids.push('f')
+  let finish!: () => void
+  f.waits.set('f', new Promise(resolve => { finish = resolve }))
+  const preparing = f.controller.prepareCollection(source)
+  await nextTurn()
+  assert.equal((await f.controller.switchTo(source, 'c')).created, false)
+  await assert.rejects(f.controller.switchTo(f.controller.activeWindowFor(source), 'f'), /not been published/)
+  finish(); await preparing
+  assert.equal((await f.controller.switchTo(f.controller.activeWindowFor(source), 'f')).created, false)
 })

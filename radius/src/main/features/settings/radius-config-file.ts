@@ -35,6 +35,10 @@ export function validateRadiusConfiguration(config: unknown): asserts config is 
   }
   if (isConfigRecord(config.browser) && config.browser.default_profile !== undefined && typeof config.browser.default_profile !== 'string') throw new Error('browser.default_profile must be a profile ID.')
   if (isConfigRecord(config.preferences)) {
+    const favorites = config.preferences.chat_model_favorites
+    if (favorites !== undefined && (!isConfigRecord(favorites) || Object.values(favorites).some(value => typeof value !== 'boolean'))) {
+      throw new Error('preferences.chat_model_favorites values must be booleans.')
+    }
     const booleanKeys = ['suppress_nextjs_overlay', 'add_co_author_trailer', 'agent_completion_sound', 'share_chat_telemetry', 'claude_code_disable_experimental_betas', 'hide_reasoning_events', 'disable_extension_newtab_overrides', 'arrow_keys_move_element', 'share_content_data', 'focus_mode_tabs_overlay']
     for (const key of booleanKeys) if (config.preferences[key] !== undefined && typeof config.preferences[key] !== 'boolean') throw new Error(`preferences.${key} must be true or false.`)
     for (const key of ['preferred_editor', 'default_clone_directory', 'update_channel']) if (config.preferences[key] !== undefined && typeof config.preferences[key] !== 'string') throw new Error(`preferences.${key} must be a string.`)

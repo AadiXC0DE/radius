@@ -211,6 +211,41 @@ test('sidebar project section map groups worktrees under their source project', 
   assert.deepEqual(sectionByGroupId.get('group-root')?.tabIds, [1, 2, 3])
 })
 
+test('worktrees created from other worktrees share the original project space', () => {
+  const id = (path: string) => `project:${encodeURIComponent(path)}`
+  const projects = [
+    { id: id('/repo'), rootPath: '/repo', label: 'Repo', kind: 'project' as const },
+    { id: id('/wt/parent'), rootPath: '/wt/parent', kind: 'worktree' as const, sourceProjectPath: '/repo/' },
+    { id: id('/wt/child'), rootPath: '/wt/child', kind: 'worktree' as const, sourceProjectPath: '/wt/parent' },
+    { id: id('/wt/sibling'), rootPath: '/wt/sibling', kind: 'worktree' as const, sourceProjectPath: '/repo' },
+    { id: id('/other/repo'), rootPath: '/other/repo', label: 'Repo', kind: 'project' as const },
+  ]
+  // The parent worktree has no open group, but its persisted identity remains.
+  const groups = [projects[0], projects[4], projects[2], projects[3]].map((project, index) => ({
+    id: `group-${index}`, kind: 'project-chat', name: project.rootPath,
+    projectId: project.id, tabIds: [index + 1],
+  }))
+  const sections = buildSidebarGroupSectionMap({ groups,
+    projectsById: Object.fromEntries(projects.map(project => [project.id, project])),
+  })
+  assert.deepEqual(sections.get('group-0')?.groupIds, ['group-0', 'group-2', 'group-3'])
+  assert.equal(sections.get('group-2')?.rootPath, '/repo')
+  assert.equal(sections.get('group-2')?.title, 'Repo')
+  assert.notEqual(sections.get('group-1')?.id, sections.get('group-0')?.id,
+    'unrelated projects with identical labels must stay separate')
+})
+
+test('invalid cyclic worktree ancestry does not hang sidebar rendering', () => {
+  const sections = buildSidebarGroupSectionMap({
+    groups: [{ id: 'a', kind: 'project-chat', name: 'A', projectId: 'project:%2Fa', tabIds: [] }],
+    projectsById: {
+      'project:%2Fa': { id: 'project:%2Fa', rootPath: '/a', kind: 'worktree', sourceProjectPath: '/b' },
+      'project:%2Fb': { id: 'project:%2Fb', rootPath: '/b', kind: 'worktree', sourceProjectPath: '/a' },
+    },
+  })
+  assert.equal(sections.get('a')?.rootPath, '/a')
+})
+
 test('sidebar sections prioritize pending-drop boundary state over passive visibility', () => {
   const sections = buildSidebarSectionsModel({
     groupDragPreviewActive: false,

@@ -11,7 +11,7 @@ const testDir = path.dirname(fileURLToPath(import.meta.url))
 const radiusRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(radiusRoot, 'scripts', 'stage-claude-code-runtime.mjs')
 const manifestPath = path.join(radiusRoot, 'resources', 'agent-binaries.yaml')
-const claudeCodeVersion = '0.3.308'
+const claudeCodeVersion = '0.3.312'
 
 /**
  * The staging script resolves the SDK from radius's node_modules (unlike the
@@ -67,7 +67,7 @@ test('stages the pinned native Claude Code binary for the host architecture', {
   skip: claudeAgentSdkInstalled() ? false : 'requires an installed radius workspace (zero-install CI runs source contracts only)',
 }, () => {
   const output = execFileSync(process.execPath, [scriptPath], { encoding: 'utf8' })
-  assert.match(output, /Staged @anthropic-ai\/claude-agent-sdk 0\.3\.308 for/)
+  assert.ok(output.includes(`Staged @anthropic-ai/claude-agent-sdk ${claudeCodeVersion} for`))
 
   const target = `${process.platform}-${process.arch}`
   const binaryName = process.platform === 'win32' ? 'claude.exe' : 'claude'
@@ -80,5 +80,5 @@ test('stages the pinned native Claude Code binary for the host architecture', {
   }
 
   const versionOutput = execFileSync(stagedBinary, ['--version'], { encoding: 'utf8' })
-  assert.match(versionOutput, /2\.1\.308/)
+  assert.match(versionOutput, /2\.1\.312/)
 })

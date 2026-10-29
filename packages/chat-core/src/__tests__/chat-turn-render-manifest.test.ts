@@ -10,18 +10,33 @@ import {
 } from '../index'
 
 describe('chat turn render manifest', () => {
+  it('restores partial answers outside work in their original order', () => {
+    const source = buildChatTurnRenderSource([{
+      key: 'r', runId: 'r', turnIndex: 0, items: [
+        { kind: 'tool', key: 't1', runId: 'r', callId: 't1', label: 'Read', toolName: 'Read', status: 'completed' },
+        { kind: 'assistant', key: 'p', runId: 'r', segmentId: 'p', text: 'First result.', phase: 'partial_answer', isFinal: true },
+        { kind: 'tool', key: 't2', runId: 'r', callId: 't2', label: 'Read', toolName: 'Read', status: 'completed' },
+        { kind: 'assistant', key: 'a', runId: 'r', segmentId: 'a', text: 'Remaining result.', phase: 'final_answer', isFinal: true },
+      ],
+    }])
+    expect(source.orderedBlocks.map((block) => block.kind)).toEqual(['work', 'final-assistant', 'work', 'final-assistant'])
+    expect(source.finalAssistantBlocks).toEqual(['First result.', 'Remaining result.'])
+  })
+
   it('retains expanded error text and rejects oversized visible Markdown without truncation', () => {
     const run: AgentRunEntry = {
       key: 'run', runId: 'run', turnIndex: 0,
       items: [
         { kind: 'thinking', key: 'work', runId: 'run', text: 'Details needed to understand the failure', isComplete: true },
-        { kind: 'error', key: 'error', runId: 'run', message: 'Failed' },
+        { kind: 'error', key: 'error', runId: 'run', message: 'Failed',
+          details: { title: 'Response reached its output limit', guidance: 'Send Continue to continue.' } },
         { kind: 'assistant', key: 'answer', runId: 'run', segmentId: 'answer', text: 'Try again.', isFinal: true },
       ],
     }
     const source = buildChatTurnRestorationSource([run])!
     expect(source.workBlocks[0].hasError).toBe(true)
     expect(source.workBlocks[0].expandedTextBlocks).toContain('Details needed to understand the failure')
+    expect(source.workBlocks[0].expandedTextBlocks).toContain('Response reached its output limit\nSend Continue to continue.')
     expect(isChatTurnRestorationSource(source)).toBe(true)
     expect(isChatTurnRestorationSource({ ...source, orderedBlocks: [{ kind: 'final-assistant', blockIndex: 100 }] })).toBe(false)
     const answer = run.items.at(-1)!

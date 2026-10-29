@@ -22,6 +22,12 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
   const messages = queueFeature?.messages ?? []
   const lastQueuedMessageId = messages[messages.length - 1]?.id
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null)
+  const menuRef = React.useRef<HTMLDivElement>(null)
+  const menuTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+
+  React.useEffect(() => {
+    if (openMenuId) menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+  }, [openMenuId])
 
   React.useEffect(() => {
     if (!openMenuId) return
@@ -40,7 +46,9 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
         setOpenMenuId(null)
+        menuTriggerRef.current?.focus()
       }
     }
 
@@ -109,6 +117,7 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
               onClick={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
+                menuTriggerRef.current = event.currentTarget
                 setOpenMenuId((current) => current === message.id ? null : message.id)
               }}
             >
@@ -116,9 +125,23 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
             </Button>
             {openMenuId === message.id ? (
               <div
+                ref={menuRef}
                 className="absolute right-0 top-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]"
                 role="menu"
                 data-chat-queued-message-menu-content=""
+                onKeyDown={(event) => {
+                  if (event.key === 'Tab') {
+                    setOpenMenuId(null)
+                    return
+                  }
+                  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+                  event.preventDefault()
+                  const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+                  const index = items.indexOf(document.activeElement as HTMLButtonElement)
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                    : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+                  items[next]?.focus()
+                }}
               >
                 <button
                   type="button"
@@ -150,7 +173,7 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
                   }}
                 >
                   <ListX className="size-4" />
-                  <span>Turn off queueing</span>
+                  <span>Clear queue</span>
                 </button>
               </div>
             ) : null}

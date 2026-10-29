@@ -479,6 +479,15 @@ function projectCanonicalFilePatchEvent(event) {
         })];
 }
 export function projectCanonicalRadiusEventToAgentEvents(event) {
+    if (event.kind.startsWith('tool.') && event.payload.toolName === 'CodexSubagentActivity'
+        && recordPayload(event.payload.args)?.activity === 'interacted')
+        return [];
+    // Native activity receipts carry the user-facing lifecycle. Keep successful
+    // collaboration RPCs in the journal, without empty rows in Worked groups.
+    if (event.kind.startsWith('tool.') && event.payload.toolName === 'CodexCollabAgent'
+        && event.status !== 'failed' && event.status !== 'cancelled'
+        && !recordPayload(event.payload.result)?.error)
+        return [];
     const base = {
         runId: event.runId,
         timestampMs: event.createdAt,
@@ -521,7 +530,7 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
                 text: stringPayload(event.payload.text),
                 modelCallId: stringPayload(event.payload.itemId, event.parentId ?? event.eventId),
                 isFinal: event.kind === 'message.completed',
-                ...(event.payload.phase === 'commentary' || event.payload.phase === 'final_answer'
+                ...(event.payload.phase === 'commentary' || event.payload.phase === 'partial_answer' || event.payload.phase === 'final_answer'
                     ? { phase: event.payload.phase } : {}),
                 ...(event.payload.delivery === 'async' ? { delivery: 'async' } : {}),
                 ...(numberPayload(event.payload.startedAtMs) !== undefined
@@ -615,6 +624,10 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
         case 'permission.cancelled': {
             const request = event.payload.request;
             const isQuestion = request?.kind === 'question';
+            const mcp = request?.details?.mcp;
+            // Codex emits a standalone confirmation row. Claude attaches MCP details
+            // to the actual tool call, which must remain active until its result arrives.
+            const isMcpApproval = Boolean(mcp) && request?.provider === 'codex';
             const decision = stringPayload(event.payload.decision);
             const questionCount = Math.max(request?.questions?.length ?? 0, 1);
             const questionNoun = questionCount === 1 ? 'question' : 'questions';
@@ -625,20 +638,24 @@ export function projectCanonicalRadiusEventToAgentEvents(event) {
                 : event.kind === 'permission.expired'
                     ? `${questionCount === 1 ? 'Question' : 'Questions'} timed out`
                     : `${questionCount === 1 ? 'Question' : 'Questions'} cancelled`;
-            const toolName = stringPayload(event.payload.toolName, isQuestion ? 'CodexRequestUserInput' : 'permission');
+            const toolName = stringPayload(event.payload.toolName, isQuestion ? 'CodexRequestUserInput' : isMcpApproval ? 'CodexMcpApproval' : 'permission');
             const fallbackTool = isQuestion
                 ? { kind: 'question', protocol: 'native', isExploreLike: false }
-                : { kind: 'terminal', protocol: 'bash', isExploreLike: false };
+                : mcp
+                    ? { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: mcp.serverName, toolName: 'approval' } }
+                    : { kind: 'terminal', protocol: 'bash', isExploreLike: false };
             const toolCall = {
                 ...base,
                 type: 'tool_call',
-                subtype: isQuestion
+                subtype: isQuestion || isMcpApproval
                     ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'completed' : 'cancelled'
                     : event.kind === 'permission.resolved' ? 'started' : 'cancelled',
                 callId: stringPayload(event.payload.toolId, stringPayload(event.payload.permissionId, event.eventId)),
                 toolName,
-                toolLabel: isQuestion ? questionLabel : request?.summary ?? 'Permission request',
-                labelAuthoritative: isQuestion,
+                toolLabel: isQuestion ? questionLabel : isMcpApproval
+                    ? event.kind === 'permission.resolved' && decision !== 'deny' ? 'Approved MCP request' : 'Skipped MCP request'
+                    : request?.summary ?? 'Permission request',
+                labelAuthoritative: isQuestion || isMcpApproval,
                 ...(isQuestion ? {
                     questionResponse: {
                         questions: request.questions ?? [],

@@ -1,0 +1,52 @@
+/* Composer measurements follow the reference: a 28px shell, 32px controls,
+   and one quiet toolbar. Keep these shared by boot DOM and React. */
+.chat-input-card {
+  --chat-input-bg: #fff;
+  --chat-input-border: rgba(0, 0, 0, 0.08);
+  --chat-input-shadow: 0 2px 5px #00000004, 0 8px 40px #00000004;
+  container-type: inline-size;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:is(.dark, [data-theme='dark']) .chat-input-card {
+  --chat-input-bg: #202020;
+  --chat-input-border: rgba(255, 255, 255, 0.1);
+  --chat-input-shadow: 0 2px 8px #0003;
+}
+
+.chat-input-card [data-chat-composer-editor-row],
+.chat-input-card [data-radius-boot-composer-editor-row] {
+  min-height: 54px;
+}
+
+.chat-input-card .chat-input-send {
+  background: var(--theme-fg-primary, #191919);
+  color: var(--chat-input-bg);
+}
+
+.chat-input-card .chat-input-send:hover:not(:disabled) { opacity: 0.85; }
+.chat-input-card .chat-input-send:disabled { opacity: 0.45; }
+
+.chat-input-toolbar-leading { flex: 1 1 0; }
+.chat-input-toolbar-trailing { flex: 0 1 auto; gap: 4px; }
+.chat-input-model-toggle { padding-inline: 8px; }
+.chat-input-permission-toggle[data-tone='warning'],
+.chat-input-permission-menu [data-tone='warning'],
+.chat-input-permission-menu [data-tone='warning'] span,
+.chat-input-permission-menu [data-tone='warning'] svg { color: #ed6100; }
+
+@container (max-width: 430px) {
+  .chat-input-toolbar { gap: 4px; }
+  .chat-input-toolbar-leading { flex: 0 0 auto; gap: 6px; }
+  .chat-input-permission-toggle > span { display: none; }
+  .chat-input-toolbar-trailing .chat-input-model-toggle { max-width: min(190px, 100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-input-card, .chat-input-model-toggle { transition: none; }
+}
+
+
+.chat-input-permission-menu, #model-selector-dropdown { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+
+.chat-input-permission-toggle[data-tone='warning'] { --composer-control-foreground: #ed6100; }

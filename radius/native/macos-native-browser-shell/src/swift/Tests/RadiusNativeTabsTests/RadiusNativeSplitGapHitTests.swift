@@ -34,7 +34,7 @@ final class RadiusNativeSplitGapHitTests: XCTestCase {
         ], activeSlotId: active == 1 ? "single" : "pair", focusedCellId: "cell-\(active)"))
       var intents: [[String: Any]] = []
       let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-        intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
+        intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults), applicationIsActive: { true })
       controller.debugSetReducedMotion(true)
       XCTAssertTrue(controller.attach())
       defer { controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite) }

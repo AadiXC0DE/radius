@@ -2919,6 +2919,7 @@ export class TabWorkspaceModel {
         operations,
       })
     } catch (error) {
+      if (isNativeTabRevisionConflict(error)) throw error
       console.warn('[workspace-model] failed to commit project attachment', error)
       return null
     }

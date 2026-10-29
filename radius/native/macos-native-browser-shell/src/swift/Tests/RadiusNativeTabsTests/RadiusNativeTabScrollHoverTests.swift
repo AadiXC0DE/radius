@@ -43,7 +43,7 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
       intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
-      selectionAnimationClock: selectionAnimationClock)
+      selectionAnimationClock: selectionAnimationClock, applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     canvas.layoutSubtreeIfNeeded()

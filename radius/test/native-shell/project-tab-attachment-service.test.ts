@@ -72,3 +72,30 @@ test('project attachment does not publish binding state after native rejection',
   })
   assert.deepEqual(result.bindingCommits, [])
 })
+
+test('attachment rebuilds a rejected revision from current native state before publishing', async () => {
+  const revisions: number[] = []
+  const result = context(input => {
+    revisions.push(input.expectedRevision)
+    if (revisions.length === 1) {
+      result.value = { ...result.value, nativeRevision: 10 }
+      throw Object.assign(new Error('revision moved'), { code: 'REVISION_CONFLICT' })
+    }
+    return { groupId: 'group', nativeResult: { acceptedRevision: 11, acceptedLayoutRevision: 2 },
+      snapshot: {} } as ReturnType<RendererProjectAttachmentContext['commitNativeAttachment']>
+  })
+  const service = new RendererProjectTabAttachmentService(() => result.value, result.bindings)
+  assert.equal((await service.attach({ tabId: 7, workspace: { rootPath: '/repo', label: 'Repo' } })).status, 'completed')
+  assert.deepEqual(revisions, [9, 10])
+  assert.equal(result.bindingCommits.length, 1)
+})
+
+test('attachment stops retrying if the tab closes after a revision conflict', async () => {
+  const result = context(() => {
+    result.value = { ...result.value, tabs: [] }
+    throw Object.assign(new Error('revision moved'), { code: 'REVISION_CONFLICT' })
+  })
+  const service = new RendererProjectTabAttachmentService(() => result.value, result.bindings)
+  assert.equal((await service.attach({ tabId: 7, workspace: { rootPath: '/repo', label: 'Repo' } })).status, 'rejected')
+  assert.equal(result.bindingCommits.length, 0)
+})

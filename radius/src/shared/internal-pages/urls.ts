@@ -786,6 +786,16 @@ export function isExtensionNewtabOverrideUrl(rawUrl: string | undefined | null):
 
 export function resolveNewtabLoadTarget(rawUrl: string, fallbackNewtabUrl: string): string {
   if (isNewtabUrl(rawUrl) && isExtensionNewtabOverrideUrl(fallbackNewtabUrl)) {
+    const radiusChat = parseRadiusCoreExtensionSurfaceUrl(fallbackNewtabUrl)
+    if (radiusChat?.surfaceName === 'chat' || radiusChat?.surfaceName === 'newtab') {
+      const requested = new URL(rawUrl)
+      const target = new URL(fallbackNewtabUrl.trim())
+      // Radius's bundled newtab is a transport for the requested chat route.
+      // Retain its birth metadata instead of replacing it with the bare default.
+      requested.searchParams.forEach((value, key) => target.searchParams.set(key, value))
+      if (requested.hash) target.hash = requested.hash
+      return target.toString()
+    }
     return fallbackNewtabUrl.trim()
   }
   return resolveInternalPageAlias(rawUrl)

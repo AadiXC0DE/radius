@@ -5,6 +5,7 @@ import {
   isCoronaCapabilityAllowedForSurface,
 } from '@shared/radius-core-surfaces/capabilities'
 import { CORONA_API_VERSION } from '@shared/radius-core-surfaces/corona-api'
+import { parseModelFavorites } from '@shared/chat/model-favorites'
 import { registerTabDocumentCleanup, unregisterTabDocumentCleanup } from '@renderer/features/tabs/state/tab-document-cleanup'
 import type { CoronaSurfaceState } from '@shared/radius-core-surfaces/corona-api'
 import type { RadiusCoreSurfaceName } from '@shared/radius-core-surfaces/manifest'
@@ -95,6 +96,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
   'agent.resumeAdvice',
+  'agent.getSubagents',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
   'agent.replyToPermission',
@@ -736,6 +738,9 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
       scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
     )
   }
+  if (path === 'agent.getSubagents') {
+    return await browserShell.chatSubagentsGet(scopedArgs[0] as Parameters<typeof browserShell.chatSubagentsGet>[0])
+  }
   if (path === 'agent.getBackgroundTasks') {
     return await browserShell.chatBackgroundTasksGet(
       scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTasksGet>[0],
@@ -923,6 +928,17 @@ export async function invokeRadiusCoreBrowserShellPath(
     return result
   }
   if (settingsMethodPaths.has(path)) {
+    if (path === 'settings.getChatModelFavorites') {
+      const preferences = await browserShell.getSettingsPreferences()
+      return { chatModelFavorites: parseModelFavorites(preferences.chatModelFavorites) }
+    }
+    if (path === 'settings.updateChatModelFavorite') {
+      const { key, favorite } = toRecord(args[0])
+      if (typeof key !== 'string' || !key || key.length > 4096 || typeof favorite !== 'boolean') throw new Error('Invalid model favorite')
+      const preferences = await browserShell.updateSettingsPreferences({ chatModelFavorites: { [key]: favorite } })
+      return { chatModelFavorites: parseModelFavorites(preferences.chatModelFavorites) }
+    }
+    if (path === 'settings.getKeybindings') return await browserShell.getKeybindingsSnapshot()
     if (path === 'settings.getPreferences') return await browserShell.getSettingsPreferences()
     if (path === 'settings.updatePreferences') {
       return await browserShell.updateSettingsPreferences(firstArg(args))
@@ -1051,6 +1067,8 @@ export function subscribeRadiusCoreBrowserShellPath(
     }
   }
   if (settingsSubscriptionPaths.has(path)) {
+    if (path === 'settings.onChatModelFavoritesUpdated') return window.browserShell.onSettingsPreferencesUpdated(preferences => emit({ chatModelFavorites: parseModelFavorites(preferences.chatModelFavorites) }))
+    if (path === 'settings.onKeybindingsUpdated') return window.browserShell.onKeybindingsUpdated(emit)
     return window.browserShell.onSettingsPreferencesUpdated((preferences) => emit(preferences))
   }
   if (skillsSubscriptionPaths.has(path)) {

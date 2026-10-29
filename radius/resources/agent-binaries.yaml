@@ -4,7 +4,7 @@ agents:
   codex:
     source: npm
     package: "@openai/codex"
-    version: "0.159.2"
+    version: "0.164.0"
     outputResource: codex
     platforms:
       darwin-arm64:
@@ -12,37 +12,33 @@ agents:
         vendorTriple: aarch64-apple-darwin
         binaryPath: bin/codex
         download:
-          url: https://registry.npmjs.org/@openai/codex/-/codex-0.159.2-darwin-arm64.tgz
-          integrity: sha512-7SPaPFU0tdqapQ5VEgrF+wb+p9dxfWfLMXMKZMRKoWPn/tLMajlMjYBBnu8o6VtaVH2DHQ6kpnp5TMkv5bqvrg==
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.164.0-darwin-arm64.tgz
+          integrity: sha512-pDizgOUAtq3/k3AbUFHbaU19WpYKCja+oFpNSTLKrDQj4lTUNSDuTPJip4uQVn2/1EipQdpQrGMOQBVuI1znAA==
           executablePath: package/vendor/aarch64-apple-darwin/bin/codex
           teamIdentifier: 2DC432GLL2
           fileIntegrities:
-            package/vendor/aarch64-apple-darwin/bin/codex: sha512-g8S3vVbWQTggmitc8zFriAAUkb1bjkcH/pQuvqJC3+qWT7KkgHRC4sujk6feV7vWF19sjZ19dUhz4l6Z2EIi4g==
-            package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host: sha512-+S0yh8wbvL3A3cd7sw77zGZM/1nuYi9VGYgecibviWuPUnx5fnambHroii2u1aEsYLDQsauhcZe1OdIf9bt42Q==
-            package/vendor/aarch64-apple-darwin/codex-path/rg: sha512-chxMhEx8du7lc4zS1wKxnmuuMIJFFXLVynZt9wDOYfLtiXdLyJZRmgxFEWao25ffnEcIe5fyx+9cjeD+eDHQcw==
-            package/vendor/aarch64-apple-darwin/codex-resources/zsh/bin/zsh: sha512-h2Gyx4cV2mBzqbhVIIsrqufrzHiWuo8GdLySIf20+qF67r8bUEbdHIFUJF5H87IWrye0f0vV97Il1XKT6ICHTg==
+            package/vendor/aarch64-apple-darwin/bin/codex: sha512-0VQTGUgQTS1r+RgzD/Os0ykZAlNJys0R1P8zFq8j7TGkmWOcJ6KGFi2bL3KpzmA7m7mjCR+GgCR01XnhT2QsAg==
+            package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host: sha512-40hxBF+6+pvYghljIlHjywrFybQWjn5VnxFpoFcvO/IQYFi7Cg5mOYo9V5KEOeKJOov61hfDMfvc9x3RSGFaOA==
+            package/vendor/aarch64-apple-darwin/codex-path/rg: sha512-JzgRA/LoriFYZsKr4U0w6T7VlDJsRTWQhaYvKy5uya8naNWCNU18X5ofLhe42qllSnE8O6gxu9jvDi1m17TOOQ==
         chmod:
           - bin/codex
           - codex-path/rg
-          - codex-resources/zsh/bin/zsh
       darwin-x64:
         package: "@openai/codex-darwin-x64"
         vendorTriple: x86_64-apple-darwin
         binaryPath: bin/codex
         download:
-          url: https://registry.npmjs.org/@openai/codex/-/codex-0.159.2-darwin-x64.tgz
-          integrity: sha512-VPZGYHH2yVn8S3IuxJk38vxhBADJZp68IBL8hr4quJ2R7jM16l43TLCwRemN+1J27V/cs771fbx63aGRf5F8JA==
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.164.0-darwin-x64.tgz
+          integrity: sha512-lIe+udnguPGzBezkgbkj2Eaz0YqOhNXT7jja136Fj0sXfI+UKNS2icmaK14GcoRAgeVEpDTtC1ftamWBPmD1zg==
           executablePath: package/vendor/x86_64-apple-darwin/bin/codex
           teamIdentifier: 2DC432GLL2
           fileIntegrities:
-            package/vendor/x86_64-apple-darwin/bin/codex: sha512-9SUsLgjB/TzddFqUPahYlJfzN0p0BjcTZqurTW5zJI9s02O/8GRgjfInr2+bAOf6zjcA8mk+QPBp0ld4VhKuRw==
-            package/vendor/x86_64-apple-darwin/bin/codex-code-mode-host: sha512-Ug2t68EeqdKHB9x3ydVqaAicgfkxUIM0Xsvoxq6RlX5lRVop5eGh6HJljDY+NMLxMZjK/q9MP1iD9BQ5yUYWog==
-            package/vendor/x86_64-apple-darwin/codex-path/rg: sha512-ksaXUaI/nDRJMeCU4ReJ0L9bd6phmmdnYNhkbI/dVZebOe60dIJ13TihyJMqrISXRbtaZhrCjzPev2tMqLuJ/A==
-            package/vendor/x86_64-apple-darwin/codex-resources/zsh/bin/zsh: sha512-/SgUWN3XDdKWeUZxkyrFNd1famxQkdxQxE8zeq61rFZi3hiNRXgCGwE2CkSgOLukayes7w9pORUQxL4ocd7DFw==
+            package/vendor/x86_64-apple-darwin/bin/codex: sha512-ildtdccjn2MyapZz7z6Na92SvigNpDoZazoGEPv7+ti47lJJK7SD5eL0UefY6xxkd8HCGb6C3xHHjIeIm1+flA==
+            package/vendor/x86_64-apple-darwin/bin/codex-code-mode-host: sha512-P0ZfdZiWuaRaDI5TGReaUSV4W42+uhFBxqGhi6hhpnXmnG5uUUpd1MDqNiC0B9EoF9UYtNCAjOy3RQky7qbGvQ==
+            package/vendor/x86_64-apple-darwin/codex-path/rg: sha512-rQpozs+K5S8SBVCIMZbmzCfR+mhuwjs66tQUkOdm2N+2T3Ib9N6ql67Mjt1rc8n27OVLBOoNIiFCutFw52bzKQ==
         chmod:
           - bin/codex
           - codex-path/rg
-          - codex-resources/zsh/bin/zsh
       linux-arm64:
         package: "@openai/codex-linux-arm64"
         vendorTriple: aarch64-unknown-linux-musl
@@ -70,7 +66,7 @@ agents:
   claude-code:
     source: npm
     package: "@anthropic-ai/claude-agent-sdk"
-    version: "0.3.308"
+    version: "0.3.312"
     outputResource: claude-code
     platforms:
       darwin-arm64:
@@ -78,12 +74,12 @@ agents:
         slug: darwin-arm64
         binaryPath: claude
         download:
-          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.308.tgz
-          integrity: sha512-gdtovvM6BKVFG7+dYiEEoZlw4eJqefy9W9K29CNvrGf5/L0cJxN+9GSRJZmLEeAU7SdrvUcwh+EYFEGKdogWxQ==
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.312.tgz
+          integrity: sha512-AVmdMOuoeE3Y9f4wAIPcEAAS0OFaZw1L6l11YuyqfS0B/+DYxkWxS/ZYZ1NbUy57eaIW/vdEgz9Q5M99Pl6ZJw==
           executablePath: package/claude
           teamIdentifier: Q6L2SF6YDW
           fileIntegrities:
-            package/claude: sha512-FfiQNnycliGGTx9CRyl1jOj7i+CMARoUEg8ZoWdHO0tA121fwdvW70qppM4MX+HLSYn64Sei85K18fnnVl7Jcw==
+            package/claude: sha512-flwLpl7jsSrevO1GygqNokOhUjR4WgKN6OuEbONWrFPCb1fPRM/vU7fAo/MqyhUj4zDSrazlBP2sadikCiTkFg==
         chmod:
           - claude
       darwin-x64:
@@ -91,12 +87,12 @@ agents:
         slug: darwin-x64
         binaryPath: claude
         download:
-          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.308.tgz
-          integrity: sha512-F3ODpsTc3OG96pK86S2GUH95BfTqg8SO0fycfP6IEjkT8lrP5/IL5ExbnvbAy4TuuPJyVzeUm5Ho3gkytjhUdg==
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.312.tgz
+          integrity: sha512-Dmxyil+GPzF1WENoFOi1Cx0roSdJA6HewGAfAFvsH5vYrzb6G0REGuoQQ0n3u8i8qFgtl1m/WSl4u5t+MdiHWA==
           executablePath: package/claude
           teamIdentifier: Q6L2SF6YDW
           fileIntegrities:
-            package/claude: sha512-+8IoS9gfNVqZDBI1YclkQ+pFDU4h+7S3P4LHJx4lZjVflFOy10hmx7E1EaWEhwoD94kDNgRbYUCzVvZwXyFB3Q==
+            package/claude: sha512-HpGcy3e6yOvah2khlq/K18qgZgybzbi99F3kLnjDqDJvOADb6kLxV2F04f67/0pJl9VvGPUYnhgyZOlXKkoQHg==
         chmod:
           - claude
       linux-arm64:

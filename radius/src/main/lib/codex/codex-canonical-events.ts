@@ -228,7 +228,6 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/archived',
   'thread/attachment/updated',
   'thread/closed',
-  'thread/compacted',
   'thread/created',
   'thread/deleted',
   'thread/environment/connected',
@@ -236,8 +235,11 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/goal/cleared',
   'thread/goal/updated',
   'thread/name/updated',
+  // CLI prediction and read/unread state are metadata, not transcript output.
+  'thread/prediction/updated',
   'thread/project/updated',
   'thread/queue/changed',
+  'thread/readState/changed',
   'thread/realtime/closed',
   'thread/realtime/error',
   'thread/realtime/item/completed',
@@ -792,6 +794,21 @@ function errorMessageFromItem(item: CodexItem): string {
     || `Codex item error (${item.type || 'unknown'})`
 }
 
+function incompleteResponseDetails(message: string): { details?: Record<string, string> } {
+  const match = /Incomplete response returned, reason:\s*([^\s,]+)/iu.exec(message)
+  if (!match) return {}
+  const reason = match[1]
+  return { details: {
+    code: 'incomplete-response', reason,
+    title: reason === 'max_output_tokens' ? 'Response reached its output limit' : 'Response incomplete',
+    guidance: reason === 'max_output_tokens'
+      ? 'The answer stopped early. Send “Continue” to continue from the saved conversation.'
+      : reason === 'content_filter'
+        ? 'The provider stopped this response. Review the request before trying again.'
+        : 'The provider stopped this response. Review the saved answer and tool results before continuing.',
+  } }
+}
+
 export class CodexCanonicalEventNormalizer {
   private readonly planDeltaTextByCallId = new Map<string, string>()
   /** Provider-parsed command actions, learned from item/started for output deltas. */
@@ -801,6 +818,8 @@ export class CodexCanonicalEventNormalizer {
   private readonly messageMetadataByItemId = new Map<string, Pick<AgentAssistantEvent, 'phase' | 'delivery' | 'startedAtMs'>>()
   private readonly activeFileToolIdByTurnId = new Map<string, string>()
   private readonly dynamicToolDetailsByItemId = new Map<string, unknown>()
+  private readonly subagentModels = new Map<string, Record<string, string>>()
+  private readonly compactions = new Map<string, { id: string; completed: boolean; legacy: boolean }>()
   private dynamicBrowserTarget: BrowserToolTargetInfo | undefined
   private computerUseTarget: BrowserToolTargetInfo | undefined
 
@@ -1075,7 +1094,18 @@ export class CodexCanonicalEventNormalizer {
       this.clearPlanDeltaText()
       this.commandActionsByItemId.clear()
       this.activeFileToolIdByTurnId.clear()
-      return []
+      const unfinished = [...this.compactions.values()].filter((entry) => !entry.completed)
+      this.compactions.clear()
+      return unfinished.map(({ id }) => toolEvent({
+        kind: 'tool.completed', status: 'cancelled', toolId: id,
+        toolName: 'CodexCompaction', label: 'Context compaction stopped',
+        result: { error: 'The turn ended before compaction completed.' },
+        tool: { kind: 'compaction', protocol: 'native', isExploreLike: false }, raw,
+      }))
+    }
+
+    if (method === 'thread/compacted') {
+      return this.normalizeCompaction({ type: 'contextCompaction' }, 'item/completed', raw, true)
     }
 
     if (method.startsWith('item/')) {
@@ -1099,6 +1129,7 @@ export class CodexCanonicalEventNormalizer {
     toolId: string
   }): RuntimeAgentCanonicalEventInput {
     const isQuestion = args.request.kind === 'question'
+    const mcp = args.request.details?.mcp
     const commandAction = normalizedCommandActions({
       command: stringField(args.params.command),
       commandActions: Array.isArray(args.params.commandActions) ? args.params.commandActions : undefined,
@@ -1106,9 +1137,11 @@ export class CodexCanonicalEventNormalizer {
     })[0] ?? fallbackCommandAction(stringField(args.params.command))
     const toolName = isQuestion
       ? 'CodexRequestUserInput'
+      : mcp ? 'CodexMcpApproval'
       : args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
     const tool = isQuestion
       ? { kind: 'question' as const, protocol: 'native' as const, isExploreLike: false }
+      : mcp ? { kind: 'unknown' as const, protocol: 'mcp' as const, isExploreLike: false, mcp: { serverId: mcp.serverName, toolName: 'approval' } }
       : args.method.includes('commandExecution')
       ? commandActionToolMetadata(commandAction)
       : genericCodexToolMetadata(toolName)
@@ -1229,7 +1262,8 @@ export class CodexCanonicalEventNormalizer {
       case 'agent_message': {
         const metadata = {
           ...(item.id ? this.messageMetadataByItemId.get(item.id) : undefined),
-          ...(item.phase === 'commentary' || item.phase === 'final_answer' ? { phase: item.phase } as const : {}),
+          ...(item.phase === 'commentary' || item.phase === 'partial_answer' || item.phase === 'final_answer'
+            ? { phase: item.phase } as const : {}),
           ...(item.delivery === 'async' ? { delivery: 'async' } as const : {}),
         }
         if (method === 'item/started' && item.id) {
@@ -1302,11 +1336,75 @@ export class CodexCanonicalEventNormalizer {
       case 'dynamicToolCall':
       case 'dynamic_tool_call':
         return this.normalizeDynamicToolItem(item, method, raw)
+      case 'collabAgentToolCall':
+      case 'subAgentActivity':
+        return this.normalizeSubagent(item, method, raw)
+      case 'contextCompaction':
+        return this.normalizeCompaction(item, method, raw)
       case 'error':
         return [this.turnError(raw, errorMessageFromItem(item))]
       default:
         return null
     }
+  }
+
+  private normalizeSubagent(item: CodexItem, method: string, raw: CodexNotification): RuntimeAgentCanonicalEventInput[] {
+    const data = item as CodexItem & Record<string, unknown>
+    const activity = item.type === 'subAgentActivity'
+    // Activity items are receipts, not long-running child tasks. In particular,
+    // a completed "started" receipt does not mean the child finished its turn.
+    if (activity && method !== 'item/completed') return []
+    const completed = method === 'item/completed'
+    const failed = item.status === 'failed'
+    const agentId = stringField(data.agentThreadId)
+    const model = stringField(data.model)
+    const effort = stringField(data.reasoningEffort)
+    const resolved = activity ? {
+      ...this.subagentModels.get(agentId),
+      ...(model ? { model } : {}), ...(effort ? { reasoningEffort: effort } : {}),
+    } : {}
+    if (activity && agentId) this.subagentModels.set(agentId, resolved)
+    const verbs: Record<string, string> = {
+      started: 'Started subagent', interacted: 'Messaged subagent',
+      interrupted: 'Interrupted subagent', completed: 'Subagent turn completed',
+      spawnAgent: 'Spawn subagent', sendInput: 'Send input to subagent',
+      resumeAgent: 'Resume subagent', wait: 'Wait for subagents', closeAgent: 'Close subagent',
+      sendMessage: 'Message subagent', followupTask: 'Assign follow-up task',
+      interruptAgent: 'Interrupt subagent', listAgents: 'List subagents',
+    }
+    const action = stringField(activity ? data.kind : data.tool)
+    const identity = activity ? stringField(data.agentPath) || agentId : ''
+    const metadata = activity ? [resolved.model, resolved.reasoningEffort].filter(Boolean).join(' · ') : ''
+    const label = [verbs[action] || 'Subagent activity', identity, metadata].filter(Boolean).join(' · ')
+    return [toolEvent({
+      kind: completed ? 'tool.completed' : 'tool.started',
+      status: failed ? 'failed' : completed ? 'completed' : 'running',
+      toolId: item.id || `codex-subagent-${this.runId}-${agentId}-${action}`,
+      toolName: activity ? 'CodexSubagentActivity' : 'CodexCollabAgent',
+      label: failed ? `${label} failed` : label,
+      args: activity
+        ? { activity: action, agentThreadId: agentId, agentPath: identity, resolvedModel: resolved.model, resolvedReasoningEffort: resolved.reasoningEffort }
+        : { tool: action, senderThreadId: data.senderThreadId, receiverThreadIds: data.receiverThreadIds,
+            prompt: data.prompt, requestedModel: data.model, requestedReasoningEffort: data.reasoningEffort },
+      ...(completed ? { result: failed ? { error: data.agentsStates ?? 'Subagent call failed.' }
+        : { success: activity ? { activity: action, ...resolved } : { agentsStates: data.agentsStates } } } : {}),
+      tool: { kind: 'subagent', protocol: 'native', isExploreLike: false, provider: 'codex-bridge' }, raw,
+    })]
+  }
+
+  private normalizeCompaction(item: CodexItem, method: string, raw: CodexNotification, legacy = false): RuntimeAgentCanonicalEventInput[] {
+    const turnId = stringField(recordField(raw.params)?.turnId) || this.runId
+    const previous = this.compactions.get(turnId)
+    if (legacy && previous) return []
+    const completed = method === 'item/completed'
+    const id = completed && previous?.legacy ? previous.id : item.id || `codex-compaction-${turnId}`
+    this.compactions.set(turnId, { id, completed, legacy })
+    return [toolEvent({
+      kind: completed ? 'tool.completed' : 'tool.started', status: completed ? 'completed' : 'running',
+      toolId: id, toolName: 'CodexCompaction', label: completed ? 'Compacted context' : 'Compacting context',
+      ...(completed ? { result: { success: {} } } : {}),
+      tool: { kind: 'compaction', protocol: 'native', isExploreLike: false }, raw,
+    })]
   }
 
   private normalizeCommandItem(
@@ -1435,7 +1533,8 @@ export class CodexCanonicalEventNormalizer {
     method: string,
     raw: CodexNotification,
   ): RuntimeAgentCanonicalEventInput[] {
-    const subtype = method === 'item/completed' || item.status === 'completed' ? 'tool.completed' : 'tool.started'
+    const subtype = method === 'item/completed' || item.status === 'completed' || item.status === 'failed' ? 'tool.completed' : 'tool.started'
+    const error = item.error?.message || (item.status === 'failed' ? 'MCP tool call failed' : undefined)
     const rawItem = item as CodexItem & {
       server?: unknown
       tool?: unknown
@@ -1468,12 +1567,12 @@ export class CodexCanonicalEventNormalizer {
     if (subtype === 'tool.completed') this.mcpToolInfoByItemId.delete(toolId)
     return [toolEvent({
       kind: subtype,
-      status: subtype === 'tool.completed' ? 'completed' : 'running',
+      status: subtype === 'tool.completed' ? error ? 'failed' : 'completed' : 'running',
       toolId,
       toolName: eventToolName,
       label,
       args,
-      result: subtype === 'tool.completed' ? normalizeMcpToolResult(item.result) : undefined,
+      result: subtype === 'tool.completed' ? error ? { error } : normalizeMcpToolResult(item.result) : undefined,
       tool,
       raw,
     })]
@@ -1624,14 +1723,20 @@ export class CodexCanonicalEventNormalizer {
     message: string,
     originalRaw: unknown = raw,
   ): RuntimeAgentCanonicalEventInput {
-    const reconnectProgress = reconnectProgressFromMessage(message)
-    if (reconnectProgress) return this.reconnectNotice(raw, message, reconnectProgress)
+    // ErrorNotification carries an authoritative retry flag. Keep the wording
+    // fallback only for legacy/item errors that do not have that contract.
+    const willRetry = raw.method === 'error' ? recordField(raw.params)?.willRetry : undefined
+    const reconnectProgress = willRetry === false ? null : reconnectProgressFromMessage(message)
+    if (willRetry === true || reconnectProgress) return this.reconnectNotice(raw, message, reconnectProgress ?? {})
 
     return {
       kind: 'turn.error',
       status: 'failed',
       source: CODEX_BRIDGE_EVENT_SOURCE,
-      payload: { message },
+      payload: {
+        message,
+        ...incompleteResponseDetails(message),
+      },
       raw: originalRaw,
     }
   }

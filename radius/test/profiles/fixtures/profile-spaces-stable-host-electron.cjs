@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Owned Electron fixture. */
-/* global require, process, performance, setTimeout */
+/* global require, process, performance, setTimeout, clearTimeout */
 const { app, BrowserWindow, screen, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { readFileSync, writeFileSync, existsSync } = require('node:fs')
@@ -7,6 +7,7 @@ const { join } = require('node:path')
 const { spawn } = require('node:child_process')
 const dir = process.env.RADIUS_SPACES_TEST_DIR
 const { ProfileSpacesController } = require(join(dir, 'controller.cjs'))
+const { createProfileSpaceShortcutHandlers } = require(join(dir, 'shortcuts.cjs'))
 const { NativeSpaceCommandRouter } = require(join(dir, 'commands.cjs'))
 const addon = require(join(dir, 'native_browser_shell_bridge.node'))
 const { probe } = require(join(dir, 'controls.node'))
@@ -40,18 +41,18 @@ function makeWindow(id) {
   w.profile = id
   windows.push(w)
   if (!host) host = w
-  else assert(w.setBrowserViewportPresentationHost(host))
+  else assert(w.setBrowserWindowPresentationHost(host))
   for (const method of ['show', 'showInactive', 'hide', 'setBounds', 'setFullScreen']) {
     const original = w[method].bind(w)
     w[method] = (...args) => { if (switching) report.windowMutationsDuringSwitch++; return original(...args) }
   }
   const loaded = (async () => {
-    await w.loadURL('data:text/html,<title>Owned profile renderer</title>')
+    await w.loadURL(`data:text/html,${encodeURIComponent(`<title>Owned profile renderer</title><input id="shell-draft" value="Unsent shell ${id}">`)}`)
     await until(() => w.getBrowserTabs().length === 2 && w.getBrowserTabs().every(t => t.webContents && !t.loading), `tabs ${id}`)
     const tabs = w.getBrowserTabs(), p = profiles.find(p => p.id === id)
     const state = { ...seed, shellId: `retained-${id}`, revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
       profileName: p.name, accentColor: p.color, dark: process.env.RADIUS_SPACES_DARK === '1',
-      spaces: profiles.map(p => ({ ...p, active: p.id === id })), sidebarWidth: 260, sidebarMinimumWidth: 180,
+      spaces: profiles.filter(p => p.id === id).map(p => ({ ...p, active: true })), sidebarWidth: 260, sidebarMinimumWidth: 180,
       sidebarCollapsed: false, contentFullscreen: false, browserContentHidden: false,
       activeTabId: tabs[0].webContentsHandleId, tabGroups: [], tabSections: [],
       tabs: Array.from({ length: rows }, (_, i) => ({ ...seed.tabs[0],
@@ -92,11 +93,20 @@ function makeWindow(id) {
 }
 const controller = new ProfileSpacesController({ spaceId: w => w.profile,
   hasSpace: id => profiles.some(p => p.id === id), create: makeWindow, ready: w => loads.get(w.id),
-  ...(process.env.RADIUS_SPACES_PREWARM_TEST === '1' ? { prewarm: {
-    candidates: () => profiles.map(p => p.id), create: makeWindow,
-    schedule: work => { const timer = setTimeout(work, 0); return () => clearTimeout(timer) },
+  collection: {
+    ids: () => profiles.map(p => p.id), create: makeWindow,
     discard: w => { if (!w.isDestroyed()) w.destroy() },
-  } } : {}),
+    changed: () => {
+      for (const w of windows) {
+        const state = states.get(w.id)
+        assert(state, 'Publication requires every native page to exist')
+        state.revision++
+        state.spaces = profiles.filter(p => controller.publishedSpaceIds(w).has(p.id))
+          .map(p => ({ ...p, active: p.id === w.profile }))
+        assert(addon.updateNativeBrowserShell(state.shellId, JSON.stringify(state)))
+      }
+    },
+  },
   present: (from, to) => {
     const start = performance.now(), direction = profiles.findIndex(p => p.id === to.profile) < profiles.findIndex(p => p.id === from.profile) ? -1 : 1
     switching = true
@@ -118,20 +128,36 @@ app.whenReady().then(async () => {
   bounds = { x: display.bounds.x + 40, y: display.bounds.y + 40, width: 980, height: 700 }
   active = makeWindow('work')
   probe(host.getNativeWindowHandle(), 'seed-preferences', '260')
-  await loads.get(host.id)
+  const preparing = controller.prepareCollection(host)
+  assert.equal(controller.publishedSpaceIds(host).size, 0)
+  assert.equal(host.isVisible(), false)
+  await preparing
+  report.preparedBeforeShow = windows.length
+  assert.equal(windows.length, profiles.length)
+  assert(windows.every(w => states.has(w.id)))
+  assert.equal(host.isVisible(), false)
   host.setTitle('Owned Stable Space Host')
   host.showInactive()
   const handle = host.getNativeWindowHandle(), hostBounds = host.getBounds()
-  if (process.env.RADIUS_SPACES_PREWARM_TEST === '1') {
-    controller.schedulePrewarm(host)
-    await until(() => windows.length === 2, 'one bounded prewarm candidate')
-    await loads.get(windows[1].id)
-    await delay(150)
-    assert.equal(windows.length, 2)
-    assert.equal(windows.filter(w => w.isVisible()).length, 1)
-    assert.equal(active.profile, 'work')
-    report.prewarmedProfile = windows[1].profile
+  const foreground = probe(handle, 'foreground', '')
+  report.inactiveHoverChecks = []
+  const assertInactiveHoverSuppressed = label => {
+    const before = JSON.parse(probe(handle, 'hover-focus', ''))
+    assert.equal(before.appActive, false)
+    assert.equal(before.windowKey, false)
+    const shellId = states.get(active.id).shellId, promptId = `inactive-${label}`
+    const shown = addon.showNativeBrowserShellTabHoverCard(shellId, promptId, JSON.stringify({
+      anchorRect: { x: 8, y: 120, width: 250, height: 34 }, placement: 'right',
+      title: 'New Chat', url: 'radius://chat',
+    }), () => {})
+    assert.equal(shown, false, 'A delayed preview request must not present in an inactive app')
+    assert.equal(addon.updateNativeBrowserShellTabHoverCard(shellId, promptId, JSON.stringify({ title: 'Late preview' })), false)
+    const after = JSON.parse(probe(handle, 'hover-focus', ''))
+    assert.equal(after.visibleCards, 0)
+    assert.equal(probe(handle, 'foreground', ''), foreground)
+    report.inactiveHoverChecks.push({ label, shown, ...after })
   }
+  assertInactiveHoverSuppressed('initial')
   for (const id of ['personal', 'research', 'work', 'personal', 'research', 'work']) {
     probe(handle, 'click', `radius.native-shell.space.${id}`)
     await until(() => active.profile === id, `native dot ${id}`)
@@ -139,10 +165,30 @@ app.whenReady().then(async () => {
   }
   for (const id of ['personal', 'work', 'research', 'work']) await controller.switchTo(active, id)
   await delay(150)
+  const shortcuts = createProfileSpaceShortcutHandlers({ resolveWindow: () => host,
+    isBrowserWindow: () => true, spaceIds: () => profiles.map(p => p.id), spaces: controller,
+    onError: error => errors.push(error.stack) })
+  report.shortcutHits = []
+  for (const [command, id] of [['spaces.next', 'personal'], ['spaces.next', 'research'], ['spaces.next', 'work'],
+    ['spaces.previous', 'research'], ['spaces.previous', 'personal'], ['spaces.previous', 'work']]) {
+    shortcuts[command]({})
+    await until(() => active.profile === id, `shortcut ${command} selects ${id}`)
+    await delay(120)
+    const hit = JSON.parse(probe(handle, 'hit-test', `radius.native-shell.tab.${active.identities[0].handle}`))
+    assert.equal(hit.reached, true, JSON.stringify(hit))
+    assert.equal(hit.tracked, true, JSON.stringify(hit))
+    assert.equal(hit.selectionContainsCenter, true, JSON.stringify(hit))
+    report.shortcutHits.push({ command, id, reached: hit.reached, tracked: hit.tracked,
+      selectionContainsCenter: hit.selectionContainsCenter })
+    assertInactiveHoverSuppressed(`${command}-${id}`)
+  }
   for (const w of windows) {
     assert.deepEqual(w.getBrowserTabs().map(t => ({ id: t.id, windowId: t.windowId, handle: t.webContentsHandleId })), w.identities)
     const t = w.getBrowserTabs()[0]
     assert.equal(await t.webContents.executeJavaScript("document.querySelector('textarea').value"), `Unsent ${w.profile}`)
+    assert.equal(BrowserWindow.fromWebContents(w.webContents), w)
+    assert.equal(w.getBrowserViewportPresentation().mainRendererInHost, true)
+    assert.equal(await w.webContents.executeJavaScript("document.querySelector('#shell-draft').value"), `Unsent shell ${w.profile}`)
   }
   assert.equal(windows.filter(w => w.isVisible()).length, 1)
   assert.deepEqual(host.getNativeWindowHandle(), handle)
@@ -153,15 +199,55 @@ app.whenReady().then(async () => {
     writeFileSync(geometryPath, JSON.stringify(report.geometry))
     const recorder = spawn(process.env.RADIUS_SPACES_CAPTURE, ['--mode', 'duration', '--pid', String(process.pid),
       '--bundle-id', 'com.github.Electron', '--geometry-file', geometryPath, '--output-dir', join(dir, 'capture'),
-      '--ready-file', readyPath, '--duration', '2', '--fps', '100'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      '--ready-file', readyPath, '--duration', process.env.RADIUS_SPACES_SWIPE_TEST ? '8' : '2', '--fps', '100'], { stdio: ['ignore', 'pipe', 'pipe'] })
     let log = ''; recorder.stdout.on('data', d => { log += d }); recorder.stderr.on('data', d => { log += d })
     const complete = new Promise(resolve => recorder.once('exit', resolve))
     await until(() => existsSync(readyPath) || recorder.exitCode !== null, 'first sidebar capture frame')
     assert.equal(recorder.exitCode, null, log)
     assert.equal(Number(JSON.parse(readFileSync(readyPath, 'utf8')).windowID), report.geometry.windowID)
     report.motionEvent = JSON.parse(probe(handle, 'geometry', ''))
-    await controller.switchTo(active, 'personal')
-    await delay(200)
+    if (process.env.RADIUS_SPACES_SWIPE_TEST) {
+      await delay(300)
+      const foreground = probe(handle, 'foreground', '')
+      const state = () => JSON.parse(probe(handle, 'swipe-state', ''))
+      const swipe = (dx, phase) => JSON.parse(probe(handle, 'swipe', JSON.stringify({ dx, phase })))
+      const assertOffset = expected => assert(Math.abs(state().offset - expected) < 0.01,
+        `Expected strip at ${expected}, observed ${JSON.stringify(state())}`)
+      const assertDots = fraction => {
+        const dots = state().dots
+        for (const [id, diameter] of [['work', 8 - 2 * fraction], ['personal', 6 + 2 * fraction], ['research', 6]]) {
+          assert(Math.abs(dots[`radius.native-shell.space.${id}`] - diameter) < 0.01,
+            `Expected ${id} dot at ${diameter}, observed ${JSON.stringify(dots)}`)
+        }
+      }
+      report.swipe = { samples: [], pausedMilliseconds: 2000 }
+      const sample = label => report.swipe.samples.push({ label, ...state(), milliseconds: performance.now() })
+      const source = active.profile, width = state().width
+      swipe(-10, 1)
+      for (let i = 0; i < 12; i++) { swipe(-(width * 0.3 - 10) / 12, 4); await delay(20) }
+      assertOffset(-width * 0.3); assertDots(0.3); sample('peek-start')
+      await delay(2000)
+      assertOffset(-width * 0.3); assertDots(0.3); sample('peek-held')
+      assert.equal(active.profile, source, 'Holding a peek cannot select a destination')
+      for (let i = 0; i < 12; i++) { swipe(width * 0.3 / 12, 4); await delay(20) }
+      assertOffset(0); assertDots(0); sample('reversed-home')
+      swipe(0, 8); await delay(120)
+      assert.equal(active.profile, source)
+      swipe(-10, 1)
+      for (let i = 0; i < 12; i++) { swipe(-(width * 0.65 - 10) / 12, 4); await delay(20) }
+      assertOffset(-width * 0.65); assertDots(0.65); sample('past-halfway')
+      await delay(1200)
+      assertOffset(-width * 0.65); assertDots(0.65); sample('held-past-halfway')
+      assert.equal(active.profile, source, 'Even past halfway, selection waits for release')
+      swipe(0, 8)
+      await until(() => active.profile === 'personal', 'release selects adjacent Space')
+      await delay(200); assertDots(1); sample('released')
+      assert.equal(state().actuallyKey, false)
+      assert.equal(probe(handle, 'foreground', ''), foreground)
+    } else {
+      await controller.switchTo(active, 'personal')
+      await delay(200)
+    }
     assert.equal(probe(handle, 'inspect', 'radius.space.transition'), 'null')
     assert.equal(await complete, 0, log)
     writeFileSync(join(dir, 'capture.log'), log)
@@ -171,6 +257,7 @@ app.whenReady().then(async () => {
   const topology = webContents._getContentViewHandleDevToolsTopologyForTest(target.webContentsHandleId)
   assert.equal(topology.renderWidgetNativeView.windowNumber, report.geometry.windowID)
   assert.equal(report.windowMutationsDuringSwitch, 0)
+  assertInactiveHoverSuppressed('final')
   assert.equal(errors.length, 0, errors.join('\n'))
   report.passed = true
 }).catch(error => { report.passed = false; errors.push(error.stack) }).finally(async () => {

@@ -98,6 +98,17 @@ function cancelPreparedBrowserShellUpdate(): void {
   }
 }
 
+/** Settle a native close/unload veto without discarding the downloaded update. */
+export function cancelBrowserShellUpdateRestart(): void {
+  if (!updateRestartPrepared && !disarmUpdateRestartWindowCloseGuard) return
+  // The SDK's state callback clears the restore intent and close guard. Keep
+  // explicit cleanup for an already-settled attempt, too.
+  releaseKitUpdates.cancelInstallForWindowClose()
+  if (updateRestartPrepared || disarmUpdateRestartWindowCloseGuard) {
+    cancelPreparedBrowserShellUpdate()
+  }
+}
+
 function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState): boolean {
   // Checks can change the display status while an accepted install is pending.
   return next.installInProgress !== true

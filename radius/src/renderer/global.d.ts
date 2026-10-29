@@ -67,7 +67,6 @@ import type {
 import type {
   BrowserShellOpenPagePopupWindowRequest,
   BrowserShellOpenPagePopupWindowResponse,
-  BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import type {
   DeepPartial,
@@ -275,6 +274,8 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatSubagentsGetRequest,
+  SubagentsResponse,
   BrowserShellChatBackgroundTasksGetRequest,
   BrowserShellChatBackgroundTasksGetResponse,
   BrowserShellChatBackgroundTasksSnapshot,
@@ -2163,7 +2164,6 @@ declare global {
         request: BrowserShellOpenPagePopupWindowRequest,
       ) => Promise<BrowserShellOpenPagePopupWindowResponse>
       openBrowserWindowForTest: () => Promise<BrowserShellOpenPagePopupWindowResponse>
-      onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
       getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>
@@ -2725,6 +2725,7 @@ declare global {
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
       chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => Promise<BrowserShellChatResumeWarningDismissResponse>
+      chatSubagentsGet: (request: BrowserShellChatSubagentsGetRequest) => Promise<SubagentsResponse>
       chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => Promise<BrowserShellChatBackgroundTasksGetResponse>
       chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => Promise<BrowserShellChatBackgroundTaskStopResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>

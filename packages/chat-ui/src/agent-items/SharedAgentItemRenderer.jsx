@@ -101,6 +101,8 @@ function SharedErrorNoticeView({ item }) {
     const [open, setOpen] = React.useState(false);
     const [copied, setCopied] = React.useState(false);
     const payload = React.useMemo(() => formatErrorEventPayload(item), [item]);
+    const title = typeof item.details?.title === 'string' ? item.details.title : 'Error';
+    const guidance = typeof item.details?.guidance === 'string' ? item.details.guidance : undefined;
     const copyPayload = React.useCallback((event) => {
         event.stopPropagation();
         if (typeof navigator === 'undefined' || !navigator.clipboard)
@@ -113,11 +115,13 @@ function SharedErrorNoticeView({ item }) {
     return (<div data-streaming-style-part="agent-error-row" className="min-w-0">
       <button type="button" data-streaming-style-part="agent-error-title" aria-expanded={open} className="group/error-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
         <AlertCircle className="size-3.5 shrink-0 text-current opacity-80" strokeWidth={1.8}/>
-        <span className="min-w-0 truncate" title="Error">
-          Error
+        <span className="min-w-0 truncate" title={title}>
+          {title}
         </span>
         <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
       </button>
+
+      {guidance && <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{guidance}</p>}
 
       {open && (<div data-streaming-style-part="agent-error-payload" className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
           <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
@@ -173,7 +177,7 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
             })}/>);
     }
     if (item.tool?.protocol === 'mcp' || item.toolName?.includes('__') || item.toolName === 'CodexMcpTool') {
-        return (<McpToolPresentation status={active ? 'running' : item.status === 'completed' ? 'completed' : 'pending'} displayName={item.label || item.toolName || 'MCP Tool'} argsKeys={Object.keys(args)} resultText={typeof success === 'string' ? success : safeJson(success)} hasError={hasError} showIcon={!nestedInSharedHeading}/>);
+        return (<McpToolPresentation status={active ? 'running' : item.status === 'skipped' ? 'skipped' : wasCancelled ? 'cancelled' : 'completed'} displayName={item.label || item.toolName || 'MCP Tool'} args={args} resultText={typeof success === 'string' ? success : safeJson(success)} hasError={hasError} showIcon={!nestedInSharedHeading}/>);
     }
     if (extractPlanDocumentPayload(item, payload)) {
         return <PlanDocumentTool item={item} payload={payload}/>;

@@ -62,7 +62,7 @@ export function ImagePreviewCard({ src, alt = 'Image attachment preview', mediaK
         };
     }, []);
     return (<>
-      <AttachmentCard title={displayTitle} subtitle={displaySubtitle} subtitleAttribute={displaySubtitle} subtitleClassName={warningText ? 'text-amber-600 dark:text-amber-400' : undefined} leading={(<button type="button" ref={imageRef} className="relative flex h-full w-full cursor-pointer items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500" onClick={() => setIsModalOpen(true)} onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave} aria-label={`Preview ${displayTitle}`}>
+      <AttachmentCard title={displayTitle} subtitle={displaySubtitle} subtitleAttribute={displaySubtitle} subtitleClassName={warningText ? 'text-amber-600 dark:text-amber-400' : undefined} leading={(<button type="button" ref={imageRef} className="relative flex h-full w-full cursor-pointer items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500" onClick={() => setIsModalOpen(true)} onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave} aria-label={`Preview ${displayTitle}`} title={warningText ?? displayTitle}>
             <AttachmentMediaThumbnail src={src} alt={alt} mediaKind={mediaKind} warningText={warningText}/>
           </button>)} onRemove={onRemove}/>
 

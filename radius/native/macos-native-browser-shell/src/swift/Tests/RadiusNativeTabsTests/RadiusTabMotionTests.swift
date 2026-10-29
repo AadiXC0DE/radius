@@ -4,6 +4,32 @@ import XCTest
 
 final class RadiusTabMotionTests: XCTestCase {
   @MainActor
+  func testAppearanceProgressUsesTheFrameClockEvenWhenAlreadyAligned() {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let view = NSView(frame: .init(x: 8, y: 80, width: 280, height: 40))
+    window.contentView?.addSubview(view)
+    var time = 0.0
+    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
+    let motion = RadiusTabMotionCoordinator(rowClock: clock)
+    var progress = 0.0
+    var finished = false
+    motion.setFrameEased(view.frame, for: view, key: "landing", animated: true,
+      durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+      configuration: .radiusDefaults, onProgress: { progress = $0 }, completion: { finished = true })
+    XCTAssertFalse(finished)
+    time = 0.04; clock.advance()
+    XCTAssertGreaterThan(progress, 0); XCTAssertLessThan(progress, 1)
+    XCTAssertFalse(finished)
+    time = 0.081; clock.advance()
+    XCTAssertEqual(progress, 1)
+    XCTAssertTrue(finished)
+    XCTAssertEqual(clock.activeCount, 0)
+  }
+
+  @MainActor
   func testNativeRowIDChangePreservesInFlightFrameAndOpacityClocks() {
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 600),
       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -19,7 +45,7 @@ final class RadiusTabMotionTests: XCTestCase {
     let target = view.frame.offsetBy(dx: 0, dy: 40)
     var completions = 0
     motion.setFrameEased(target, for: view, key: "old", animated: true,
-      durationMilliseconds: duration, configuration: .radiusDefaults) { completions += 1 }
+      durationMilliseconds: duration, configuration: .radiusDefaults, completion: { completions += 1 })
     motion.setOpacityEased(1, for: view, key: "opacity:old", animated: true,
       durationMilliseconds: duration, configuration: .radiusDefaults) { completions += 1 }
     time = duration / 2000; clock.advance()
@@ -41,6 +67,44 @@ final class RadiusTabMotionTests: XCTestCase {
     XCTAssertEqual(view.frame, target); XCTAssertEqual(view.alphaValue, 1)
     XCTAssertEqual(completions, 2)
     XCTAssertEqual(clock.activeCount, 0, "Renaming must not restart or extend the interaction")
+  }
+
+  @MainActor
+  func testPointerCenteredSizeMorphRetargetsWithoutJumpAndReducedMotionSettles() {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let view = NSView(frame: .init(x: 8, y: 80, width: 280, height: 34))
+    window.contentView?.addSubview(view)
+    var time = 0.0
+    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
+    let motion = RadiusTabMotionCoordinator(rowClock: clock)
+    let center = CGPoint(x: 180, y: 100)
+    view.frame.origin = CGPoint(x: center.x - view.frame.width / 2, y: center.y - view.frame.height / 2)
+    let tile = CGRect(x: center.x - 50, y: center.y - 20, width: 100, height: 40)
+    motion.setFrameEased(tile, for: view, key: "shape", animated: true,
+      durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+      configuration: .radiusDefaults, tracksPointerCenter: true)
+    time = 0.04; clock.advance()
+    XCTAssertGreaterThan(view.frame.width, tile.width)
+    XCTAssertLessThan(view.frame.width, 280)
+    XCTAssertEqual(view.frame.midX, center.x, accuracy: 0.001)
+    XCTAssertEqual(view.frame.midY, center.y, accuracy: 0.001)
+    let presented = view.frame
+    let row = CGRect(x: 8, y: presented.minY, width: 280, height: 34)
+    motion.setFrameEased(row, for: view, key: "shape", animated: true,
+      durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+      configuration: .radiusDefaults, tracksVerticalPointer: true)
+    XCTAssertEqual(view.frame, presented, "Changing anchoring must retain the presented size")
+    time = 0.081; clock.advance()
+    XCTAssertGreaterThan(view.frame.width, presented.width)
+    let reduced = RadiusNativeMotionConfiguration.radiusDefaults.respectingReducedMotion(true)
+    motion.setFrameEased(row, for: view, key: "shape", animated: true,
+      durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+      configuration: reduced, tracksVerticalPointer: true)
+    XCTAssertEqual(view.frame, row)
+    XCTAssertEqual(clock.activeCount, 0)
   }
 
   @MainActor

@@ -4,6 +4,7 @@ import { UserRound } from 'lucide-react'
 
 import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
 import { truncateProfileSwitcherLabel } from '@renderer/features/profiles/lib/profile-switcher-label'
+import { selectProfileFromSwitcher } from '@renderer/features/profiles/lib/select-profile-from-switcher'
 import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 
 type ProfileSwitcherButtonProps = {
@@ -43,7 +44,7 @@ export default function ProfileSwitcherButton({
   tabDragging = false,
   variant = 'pill',
 }: ProfileSwitcherButtonProps = {}) {
-  const { currentProfile, openProfileWindow } = useProfiles()
+  const { currentProfile, switchProfile, openProfileWindow } = useProfiles()
   const buttonRef = React.useRef<HTMLButtonElement | null>(null)
   const [busy, setBusy] = React.useState(false)
   const profileName = currentProfile?.name ?? 'Profile'
@@ -77,7 +78,7 @@ export default function ProfileSwitcherButton({
       })
       if (!result) return
       if (result.action === 'select-profile') {
-        await openProfileWindow(result.profileId)
+        await selectProfileFromSwitcher(currentProfile, result.profileId, { switchProfile, openProfileWindow })
       } else if (result.action === 'open-private-window') {
         await window.browserShell.openPrivateWindow()
       } else if (result.action === 'edit-profiles') {
@@ -86,7 +87,7 @@ export default function ProfileSwitcherButton({
     } finally {
       setBusy(false)
     }
-  }, [handleManageProfiles, openProfileWindow])
+  }, [currentProfile, handleManageProfiles, openProfileWindow, switchProfile])
 
   // ⌃1..⌃9 jump to the n-th profile. The actual handlers live in
   // App.tsx's `<BrowserShortcutsProvider>` so they fire from any

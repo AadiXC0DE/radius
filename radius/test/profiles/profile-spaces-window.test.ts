@@ -129,17 +129,36 @@ test('presentation failure restores the source and fullscreen without closing ei
   assert.equal(source.closed || target.closed, false)
 })
 
-test('Space readiness resolves on first paint and cleans listeners on load failure and closure', async () => {
+test('Space readiness resolves on document load and cleans listeners on load failure and closure', async () => {
   for (const finish of ['ready', 'load-failed', 'closed']) {
     const window = new Window(); window.loaded = false
     const ready = adapter().waitForSpaceWindow(window)
     const expected = finish === 'ready' ? ready : assert.rejects(ready)
-    if (finish === 'ready') window.emit('ready-to-show')
+    if (finish === 'ready') window.webContents.emit('did-finish-load')
     else if (finish === 'closed') window.emit('closed')
     else window.webContents.emit('did-fail-load', {}, -105, 'Owned load failure', '', true)
     await expected
-    assert.equal(window.listenerCount('ready-to-show'), 0)
+    assert.equal(window.webContents.listenerCount('did-finish-load'), 0)
     assert.equal(window.listenerCount('closed'), 0)
     assert.equal(window.webContents.listenerCount('did-fail-load'), 0)
+  }
+})
+
+test('a hidden retained Space becomes document-ready without receiving first paint', async () => {
+  const window = new Window(); window.loaded = false
+  let resolved = false
+  const ready = adapter().waitForSpaceWindow(window)
+  void ready.then(() => { resolved = true }, () => {})
+  try {
+    window.loaded = true
+    window.webContents.emit('did-finish-load')
+    await Promise.resolve()
+    assert.equal(resolved, true, 'Hidden leased renderers do not emit ready-to-show before presentation')
+    assert.equal(window.webContents.listenerCount('did-finish-load'), 0)
+    assert.equal(window.webContents.listenerCount('did-fail-load'), 0)
+    assert.equal(window.listenerCount('closed'), 0)
+  } finally {
+    window.emit('closed')
+    await ready.catch(() => {})
   }
 })

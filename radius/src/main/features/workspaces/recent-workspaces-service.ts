@@ -271,6 +271,9 @@ function mergeRecentWorkspaces(
     if (archivedPaths.has(record.path)) continue
     if (deletingWorktreePaths.has(record.path)) continue
     const existing = byPath.get(record.path)
+    // Recent history is not authority for a managed checkout's existence.
+    // Once deletion removes its metadata, do not resurrect the saved entry.
+    if (record.kind === 'worktree' && record.workspaceId && !existing) continue
     byPath.set(record.path, {
       ...existing,
       ...record,

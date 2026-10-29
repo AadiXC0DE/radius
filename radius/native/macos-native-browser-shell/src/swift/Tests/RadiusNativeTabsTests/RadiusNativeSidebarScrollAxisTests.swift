@@ -67,6 +67,8 @@ final class RadiusNativeSidebarScrollAxisTests: XCTestCase {
   }
 
   func testTabListHasNoHorizontalElasticityButKeepsNativeVerticalScrolling() throws {
+    XCTAssertFalse(RadiusNativeShellScrollView.isCompatibleWithResponsiveScrolling,
+      "The native pager and tab scroller must share main-thread gesture ownership")
     try withSidebar { scroll, clip in
       XCTAssertFalse(scroll.hasHorizontalScroller)
       XCTAssertEqual(scroll.horizontalScrollElasticity, .none,
@@ -115,8 +117,8 @@ final class RadiusNativeSidebarScrollAxisTests: XCTestCase {
           window: XCTUnwrap(scroll.window)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
       }
-      // These can reach NSScrollView below the swipe recognizer's axis slop,
-      // after cancellation, or when no neighboring Space exists.
+      // These can reach NSScrollView when no neighboring Space exists or the
+      // whole-space recognizer is otherwise unavailable.
       try send(-4, 0, phase: .began)
       try send(-20, 0, phase: .changed)
       try send(0, 0, phase: .ended)

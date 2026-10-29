@@ -92,6 +92,18 @@ async function main() {
     assert.deepEqual(updateFrame(), originalUpdateFrame, 'entering the draft must not hide or move Update')
     assert.equal(inspect('radius.native-shell.space-theme').title, 'Theme: Blue')
     if (entrySlide) assert(entrySlide.pages.some(page => page.visualX === entrySlide.width), 'draft enters from the right')
+    if (process.env.RADIUS_SPACE_CREATION_MOTION_ONLY === '1') {
+      await delay(60)
+      const moving = inspect('radius.space.transition')
+      assert(moving, 'creation keeps a readable settling tail beyond short feedback')
+      assert(moving.pages.some(page => page.visualX + moving.trackVisualX > 0
+        && page.visualX + moving.trackVisualX < moving.width),
+        'draft travels continuously toward its final slot')
+      const address = inspect(`radius.toolbar.url-surface.${id}:n`)
+      assert(address && !address.hidden, 'outgoing address bar stays mounted during creation')
+      assert(Math.abs(address.translationX - moving.trackVisualX) < 0.01,
+        'address bar moves with the outgoing tab page, not independently')
+    }
     await until(() => applied.at(-1)?.draft && applied.at(-1)?.result === 'applied', 'draft viewport accepted')
     await until(() => page.executeJavaScript('document.visibilityState === "hidden"'), 'retained Chromium guest hidden')
     assert.equal(inspect('radius.native-shell.space-creation-canvas').hidden, false)
@@ -100,6 +112,18 @@ async function main() {
     assert.deepEqual(updateFrame(), originalUpdateFrame)
     assert.equal(win.getBrowserTabs().length, 1, 'draft must never create a dummy tab')
     assert.deepEqual(applied.at(-1).visible, [])
+    if (process.env.RADIUS_SPACE_CREATION_MOTION_ONLY === '1') {
+      click('radius.native-shell.cancel-space')
+      await until(() => inspect('radius.space.transition') === null, 'creation cancel settles')
+      await until(() => page.executeJavaScript('document.visibilityState === "visible"'), 'same page restored')
+      assert.equal(win.getBrowserTabs().length, 1)
+      assert.equal(inspect(`radius.toolbar.url-surface.${id}:n`).translationX, 0,
+        'cancel restores the address bar without a stale transform')
+      assert.equal(inspect('radius.native-shell.space-creation').hidden, true)
+      assert.equal(intents.length, 0)
+      report.cases.push({ height, motionSettled: true, sameGuestRestored: true })
+      continue
+    }
     const hover = {}
     const verifyHover = (id, enabled = true) => {
       const result = JSON.parse(probe(handle, 'verify-hover', `radius.native-shell.${id}`))

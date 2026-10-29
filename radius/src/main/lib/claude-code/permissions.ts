@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 
+import * as mcpModule from '@inspector/chat-core/agent/mcp'
 import type {
   AgentPermissionDecisionOption,
   AgentPermissionRequest,
@@ -27,6 +28,9 @@ import type {
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-events.ts'
+
+// Match the canonical normalizer's CJS interop under the node:test tsx loader.
+const { parseMcpToolIdentity } = (Reflect.get(mcpModule, 'default') ?? mcpModule) as typeof mcpModule
 
 /**
  * Claude Code permission plumbing: the SDK `canUseTool` handler and the
@@ -341,8 +345,13 @@ async function requestRadiusPermission(args: {
   // place instead of spawning a separate "Running" row. (Subagent tool_uses have
   // no row — for those this same event CREATES the pending card row.)
   const permissionId = `claude-${randomUUID()}`
-  const summary = args.summary ?? permissionSummary(args.toolName, args.input, args.title)
-  const decisions = args.options?.suppressAlwaysAllowRule
+  const identity = parseMcpToolIdentity(args.toolName)
+  const serverName = args.options?.mcpServer?.name || identity?.serverId
+  const summary = args.summary ?? (serverName
+    ? `Allow the ${serverName} MCP server to run tool "${identity?.toolName ?? args.toolName}"?`
+    : permissionSummary(args.toolName, args.input, args.title))
+  // This adapter returns updatedInput only; it cannot persist an MCP allow rule.
+  const decisions = serverName || args.options?.suppressAlwaysAllowRule
     ? CLAUDE_CODE_PERMISSION_DECISIONS.filter((decision) => decision.id !== 'allow_always')
     : CLAUDE_CODE_PERMISSION_DECISIONS
   const request: AgentPermissionRequest = {
@@ -354,6 +363,7 @@ async function requestRadiusPermission(args: {
       command: typeof args.input.command === 'string' ? args.input.command : undefined,
       files: typeof args.input.file_path === 'string' ? [args.input.file_path] : undefined,
       reason: args.options?.description ?? args.options?.decisionReason,
+      ...(serverName ? { mcp: { serverName, arguments: args.input } } : {}),
     },
     decisions,
     ...(args.options?.defaultToNo ? { defaultToNo: true } : {}),

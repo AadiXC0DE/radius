@@ -141,7 +141,7 @@ test('optimistic permission defaults immediately advance the next-tab seed and r
     'cursor': { connected: false },
   } as never)
   assert.equal(connectedProviderSeed.runtime.selection.provider, 'codex-bridge')
-  assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-5.6-sol')
+  assert.equal(connectedProviderSeed.runtime.selection.model, 'codex-bridge/gpt-6.1-sol')
   assert.equal(connectedProviderSeed.runtime.intelligenceBars, 3)
   assert.equal(connectedProviderSeed.runtime.intelligenceTotalBars, 6)
   assert.equal(connectedProviderSeed.runtime.showSpeed, true)

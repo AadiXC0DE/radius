@@ -411,3 +411,39 @@ test('Claude permission constraints reach the card and cannot be bypassed by hos
     await turn
   } finally { await manager.closeAll() }
 })
+
+
+for (const decision of ['allow_once', 'deny'] as const) {
+  test(`Claude MCP Ask every time uses server approval details and resolves ${decision}`, async () => {
+    const { manager, clients, capturedOptions } = promptingHarness()
+    const human = recordingSink()
+    const request = startRequest({ conversationId: `conv-mcp-${decision}`, permissionMode: 'ask' })
+    const turn = manager.startTurn({ requestId: request.requestId, chatId: request.sessionId, cwd: '/tmp', request, sink: human.sink })
+    try {
+      await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+      const canUseTool = (capturedOptions[0].sdkOptions as { canUseTool: CanUseTool }).canUseTool
+      const input = { query: 'meeting notes' }
+      const response = canUseTool('mcp__fixture__search_notes', input, {
+        toolUseID: 'mcp-search',
+        // Exercise SDK metadata as well as name-only fallback.
+        ...(decision === 'allow_once' ? { mcpServer: { name: 'Notes', source: 'user' } } : {}),
+      })
+      await waitUntil(() => pendingPermission(human) !== null)
+      const card = human.events.find((event) => event.kind === 'permission.requested')!.payload.request as {
+        summary: string; details: { mcp: { serverName: string; arguments: unknown } }; decisions: { id: string }[]
+      }
+      assert.deepEqual(card.details.mcp, { serverName: decision === 'allow_once' ? 'Notes' : 'fixture', arguments: input })
+      assert.match(card.summary, /MCP server to run tool "search_notes"/)
+      assert.deepEqual(card.decisions.map((option) => option.id), ['allow_once', 'deny'])
+      resolvePermissionReply({ requestId: request.requestId, permissionId: pendingPermission(human)!.permissionId, decision })
+      const result = await response
+      assert.equal(result.behavior, decision === 'allow_once' ? 'allow' : 'deny')
+      if (decision === 'allow_once') {
+        assert.deepEqual(result.updatedInput, input)
+        assert.equal(result.updatedPermissions, undefined)
+      }
+      clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+      await turn
+    } finally { await manager.closeAll() }
+  })
+}

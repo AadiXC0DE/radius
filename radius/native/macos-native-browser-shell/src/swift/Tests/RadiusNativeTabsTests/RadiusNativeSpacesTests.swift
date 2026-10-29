@@ -4,6 +4,36 @@ import Testing
 
 @Suite("Profile Spaces")
 struct RadiusNativeSpacesTests {
+  @Test @MainActor func heldDragSurvivesStateEchoPendingFeedbackAndFooterLayout() throws {
+    for dark in [false, true] {
+      let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
+      let spaces = [RadiusNativeSpace(id: "a", name: "Current", color: "#7AAEF2", active: true),
+        RadiusNativeSpace(id: "b", name: "Next", color: "#e25680", active: false),
+        RadiusNativeSpace(id: "c", name: "Other", color: "#67c486", active: false)]
+      view.update(spaces: spaces, dark: dark); view.layoutSubtreeIfNeeded()
+      let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+      let frames = buttons.map(\.frame)
+      let restingColors = buttons.map { $0.dot.backgroundColor }
+      view.setSelectionPresentation(["a": 0.5, "b": 0.5])
+      let heldColors = buttons.map { $0.dot.backgroundColor }
+      #expect(buttons.map { $0.dot.frame.width } == [7, 7, 6])
+      #expect(heldColors[0] != restingColors[0] && heldColors[1] != restingColors[1])
+      #expect(heldColors[2] == restingColors[2])
+      view.pendingSpaceID = "b"
+      view.update(spaces: spaces, dark: dark); view.layoutSubtreeIfNeeded()
+      #expect(buttons.map { $0.dot.frame.width } == [7, 7, 6])
+      #expect(buttons.map { $0.dot.backgroundColor } == heldColors)
+      #expect(buttons[1].dot.borderWidth == 0, "Pending acknowledgement cannot interrupt the held fade")
+      #expect(buttons[0].isAccessibilitySelected() && !buttons[1].isAccessibilitySelected())
+      #expect(buttons.map(\.frame) == frames)
+      view.setSelectionPresentation(nil)
+      #expect(buttons.map { $0.dot.frame.width } == [8, 6, 6])
+      #expect(buttons[1].dot.borderWidth == 1.5, "Ordinary pending feedback remains available outside a drag")
+      view.pendingSpaceID = nil; view.layoutSubtreeIfNeeded()
+      #expect(buttons.map { $0.dot.backgroundColor } == restingColors)
+    }
+  }
+
   @Test @MainActor func pendingSpaceGivesImmediateFeedbackWithoutLyingAboutSelection() {
     let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
     let spaces = [RadiusNativeSpace(id: "a", name: "Current", color: "#7788aa", active: true),
@@ -140,9 +170,15 @@ struct RadiusNativeSpacesTests {
   }
 
   @Test @MainActor func fillOnlyHoverIsDarkerWithoutChangingGeometryOrAddingChrome() throws {
+    let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 100, height: 100),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
     for dark in [false, true] {
       for selected in [false, true] {
         let button = RadiusNativeSpaceButton(frame: .init(x: 0, y: 0, width: 24, height: 32))
+        window.contentView?.addSubview(button)
+        defer { button.removeFromSuperview() }
         button.configure(.init(id: "work", name: "Work", color: "#7AAEF2", active: selected), dark: dark)
         button.layoutSubtreeIfNeeded()
         let restingFill = try #require(button.dot.backgroundColor)

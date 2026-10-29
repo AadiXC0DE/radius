@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { CodexSubagentStore } from '../src/main/lib/codex/subagent-store.ts'
 
 import type { CanonicalRadiusAgentEvent, RadiusAgentEventKind } from '@inspector/chat-core'
 import {
@@ -36,16 +37,53 @@ function event(seq: number, kind: RadiusAgentEventKind, payload: Record<string, 
 }
 
 async function withJournal(
-  run: (journal: ChatTurnJournal, db: AgentChatDatabase) => void | Promise<void>,
+  run: (journal: ChatTurnJournal, db: AgentChatDatabase, dir: string) => void | Promise<void>,
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'radius-chat-journal-'))
   try {
     const db = openAgentChatDatabase({ dbPath: join(dir, 'agent-chat.sqlite') })
-    await run(openChatTurnJournal({ db, blobDir: join(dir, 'chat-blobs') }), db)
+    await run(openChatTurnJournal({ db, blobDir: join(dir, 'chat-blobs') }), db, dir)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('replacing a parent turn removes its captured subagent history', async () => {
+  await withJournal((journal, _db, dir) => {
+    const store = new CodexSubagentStore(join(dir, 'codex-subagents'))
+    journal.createTurn({ id: 'parent-turn', conversationId: 'chat', requestId: 'parent-request',
+      status: 'completed', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, createdAt: 1 })
+    store.write('chat', 'parent-request', { threadId: 'child', name: 'Child', agentPath: '/root/child',
+      status: 'completed', updatedAt: 1, runs: [] })
+    journal.createTurn({ id: 'replacement', conversationId: 'chat', requestId: 'replacement-request',
+      status: 'running', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, replaceFromTurnIndex: 0, createdAt: 2 })
+    assert.deepEqual(store.read('chat').agents, [])
+    assert.equal(store.read('chat', 'child').detail, undefined)
+    store.write('chat', 'parent-request', { threadId: 'late-child', name: 'Late child', agentPath: '/root/late',
+      status: 'completed', updatedAt: 3, runs: [] })
+    assert.deepEqual(store.read('chat').agents, [], 'a worker finishing after journal pruning cannot recreate the capture')
+  })
+})
+
+test('replacement uses journal receipts to block uncaptured removed children without blocking earlier history', async () => {
+  await withJournal(async (journal, _db, dir) => {
+    const store = new CodexSubagentStore(join(dir, 'codex-subagents'))
+    journal.createTurn({ id: 'earlier', conversationId: 'chat', requestId: 'earlier-request',
+      status: 'completed', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 0, createdAt: 1 })
+    journal.createTurn({ id: 'later', conversationId: 'chat', requestId: 'later-request',
+      status: 'completed', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 1, createdAt: 2 })
+    journal.appendEvents([{ ...event(1, 'tool.completed', { toolName: 'CodexSubagentActivity', args: { agentThreadId: 'removed-child' } }),
+      conversationId: 'chat', turnId: 'later', runId: 'later-request', source: 'codex-bridge' }])
+    journal.createTurn({ id: 'replacement', conversationId: 'chat', requestId: 'replacement-request',
+      status: 'running', model: 'codex-bridge/gpt-6-astra', activeTurnIndex: 1, replaceFromTurnIndex: 1, createdAt: 3 })
+    const removed = await store.readWithFallback('chat', 'removed-child', async () => { assert.fail('Pruned native child must not be read') })
+    assert.equal(removed.detail, undefined)
+    const earlier = await store.readWithFallback('chat', 'earlier-child', async () => ({
+      threadId: 'earlier-child', name: 'Earlier child', agentPath: '/root/earlier', status: 'completed', updatedAt: 1, runs: [],
+    }))
+    assert.equal(earlier.detail?.name, 'Earlier child')
+  })
+})
 
 test('reload rejects projections written by the string-corrupting version 2 cap', async () => {
   await withJournal((journal) => {

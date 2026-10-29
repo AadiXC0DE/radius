@@ -16,6 +16,7 @@ import type {
   BrowserShellTabExtras,
   BrowserShellTabExtrasState,
 } from '@renderer/features/tabs/state/tab-extras-store'
+import { browserShellTabExtrasFromMetadata } from '@renderer/features/tabs/state/tab-extras-store'
 import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
@@ -325,7 +326,12 @@ export class RendererNewtabSnapshotService {
       this.releaseRecord(slot)
       return
     }
-    const extras = this.dependencies.tabExtras.getSnapshot()[target.browserTabId] ?? null
+    // Restored/newly attached native tabs already carry their workspace identity.
+    // Do not first publish an empty project while the local projection hydrates.
+    const nativeTab = sourceSnapshot.tabs.find((tab) => tab.tabId === target.browserTabId)
+    const extras = this.dependencies.tabExtras.getSnapshot()[target.browserTabId]
+      ?? browserShellTabExtrasFromMetadata(nativeTab?.metadata)
+      ?? null
     const workspaceGroupId = sourceSnapshot.tabGroups.find((group) => (
       group.tabIds.includes(target.browserTabId)
     ))?.id ?? null

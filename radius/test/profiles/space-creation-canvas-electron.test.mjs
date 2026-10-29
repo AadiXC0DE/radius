@@ -9,7 +9,9 @@ import { setTimeout, clearTimeout } from 'node:timers'
 import { log } from 'node:console'
 import test from 'node:test'
 
-test('Space draft hides a real native page and cancel preserves its WebContents and unsaved input', {
+test(process.env.RADIUS_SPACE_CREATION_MOTION_ONLY === '1'
+  ? 'Space creation animates through intermediate positions and cancellation restores the page'
+  : 'Space draft hides a real native page and cancel preserves its WebContents and unsaved input', {
   skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 60_000,
 }, async () => {

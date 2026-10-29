@@ -21,8 +21,8 @@ final class RadiusNativeFloatingSidebarBackdrop: NSView {
     wantsLayer = true
     layer?.masksToBounds = false
     layer?.shadowColor = NSColor.black.cgColor
-    layer?.shadowRadius = 12
-    layer?.shadowOffset = CGSize(width: 3, height: 2)
+    layer?.shadowRadius = 4
+    layer?.shadowOffset = CGSize(width: 1, height: 1)
     addSubview(material)
     border.fillColor = nil
     border.lineWidth = 0.5
@@ -36,7 +36,7 @@ final class RadiusNativeFloatingSidebarBackdrop: NSView {
 
   func update(theme: RadiusNativeWindowGlassTheme, dark: Bool) {
     material.updateTheme(theme, dark: dark)
-    layer?.shadowOpacity = dark ? 0.35 : 0.22
+    layer?.shadowOpacity = dark ? 0.20 : 0.14
     border.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.16)
       : NSColor.black.withAlphaComponent(0.12)).cgColor
     layout()

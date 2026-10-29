@@ -43,7 +43,9 @@ try {
   mkdirSync(path.join(workDir, 'codex-home'), { recursive: true })
   execFileSync(
     process.execPath,
-    [codexCliEntry, 'app-server', 'generate-json-schema', '--out', workDir],
+    // Match CodexAppServerClient.initialize(): Radius opts into experimental
+    // methods and fields, so a stable-only snapshot misses part of our contract.
+    [codexCliEntry, 'app-server', 'generate-json-schema', '--experimental', '--out', workDir],
     {
       stdio: ['ignore', 'ignore', 'inherit'],
       // Keep the run hermetic: schema generation must not depend on (or fail
@@ -53,7 +55,7 @@ try {
   )
 
   const generated = new Map([
-    ['meta.json', `${JSON.stringify({ codexVersion }, null, 2)}\n`],
+    ['meta.json', `${JSON.stringify({ codexVersion, experimentalApi: true }, null, 2)}\n`],
   ])
   for (const file of SNAPSHOT_FILES) {
     const parsed = JSON.parse(readFileSync(path.join(workDir, file), 'utf8'))

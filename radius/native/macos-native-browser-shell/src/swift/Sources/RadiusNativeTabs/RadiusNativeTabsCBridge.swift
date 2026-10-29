@@ -378,6 +378,16 @@ public func radiusNativeTabsSetSpacePresented(_ pointer: UnsafeMutableRawPointer
   }
 }
 
+@_cdecl("RadiusNativeTabsRehost")
+public func radiusNativeTabsRehost(_ pointer: UnsafeMutableRawPointer?, _ viewPointer: UnsafeMutableRawPointer?) -> Bool {
+  guard let pointer, let viewPointer else { return false }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+    let view = Unmanaged<NSView>.fromOpaque(viewPointer).takeUnretainedValue()
+    return controller.rehost(to: view)
+  }
+}
+
 @_cdecl("RadiusNativeTabsPresentSpace")
 public func radiusNativeTabsPresentSpace(_ sourcePointer: UnsafeMutableRawPointer?,
   _ targetPointer: UnsafeMutableRawPointer?, _ direction: Int32) -> Bool {

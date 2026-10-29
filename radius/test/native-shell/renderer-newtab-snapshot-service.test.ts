@@ -61,6 +61,42 @@ function runtimeSelection(): NewtabGlobalSnapshot['defaultRuntimeSelection'] {
   } as NewtabGlobalSnapshot['defaultRuntimeSelection']
 }
 
+test('first snapshot uses native workspace metadata before local projection hydration', () => {
+  const tab = webContents(7)
+  const source = stateSource({
+    activeTabId: 7,
+    tabs: [{ tabId: 7, metadata: { radius: { tabExtras: {
+      projectPath: '/worktree', projectLabel: 'Worktree', workspaceKind: 'worktree', workspaceId: 'wt',
+    } } } }],
+    tabGroups: [],
+    getWebContentsById: () => tab,
+  } as unknown as NativeBrowserShellTabsSourceSnapshot)
+  const tabExtras = stateSource<BrowserShellTabExtrasState>({})
+  const posts: NewtabTabSnapshot[] = []
+  const service = new RendererNewtabSnapshotService({
+    agentAuth: stateSource({ statuses: null, hydrated: false, revision: 0 }),
+    archivedProjects: stateSource<readonly ArchivedProject[]>([]),
+    available: () => true,
+    encodeGroupId: value => value,
+    postGlobal: () => {},
+    postTab: (_target, snapshot) => posts.push(snapshot),
+    recentProjects: stateSource<readonly RecentProject[]>([]),
+    resolveInitialRuntimeSelection: runtimeSelection,
+    settings: stateSource(settings()),
+    skills: stateSource<SkillsStoreSnapshot>({ status: 'ready', skills: [] }),
+    subscribeReady: () => () => {},
+    tabExtras,
+    timers: { setTimeout: () => 0, clearTimeout: () => {} },
+  })
+  const owner = {}
+  service.bind(owner, source)
+  assert.equal(posts[0]?.projectAttachment.projectLabel, 'Worktree')
+  assert.equal(posts[0]?.projectAttachment.workspaceId, 'wt')
+  tabExtras.publish({ 7: {} })
+  assert.equal(posts.at(-1)?.projectAttachment.projectPath, null, 'explicit detach must win over old native metadata')
+  service.release(owner)
+})
+
 test('newtab snapshot builders preserve global defaults and per-tab native identity', () => {
   const global = buildNewtabGlobalSnapshot(
     { resolveInitialRuntimeSelection: runtimeSelection },

@@ -1,3 +1,5 @@
+import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
+import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from './use-async-question-flow'
 import * as React from 'react'
 import {
@@ -162,6 +164,8 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
+import { SubagentWorkspace, type SubagentWorkspaceProps } from '@inspector/chat-ui/tools'
+import { buildSubagentPageUrl } from '@shared/chat/chat-url'
 import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
@@ -496,6 +500,8 @@ interface ShellChatSurfaceController {
   surfaceId?: string
 }
 
+const readBrowserShellSubagents: SubagentWorkspaceProps['read'] = request => window.browserShell.chatSubagentsGet(request)
+
 const browserShellBackgroundTasksRegistry = createChatBackgroundTasksRegistry({
   getTasks: (conversationId) => window.browserShell.chatBackgroundTasksGet({ conversationId }),
   subscribe: (listener) => window.browserShell.onChatBackgroundTasksChanged(listener),
@@ -516,17 +522,7 @@ export function ChatSurfaceCore({
       )
     : controller.messagesContent
 
-  return (
-    <BrowserShellToolHostProvider
-      conversationId={controller.toolHost.conversationId}
-      onVisualizationFollowUp={controller.toolHost.onVisualizationFollowUp}
-      isStreaming={controller.toolHost.isStreaming}
-      browserTabs={controller.toolHost.browserTabs}
-      workspacePath={controller.toolHost.workspacePath}
-      onPlanReply={controller.toolHost.onPlanReply}
-      onOpenLink={controller.toolHost.onOpenLink}
-    >
-      <ChatSurfaceLayout
+  const surface = (<ChatSurfaceLayout
         className={controller.className}
         style={controller.style}
         presentation={controller.presentation}
@@ -550,6 +546,30 @@ export function ChatSurfaceCore({
         fadeOutContent={controller.fadeOutContent}
         inputContent={controller.inputContent}
       />
+  )
+
+  return (
+    <BrowserShellToolHostProvider
+      conversationId={controller.toolHost.conversationId}
+      onVisualizationFollowUp={controller.toolHost.onVisualizationFollowUp}
+      isStreaming={controller.toolHost.isStreaming}
+      browserTabs={controller.toolHost.browserTabs}
+      workspacePath={controller.toolHost.workspacePath}
+      onPlanReply={controller.toolHost.onPlanReply}
+      onOpenLink={controller.toolHost.onOpenLink}
+    >
+      {controller.subagents && controller.toolHost.conversationId ? (
+        <SubagentWorkspace key={controller.toolHost.conversationId}
+          conversationId={controller.toolHost.conversationId} runs={controller.subagents.runs}
+          read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}
+          onOpen={(threadId, name) => {
+            const { conversationId, onOpenLink } = controller.toolHost
+            if (!conversationId || !onOpenLink) throw new Error('The chat tab is unavailable.')
+            return onOpenLink({ kind: 'internal-split', url: buildSubagentPageUrl(conversationId, threadId, name) })
+          }}>
+          {surface}
+        </SubagentWorkspace>
+      ) : surface}
     </BrowserShellToolHostProvider>
   )
 }
@@ -583,6 +603,7 @@ export interface ChatSurfaceController {
   fileInput: React.ReactNode
   fadeOutContent: boolean
   inputContent: React.ReactNode
+  subagents?: Pick<SubagentWorkspaceProps, 'runs' | 'read'>
   toolHost: {
     conversationId?: string
     onVisualizationFollowUp?: (prompt: string) => void | Promise<unknown>
@@ -1343,9 +1364,7 @@ function ShellChatSurfaceControllerHost({
         textSelectionActions: {
           onAddToChat: handleAddSelectionToChat,
         },
-        permissionBanner: pendingPermissionSurface.pendingPermissionItem && pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind !== 'question'
-          ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-          : null,
+        permissionBanner: null,
         authFallbackBanner: (
           <AuthFallbackBanner
             payload={authFallback}
@@ -1374,7 +1393,7 @@ function ShellChatSurfaceControllerHost({
           : undefined,
         fileInput,
         fadeOutContent,
-        inputContent: activePlanReply && !asyncQuestion.pending && pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind !== 'question'
+        inputContent: activePlanReply && !asyncQuestion.pending && !pendingPermissionSurface.pendingPermissionItem
           ? (
               <PlanReplyCard
                 key={activePlanReply.item.key}
@@ -1388,7 +1407,9 @@ function ShellChatSurfaceControllerHost({
                 activityContent={composerActivityContent}
                 questionContent={pendingPermissionSurface.pendingPermissionItem?.permissionRequest?.kind === 'question'
                   ? <QuestionPromptCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
-                  : asyncQuestion.content}
+                  : pendingPermissionSurface.pendingPermissionItem?.permissionRequest
+                    ? <PermissionApprovalCard key={pendingPermissionSurface.pendingPermissionItem.permissionRequest.permissionId} item={pendingPermissionSurface.pendingPermissionItem} />
+                    : asyncQuestion.content}
                 attachments={attachments}
                 capabilities={capabilities}
                 chatContext={chatContext}
@@ -1409,13 +1430,15 @@ function ShellChatSurfaceControllerHost({
                 onRestoreQuoteAttachments={restoreQuoteAttachments}
                 runtime={runtime}
                 session={session}
-                showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
+                showBranchDropdown={showBranchControls && presentation === 'fullscreen'
+                  && userMessageEntries.length === 0 && transcriptAgentRuns.length === 0 && !isStreaming}
                 showIntelligence={showIntelligence}
                 showSpeed={showSpeed}
                 speedOptions={speedOptions}
                 surfaceId={resolvedSurfaceId}
               />
             ),
+        subagents: { runs: transcriptAgentRuns, read: readBrowserShellSubagents },
         toolHost: {
           conversationId: activeConversation.conversation.id,
           onVisualizationFollowUp: async prompt => {
@@ -2409,9 +2432,9 @@ function ShellChatComposerControllerHost({
       options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
-      // Badge-only trigger; the label slides open on hover (drawer reveal).
-      hideText: true,
-      revealTextOnHover: true,
+      // Keep the active approval policy visible in the composer toolbar.
+      hideText: false,
+      shortText: false,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion],
@@ -2435,6 +2458,8 @@ function ShellChatComposerControllerHost({
       runtime.chatMode,
     ],
   )
+  const composerKeybindings = useComposerKeybindings()
+  const modelFavorites = useChatModelFavorites()
   const modelsFeature = React.useMemo(
     () => ({
       value: runtimeModelForProvider(runtime.provider, runtime.model),
@@ -2444,19 +2469,22 @@ function ShellChatComposerControllerHost({
       presentationPolicy: modelGroups.find((group) => group.id === runtime.provider)?.presentationPolicy,
       onChange: handleModelChange,
       onDefaultModelChange: handleDefaultModelChange,
+      favorites: modelFavorites,
+      keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
-    [defaultChatModel, handleDefaultModelChange, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider],
+    [defaultChatModel, handleDefaultModelChange, modelFavorites, composerKeybindings, handleModelChange, modelGroups, modelOptions, runtime.model, runtime.provider],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({
       value: runtime.intelligenceLevel,
       options: intelligenceOptions,
+      defaultValue: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model),
       onChange: handleIntelligenceChange,
     }) : false,
-    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, runtime.model, showIntelligence],
   )
   const speedFeature = React.useMemo(
     () => showSpeed ? ({
@@ -2598,12 +2626,22 @@ function ShellChatComposerControllerHost({
 export const ChatComposerCore = React.memo(function ChatComposerCore({
   controller,
 }: ChatComposerCoreProps) {
-  const composerStackClassName = controller.showBranchDropdown
-    ? 'browser-shell-chat-composer-stack browser-shell-chat-composer-stack--with-branch'
-    : 'browser-shell-chat-composer-stack'
+  const showBranchDropdown = controller.showBranchDropdown
+    && Boolean(controller.branchProjectPath || controller.branchLifecycleStatus)
 
   return (
-    <div className={composerStackClassName}>
+    <div className="browser-shell-chat-composer-stack">
+      {showBranchDropdown ? (
+        <div className="newtab-controls chat-input-project-strip">
+          <ChatBranchDropdown
+            copyToastContextKey={controller.branchCopyToastContextKey}
+            fallbackBranchName={controller.branchFallbackName}
+            lifecycleStatus={controller.branchLifecycleStatus}
+            projectGit={controller.branchProjectGit}
+            projectPath={controller.branchProjectPath}
+          />
+        </div>
+      ) : null}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
@@ -2630,17 +2668,6 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         shortcuts={controller.shortcuts}
         focusHint={controller.focusHint}
       />
-      {controller.showBranchDropdown ? (
-        <div className="browser-shell-chat-branch-reservation">
-          <ChatBranchDropdown
-            copyToastContextKey={controller.branchCopyToastContextKey}
-            fallbackBranchName={controller.branchFallbackName}
-            lifecycleStatus={controller.branchLifecycleStatus}
-            projectGit={controller.branchProjectGit}
-            projectPath={controller.branchProjectPath}
-          />
-        </div>
-      ) : null}
     </div>
   )
 })

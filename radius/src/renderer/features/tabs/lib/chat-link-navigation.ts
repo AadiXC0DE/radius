@@ -3,6 +3,7 @@ import {
   type ChatLinkNavigationTarget,
 } from '@shared/chat/link-navigation'
 import { flattenLeaves, type TabSlotNode } from './tab-slots'
+import { parseSubagentPageUrl } from '@shared/chat/chat-url'
 
 interface ChatLinkTab {
   tabId: number
@@ -47,6 +48,7 @@ export interface OpenChatLinkInTabsDeps<Handle extends ChatLinkWebContents> {
   addTabToGroupRight: (groupId: string, url: string) => Promise<number | null>
   createTabAfter: (url: string, sourceHandle: Handle) => Promise<number | null>
   switchTab: (tabId: number, options: { focusedCellId: string }) => Promise<unknown>
+  splitTabWithTab: (tabId: number, direction: 'right', options: { anchorTabId: number }) => Promise<void>
   splitTabWithUrl: (
     url: string,
     direction: 'right',
@@ -77,6 +79,25 @@ async function performChatLinkOpen<Handle extends ChatLinkWebContents>(
     const sourceGroup = deps.tabGroups.find((group) => group.tabIds.includes(sourceTabId)) ?? null
     if (sourceGroup) return deps.addTabToGroupRight(sourceGroup.id, target.url)
     return deps.createTabAfter(target.url, sourceHandle)
+  }
+
+  const subagent = parseSubagentPageUrl(target.url)
+  if (subagent) {
+    // Each child is a durable native tab, never the replaceable file/diff companion.
+    // Resolve from live URLs so reload, restored tabs, and user navigation work alike.
+    const existing = deps.tabs.find(tab => {
+      const route = parseSubagentPageUrl(deps.getWebContentsById(tab.tabId)?.url)
+      return route?.conversationId === subagent.conversationId && route.threadId === subagent.threadId
+    })
+    if (existing) {
+      if (existing.tabId === sourceTabId) return existing.tabId
+      const sourceSlot = deps.splitSlots.find(slot => flattenLeaves(slot.root).some(leaf => leaf.tabId === sourceTabId))
+      const leaf = sourceSlot && flattenLeaves(sourceSlot.root).find(leaf => leaf.tabId === existing.tabId)
+      if (leaf) await deps.switchTab(existing.tabId, { focusedCellId: leaf.id })
+      else await deps.splitTabWithTab(existing.tabId, 'right', { anchorTabId: sourceTabId })
+      return existing.tabId
+    }
+    return deps.splitTabWithUrl(target.url, 'right', { anchorTabId: sourceTabId })
   }
 
   const ownedCompanion = state.ownedCompanionBySourceTabId.get(sourceTabId) ?? null

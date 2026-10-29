@@ -7,6 +7,7 @@
  */
 
 import type { UIMessageChunk } from '@inspector/contracts'
+export * from './agent/subagents'
 
 // ============================================================================
 // Diff & snippet utilities

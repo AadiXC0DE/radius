@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 @MainActor
 struct RadiusNativeURLBarSurfaceSnapshot {
@@ -16,17 +17,20 @@ struct RadiusNativeURLBarSurfaceSnapshot {
 /// observations and semantic commands continue through the existing binding.
 @MainActor
 final class RadiusNativeURLBarSurfaceCoordinator {
+  private var sidebarFrames: [RadiusNativeURLBarTarget: CGRect] = [:]
   private var surfaces: [RadiusNativeURLBarTarget: RadiusNativeURLBarSurfaceView] = [:]
 
   func update(root: NSView, above reference: NSView, snapshots: [RadiusNativeURLBarSurfaceSnapshot],
     floatingSidebar: Bool = false) {
     let keys = Set(snapshots.map(\.target))
+    sidebarFrames.removeAll(keepingCapacity: true)
     for snapshot in snapshots {
       let surface = surfaces[snapshot.target] ?? RadiusNativeURLBarSurfaceView(frame: .zero)
       if surfaces[snapshot.target] == nil {
         surfaces[snapshot.target] = surface
         root.addSubview(surface, positioned: .above, relativeTo: reference)
       }
+      if snapshot.flags.sidebar { sidebarFrames[snapshot.target] = snapshot.frameInRoot }
       surface.layer?.zPosition = floatingSidebar && snapshot.flags.sidebar
         ? RadiusNativeChromeLayer.floatingSidebarControls : RadiusNativeChromeLayer.urlSurface
       surface.update(root: root, frameInRoot: snapshot.frameInRoot, target: snapshot.target,
@@ -36,6 +40,24 @@ final class RadiusNativeURLBarSurfaceCoordinator {
     // Reparent reused single-pane controls before retiring their old surface.
     for key in surfaces.keys.filter({ !keys.contains($0) }) { surfaces.removeValue(forKey: key)?.removeFromSuperview() }
   }
+  /// Apply after layout has placed actions inside their surface, so the whole
+  /// address bar follows the drawer without changing any action's local frame.
+  func presentSidebar(offset: CGPoint, hidden: Bool) {
+    for (target, frame) in sidebarFrames {
+      guard let surface = surfaces[target] else { continue }
+      surface.frame = frame.offsetBy(dx: offset.x, dy: offset.y)
+      if hidden { surface.isHidden = true }
+    }
+  }
+
+  func translateSidebarForSpaceCreation(_ x: CGFloat, interactive: Bool) {
+    for target in sidebarFrames.keys {
+      guard let surface = surfaces[target] else { continue }
+      surface.layer?.transform = CATransform3DMakeTranslation(x, 0, 0)
+      surface.acceptsSpaceInput = interactive
+    }
+  }
+
   func setSplitMenuTarget(_ target: RadiusNativeURLBarTarget?) {
     for (key, surface) in surfaces { surface.setSplitMenuOpen(key == target) }
   }
@@ -46,5 +68,6 @@ final class RadiusNativeURLBarSurfaceCoordinator {
   func removeAll() {
     for surface in surfaces.values { surface.removeFromSuperview() }
     surfaces.removeAll()
+    sidebarFrames.removeAll()
   }
 }

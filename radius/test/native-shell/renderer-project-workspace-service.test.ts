@@ -26,6 +26,35 @@ function workspace(overrides: Partial<BrowserShellWorkspaceRecord> = {}): Browse
   }
 }
 
+test('remote recovery rebinds the prepared tab to the replacement checkout before ready and setup', async () => {
+  let prepared: ((payload: { requestId: string; workspace: BrowserShellWorkspaceRecord }) => void) | undefined
+  const events: string[] = []
+  const replacement = workspace({ id: 'replacement', rootPath: '/repo/.worktrees/replacement' })
+  const result = harness({
+    host: {
+      onCreationPrepared: listener => { prepared = listener; return () => { prepared = undefined } },
+      createWithDialog: async request => {
+        prepared?.({ requestId: request.requestId!, workspace: workspace() })
+        prepared?.({ requestId: request.requestId!, workspace: replacement })
+        return { success: true, workspace: replacement }
+      },
+      runSetup: async request => {
+        events.push(`setup:${request.workspaceId}`)
+        return { success: false, error: 'No setup configured' }
+      },
+    },
+    context: {
+      openWorkspaceTab: async created => { events.push(`open:${created.id}`); return { groupId: 'group-1', tabId: 7 } },
+      onWorktreePreparing: async (_tab, created) => { events.push(`preparing:${created?.id}`) },
+      onWorktreeReady: async (_tab, created) => { events.push(`ready:${created.id}`) },
+    },
+  })
+  const response = await result.service.createFromSource({ rootPath: '/repo' })
+  assert.equal(response.status, 'completed')
+  assert.deepEqual(events, ['open:workspace-1', 'preparing:replacement', 'ready:replacement', 'setup:replacement'])
+  assert.equal(prepared, undefined)
+})
+
 function project(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
   return {
     id: 'project-1',

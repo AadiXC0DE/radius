@@ -78,7 +78,7 @@ export const BashLsTool = ({ item, payload }) => {
     const success = result?.success;
     const error = result?.error;
     const command = success?.command ?? args.command ?? '';
-    const stdout = success?.stdout ?? '';
+    const stdout = success?.stdout ?? success?.text ?? '';
     const streamingOutput = payload?.streamingOutput ?? '';
     const lsPath = extractLsPath(command);
     const directoryName = getDirectoryNameLocal(lsPath);
