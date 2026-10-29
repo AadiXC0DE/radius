@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -61,6 +61,46 @@ for (const arch of ['arm64', 'x64']) {
       }
     })
   }
+}
+
+for (const { label, arch, sharedMiB, nativeMiB, duplicateMiB = 0, error } of [
+  { label: 'accepts the measured ARM release payload', arch: 'arm64', sharedMiB: 123.9, nativeMiB: 42.8 },
+  { label: 'accepts independent component limits', arch: 'arm64', sharedMiB: 129.9, nativeMiB: 45 },
+  { label: 'rejects shared growth despite unused native headroom', arch: 'arm64', sharedMiB: 131, nativeMiB: 40, error: /app\.asar\.unpacked exceeds package budget: 131\.0 MiB > 130\.0 MiB/ },
+  { label: 'rejects native growth despite unused shared headroom', arch: 'arm64', sharedMiB: 100, nativeMiB: 45.1, error: /native ONNX runtime exceeds package budget: 45\.1 MiB > 45\.0 MiB/ },
+  { label: 'rejects the duplicate versioned native library', arch: 'arm64', sharedMiB: 100, nativeMiB: 42.8, duplicateMiB: 42.5, error: /native ONNX runtime exceeds package budget: 85\.3 MiB > 45\.0 MiB/ },
+  { label: 'rejects native binaries in the x64 WASM package', arch: 'x64', sharedMiB: 100, nativeMiB: 42.8, error: /native ONNX runtime exceeds package budget: 42\.8 MiB > 0\.0 MiB/ },
+]) {
+  test(`packaged runtime verifier ${label}`, (context) => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-onnx-'))
+    context.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+    const appPath = createFixture(fixtureRoot, arch)
+    const unpacked = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked')
+    const nativeDirectory = path.join(unpacked, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6', 'darwin', 'arm64')
+    mkdirSync(nativeDirectory, { recursive: true })
+    for (const [file, sizeMiB] of [
+      [path.join(unpacked, 'payload.bin'), sharedMiB],
+      [path.join(nativeDirectory, 'libonnxruntime.1.dylib'), nativeMiB],
+      [path.join(nativeDirectory, 'libonnxruntime.1.30.0.dylib'), duplicateMiB],
+    ]) {
+      if (!sizeMiB) continue
+      writeFileSync(file, '')
+      truncateSync(file, Math.ceil(sizeMiB * 1024 * 1024))
+    }
+    const result = spawnSync(process.execPath, [
+      scriptPath, appPath, '--arch', arch, '--skip-execute',
+    ], { encoding: 'utf8' })
+    if (error) {
+      assert.equal(result.status, 1, result.stderr)
+      assert.match(result.stderr, error)
+    } else {
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /Verified packaged Radius native runtime/)
+      assert.ok(result.stdout.includes(`unpacked=${(sharedMiB + nativeMiB).toFixed(1)} MiB`), result.stdout)
+      assert.ok(result.stdout.includes(`shared=${sharedMiB.toFixed(1)} MiB`), result.stdout)
+      assert.ok(result.stdout.includes(`native-onnx=${nativeMiB.toFixed(1)} MiB`), result.stdout)
+    }
+  })
 }
 
 test('packaged runtime verifier rejects an app missing the Dock repair binding', () => {

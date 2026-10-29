@@ -40,6 +40,10 @@ const packagingSizeBudgets = {
   app: 1050 * 1024 * 1024,
   asar: 500 * 1024 * 1024,
   unpacked: 130 * 1024 * 1024,
+  // ORT 1.30's ARM CPU provider adds 42.8 MiB to the shared runtime payload.
+  // Budget it separately so its headroom cannot hide growth elsewhere. x64
+  // uses WASM and must not ship any of these native binaries.
+  nativeOnnxArm64: 45 * 1024 * 1024,
 }
 
 function fail(message) {
@@ -94,8 +98,8 @@ function logicalSize(targetPath) {
   )
 }
 
-function assertSizeAtMost(targetPath, label, maxBytes) {
-  const bytes = logicalSize(targetPath)
+function assertSizeAtMost(targetPath, label, maxBytes, excludedBytes = 0) {
+  const bytes = logicalSize(targetPath) - excludedBytes
   if (bytes > maxBytes) {
     fail(
       `${label} exceeds package budget: ${(bytes / 1024 / 1024).toFixed(1)} MiB > ` +
@@ -530,22 +534,35 @@ function assertPackagingHygiene(resourcesPath) {
   }
 }
 
-function assertPackagingSizeBudgets(appPath, resourcesPath) {
+function assertPackagingSizeBudgets(appPath, resourcesPath, arch) {
   const appBytes = assertSizeAtMost(appPath, 'Radius.app', packagingSizeBudgets.app)
   const asarBytes = assertSizeAtMost(
     path.join(resourcesPath, 'app.asar'),
     'app.asar',
     packagingSizeBudgets.asar,
   )
-  const unpackedBytes = assertSizeAtMost(
-    path.join(resourcesPath, 'app.asar.unpacked'),
+  const unpackedPath = path.join(resourcesPath, 'app.asar.unpacked')
+  const nativeOnnxPath = path.join(unpackedPath, 'node_modules', 'onnxruntime-node', 'bin')
+  const nativeOnnxBytes = existsSync(nativeOnnxPath)
+    ? assertSizeAtMost(
+      nativeOnnxPath,
+      'native ONNX runtime',
+      arch === 'arm64' ? packagingSizeBudgets.nativeOnnxArm64 : 0,
+    )
+    : 0
+  const sharedUnpackedBytes = assertSizeAtMost(
+    unpackedPath,
     'app.asar.unpacked',
     packagingSizeBudgets.unpacked,
+    nativeOnnxBytes,
   )
+  const unpackedBytes = sharedUnpackedBytes + nativeOnnxBytes
   console.log(
     `Verified package size budgets: app=${(appBytes / 1024 / 1024).toFixed(1)} MiB ` +
       `asar=${(asarBytes / 1024 / 1024).toFixed(1)} MiB ` +
-      `unpacked=${(unpackedBytes / 1024 / 1024).toFixed(1)} MiB`,
+      `unpacked=${(unpackedBytes / 1024 / 1024).toFixed(1)} MiB ` +
+      `(shared=${(sharedUnpackedBytes / 1024 / 1024).toFixed(1)} MiB, ` +
+      `native-onnx=${(nativeOnnxBytes / 1024 / 1024).toFixed(1)} MiB)`,
   )
 }
 
@@ -674,7 +691,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagedRadiusWebUiResources(resourcesPath)
   assertPackagedAgentRuntimeManifest(resourcesPath, arch)
   assertPackagingHygiene(resourcesPath)
-  assertPackagingSizeBudgets(appPath, resourcesPath)
+  assertPackagingSizeBudgets(appPath, resourcesPath, arch)
   assertPackagedRadiusAuthConfig(resourcesPath)
   assertPackagedTccBuildEnv(resourcesPath)
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
