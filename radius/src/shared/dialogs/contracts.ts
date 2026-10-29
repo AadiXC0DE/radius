@@ -58,5 +58,6 @@ export interface BrowserShellJavaScriptDialogFocusOwnerRequest {
 }
 
 export type BrowserShellJavaScriptDialogResponse =
+  | { action: 'closed' }
   | { action: 'cancel' }
   | { action: 'accept'; value?: string }

@@ -1,4 +1,6 @@
 import { recordBrowserMetric } from '../telemetry/scope.ts'
+import { acquireBackgroundRendering, hasOtherBackgroundRenderingUsers } from './background-rendering.ts'
+import { javaScriptDialogs, readOrNativeDialog } from '../../dialogs/javascript-dialog-registry.ts'
 import type { WebContents } from 'electron'
 
 import { withTimeout } from '../operations/browser-harness-utils.ts'
@@ -212,6 +214,9 @@ export type AgentPageOptions = {
   onPaneResize?: (listener: (pane?: PaneSize) => void) => () => void
 }
 
+type BackgroundEmulationState = { viewport: boolean; focus: boolean; queue: Promise<unknown> }
+const backgroundEmulationStates = new WeakMap<WebContents, BackgroundEmulationState>()
+
 /**
  * One controllable browser page: a WebContents plus its CDP session, with an
  * explicit lifecycle. `goto` is the ONLY navigation implementation in the
@@ -236,8 +241,12 @@ export class AgentPage {
   private stateValue: AgentPageState
   private readonly presenter: AgentPagePresenter | null
   private readonly destroyedListeners = new Set<() => void>()
-  private emulationApplied = false
-  private inputEmulationApplied = false
+  private readonly background: BackgroundEmulationState
+  private get emulationApplied(): boolean { return this.background.viewport }
+  private set emulationApplied(value: boolean) { this.background.viewport = value }
+  private get inputEmulationApplied(): boolean { return this.background.focus }
+  private set inputEmulationApplied(value: boolean) { this.background.focus = value }
+  private releaseRendering: (() => void) | null = null
   private desktopViewport: DesktopViewportPlan | null = null
   /** True once the pane was measured and found wide enough (no emulation needed). */
   private desktopViewportChecked = false
@@ -261,6 +270,8 @@ export class AgentPage {
 
   constructor(options: AgentPageOptions) {
     this.wc = options.wc
+    this.background = backgroundEmulationStates.get(this.wc) ?? { viewport: false, focus: false, queue: Promise.resolve() }
+    backgroundEmulationStates.set(this.wc, this.background)
     this.kind = options.kind
     this.cdp = options.cdp
     this.presentation = options.presentation
@@ -517,9 +528,13 @@ export class AgentPage {
    * a failure here must not break navigation — and idempotent.
    */
   async applyBackgroundEmulation(): Promise<void> {
+    return this.runBackgroundOp(() => this.applyBackgroundEmulationNow())
+  }
+
+  private async applyBackgroundEmulationNow(): Promise<void> {
     if (this.state === 'destroyed') return
     try {
-      this.wc.setBackgroundThrottling(false)
+      this.releaseRendering ??= acquireBackgroundRendering(this.wc)
     } catch {
       // Throttling control is an enhancement, not a precondition.
     }
@@ -569,15 +584,20 @@ export class AgentPage {
     if (this.state === 'destroyed') {
       throw new Error('browser_claim_tab target page was destroyed while materializing.')
     }
+    this.releaseRendering ??= acquireBackgroundRendering(this.wc)
     // Native projected tabs already own a ContentView/RenderViewHost. Device
     // metrics emulation is reserved for truly headless pages; applying it to a
     // newly materialized restored ContentView can race renderer construction.
     if (options.emulateBackground === true) await this.applyBackgroundEmulation()
+    // A native dialog pauses the renderer. The claimed target is usable through
+    // tab.dialogs even when no DOM probe can complete (including before attach).
+    if (javaScriptDialogs.list(this.wc.id).length) return
 
     const expectedUrl = options.expectedUrl?.trim() ?? ''
     const timeoutMs = options.timeoutMs ?? AGENT_PAGE_CLAIM_READY_TIMEOUT_MS
     const pollIntervalMs = options.pollIntervalMs ?? AGENT_PAGE_CLAIM_READY_POLL_MS
     const deadline = Date.now() + timeoutMs
+    const untilDialog = <T>(read: () => Promise<T>) => readOrNativeDialog<T | undefined>(this.wc.id, read, () => undefined)
 
     while (Date.now() <= deadline) {
       if (this.wc.isDestroyed()) {
@@ -587,31 +607,34 @@ export class AgentPage {
         1,
         Math.min(AGENT_PAGE_CLAIM_PROBE_TIMEOUT_MS, deadline - Date.now()),
       )
-      const documentUrl = await withTimeout(
+      const documentUrl = await untilDialog(() => withTimeout(
         this.cdp.evaluatePageFunction('location.href', [], { world: 'main', readonly: false }),
         probeTimeoutMs,
         'browser_claim_tab restored document probe',
       )
         .then((value) => typeof value === 'string' ? value : '')
-        .catch(() => '')
+        .catch(() => ''))
+      if (documentUrl === undefined) return
       if (isUsableClaimDocumentUrl(documentUrl, expectedUrl)) {
         const remainingMs = Math.max(1, deadline - Date.now())
-        await withTimeout(
+        const ready = await untilDialog(() => withTimeout(
           this.cdp.waitForLoadState('domcontentloaded', remainingMs),
           remainingMs,
           'browser_claim_tab restored document readiness',
-        )
+        ).then(() => true))
+        if (ready === undefined) return
         const settledProbeTimeoutMs = Math.max(
           1,
           Math.min(AGENT_PAGE_CLAIM_PROBE_TIMEOUT_MS, deadline - Date.now()),
         )
-        const settledDocumentUrl = await withTimeout(
+        const settledDocumentUrl = await untilDialog(() => withTimeout(
           this.cdp.evaluatePageFunction('location.href', [], { world: 'main', readonly: false }),
           settledProbeTimeoutMs,
           'browser_claim_tab settled document probe',
         )
           .then((value) => typeof value === 'string' ? value : '')
-          .catch(() => '')
+          .catch(() => ''))
+        if (settledDocumentUrl === undefined) return
         if (isUsableClaimDocumentUrl(settledDocumentUrl, expectedUrl)) return
       }
 
@@ -637,18 +660,20 @@ export class AgentPage {
    * tab, so the user sees real layout instead of a 1440x900 override.
    */
   async clearBackgroundEmulation(): Promise<void> {
+    return this.runBackgroundOp(() => this.clearBackgroundEmulationNow())
+  }
+
+  private async clearBackgroundEmulationNow(): Promise<void> {
     if (this.state === 'destroyed') return
     if (!this.emulationApplied && !this.inputEmulationApplied) return
     try {
-      if (this.emulationApplied) await this.cdp.clearViewportEmulation()
-      await this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false })
-      if (this.inputEmulationApplied && !this.emulationApplied) {
-        try { this.wc.setBackgroundThrottling(true) } catch { /* enhancement only */ }
-      }
+      if (this.emulationApplied) await withTimeout(this.cdp.clearViewportEmulation(),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS, 'clear background viewport').catch(() => undefined)
+      await withTimeout(this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false }),
+        AGENT_PAGE_BACKGROUND_EMULATION_TIMEOUT_MS, 'clear background focus').catch(() => undefined)
+    } finally {
       this.emulationApplied = false
       this.inputEmulationApplied = false
-    } catch {
-      // Best-effort, mirrors apply.
     }
   }
 
@@ -663,12 +688,13 @@ export class AgentPage {
    * materialized native ContentView — just throttling + focus emulation.
    */
   async applyBackgroundInputEmulation(): Promise<void> {
-    if (this.state === 'destroyed' || this.emulationApplied || this.inputEmulationApplied) return
-    try {
-      this.wc.setBackgroundThrottling(false)
-    } catch {
-      // Throttling control is an enhancement, not a precondition.
-    }
+    return this.runBackgroundOp(() => this.applyBackgroundInputEmulationNow())
+  }
+
+  private async applyBackgroundInputEmulationNow(): Promise<void> {
+    if (this.state === 'destroyed') return
+    this.ensureBackgroundRendering()
+    if (this.emulationApplied || this.inputEmulationApplied) return
     try {
       await withTimeout(
         this.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }),
@@ -683,6 +709,30 @@ export class AgentPage {
 
   hasBackgroundInputEmulation(): boolean {
     return this.inputEmulationApplied
+  }
+
+  private runBackgroundOp(run: () => Promise<void>): Promise<void> {
+    const pending = this.background.queue.then(run, run)
+    this.background.queue = pending.catch(() => undefined)
+    return pending
+  }
+
+  ensureBackgroundRendering(): void {
+    if (this.state !== 'destroyed') this.releaseRendering ??= acquireBackgroundRendering(this.wc)
+  }
+
+  hasBackgroundControl(): boolean { return this.releaseRendering !== null }
+
+  async releaseBackgroundControl(): Promise<void> {
+    await this.runBackgroundOp(async () => {
+      if (!this.releaseRendering) return
+      try {
+        if (!hasOtherBackgroundRenderingUsers(this.wc)) await this.clearBackgroundEmulationNow()
+      } finally {
+        this.releaseRendering?.()
+        this.releaseRendering = null
+      }
+    })
   }
 
   hasBackgroundEmulation(): boolean {
@@ -720,6 +770,7 @@ export class AgentPage {
 
   /** Queue op: measure the pane in the page's real layout and plan from it. */
   private async applyDesktopViewport(): Promise<boolean> {
+    if (javaScriptDialogs.list(this.wc.id).length) return false
     if (!this.isLive()) return false
     // A sized refresh queued ahead of us may already have applied a plan.
     if (this.desktopViewport) return true
@@ -897,12 +948,15 @@ export class AgentPage {
 
   /** Detach CDP without touching the page — used at app quit. */
   async detachCdp(): Promise<void> {
+    await this.releaseBackgroundControl()
     await this.cdp.detach().catch(() => undefined)
   }
 
   private markDestroyed(): void {
     if (this.stateValue === 'destroyed') return
     this.stateValue = 'destroyed'
+    this.releaseRendering?.()
+    this.releaseRendering = null
     this.unsubscribePaneResize()
     this.desktopViewport = null
     for (const listener of [...this.destroyedListeners]) {

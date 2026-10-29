@@ -431,6 +431,16 @@ test('turn-end release clears borrowed and owned tab indicators without closing 
   assert.equal(owned.rendererManaged, false)
 })
 
+test('turn-end renderer release failure still restores background rendering policy', async () => {
+  const harness = makeHarness()
+  const owned = await harness.session.createPage({}, makeHarnessContext({}))
+  owned.ensureBackgroundRendering()
+  harness.deps.releaseRendererPage = async () => { throw new Error('renderer unavailable') }
+  await assert.rejects(harness.session.releaseAgentControlledTabsAtTurnEnd(), /renderer unavailable/)
+  assert.equal(owned.hasBackgroundControl(), false)
+  assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, true)
+})
+
 test('dispose on conversation-deleted closes owned pages; closed hands them to the user', async () => {
   for (const [reason, closeOwned] of [
     ['conversation-deleted', true],

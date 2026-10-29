@@ -423,6 +423,8 @@ test('background input emulation disables throttling and focus-emulates without 
   assert.ok(!cdp.sent.some((entry) => entry.method === 'Emulation.setDeviceMetricsOverride'))
   await page.clearBackgroundEmulation()
   assert.equal(page.hasBackgroundInputEmulation(), false)
+  assert.equal(wc.backgroundThrottling, false, 'presentation focus does not release rendering')
+  await page.releaseBackgroundControl()
   assert.equal(wc.backgroundThrottling, true)
 })
 

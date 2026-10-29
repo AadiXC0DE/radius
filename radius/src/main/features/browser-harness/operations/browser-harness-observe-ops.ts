@@ -16,6 +16,7 @@ import { withTimeout } from './browser-harness-utils.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { documentScreenshotClip, letterboxScreenshotClip, surfaceScreenshotRect } from '../page-session/viewport-emulation.ts'
 import { inspectScreenshotPixels, serializeScreenshotCapture } from './screenshot-evidence.ts'
+import { readOrNativeDialog } from '../../dialogs/javascript-dialog-registry.ts'
 
 type BrowserHarnessDomSummary = {
   url: string
@@ -80,12 +81,19 @@ export async function captureBrowserScreenshot(
   const assertActive = () => {
     if (expired || remaining() <= 0) throw new Error(`${label} capture budget ended`)
   }
-  const pending = serializeScreenshotCapture(wc, async () => {
-    assertActive()
-    return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions, remaining, assertActive)
-  }, { queue: false })
   try {
-    return await withTimeout(pending, timeoutMs, label)
+    return await readOrNativeDialog<Record<string, unknown>>(wc.id, () => {
+      const pending = serializeScreenshotCapture(wc, async () => {
+        assertActive()
+        return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions, remaining, assertActive)
+      }, { queue: false })
+      return withTimeout(pending, timeoutMs, label)
+    }, async () => ({
+      ok: true,
+      tab: normalizeBrowserHarnessTab(context, wc),
+      observation: await buildBrowserHarnessObservation(wc, context, observationOptions),
+      note: 'Screenshot unavailable while a native JavaScript dialog is open. Respond using tab.dialogs.',
+    }))
   } finally {
     expired = true
   }

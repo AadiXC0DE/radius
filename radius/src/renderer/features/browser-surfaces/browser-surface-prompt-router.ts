@@ -131,6 +131,8 @@ async function respondToJavaScriptDialog(
   kind: BrowserShellJavaScriptDialogKind,
   response: BrowserShellJavaScriptDialogResponse,
 ): Promise<void> {
+  // Chromium already closed this exact prompt (navigation, debugger or teardown).
+  if (response.action === 'closed') return
   if (kind === 'alert') {
     await respond(prompt, { accept: true })
     return

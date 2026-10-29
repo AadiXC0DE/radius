@@ -474,6 +474,7 @@ export class AgentBrowserSession {
     if (this.activePage === page) this.activePage = null
     // The user gets their real layout back the moment the agent lets go.
     await page.clearDesktopViewport()
+    await page.releaseBackgroundControl()
     if (page.rendererManaged) {
       await this.deps.releaseRendererPage(page, {
         closeOwned: options.closeOwned === true && page.kind === 'owned',
@@ -490,7 +491,11 @@ export class AgentBrowserSession {
         await this.releasePage(page, { closeOwned: false }, context)
         continue
       }
-      await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+      try {
+        await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+      } finally {
+        await page.releaseBackgroundControl()
+      }
       page.rendererManaged = false
     }
     return pages.length
@@ -517,6 +522,7 @@ export class AgentBrowserSession {
         continue
       }
       await page.clearDesktopViewport()
+      await page.releaseBackgroundControl()
       if (page.rendererManaged) {
         await this.deps
           .releaseRendererPage(page, {
@@ -534,6 +540,7 @@ export class AgentBrowserSession {
    * agent drives (owned pages already run under background emulation).
    */
   private async prepareBorrowedViewport(page: AgentPage): Promise<void> {
+    page.ensureBackgroundRendering()
     if (page.kind !== 'borrowed') return
     await page.ensureDesktopViewport().catch(() => undefined)
   }

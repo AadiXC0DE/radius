@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron'
 import { withTimeout } from '../operations/browser-harness-utils.ts'
 import { runWithBrowserOperation } from '../page-session/operation-scope.ts'
+import { javaScriptDialogs } from '../../dialogs/javascript-dialog-registry.ts'
 
 import { getBrowserPageSession } from '../page-session/index.ts'
 import type { BrowserRunReviewRecorder } from './action-trace.ts'
@@ -48,7 +49,7 @@ const ACTION_VERBS = new Set([
   'click', 'dblclick', 'hover', 'fill', 'clear', 'replaceText', 'type', 'press', 'pressSequentially',
   'check', 'uncheck', 'setChecked', 'selectOption', 'setCombobox', 'setDate', 'setRange',
   'scrollIntoViewIfNeeded', 'scrollIntoView', 'focus', 'dismissConsent', 'dragAndDrop', 'expectPopup',
-  'goto', 'goBack', 'goForward', 'reload', 'inspectRoutes',
+  'goto', 'goBack', 'goForward', 'reload', 'inspectRoutes', 'accept', 'dismiss',
   'wheel', 'move', 'down', 'up', 'keypress', 'doubleClick', 'drag', 'scroll',
 ])
 // Reads that give the model a page-level view; a targeted read (innerText,
@@ -152,6 +153,7 @@ export async function waitForPageQuiet(
   budgetMs = AFTER_ACTION_QUIET_MS,
   pollMs = AFTER_ACTION_QUIET_POLL_MS,
 ): Promise<number> {
+  if (javaScriptDialogs.list(wc.id).length) return 0
   const startedAt = Date.now()
   const deadline = startedAt + Math.max(0, budgetMs)
   let previous: PageQuietSignal | null = null

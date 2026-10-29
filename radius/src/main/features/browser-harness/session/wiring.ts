@@ -41,6 +41,7 @@ export function resolveSnapshotWebContents(
 }
 
 type ForkBrowserTabDetails = {
+  active?: boolean
   webContents?: WebContents | null
   webContentsHandleId?: number
   materialized?: boolean
@@ -141,7 +142,18 @@ const resolveProviders: OwnedPageResolveProviders = {
  */
 function wireVisibilityEmulation(page: AgentPage): void {
   const onFocus = (): void => {
-    void page.clearBackgroundEmulation()
+    if (!page.hasBackgroundControl()) return
+    // CDP input also emits WebContents focus. Only the native selected tab is
+    // evidence of user-visible presentation; a synthetic focus must not undo
+    // the claim's background emulation.
+    const id = browserTabIdentityOf(page.wc)
+    if (id === null) return
+    const selected = BrowserWindow.getAllWindows().some((window) => {
+      if (window.isDestroyed()) return false
+      const tab = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(id)
+      return tab?.active === true && tab.webContents === page.wc
+    })
+    if (selected) void page.clearBackgroundEmulation()
   }
   page.wc.on('focus', onFocus)
   page.onDestroyed(() => {
