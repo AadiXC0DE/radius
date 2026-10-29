@@ -5198,7 +5198,10 @@ export function useContentViewRuntime(options: {
   )
 
   useManagedWebContentsEvent(manager, 'close', (wc) => {
-    void closeTab(wc.id)
+    void rendererTabCloseService.closeTab(wc.id, {
+      causeLabel: 'page.window-close',
+      recordRecentlyClosed: false,
+    })
   })
 
   const clearEditingTabGroupIfEmpty = React.useCallback(() => {

@@ -19,6 +19,8 @@ import type {
 } from '../workspace/tab-workspace-model'
 
 export type RendererTabCloseOptions = {
+  /** Page-requested closes must end the browsing context, not retain it for undo. */
+  recordRecentlyClosed?: boolean
   causeLabel?: string
   nextActiveTabId?: number
   expectedLayoutRevision?: number
@@ -196,6 +198,7 @@ export class RendererTabCloseService {
     if (workspaceBeforeClose.orderedTabIds.length > 1) {
       const outcome = await this.performClose([tabId], {
         causeLabel: options.causeLabel ?? 'runtime.close-tab',
+        recordRecentlyClosed: options.recordRecentlyClosed,
         ...(options.expectedLayoutRevision !== undefined
           ? { expectedLayoutRevision: options.expectedLayoutRevision }
           : {}),
@@ -210,6 +213,7 @@ export class RendererTabCloseService {
     const result = await this.closeActiveTab({
       activeTabId: tabId,
       causeLabel: options.causeLabel ?? 'runtime.close-tab.last',
+      recordRecentlyClosed: options.recordRecentlyClosed,
       closeWindowOnLastTab: binding.closeWindowOnLastTab(),
       ...(options.expectedLayoutRevision !== undefined
         ? { expectedLayoutRevision: options.expectedLayoutRevision }
@@ -280,6 +284,7 @@ export class RendererTabCloseService {
             tabId: activeTabId,
             tabIndex: context.tabIndex,
           })
+          if (options.recordRecentlyClosed === false || binding.closeWindowOnLastTab()) return undefined
           if (recentlyClosedRequest === null) {
             const prepared = binding.prepareRecentlyClosed(handle, context.tabIndex)
             recentlyClosedRequest = prepared ? { ...prepared, active: true } : null
@@ -559,12 +564,14 @@ export class RendererTabCloseService {
         BrowserShellRecentlyClosedTabRecordRequest | null
       >()
       for (const handle of handlesToClose) {
-        const request = binding.prepareRecentlyClosed(
-          handle,
-          workspaceBeforeClose.orderedTabIds.indexOf(handle.id),
-        )
+        const request = options.recordRecentlyClosed === false || binding.closeWindowOnLastTab()
+          ? null
+          : binding.prepareRecentlyClosed(
+            handle,
+            workspaceBeforeClose.orderedTabIds.indexOf(handle.id),
+          )
         recentlyClosedRequestsByTabId.set(handle.id, request)
-        binding.stashRecentlyClosed(handle, request)
+        if (request) binding.stashRecentlyClosed(handle, request)
       }
 
       diagnostic.phase = 'native-close-tabs'

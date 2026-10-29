@@ -16,10 +16,7 @@ import {
   toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
 import { isNewtabCommandNavigationUrl } from '../../../../shared/internal-pages/newtab-commands.ts'
-import {
-  shouldOpenNavigationAsPagePopup,
-  type BrowserShellPagePopupWindowFeatures,
-} from '../../../../shared/tabs/page-popup.ts'
+import type { BrowserShellPagePopupWindowFeatures } from '../../../../shared/tabs/page-popup.ts'
 import {
   resolveRadiusWebUiBranding,
   type RadiusWebUiBrandingOptions,
@@ -2571,10 +2568,9 @@ export class TabManager {
         : 'other'
       const targetWebContentsId = Number(popupEvent.targetWebContentsId)
       const windowFeatures = popupWindowFeaturesFromEvent(popupEvent.windowFeatures)
-      const shouldOpenAsPagePopup = shouldOpenNavigationAsPagePopup(
-        targetUrl || url,
-        disposition,
-      )
+      // Chromium already resolved window features and user modifiers. A login
+      // URL alone must never turn a foreground/background tab into a popup.
+      const shouldOpenAsPagePopup = disposition === 'popup'
       const shouldOpenInNewWindow = disposition === 'new-window'
       if (
         (shouldOpenAsPagePopup || shouldOpenInNewWindow) &&

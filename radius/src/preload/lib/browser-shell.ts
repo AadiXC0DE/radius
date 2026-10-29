@@ -351,12 +351,10 @@ import {
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
 import {
-  PAGE_POPUP_COMPLETED_EVENT,
   PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
   PAGE_POPUP_OPEN_WINDOW_CHANNEL,
   type BrowserShellOpenPagePopupWindowRequest,
   type BrowserShellOpenPagePopupWindowResponse,
-  type BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import {
   DOWNLOADS_CANCEL_CHANNEL,
@@ -1592,15 +1590,6 @@ export const browserShell = {
     return ipcRenderer.invoke(
       PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
     ) as Promise<BrowserShellOpenPagePopupWindowResponse>
-  },
-  onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => {
-    const handler = (_event: IpcRendererEvent, payload: BrowserShellPagePopupCompletedEvent) => {
-      callback(payload)
-    }
-    ipcRenderer.on(PAGE_POPUP_COMPLETED_EVENT, handler)
-    return () => {
-      ipcRenderer.removeListener(PAGE_POPUP_COMPLETED_EVENT, handler)
-    }
   },
   hasPendingTabTearOut: () => {
     return pendingTabTearOutCache.hasPending()
