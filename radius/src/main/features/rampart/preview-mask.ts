@@ -368,7 +368,7 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     inert.delete(field)
   }
   function update(next: Range[], overflow: boolean, nextRegions: Region[]) {
-    // Remember the focused modal before concealing its fields makes them inert.
+    // Keep the surface in the focused modal while updating its controls.
     positionHost()
     ranges = next; regions = nextRegions; highlight.clear()
     const byKey = new Map(regions.map(region => [region.key, region]))
@@ -396,8 +396,13 @@ export function createRampartMaskLayer(interactionDuration = RADIUS_INTERACTION_
     for (const field of currentFields) {
       field.removeAttribute(revealedAttribute)
       field.setAttribute(concealedAttribute, '')
-      if (!inert.has(field)) inert.set(field, field.getAttribute('inert'))
-      field.setAttribute('inert', '')
+      // Conceal pending/changed glyphs without blurring an editor mid-input.
+      // CSS masking remains active; only focus and native typing are retained.
+      if (field.contains(document.activeElement)) restoreField(field)
+      else {
+        if (!inert.has(field)) inert.set(field, field.getAttribute('inert'))
+        field.setAttribute('inert', '')
+      }
     }
     resize.disconnect(); resize.observe(document.documentElement)
     const parents = new Set<Element>([...ranges.map(range => range.startContainer.parentElement).filter((element): element is HTMLElement => !!element), ...fields])

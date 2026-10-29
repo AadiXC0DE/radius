@@ -76,15 +76,16 @@ async function run() {
   if (display) {
     const bounds = window.getBounds()
     assert(bounds.x >= display.bounds.x && bounds.y >= display.bounds.y && bounds.x+bounds.width <= display.bounds.x+display.bounds.width && bounds.y+bounds.height <= display.bounds.y+display.bounds.height, 'window contained before first show')
-    window.showInactive()
   }
+  // Exercise native tab viewports in a presented window, including in Tart.
+  window.showInactive()
   await window.loadURL('data:text/html,<title>Owned preview host</title>')
   const [first, second] = window.getBrowserTabs()
   assert(window.setBrowserTabViewports([first, second].map((tab, index) => ({
     webContentsHandleId: tab.webContentsHandleId, bounds: { x: index * 800, y: 0, width: index ? 400 : 800, height: 760 }, visible: true,
   }))))
-  first.webContents.setBackgroundThrottling(false)
-  second.webContents.setBackgroundThrottling(false)
+  // Retain normal visibility lifecycle handling when navigation puts the old
+  // document in BFCache; disabling background throttling forces it visible.
   stage('window-created')
   const contents = webContents.fromId(first.webContentsHandleId)
   assert.equal(contents.id, first.webContents.id, 'shortcut handle resolves the actual native page')
@@ -744,7 +745,10 @@ async function run() {
   result.passed = true
 }
 app.whenReady().then(run).catch(error => { result.error = error.stack }).finally(async () => {
+  // Keep the original assertion if native window teardown also fails.
+  writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2))
   stage('cleanup')
+  await delay(0)
   service?.stop()
   window?.destroy()
   if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
